@@ -24,6 +24,10 @@ for workspace-wide conventions.
   window; live lines that match join the results. A finished transcript also
   gets a timeline rail (speaker bands from `transcriptTimeline`, markers from
   the recap's `at` fields) and inline epic moments.
+- The Detailed Record tab (`?tab=record`, old links use `?tab=summary`) shows
+  the session ledger (`SessionLedger.svelte`), or the markdown detailed record
+  for sessions processed before the ledger. Entity, thread and loot names link
+  to world pages as of the session by exact name or alias.
 - While a session is recording, closing, transcribing or summarizing, the
   session page shows only the live transcript (no tabs); when the stream
   completes it moves to `?tab=transcript`.

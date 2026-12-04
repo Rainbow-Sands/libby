@@ -14,6 +14,7 @@ import {
   requestInferenceRegeneration,
   requestTranscriptRegeneration,
 } from "@rainbot/worker";
+import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
 import { toWorldLinkPages } from "$lib/server/world";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -35,13 +36,16 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   // returned unless the session and access checks pass.
   const user = locals.user;
   const tab = url.searchParams.get("tab");
-  const recapTab = tab !== "transcript" && tab !== "world";
+  const recordTab = tab === "record" || tab === "summary";
+  const recapTab = tab !== "transcript" && tab !== "world" && !recordTab;
   const [session, access, worldPages, recapLinks, worldChanges, worldChangeCount] =
     await Promise.all([
       getSessionDetail(params.sessionId),
       user ? getCampaignAccess(params.id, user.id) : null,
-      // Only the recap tab links names to pages.
-      user && recapTab ? getWorldSummary(params.id, { throughSession: params.sessionId }) : [],
+      // Only the recap and record tabs link names to pages.
+      user && (recapTab || recordTab)
+        ? getWorldSummary(params.id, { throughSession: params.sessionId })
+        : [],
       user && recapTab ? getSessionRecapLinks(params.sessionId) : [],
       user && tab === "world" ? getSessionWorldChanges(params.sessionId) : null,
       user ? countSessionWorldChanges(params.sessionId) : null,
@@ -70,6 +74,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       recapLinks: [],
       worldChanges: null,
       worldChangeCount: null,
+      hasRecord: false,
+      ledger: null,
+      detailedRecord: null,
       hasTranscript: Boolean(session.transcriptArtifact),
       canViewDetails: false,
       canRegenerate: false,
@@ -80,8 +87,15 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
 
   // The transcript tab loads its lines itself, a page at a time.
-  const failedTranscriptions =
-    access.isAdmin && session.status === "failed" ? await countFailedTranscriptions(session.id) : 0;
+  // The record tab reads the session ledger, or the markdown detailed record
+  // that sessions processed before the ledger existed still carry.
+  const [failedTranscriptions, ledger, detailedRecord] = await Promise.all([
+    access.isAdmin && session.status === "failed" ? countFailedTranscriptions(session.id) : 0,
+    recordTab && session.ledgerArtifact ? loadSessionLedgerArtifact(session.ledgerArtifact) : null,
+    recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
+      ? loadDetailedRecordArtifact(session.detailedRecordArtifact)
+      : null,
+  ]);
 
   return {
     session,
@@ -93,6 +107,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     recapLinks,
     worldChanges,
     worldChangeCount,
+    hasRecord: Boolean(session.ledgerArtifact ?? session.detailedRecordArtifact),
+    ledger,
+    detailedRecord,
     hasTranscript: Boolean(session.transcriptArtifact),
     canViewDetails: true,
     canRegenerate: access.isAdmin,

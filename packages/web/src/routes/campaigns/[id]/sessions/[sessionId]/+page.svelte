@@ -6,12 +6,13 @@
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import SessionRecap from "$lib/components/SessionRecap.svelte";
+  import SessionLedger from "$lib/components/SessionLedger.svelte";
   import WorldChanges from "$lib/components/WorldChanges.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
 
-  type SessionTab = "recap" | "world" | "transcript";
+  type SessionTab = "recap" | "record" | "world" | "transcript";
   type Neighbour = NonNullable<NonNullable<PageData["sequence"]>["previous"]>;
   type SessionStatus = PageData["session"]["status"];
 
@@ -19,6 +20,8 @@
   let sessionStatus = $derived(streamedStatus ?? data.session.status);
 
   function sessionTab(value: string | null): SessionTab {
+    // "summary" is the Detailed Record tab's name before the session ledger.
+    if (value === "record" || value === "summary") return "record";
     return value === "transcript" || value === "world" ? value : "recap";
   }
 
@@ -241,6 +244,14 @@
         aria-selected={activeTab === "recap"}
         class:active={activeTab === "recap"}>Recap</a
       >
+      {#if data.hasRecord}
+        <a
+          role="tab"
+          href="?tab=record"
+          aria-selected={activeTab === "record"}
+          class:active={activeTab === "record"}>Detailed Record</a
+        >
+      {/if}
       {#if data.worldChangeCount !== null}
         <a
           role="tab"
@@ -275,6 +286,16 @@
         <p class="empty">The bards have not yet composed this tale.</p>
       {/if}
     </div>
+
+    {#if data.hasRecord}
+      <div role="tabpanel" hidden={activeTab !== "record"}>
+        {#if data.ledger}
+          <SessionLedger ledger={data.ledger} world={data.world} />
+        {:else if data.detailedRecord}
+          <div class="prose">{@html renderMarkdown(data.detailedRecord)}</div>
+        {/if}
+      </div>
+    {/if}
 
     {#if data.worldChanges}
       <div role="tabpanel" hidden={activeTab !== "world"}>
