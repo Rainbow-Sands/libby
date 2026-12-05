@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { APICallError, NoObjectGeneratedError, type FlexibleSchema } from "ai";
+import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
 import { UnrecoverableTaskError } from "./errors.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM, TITLE_SYSTEM } from "./prompts.ts";
@@ -216,6 +216,23 @@ async function inferenceComplete(
   }
 }
 
+function schemaMismatchMessage(
+  target: ResolvedAiModel,
+  name: string,
+  error: NoObjectGeneratedError,
+): string {
+  // A validation error's message starts with the whole response; the issues
+  // that say which fields were wrong are on its cause.
+  const cause = TypeValidationError.isInstance(error.cause)
+    ? error.cause.cause instanceof Error
+      ? error.cause.cause.message
+      : error.cause.message
+    : error.cause instanceof Error
+      ? error.cause.message
+      : error.message;
+  return `${modelLabel(target)} returned ${name} output that does not match the schema: ${cause.slice(0, 1500)}`;
+}
+
 async function inferenceCompleteObject<T>(
   campaignId: string,
   prompt: string,
@@ -231,8 +248,11 @@ async function inferenceCompleteObject<T>(
     );
     return data.object;
   } catch (error) {
-    if (NoObjectGeneratedError.isInstance(error) && error.finishReason === "length") {
-      throw new UnrecoverableTaskError(TRUNCATED_MESSAGE);
+    if (NoObjectGeneratedError.isInstance(error)) {
+      if (error.finishReason === "length") throw new UnrecoverableTaskError(TRUNCATED_MESSAGE);
+      // The model answered but not in the requested shape. Retrying the same
+      // prompt rarely fixes that and repeats a long, costly call.
+      throw new UnrecoverableTaskError(schemaMismatchMessage(target, name, error));
     }
     throw rejectionError(error) ?? error;
   }

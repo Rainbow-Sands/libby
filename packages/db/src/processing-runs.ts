@@ -269,6 +269,7 @@ export async function completeProcessingRun(runId: string): Promise<boolean> {
       .update(processingRuns)
       .set({
         status: "done",
+        error: null,
         updatedAt: new Date(),
         finishedAt: new Date(),
       })
@@ -292,6 +293,26 @@ export async function failProcessingRun(runId: string, message: string): Promise
       .set({ status: "failed", activeRunId: null })
       .where(and(eq(sessions.id, run.sessionId), eq(sessions.activeRunId, runId)));
   });
+}
+
+// Keeps the latest retryable error on a run that is still going, so a run that
+// later runs out of retries can say what went wrong.
+export async function recordProcessingRunError(runId: string, message: string): Promise<void> {
+  await db
+    .update(processingRuns)
+    .set({ error: message, updatedAt: new Date() })
+    .where(
+      and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])),
+    );
+}
+
+// Fails a run whose job used up its retries, keeping the last recorded error.
+export async function exhaustProcessingRun(runId: string, message: string): Promise<void> {
+  const [run] = await db
+    .select({ error: processingRuns.error })
+    .from(processingRuns)
+    .where(eq(processingRuns.id, runId));
+  await failProcessingRun(runId, run?.error ? `${message}: ${run.error}` : message);
 }
 
 export async function startInferenceRegeneration(sessionId: string): Promise<string> {

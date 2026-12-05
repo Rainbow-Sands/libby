@@ -1,5 +1,5 @@
 import type { ResolvedAiModel } from "@rainbot/db";
-import { Output, streamText, type FlexibleSchema } from "ai";
+import { asSchema, Output, streamText, type FlexibleSchema } from "ai";
 import { languageModel } from "./ai/models.ts";
 
 export interface SummarizationCompletion {
@@ -49,9 +49,15 @@ export async function completeText(
   };
 }
 
+// OpenAI-compatible servers vary in how strictly they enforce response_format
+// (llama.cpp can skip the grammar when thinking is on), so the schema is also
+// spelled out in the system prompt for them.
+export async function schemaInstructions<T>(schema: FlexibleSchema<T>): Promise<string> {
+  const jsonSchema = await asSchema(schema).jsonSchema;
+  return `Respond with only a JSON object that matches this JSON schema exactly, using these field names:\n${JSON.stringify(jsonSchema)}`;
+}
+
 // Same as completeText, but the response is validated against a schema.
-// Providers with native structured output use it; the rest fall back to the
-// SDK's JSON instructions and parsing.
 export async function completeObject<T>(
   target: ResolvedAiModel,
   prompt: string,
@@ -63,7 +69,10 @@ export async function completeObject<T>(
   const selected = languageModel(target);
   const result = streamText({
     model: selected.model,
-    system,
+    system:
+      target.provider.kind === "openai-compatible"
+        ? `${system}\n\n${await schemaInstructions(schema)}`
+        : system,
     prompt,
     abortSignal,
     maxRetries: 0,

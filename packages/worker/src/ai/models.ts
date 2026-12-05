@@ -56,7 +56,15 @@ function modelFactory(provider: AiProviderConnection): ModelFactory {
       break;
     case "openai-compatible": {
       if (!baseURL) throw new Error(`Provider ${provider.name} has no base URL`);
-      factory = createOpenAICompatible({ name: COMPATIBLE, baseURL, apiKey, includeUsage: true });
+      factory = createOpenAICompatible({
+        name: COMPATIBLE,
+        baseURL,
+        apiKey,
+        includeUsage: true,
+        // Sends the JSON schema as response_format. llama.cpp, vLLM, and
+        // llama-swap all accept json_schema; without this the SDK drops it.
+        supportsStructuredOutputs: true,
+      });
       break;
     }
   }
