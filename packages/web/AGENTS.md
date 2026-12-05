@@ -64,13 +64,15 @@ flag so assertions don't fire during `vite build`. Never import server env (or
 browser (name matching and linking for world pages).
 
 Required vars: `DATABASE_URL`, `DISCORD_APPLICATION_ID`, `DISCORD_CLIENT_SECRET`,
-`SESSION_SECRET`, and `ORIGIN` (SvelteKit needs it for CSRF/form-action origin
-checks in production). Ask Libby uses `CHAT_PROVIDER` (`local`, `openai`, or
-`anthropic`), with separate API key, base URL, model, and reasoning settings from
-summarization. Local chat requires `CHAT_BASE_URL` and defaults to model
-`qwen3.6-35b-a3b` with a `2048`-token llama.cpp thinking budget. Cloud chat
-requires `CHAT_API_KEY` and `CHAT_MODEL`; it does not require any local inference
-or transcription URL.
+`SESSION_SECRET`, `SECRETS_KEY` (encrypts provider API keys), and `ORIGIN`
+(SvelteKit needs it for CSRF/form-action origin checks in production).
+
+AI providers and models are set under `/admin/ai`: providers
+(`providers/[id]`, `new` to add), default models per job, and per-campaign
+overrides (`campaigns/[campaignId]`). API keys are write-only: the browser
+only ever sees whether one is saved and its last four characters. Ask Libby
+resolves its model per request with `resolveAiModel("chat", campaignId)` and
+builds it with `languageModel` from `@rainbot/worker/ai`.
 
 The web service needs `S3_BUCKET_AUDIO` for manual ingestion and
 `S3_BUCKET_ARTIFACT` to read transcript/detailed-record tabs and Ask Libby

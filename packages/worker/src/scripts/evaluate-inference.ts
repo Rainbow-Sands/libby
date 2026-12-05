@@ -4,6 +4,10 @@
 //
 // Usage:
 //   pnpm --filter @rainbot/worker eval:inference <transcript.txt> [previous-recap.md]
+//     [--campaign <campaign-id>]
+//
+// It uses the recap model set on the admin page (the default, or a campaign's
+// override with --campaign), so it needs DATABASE_URL and SECRETS_KEY.
 //
 // The transcript is the text formatTranscriptForInference produces. An optional
 // previous recap stands in for the earlier session's notes. Writes
@@ -22,25 +26,31 @@ import {
   createWorldUpdate,
   type SessionMaterial,
 } from "../record-pipeline.ts";
+import { resolveAiModel, type ResolvedAiModel } from "@rainbot/db";
 import {
-  createStructuredSummarizationInference,
-  createSummarizationInference,
-  loadSummarizationConfig,
+  completeObject,
+  completeText,
   type SummarizationCompletion,
 } from "../summarization-inference.ts";
 
-const config = loadSummarizationConfig(process.env);
-const providerComplete = createSummarizationInference(config);
-const providerCompleteObject = createStructuredSummarizationInference(config);
-
-const transcriptPath = process.argv[2];
-const previousRecapPath = process.argv[3];
-if (!transcriptPath) {
+const args = process.argv.slice(2);
+const campaignFlag = args.indexOf("--campaign");
+const campaignId = campaignFlag >= 0 ? args.splice(campaignFlag, 2)[1] : undefined;
+const [transcriptPath, previousRecapPath] = args;
+if (!transcriptPath || (campaignFlag >= 0 && !campaignId)) {
   console.error(
-    "Usage: pnpm --filter @rainbot/worker eval:inference <transcript.txt> [previous-recap.md]",
+    "Usage: pnpm --filter @rainbot/worker eval:inference <transcript.txt> [previous-recap.md] [--campaign <id>]",
   );
   process.exit(1);
 }
+
+const resolved = await resolveAiModel("recaps", campaignId ?? null);
+if (!resolved) {
+  console.error("No recap model is set. Pick one under Admin › AI providers.");
+  process.exit(1);
+}
+const target: ResolvedAiModel = resolved;
+console.log(`Using ${target.provider.name}/${target.model} (${target.source})`);
 
 type Usage = Omit<SummarizationCompletion, "content" | "provider">;
 
@@ -78,7 +88,7 @@ async function stage<T>(
 function structured(label: string) {
   return <T>(prompt: string, system: string, schema: FlexibleSchema<T>, name: string) =>
     stage(label, prompt, async () => {
-      const data = await providerCompleteObject(prompt, system, schema, name);
+      const data = await completeObject(target, prompt, system, schema, name);
       return { ...data, result: data.object };
     });
 }
@@ -110,7 +120,7 @@ try {
   writeFileSync(`${base}.recap.md`, recap.markdown, "utf8");
 
   const title = await stage("Title", recap.markdown, async () => {
-    const data = await providerComplete(recap.markdown, TITLE_SYSTEM);
+    const data = await completeText(target, recap.markdown, TITLE_SYSTEM);
     return { ...data, result: normalizeTitle(stripCodeFence(data.content.trim())) };
   });
   writeFileSync(`${base}.title.txt`, title, "utf8");
@@ -130,3 +140,6 @@ try {
   console.error(`\nFailed: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 }
+
+// The database client keeps the process alive otherwise.
+process.exit();

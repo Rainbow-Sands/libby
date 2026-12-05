@@ -1,23 +1,15 @@
-import { error, fail, redirect } from "@sveltejs/kit";
+import { fail } from "@sveltejs/kit";
 import {
   SUBSCRIPTION_STATUSES,
-  isAdmin,
   listUsersForAdmin,
   setSubscriptionStatus,
   type SubscriptionStatus,
 } from "@rainbot/db";
+import { requireAdmin, requireAdminPage } from "$lib/server/admin";
 import type { Actions, PageServerLoad } from "./$types";
 
-async function requireAdmin(user: App.Locals["user"]): Promise<void> {
-  if (!user) throw error(401, "Please log in.");
-  if (!(await isAdmin(user.id))) throw error(403, "Only admins can see this page.");
-}
-
 export const load: PageServerLoad = async ({ locals, url }) => {
-  if (!locals.user) {
-    throw redirect(303, `/auth/login?returnTo=${encodeURIComponent(url.pathname)}`);
-  }
-  await requireAdmin(locals.user);
+  await requireAdminPage(locals.user, url);
   return { users: await listUsersForAdmin() };
 };
 

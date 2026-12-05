@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, type FlexibleSchema } from "ai";
 import { UnrecoverableTaskError } from "./errors.ts";
-import { SUMMARIZATION_CONFIG, TRANSCRIPTION_MODEL, TRANSCRIPTION_URL } from "./env.ts";
+import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM, TITLE_SYSTEM } from "./prompts.ts";
 import { stripCodeFence, normalizeTitle } from "./text.ts";
 import {
@@ -12,12 +12,10 @@ import {
   createWorldUpdate,
   type SessionMaterial,
 } from "./record-pipeline.ts";
-import {
-  createStructuredSummarizationInference,
-  createSummarizationInference,
-} from "./summarization-inference.ts";
+import { completeObject, completeText } from "./summarization-inference.ts";
 import {
   aliasReferencesSchema,
+  resolveAiModel,
   formatTranscriptForInference,
   getCampaignCast,
   getPreviousSessionNotes,
@@ -28,7 +26,9 @@ import {
   getWorldState,
   getWorldSummary,
   transcriptTableStats,
-  type AudioSegmentRef,
+  type AiJob,
+  type ResolvedAiModel,
+  type SegmentForTranscription,
   type CampaignCastMember,
   type RecapLink,
   type RecapSections,
@@ -47,9 +47,24 @@ interface WhisperResponse {
 
 const NO_SPEECH_THRESHOLD = 0.6;
 const LOGPROB_THRESHOLD = -1;
-const completeSummarization = createSummarizationInference(SUMMARIZATION_CONFIG);
-const completeStructuredSummarization =
-  createStructuredSummarizationInference(SUMMARIZATION_CONFIG);
+const JOB_LABELS: Record<AiJob, string> = {
+  recaps: "Recaps and world",
+  chat: "Ask Libby",
+  transcription: "Transcription",
+};
+
+// The model an admin picked for this job and campaign. Not having one is
+// retried like an outage, so picking one on the admin page lets queued work
+// continue.
+async function aiModel(job: AiJob, campaignId: string): Promise<ResolvedAiModel> {
+  const target = await resolveAiModel(job, campaignId);
+  if (!target) {
+    throw new Error(
+      `No model is set for ${JOB_LABELS[job]}. An admin can pick one under Admin › AI providers.`,
+    );
+  }
+  return target;
+}
 
 function audioMimeType(audioPath: string): string {
   switch (path.extname(audioPath).toLowerCase()) {
@@ -73,16 +88,25 @@ function audioMimeType(audioPath: string): string {
 
 export async function transcribeSegment(
   audioPath: string,
-  ref: AudioSegmentRef,
+  ref: SegmentForTranscription,
   signal?: AbortSignal,
 ): Promise<TranscriptSegment | null> {
   if (!existsSync(audioPath)) {
     throw new UnrecoverableTaskError(`Audio file not found for segment ${ref.segmentId}`);
   }
+  const target = await aiModel("transcription", ref.campaignId);
+  let endpoint: string;
+  try {
+    endpoint = transcriptionEndpoint(target.provider);
+  } catch (error) {
+    throw new Error(`${(error as Error).message}. Pick another transcription provider.`, {
+      cause: error,
+    });
+  }
   const form = new FormData();
   // Put the routing field first so OpenAI-compatible proxies can select a
   // backend before consuming the potentially large file part.
-  form.append("model", TRANSCRIPTION_MODEL);
+  form.append("model", target.model);
   form.append(
     "file",
     new Blob([new Uint8Array(readFileSync(audioPath))], {
@@ -95,16 +119,19 @@ export async function transcribeSegment(
   form.append("no_speech_thold", String(NO_SPEECH_THRESHOLD));
   form.append("response_format", "verbose_json");
 
-  const res = await fetch(TRANSCRIPTION_URL, {
+  const res = await fetch(endpoint, {
     method: "POST",
     body: form,
+    headers: target.provider.apiKey
+      ? { authorization: `Bearer ${target.provider.apiKey}` }
+      : undefined,
     signal,
   });
 
   if (!res.ok) {
     const responseBody = (await res.text()).trim();
     const detail = responseBody ? `: ${responseBody}` : "";
-    const message = `Transcription server returned ${res.status} ${res.statusText} for model ${TRANSCRIPTION_MODEL}${detail}`;
+    const message = `Transcription server returned ${res.status} ${res.statusText} for model ${modelLabel(target)}${detail}`;
     if (res.status >= 400 && res.status < 500) {
       throw new UnrecoverableTaskError(message);
     }
@@ -148,6 +175,13 @@ export async function transcribeSegment(
   return segment;
 }
 
+// Structured completions bound to one campaign's recap model, in the shape
+// record-pipeline expects.
+function campaignCompleteObject(campaignId: string) {
+  return <T>(prompt: string, system: string, schema: FlexibleSchema<T>, name: string) =>
+    inferenceCompleteObject(campaignId, prompt, system, schema, name);
+}
+
 // ── Post-session pipeline ─────────────────────────────────────────────────────
 
 function rejectionError(error: unknown): UnrecoverableTaskError | null {
@@ -162,11 +196,16 @@ function rejectionError(error: unknown): UnrecoverableTaskError | null {
 const TRUNCATED_MESSAGE =
   "Inference output reached the provider or model output limit and was truncated";
 
-async function inferenceComplete(prompt: string, system: string): Promise<string> {
+async function inferenceComplete(
+  campaignId: string,
+  prompt: string,
+  system: string,
+): Promise<string> {
+  const target = await aiModel("recaps", campaignId);
   try {
-    const data = await completeSummarization(prompt, system);
+    const data = await completeText(target, prompt, system);
     console.log(
-      `[inference] ${data.provider}/${data.model}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
+      `[inference] ${modelLabel(target)}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
     );
     if (data.finishReason === "length") throw new UnrecoverableTaskError(TRUNCATED_MESSAGE);
     const content = stripCodeFence(data.content.trim());
@@ -178,15 +217,17 @@ async function inferenceComplete(prompt: string, system: string): Promise<string
 }
 
 async function inferenceCompleteObject<T>(
+  campaignId: string,
   prompt: string,
   system: string,
   schema: FlexibleSchema<T>,
   name: string,
 ): Promise<T> {
+  const target = await aiModel("recaps", campaignId);
   try {
-    const data = await completeStructuredSummarization(prompt, system, schema, name);
+    const data = await completeObject(target, prompt, system, schema, name);
     console.log(
-      `[inference] ${data.provider}/${data.model} ${name}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
+      `[inference] ${modelLabel(target)} ${name}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
     );
     return data.object;
   } catch (error) {
@@ -254,11 +295,11 @@ export async function summarize(
   sessionId: string,
 ): Promise<SessionLedger> {
   const { material } = await sessionMaterial(transcript, campaignId, sessionId);
-  return createSessionLedger(material, inferenceCompleteObject);
+  return createSessionLedger(material, campaignCompleteObject(campaignId));
 }
 
-export async function generateTitle(recapText: string): Promise<string> {
-  return normalizeTitle(await inferenceComplete(recapText, TITLE_SYSTEM));
+export async function generateTitle(campaignId: string, recapText: string): Promise<string> {
+  return normalizeTitle(await inferenceComplete(campaignId, recapText, TITLE_SYSTEM));
 }
 
 export async function recap(
@@ -268,7 +309,11 @@ export async function recap(
   sessionId: string,
 ): Promise<{ markdown: string; recap: SessionRecap }> {
   const input = await sessionMaterial(transcript, campaignId, sessionId);
-  const { sections, markdown } = await createRecap(input.material, ledger, inferenceCompleteObject);
+  const { sections, markdown } = await createRecap(
+    input.material,
+    ledger,
+    campaignCompleteObject(campaignId),
+  );
   return {
     markdown,
     recap: { version: 1, sections, stats: transcriptTableStats(transcript, input.cast) },
@@ -289,7 +334,7 @@ export async function updateWorld(
   ]);
   const update = await createWorldUpdate(
     { world, corrections, cast, ledger, recap: recapSections },
-    inferenceCompleteObject,
+    campaignCompleteObject(campaignId),
   );
   return { update, cast };
 }
@@ -302,13 +347,17 @@ export async function linkRecap(
   sections: RecapSections,
 ): Promise<{ links: RecapLink[]; pageIds: Map<string, string> }> {
   const world = await getWorldSummary(campaignId, { through: startedAt });
-  const links = await createRecapLinks({ world, recap: sections }, inferenceCompleteObject);
+  const links = await createRecapLinks(
+    { world, recap: sections },
+    campaignCompleteObject(campaignId),
+  );
   return { links, pageIds: new Map(world.map((page) => [page.slug, page.id])) };
 }
 
 // Which other names of the given pages are references, by page slug. Only
 // names a page really has come back.
 export async function findAliasReferences(
+  campaignId: string,
   world: WorldPageSummary[],
 ): Promise<Map<string, string[]>> {
   const named = world.filter((page) => page.content.aliases.length);
@@ -320,6 +369,7 @@ export async function findAliasReferences(
     )
     .join("\n");
   const answer = await inferenceCompleteObject(
+    campaignId,
     prompt,
     ALIAS_REFERENCES_SYSTEM,
     aliasReferencesSchema,

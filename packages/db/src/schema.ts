@@ -12,10 +12,14 @@ import {
   uniqueIndex,
   uuid,
   varchar,
+  unique,
 } from "drizzle-orm/pg-core";
 import { sql, type SQLWrapper } from "drizzle-orm";
 import { SESSION_ARTIFACT_KINDS, type SessionArtifactKind } from "./artifacts.ts";
 import {
+  AI_JOBS,
+  AI_PROVIDER_KINDS,
+  AI_REASONING_EFFORTS,
   AUDIO_STATUSES,
   WORLD_UPDATE_STATUSES,
   RECAP_LINK_STATUSES,
@@ -26,6 +30,9 @@ import {
   SESSION_STATUSES,
   SUBSCRIPTION_STATUSES,
   TRANSCRIPTION_STATUSES,
+  type AiJob,
+  type AiProviderKind,
+  type AiReasoningEffort,
   type AudioStatus,
   type CampaignMemberRole,
   type NotificationStatus,
@@ -528,4 +535,57 @@ export const worldCorrections = pgTable(
     retiredAt: timestamp("retired_at"),
   },
   (t) => [index("world_corrections_campaign_idx").on(t.campaignId)],
+);
+
+// Where Libby sends AI requests. The API key is encrypted with SECRETS_KEY
+// (see secrets.ts); apiKeyHint keeps its last characters for the admin page.
+// discoveredModels is the provider's last model list; enabledModels are the
+// ones admins can pick, which may include IDs typed by hand.
+export const aiProviders = pgTable(
+  "ai_providers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: varchar("name", { length: 100 }).notNull(),
+    kind: varchar("kind", { length: 20 }).$type<AiProviderKind>().notNull(),
+    baseUrl: text("base_url"),
+    apiKeyCiphertext: text("api_key_ciphertext"),
+    apiKeyHint: varchar("api_key_hint", { length: 8 }),
+    discoveredModels: jsonb("discovered_models").$type<string[]>().notNull().default([]),
+    enabledModels: jsonb("enabled_models").$type<string[]>().notNull().default([]),
+    checkedAt: timestamp("checked_at", { withTimezone: true }),
+    checkError: text("check_error"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("ai_providers_name_idx").on(t.name),
+    check("ai_providers_kind_check", oneOf(t.kind, AI_PROVIDER_KINDS)),
+  ],
+);
+
+// The model each job uses. campaignId null is the default for every campaign;
+// a campaign row overrides that one job for that campaign.
+export const aiModelAssignments = pgTable(
+  "ai_model_assignments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "cascade" }),
+    job: varchar("job", { length: 20 }).$type<AiJob>().notNull(),
+    providerId: uuid("provider_id")
+      .references(() => aiProviders.id)
+      .notNull(),
+    model: varchar("model", { length: 200 }).notNull(),
+    reasoningEffort: varchar("reasoning_effort", { length: 10 }).$type<AiReasoningEffort>(),
+    updatedByUserId: varchar("updated_by_user_id", { length: 20 }).references(() => users.id),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (t) => [
+    unique("ai_model_assignments_scope_job_key").on(t.campaignId, t.job).nullsNotDistinct(),
+    index("ai_model_assignments_provider_idx").on(t.providerId),
+    check("ai_model_assignments_job_check", oneOf(t.job, AI_JOBS)),
+    check(
+      "ai_model_assignments_effort_check",
+      sql`${t.reasoningEffort} is null or ${oneOf(t.reasoningEffort, AI_REASONING_EFFORTS)}`,
+    ),
+  ],
 );

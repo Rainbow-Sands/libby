@@ -13,52 +13,6 @@ import {
   SESSION_LEDGER_SYSTEM,
   WORLD_UPDATE_SYSTEM,
 } from "./prompts.ts";
-import { loadSummarizationConfig } from "./summarization-inference.ts";
-
-test("loads a local summarization profile", () => {
-  const config = loadSummarizationConfig({
-    SUMMARIZATION_BASE_URL: "http://localhost:8080/v1/",
-  });
-
-  expect(config).toEqual({
-    provider: "local",
-    apiKey: undefined,
-    baseURL: "http://localhost:8080/v1",
-    model: "qwen3.6-35b-a3b",
-    reasoningEffort: undefined,
-    thinkingBudget: 8192,
-  });
-});
-
-test("loads an Anthropic summarization profile", () => {
-  const config = loadSummarizationConfig({
-    SUMMARIZATION_PROVIDER: "anthropic",
-    SUMMARIZATION_API_KEY: "secret",
-    SUMMARIZATION_MODEL: "claude-sonnet-5",
-    SUMMARIZATION_REASONING_EFFORT: "high",
-  });
-
-  expect(config.provider).toBe("anthropic");
-  expect(config.apiKey).toBe("secret");
-  expect(config.model).toBe("claude-sonnet-5");
-  expect(config.reasoningEffort).toBe("high");
-});
-
-test("requires a key and model for cloud summarization", () => {
-  expect(() => loadSummarizationConfig({ SUMMARIZATION_PROVIDER: "openai" })).toThrowError(
-    /SUMMARIZATION_API_KEY/,
-  );
-  expect(() =>
-    loadSummarizationConfig({
-      SUMMARIZATION_PROVIDER: "openai",
-      SUMMARIZATION_API_KEY: "secret",
-    }),
-  ).toThrowError(/SUMMARIZATION_MODEL/);
-});
-
-test("requires an explicit base URL for local summarization", () => {
-  expect(() => loadSummarizationConfig({})).toThrowError(/SUMMARIZATION_BASE_URL/);
-});
 
 test("ledger and recap each make one structured call with the earlier session's notes", async () => {
   const calls: { prompt: string; system: string; name: string }[] = [];

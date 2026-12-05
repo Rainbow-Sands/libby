@@ -1,5 +1,10 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { getCampaignReminder, getCampaignSettings, updateCampaignDetails } from "@rainbot/db";
+import {
+  getCampaignReminder,
+  getCampaignSettings,
+  listAiAssignmentsForCampaign,
+  updateCampaignDetails,
+} from "@rainbot/db";
 import { cleanName, requireCampaignManager } from "$lib/server/campaign-access";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -7,10 +12,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) {
     throw redirect(303, `/auth/login?returnTo=${encodeURIComponent(url.pathname)}`);
   }
-  const [, settings, reminder] = await Promise.all([
+  const [, settings, reminder, aiModels] = await Promise.all([
     requireCampaignManager(params.id, locals.user.id),
     getCampaignSettings(params.id),
     getCampaignReminder(params.id),
+    listAiAssignmentsForCampaign(params.id),
   ]);
   if (!settings) throw error(404, "Campaign not found.");
 
@@ -21,6 +27,13 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       description: settings.description,
       guildName: settings.guildName,
     },
+    // Read only here: admins set models under Admin › AI providers.
+    aiModels: aiModels.map(({ job, providerName, model, overridden }) => ({
+      job,
+      providerName,
+      model,
+      overridden,
+    })),
     reminderChannel: reminder
       ? (reminder.channelName ?? "the channel where /reminder was run")
       : null,

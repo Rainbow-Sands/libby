@@ -228,7 +228,7 @@ async function processCurrentStage(run: ProcessingRunData): Promise<void> {
     case "titling":
       if (!run.recap) throw new UnrecoverableTaskError(`Run ${run.id} has no recap`);
       if (
-        (await storeRunTitle(run.id, await generateTitle(run.recap))) &&
+        (await storeRunTitle(run.id, await generateTitle(run.campaignId, run.recap))) &&
         (await completeProcessingRun(run.id))
       ) {
         await enqueueWorldUpdate({ campaignId: run.campaignId });
