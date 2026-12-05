@@ -19,7 +19,9 @@ import {
   claimSegmentForTranscription,
   completeProcessingRun,
   completeSegmentTranscription,
+  exhaustProcessingRun,
   failProcessingRun,
+  recordProcessingRunError,
   failSegmentTranscription,
   getProcessingRun,
   getTranscriptSegments,
@@ -269,6 +271,9 @@ async function processRun(payload: AdvanceProcessingRunJob): Promise<void> {
       await failProcessingRun(payload.runId, errorMessage(failure));
       return;
     }
+    await recordProcessingRunError(payload.runId, errorMessage(failure)).catch((recordError) =>
+      console.error(`[worker] could not record error for run ${payload.runId}:`, recordError),
+    );
     throw failure;
   }
 }
@@ -464,7 +469,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     );
   });
   await boss.work<AdvanceProcessingRunJob>(JOB_QUEUES.advanceProcessingRunDead, async ([job]) => {
-    if (job) await failProcessingRun(job.data.runId, "Processing exhausted its retry limit");
+    if (job) await exhaustProcessingRun(job.data.runId, "Processing exhausted its retry limit");
   });
 
   await reconcilePendingJobs();

@@ -165,6 +165,8 @@ export {
   markNotificationComplete,
   markNotificationFailed,
   reconcilePendingJobs,
+  recordProcessingRunError,
+  exhaustProcessingRun,
   startInferenceRegeneration,
   storeAggregatedTranscript,
   storeRunLedger,
