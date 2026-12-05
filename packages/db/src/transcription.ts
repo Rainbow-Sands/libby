@@ -8,6 +8,7 @@ import type { TranscriptSegment } from "./transcript.ts";
 import type { AudioSegmentRef } from "./recording.ts";
 
 export interface SegmentForTranscription extends AudioSegmentRef {
+  campaignId: string;
   sessionId: string;
   runId: string;
   jobId: string;
@@ -50,10 +51,12 @@ export async function claimSegmentForTranscription(
       timestamp: sessionSegments.recordedAt,
       userId: sessionSegments.userId,
       username: sessionSegments.username,
+      campaignId: sql<string>`(select ${sessions.campaignId} from ${sessions} where ${sessions.id} = ${sessionSegments.sessionId})`,
     });
 
   if (!row) return null;
   return {
+    campaignId: row.campaignId,
     sessionId,
     runId,
     jobId,

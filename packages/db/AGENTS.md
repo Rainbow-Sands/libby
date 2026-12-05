@@ -41,6 +41,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   facts; `getWorldState` reads whole revisions and is for prompts.
 - `transcript.ts` — the `Transcript`/`TranscriptSegment` JSON shape stored in
   transcript artifacts, plus display and inference formatting transforms.
+- `ai-settings.ts` — AI providers and per-job model assignments (defaults and
+  campaign overrides), and `resolveAiModel`, which picks a job's model for a
+  campaign and decrypts the provider's key.
+- `secrets.ts` — AES-256-GCM encryption of provider API keys with
+  `SECRETS_KEY`, read lazily.
 - `index.ts` — the package's **public API**. Export anything other packages need
   from here; consumers import from `@rainbot/db`, never deep paths.
 

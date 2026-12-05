@@ -1,5 +1,6 @@
 <script lang="ts">
   import { enhance } from "$app/forms";
+  import AdminTabs from "$lib/components/AdminTabs.svelte";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import type { ActionData, PageData } from "./$types";
 
@@ -19,7 +20,8 @@
 
 <svelte:head><title>Admin — Libby</title></svelte:head>
 
-<Breadcrumbs items={[{ label: "Admin" }, { label: "Members" }]} />
+<Breadcrumbs items={[{ label: "Admin", href: "/admin" }, { label: "Members" }]} />
+<AdminTabs current="members" />
 
 <div class="panel">
   <h1>Members</h1>

@@ -23,8 +23,8 @@ generated session artifacts.
 - ffmpeg (for the Discord bot)
 - PostgreSQL
 - S3-compatible object storage
-- whisper.cpp server
-- A local or cloud language model provider
+- A transcription server with the OpenAI audio API (whisper.cpp, optionally behind llama-swap)
+- A local or cloud language model provider (Anthropic, OpenAI, or any OpenAI-compatible server)
 
 ## Setup
 
@@ -55,17 +55,18 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 
 ### Core and authentication
 
-| Variable                                            | Used by                          | Description                                                                  |
-| --------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------- |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | postgres, Docker Compose         | Creates PostgreSQL and constructs container `DATABASE_URL` values            |
-| `DATABASE_URL`                                      | db-migrate, discord, worker, web | PostgreSQL connection string                                                 |
-| `DISCORD_TOKEN`                                     | discord, worker                  | Bot token; worker uses it to post completed-session links                    |
-| `DISCORD_APPLICATION_ID`                            | discord, web                     | Discord application ID for commands and OAuth                                |
-| `DISCORD_CLIENT_SECRET`                             | web                              | Discord OAuth client secret                                                  |
-| `SESSION_SECRET`                                    | web                              | Secret used to sign login sessions                                           |
-| `ORIGIN`                                            | web, Docker Compose              | Public web origin; Compose also passes it to discord and worker as `WEB_URL` |
-| `WEB_URL`                                           | discord, worker                  | Public web origin used in Discord links; required when running locally       |
-| `BODY_SIZE_LIMIT`                                   | web                              | Maximum manual-upload request size; Compose defaults it to `10G`             |
+| Variable                                            | Used by                          | Description                                                                       |
+| --------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | postgres, Docker Compose         | Creates PostgreSQL and constructs container `DATABASE_URL` values                 |
+| `DATABASE_URL`                                      | db-migrate, discord, worker, web | PostgreSQL connection string                                                      |
+| `DISCORD_TOKEN`                                     | discord, worker                  | Bot token; worker uses it to post completed-session links                         |
+| `DISCORD_APPLICATION_ID`                            | discord, web                     | Discord application ID for commands and OAuth                                     |
+| `DISCORD_CLIENT_SECRET`                             | web                              | Discord OAuth client secret                                                       |
+| `SESSION_SECRET`                                    | web                              | Secret used to sign login sessions                                                |
+| `SECRETS_KEY`                                       | worker, web                      | Encrypts AI provider API keys saved on the admin page (`openssl rand -base64 32`) |
+| `ORIGIN`                                            | web, Docker Compose              | Public web origin; Compose also passes it to discord and worker as `WEB_URL`      |
+| `WEB_URL`                                           | discord, worker                  | Public web origin used in Discord links; required when running locally            |
+| `BODY_SIZE_LIMIT`                                   | web                              | Maximum manual-upload request size; Compose defaults it to `10G`                  |
 
 ### Audio and processing
 
@@ -78,29 +79,10 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 | `S3_FORCE_PATH_STYLE`        | discord, worker, web | Set to `true` when the storage provider requires path-style requests            |
 | `S3_REGION`                  | discord, worker, web | Object-storage region                                                           |
 | `S3_SECRET_ACCESS_KEY`       | discord, worker, web | Optional static secret; must be set with the access key                         |
-| `TRANSCRIPTION_URL`          | worker               | Complete transcription endpoint, such as `http://whisper-server:8080/inference` |
-| `TRANSCRIPTION_MODEL`        | worker               | Transcription model ID (default: `whisper-large-v3-turbo`)                      |
 | `TRANSCRIPTION_CONCURRENCY`  | worker               | Simultaneous activation transcriptions (default: `4`)                           |
 | `PROCESSING_CONCURRENCY`     | worker               | Sessions processed concurrently by one worker (default: `2`)                    |
 | `PROCESSING_MAX_ATTEMPTS`    | worker               | Maximum attempts for a session processing step before failure (default: `3`)    |
 | `TRANSCRIPTION_MAX_ATTEMPTS` | worker               | Maximum attempts for an activation transcription before failure (default: `8`)  |
-
-### Language-model inference
-
-| Variable                         | Used by | Description                                                                                         |
-| -------------------------------- | ------- | --------------------------------------------------------------------------------------------------- |
-| `SUMMARIZATION_PROVIDER`         | worker  | Detailed record, recap, and title provider: `local`, `openai`, or `anthropic` (default: `local`)    |
-| `SUMMARIZATION_API_KEY`          | worker  | Required for OpenAI and Anthropic; optional for local                                               |
-| `SUMMARIZATION_BASE_URL`         | worker  | Required for local; optional OpenAI or Anthropic endpoint override                                  |
-| `SUMMARIZATION_MODEL`            | worker  | Required for cloud providers; local default: `qwen3.6-35b-a3b`                                      |
-| `SUMMARIZATION_REASONING_EFFORT` | worker  | Optional cloud effort: `none`, `low`, `medium`, `high`, `xhigh`, or `max`; `minimal` is OpenAI-only |
-| `SUMMARIZATION_THINKING_BUDGET`  | worker  | Local llama.cpp reasoning budget (default: `8192`)                                                  |
-| `CHAT_PROVIDER`                  | web     | Session-chat provider: `local`, `openai`, or `anthropic` (default: `local`)                         |
-| `CHAT_API_KEY`                   | web     | Required for OpenAI and Anthropic; optional for local                                               |
-| `CHAT_BASE_URL`                  | web     | Required for local; optional OpenAI or Anthropic endpoint override                                  |
-| `CHAT_MODEL`                     | web     | Required for cloud providers; local default: `qwen3.6-35b-a3b`                                      |
-| `CHAT_REASONING_EFFORT`          | web     | Optional cloud effort: `none`, `low`, `medium`, `high`, `xhigh`, or `max`; `minimal` is OpenAI-only |
-| `CHAT_THINKING_BUDGET`           | web     | Local llama.cpp reasoning budget (default: `2048`)                                                  |
 
 Keep both buckets private. Transcript and session-ledger objects share the
 artifact bucket under separate session/run prefixes; recap and title stay in
@@ -112,6 +94,23 @@ manual-upload scratch files use each service's local temporary
 directory and are removed after upload; no shared filesystem is required.
 The web service needs artifact read access; the worker needs read/write access.
 
-Summarization and chat use independent provider profiles. Local thinking budgets
-accept `0` to disable thinking, a positive token limit, or `-1` for unlimited.
-Cloud providers use their corresponding reasoning-effort setting.
+## AI providers and models
+
+AI providers and models are set by an admin in the web app under
+**Admin › AI providers**, not in environment variables. A provider is
+Anthropic, OpenAI, or any OpenAI-compatible server (llama-swap, llama.cpp,
+vLLM, Ollama, OpenRouter) with a base URL and an optional API key. Keys are
+encrypted with `SECRETS_KEY`; changing it means entering the keys again.
+
+Each job has a default model, and a campaign can override any of them:
+
+- **Recaps and world**: session ledger, recap, title, world updates, recap links.
+- **Ask Libby**: the chat pane.
+- **Transcription**: posts each clip to the provider's
+  `/audio/transcriptions` endpoint, so it needs an OpenAI-compatible provider.
+
+A job's thinking setting maps to Anthropic's adaptive thinking effort, OpenAI's
+reasoning effort, or a llama.cpp thinking budget for OpenAI-compatible servers
+(`none` is 0 tokens, `low` 2048, `medium` 8192, `high` 16384, `xhigh` 32768,
+`max` unlimited). Work that runs while a job has no model fails and can be
+retried from the session page once one is set.

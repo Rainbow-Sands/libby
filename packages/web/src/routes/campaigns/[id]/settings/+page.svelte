@@ -1,6 +1,7 @@
 <script lang="ts">
   import { enhance } from "$app/forms";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
+  import { AI_JOB_LABELS, AI_JOB_ORDER } from "$lib/ai-settings";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -59,7 +60,37 @@
   {/if}
 </div>
 
+<div class="panel ai">
+  <h2>AI models</h2>
+  <ul>
+    {#each AI_JOB_ORDER as job (job)}
+      {@const model = data.aiModels.find((entry) => entry.job === job)}
+      <li>
+        {AI_JOB_LABELS[job].name}:
+        {#if model}
+          <strong>{model.providerName} · {model.model}</strong>
+          <span class="muted">{model.overridden ? "(set by an admin for this campaign)" : "(server default)"}</span>
+        {:else}
+          <span class="muted">not set up yet</span>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+  <p class="muted">Only an admin can change these.</p>
+</div>
+
 <style>
+  .ai {
+    margin-top: 1.25rem;
+  }
+  .ai h2,
+  .ai p {
+    margin: 0 0 0.5rem;
+  }
+  .ai ul {
+    margin: 0 0 0.5rem;
+    padding-left: 1.2rem;
+  }
   form {
     display: grid;
     gap: 1rem;

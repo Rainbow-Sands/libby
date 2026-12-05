@@ -1,0 +1,143 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAI } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import type { SharedV4ProviderOptions as ProviderOptions } from "@ai-sdk/provider";
+import type {
+  AiJob,
+  AiProviderConnection,
+  AiProviderKind,
+  AiReasoningEffort,
+  ResolvedAiModel,
+} from "@rainbot/db";
+import type { LanguageModel } from "ai";
+
+// Builds AI SDK models from the providers and models admins configure. Every
+// provider kind maps onto one AI SDK provider package; "openai-compatible"
+// covers llama-swap, llama.cpp, vLLM, Ollama, OpenRouter and the like.
+
+export const DEFAULT_BASE_URLS: Partial<Record<AiProviderKind, string>> = {
+  anthropic: "https://api.anthropic.com/v1",
+  openai: "https://api.openai.com/v1",
+};
+
+// The provider name of OpenAI-compatible models, which keys their
+// providerOptions.
+const COMPATIBLE = "compatible";
+
+export function providerBaseUrl(provider: Pick<AiProviderConnection, "kind" | "baseUrl">) {
+  const configured = provider.baseUrl?.trim().replace(/\/+$/, "");
+  return configured || DEFAULT_BASE_URLS[provider.kind];
+}
+
+type ModelFactory = (model: string) => LanguageModel;
+
+// One SDK provider per saved provider version, so a changed key or address
+// takes effect on the next request without restarting.
+const factories = new Map<string, ModelFactory>();
+
+function modelFactory(provider: AiProviderConnection): ModelFactory {
+  const key = `${provider.id}:${provider.updatedAt.getTime()}`;
+  const cached = factories.get(key);
+  if (cached) return cached;
+
+  for (const existing of factories.keys()) {
+    if (existing.startsWith(`${provider.id}:`)) factories.delete(existing);
+  }
+
+  const apiKey = provider.apiKey ?? undefined;
+  const baseURL = providerBaseUrl(provider);
+  let factory: ModelFactory;
+  switch (provider.kind) {
+    case "anthropic":
+      factory = createAnthropic({ apiKey, baseURL });
+      break;
+    case "openai":
+      factory = createOpenAI({ apiKey, baseURL });
+      break;
+    case "openai-compatible": {
+      if (!baseURL) throw new Error(`Provider ${provider.name} has no base URL`);
+      factory = createOpenAICompatible({ name: COMPATIBLE, baseURL, apiKey, includeUsage: true });
+      break;
+    }
+  }
+  factories.set(key, factory);
+  return factory;
+}
+
+// llama.cpp takes a token budget rather than an effort level. -1 is unlimited.
+export const THINKING_BUDGETS: Record<AiReasoningEffort, number> = {
+  none: 0,
+  minimal: 1024,
+  low: 2048,
+  medium: 8192,
+  high: 16384,
+  xhigh: 32768,
+  max: -1,
+};
+
+// Budgets used when an OpenAI-compatible job leaves thinking at its default.
+const DEFAULT_THINKING_BUDGETS: Record<AiJob, number> = {
+  recaps: 8192,
+  chat: 2048,
+  transcription: 0,
+};
+
+function providerOptions(target: ResolvedAiModel): ProviderOptions | undefined {
+  const effort = target.reasoningEffort;
+  switch (target.provider.kind) {
+    case "anthropic":
+      if (!effort) return undefined;
+      if (effort === "none") return { anthropic: { thinking: { type: "disabled" } } };
+      // Anthropic has no "minimal"; low is the nearest.
+      return {
+        anthropic: {
+          thinking: { type: "adaptive" },
+          effort: effort === "minimal" ? "low" : effort,
+        },
+      };
+    case "openai":
+      return effort ? { openai: { reasoningEffort: effort } } : undefined;
+    case "openai-compatible": {
+      const budget = effort ? THINKING_BUDGETS[effort] : DEFAULT_THINKING_BUDGETS[target.job];
+      return {
+        [COMPATIBLE]: {
+          thinking_budget_tokens: budget,
+          chat_template_kwargs: { enable_thinking: budget !== 0 },
+        },
+      };
+    }
+  }
+}
+
+export interface LanguageModelSettings {
+  model: LanguageModel;
+  providerOptions?: ProviderOptions;
+  temperature?: number;
+}
+
+export function languageModel(target: ResolvedAiModel): LanguageModelSettings {
+  if (target.job === "transcription") {
+    throw new Error("Transcription models are not language models");
+  }
+  return {
+    model: modelFactory(target.provider)(target.model),
+    providerOptions: providerOptions(target),
+    // Local models wander at their default temperature; recaps stay factual.
+    temperature:
+      target.provider.kind === "openai-compatible" && target.job === "recaps" ? 0.15 : undefined,
+  };
+}
+
+// The OpenAI audio transcription endpoint of a provider. Anthropic has none.
+export function transcriptionEndpoint(provider: AiProviderConnection): string {
+  const baseURL = providerBaseUrl(provider);
+  if (provider.kind === "anthropic" || !baseURL) {
+    throw new Error(`Provider ${provider.name} can't transcribe audio`);
+  }
+  return `${baseURL}/audio/transcriptions`;
+}
+
+// A short label for logs and errors, such as "Home GPU/qwen3.6-35b-a3b".
+export function modelLabel(target: ResolvedAiModel): string {
+  return `${target.provider.name}/${target.model}`;
+}

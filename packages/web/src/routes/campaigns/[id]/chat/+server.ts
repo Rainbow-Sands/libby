@@ -8,6 +8,7 @@ import {
   getWorldSummary,
   listWorldCorrections,
   listWorldSessions,
+  resolveAiModel,
 } from "@rainbot/db";
 import {
   loadDetailedRecordArtifact,
@@ -30,11 +31,8 @@ import {
   parseChatContext,
   type SessionViewMaterial,
 } from "$lib/server/campaign-chat";
-import { createChatInference } from "$lib/server/chat-inference";
-import { CHAT_INFERENCE_CONFIG } from "$lib/server/env";
+import { languageModel } from "@rainbot/worker/ai";
 import type { RequestHandler } from "./$types";
-
-const chatInference = createChatInference(CHAT_INFERENCE_CONFIG);
 
 export const POST: RequestHandler = async ({ params, locals, request }) => {
   if (!locals.user) throw error(401, "You must be logged in.");
@@ -45,15 +43,23 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
   }
   const context = parseChatContext(body.context);
 
-  const [access, campaignName, cast, allSessions, corrections] = await Promise.all([
+  const [access, campaignName, cast, allSessions, corrections, target] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),
     getCampaignName(params.id),
     getCampaignCast(params.id),
     listWorldSessions(params.id),
     listWorldCorrections(params.id),
+    resolveAiModel("chat", params.id),
   ]);
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
   if (!campaignName) throw error(404, "Campaign not found.");
+  if (!target) {
+    throw error(
+      503,
+      "Ask Libby has no model yet. An admin can pick one under Admin › AI providers.",
+    );
+  }
+  const chatModel = languageModel(target);
   // A page viewed as of a session gets answers from what was known by then:
   // the world, the sessions and the tools all stop at that session.
   const asOf =
@@ -114,7 +120,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 
   const tools = campaignChatTools({ campaignId: params.id, sessions, loadSession, cast });
   const result = streamText({
-    model: chatInference.model,
+    model: chatModel.model,
     system: [
       buildCampaignSystem({ campaignName, cast, sessions, world, corrections }),
       buildViewSystem(view, sessionMaterial),
@@ -122,7 +128,8 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     messages: await convertToModelMessages(body.messages, { tools }),
     tools,
     stopWhen: CHAT_STOP,
-    providerOptions: chatInference.providerOptions,
+    providerOptions: chatModel.providerOptions,
+    temperature: chatModel.temperature,
   });
 
   return createUIMessageStreamResponse({

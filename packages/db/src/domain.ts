@@ -54,3 +54,24 @@ export type WorldUpdateStatus = ValueOf<typeof WORLD_UPDATE_STATUSES>;
 
 export const RECAP_LINK_STATUSES = ["done", "failed"] as const;
 export type RecapLinkStatus = ValueOf<typeof RECAP_LINK_STATUSES>;
+
+// A provider is where Libby sends AI requests. "openai-compatible" covers any
+// server with the OpenAI HTTP API (llama-swap, llama.cpp, vLLM, OpenRouter…).
+export const AI_PROVIDER_KINDS = ["anthropic", "openai", "openai-compatible"] as const;
+export type AiProviderKind = ValueOf<typeof AI_PROVIDER_KINDS>;
+
+// The jobs Libby picks a model for. "recaps" covers every post-session
+// language-model step (ledger, recap, title, world update, recap links).
+export const AI_JOBS = ["recaps", "chat", "transcription"] as const;
+export type AiJob = ValueOf<typeof AI_JOBS>;
+
+export const AI_REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+export type AiReasoningEffort = ValueOf<typeof AI_REASONING_EFFORTS>;

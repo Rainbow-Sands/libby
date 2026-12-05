@@ -10,7 +10,10 @@ conventions.
 - `pipeline.ts` — public recording/regeneration transitions used by Discord/web.
 - `tasks.ts` — whisper and inference calls.
 - `prompts.ts` / `text.ts` — shared prompts and response cleanup.
-- `summarization-inference.ts` — local/OpenAI/Anthropic provider configuration.
+- `summarization-inference.ts` — text and structured completions with a resolved model.
+- `ai/` — exported as `@rainbot/worker/ai` for the web app too: builds AI SDK
+  models from the admin's providers (`models.ts`) and lists a provider's
+  models (`discovery.ts`). Free of worker env so the web app can import it.
 - `scripts/evaluate-inference.ts` — standalone ledger/recap/title pipeline harness.
 - `scripts/backfill-recaps.ts` — queues a campaign recap backfill, which then
   builds the campaign's world.
@@ -145,7 +148,9 @@ when its session began. A session whose regeneration fails becomes
 the world update chain, so the same command builds a campaign's world from
 its whole history.
 
-`TRANSCRIPTION_URL` is the complete whisper request URL.
-`SUMMARIZATION_PROVIDER` selects `local`, `openai`, or `anthropic`; cloud
-providers require `SUMMARIZATION_API_KEY` and `SUMMARIZATION_MODEL`. Local
-summarization requires `SUMMARIZATION_BASE_URL`.
+Models are not configured by environment. Each call resolves its job's model
+for the campaign with `resolveAiModel` (`@rainbot/db`): the campaign's
+override, else the admin's default. A job with no model throws an ordinary
+error so pg-boss retries it. Transcription posts to the provider's
+`<base URL>/audio/transcriptions`. The worker needs `SECRETS_KEY` to decrypt
+provider API keys.

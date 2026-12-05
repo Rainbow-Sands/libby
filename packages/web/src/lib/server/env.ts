@@ -1,6 +1,5 @@
 import { building } from "$app/environment";
 import { env } from "$env/dynamic/private";
-import { loadChatInferenceConfig } from "$lib/server/chat-inference";
 
 function get(name: string, fallback?: string): string {
   const value = env[name];
@@ -17,4 +16,6 @@ export const SESSION_SECRET = get("SESSION_SECRET");
 export const S3_BUCKET_ARTIFACT = get("S3_BUCKET_ARTIFACT");
 export const S3_BUCKET_AUDIO = get("S3_BUCKET_AUDIO");
 export const S3_REGION = get("S3_REGION");
-export const CHAT_INFERENCE_CONFIG = loadChatInferenceConfig(env, !building);
+// Encrypts the provider API keys saved on the admin page. @rainbot/db reads it
+// from process.env; asserting it here fails fast at startup.
+export const SECRETS_KEY = get("SECRETS_KEY");

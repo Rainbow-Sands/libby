@@ -51,7 +51,7 @@ try {
 
   if (flags.has("--sort-names")) {
     for (const campaign of campaigns) {
-      const references = await findAliasReferences(await getWorldSummary(campaign.id));
+      const references = await findAliasReferences(campaign.id, await getWorldSummary(campaign.id));
       for (const [slug, names] of references) {
         console.log(`${campaign.name} / ${slug}: ${names.map((name) => `"${name}"`).join(", ")}`);
       }

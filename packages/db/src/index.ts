@@ -304,3 +304,30 @@ export {
   type WorldEditRow,
 } from "./world-edits.ts";
 export { formatRecapFields, type RecapChange } from "./recap-edits.ts";
+export {
+  AI_JOBS,
+  AI_PROVIDER_KINDS,
+  AI_REASONING_EFFORTS,
+  type AiJob,
+  type AiProviderKind,
+  type AiReasoningEffort,
+} from "./domain.ts";
+export {
+  createAiProvider,
+  deleteAiProvider,
+  getAiProvider,
+  getAiProviderConnection,
+  listAiAssignments,
+  listAiAssignmentsForCampaign,
+  listAiProviders,
+  recordAiProviderCheck,
+  resolveAiModel,
+  setAiAssignments,
+  updateAiProvider,
+  type AiAssignment,
+  type AiAssignmentInput,
+  type AiProviderConnection,
+  type AiProviderInput,
+  type AiProviderSummary,
+  type ResolvedAiModel,
+} from "./ai-settings.ts";
