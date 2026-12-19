@@ -856,7 +856,9 @@ export async function splitTrackOne(job: SplitTrackJob, signal?: AbortSignal): P
     await splitTrack(job, signal);
   } catch (error) {
     const failure = asError(error);
-    if (failure instanceof UnrecoverableTaskError) {
+    // A job stopped by a shutdown or a restart never writes the track off:
+    // ffmpeg may have died with it. The job goes back to the queue.
+    if (failure instanceof UnrecoverableTaskError && !signal?.aborted) {
       console.error(`[tracks] session ${job.sessionId} track ${job.segmentId} failed:`, failure);
       await failTrackSplit(job, TRACK_SPLIT_UNREADABLE);
       return;

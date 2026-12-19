@@ -142,7 +142,8 @@ describe.each([
     const result = (await action(event(ADMIN))) as { status: number; data: { message: string } };
     expect(result.status).toBe(409);
     expect(result.data.message).toBe(UNSPLIT_TRACKS_REFUSAL);
-    expect(result.data.message).toMatch(/^Libby couldn't/);
+    // True whether the split gave up or the run failed before it was done.
+    expect(result.data.message).toMatch(/^Libby never cut some players' recordings/);
     expect(db.hasUnsplitTracks).toHaveBeenCalledWith(SESSION);
     expect(request).not.toHaveBeenCalled();
   });

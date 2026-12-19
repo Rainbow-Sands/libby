@@ -1059,6 +1059,17 @@ describe("splitTrackOne", () => {
     expect(db.failTrackSplit).toHaveBeenCalledWith(job, TRACK_SPLIT_UNREADABLE);
   });
 
+  it("never writes a track off when its job was stopped by a shutdown", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    tracks.splitTrack.mockRejectedValueOnce(
+      new UnrecoverableTaskError("ffmpeg failed: Exiting normally, received signal 15."),
+    );
+    // Back to the queue, which releases it without spending an attempt.
+    await expect(splitTrackOne(job, stop.signal)).rejects.toThrow("received signal");
+    expect(db.failTrackSplit).not.toHaveBeenCalled();
+  });
+
   it.each(["silencedetect", "cut"] as const)(
     "leaves a %s failure to pg-boss's retries",
     async (step) => {

@@ -215,9 +215,10 @@ const KNOWN_FAILURES: KnownFailure[] = [
 
 // Why the session page won't transcribe a per-player session again while a
 // player's track never became clips (hasUnsplitTracks): it would finish
-// without that player's lines.
+// without that player's lines. True whether the split gave up or the run
+// failed for another reason before it was done.
 export const UNSPLIT_TRACKS_REFUSAL =
-  "Libby couldn't cut every player's recording into lines, so running this again would leave players out. Upload the session again instead.";
+  "Libby never cut some players' recordings into lines, so running this again would leave them out. Upload the session again instead.";
 
 // Every failure says this: only a site admin can retry a failed session, and
 // the admin failures page lists them all.

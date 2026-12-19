@@ -32,6 +32,15 @@ describe("isMediaFailure", () => {
   });
 
   it.each([
+    "Exiting normally, received signal 15.",
+    "Exiting normally, received signal 2.",
+    "Received > 3 system signals, hard exiting.",
+  ])("is not when ffmpeg caught a signal and exited 255 by itself: %s", (stderr) => {
+    // A deploy stopping the worker: no `signal` on the error, only this line.
+    expect(isMediaFailure(exited(255, `original.flac: some output\n${stderr}`))).toBe(false);
+  });
+
+  it.each([
     "audio.wav: No space left on device",
     "Error writing trailer of audio.wav: Disk quota exceeded",
     "original.flac: Input/output error",

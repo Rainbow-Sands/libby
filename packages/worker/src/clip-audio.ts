@@ -30,13 +30,17 @@ export async function ffmpeg(args: string[], loglevel = "error"): Promise<string
   }
 }
 
-// What ffmpeg's stderr says when the machine, not the file, was the problem.
+// What ffmpeg's stderr says when the machine, not the file, was the problem,
+// or when ffmpeg caught SIGINT or SIGTERM itself (a deploy stopping the
+// worker): it then exits 255 with no signal, saying "Exiting normally,
+// received signal 15." or "Received > 3 system signals, hard exiting.".
 const SYSTEM_FAILURE =
-  /No space left on device|Disk quota exceeded|Input\/output error|Read-only file system|Cannot allocate memory|Too many open files|Resource temporarily unavailable|Broken pipe/i;
+  /No space left on device|Disk quota exceeded|Input\/output error|Read-only file system|Cannot allocate memory|Too many open files|Resource temporarily unavailable|Broken pipe|received signal|system signals/i;
 
 // Whether ffmpeg ran to the end and refused the file: it exited by itself with
 // a non-zero status, and not because the disk, memory or file handles ran
-// out. A process killed by a signal (the OOM killer, a shutdown), one that
+// out. A process killed by a signal (the OOM killer, a shutdown) or that
+// caught one and exited by itself, one that
 // never started (a string `code` such as ENOENT) or overflowed its output
 // buffer, or a disk or I/O error is about this attempt, not the file.
 export function isMediaFailure(error: unknown): boolean {
