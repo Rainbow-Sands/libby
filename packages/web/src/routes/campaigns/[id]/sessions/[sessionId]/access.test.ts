@@ -312,6 +312,20 @@ describe("action retryWorldUpdate", () => {
     expect(await call(action, null)).toMatchObject({ kind: "error", status: 401 });
   });
 
+  it("says to retry after a regeneration rather than that the session is unfinished", async () => {
+    session.current = sessionRow({ status: "done", regeneration: REGENERATION });
+    vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({
+      kind: "session-unfinished",
+    });
+    expect(await call(action, ADMIN)).toMatchObject({
+      kind: "fail",
+      status: 409,
+      data: {
+        message: "Libby is regenerating this session. Retry the world update once that finishes.",
+      },
+    });
+  });
+
   it("explains when later sessions already built on the world", async () => {
     vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({ kind: "later-sessions" });
     expect(await call(action, ADMIN)).toMatchObject({ kind: "fail", status: 409 });

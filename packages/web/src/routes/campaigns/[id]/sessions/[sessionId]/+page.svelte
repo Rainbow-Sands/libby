@@ -6,6 +6,7 @@
   import {
     failedRegenerationNote,
     recapEmptyText,
+    regenerationBanner,
     sessionState,
     sessionTitle,
   } from "$lib/sessions";
@@ -67,6 +68,7 @@
   let progress = $derived(
     sessionState({ status: sessionStatus, waitingFor, step: regeneration?.step ?? null }),
   );
+  let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor));
 
   function sessionTab(value: string | null): SessionTab {
     // "summary" is the Detailed Record tab's name before the session ledger.
@@ -119,6 +121,14 @@
 
   function formatClock(d: Date | string): string {
     return new Date(d).toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" });
+  }
+
+  // A run held for days started on another day; say which.
+  function formatStarted(d: Date | string): string {
+    const date = new Date(d);
+    if (date.toDateString() === new Date(now).toDateString()) return formatClock(date);
+    const day = date.toLocaleDateString("en-CA", { month: "short", day: "numeric" });
+    return `${day}, ${formatClock(date)}`;
   }
 
   function formatSoFar(from: Date | string): string {
@@ -338,21 +348,23 @@
     {#if form?.message}
       <p class="error" role="alert">{form.message}</p>
     {/if}
-    {#if data.failedRegeneration && sessionStatus === "done"}
+    {#if regeneration && regenerationNotice}
+      <!-- A regeneration of a finished session: the recap and tabs stay. -->
+      <div class="live-banner regenerating" class:held={regenerationNotice.held} role="status">
+        <span class="live-state"
+          ><span class="live-dot" aria-hidden="true"></span>{regenerationNotice.label}</span
+        >
+        <span class="live-facts">Started {formatStarted(regeneration.startedAt)}</span>
+        <span class="live-note">{regenerationNotice.note}</span>
+      </div>
+    {:else if data.failedRegeneration && sessionStatus === "done"}
       <p class="partial" role="status">
         <strong>Not regenerated.</strong>
         {failedRegenerationNote(data.failedRegeneration.kind)}
       </p>
-    {:else if regeneration?.step === "summarizing"}
-      <!-- Placeholder until the regeneration banner lands. -->
-      <p class="muted">Regeneration is running. Refresh this page to see its progress.</p>
-    {:else if regeneration?.step === "transcribing"}
-      <p class="muted">
-        Transcript regeneration is running. Refresh this page to see its progress.
-      </p>
     {/if}
 
-    {#if progress.phase === "on_hold" || progress.holdNotice}
+    {#if !regeneration && (progress.phase === "on_hold" || progress.holdNotice)}
       <p class="partial" role="status">
         <strong>On hold.</strong>
         {progress.holdNotice ?? progress.note}
@@ -440,6 +452,7 @@
         active={activeTab === "transcript"}
         status={sessionStatus}
         {waitingFor}
+        step={regeneration?.step ?? null}
         recap={data.session.recapSections}
         onstatus={(status, waiting) => {
           streamedStatus = status;
@@ -583,6 +596,9 @@
     color: var(--accent-bright);
     background: color-mix(in srgb, var(--accent-bright) 14%, transparent);
   }
+  .live-banner.regenerating {
+    margin-bottom: 1rem;
+  }
   .live-banner {
     display: flex;
     flex-wrap: wrap;
@@ -613,7 +629,8 @@
     color: var(--warn);
   }
   /* The hold's reason is a sentence; read it from the left, under the label. */
-  .live-banner.held .live-note {
+  .live-banner.held .live-note,
+  .live-banner.regenerating .live-note {
     flex-basis: 100%;
     margin-left: 0;
   }

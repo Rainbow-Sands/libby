@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
   import type { AiWaitReason, SessionRecap, SessionStatus } from "@rainbot/db";
-  import { transcriptNote } from "$lib/sessions";
+  import { transcriptNote, type SessionStep } from "$lib/sessions";
   import { speakerHue } from "$lib/speakers";
   import {
     formatDuration,
@@ -25,6 +25,7 @@
     active,
     status,
     waitingFor = null,
+    step = null,
     recap = null,
     voices = $bindable(0),
     onstatus,
@@ -38,6 +39,8 @@
     // Why Libby is holding the session, if it is; the note under the lines
     // follows the same state as the page's banner.
     waitingFor?: AiWaitReason | null;
+    // The step of a regeneration of a finished session, which stays done.
+    step?: SessionStep | null;
     // The finished session's recap, for epic moments and timeline markers.
     recap?: SessionRecap | null;
     // How many people have spoken, for the live page's banner.
@@ -100,9 +103,9 @@
   let timeline = $state<TranscriptTimelineBand[] | null>(null);
   let live = $state(false);
   // Under the lines while more may come, and in place of them when none have.
-  let liveNote = $derived(status ? transcriptNote({ status, waitingFor }, true) : null);
+  let liveNote = $derived(status ? transcriptNote({ status, waitingFor, step }, true) : null);
   let emptyNote = $derived(
-    status ? transcriptNote({ status, waitingFor }, false) : { text: "Not yet available.", listening: false },
+    status ? transcriptNote({ status, waitingFor, step }, false) : { text: "Not yet available.", listening: false },
   );
   let loaded = $state(false);
   let failed = $state(false);
@@ -806,6 +809,10 @@
             machine-generated, may contain errors</span
           >
         </header>
+        <!-- A finished transcript has a note only while a regeneration runs. -->
+        {#if liveNote}
+          <p class="regenerating" role="status">{liveNote.text}</p>
+        {/if}
       {/if}
 
       <div class="speaker-key" class:live aria-label="Speakers in this transcript">
@@ -1422,6 +1429,11 @@
   }
   .moment strong {
     font-weight: 600;
+  }
+  .regenerating {
+    margin: 0 0 0.75rem;
+    font-size: 0.9rem;
+    color: var(--ink-soft);
   }
   .listening {
     display: flex;
