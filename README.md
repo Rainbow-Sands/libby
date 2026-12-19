@@ -220,7 +220,9 @@ the web app (`docker-compose.yml` does), or the bot never pauses a campaign.
 
 Upgrading keeps everyone running: migration `0051_dm_subscriptions` gives
 every existing DM (and everyone an admin had set to active) free access for
-good, recorded in the audit trail as grandfathered.
+good, recorded in the audit trail as grandfathered. Free access includes opening
+campaigns, so an existing DM who wasn't set to active can now open more, even
+with billing off.
 
 ### Billing (Paddle)
 
