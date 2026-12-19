@@ -23,7 +23,14 @@ vi.mock("./clip-files.ts", () => clipFiles);
 const { recoverSessions } = await import("./recovery.ts");
 
 function recoverable(id: string, status: "recording" | "closing" = "closing") {
-  return { id, channelId: `channel-${id}`, sessionDir: `/media/${id}`, runId: `run-${id}`, status };
+  return {
+    id,
+    channelId: `channel-${id}`,
+    sessionDir: `/media/${id}`,
+    runId: `run-${id}`,
+    status,
+    startedAt: new Date("2026-01-01T00:00:00.000Z"),
+  };
 }
 
 function voiceChannel(id: string) {
