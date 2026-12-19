@@ -52,8 +52,6 @@ for workspace-wide conventions.
 - A session Libby is holding, for the AI settings or a provider it can't
   reach, shows an "On hold" notice with the reason (`sessionWaitNotice` in
   `$lib/sessions`); the hold clears itself, so there is nothing to click.
-  Retrying failed clips and regenerating are in the manage menu, for site
-  admins only (`canRegenerate`, and each action checks `isAdmin`).
 - The session page's ⋯ menu offers the campaign's DM and admins "Delete
   session…": a dialog confirms, listing the world rollback and the Ask Libby
   changes it undoes (or says why Libby can't), and the `delete`
@@ -61,6 +59,41 @@ for workspace-wide conventions.
   stored audio and artifacts (`$lib/server/session-deletion`). The form sends
   the ids of the changes it listed (`edit`), so a change applied while the
   dialog was open stops the delete and the dialog shows the new list.
+- The session page's manage menu (regenerate recap and title, regenerate
+  transcript, transcribe failed clips again, run a failed world update
+  again) and the failure panel's action are for site admins only
+  (`users.is_admin`, checked again by each action). A campaign's DM and its
+  players don't see them.
+- Nothing Libby resumes by herself gets a retry button: holds for the AI
+  settings, an outage or a busy provider, and world updates still within their attempts,
+  show only their state. A failed run is a real failure (retries used up,
+  or retrying can't fix it), so admins see its cause, what to change
+  (`fix` from `describeSessionFailure`, linking to AI providers where that
+  is the place) and one "Run again" for after the fix. Sessions whose only
+  problem is lost audio get "Finish without lost clips" instead.
+- A failed session shows a plain reason from `describeSessionFailure`
+  (`$lib/server/session-failure.ts`) and what happens next, the same panel
+  for the DM and players. User-facing text speaks as Libby, the librarian
+  mascot, who owns the problem. A failed run never restarts by itself, so
+  every failure says "Libby is aware of this and looking into it." and never
+  that Libby will pick it back up; only a held session (below) says that.
+  Never "the Libby team" or "your admin", and never claim anyone was
+  notified. The raw error is for admins only. A session Libby is holding,
+  for the AI settings, an AI service outage (`transcription_unreachable`,
+  `recaps_unreachable`) or a busy provider (`transcription_busy`,
+  `recaps_busy`), is not failed: it shows an "On hold" notice instead
+  (`sessionWaitNotice`), which says Libby picks it back up, because the worker
+  requeues held work and resumes it by itself (see the comment on
+  `sessionWaitNotice`). `sessionState` drives the pill and banner and never
+  puts a failed session on hold, and only a failed session has a failure
+  panel, so the two never show together. With the panel showing, the recap,
+  transcript and World changes tabs don't repeat that Libby couldn't finish.
+  A finished session whose world update gave up says so in its World changes
+  tab (`WORLD_UPDATE_FAILED_TEXT`), promising nothing: only a recap rewrite
+  or a site admin running it again puts it back. "Libby couldn't reach its AI service" as a failure
+  reason now only fits runs that failed before outage holds, or dropped
+  connections that used up their retries; work held through an outage or for
+  a busy provider past `AI_OUTAGE_MAX_HOLD_HOURS` fails with its own reason.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
   `loginHref(url)` (`$lib/login`), which is Libby's login page

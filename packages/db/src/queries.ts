@@ -381,6 +381,19 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
   };
 }
 
+// The error of a session's latest processing run: why a failed session
+// failed. A failed run clears the session's activeRunId, so the newest run is
+// the one that failed.
+export async function getLatestRunError(sessionId: string): Promise<string | null> {
+  const [run] = await db
+    .select({ error: processingRuns.error })
+    .from(processingRuns)
+    .where(eq(processingRuns.sessionId, sessionId))
+    .orderBy(desc(processingRuns.createdAt))
+    .limit(1);
+  return run?.error ?? null;
+}
+
 export interface PreviousSessionNotes {
   title: string | null;
   startedAt: Date;

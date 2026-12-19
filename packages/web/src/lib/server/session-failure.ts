@@ -1,0 +1,218 @@
+// Turns a failed processing run's error into a reason a DM or player can
+// read, and tells site admins what to change before running it again. The raw
+// error is written for whoever runs the worker; it is shown only to site
+// admins, under "Technical details". Only site admins can run a session again,
+// so the reasons never ask anyone to try again.
+//
+// A failed run is a real failure: its retries are used up, or retrying can't
+// fix it. Libby doesn't restart it, so admins get the cause, the fix and one
+// "Run again" for after the fix. Work Libby resumes by herself (holds for the
+// AI settings or an outage) is never failed and gets no such action.
+//
+// Text speaks as Libby, who owns the problem. Libby is mostly a hosted
+// service, so users don't know who runs it: never "ask your admin" or "the
+// Libby team", and never a claim that anyone was notified.
+
+export interface SessionFailureReason {
+  // What went wrong, in plain words.
+  reason: string;
+  // What happens next. A failed run never restarts by itself (only a held
+  // run does, and a held run is not failed), so this never promises that
+  // Libby will pick the session back up.
+  next: string;
+  // For site admins: what to change before running it again, and the admin
+  // page where they change it, if there is one.
+  fix: FailureFix;
+  // False when nothing anyone can do brings the session back, such as when
+  // none of its audio was saved.
+  recoverable: boolean;
+}
+
+export interface FailureFix {
+  text: string;
+  href: string | null;
+  label: string | null;
+}
+
+const AI_PROVIDERS = { href: "/admin/ai", label: "AI providers" };
+
+function inAiProviders(text: string): FailureFix {
+  return { text, ...AI_PROVIDERS };
+}
+
+function noLink(text: string): FailureFix {
+  return { text, href: null, label: null };
+}
+
+interface KnownFailure {
+  pattern: RegExp;
+  reason: (match: RegExpMatchArray) => string;
+  fix: (match: RegExpMatchArray) => FailureFix;
+}
+
+// Matched in order against the whole error. A run that used up its retries
+// keeps the last error after "Processing exhausted its retry limit: ", so the
+// underlying cause is tested before the generic retry-limit entry.
+const KNOWN_FAILURES: KnownFailure[] = [
+  {
+    // worker/src/outage.ts outageGaveUpMessage: work held for a busy provider
+    // (429 Too Many Requests) for AI_OUTAGE_MAX_HOLD_HOURS fails with this. It
+    // carries the provider's own error, so it is tested first.
+    pattern: /was too busy to take this for .* so she stopped waiting/,
+    reason: () =>
+      "Libby's AI service was too busy to take this for a long time, so Libby stopped waiting for it.",
+    fix: () =>
+      inAiProviders(
+        "Give the provider room for more requests at once, or switch this job to another provider.",
+      ),
+  },
+  {
+    // A 429 that never made the provider busy: a used-up quota
+    // (insufficient_quota, which waiting doesn't refill) or lone 429s that
+    // spent the work's retries (worker busy.ts).
+    pattern: /\b429\b|Too Many Requests|insufficient_quota|rate limit/i,
+    reason: () => "Libby's AI service turned her requests away as too many.",
+    fix: () =>
+      inAiProviders("Check the provider's quota and rate limits, or switch to another provider."),
+  },
+  {
+    // worker/src/tasks.ts aiModel()
+    pattern: /No model is set for (Transcription|Recaps and world|Ask Libby)\b/,
+    reason: ([, job]) =>
+      job === "Transcription"
+        ? "Libby doesn't have a transcription model yet."
+        : "Libby doesn't have an AI model to write recaps with yet.",
+    fix: ([, job]) =>
+      inAiProviders(
+        job === "Transcription" ? "Pick a transcription model." : "Pick a model for recaps.",
+      ),
+  },
+  {
+    pattern: /Pick another transcription provider|can't transcribe audio/,
+    reason: () => "The AI service Libby uses for transcription can't handle audio.",
+    fix: () => inAiProviders("Pick a transcription provider and model that take audio."),
+  },
+  {
+    pattern: /\b(401|403)\b|unauthori[sz]ed|invalid api key|incorrect api key|authentication/i,
+    reason: () => "Libby's AI service turned down its request.",
+    fix: () => inAiProviders("Check the provider's API key, or switch to another provider."),
+  },
+  {
+    // Lost audio is a gap in the transcript now; only sessions that failed
+    // before that still carry this error.
+    pattern: /Audio file not found|audio was never saved/,
+    reason: () => "Some clips' audio was never saved, so Libby couldn't transcribe them.",
+    fix: () =>
+      noLink("Lost audio can't be recovered. Finish without the lost clips, or run it again."),
+  },
+  {
+    // db/src/transcription.ts: every clip is a gap.
+    pattern: /No clip could be transcribed/,
+    reason: () => "Libby couldn't transcribe any of this session's audio.",
+    fix: () =>
+      inAiProviders(
+        "Check that the transcription provider and model work (Test connection), or switch model.",
+      ),
+  },
+  {
+    pattern:
+      /Transcription failed for segment|transcription jobs failed|Transcription server returned/,
+    reason: () => "Libby couldn't transcribe some of the audio clips.",
+    fix: () =>
+      inAiProviders(
+        "Check that the transcription provider and model work (Test connection), or switch model.",
+      ),
+  },
+  {
+    // worker/src/outage.ts outageGaveUpMessage: work held through an outage
+    // for AI_OUTAGE_MAX_HOLD_HOURS (7 days by default) fails with this. It
+    // carries the provider's own error, so it is tested before the entry below.
+    pattern: /Libby couldn't reach provider .* and stopped waiting/,
+    reason: () =>
+      "Libby's AI service didn't answer for a long time, so Libby stopped waiting for it.",
+    fix: () =>
+      inAiProviders("Make sure the provider is running and reachable, or switch to another."),
+  },
+  {
+    // An unreachable provider now puts the work on hold instead of failing it
+    // (transcription_unreachable, recaps_unreachable), and the session is not
+    // failed while it waits. So this matches runs that failed before holds
+    // existed, and connections that dropped in the middle of a request
+    // (retried, not held) until the run's retries ran out.
+    pattern:
+      /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|fetch failed|other side closed|Cannot connect|Couldn't reach|timed? ?out/i,
+    reason: () => "Libby couldn't reach its AI service.",
+    fix: () =>
+      inAiProviders("Make sure the provider is running and reachable, or switch to another."),
+  },
+  {
+    // The transcript and notes don't fit the model's context window.
+    pattern:
+      /context length|context window|maximum context|context_length_exceeded|too many tokens|prompt is too long/i,
+    reason: () => "This session was too long for the AI model Libby used for recaps.",
+    fix: () => inAiProviders("Switch the recaps model to one with a longer context window."),
+  },
+  {
+    pattern: /empty response|No object generated|did not match schema|could not parse/i,
+    reason: () => "Libby couldn't use the AI model's answer.",
+    fix: () =>
+      inAiProviders("Switch the recaps model to one that answers in the format Libby asks for."),
+  },
+  {
+    pattern:
+      /failed checksum validation|is not a (transcript|detailed record|session ledger)|contains an invalid/,
+    reason: () => "One of Libby's saved files for this session is damaged.",
+    fix: () => noLink("Regenerate the transcript from the saved audio (session menu)."),
+  },
+  {
+    pattern: /Processing exhausted its retry limit/,
+    reason: () => "Libby ran into errors and gave up after several tries.",
+    fix: () => inAiProviders("Check the technical details below and the AI providers."),
+  },
+];
+
+// Every failure says this: only a site admin can retry a failed session, and
+// the admin failures page lists them all.
+export const FAILURE_NEXT = "Libby is aware of this and looking into it.";
+
+const UNKNOWN_FAILURE: SessionFailureReason = {
+  reason: "Something went wrong while Libby was working on this session.",
+  next: FAILURE_NEXT,
+  fix: noLink("Check the technical details below."),
+  recoverable: true,
+};
+
+// No clip was transcribed and none has audio to transcribe again.
+const NO_AUDIO_SAVED: SessionFailureReason = {
+  reason: "None of this session's audio was saved, so Libby has nothing to transcribe.",
+  next: FAILURE_NEXT,
+  fix: noLink("Nothing can bring this session back: none of its audio was saved."),
+  recoverable: false,
+};
+
+export interface SessionFailureContext {
+  // Clips with saved audio that a retry would transcribe again, when known.
+  retryableClips?: number;
+}
+
+export function describeSessionFailure(
+  error: string | null,
+  context: SessionFailureContext = {},
+): SessionFailureReason {
+  if (!error) return UNKNOWN_FAILURE;
+  if (/No clip could be transcribed/.test(error) && context.retryableClips === 0) {
+    return NO_AUDIO_SAVED;
+  }
+  for (const known of KNOWN_FAILURES) {
+    const match = error.match(known.pattern);
+    if (match) {
+      return {
+        reason: known.reason(match),
+        next: FAILURE_NEXT,
+        fix: known.fix(match),
+        recoverable: true,
+      };
+    }
+  }
+  return UNKNOWN_FAILURE;
+}

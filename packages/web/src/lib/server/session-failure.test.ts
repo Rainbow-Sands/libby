@@ -1,0 +1,192 @@
+import { describe, expect, it } from "vitest";
+import { FAILURE_NEXT, describeSessionFailure } from "./session-failure.ts";
+
+describe("describeSessionFailure", () => {
+  it("tells admins to pick a model in AI providers when one is missing", () => {
+    const failure = describeSessionFailure(
+      "No model is set for Recaps and world. An admin can pick one under Admin › AI providers.",
+    );
+    expect(failure.reason).toBe("Libby doesn't have an AI model to write recaps with yet.");
+    expect(failure.fix).toEqual({
+      text: "Pick a model for recaps.",
+      href: "/admin/ai",
+      label: "AI providers",
+    });
+  });
+
+  it("says what to change for causes a retry alone can't fix", () => {
+    const fixes: [string, RegExp][] = [
+      ["401 Unauthorized", /API key/],
+      ["Pick another transcription provider", /take audio/],
+      ["This model's maximum context length is 32768 tokens", /longer context window/],
+      ["No object generated: response did not match schema", /Switch the recaps model/],
+      ["connect ECONNREFUSED 127.0.0.1:8080", /running and reachable/],
+    ];
+    for (const [error, fix] of fixes) {
+      const failure = describeSessionFailure(error);
+      expect(failure.fix.text).toMatch(fix);
+      expect(failure.fix.href).toBe("/admin/ai");
+    }
+    expect(
+      describeSessionFailure("This model's maximum context length is 32768 tokens").reason,
+    ).toBe("This session was too long for the AI model Libby used for recaps.");
+  });
+
+  it("never tells an admin to just try again", () => {
+    for (const error of [
+      null,
+      "No model is set for Transcription.",
+      "401 Unauthorized",
+      "Audio file not found",
+      "No clip could be transcribed",
+      "One or more transcription jobs failed",
+      "fetch failed",
+      "maximum context length",
+      "empty response",
+      "failed checksum validation",
+      "Processing exhausted its retry limit",
+    ]) {
+      expect(describeSessionFailure(error, { retryableClips: 2 }).fix.text).not.toMatch(
+        /try(ing)? again|retry/i,
+      );
+    }
+  });
+
+  it("never asks the user to find an admin", () => {
+    for (const error of [
+      null,
+      "No model is set for Transcription.",
+      "No model is set for Recaps and world.",
+      "Pick another transcription provider",
+      "401 Unauthorized",
+      "fetch failed",
+      "Processing exhausted its retry limit",
+    ]) {
+      expect(describeSessionFailure(error).reason).not.toMatch(/admin/i);
+    }
+  });
+
+  it("never asks anyone to try again or promises Libby resumes by itself", () => {
+    expect(FAILURE_NEXT).toBe("Libby is aware of this and looking into it.");
+    for (const error of [
+      null,
+      "No model is set for Transcription.",
+      "Pick another transcription provider",
+      "401 Unauthorized",
+      "Audio file not found",
+      "No clip could be transcribed",
+      "One or more transcription jobs failed",
+      "fetch failed",
+      'Libby couldn\'t reach provider "Home GPU" for 7d and stopped waiting: fetch failed',
+      "empty response",
+      "failed checksum validation",
+      "Processing exhausted its retry limit",
+    ]) {
+      const failure = describeSessionFailure(error, { retryableClips: 0 });
+      expect(failure.next).toBe(FAILURE_NEXT);
+      expect(`${failure.reason} ${failure.next}`).not.toMatch(
+        /try(ing)? again|regenerat|retry|your DM|pick (it|this) back up|notified|admin/i,
+      );
+    }
+  });
+
+  it("names transcription when that job has no model", () => {
+    expect(
+      describeSessionFailure("No model is set for Transcription. An admin can pick one.").reason,
+    ).toBe("Libby doesn't have a transcription model yet.");
+  });
+
+  it("finds the cause behind an exhausted retry limit", () => {
+    const failure = describeSessionFailure(
+      "Processing exhausted its retry limit: No model is set for Recaps and world. An admin can pick one under Admin › AI providers.",
+    );
+    expect(failure.reason).toMatch(/^Libby doesn't have an AI model/);
+  });
+
+  it("explains failed clips", () => {
+    expect(describeSessionFailure("One or more transcription jobs failed")).toEqual({
+      reason: "Libby couldn't transcribe some of the audio clips.",
+      next: FAILURE_NEXT,
+      fix: {
+        text: "Check that the transcription provider and model work (Test connection), or switch model.",
+        href: "/admin/ai",
+        label: "AI providers",
+      },
+      recoverable: true,
+    });
+  });
+
+  it("offers a retry when no clip was transcribed but some have audio", () => {
+    const failure = describeSessionFailure("No clip could be transcribed", { retryableClips: 3 });
+    expect(failure.reason).toBe("Libby couldn't transcribe any of this session's audio.");
+    expect(failure.recoverable).toBe(true);
+  });
+
+  it("says nothing can be done when no clip has saved audio", () => {
+    const failure = describeSessionFailure(
+      "Processing exhausted its retry limit: No clip could be transcribed",
+      { retryableClips: 0 },
+    );
+    expect(failure.reason).toMatch(/^None of this session's audio was saved/);
+    expect(failure.recoverable).toBe(false);
+  });
+
+  it("explains work that waited out a long outage and gave up", () => {
+    const failure = describeSessionFailure(
+      'Libby couldn\'t reach provider "Home GPU" for 7d and stopped waiting: connect ECONNREFUSED 10.0.0.2:8080',
+    );
+    expect(failure.reason).toBe(
+      "Libby's AI service didn't answer for a long time, so Libby stopped waiting for it.",
+    );
+    expect(failure.next).toBe(FAILURE_NEXT);
+  });
+
+  it("explains work that waited out a busy provider and gave up", () => {
+    const failure = describeSessionFailure(
+      'Libby\'s provider "Home GPU" was too busy to take this for 7d, so she stopped waiting: Home GPU / llama is busy (429): Too Many Requests',
+    );
+    expect(failure.reason).toBe(
+      "Libby's AI service was too busy to take this for a long time, so Libby stopped waiting for it.",
+    );
+    expect(failure.fix).toMatchObject({ href: "/admin/ai" });
+    expect(failure.next).toBe(FAILURE_NEXT);
+  });
+
+  it("explains a provider that turned requests away as too many", () => {
+    for (const error of [
+      "Processing exhausted its retry limit: Home GPU / llama is busy (429): Too Many Requests",
+      "429: You exceeded your current quota (insufficient_quota)",
+    ]) {
+      const failure = describeSessionFailure(error);
+      expect(failure.reason).toBe("Libby's AI service turned her requests away as too many.");
+      expect(failure.fix.text).toMatch(/quota and rate limits/);
+    }
+  });
+
+  it("says Libby couldn't reach its AI service for older connection failures", () => {
+    for (const error of [
+      "Processing exhausted its retry limit: fetch failed",
+      "connect ECONNREFUSED 127.0.0.1:8080",
+      "read ECONNRESET",
+    ]) {
+      expect(describeSessionFailure(error).reason).toBe("Libby couldn't reach its AI service.");
+    }
+  });
+
+  it("explains an exhausted retry limit with no recorded cause", () => {
+    expect(describeSessionFailure("Processing exhausted its retry limit").reason).toBe(
+      "Libby ran into errors and gave up after several tries.",
+    );
+  });
+
+  it("falls back to a generic reason", () => {
+    const generic = "Something went wrong while Libby was working on this session.";
+    expect(describeSessionFailure(null).reason).toBe(generic);
+    expect(describeSessionFailure("TypeError: x is undefined").reason).toBe(generic);
+    expect(describeSessionFailure(null).fix).toEqual({
+      text: "Check the technical details below.",
+      href: null,
+      label: null,
+    });
+  });
+});

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SessionWorldChanges } from "@rainbot/db";
   import WorldAvatar from "./WorldAvatar.svelte";
+  import { WORLD_UPDATE_FAILED_TEXT } from "$lib/sessions";
   import { KIND_LABELS, avatarHref, transcriptHref, worldPageHref } from "$lib/world";
 
   let {
@@ -8,8 +9,9 @@
     campaignId,
     sessionId,
     sessionFailed = false,
-    failedNote = "Libby couldn't add this session to the world and is looking into it.",
+    failedNote = WORLD_UPDATE_FAILED_TEXT,
     adminNote = null,
+    failureShown = false,
   }: {
     changes: SessionWorldChanges;
     campaignId: string;
@@ -20,6 +22,8 @@
     failedNote?: string;
     // For admins only: what happens to a failed update (worldRetryBlockedMessage).
     adminNote?: string | null;
+    // The session page's failure panel already says Libby couldn't finish.
+    failureShown?: boolean;
   } = $props();
 
   const created = $derived(changes.pages.filter((page) => page.created).length);
@@ -46,7 +50,9 @@
 {/snippet}
 
 <div class="changes">
-  {#if changes.status === null && sessionFailed}
+  {#if changes.status === null && sessionFailed && failureShown}
+    <p class="empty">This session hasn't changed the world.</p>
+  {:else if changes.status === null && sessionFailed}
     <p class="empty">Libby couldn't finish this session, so it hasn't changed the world.</p>
   {:else if changes.status === null}
     <p class="empty">The world has not been updated from this session yet.</p>

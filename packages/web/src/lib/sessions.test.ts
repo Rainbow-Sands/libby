@@ -6,6 +6,7 @@ import {
   hasRecordedSession,
   recapEmptyText,
   regenerationBanner,
+  WORLD_UPDATE_FAILED_TEXT,
   sessionProgressNote,
   sessionState,
   sessionTitle,
@@ -106,10 +107,17 @@ describe("failed sessions", () => {
     );
   });
 
+  it("leave saying so to the failure panel when the session page shows it", () => {
+    expect(recapEmptyText("failed", true)).toBe("This session has no recap.");
+    expect(recapEmptyText("failed", true)).not.toMatch(/couldn't finish/);
+  });
+
   it("promise nothing", () => {
     for (const text of [
       SESSION_STATUS_LABELS.failed,
       recapEmptyText("failed"),
+      recapEmptyText("failed", true),
+      WORLD_UPDATE_FAILED_TEXT,
       sessionProgressNote("failed"),
     ]) {
       expect(text).not.toMatch(PROMISES);
@@ -298,6 +306,10 @@ describe("transcriptNote", () => {
     expect(transcriptNote({ status: "failed", waitingFor: null }, false)?.text).not.toMatch(
       PROMISES,
     );
+    // Beside the failure panel, which already says so.
+    expect(transcriptNote({ status: "failed", waitingFor: null }, false, true)?.text).toBe(
+      "This session has no transcript.",
+    );
   });
 });
 
@@ -385,7 +397,7 @@ describe("regenerationBanner", () => {
 describe("worldRetryBlockedMessage", () => {
   it("is true to a done session that is being regenerated", () => {
     expect(worldRetryBlockedMessage({ status: "done", regeneration: { kind: "inference" } })).toBe(
-      "Libby is regenerating this session. Retry the world update once that finishes.",
+      "Libby is regenerating this session. If the world update is still failed once that finishes, run it again from the session menu.",
     );
     // A later session's update may be applied before the regeneration ends.
     expect(
@@ -393,7 +405,9 @@ describe("worldRetryBlockedMessage", () => {
         { status: "done", regeneration: { kind: "inference" } },
         "later-pending",
       ),
-    ).toBe("Libby is regenerating this session. Retry the world update once that finishes.");
+    ).toBe(
+      "Libby is regenerating this session. If the world update is still failed once that finishes, run it again from the session menu.",
+    );
   });
 
   it("says Libby adds a regenerated session itself while nothing later is in the world", () => {
@@ -440,7 +454,7 @@ describe("worldRetryBlockedMessage", () => {
 });
 
 describe("failedWorldNote", () => {
-  const looking = "Libby couldn't add this session to the world and is looking into it.";
+  const plain = WORLD_UPDATE_FAILED_TEXT;
 
   it("says Libby will try again after a recap rewrite while nothing later is in the world", () => {
     expect(failedWorldNote({ kind: "inference" }, "available")).toBe(
@@ -449,11 +463,11 @@ describe("failedWorldNote", () => {
   });
 
   it("promises nothing otherwise", () => {
-    expect(failedWorldNote(null, null)).toBe(looking);
-    expect(failedWorldNote({ kind: "inference" }, "later-sessions")).toBe(looking);
-    expect(failedWorldNote({ kind: "inference" }, "later-pending")).toBe(looking);
+    expect(failedWorldNote(null, null)).toBe(plain);
+    expect(failedWorldNote({ kind: "inference" }, "later-sessions")).toBe(plain);
+    expect(failedWorldNote({ kind: "inference" }, "later-pending")).toBe(plain);
     // A re-transcription that hears nothing writes no ledger.
-    expect(failedWorldNote({ kind: "retranscription" }, "available")).toBe(looking);
+    expect(failedWorldNote({ kind: "retranscription" }, "available")).toBe(plain);
   });
 
   it("never mentions anyone but Libby", () => {

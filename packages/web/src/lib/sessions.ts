@@ -90,9 +90,13 @@ function state(
 // as the banner: null when there is nothing to add. `hasLines` is whether any
 // line is showing. Only a transcription hold stops the transcript; Libby picks
 // it back up when the hold clears, so it says so.
+//
+// `failureShown`: the session page's failure panel already says Libby couldn't
+// finish, so the tab doesn't repeat it.
 export function transcriptNote(
   input: Parameters<typeof sessionState>[0],
   hasLines: boolean,
+  failureShown = false,
 ): { text: string; listening: boolean } | null {
   const { phase } = sessionState(input);
   const transcriptionHeld = input.waitingFor?.startsWith("transcription_") ?? false;
@@ -151,7 +155,7 @@ export function transcriptNote(
   if (hasLines) return null;
   return {
     text:
-      phase === "failed"
+      phase === "failed" && !failureShown
         ? "Libby couldn't finish this session, so it has no transcript."
         : "This session has no transcript.",
     listening: false,
@@ -188,11 +192,20 @@ export function sessionProgressNote(status: SessionStatus): string {
 }
 
 // The recap tab when there is no recap. A failed session will not get one on
-// its own, so it says so rather than promising one.
-export function recapEmptyText(status: SessionStatus): string {
+// its own, so it says so rather than promising one. When the session page's
+// failure panel already says Libby couldn't finish, the tab doesn't repeat it.
+// The World changes tab for a finished session whose world update gave up,
+// unless a recap rewrite is about to put it back (failedWorldNote). Only that
+// or a site admin's retry puts it back in the chain, so it promises nothing.
+export const WORLD_UPDATE_FAILED_TEXT =
+  "Libby couldn't add this session to the world, so it hasn't changed the world.";
+
+export function recapEmptyText(status: SessionStatus, failureShown = false): string {
   switch (status) {
     case "failed":
-      return "Libby couldn't finish this session, so it has no recap.";
+      return failureShown
+        ? "This session has no recap."
+        : "Libby couldn't finish this session, so it has no recap.";
     case "done":
       return "This session has no recap.";
     default:
@@ -221,6 +234,18 @@ export function sessionTitle(
 // are fixed, until a service Libby can't reach answers again, or until a busy
 // one has room. Libby carries on by itself either way, so each says so. A
 // finished session can only be waiting on its world update.
+//
+// What backs "pick this back up": held work is requeued with a delay instead
+// of failing (worker session-worker.ts, via waitSegmentTranscription,
+// waitProcessingRun and waitWorldUpdate in @rainbot/db). A settings wait looks
+// again on its own schedule (aiWaitSeconds). An outage wait wakes when the
+// provider's next probe is due, and checkAiService in worker outage.ts sends
+// the work's requests again once a probe gets an answer. A busy wait wakes at
+// its own turn (releaseFor in worker busy.ts), checkBusy lets one request
+// through once the hold runs out, and any answer but another 429 ends the
+// busy period (busyAnswered). Only after AI_OUTAGE_MAX_HOLD_HOURS (7 days by
+// default, counted from when the provider went down or became busy) does held
+// work fail instead.
 export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): string {
   const resume = "Libby will pick it back up as soon as";
   switch (reason) {
@@ -323,7 +348,7 @@ export function worldRetryBlockedMessage(
         ? "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed."
         : "Libby will add this session to the world once the regeneration finishes.";
     }
-    return "Libby is regenerating this session. Retry the world update once that finishes.";
+    return "Libby is regenerating this session. If the world update is still failed once that finishes, run it again from the session menu.";
   }
   if (session.status === "failed") {
     return "Libby couldn't finish this session, so it can't add it to the world.";
@@ -342,5 +367,5 @@ export function failedWorldNote(
   if (regeneration?.kind === "inference" && after === "available") {
     return "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
   }
-  return "Libby couldn't add this session to the world and is looking into it.";
+  return WORLD_UPDATE_FAILED_TEXT;
 }
