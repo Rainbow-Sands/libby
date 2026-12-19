@@ -522,25 +522,22 @@ export const worldEdits = pgTable(
 // A change set Libby proposed in Ask Libby, held here so applying it can only
 // ever write what the server itself proposed: the browser sends back the id,
 // never the edit. Only the person it was proposed to can apply it, once.
-export const worldEditProposals = pgTable(
-  "world_edit_proposals",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    campaignId: uuid("campaign_id")
-      .references(() => campaigns.id)
-      .notNull(),
-    userId: varchar("user_id", { length: 20 })
-      .references(() => users.id)
-      .notNull(),
-    edit: jsonb("edit").$type<WorldEdit>().notNull(),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-    appliedEditId: uuid("applied_edit_id").references(() => worldEdits.id, {
-      onDelete: "set null",
-    }),
-    appliedAt: timestamp("applied_at"),
-  },
-  (t) => [index("world_edit_proposals_campaign_idx").on(t.campaignId, t.createdAt)],
-);
+export const worldEditProposals = pgTable("world_edit_proposals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  campaignId: uuid("campaign_id")
+    .references(() => campaigns.id)
+    .notNull(),
+  userId: varchar("user_id", { length: 20 })
+    .references(() => users.id)
+    .notNull(),
+  edit: jsonb("edit").$type<WorldEdit>().notNull(),
+  // Stamped and compared by the database's clock (see applyWorldEditProposal).
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  appliedEditId: uuid("applied_edit_id").references(() => worldEdits.id, {
+    onDelete: "set null",
+  }),
+  appliedAt: timestamp("applied_at", { withTimezone: true }),
+});
 
 // Short notes from applied edits that every later recap and world update reads,
 // so the same mistake is not made again, even when the world is rebuilt.

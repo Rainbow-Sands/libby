@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorldEdit, WorldEditProposalState } from "@rainbot/db";
 
 // The database is replaced by an in-memory proposal store that uses the real
-// refusal rules and error type, so the endpoint is checked end to end apart
-// from SQL.
+// refusal rules and error type. This checks the endpoint's request handling
+// and access gate; the SQL behind applyWorldEditProposal (the scoped lookup,
+// row lock, expiry against now() and marking applied) is not exercised here.
 const store = vi.hoisted(() => ({
   proposals: new Map<string, WorldEditProposalState & { edit: unknown }>(),
   applied: [] as unknown[],
   members: new Set<string>(),
+  admins: new Set<string>(),
 }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
@@ -16,19 +18,15 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     WorldEditError: actual.WorldEditError,
     getCampaignAccess: vi.fn(async (campaignId: string, userId: string) => {
       const isMember = store.members.has(`${campaignId}:${userId}`);
-      return { isAdmin: false, isMember, canAccess: isMember };
+      const isAdmin = store.admins.has(userId);
+      return { isAdmin, isMember, canAccess: isAdmin || isMember };
     }),
     applyWorldEditProposal: vi.fn(
       async (campaignId: string, userId: string, proposalId: string) => {
         const proposal = store.proposals.get(proposalId);
-        const refusal = actual.worldEditProposalRefusal(proposal, {
-          campaignId,
-          userId,
-          now: new Date(),
-        });
+        const refusal = actual.worldEditProposalRefusal(proposal, { campaignId, userId });
         if (refusal) throw new actual.WorldEditError(refusal.message, refusal.status);
-        proposal!.appliedEditId = "edit-1";
-        proposal!.appliedAt = new Date();
+        proposal!.applied = true;
         store.applied.push(proposal!.edit);
         return { editId: "edit-1", preview: {} };
       },
@@ -73,15 +71,15 @@ beforeEach(() => {
   vi.mocked(applyWorldEditProposal).mockClear();
   store.applied.length = 0;
   store.members = new Set([`${CAMPAIGN}:player`, `${CAMPAIGN}:dm`]);
+  store.admins = new Set(["admin"]);
   store.proposals = new Map([
     [
       PROPOSAL,
       {
         campaignId: CAMPAIGN,
         userId: "player",
-        createdAt: new Date(),
-        appliedEditId: null,
-        appliedAt: null,
+        applied: false,
+        expired: false,
         edit: { summary: "Libby's fix", remember: null, changes: [] },
       },
     ],
@@ -90,9 +88,8 @@ beforeEach(() => {
       {
         campaignId: OTHER_CAMPAIGN,
         userId: "player",
-        createdAt: new Date(),
-        appliedEditId: null,
-        appliedAt: null,
+        applied: false,
+        expired: false,
         edit: { summary: "Elsewhere", remember: null, changes: [] },
       },
     ],
@@ -143,6 +140,20 @@ describe("POST /campaigns/[id]/world/edits", () => {
     const again = await post({ proposalId: PROPOSAL });
     expect(again.status).toBe(409);
     expect(store.applied).toHaveLength(1);
+  });
+
+  it("lets an admin who is not a member apply a proposal made to them", async () => {
+    store.proposals.get(PROPOSAL)!.userId = "admin";
+    const result = await post({ proposalId: PROPOSAL }, "admin");
+    expect(result.status).toBe(200);
+    expect(applyWorldEditProposal).toHaveBeenCalledWith(CAMPAIGN, "admin", PROPOSAL);
+  });
+
+  it("rejects an expired proposal", async () => {
+    store.proposals.get(PROPOSAL)!.expired = true;
+    const result = await post({ proposalId: PROPOSAL });
+    expect(result.status).toBe(409);
+    expect(store.applied).toEqual([]);
   });
 
   it("rejects someone who is not in the campaign", async () => {

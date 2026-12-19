@@ -81,10 +81,15 @@ export const worldEditChangeSchema = z.discriminatedUnion("op", [
   }),
 ]);
 
+// A standing correction is one short sentence. The cap keeps a note from
+// carrying a long block of instructions into every later prompt.
+export const WORLD_EDIT_REMEMBER_MAX_LENGTH = 200;
+
 export const worldEditSchema = z.object({
   summary: z.string().describe("One sentence describing the whole edit"),
   remember: z
     .string()
+    .max(WORLD_EDIT_REMEMBER_MAX_LENGTH)
     .nullable()
     .describe(
       "A short standing note future recaps and world updates should follow so the mistake is not repeated, or null",
@@ -684,14 +689,17 @@ export function previewWorldEdit(
 
 // How long a proposal Libby made can still be applied. The card is shown in
 // the chat it was made in; a day covers any reasonable pause before applying.
-export const WORLD_EDIT_PROPOSAL_TTL_MS = 24 * 60 * 60 * 1000;
+// Compared in SQL against the database's own now(), the same clock that
+// stamped the proposal.
+export const WORLD_EDIT_PROPOSAL_TTL_SECONDS = 24 * 60 * 60;
 
+// A held proposal as the apply step reads it. applied and expired are worked
+// out by the database, so only its clock is involved.
 export interface WorldEditProposalState {
   campaignId: string;
   userId: string;
-  createdAt: Date;
-  appliedEditId: string | null;
-  appliedAt: Date | null;
+  applied: boolean;
+  expired: boolean;
 }
 
 export interface WorldEditProposalRefusal {
@@ -700,11 +708,12 @@ export interface WorldEditProposalRefusal {
 }
 
 // Why a held proposal cannot be applied by this person in this campaign, or
-// null when it can. A proposal made for someone else, or in another campaign,
-// reads as missing so its existence is not revealed.
+// null when it can. The lookup is already scoped to the campaign and person;
+// the same checks here are a backstop. A proposal made for someone else, or in
+// another campaign, reads as missing so its existence is not revealed.
 export function worldEditProposalRefusal(
   proposal: WorldEditProposalState | undefined,
-  request: { campaignId: string; userId: string; now: Date },
+  request: { campaignId: string; userId: string },
 ): WorldEditProposalRefusal | null {
   if (
     !proposal ||
@@ -713,10 +722,10 @@ export function worldEditProposalRefusal(
   ) {
     return { status: 404, message: "That proposal was not found. Ask Libby again." };
   }
-  if (proposal.appliedEditId || proposal.appliedAt) {
+  if (proposal.applied) {
     return { status: 409, message: "That proposal was already applied." };
   }
-  if (request.now.getTime() - proposal.createdAt.getTime() > WORLD_EDIT_PROPOSAL_TTL_MS) {
+  if (proposal.expired) {
     return { status: 409, message: "That proposal has expired. Ask Libby again." };
   }
   return null;

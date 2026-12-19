@@ -25,6 +25,7 @@ import {
   type WorldEdit,
   type WorldEditPreview,
   worldEditProposalRefusal,
+  WORLD_EDIT_PROPOSAL_TTL_SECONDS,
 } from "./world-edits.ts";
 import type { WorldMoment, WorldPageContent, WorldPageKind } from "./world.ts";
 import { getWorldSummary, lockWorld, worldRedirectSlugs } from "./world-store.ts";
@@ -239,17 +240,31 @@ export async function applyWorldEditProposal(
   proposalId: string,
 ): Promise<{ editId: string; preview: WorldEditPreview }> {
   const applied = await db.transaction(async (tx) => {
+    // Scoped to the campaign and the person it was proposed to, so nobody can
+    // load or lock someone else's proposal.
     const [proposal] = await tx
-      .select()
+      .select({
+        campaignId: worldEditProposals.campaignId,
+        userId: worldEditProposals.userId,
+        edit: worldEditProposals.edit,
+        applied: sql<boolean>`${worldEditProposals.appliedAt} is not null`,
+        expired: sql<boolean>`${worldEditProposals.createdAt} <= now() - make_interval(secs => ${WORLD_EDIT_PROPOSAL_TTL_SECONDS})`,
+      })
       .from(worldEditProposals)
-      .where(eq(worldEditProposals.id, proposalId))
+      .where(
+        and(
+          eq(worldEditProposals.id, proposalId),
+          eq(worldEditProposals.campaignId, campaignId),
+          eq(worldEditProposals.userId, userId),
+        ),
+      )
       .for("update");
-    const refusal = worldEditProposalRefusal(proposal, { campaignId, userId, now: new Date() });
+    const refusal = worldEditProposalRefusal(proposal, { campaignId, userId });
     if (refusal) throw new WorldEditError(refusal.message, refusal.status);
     const result = await applyWorldEditIn(tx, campaignId, userId, proposal!.edit);
     await tx
       .update(worldEditProposals)
-      .set({ appliedEditId: result.editId, appliedAt: new Date() })
+      .set({ appliedEditId: result.editId, appliedAt: sql`now()` })
       .where(eq(worldEditProposals.id, proposalId));
     return result;
   });

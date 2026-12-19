@@ -112,7 +112,9 @@ write access to that bucket.
   `campaigns/[id]/world/edits`, never the edit itself, so nobody can write
   changes or standing corrections Libby did not propose to them. A proposal
   applies once, only for the member it was made to, within a day. Any member
-  can undo.
+  can ask for, apply and undo edits, including `remember` notes (capped at
+  200 characters): asking Libby is the only way to edit the world, so this is
+  by design.
 - Avatars are cropped and resized in the browser (`AvatarUploader`), posted
   raw to `/campaigns/[id]/world/[slug]/avatar`, checked by magic bytes, and
   stored under a content-hash key. Any campaign member can change them.

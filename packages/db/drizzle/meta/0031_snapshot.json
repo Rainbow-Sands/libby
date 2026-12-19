@@ -1,5 +1,5 @@
 {
-  "id": "99024b43-badf-4af7-a8fd-7700e890605d",
+  "id": "c56c1705-95d7-4065-8aa2-8730f2241cd8",
   "prevId": "52ef650b-8485-4e82-8293-95357ab779f8",
   "version": "7",
   "dialect": "postgresql",
@@ -1548,7 +1548,7 @@
         },
         "created_at": {
           "name": "created_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
@@ -1561,34 +1561,12 @@
         },
         "applied_at": {
           "name": "applied_at",
-          "type": "timestamp",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }
       },
-      "indexes": {
-        "world_edit_proposals_campaign_idx": {
-          "name": "world_edit_proposals_campaign_idx",
-          "columns": [
-            {
-              "expression": "campaign_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "world_edit_proposals_campaign_id_campaigns_id_fk": {
           "name": "world_edit_proposals_campaign_id_campaigns_id_fk",
