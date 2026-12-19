@@ -131,16 +131,17 @@ const KNOWN_FAILURES: KnownFailure[] = [
       noLink("Lost audio can't be recovered. Finish without the lost clips, or run it again."),
   },
   {
-    // worker/src/session-worker.ts TRACK_SPLIT_EXHAUSTED: ffmpeg read a
-    // per-player track but kept failing to find its silences or cut its
-    // clips, through every retry. A run again only re-transcribes clips, and
-    // this track never became clips, so there is nothing to run.
+    // @rainbot/db TRACK_SPLIT_EXHAUSTED: splitting a per-player track kept
+    // failing through every retry (ffmpeg, storage or the database). A run
+    // again only re-transcribes clips, and this track never became clips, so
+    // there is nothing to run, and the session page refuses one
+    // (UNSPLIT_TRACKS_REFUSAL).
     pattern: /couldn't cut a player's recording into lines/,
     reason: () => "Libby couldn't cut one player's recording into lines, even after several tries.",
     summary: () => "Libby couldn't cut a player's recording into lines",
     fix: () =>
       noLink(
-        "ffmpeg's error is in the worker log. Once it's fixed, upload the session again: this recording can't be cut again from here.",
+        "The error is in the worker log. Once it's fixed, upload the session again: this recording can't be cut again from here.",
       ),
     recoverable: false,
   },
@@ -211,6 +212,12 @@ const KNOWN_FAILURES: KnownFailure[] = [
     fix: () => inAiProviders("Check the technical details below and the AI providers."),
   },
 ];
+
+// Why the session page won't transcribe a per-player session again while a
+// player's track never became clips (hasUnsplitTracks): it would finish
+// without that player's lines.
+export const UNSPLIT_TRACKS_REFUSAL =
+  "Libby couldn't cut every player's recording into lines, so running this again would leave players out. Upload the session again instead.";
 
 // Every failure says this: only a site admin can retry a failed session, and
 // the admin failures page lists them all.

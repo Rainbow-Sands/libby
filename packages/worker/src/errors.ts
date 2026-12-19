@@ -12,11 +12,12 @@ export class UnrecoverableTaskError extends Error {
   }
 }
 
-// ffmpeg failing after it decoded the track: finding the silences or cutting
-// a clip. The track was readable, so this is about the attempt (a full disk,
-// a killed process), not the file, and pg-boss retries it.
+// ffmpeg failing on a per-player track for a reason other than the file being
+// unreadable: finding the silences or cutting a clip, or a decode that was
+// killed or ran out of disk. This is about the attempt, not the file, and
+// pg-boss retries it.
 export class TrackSplitStepError extends Error {
-  constructor(step: "silencedetect" | "cut", cause: Error) {
+  constructor(step: "decode" | "silencedetect" | "cut", cause: Error) {
     super(`${step}: ${cause.message}`, { cause });
     this.name = "TrackSplitStepError";
   }

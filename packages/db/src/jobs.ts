@@ -169,9 +169,10 @@ const DETECT_SPEAKERS_QUEUE_OPTIONS = {
 } as const satisfies QueueDefinition;
 
 // Splitting a track reads the whole file with ffmpeg, which takes a while on
-// a long session. A track ffmpeg can't decode is a gap at once; any other
-// failure retries, and one that persists fails the run from the dead letter
-// queue (exhaustTrackSplit), like speaker detection.
+// a long session. A track ffmpeg read to the end and refused is a gap at
+// once; any other failure (ffmpeg killed or out of disk, storage, the
+// database) retries, and one that persists fails the run from the dead
+// letter queue (exhaustTrackSplit), like speaker detection.
 const SPLIT_TRACK_QUEUE_OPTIONS = {
   retryLimit: 3,
   retryDelay: 30,

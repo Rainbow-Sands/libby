@@ -13,6 +13,8 @@ import {
   exhaustTrackSplit,
   failTrackSplit,
   getTrackSplitTarget,
+  hasUnsplitTracks,
+  TRACK_SPLIT_EXHAUSTED,
   type TrackClip,
 } from "./tracks.ts";
 
@@ -133,6 +135,8 @@ describe("per-player track uploads (Postgres)", () => {
     const { sessionId, runId, job } = await upload();
     await completeTrackSplit(job("track-01"), []);
     await failTrackSplit(job("track-02"), "ffmpeg failed");
+    // A track that couldn't be read is a listed gap, not one left unsplit.
+    expect(await hasUnsplitTracks(sessionId)).toBe(false);
     expect(await segment(sessionId, "track-02")).toMatchObject({
       audioStatus: "failed",
       error: "ffmpeg failed",
@@ -178,8 +182,11 @@ describe("per-player track uploads (Postgres)", () => {
 
     const [dead] = await boss.fetch<SplitTrackJob>(JOB_QUEUES.splitTrackDead);
     expect(dead!.data).toEqual(job("track-02"));
-    const message = "Libby couldn't cut a player's recording into lines after several tries.";
+    const message = TRACK_SPLIT_EXHAUSTED;
+    // Track-02 waits, so retrying from clips alone would leave Pip out.
+    expect(await hasUnsplitTracks(sessionId)).toBe(true);
     expect(await exhaustTrackSplit(dead!.data, message)).toBe(true);
+    expect(await hasUnsplitTracks(sessionId)).toBe(true);
 
     expect(await run(runId)).toMatchObject({
       status: "failed",

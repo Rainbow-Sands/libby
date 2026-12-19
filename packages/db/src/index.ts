@@ -569,6 +569,8 @@ export {
   exhaustTrackSplit,
   failTrackSplit,
   getTrackSplitTarget,
+  hasUnsplitTracks,
+  TRACK_SPLIT_EXHAUSTED,
   type CreateTrackUploadInput,
   type TrackClip,
   type TrackSplitTarget,

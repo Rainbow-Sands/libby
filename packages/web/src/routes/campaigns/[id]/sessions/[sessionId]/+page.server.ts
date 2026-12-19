@@ -20,6 +20,7 @@ import {
   getWorldSummary,
   getWorldUpdateAfterRegeneration,
   getWorldUpdateRetry,
+  hasUnsplitTracks,
   isAdmin,
   listSpellingFixes,
   openProposedRenames,
@@ -33,7 +34,7 @@ import {
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
 import { requireCampaignManager } from "$lib/server/campaign-access";
-import { describeSessionFailure } from "$lib/server/session-failure";
+import { describeSessionFailure, UNSPLIT_TRACKS_REFUSAL } from "$lib/server/session-failure";
 import { toWorldLinkPages } from "$lib/server/world";
 import { failedWorldNote, worldRetryBlockedMessage } from "$lib/sessions";
 import { deleteSessionAndObjects } from "$lib/server/session-deletion";
@@ -218,6 +219,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     hasTranscript: Boolean(session.transcriptArtifact),
     canViewDetails: true,
     canRegenerate,
+    // A failure running again can't fix (a player's track that never became
+    // clips) offers no re-transcription: it would leave that player out.
+    canRegenerateTranscript: canRegenerate && failure?.recoverable !== false,
     canDelete,
     deletionPlan,
     // A failure running again can't fix offers no clip retry either.
@@ -299,6 +303,11 @@ export const actions: Actions = {
     ) {
       return fail(409, { message: "This session is already being processed." });
     }
+    // Both work from clips alone, so a player's track that never became clips
+    // would be dropped without a word.
+    if (await hasUnsplitTracks(session.id)) {
+      return fail(409, { message: UNSPLIT_TRACKS_REFUSAL });
+    }
 
     try {
       await requestTranscriptRegeneration(session.id);
@@ -362,6 +371,12 @@ export const actions: Actions = {
     }
     if (session.regeneration || (session.status !== "failed" && session.status !== "done")) {
       return fail(409, { message: "This session is still being processed." });
+    }
+
+    // Both work from clips alone, so a player's track that never became clips
+    // would be dropped without a word.
+    if (await hasUnsplitTracks(session.id)) {
+      return fail(409, { message: UNSPLIT_TRACKS_REFUSAL });
     }
 
     try {

@@ -34,7 +34,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `completeTrackSplit` swaps it (`discarded`) for its clips and their
   transcription jobs, and `failTrackSplit` makes an unreadable one a gap;
   `exhaustTrackSplit` fails the run (`failRun`) for a readable one whose
-  split used up its retries. Startup
+  split used up its retries. `hasUnsplitTracks` says a session still has a
+  track waiting or exhausted, which the session page's re-transcription and
+  failed-clip retry refuse, since they work from clips alone. Startup
   reconciliation and `restartStuckRun` queue a waiting track's split again
   rather than writing it off.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.

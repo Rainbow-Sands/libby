@@ -81,10 +81,12 @@ const tasks = vi.hoisted(() => ({
 }));
 const notify = vi.hoisted(() => ({ postSessionLink: vi.fn(), sessionLinkPosted: vi.fn() }));
 
-vi.mock("@rainbot/db", () => ({
+vi.mock("@rainbot/db", async (importOriginal) => ({
   JOB_QUEUES,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
+  TRACK_SPLIT_EXHAUSTED: (await importOriginal<typeof import("@rainbot/db")>())
+    .TRACK_SPLIT_EXHAUSTED,
   ...db,
 }));
 vi.mock("@rainbot/storage", () => ({

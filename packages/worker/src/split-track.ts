@@ -9,7 +9,15 @@ import {
   type TrackClip,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
-import { CUT_CONCURRENCY, cutClip, ffmpeg, forEachLimit, paddedSpan, toWav } from "./clip-audio.ts";
+import {
+  CUT_CONCURRENCY,
+  cutClip,
+  ffmpeg,
+  FfmpegError,
+  forEachLimit,
+  paddedSpan,
+  toWav,
+} from "./clip-audio.ts";
 import { TrackSplitStepError, UnrecoverableTaskError } from "./errors.ts";
 import { parseSilences, silenceDetectFilter, speechSpans } from "./silence.ts";
 
@@ -19,12 +27,17 @@ const WAV_HEADER_BYTES = 44;
 // The shortest sound kept as speech.
 export const TRACK_MIN_SPEECH_SECONDS = 0.15;
 
-// Only a track ffmpeg can't decode is unrecoverable; later ffmpeg failures
-// are retried.
-async function retryableStep<T>(step: "silencedetect" | "cut", work: () => Promise<T>): Promise<T> {
+// Only a track ffmpeg read to the end and refused is unrecoverable (a gap at
+// once). Every other ffmpeg failure, a killed process or a full disk while
+// decoding included, is retried.
+async function retryableStep<T>(
+  step: "decode" | "silencedetect" | "cut",
+  work: () => Promise<T>,
+): Promise<T> {
   try {
     return await work();
   } catch (error) {
+    if (step === "decode" && error instanceof FfmpegError && error.mediaFailure) throw error;
     if (error instanceof UnrecoverableTaskError) throw new TrackSplitStepError(step, error);
     throw error;
   }
@@ -49,7 +62,7 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     );
     await getAudioStorage().downloadFile(target.audioObjectKey, original);
     const wav = path.join(directory, "audio.wav");
-    await toWav(original, wav);
+    await retryableStep("decode", () => toWav(original, wav));
     await rm(original);
 
     const duration = Math.max(

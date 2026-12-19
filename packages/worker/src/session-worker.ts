@@ -22,6 +22,7 @@ import {
   completeSegmentTranscription,
   exhaustProcessingRun,
   exhaustTrackSplit,
+  TRACK_SPLIT_EXHAUSTED,
   failProcessingRun,
   recordProcessingRunError,
   failSpeakerDetection,
@@ -836,17 +837,17 @@ export async function detectSpeakersOne(
 }
 
 // What a run stores, and the session page shows, when Libby gave up cutting a
-// readable track into clips; ffmpeg's own words go to the log only.
-export const TRACK_SPLIT_EXHAUSTED =
-  "Libby couldn't cut a player's recording into lines after several tries.";
+// readable track into clips; the error behind it goes to the log only.
+export { TRACK_SPLIT_EXHAUSTED };
 // What a track ffmpeg can't read stores as its error; ffmpeg's own words go
 // to the log only.
 export const TRACK_SPLIT_UNREADABLE =
   "Libby couldn't read this recording, so it is missing from the transcript.";
 
-// Cuts a per-player track into speech clips. A track ffmpeg can't decode is a
-// gap at once: no retry reads it. Anything else, finding the silences or
-// cutting a clip included, goes back to pg-boss to retry with its backoff,
+// Cuts a per-player track into speech clips. A track ffmpeg read to the end
+// and refused is a gap at once: no retry reads it. Anything else (a decode
+// that was killed or ran out of disk, finding the silences, cutting a clip,
+// storage or the database) goes back to pg-boss to retry with its backoff,
 // and a track that never splits fails the run from the dead letter queue
 // (exhaustTrackSplit), so the session shows as failed rather than missing a
 // player.
