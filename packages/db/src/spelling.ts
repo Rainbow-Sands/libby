@@ -5,24 +5,41 @@ import type { WorldPageDiff } from "./world.ts";
 // "Marla Venn". Matching is by whole words and ignores case, and the
 // replacement follows the case of what it replaces, so "MARLA VEN" becomes
 // "MARLA VENN" and "holomere" becomes "hollowmere". A fix that only changes
-// case matches exactly and writes the right spelling as given.
+// case matches exactly and writes the right spelling as given. Straight and
+// curly apostrophes count as the same, so "O'Rusk" also fixes "O’Rusk".
+// Text already spelled right is left alone, even when the right spelling
+// contains the wrong one, as "Marla Venn" contains "Marla".
 
 export interface SpellingFix {
   wrong: string;
   right: string;
 }
 
+const APOSTROPHES = "'\u2018\u2019\u02BC";
+const apostrophe = new RegExp(`[${APOSTROPHES}]`, "gu");
+const sameApostrophes = (text: string) => text.replace(apostrophe, "'");
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 const caseOnly = (fix: SpellingFix) =>
-  fix.wrong.trim().toLowerCase() === fix.right.trim().toLowerCase();
+  sameApostrophes(fix.wrong.trim()).toLowerCase() ===
+  sameApostrophes(fix.right.trim()).toLowerCase();
 
-// Whole words, with any run of spaces between them.
+// Whole words, with any run of spaces between them. A word goes on through
+// combining marks and through a hyphen between letters, so fixing "Ven"
+// leaves "Ven-Taro" and a decomposed "Veñ" alone.
 function wordsPattern(phrase: string, flags: string): RegExp {
-  const words = phrase.trim().split(/\s+/).map(escapeRegExp).join("\\s+");
-  return new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, flags);
+  const words = phrase
+    .trim()
+    .split(/\s+/)
+    .map((word) => escapeRegExp(sameApostrophes(word)).replaceAll("'", `[${APOSTROPHES}]`))
+    .join("\\s+");
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}\\p{M}]|[\\p{L}\\p{N}\\p{M}]-)${words}(?![\\p{L}\\p{N}\\p{M}]|-[\\p{L}\\p{N}])`,
+    flags,
+  );
 }
 
 export function spellingPattern(fix: SpellingFix): RegExp {
@@ -31,10 +48,13 @@ export function spellingPattern(fix: SpellingFix): RegExp {
 
 const hasLetters = (text: string) => text.toLowerCase() !== text.toUpperCase();
 
-// The right spelling in the case of the text it replaces.
+// The right spelling in the case of the text it replaces, with its
+// apostrophes.
 export function matchCase(found: string, fix: SpellingFix): string {
-  const right = fix.right.trim();
-  if (caseOnly(fix) || found === fix.wrong.trim()) return right;
+  let right = fix.right.trim();
+  const curly = found.match(/[\u2018\u2019\u02BC]/u)?.[0];
+  if (curly) right = right.replaceAll("'", curly);
+  if (caseOnly(fix) || sameApostrophes(found) === sameApostrophes(fix.wrong.trim())) return right;
   if (hasLetters(found) && found === found.toUpperCase()) return right.toUpperCase();
   if (hasLetters(found) && found === found.toLowerCase()) return right.toLowerCase();
   if (found[0] && found[0] === found[0].toUpperCase() && right[0]) {
@@ -43,11 +63,30 @@ export function matchCase(found: string, fix: SpellingFix): string {
   return right;
 }
 
+// How a spelling fix rewrites each match in text: a match inside text already
+// spelled right stays as it is, as does one whose case is already right.
+export function spellingReplacer(
+  text: string,
+  fix: SpellingFix,
+): (found: string, index: number) => string {
+  const right = fix.right.trim();
+  const spans = right
+    ? [...text.matchAll(wordsPattern(right, caseOnly(fix) ? "gu" : "giu"))].map(
+        (match) => [match.index, match.index + match[0].length] as const,
+      )
+    : [];
+  return (found, index) =>
+    spans.some(([start, end]) => index >= start && index + found.length <= end)
+      ? found
+      : matchCase(found, fix);
+}
+
 export function correctSpelling(text: string, fix: SpellingFix): { text: string; count: number } {
   if (!fix.wrong.trim() || !text) return { text, count: 0 };
+  const replace = spellingReplacer(text, fix);
   let count = 0;
-  const corrected = text.replace(spellingPattern(fix), (found) => {
-    const replacement = matchCase(found, fix);
+  const corrected = text.replace(spellingPattern(fix), (found: string, index: number) => {
+    const replacement = replace(found, index);
     if (replacement !== found) count++;
     return replacement;
   });
@@ -67,19 +106,10 @@ export function correctSpellings(
   return { text, count };
 }
 
-// How often the wrong spelling is still written in text, leaving out any that
-// are part of the right one, as "Ven" is in "Marla Ven" when that is right.
+// How often the wrong spelling is still written in text: the matches a fix
+// would change.
 export function countSpelling(text: string, fix: SpellingFix): number {
-  if (!fix.wrong.trim() || !text) return 0;
-  const masked = fix.right.trim()
-    ? text.replace(wordsPattern(fix.right, "gu"), (found) => " ".repeat(found.length))
-    : text;
-  const pattern = spellingPattern(fix);
-  let count = 0;
-  for (const found of masked.matchAll(pattern)) {
-    if (matchCase(found[0], fix) !== found[0]) count++;
-  }
-  return count;
+  return correctSpelling(text, fix).count;
 }
 
 // The ledger as a reader sees it, with the campaign's spelling fixes applied.

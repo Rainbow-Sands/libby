@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invalidateAll } from "$app/navigation";
   import { KIND_LABELS, worldPageHref } from "$lib/world";
-  import type { ProposedWorldEdit } from "$lib/world-edit";
+  import { spellingPageCounts, type ProposedWorldEdit } from "$lib/world-edit";
 
   let { proposal, campaignId }: { proposal: ProposedWorldEdit; campaignId: string } = $props();
 
@@ -108,12 +108,7 @@
             <li>Renames {rename.from}, keeping the old spelling as another name</li>
           {/each}
           {#if fix.pages}
-            <li>
-              {fix.summaries}
-              {fix.summaries === 1 ? "summary" : "summaries"} and {fix.facts}
-              {fix.facts === 1 ? "fact" : "facts"} on {fix.pages}
-              {fix.pages === 1 ? "page" : "pages"}
-            </li>
+            <li>{spellingPageCounts(fix)}</li>
           {/if}
           {#if fix.recapMentions || fix.titles}
             <li>

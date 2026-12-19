@@ -307,7 +307,7 @@ describe("correcting a misspelled name", () => {
 
   test("says what is left when a later change writes the old spelling again", () => {
     const world = scenarioWorld();
-    world.oldRecaps = [{ sessionId: "s0", recap: "Long ago, Marla Ven arrived." }];
+    world.oldRecaps = [{ sessionId: "s0", recap: "Long ago, Marla Ven arrived.", title: null }];
     const planned = planWorldEdit(world, [
       correction.changes[0],
       { op: "editFact", page: "Marla Venn", fact: 2, text: "Marla Ven took two gold coins." },
@@ -356,6 +356,48 @@ describe("correcting a misspelled name", () => {
         correction.changes[0],
       ]).errors,
     ).toEqual([]);
+  });
+
+  test("refuses a rename onto the name of a page the edit did not load", () => {
+    const world = scenarioWorld();
+    world.names = [{ slug: "hollowmere", name: "Hollowmere" }];
+    expect(planWorldEdit(world, [correction.changes[1]]).errors).toEqual([
+      'Change 1 (correctSpelling): another page is already called "Hollowmere". Merge "Holomere" into it first, in the same proposal.',
+    ]);
+  });
+
+  test("leaves a right spelling that contains the wrong one as it is", () => {
+    const world = scenarioWorld();
+    const fixed = planWorldEdit(world, [correction.changes[0]]);
+    const again = planWorldEdit({ ...world, pages: fixed.pages, recaps: fixed.recaps }, [
+      { op: "correctSpelling", wrong: "Marla", right: "Marla Venn" },
+    ]);
+    const text = JSON.stringify([again.pages, again.recaps]);
+    expect(text).not.toContain("Venn Venn");
+    expect(again.spelling[0]?.left ?? []).toEqual([]);
+  });
+
+  test("makes the same fix proposed twice once", () => {
+    const planned = planWorldEdit(scenarioWorld(), [correction.changes[0], correction.changes[0]]);
+    expect(planned.errors).toEqual([]);
+    expect(planned.spelling).toHaveLength(1);
+  });
+
+  test("counts holders and references still spelled the old way", () => {
+    const world = scenarioWorld();
+    world.pages.push(
+      page("silver-key", "item", [
+        {
+          sessionId: "s1",
+          content: content("Silver Key", { holder: "Lyra Moonwhisper", facts: [] }),
+        },
+      ]),
+    );
+    const planned = planWorldEdit(world, [
+      correction.changes[0],
+      { op: "setHolder", page: "silver-key", holder: "Marla Ven" },
+    ]);
+    expect(planned.spelling[0].left).toEqual([{ place: "loot holders", count: 1 }]);
   });
 
   test("refuses a fix that finds nothing", () => {

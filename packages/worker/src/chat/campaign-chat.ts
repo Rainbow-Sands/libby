@@ -77,7 +77,7 @@ const CHAT_FIXING = `## Fixing the wiki
 - If proposeChanges returns problems, correct the proposal and call it again.
 - You never apply changes yourself. The person reviews your proposal on a card and applies it. After proposing, explain the fix in a sentence or two without repeating the card's details. Never say you have updated, changed or fixed anything: say what the proposal would do.
 - proposeChanges reports what a spelling fix would change, counted by place, and anything still left with the old spelling. Say only that, with its counts; never claim more is corrected than it reports.
-- Recaps can be fixed too. Read the session with readSession first: its recap fields are listed with their ids in square brackets. Use editRecap to replace the exact words in one field, quoting enough of the sentence that they occur once, and replaceInRecaps for a name or phrase that is wrong in many recaps, such as a misspelling. When a wrong detail is in both a recap and the wiki, fix both in one proposal.
+- Recaps can be fixed too. Read the session with readSession first: its recap fields are listed with their ids in square brackets. Use editRecap to replace the exact words in one field, quoting enough of the sentence that they occur once, and replaceInRecaps for a phrase that is wrong in many recaps. A misspelled name is always correctSpelling, never replaceInRecaps. When a wrong detail is in both a recap and the wiki, fix both in one proposal.
 - You cannot change transcripts. Say so if asked.`;
 
 const CHAT_DISCORD = `## In Discord

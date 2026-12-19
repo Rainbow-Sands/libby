@@ -11,8 +11,8 @@ import type { RecapSections } from "./session-notes.ts";
 import {
   correctSpelling,
   countSpelling,
-  matchCase,
   spellingPattern,
+  spellingReplacer,
   type SpellingFix,
 } from "./spelling.ts";
 import { nameKey } from "./world-links.ts";
@@ -185,9 +185,12 @@ export interface EditWorld {
   // Epic moments on pages that mention a misspelling, loaded only for an edit
   // that corrects spelling. Their pages are among pages.
   moments?: EditMoment[];
-  // Recaps written as one block of text, before recaps had fields, that
-  // mention a misspelling. An edit cannot change them.
-  oldRecaps?: { sessionId: string; recap: string }[];
+  // Recaps written as one block of text, before recaps had fields, whose
+  // text or title mentions a misspelling. An edit cannot change them.
+  oldRecaps?: { sessionId: string; recap: string | null; title: string | null }[];
+  // The name of every page in the campaign, loaded only for a spelling fix,
+  // so its rename never takes a name a page not loaded already has.
+  names?: { slug: string; name: string }[];
   // Every slug in the campaign, so a new page never reuses one.
   slugs: Set<string>;
   // Session ids in play order.
@@ -268,6 +271,7 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
   const moments = (world.moments ?? []).map(clone);
   const changedMoments = new Set<EditMoment>();
   const spelling: SpellingCorrection[] = [];
+  const spellingKeys = new Set<string>();
   const findRecap = (ref: string): EditRecap | undefined => {
     const number = Number(ref.replace(/^session\s*/i, ""));
     const id = Number.isInteger(number) ? (world.sessionOrder[number - 1] ?? ref) : ref;
@@ -309,14 +313,23 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
       if (fix.wrong === fix.right) {
         return void errors.push(`${label}: "${fix.wrong}" is already spelled that way.`);
       }
+      // The same fix twice in one proposal is made once.
+      const key = JSON.stringify([fix.wrong, fix.right]);
+      if (spellingKeys.has(key)) return;
+      spellingKeys.add(key);
       const result = correctPages(pages, fix);
-      const clash = result.renamed.find(({ to }) =>
-        pages.some(
-          (other) =>
-            !other.removed &&
-            nameKey(latest(other).name) === nameKey(to) &&
-            !result.renamedPages.has(other),
-        ),
+      const loaded = new Set(pages.map((candidate) => candidate.slug));
+      const clash = result.renamed.find(
+        ({ to }) =>
+          pages.some(
+            (other) =>
+              !other.removed &&
+              nameKey(latest(other).name) === nameKey(to) &&
+              !result.renamedPages.has(other),
+          ) ||
+          (world.names ?? []).some(
+            (other) => !loaded.has(other.slug) && nameKey(other.name) === nameKey(to),
+          ),
       );
       if (clash) {
         return void errors.push(
@@ -331,7 +344,7 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
           const replaced = replaceInField(
             field.text,
             spellingPattern(fix),
-            (found) => matchCase(found, fix),
+            spellingReplacer(field.text, fix),
             { sessionId: recap.sessionId, field: field.field, label: field.label },
           );
           if (!replaced.changes.length) continue;
@@ -344,7 +357,7 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
           const replaced = replaceInField(
             recap.title,
             spellingPattern(fix),
-            (found) => matchCase(found, fix),
+            spellingReplacer(recap.title, fix),
             { sessionId: recap.sessionId, field: "title", label: "Title" },
           );
           if (replaced.changes.length) {
@@ -747,7 +760,7 @@ function spellingLeft(
   pages: EditPage[],
   recaps: EditRecap[],
   moments: EditMoment[],
-  oldRecaps: { sessionId: string; recap: string }[],
+  oldRecaps: NonNullable<EditWorld["oldRecaps"]>,
   fix: SpellingFix,
 ): SpellingCorrection["left"] {
   const count = (texts: (string | null | undefined)[]) =>
@@ -759,6 +772,11 @@ function spellingLeft(
     {
       place: "facts",
       count: count(live.flatMap((content) => content.facts.map((f) => f.text))),
+    },
+    { place: "loot holders", count: count(live.map((content) => content.holder)) },
+    {
+      place: "descriptions pages are referred to by",
+      count: count(live.flatMap((content) => content.references)),
     },
     {
       place: "recaps",
@@ -776,6 +794,10 @@ function spellingLeft(
     {
       place: "older recaps written before recaps had sections",
       count: count(oldRecaps.map((recap) => recap.recap)),
+    },
+    {
+      place: "titles of those older recaps",
+      count: count(oldRecaps.map((recap) => recap.title)),
     },
   ];
   return places.filter((entry) => entry.count > 0);

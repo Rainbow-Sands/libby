@@ -157,7 +157,7 @@ export function wholeWords(find: string): RegExp {
 export function replaceInField(
   text: string,
   pattern: RegExp,
-  replace: string | ((found: string) => string),
+  replace: string | ((found: string, index: number) => string),
   note: Omit<RecapChange, "before" | "removed" | "added" | "after">,
 ): { text: string; changes: RecapChange[] } {
   const changes: RecapChange[] = [];
@@ -165,7 +165,7 @@ export function replaceInField(
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const start = match.index;
-    const added = typeof replace === "string" ? replace : replace(match[0]);
+    const added = typeof replace === "string" ? replace : replace(match[0], start);
     result += text.slice(last, start) + added;
     last = start + match[0].length;
     if (added === match[0]) continue;

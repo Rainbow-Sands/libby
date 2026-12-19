@@ -188,4 +188,55 @@ describe("a spelling fix", () => {
     );
     expect(count).toBe(2);
   });
+
+  it("refuses to rename a page onto a page already called the right spelling", async () => {
+    const campaignId = await seed();
+    const [hollowmere] = await db
+      .insert(worldPages)
+      .values({ campaignId, slug: "hollowmere", kind: "location", createdInSessionId: SESSION })
+      .returning({ id: worldPages.id });
+    const [holomere] = await db
+      .insert(worldPages)
+      .values({ campaignId, slug: "holomere", kind: "location", createdInSessionId: SESSION })
+      .returning({ id: worldPages.id });
+    await db.insert(worldPageRevisions).values([
+      { pageId: hollowmere.id, sessionId: SESSION, content: content("Hollowmere", "", []) },
+      { pageId: holomere.id, sessionId: SESSION, content: content("Holomere", "", []) },
+    ]);
+
+    const { preview } = await proposeWorldEdit(campaignId, USER, {
+      summary: "Correct Hollowmere.",
+      remember: null,
+      changes: [{ op: "correctSpelling", wrong: "Holomere", right: "Hollowmere" }],
+    });
+    expect(preview.errors).toEqual([
+      'Change 1 (correctSpelling): another page is already called "Hollowmere". Merge "Holomere" into it first, in the same proposal.',
+    ]);
+
+    const merged = await proposeWorldEdit(campaignId, USER, {
+      summary: "Merge and correct Hollowmere.",
+      remember: null,
+      changes: [
+        { op: "merge", page: "holomere", into: "hollowmere" },
+        { op: "correctSpelling", wrong: "Holomere", right: "Hollowmere" },
+      ],
+    });
+    expect(merged.preview.errors).toEqual([]);
+  });
+
+  it("counts the title of an older block recap as left", async () => {
+    const campaignId = await seed();
+    await db.insert(sessions).values({
+      id: "s0-spelling",
+      campaignId,
+      title: "Old Marla Ven",
+      channelId: "1",
+      sessionDir: "/media/s0",
+      status: "done",
+      recap: "The party met a barkeep.",
+      startedAt: new Date("2020-01-01T00:00:00Z"),
+    });
+    const { preview } = await proposeWorldEdit(campaignId, USER, edit);
+    expect(preview.spelling[0].left).toEqual([{ place: "titles of those older recaps", count: 1 }]);
+  });
 });

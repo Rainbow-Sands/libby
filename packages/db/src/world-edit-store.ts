@@ -123,8 +123,8 @@ function anyLike(column: SQLWrapper, patterns: string[]) {
 
 // The pages an edit names, with their whole history, and the other revisions
 // that link to a page a merge removes. A spelling fix also loads every page
-// and page moment that might have the old spelling, every recap, and the
-// older block recaps that mention it.
+// and page moment that might have the old spelling, every recap, the older
+// block recaps whose text or title mentions it, and every page's name.
 async function loadEditWorld(
   campaignId: string,
   edit: WorldEdit,
@@ -243,14 +243,13 @@ async function loadEditWorld(
       : ([] as EditMoment[]),
     spelling.length
       ? queryable
-          .select({ sessionId: sessions.id, recap: sql<string>`${sessions.recap}` })
+          .select({ sessionId: sessions.id, recap: sessions.recap, title: sessions.title })
           .from(sessions)
           .where(
             and(
               eq(sessions.campaignId, campaignId),
               isNull(sessions.recapSections),
-              isNotNull(sessions.recap),
-              anyLike(sessions.recap, spelling),
+              or(anyLike(sessions.recap, spelling), anyLike(sessions.title, spelling)),
             ),
           )
       : [],
@@ -286,6 +285,9 @@ async function loadEditWorld(
       ),
       moments,
       oldRecaps,
+      ...(spelling.length
+        ? { names: summary.map((page) => ({ slug: page.slug, name: page.content.name })) }
+        : {}),
     },
     rows,
   };

@@ -86,3 +86,47 @@ test("a ledger reads with the corrected spellings, keeping the old one as heard-
   expect(fixed.loot[0].holder).toBe("Marla Venn");
   expect(correctLedgerSpelling(ledger, [])).toBe(ledger);
 });
+
+test("leaves text alone that already has a right spelling containing the wrong one", () => {
+  const first = { wrong: "Marla", right: "Marla Venn" };
+  expect(correctSpelling("Marla Venn met Marla. MARLA VENN nodded.", first)).toEqual({
+    text: "Marla Venn met Marla Venn. MARLA VENN nodded.",
+    count: 1,
+  });
+  expect(countSpelling("Marla Venn met Marla.", first)).toBe(1);
+  expect(countSpelling("Marla Venn met Marla Venn.", first)).toBe(0);
+  const taro = { wrong: "Ven", right: "Ven Taro" };
+  expect(correctSpelling("Ven Taro and Ven", taro).text).toBe("Ven Taro and Ven Taro");
+  const ledger = correctLedgerSpelling(
+    {
+      events: [{ at: "0:01:00", summary: "Marla Venn poured." }],
+      entities: [],
+      loot: [],
+      threads: [],
+      quotes: [],
+      rulings: [],
+      uncertainties: [],
+      leftOff: "",
+    },
+    [first],
+  );
+  expect(ledger.events[0].summary).toBe("Marla Venn poured.");
+});
+
+test("straight and curly apostrophes are the same", () => {
+  const rusk = { wrong: "O'Rusk", right: "O'Rourke" };
+  expect(correctSpelling("O’Rusk’s ship and O'Rusk", rusk)).toEqual({
+    text: "O’Rourke’s ship and O'Rourke",
+    count: 2,
+  });
+  expect(countSpelling("O’Rusk sailed.", rusk)).toBe(1);
+  expect(countSpelling("O’Rourke sailed.", rusk)).toBe(0);
+});
+
+test("a word goes on through combining marks and hyphens between letters", () => {
+  const ven = { wrong: "Ven", right: "Venn" };
+  expect(correctSpelling("Ven\u0303 and Ven-Taro and Ven's - Ven -", ven)).toEqual({
+    text: "Ven\u0303 and Ven-Taro and Venn's - Venn -",
+    count: 2,
+  });
+});
