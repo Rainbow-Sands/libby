@@ -66,6 +66,7 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
         waitingFor: null,
         regeneration: null,
         stalled: false,
+        worldStalled: false,
       });
 
       // Lines not seen before, folded into the whole-session list.
@@ -117,11 +118,19 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
             const regeneration = progress?.regeneration ?? null;
             // Libby stopped partway through, as the failures page lists it.
             const stalled = progress?.stalled ?? false;
+            // Its world update stopped, by the same rule.
+            const worldStalled = progress?.worldStalled ?? false;
             if (cancelled || request.signal.aborted) return;
             pending = take(transcriptLines(segments.segments, []));
             advance(segments.latestTranscribedAt);
 
-            const current = JSON.stringify({ status, waitingFor, regeneration, stalled });
+            const current = JSON.stringify({
+              status,
+              waitingFor,
+              regeneration,
+              stalled,
+              worldStalled,
+            });
             // A room recording also reports its steps, a little less often.
             if (room && (tick++ % 3 === 0 || current !== lastProgress)) {
               const roomProgress = await getRoomProgress(session.id);
@@ -134,7 +143,9 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
             }
             if (current !== lastProgress) {
               lastProgress = current;
-              controller.enqueue(event("status", { status, waitingFor, regeneration, stalled }));
+              controller.enqueue(
+                event("status", { status, waitingFor, regeneration, stalled, worldStalled }),
+              );
             }
             if (!status || (TERMINAL_STATUSES.has(status) && !regeneration)) {
               if (pending.length > 0) {

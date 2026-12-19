@@ -22,6 +22,7 @@ const live = vi.hoisted(() => ({
   status: "transcribing" as string | null,
   waitingFor: null as string | null,
   stalled: false,
+  worldStalled: false,
   regeneration: null as { kind: string; step: string; startedAt: Date } | null,
   sessionCampaign: "",
 }));
@@ -44,6 +45,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
             waitingFor: live.waitingFor,
             regeneration: live.regeneration,
             stalled: live.stalled,
+            worldStalled: live.worldStalled,
           }
         : null,
     ),
@@ -147,6 +149,7 @@ beforeEach(() => {
   live.status = "transcribing";
   live.waitingFor = null;
   live.stalled = false;
+  live.worldStalled = false;
   live.regeneration = null;
   live.sessionCampaign = CAMPAIGN;
 });
@@ -213,7 +216,13 @@ describe("GET transcript/events: events", () => {
     transcribe("c", 3, 20, "dm");
     expect(parse(await next())).toEqual({
       event: "status",
-      data: { status: "transcribing", waitingFor: null, regeneration: null, stalled: false },
+      data: {
+        status: "transcribing",
+        waitingFor: null,
+        regeneration: null,
+        stalled: false,
+        worldStalled: false,
+      },
     });
     expect(await next()).toBe(": keepalive\n\n");
     const fresh = parse(await next());
@@ -224,7 +233,13 @@ describe("GET transcript/events: events", () => {
     live.status = "done";
     expect(parse(await next())).toEqual({
       event: "status",
-      data: { status: "done", waitingFor: null, regeneration: null, stalled: false },
+      data: {
+        status: "done",
+        waitingFor: null,
+        regeneration: null,
+        stalled: false,
+        worldStalled: false,
+      },
     });
     // Lines that arrived with the final status still go out before complete.
     expect(parse(await next()).data.lines.map((l: TranscriptLine) => l.id)).toEqual(["d"]);
@@ -243,7 +258,13 @@ describe("GET transcript/events: events", () => {
     live.status = "failed";
     expect(parse(await next())).toEqual({
       event: "status",
-      data: { status: "failed", waitingFor: null, regeneration: null, stalled: false },
+      data: {
+        status: "failed",
+        waitingFor: null,
+        regeneration: null,
+        stalled: false,
+        worldStalled: false,
+      },
     });
     const final = parse(await next());
     expect(final.data.lines.map((l: TranscriptLine) => l.id)).toEqual(["b"]);
@@ -257,6 +278,7 @@ describe("GET transcript/events: events", () => {
       waitingFor: null,
       regeneration: null,
       stalled: false,
+      worldStalled: false,
     });
     expect(await next()).toBe(": keepalive\n\n");
     live.waitingFor = "transcription_no_model";
@@ -267,6 +289,7 @@ describe("GET transcript/events: events", () => {
         waitingFor: "transcription_no_model",
         regeneration: null,
         stalled: false,
+        worldStalled: false,
       },
     });
     expect(await next()).toBe(": keepalive\n\n");
@@ -276,21 +299,60 @@ describe("GET transcript/events: events", () => {
       waitingFor: null,
       regeneration: null,
       stalled: false,
+      worldStalled: false,
     });
   });
 
   it("tells the page when Libby stops partway through, and when the run moves again", async () => {
     const { next } = await stream(PLAYER);
-    expect(parse(await next()).data).toMatchObject({ status: "transcribing", stalled: false });
+    expect(parse(await next()).data).toMatchObject({
+      status: "transcribing",
+      stalled: false,
+      worldStalled: false,
+    });
     expect(await next()).toBe(": keepalive\n\n");
     live.stalled = true;
     expect(parse(await next())).toEqual({
       event: "status",
-      data: { status: "transcribing", waitingFor: null, regeneration: null, stalled: true },
+      data: {
+        status: "transcribing",
+        waitingFor: null,
+        regeneration: null,
+        stalled: true,
+        worldStalled: false,
+      },
     });
     expect(await next()).toBe(": keepalive\n\n");
     live.stalled = false;
-    expect(parse(await next()).data).toMatchObject({ status: "transcribing", stalled: false });
+    expect(parse(await next()).data).toMatchObject({
+      status: "transcribing",
+      stalled: false,
+      worldStalled: false,
+    });
+  });
+
+  it("tells the page when a finished session's world update stalls", async () => {
+    live.status = "done";
+    live.regeneration = {
+      kind: "inference",
+      step: "summarizing",
+      startedAt: new Date(Date.UTC(2026, 0, 2)),
+    };
+    const { next } = await stream(PLAYER);
+    expect(parse(await next()).data).toMatchObject({ status: "done", worldStalled: false });
+    expect(await next()).toBe(": keepalive\n\n");
+    live.regeneration = null;
+    live.worldStalled = true;
+    expect(parse(await next())).toEqual({
+      event: "status",
+      data: {
+        status: "done",
+        waitingFor: null,
+        regeneration: null,
+        stalled: false,
+        worldStalled: true,
+      },
+    });
   });
 
   it("follows a finished session's regeneration until it publishes", async () => {
@@ -313,6 +375,7 @@ describe("GET transcript/events: events", () => {
           startedAt: "2026-01-02T00:00:00.000Z",
         },
         stalled: false,
+        worldStalled: false,
       },
     });
     expect(await next()).toBe(": keepalive\n\n");
@@ -320,7 +383,13 @@ describe("GET transcript/events: events", () => {
     live.regeneration = null;
     expect(parse(await next())).toEqual({
       event: "status",
-      data: { status: "done", waitingFor: null, regeneration: null, stalled: false },
+      data: {
+        status: "done",
+        waitingFor: null,
+        regeneration: null,
+        stalled: false,
+        worldStalled: false,
+      },
     });
     expect(parse(await next())).toEqual({ event: "complete", data: { status: "done" } });
     expect(await next()).toBe("<closed>");

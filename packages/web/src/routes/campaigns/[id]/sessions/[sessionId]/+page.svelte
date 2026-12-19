@@ -50,6 +50,9 @@
   // the failures page lists it stuck. The live page streams changes.
   let streamedStalled = $state<boolean | null>(null);
   let stalled = $derived(streamedStalled ?? data.session.stalled);
+  // Libby stopped partway through its world update, by the same rule.
+  let streamedWorldStalled = $state<boolean | null>(null);
+  let worldStalled = $derived(streamedWorldStalled ?? data.session.worldStalled);
   // A regeneration of a finished session: the session stays done, with its
   // recap and transcript, and the run's step and hold show as notices. The
   // page follows the run over the transcript event stream and reloads once
@@ -69,10 +72,12 @@
         waitingFor?: WaitingFor;
         regeneration?: Regeneration;
         stalled?: boolean;
+        worldStalled?: boolean;
       };
       streamedWaitingFor = { value: update.waitingFor ?? null };
       streamedRegeneration = { value: update.regeneration ?? null };
       streamedStalled = update.stalled ?? false;
+      streamedWorldStalled = update.worldStalled ?? false;
     });
     source.addEventListener("complete", () => {
       source.close();
@@ -80,20 +85,21 @@
         streamedWaitingFor = null;
         streamedRegeneration = null;
         streamedStalled = null;
+        streamedWorldStalled = null;
       });
     });
     return () => source.close();
   });
   // The pill and live banner both read this, so they never disagree.
   // A finished session's world update that stopped (the failures page lists
-  // it stuck) reads as stalled, not on hold; a reload follows it.
+  // it stuck) reads as stalled, not on hold.
   let progress = $derived(
     sessionState({
       status: sessionStatus,
       waitingFor,
       step: regeneration?.step ?? null,
       stalled,
-      worldStalled: data.session.worldStalled,
+      worldStalled,
     }),
   );
   let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor, stalled));
@@ -724,7 +730,7 @@
           campaignId={data.session.campaignId}
           sessionId={data.session.id}
           sessionFailed={sessionStatus === "failed"}
-          worldStalled={data.session.worldStalled}
+          {worldStalled}
           failedNote={data.failedWorldNote}
           adminNote={data.worldRetryNote}
           failureShown={Boolean(data.failure)}

@@ -49,8 +49,12 @@ export async function campaignsWithoutLiveWorldJob(
   return new Set(rows.map((row) => row.id));
 }
 
-// The memo every reader in the process shares, keyed by campaign. Tests clear
-// it (db-setup.ts) so each starts fresh, and again when they change a job.
+// The memo every reader in the process shares, keyed by campaign. Like
+// lostHolds, its answer may lag the job table by a minute either way: a
+// world job queued since (an admin's restart, or the chain moving on) reaches
+// the pages within it. An update is only asked about once it has been quiet
+// for STUCK_PROCESSING_MS, so a minute more changes little. Tests clear it
+// (db-setup.ts) so each starts fresh, and again when they change a job.
 export const lostWorldJobs = new LostHoldMemo(60_000, campaignsWithoutLiveWorldJob);
 
 // Whether each campaign's quiet pending world update has stalled: the
