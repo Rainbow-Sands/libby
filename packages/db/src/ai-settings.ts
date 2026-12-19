@@ -124,7 +124,35 @@ export async function createAiProvider(input: AiProviderInput): Promise<string> 
   return row!.id;
 }
 
-export async function updateAiProvider(id: string, input: AiProviderInput): Promise<boolean> {
+// A connection test that passed with exactly the details being saved.
+export interface AiProviderPassedTest {
+  checkedAt: Date;
+  models: string[];
+}
+
+// Saves a provider in one statement. When the save changes its kind, base URL
+// or key, the last check was of other details, so it is cleared and the
+// provider shows as not tested, unless `passedTest` vouches for the new ones.
+// A save that leaves the connection alone keeps the last check. Pass a key
+// only when it differs from the saved one: any key given counts as a change.
+export async function updateAiProvider(
+  id: string,
+  input: AiProviderInput,
+  passedTest: AiProviderPassedTest | null = null,
+): Promise<boolean> {
+  const connectionChanged = sql`(${aiProviders.kind} is distinct from ${input.kind}
+    or ${aiProviders.baseUrl} is distinct from ${input.baseUrl}
+    or ${keyChanged(input.apiKey)})`;
+  const check = passedTest
+    ? {
+        checkedAt: passedTest.checkedAt,
+        checkError: null,
+        discoveredModels: passedTest.models,
+      }
+    : {
+        checkedAt: sql`case when ${connectionChanged} then null else ${aiProviders.checkedAt} end`,
+        checkError: sql`case when ${connectionChanged} then null else ${aiProviders.checkError} end`,
+      };
   const updated = await db
     .update(aiProviders)
     .set({
@@ -134,11 +162,19 @@ export async function updateAiProvider(id: string, input: AiProviderInput): Prom
       discoveredModels: input.discoveredModels,
       enabledModels: input.enabledModels,
       ...keyColumns(input.apiKey),
+      ...check,
       updatedAt: new Date(),
     })
     .where(eq(aiProviders.id, id))
     .returning({ id: aiProviders.id });
   return updated.length > 0;
+}
+
+// Whether saving `apiKey` changes the saved key; the SET reads the old row.
+function keyChanged(apiKey: string | null | undefined) {
+  if (apiKey === undefined) return sql`false`;
+  if (apiKey === null) return sql`${aiProviders.apiKeyCiphertext} is not null`;
+  return sql`true`;
 }
 
 // Records the result of a connection test. A successful test replaces the
