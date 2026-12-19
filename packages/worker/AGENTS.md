@@ -9,6 +9,9 @@ conventions.
 - `session-worker.ts` — registers pg-boss handlers for segment and run jobs.
 - `pipeline.ts` — public recording/regeneration transitions used by Discord/web.
 - `tasks.ts` — whisper and inference calls.
+- `notify.ts` / `notification-messages.ts` — the Discord message posted to the
+  /start channel when a run ends: the recap link when it is `done`, or a
+  notice linking the session page when it is `failed`. Each is posted once.
 - `prompts.ts` / `text.ts` — shared prompts and response cleanup.
 - `summarization-inference.ts` — text and structured completions with a resolved model.
 - `ai/` — exported as `@rainbot/worker/ai` for the web app too: builds AI SDK

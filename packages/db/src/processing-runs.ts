@@ -12,6 +12,7 @@ import {
   type TranscribeSegmentJob,
 } from "./jobs.ts";
 import type { SessionRecap } from "./session-notes.ts";
+import { failRun } from "./run-failure.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
 function toArtifactRef(
@@ -279,20 +280,8 @@ export async function completeProcessingRun(runId: string): Promise<boolean> {
 }
 
 export async function failProcessingRun(runId: string, message: string): Promise<void> {
-  await db.transaction(async (tx) => {
-    const [run] = await tx
-      .update(processingRuns)
-      .set({ status: "failed", error: message, updatedAt: new Date(), finishedAt: new Date() })
-      .where(
-        and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])),
-      )
-      .returning({ sessionId: processingRuns.sessionId });
-    if (!run) return;
-    await tx
-      .update(sessions)
-      .set({ status: "failed", activeRunId: null })
-      .where(and(eq(sessions.id, run.sessionId), eq(sessions.activeRunId, runId)));
-  });
+  await startJobQueue();
+  await db.transaction((tx) => failRun(tx, runId, message));
 }
 
 // Keeps the latest retryable error on a run that is still going, so a run that
@@ -434,9 +423,15 @@ export async function markNotificationComplete(runId: string): Promise<void> {
     .where(eq(processingRuns.id, runId));
 }
 
-export async function markNotificationFailed(runId: string, message: string): Promise<void> {
+// A failed run keeps the error that failed it, so its notice's own error is
+// passed as null and only logged.
+export async function markNotificationFailed(runId: string, message: string | null): Promise<void> {
   await db
     .update(processingRuns)
-    .set({ notificationStatus: "failed", error: message, updatedAt: new Date() })
+    .set({
+      notificationStatus: "failed",
+      ...(message === null ? {} : { error: message }),
+      updatedAt: new Date(),
+    })
     .where(eq(processingRuns.id, runId));
 }

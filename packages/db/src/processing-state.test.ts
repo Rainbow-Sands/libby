@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { evaluateTranscriptionBarrier, type SegmentProcessingState } from "./processing-state.ts";
+import {
+  evaluateTranscriptionBarrier,
+  failureNoticeJobId,
+  type SegmentProcessingState,
+} from "./processing-state.ts";
 
 const completed: SegmentProcessingState = {
   audioStatus: "ready",
@@ -46,5 +50,16 @@ describe("transcription completion barrier", () => {
         { ...completed, audioStatus: "failed", transcriptionStatus: "failed" },
       ]),
     ).toBe("failed");
+  });
+});
+
+describe("failure notice job id", () => {
+  it("is one fixed uuid per run, distinct from the run's own job id", () => {
+    const runId = "6f1c2a7e-3b0d-4c8e-9a51-2d7f0b8e4c13";
+    const id = failureNoticeJobId(runId);
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(failureNoticeJobId(runId)).toBe(id);
+    expect(id).not.toBe(runId);
+    expect(failureNoticeJobId("6f1c2a7e-3b0d-4c8e-9a51-2d7f0b8e4c14")).not.toBe(id);
   });
 });

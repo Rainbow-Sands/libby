@@ -1,6 +1,11 @@
-import { createHash } from "node:crypto";
 import { DISCORD_TOKEN, WEB_URL } from "./env.ts";
 import { UnrecoverableTaskError } from "./errors.ts";
+import {
+  sessionMessage,
+  sessionMessageNonce,
+  sessionUrl,
+  type SessionOutcome,
+} from "./notification-messages.ts";
 
 interface SessionNotification {
   channelId: string;
@@ -8,12 +13,13 @@ interface SessionNotification {
   sessionId: string;
 }
 
-export async function postSessionLink(input: SessionNotification): Promise<void> {
-  const sessionUrl = `${WEB_URL.replace(/\/$/, "")}/campaigns/${encodeURIComponent(input.campaignId)}/sessions/${encodeURIComponent(input.sessionId)}`;
-  const nonce = createHash("sha256")
-    .update(`session:${input.sessionId}`)
-    .digest("hex")
-    .slice(0, 25);
+// Posts a link to the session page: the recap when it is ready, or the page
+// that shows why processing failed.
+export async function postSessionLink(
+  input: SessionNotification,
+  outcome: SessionOutcome = "ready",
+): Promise<void> {
+  const url = sessionUrl(WEB_URL, input.campaignId, input.sessionId);
   const response = await fetch(
     `https://discord.com/api/v10/channels/${encodeURIComponent(input.channelId)}/messages`,
     {
@@ -23,9 +29,9 @@ export async function postSessionLink(input: SessionNotification): Promise<void>
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        content: `The session recap is ready: ${sessionUrl}`,
+        content: sessionMessage(outcome, url),
         allowed_mentions: { parse: [] },
-        nonce,
+        nonce: sessionMessageNonce(outcome, input.sessionId),
         enforce_nonce: true,
       }),
     },

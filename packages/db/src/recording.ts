@@ -8,6 +8,7 @@ import {
 } from "./domain.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
+import { failRun } from "./run-failure.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
 export interface AudioSegmentRef {
@@ -262,20 +263,7 @@ export async function finishClosingSession(sessionId: string, runId: string): Pr
       )
       .limit(1);
     if (failedSegment) {
-      const message = `Transcription failed for segment ${failedSegment.segmentId}`;
-      await tx
-        .update(processingRuns)
-        .set({
-          status: "failed",
-          error: message,
-          updatedAt: new Date(),
-          finishedAt: new Date(),
-        })
-        .where(eq(processingRuns.id, runId));
-      await tx
-        .update(sessions)
-        .set({ status: "failed", activeRunId: null })
-        .where(and(eq(sessions.id, sessionId), eq(sessions.activeRunId, runId)));
+      await failRun(tx, runId, `Transcription failed for segment ${failedSegment.segmentId}`);
       return;
     }
 

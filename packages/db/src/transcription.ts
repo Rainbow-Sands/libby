@@ -3,6 +3,7 @@ import { and, count, eq, exists, gte, inArray, isNotNull, isNull, ne, or, sql } 
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { evaluateTranscriptionBarrier } from "./processing-state.ts";
+import { failRun } from "./run-failure.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import type { TranscriptSegment } from "./transcript.ts";
 import type { AudioSegmentRef } from "./recording.ts";
@@ -153,15 +154,7 @@ export async function advanceTranscriptionBarrier(
 
   const barrier = evaluateTranscriptionBarrier(runId, segments);
   if (barrier === "failed") {
-    const message = "One or more transcription jobs failed";
-    await tx
-      .update(processingRuns)
-      .set({ status: "failed", error: message, updatedAt: new Date(), finishedAt: new Date() })
-      .where(eq(processingRuns.id, runId));
-    await tx
-      .update(sessions)
-      .set({ status: "failed", activeRunId: null })
-      .where(and(eq(sessions.id, run.sessionId), eq(sessions.activeRunId, runId)));
+    await failRun(tx, runId, "One or more transcription jobs failed");
     return false;
   }
   if (barrier === "waiting") return false;

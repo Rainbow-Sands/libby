@@ -18,6 +18,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `recording.ts` — recording lifecycle, clip registration, and crash recovery.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
+- `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
+  queues the run's single Discord failure notice when /start asked for one.
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the
