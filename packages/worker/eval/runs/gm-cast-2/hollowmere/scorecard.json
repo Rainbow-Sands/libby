@@ -1,6 +1,6 @@
 {
   "fixture": "hollowmere",
-  "passed": 12,
+  "passed": 13,
   "failed": 5,
   "skipped": 0,
   "checks": [
@@ -72,6 +72,13 @@
       "details": [
         "\"Do Not Trust the Keeper of the Lantern\""
       ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "pass",
+      "value": "0 of 1",
+      "details": []
     },
     {
       "id": "trap:npc-lie-saltreach",

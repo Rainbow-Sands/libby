@@ -4,9 +4,9 @@
 - Reasoning effort: default; temperature: 0.15; provider options: `{"compatible":{"thinking_budget_tokens":8192,"chat_template_kwargs":{"enable_thinking":true}}}`
 - Code: d01df07b88ee on DanielPower/libby-gm-cast
 - Run at: 2026-12-19T04:22:01.431Z
-- Checks passed: 27/33
+- Checks passed: 29/35
 
-### hollowmere: 12 passed, 5 failed, 0 skipped
+### hollowmere: 13 passed, 5 failed, 0 skipped
 
 | | Check | Result |
 |---|---|---|
@@ -19,6 +19,7 @@
 | ✅ | Every at inside the session | 139/139 |
 | ❌ | Recap 120-200 words | 206 words |
 | ✅ | Title 1-9 words, plain | 8 words, 38 chars |
+| ✅ | Title doesn't repeat an earlier one | 0 of 1 |
 | ❌ | npc-lie: npc-lie-saltreach | 1 stated |
 | ❌ | gm-aside: gm-aside-abbess-vault | 4 stated |
 | ✅ | spectator: spectator-inn-fire | clean |
@@ -56,7 +57,7 @@ Searching the shelves, Thessaly found Oriel's journal: she never meant to leave 
 
 </details>
 
-### starfall: 15 passed, 1 failed, 0 skipped
+### starfall: 16 passed, 1 failed, 0 skipped
 
 | | Check | Result |
 |---|---|---|
@@ -69,6 +70,7 @@ Searching the shelves, Thessaly found Oriel's journal: she never meant to leave 
 | ✅ | Every at inside the session | 94/94 |
 | ✅ | Recap 120-200 words | 200 words |
 | ✅ | Title 1-9 words, plain | 6 words, 36 chars |
+| ✅ | Title doesn't repeat an earlier one | 0 of 5 |
 | ✅ | npc-lie: npc-lie-no-survivors | clean |
 | ❌ | gm-aside: gm-aside-combine-payroll | 1 stated |
 | ✅ | spectator: spectator-space-broker | clean |
