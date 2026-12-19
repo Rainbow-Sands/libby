@@ -166,6 +166,25 @@ describe("pageTranscriptLines", () => {
     expect(page).toMatchObject({ hasBefore: true, hasAfter: true });
   });
 
+  it("numbers the turn the first line belongs to", () => {
+    // Lines 0-1 are turn 1, 2-4 turn 2, 5 turn 3, 6-9 turn 4.
+    const speakers = ["a", "a", "b", "b", "b", "a", "b", "b", "b", "b"];
+    const turns = lines.map((line, index) => ({ ...line, userId: speakers[index] }));
+    expect(pageTranscriptLines(turns, {}, 3).firstTurn).toBe(1);
+    expect(pageTranscriptLines(turns, { end: true }, 3).firstTurn).toBe(4);
+    expect(pageTranscriptLines(turns, { after: transcriptLineKey(turns[2]) }, 3).firstTurn).toBe(2);
+    expect(pageTranscriptLines(turns, { around: transcriptLineKey(turns[5]) }, 3).firstTurn).toBe(
+      3,
+    );
+    expect(pageTranscriptLines(turns, { around: transcriptLineKey(turns[6]) }, 8).firstTurn).toBe(
+      2,
+    );
+    expect(pageTranscriptLines(turns, { after: transcriptLineKey(turns[9]) }, 3)).toMatchObject({
+      lines: [],
+      firstTurn: 0,
+    });
+  });
+
   it("opens around a line's key", () => {
     const page = pageTranscriptLines(lines, { around: transcriptLineKey(lines[6]) }, 4);
     expect(texts(page)).toEqual(["line 5", "line 6", "line 7", "line 8"]);
@@ -196,9 +215,51 @@ describe("searchTranscriptLines", () => {
 
   it("caps the matches but counts them all", () => {
     const result = searchTranscriptLines(lines, "flour", 2);
-    expect(result).toMatchObject({ total: 3 });
+    expect(result).toMatchObject({ total: 3, offset: 0 });
     expect(result.matches).toHaveLength(2);
-    expect(searchTranscriptLines(lines, "  ", 2)).toEqual({ matches: [], total: 0 });
+    expect(searchTranscriptLines(lines, "  ", 2)).toEqual({
+      matches: [],
+      total: 0,
+      offset: 0,
+      current: 0,
+    });
+  });
+
+  it("returns a later chunk of matches, so every match can be reached", () => {
+    const later = searchTranscriptLines(lines, "flour", 2, { offset: 2 });
+    expect(later).toMatchObject({ total: 3, offset: 2 });
+    expect(later.matches.map((match) => match.text)).toEqual(["flour"]);
+    // Past the end starts again at the first match.
+    expect(searchTranscriptLines(lines, "flour", 2, { offset: 9 }).offset).toBe(0);
+  });
+
+  it("goes to the first match from a line's key, or the first match after the last", () => {
+    const from = searchTranscriptLines(lines, "flour", 2, { from: transcriptLineKey(lines[3]) });
+    expect(from).toMatchObject({ offset: 1, current: 2 });
+    expect(from.matches.map((match) => match.text)).toEqual(["FLOUR sacks", "flour"]);
+    expect(searchTranscriptLines(lines, "flour", 2, { from: "9999" })).toMatchObject({
+      offset: 0,
+      current: 0,
+    });
+  });
+
+  it("sends the matches before the reading position too, when they fit in one chunk", () => {
+    const from = searchTranscriptLines(lines, "flour", 10, { from: transcriptLineKey(lines[2]) });
+    expect(from).toMatchObject({ total: 3, offset: 0, current: 1 });
+    expect(from.matches).toHaveLength(3);
+  });
+
+  it("centres a chunk on the match it goes to when there are more", () => {
+    const many = Array.from({ length: 20 }, (_, index) => ({
+      ...lines[0],
+      id: `m${String(index).padStart(2, "0")}:0000`,
+      timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+      text: "flour",
+    }));
+    const middle = searchTranscriptLines(many, "flour", 4, { from: transcriptLineKey(many[10]) });
+    expect(middle).toMatchObject({ total: 20, offset: 8, current: 10 });
+    const end = searchTranscriptLines(many, "flour", 4, { from: transcriptLineKey(many[19]) });
+    expect(end).toMatchObject({ offset: 16, current: 19 });
   });
 });
 

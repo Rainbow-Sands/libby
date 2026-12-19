@@ -71,10 +71,12 @@
     keys: string[];
   }
 
+  // A turn's row carries the recap's epic moments placed just before it, so
+  // the list's items are exactly the session's turns, numbered for screen
+  // readers even when only some are on the page.
   type Row =
-    | { kind: "turn"; id: string; turn: Turn }
-    | { kind: "divider"; id: string; label: string }
-    | { kind: "moment"; id: string; text: string };
+    | { kind: "turn"; id: string; turn: Turn; number: number; moments: string[] }
+    | { kind: "divider"; id: string; label: string };
 
   interface Marker {
     kind: "Thread" | "Loot" | "Epic" | "Ruling";
@@ -90,6 +92,16 @@
   // A divider marks each half hour of a finished session.
   const DIVIDER_SECONDS = 30 * 60;
   const SEARCH_DELAY_MS = 250;
+  // A finished transcript keeps at most about this many lines on the page
+  // (three pages): reading on drops whole turns far behind you, and paging
+  // back loads them again, so a four-hour session never holds thousands of
+  // rows. The find bar and citations ask the server, so they reach lines
+  // that aren't on the page.
+  const KEEP_LINES = 450;
+  // Turns dropped are at least this far past the edge of the viewport, well
+  // beyond PRELOAD_MARGIN, so the loading row that replaces them doesn't
+  // load them straight back.
+  const DROP_MARGIN = 1600;
   const SCROLL_KEYS = new Set([
     "ArrowUp",
     "ArrowDown",
@@ -104,6 +116,8 @@
   let lines = $state<TranscriptLine[]>([]);
   let hasBefore = $state(false);
   let hasAfter = $state(false);
+  // Which turn of the whole transcript the first loaded line belongs to.
+  let firstTurn = $state(1);
   let stats = $state<TranscriptStats>({ turns: 0, speakers: [] });
   let startedAt = $state<string | null>(null);
   let durationSeconds = $state(0);
@@ -143,15 +157,23 @@
   let copied = $state<string | null>(null);
 
   // The find bar: what is typed, and the matches for what was last searched.
+  // A long search comes in chunks: `matches` are matches `offset` onwards
+  // of `total`, and `matchIndex` is the current one within the chunk.
   let findText = $state("");
-  let search = $state<{ query: string; matches: TranscriptSearchMatch[]; total: number } | null>(
-    null,
-  );
+  let search = $state<{
+    query: string;
+    matches: TranscriptSearchMatch[];
+    total: number;
+    offset: number;
+  } | null>(null);
   let matchIndex = $state(-1);
   let searching = $state(false);
   let searchRun = 0;
 
   let list = $state<HTMLOListElement>();
+  let layout = $state<HTMLElement>();
+  // Where the reader last pressed a pointer, for Ctrl+F.
+  let lastPointer: Node | null = null;
   let findBar = $state<HTMLElement>();
   let topSentinel = $state<HTMLElement>();
   let bottomSentinel = $state<HTMLElement>();
@@ -232,7 +254,7 @@
     pinnedMarker ?? markers.findLastIndex((marker) => marker.seconds < reach),
   );
 
-  // Turns, with half-hour dividers and the recap's epic moments between them.
+  // Turns, with half-hour dividers between them and the recap's epic moments.
   let rows = $derived.by(() => {
     const momentsBefore = new Map<string, string[]>();
     if (!live) {
@@ -255,10 +277,13 @@
           });
         }
       }
-      (momentsBefore.get(turn.id) ?? []).forEach((text, n) => {
-        result.push({ kind: "moment", id: `moment-${turn.id}-${n}`, text });
+      result.push({
+        kind: "turn",
+        id: turn.id,
+        turn,
+        number: firstTurn + index,
+        moments: momentsBefore.get(turn.id) ?? [],
       });
-      result.push({ kind: "turn", id: turn.id, turn });
     });
     return result;
   });
@@ -322,7 +347,7 @@
     if (!search || !match) return;
     tip = {
       top: percent(match.seconds),
-      title: `${speakerLabel(match.userId).name} · match ${(index + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`,
+      title: `${speakerLabel(match.userId).name} · match ${(search.offset + index + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`,
       detail: null,
       time: formatElapsed(match.seconds),
       parts: splitMatches(excerpt(match.text, search.query), search.query),
@@ -398,6 +423,69 @@
     }
   }
 
+  // Dropping the turn that holds focus (a Copy link button you clicked or
+  // tabbed to, then scrolled far from) would leave focus on nothing, so it
+  // moves first to the turn at the reading line, where you are: a screen
+  // reader that follows focus stays there, and Tab goes on from it.
+  function keepFocus(dropping: Turn[]) {
+    const focused = document.activeElement;
+    if (!list || !(focused instanceof HTMLElement) || !list.contains(focused)) return;
+    const turn = focused.closest<HTMLElement>("[data-turn]")?.dataset.turn;
+    if (!turn || !dropping.some((candidate) => candidate.id === turn)) return;
+    const gone = new Set(dropping.map((candidate) => candidate.id));
+    const line = readingLine();
+    const kept = [...list.querySelectorAll<HTMLElement>("[data-turn]")].filter(
+      (element) => !gone.has(element.dataset.turn ?? ""),
+    );
+    const reading =
+      kept.find((element) => element.getBoundingClientRect().bottom > line) ?? kept.at(-1);
+    const target = reading?.querySelector<HTMLElement>("a.time") ?? list;
+    target.focus({ preventScroll: true });
+  }
+
+  // How many lines of whole turns, from the start (or the end), lie far
+  // enough outside the viewport to drop, up to what the page holds past
+  // KEEP_LINES.
+  function droppable(from: "start" | "end"): { lines: number; turns: number } {
+    const excess = lines.length - KEEP_LINES;
+    const dropped = { lines: 0, turns: 0 };
+    if (live || excess <= 0) return dropped;
+    for (const turn of from === "start" ? turns : turns.toReversed()) {
+      if (dropped.lines + turn.keys.length > excess) break;
+      const box = turnElement(turn.id)?.getBoundingClientRect();
+      if (!box) break;
+      const away =
+        from === "start"
+          ? box.bottom < -DROP_MARGIN
+          : box.top > window.innerHeight + DROP_MARGIN;
+      if (!away) break;
+      dropped.lines += turn.keys.length;
+      dropped.turns++;
+    }
+    return dropped;
+  }
+
+  // Read on and the turns far above go; the loading row takes their place
+  // and pages them back in if you scroll up.
+  async function dropAbove() {
+    const dropped = droppable("start");
+    if (dropped.lines === 0) return;
+    keepFocus(turns.slice(0, dropped.turns));
+    await keepPosition(() => {
+      lines = lines.slice(dropped.lines);
+      firstTurn += dropped.turns;
+      hasBefore = true;
+    });
+  }
+
+  function dropBelow() {
+    const dropped = droppable("end");
+    if (dropped.lines === 0) return;
+    keepFocus(turns.slice(-dropped.turns));
+    lines = lines.slice(0, lines.length - dropped.lines);
+    hasAfter = true;
+  }
+
   function scrollToEnd() {
     const last = list?.lastElementChild;
     last?.scrollIntoView({ block: "end" });
@@ -414,10 +502,16 @@
     return top + (window.innerHeight - top) / 3;
   }
 
+  // Puts the turn's own line at the reading line; epic moments it carries
+  // sit above it.
   function scrollToTurn(id: string | null | undefined) {
     const element = id ? turnElement(id) : null;
     if (!element) return;
-    window.scrollTo({ top: window.scrollY + element.getBoundingClientRect().top - readingLine() + 4 });
+    const moments = element.querySelector<HTMLElement>(":scope > .moments");
+    const top = moments
+      ? moments.getBoundingClientRect().bottom
+      : element.getBoundingClientRect().top;
+    window.scrollTo({ top: window.scrollY + top - readingLine() + 4 });
   }
 
   function updateFollowing() {
@@ -473,6 +567,7 @@
       const result = await fetchLines(query);
       if (!result || run !== generation) return;
       apply(result);
+      firstTurn = result.firstTurn;
       lines = merge(
         result.lines,
         early.filter(within(result.lines, result.hasBefore, result.hasAfter)),
@@ -495,19 +590,45 @@
     }
   }
 
+  // Pages load one at a time: a load below drops turns above (and the other
+  // way round), so a page loading above meanwhile would join onto turns
+  // that are gone and leave a gap. A load asked for while another runs
+  // waits for it.
+  let paging = false;
+  const pagesWanted = new Set<"before" | "after">();
+  async function pageIn(side: "before" | "after") {
+    pagesWanted.add(side);
+    if (paging) return;
+    paging = true;
+    try {
+      while (pagesWanted.size > 0) {
+        const next = pagesWanted.has("before") ? "before" : "after";
+        pagesWanted.delete(next);
+        await (next === "before" ? loadBefore() : loadAfter());
+      }
+    } finally {
+      paging = false;
+    }
+  }
+
   async function loadBefore() {
     const first = lines[0];
     if (!first || loadingBefore || !hasBefore) return;
     loadingBefore = true;
     const run = generation;
+    const key = lineKey(first);
     try {
-      const result = await fetchLines(`before=${encodeURIComponent(lineKey(first))}`);
+      const result = await fetchLines(`before=${encodeURIComponent(key)}`);
       if (!result || run !== generation) return;
+      // The page must still join onto the first line.
+      if (!lines[0] || lineKey(lines[0]) !== key) return;
       apply(result);
       await keepPosition(() => {
         lines = merge(lines, result.lines);
+        if (result.lines.length > 0) firstTurn = result.firstTurn;
         hasBefore = result.hasBefore;
       });
+      dropBelow();
     } catch (error) {
       console.error(error);
     } finally {
@@ -520,13 +641,18 @@
     if (!last || loadingAfter || !hasAfter) return;
     loadingAfter = true;
     const run = generation;
+    const key = lineKey(last);
     try {
-      const result = await fetchLines(`after=${encodeURIComponent(lineKey(last))}`);
+      const result = await fetchLines(`after=${encodeURIComponent(key)}`);
       if (!result || run !== generation) return;
+      // The page must still join onto the last line.
+      const end = lines.at(-1);
+      if (!end || lineKey(end) !== key) return;
       apply(result);
       lines = merge(lines, result.lines);
       hasAfter = result.hasAfter;
       await tick();
+      await dropAbove();
       updateFollowing();
     } catch (error) {
       console.error(error);
@@ -554,6 +680,11 @@
         text: line.text,
       }));
     if (fresh.length === 0) return;
+    // Only a chunk that reaches the newest match takes the new ones in.
+    if (search.offset + search.matches.length < search.total) {
+      search = { ...search, total: search.total + fresh.length };
+      return;
+    }
     const current = search.matches[matchIndex]?.key;
     const matches = [...search.matches, ...fresh].toSorted((a, b) => a.key.localeCompare(b.key));
     search = { ...search, matches, total: search.total + fresh.length };
@@ -624,14 +755,11 @@
     }
     searching = true;
     try {
-      const response = await fetch(`${base}/search?q=${encodeURIComponent(query)}`);
-      if (!response.ok) throw new Error(`Transcript search failed: ${response.status}`);
-      const result = (await response.json()) as TranscriptSearchResponse;
+      const from = turns.find((turn) => turn.seconds >= position)?.keys[0] ?? "";
+      const result = await fetchMatches(query, `from=${encodeURIComponent(from)}`);
       if (run !== searchRun) return;
       search = result;
-      const from = turns.find((turn) => turn.seconds >= position)?.keys[0] ?? "";
-      const next = result.matches.findIndex((match) => match.key >= from);
-      matchIndex = result.matches.length === 0 ? -1 : Math.max(0, next);
+      matchIndex = result.matches.length === 0 ? -1 : result.current - result.offset;
       if (matchIndex >= 0) await goToMatch(matchIndex);
     } catch (error) {
       console.error(error);
@@ -649,17 +777,43 @@
     else await load(`around=${encodeURIComponent(match.key)}`, { key: match.key });
   }
 
-  function stepMatch(direction: 1 | -1) {
-    const count = search?.matches.length ?? 0;
-    if (count === 0) return;
-    void goToMatch((matchIndex + direction + count) % count);
+  // A chunk of the matches for `query` (see transcript/search).
+  async function fetchMatches(query: string, start: string): Promise<TranscriptSearchResponse> {
+    const response = await fetch(`${base}/search?q=${encodeURIComponent(query)}&${start}`);
+    if (!response.ok) throw new Error(`Transcript search failed: ${response.status}`);
+    return (await response.json()) as TranscriptSearchResponse;
+  }
+
+  // The next or previous match of every match in the session, wrapping
+  // around; past the chunk at hand, the chunk holding it loads first.
+  async function stepMatch(direction: 1 | -1) {
+    const current = search;
+    if (!current || current.total === 0 || current.matches.length === 0) return;
+    const wanted = (current.offset + matchIndex + direction + current.total) % current.total;
+    const local = wanted - current.offset;
+    if (local >= 0 && local < current.matches.length) {
+      await goToMatch(local);
+      return;
+    }
+    const run = searchRun;
+    // Going back, the chunk ends at the wanted match.
+    const offset = direction === 1 ? wanted : Math.max(0, wanted - current.matches.length + 1);
+    try {
+      const result = await fetchMatches(current.query, `offset=${offset}`);
+      if (run !== searchRun || search !== current) return;
+      search = result;
+      matchIndex = Math.min(Math.max(0, wanted - result.offset), result.matches.length - 1);
+      if (matchIndex >= 0) await goToMatch(matchIndex);
+    } catch (error) {
+      console.error(error);
+    }
   }
 
   function onFindKey(event: KeyboardEvent) {
     if (event.key === "Enter") {
       event.preventDefault();
       if (search?.query !== findText.trim()) void runSearch(findText);
-      else stepMatch(event.shiftKey ? -1 : 1);
+      else void stepMatch(event.shiftKey ? -1 : 1);
     } else if (event.key === "Escape") {
       findText = "";
     }
@@ -675,8 +829,45 @@
     if (!findText.trim()) return "";
     if (searching && search?.query !== findText.trim()) return "Searching…";
     if (!search || search.total === 0) return "No matches";
-    return `${(matchIndex + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`;
+    return `${(search.offset + matchIndex + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`;
   });
+
+  // Most of a long transcript isn't on the page, where the browser's own
+  // find can't see it, so Ctrl+F (Cmd+F) opens the transcript's find bar,
+  // which searches every line. That is only while you are on the transcript
+  // (focus on the page or in it) and the bar can be used: pressed again in
+  // the bar, with a dialog open, or from Ask Libby or another field, the
+  // browser's find opens as usual.
+  function onFindShortcut(event: KeyboardEvent) {
+    if (!active || !findBar || !layout || event.defaultPrevented) return;
+    if (event.key.toLowerCase() !== "f" || event.altKey || event.shiftKey) return;
+    if (!(event.ctrlKey || event.metaKey) || (event.ctrlKey && event.metaKey)) return;
+    const input = findBar.querySelector("input");
+    const focused = document.activeElement;
+    if (!input || focused === input) return;
+    const onPage = !focused || focused === document.body || focused === document.documentElement;
+    if (!onPage && !(layout.contains(focused) && focused !== input)) return;
+    // Text clicked or selected in Ask Libby (or another side panel) leaves
+    // focus on the page; find there is the browser's.
+    if (onPage) {
+      const selected = document.getSelection()?.anchorNode ?? null;
+      for (const node of [lastPointer, selected]) {
+        const element = node instanceof Element ? node : (node?.parentElement ?? null);
+        if (!element?.isConnected || layout.contains(element)) continue;
+        if (element.closest("aside, [role='dialog'], [role='complementary']")) return;
+      }
+    }
+    if (focused instanceof HTMLElement && focused.matches("input, textarea, select")) return;
+    if (document.querySelector("dialog[open]")) return;
+    // Something drawn over the bar (Ask Libby full screen) hides it.
+    const box = input.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    if (hit && !findBar.contains(hit)) return;
+    input.focus();
+    if (document.activeElement !== input) return;
+    event.preventDefault();
+    input.select();
+  }
 
   async function copyLink(turn: Turn) {
     const url = new URL(page.url);
@@ -721,7 +912,14 @@
     window.addEventListener("wheel", unpin, { passive: true });
     window.addEventListener("touchmove", unpin, { passive: true });
     window.addEventListener("keydown", unpin);
+    window.addEventListener("keydown", onFindShortcut);
+    const onPointer = (event: PointerEvent) => {
+      lastPointer = event.target instanceof Node ? event.target : null;
+    };
+    window.addEventListener("pointerdown", onPointer, { capture: true, passive: true });
     return () => {
+      window.removeEventListener("keydown", onFindShortcut);
+      window.removeEventListener("pointerdown", onPointer, { capture: true });
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
       window.removeEventListener("wheel", unpin);
@@ -758,8 +956,7 @@
       (entries) => {
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
-          if (entry.target === topSentinel) void loadBefore();
-          else void loadAfter();
+          void pageIn(entry.target === topSentinel ? "before" : "after");
         }
       },
       { rootMargin: PRELOAD_MARGIN },
@@ -809,7 +1006,7 @@
 {/snippet}
 
 {#if turns.length}
-  <div class="transcript-layout" class:with-timeline={showTimeline}>
+  <div class="transcript-layout" class:with-timeline={showTimeline} bind:this={layout}>
     <section class="transcript-view" aria-label="Session transcript">
       {#if !live}
         <header class="transcript-header">
@@ -853,6 +1050,7 @@
             type="search"
             autocomplete="off"
             placeholder="Find in transcript"
+            aria-keyshortcuts="Control+F Meta+F"
             bind:value={findText}
             onkeydown={onFindKey}
           />
@@ -887,17 +1085,11 @@
           Loading earlier dialogue…
         </p>
       {/if}
-      <ol class="transcript-list" bind:this={list}>
+      <!-- Focusable from script only, to take focus from a turn being dropped. -->
+      <ol class="transcript-list" bind:this={list} tabindex="-1">
         {#each rows as row (row.id)}
           {#if row.kind === "divider"}
             <li class="divider" aria-hidden="true"><span>{row.label}</span></li>
-          {:else if row.kind === "moment"}
-            <li class="moment">
-              <svg viewBox="0 0 24 24" aria-hidden="true"
-                ><path d="M12 3l2.6 5.5 6 .7-4.4 4.1 1.2 6-5.4-3-5.4 3 1.2-6L3.4 9.2l6-.7z" /></svg
-              >
-              <span><strong>Epic moment:</strong> {row.text}</span>
-            </li>
           {:else}
             {@const turn = row.turn}
             <li
@@ -905,10 +1097,27 @@
               data-seconds={Math.floor(turn.seconds)}
               class="turn"
               class:dm={turn.userId === dmUserId}
+              class:with-moment={row.moments.length > 0}
               class:cited={citedTurn === turn.id}
               class:current={currentMatchTurn === turn.id}
               style={`--speaker-hue: ${speakerHue(turn.userId)}`}
+              aria-posinset={live ? undefined : row.number}
+              aria-setsize={live ? undefined : stats.turns}
             >
+              {#if row.moments.length}
+                <div class="moments">
+                  {#each row.moments as moment, index (index)}
+                    <p class="moment">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"
+                        ><path
+                          d="M12 3l2.6 5.5 6 .7-4.4 4.1 1.2 6-5.4-3-5.4 3 1.2-6L3.4 9.2l6-.7z"
+                        /></svg
+                      >
+                      <span><strong>Epic moment:</strong> {moment}</span>
+                    </p>
+                  {/each}
+                </div>
+              {/if}
               {@render when(turn)}
               {#if turn.userId === dmUserId}
                 <div class="narration">
@@ -1255,6 +1464,9 @@
       animation: none;
     }
   }
+  .transcript-list:focus {
+    outline: none;
+  }
   .transcript-list {
     margin: 0;
     padding: 0.35rem 1.4rem 1rem;
@@ -1272,6 +1484,19 @@
   .turn.dm {
     grid-template-columns: 5.25rem minmax(0, 1fr);
     grid-template-areas: "when text";
+  }
+  .turn.with-moment {
+    grid-template-areas:
+      ". moment moment"
+      "when who text";
+  }
+  .turn.dm.with-moment {
+    grid-template-areas:
+      ". moment"
+      "when text";
+  }
+  .moments {
+    grid-area: moment;
   }
   .turn.cited,
   .turn.current {
@@ -1420,7 +1645,7 @@
     display: flex;
     align-items: flex-start;
     gap: 0.6rem;
-    margin: 0.6rem 0 0.25rem 6.25rem;
+    margin: 0.1rem 0 0.75rem;
     padding: 0.5rem 0.75rem;
     font-size: 0.95rem;
     color: var(--recap);
@@ -1768,14 +1993,22 @@
       grid-template-columns: 4.6rem minmax(0, 1fr);
       grid-template-areas: "when text";
     }
+    .turn.with-moment {
+      grid-template-areas:
+        "moment moment"
+        "when who"
+        "when text";
+    }
+    .turn.dm.with-moment {
+      grid-template-areas:
+        "moment moment"
+        "when text";
+    }
     .who {
       flex-direction: row;
       flex-wrap: wrap;
       align-items: baseline;
       gap: 0.4rem;
-    }
-    .moment {
-      margin-left: 0;
     }
     .listening {
       padding-left: 1rem;

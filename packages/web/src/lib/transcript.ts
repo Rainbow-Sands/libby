@@ -18,6 +18,8 @@ export interface TranscriptLinesResponse {
   lines: TranscriptLine[];
   hasBefore: boolean;
   hasAfter: boolean;
+  // The turn of the whole transcript the first line belongs to, from 1.
+  firstTurn: number;
   stats: TranscriptStats;
   // The first line of the whole session; citations count seconds from it.
   startedAt: string | null;
@@ -35,9 +37,13 @@ export interface TranscriptLinesResponse {
 // GET transcript/search?q=
 export interface TranscriptSearchResponse {
   query: string;
+  // A chunk of the matches, starting with match number `offset` (from 0).
   matches: TranscriptSearchMatch[];
   // Every match, when there are more than were sent.
   total: number;
+  offset: number;
+  // The match to go to: the first at or after `from`, else `offset`.
+  current: number;
 }
 
 // "lines" events on transcript/events

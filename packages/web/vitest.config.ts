@@ -29,7 +29,14 @@ export default defineConfig({
       },
       {
         ...shared,
-        resolve: { ...shared.resolve, conditions: ["browser"] },
+        resolve: {
+          alias: {
+            ...shared.resolve.alias,
+            // Components read the page from `$app/state`; tests set it.
+            "$app/state": fileURLToPath(new URL("./src/test/app-state.svelte.ts", import.meta.url)),
+          },
+          conditions: ["browser"],
+        },
         test: {
           name: "client",
           include: ["src/**/*.client.test.ts"],
