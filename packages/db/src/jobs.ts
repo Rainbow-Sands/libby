@@ -251,6 +251,15 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
   if (!connectionString) throw new Error("Missing required environment variable: DATABASE_URL");
 
   workerMode = options.worker ?? false;
+  // Retention is pg-boss's default: a finished job is deleted seven days after
+  // it completed (deleteAfterSeconds), and one never started is dropped after
+  // fourteen (retentionSeconds), by the supervision only the worker runs. The
+  // queues rely on keeping finished rows for days: resending a job under the
+  // id it already had is skipped (see enqueueMissingRunJobs). Queries over the
+  // job table must look it up once per query (liveRunJobSql), not per row.
+  // That lookup is still a full scan of the job table, linear in the jobs
+  // kept (about 190 ms at 2 million), and the admin badge runs it on every
+  // admin page: raise deleteAfterSeconds only with that in mind.
   boss = new PgBoss({
     connectionString: pgConnectionString(connectionString),
     migrate: false,
@@ -436,25 +445,32 @@ export function liveWorldJobSql(campaignId: SQLWrapper): SQL {
   return liveJobSql("campaignId", campaignId, WORLD_JOB_QUEUES);
 }
 
+// `value` is tested against the set of runs (or campaigns) with a live job,
+// and that set is an uncorrelated subquery: Postgres reads the job table once
+// per query (hashing or keeping the result), however many runs the outer
+// query checks. pg-boss keeps finished jobs for days (see startJobQueue), so
+// a lookup per run, which Postgres chose for the old correlated EXISTS on a
+// large install, read them all again for each run and took the admin badge
+// to seconds. Jobs without the field are left out, so the IN is never null.
 function liveJobSql(
   field: "runId" | "campaignId",
   value: SQLWrapper,
   queues: readonly string[],
 ): SQL {
-  return sql`exists (
-    select 1 from ${sql.raw(PG_BOSS_SCHEMA)}.job j
+  const key = sql.raw(`'${field}'`);
+  return sql`(${value})::text in (
+    select j.data->>${key} from ${sql.raw(PG_BOSS_SCHEMA)}.job j
     where j.name in (${sql.join(
       queues.map((name) => sql`${name}`),
       sql`, `,
     )})
-      and j.data->>${sql.raw(`'${field}'`)} = ${value}::text
+      and j.state < '${sql.raw(LIVE_JOB_STATE_BOUND)}'
+      and j.data->>${key} is not null
       and (j.state in ('created', 'retry')
-        or (j.state = 'active' and (
-          j.heartbeat_seconds is null
-          or j.heartbeat_seconds = 0
-          or coalesce(j.heartbeat_on, j.started_on) is null
-          or coalesce(j.heartbeat_on, j.started_on) > now() - j.heartbeat_seconds * interval '2 seconds'
-        )))
+        or j.heartbeat_seconds is null
+        or j.heartbeat_seconds = 0
+        or coalesce(j.heartbeat_on, j.started_on) is null
+        or coalesce(j.heartbeat_on, j.started_on) > now() - j.heartbeat_seconds * interval '2 seconds')
   )`;
 }
 

@@ -1,0 +1,3 @@
+CREATE INDEX "session_segments_gaps_idx" ON "session_segments" USING btree ("session_id") WHERE "session_segments"."audio_status" = 'failed' or "session_segments"."transcription_status" = 'failed';--> statement-breakpoint
+CREATE INDEX "sessions_campaign_started_idx" ON "sessions" USING btree ("campaign_id","started_at","id");--> statement-breakpoint
+CREATE INDEX "world_updates_pending_idx" ON "world_updates" USING btree ("campaign_id") WHERE "world_updates"."status" = 'pending';
