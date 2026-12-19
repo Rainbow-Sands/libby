@@ -18,6 +18,12 @@ function seconds(time: string): number {
   return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
 }
 
+// Code blocks, inline code and links the answer already has: a citation in
+// them stays as written, since a link there would show as raw markdown or
+// nest one link inside another. An unclosed fence runs to the end, as it
+// renders while an answer streams.
+const PROTECTED = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`|!?\[[^\]]*\]\([^)]*\)/g;
+
 // Markdown with every citation of a known session made a link. `sessions`
 // maps a session's number to its id; a number it lacks stays plain text.
 export function linkCitations(
@@ -25,6 +31,16 @@ export function linkCitations(
   campaignId: string,
   sessions: Record<string, string>,
 ): string {
+  let result = "";
+  let last = 0;
+  for (const match of markdown.matchAll(PROTECTED)) {
+    result += linkPlain(markdown.slice(last, match.index), campaignId, sessions) + match[0];
+    last = match.index + match[0].length;
+  }
+  return result + linkPlain(markdown.slice(last), campaignId, sessions);
+}
+
+function linkPlain(markdown: string, campaignId: string, sessions: Record<string, string>): string {
   return markdown.replace(CITATION, (whole, inner: string) => {
     let linked = false;
     const parts = inner.split(";").map((raw) => {

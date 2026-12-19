@@ -330,6 +330,63 @@ function sessionWaitingFor() {
   end`;
 }
 
+type SessionArtifactRow = typeof sessionArtifacts.$inferSelect;
+
+export interface SessionArtifactRefs {
+  transcriptArtifact: SessionArtifactRef | null;
+  detailedRecordArtifact: SessionArtifactRef | null;
+  ledgerArtifact: SessionArtifactRef | null;
+}
+
+// A session's current artifacts by kind, from its session_artifacts rows.
+function artifactRefs(artifacts: SessionArtifactRow[]): SessionArtifactRefs {
+  const toRef = (kind: SessionArtifactKind): SessionArtifactRef | null => {
+    const artifact = artifacts.find((candidate) => candidate.kind === kind);
+    return artifact
+      ? {
+          id: artifact.id,
+          kind,
+          bucket: artifact.bucket,
+          objectKey: artifact.objectKey,
+          contentType: artifact.contentType,
+          formatVersion: artifact.formatVersion,
+          byteSize: artifact.byteSize,
+          sha256: artifact.sha256,
+        }
+      : null;
+  };
+  return {
+    transcriptArtifact: toRef("transcript"),
+    detailedRecordArtifact: toRef("detailed_record"),
+    ledgerArtifact: toRef("session_ledger"),
+  };
+}
+
+// The current artifacts of several sessions of one campaign, in one query,
+// keyed by session id. Sessions of other campaigns, and ids that are no
+// session, are left out; a session with no artifacts maps to all nulls.
+export async function getSessionArtifactRefs(
+  campaignId: string,
+  sessionIds: string[],
+): Promise<Map<string, SessionArtifactRefs>> {
+  if (!sessionIds.length) return new Map();
+  const rows = await db
+    .select({ sessionId: sessions.id, artifact: sessionArtifacts })
+    .from(sessions)
+    .leftJoin(
+      sessionArtifacts,
+      and(eq(sessionArtifacts.sessionId, sessions.id), eq(sessionArtifacts.isCurrent, true)),
+    )
+    .where(and(eq(sessions.campaignId, campaignId), inArray(sessions.id, sessionIds)));
+  const bySession = new Map<string, SessionArtifactRow[]>();
+  for (const { sessionId, artifact } of rows) {
+    const list = bySession.get(sessionId) ?? [];
+    if (artifact) list.push(artifact);
+    bySession.set(sessionId, list);
+  }
+  return new Map([...bySession].map(([sessionId, list]) => [sessionId, artifactRefs(list)]));
+}
+
 export async function getSessionDetail(sessionId: string): Promise<SessionDetail | null> {
   const [[session], artifacts] = await Promise.all([
     db
@@ -356,24 +413,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
   ]);
   if (!session) return null;
 
-  const toRef = (kind: SessionArtifactKind): SessionArtifactRef | null => {
-    const artifact = artifacts.find((candidate) => candidate.kind === kind);
-    return artifact
-      ? {
-          id: artifact.id,
-          kind,
-          bucket: artifact.bucket,
-          objectKey: artifact.objectKey,
-          contentType: artifact.contentType,
-          formatVersion: artifact.formatVersion,
-          byteSize: artifact.byteSize,
-          sha256: artifact.sha256,
-        }
-      : null;
-  };
-  const transcriptArtifact = toRef("transcript");
-  const detailedRecordArtifact = toRef("detailed_record");
-  const ledgerArtifact = toRef("session_ledger");
+  const { transcriptArtifact, detailedRecordArtifact, ledgerArtifact } = artifactRefs(artifacts);
 
   const { regenerationKind, regenerationStep, regenerationStartedAt, ...row } = session;
   return {

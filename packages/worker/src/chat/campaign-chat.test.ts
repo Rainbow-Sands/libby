@@ -9,6 +9,7 @@ import {
   type ChatTimes,
   proposalModelOutput,
   type ProposedWorldEdit,
+  type SearchMaterial,
   type SessionViewMaterial,
 } from "./campaign-chat.ts";
 
@@ -92,6 +93,7 @@ describe("session times in the prompt", () => {
         detailedRecord: null,
         transcript: null,
       }),
+      loadSearchMaterial: async () => new Map(),
     });
     const read = await tools.readSession.execute!({ session: "2" }, {
       toolCallId: "t",
@@ -224,10 +226,22 @@ describe("campaignReadTools", () => {
     const found = [...sessions, worldSession(3)].find((candidate) => candidate.id === id);
     return found ? sessionMaterial(found, said[id]!) : null;
   });
+  // Like load.ts, it reads whatever it is asked for; the tools must only ask
+  // for the sources' sessions.
+  const loadSearchMaterial = vi.fn(async (ids: string[]) => {
+    const all = [...sessions, worldSession(3)];
+    return new Map(
+      ids.flatMap((id) => {
+        const found = all.find((candidate) => candidate.id === id);
+        return found ? [[id, sessionMaterial(found, said[id]!)] as const] : [];
+      }),
+    );
+  });
   const tools = campaignReadTools({
     campaignId: "c1",
     sessions,
     loadSession,
+    loadSearchMaterial,
     cast: [],
     times: { timeZone: "UTC" },
   });
@@ -241,14 +255,45 @@ describe("campaignReadTools", () => {
     ]);
   });
 
-  it("searches only the sessions the person may hear about, loading each once", async () => {
+  it("searches only the sessions the person may hear about, in one batch per turn", async () => {
     loadSession.mockClear();
+    loadSearchMaterial.mockClear();
     const result = await tools.searchCampaign.execute!({ query: "venn" }, call);
     expect(result).toContain("- (Session 1, 0:01:05) gm: Venn pours the tea.");
     expect(result).not.toContain("betrays");
     await tools.searchCampaign.execute!({ query: "tea" }, call);
     await tools.readTranscriptWindow.execute!({ session: "1", from: "0:01:00" }, call);
-    expect(loadSession.mock.calls.map(([id]) => id).toSorted()).toEqual(["s1", "s2"]);
+    expect(loadSearchMaterial.mock.calls).toEqual([[["s1", "s2"]]]);
+    expect(loadSession).not.toHaveBeenCalled();
+  });
+
+  it("tries a failed batch again on the next search", async () => {
+    const flaky = vi
+      .fn<(ids: string[]) => Promise<Map<string, SearchMaterial>>>()
+      .mockRejectedValueOnce(new Error("storage is down"))
+      .mockImplementation(loadSearchMaterial);
+    const fresh = campaignReadTools({
+      campaignId: "c1",
+      sessions,
+      loadSession,
+      loadSearchMaterial: flaky,
+      cast: [],
+      times: { timeZone: "UTC" },
+    });
+    await expect(fresh.searchCampaign.execute!({ query: "venn" }, call)).rejects.toThrow(
+      "storage is down",
+    );
+    expect(await fresh.searchCampaign.execute!({ query: "venn" }, call)).toContain("Venn pours");
+    expect(flaky).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for h:mm:ss instead of reading from the start when a time doesn't parse", async () => {
+    expect(
+      await tools.readTranscriptWindow.execute!({ session: "1", from: "around 9 minutes" }, call),
+    ).toBe('I couldn\'t read the time "around 9 minutes". Give times as h:mm:ss, such as 0:09:10.');
+    expect(
+      await tools.readTranscriptWindow.execute!({ session: "1", from: "0:01:00", to: "9m" }, call),
+    ).toBe('I couldn\'t read the time "9m". Give times as h:mm:ss, such as 0:09:10.');
   });
 
   it("reads a window of one session", async () => {

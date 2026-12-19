@@ -1,6 +1,8 @@
 import type { SessionLedger, Transcript, WorldSession } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
 import {
+  SEARCH_DETAILED_SESSIONS,
+  SEARCH_MAX_CHARS,
   WINDOW_MAX_SECONDS,
   citation,
   formatCampaignSearch,
@@ -208,8 +210,67 @@ describe("formatCampaignSearch", () => {
       CAST,
     );
     const result = formatCampaignSearch([busy], "venn");
-    expect(result.match(/^- \(Session 4/gm)).toHaveLength(8);
-    expect(result).toContain("…and 4 more lines; read around a time with readTranscriptWindow.");
+    const shown = result.match(/^- \(Session 4, [^)]*\) kat \(Thessaly Rook\): Venn (\d+)/gm);
+    expect(shown?.map((line) => line.split("Venn ")[1])).toEqual([
+      "0",
+      "1",
+      "2",
+      "3",
+      "8",
+      "9",
+      "10",
+      "11",
+    ]);
+    expect(result).toContain("Transcript (12 matching lines; the first 4 and last 4):");
+    expect(result).toContain("- …4 more lines…");
+    expect(result).toContain("These results were cut.");
+    expect(result).toContain("readTranscriptWindow");
+  });
+
+  it("bounds a long campaign's results, showing the earliest and latest sessions and counting the rest", () => {
+    const line = "Thessaly Rook draws her blade and walks toward the flooded gate, ".repeat(3);
+    const campaign = Array.from({ length: 40 }, (_, index) =>
+      searchableSession(
+        session(index + 1, `Night ${index + 1}`),
+        {
+          ledger: {
+            ...EMPTY_LEDGER,
+            events: Array.from({ length: 10 }, (_event, e) => ({
+              at: `0:${String(e + 10).padStart(2, "0")}:00`,
+              summary: `Thessaly Rook did thing ${e}. ${line}`,
+            })),
+          },
+          detailedRecord: null,
+          transcript: transcript(
+            Array.from({ length: 120 }, (_line, l) => [l * 120, "u-kat", `${line} ${l}`]),
+          ),
+        },
+        CAST,
+      ),
+    );
+    const result = formatCampaignSearch(campaign, "thessaly");
+    expect(result.length).toBeLessThanOrEqual(SEARCH_MAX_CHARS);
+    expect(result).toMatch(/^"thessaly": 4800 transcript lines in 40 of 40 sessions/);
+    expect(result).toMatch(
+      /These results were cut: \d+ sessions are shown hit by hit and \d+ more only by count\./,
+    );
+    const detailed = [...result.matchAll(/^Session (\d+): Night/gm)].map((m) => Number(m[1]));
+    expect(detailed.length).toBeGreaterThan(0);
+    expect(detailed.length).toBeLessThanOrEqual(SEARCH_DETAILED_SESSIONS);
+    expect(detailed[0]).toBe(1);
+    expect(detailed).toContain(40);
+    const counted = [
+      ...result.matchAll(
+        /^- Session (\d+): Night \d+: 10 notes, 120 lines; first at \(Session \d+, 0:00:00\)$/gm,
+      ),
+    ];
+    expect(counted).toHaveLength(40 - detailed.length);
+  });
+
+  it("refuses terms too short to mean anything", () => {
+    expect(formatCampaignSearch([first], "a|Venn")).toBe(
+      '"a" is too short to search for; give at least 3 letters.',
+    );
   });
 
   it("says when nothing matches", () => {

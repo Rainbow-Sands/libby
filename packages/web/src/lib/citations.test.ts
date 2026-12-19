@@ -31,6 +31,27 @@ describe("linkCitations", () => {
     );
   });
 
+  it("leaves citations in code and in links the answer already has as written", () => {
+    const linked = "([Session 1, 0:09:10](/campaigns/c1/sessions/s-one?tab=transcript#at-550))";
+    expect(
+      linkCitations("Type `(Session 1, 0:09:10)` and (Session 1, 0:09:10).", CAMPAIGN, SESSIONS),
+    ).toBe(`Type \`(Session 1, 0:09:10)\` and ${linked}.`);
+    const fenced = "```\nVenn (Session 1, 0:09:10)\n```\nThen (Session 1, 0:09:10).";
+    expect(linkCitations(fenced, CAMPAIGN, SESSIONS)).toBe(
+      `\`\`\`\nVenn (Session 1, 0:09:10)\n\`\`\`\nThen ${linked}.`,
+    );
+    expect(linkCitations("```\nstill streaming (Session 1, 0:09:10)", CAMPAIGN, SESSIONS)).toBe(
+      "```\nstill streaming (Session 1, 0:09:10)",
+    );
+    expect(
+      linkCitations(
+        "See [Venn (Session 1, 0:09:10)](/campaigns/c1/world/venn).",
+        CAMPAIGN,
+        SESSIONS,
+      ),
+    ).toBe("See [Venn (Session 1, 0:09:10)](/campaigns/c1/world/venn).");
+  });
+
   it("leaves unknown sessions and ordinary parentheses alone", () => {
     const text = "A sealed door (Session 9, 0:01:00), (see above), (Session one).";
     expect(linkCitations(text, CAMPAIGN, SESSIONS)).toBe(text);

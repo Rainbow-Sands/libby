@@ -143,6 +143,7 @@ export {
   getCampaignCast,
   getCampaignDetail,
   getSessionDetail,
+  getSessionArtifactRefs,
   getLatestRunError,
   getLatestRunErrors,
   getSessionProgress,
@@ -162,6 +163,7 @@ export {
   type CampaignSessionSummary,
   type CampaignDetail,
   type SessionDetail,
+  type SessionArtifactRefs,
   type PreviousSessionNotes,
 } from "./queries.ts";
 export {

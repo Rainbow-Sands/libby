@@ -3,6 +3,7 @@ import {
   correctSpellings,
   getCampaignCast,
   getCampaignName,
+  getSessionArtifactRefs,
   getSessionDetail,
   getWorldPageHistory,
   getWorldSummary,
@@ -11,6 +12,7 @@ import {
   listWorldSessions,
   resolveAiModel,
   type CampaignCastMember,
+  type SessionArtifactRefs,
   type WorldSession,
 } from "@rainbot/db";
 import {
@@ -27,6 +29,7 @@ import {
   type ChatContext,
   type ChatSurface,
   type ChatTimes,
+  type SearchMaterial,
   type SessionViewMaterial,
 } from "./campaign-chat.ts";
 
@@ -41,7 +44,11 @@ export interface CampaignChat {
   // How session times are written, for the tools to match the prompt.
   times: ChatTimes;
   loadSession: (sessionId: string) => Promise<SessionViewMaterial | null>;
+  loadSearchMaterial: (sessionIds: string[]) => Promise<Map<string, SearchMaterial>>;
 }
+
+// Sessions whose artifacts are read from storage at once by a search.
+const SEARCH_READ_CONCURRENCY = 4;
 
 export type CampaignChatResult =
   | { ok: true; chat: CampaignChat }
@@ -91,28 +98,50 @@ export async function loadCampaignChat(options: {
   const sessionsById = new Map(sessions.map((session) => [session.id, session]));
 
   // Sessions processed with a ledger carry it and the full transcript; older
-  // ones keep their detailed record instead.
-  async function loadSession(sessionId: string): Promise<SessionViewMaterial | null> {
-    const session = sessionsById.get(sessionId);
-    const detail = session ? await getSessionDetail(sessionId) : null;
-    if (!session || !detail || detail.campaignId !== campaignId) return null;
+  // ones keep their detailed record instead. Stored ledgers and records keep
+  // the spellings they were written with; spelling fixes from hand edits
+  // apply as they are read.
+  async function readArtifacts(refs: SessionArtifactRefs): Promise<SearchMaterial> {
     const [ledger, detailedRecord, transcript] = await Promise.all([
-      detail.ledgerArtifact ? loadSessionLedgerArtifact(detail.ledgerArtifact) : null,
-      !detail.ledgerArtifact && detail.detailedRecordArtifact
-        ? loadDetailedRecordArtifact(detail.detailedRecordArtifact)
+      refs.ledgerArtifact ? loadSessionLedgerArtifact(refs.ledgerArtifact) : null,
+      !refs.ledgerArtifact && refs.detailedRecordArtifact
+        ? loadDetailedRecordArtifact(refs.detailedRecordArtifact)
         : null,
-      detail.transcriptArtifact ? loadTranscriptArtifact(detail.transcriptArtifact) : null,
+      refs.transcriptArtifact ? loadTranscriptArtifact(refs.transcriptArtifact) : null,
     ]);
-    // Stored ledgers and records keep the spellings they were written with;
-    // spelling fixes from hand edits apply as they are read.
     return {
-      session,
-      recap: detail.recap,
-      recapSections: detail.recapSections?.sections ?? null,
       ledger: ledger && correctLedgerSpelling(ledger, spelling),
       detailedRecord: detailedRecord && correctSpellings(detailedRecord, spelling).text,
       transcript,
     };
+  }
+
+  async function loadSession(sessionId: string): Promise<SessionViewMaterial | null> {
+    const session = sessionsById.get(sessionId);
+    const detail = session ? await getSessionDetail(sessionId) : null;
+    if (!session || !detail || detail.campaignId !== campaignId) return null;
+    return {
+      session,
+      recap: detail.recap,
+      recapSections: detail.recapSections?.sections ?? null,
+      ...(await readArtifacts(detail)),
+    };
+  }
+
+  // Many sessions for a search: their artifact refs in one query, then their
+  // objects a few sessions at a time.
+  async function loadSearchMaterial(sessionIds: string[]): Promise<Map<string, SearchMaterial>> {
+    const allowed = sessionIds.filter((id) => sessionsById.has(id));
+    const refs = [...(await getSessionArtifactRefs(campaignId, allowed))];
+    const materials = new Map<string, SearchMaterial>();
+    for (let index = 0; index < refs.length; index += SEARCH_READ_CONCURRENCY) {
+      await Promise.all(
+        refs
+          .slice(index, index + SEARCH_READ_CONCURRENCY)
+          .map(async ([id, ref]) => materials.set(id, await readArtifacts(ref))),
+      );
+    }
+    return materials;
   }
 
   let view =
@@ -154,6 +183,7 @@ export async function loadCampaignChat(options: {
       sessions,
       times,
       loadSession,
+      loadSearchMaterial,
     },
   };
 }

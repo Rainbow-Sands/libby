@@ -62,6 +62,10 @@ conventions.
   job's model and builds the system prompt (cast, sessions, world index,
   corrections, current view); `campaignReadTools` read pages, sessions and
   transcripts, and `campaignChatTools` adds `proposeChanges` for the web pane.
+  `searchCampaign` loads every session it may search with one query
+  (`getSessionArtifactRefs`) and keeps them for the rest of the turn; its
+  output is capped (`SEARCH_MAX_CHARS`), showing the earliest and latest
+  matching sessions hit by hit and counting the rest.
   `answerCampaignQuestion` answers a conversation for Discord and turns
   provider failures into short replies. Free of worker env like `ai/`.
   Libby's failure replies (`CHAT_REPLIES`) live in `chat/replies.ts`, also

@@ -162,6 +162,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     userId,
     sessions: chat.sessions,
     loadSession: chat.loadSession,
+    loadSearchMaterial: chat.loadSearchMaterial,
     cast: chat.cast,
     times: chat.times,
   });

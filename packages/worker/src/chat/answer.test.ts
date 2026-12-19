@@ -33,6 +33,7 @@ vi.mock("./load.ts", async () => {
         sessions: [],
         times: "discord",
         loadSession: async () => null,
+        loadSearchMaterial: async () => new Map(),
       },
     })),
   };

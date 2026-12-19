@@ -216,55 +216,149 @@ export function searchSession(
 const NOTES_PER_SESSION = 6;
 const LINES_PER_SESSION = 8;
 const MAX_TEXT = 280;
+// How much one search may return: the sessions shown hit by hit, the
+// sessions listed only by count, and the characters in all. A main
+// character's name matches hundreds of lines across a long campaign, and
+// every one of them would otherwise go to the model.
+export const SEARCH_DETAILED_SESSIONS = 6;
+export const SEARCH_LISTED_SESSIONS = 40;
+export const SEARCH_MAX_CHARS = 12_000;
+// Shorter terms match inside too many words to tell the model anything.
+export const SEARCH_MIN_TERM_LENGTH = 3;
 
 function clip(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > MAX_TEXT ? `${flat.slice(0, MAX_TEXT - 1)}…` : flat;
 }
 
+interface SessionMatches {
+  session: WorldSession;
+  notes: CampaignSearchHit[];
+  transcript: CampaignSearchHit[];
+}
+
+function hitLine(number: number, hit: CampaignSearchHit): string {
+  return `- ${citation(number, hit.seconds)} ${clip(hit.text)}`;
+}
+
+// One session's hits: its first notes (named entries first) and, when there
+// are too many transcript lines, the first and last few, so both "when did
+// they first" and "the last time" can be answered.
+function detailedSection({ session, notes, transcript }: SessionMatches): {
+  text: string;
+  cut: boolean;
+} {
+  const { number, title } = session;
+  const lines = [`Session ${number}: ${title ?? "Untitled"}`];
+  let cut = false;
+  if (notes.length) {
+    lines.push(
+      notes.length > NOTES_PER_SESSION
+        ? `Notes (first ${NOTES_PER_SESSION} of ${notes.length}; readSession shows them all):`
+        : "Notes:",
+    );
+    for (const hit of notes.slice(0, NOTES_PER_SESSION)) lines.push(hitLine(number, hit));
+    cut ||= notes.length > NOTES_PER_SESSION;
+  }
+  if (transcript.length > LINES_PER_SESSION) {
+    const half = LINES_PER_SESSION / 2;
+    lines.push(
+      `Transcript (${transcript.length} matching lines; the first ${half} and last ${half}):`,
+    );
+    for (const hit of transcript.slice(0, half)) lines.push(hitLine(number, hit));
+    lines.push(`- …${transcript.length - LINES_PER_SESSION} more lines…`);
+    for (const hit of transcript.slice(-half)) lines.push(hitLine(number, hit));
+    cut = true;
+  } else if (transcript.length) {
+    lines.push(`Transcript (${transcript.length} matching lines):`);
+    for (const hit of transcript) lines.push(hitLine(number, hit));
+  }
+  return { text: lines.join("\n"), cut };
+}
+
+// A session too many to show hit by hit: how often it matched, and where
+// first, so the model can read there or search it more narrowly.
+function countLine({ session, notes, transcript }: SessionMatches): string {
+  const first = transcript[0] ?? notes.find((hit) => hit.seconds !== null) ?? notes[0];
+  const counts = [
+    notes.length ? `${notes.length} notes` : "",
+    transcript.length ? `${transcript.length} lines` : "",
+  ].filter(Boolean);
+  return `- Session ${session.number}: ${session.title ?? "Untitled"}: ${counts.join(", ")}; first at ${citation(session.number, first?.seconds ?? null)}`;
+}
+
+// The earliest and latest matching sessions, taken in turn: the first and
+// last time something comes up are what questions most often ask.
+function spread<T>(items: T[]): T[] {
+  const picked: T[] = [];
+  for (let low = 0, high = items.length - 1; low <= high; low++, high--) {
+    picked.push(items[low]);
+    if (high !== low) picked.push(items[high]);
+  }
+  return picked;
+}
+
 // Every session's matches, oldest session first, each hit already written as
-// the citation an answer should give.
+// the citation an answer should give. Output is bounded: past
+// SEARCH_DETAILED_SESSIONS sessions (or SEARCH_MAX_CHARS) the earliest and
+// latest are shown hit by hit and the rest by count, and the result says it
+// was cut so the model can narrow the search or read a window.
 export function formatCampaignSearch(searchables: SearchableSession[], query: string): string {
   const terms = searchTerms(query);
   if (!terms.length) return "Give a name or a few words to search for.";
-  const sections: string[] = [];
-  let sessionsWithHits = 0;
-  let lineCount = 0;
+  const short = terms.filter((term) => term.length < SEARCH_MIN_TERM_LENGTH);
+  if (short.length) {
+    return `${short.map((term) => `"${term}"`).join(" and ")} is too short to search for; give at least ${SEARCH_MIN_TERM_LENGTH} letters.`;
+  }
+  const matched: SessionMatches[] = [];
   for (const searchable of searchables.toSorted((a, b) => a.session.number - b.session.number)) {
     const { notes, transcript } = searchSession(searchable, query);
-    if (!notes.length && !transcript.length) continue;
-    sessionsWithHits++;
-    lineCount += transcript.length;
-    const { number, title } = searchable.session;
-    const lines = [`Session ${number}: ${title ?? "Untitled"}`];
-    if (notes.length) {
-      lines.push("Notes:");
-      for (const hit of notes.slice(0, NOTES_PER_SESSION)) {
-        lines.push(`- ${citation(number, hit.seconds)} ${clip(hit.text)}`);
-      }
-      if (notes.length > NOTES_PER_SESSION) {
-        lines.push(`- …and ${notes.length - NOTES_PER_SESSION} more; readSession shows them all.`);
-      }
-    }
-    if (transcript.length) {
-      lines.push(`Transcript (${transcript.length} matching lines):`);
-      for (const hit of transcript.slice(0, LINES_PER_SESSION)) {
-        lines.push(`- ${citation(number, hit.seconds)} ${clip(hit.text)}`);
-      }
-      if (transcript.length > LINES_PER_SESSION) {
-        lines.push(
-          `- …and ${transcript.length - LINES_PER_SESSION} more lines; read around a time with readTranscriptWindow.`,
-        );
-      }
-    }
-    sections.push(lines.join("\n"));
+    if (notes.length || transcript.length)
+      matched.push({ session: searchable.session, notes, transcript });
   }
   const shown = terms.map((term) => `"${term}"`).join(" or ");
-  if (!sections.length) {
+  if (!matched.length) {
     return `Nothing in ${searchables.length} sessions matches ${shown}. Try another spelling or a shorter phrase.`;
   }
-  return [
-    `${shown}: ${lineCount} transcript lines in ${sessionsWithHits} of ${searchables.length} sessions. Times are elapsed time in each session.`,
-    ...sections,
-  ].join("\n\n");
+
+  const lineCount = matched.reduce((sum, m) => sum + m.transcript.length, 0);
+  const header = `${shown}: ${lineCount} transcript lines in ${matched.length} of ${searchables.length} sessions. Times are elapsed time in each session.`;
+  const detailed = new Map<number, string>();
+  // Room for the count lines and the cut notice is kept back first, so the
+  // sessions shown hit by hit never push the rest out of the result.
+  const counts = new Map(matched.map((m) => [m.session.number, countLine(m)]));
+  const reserved =
+    [...counts.values()]
+      .slice(0, SEARCH_LISTED_SESSIONS)
+      .reduce((sum, text) => sum + text.length + 1, 0) + 400;
+  let used = header.length + reserved;
+  let cut = false;
+  for (const m of spread(matched)) {
+    if (detailed.size >= SEARCH_DETAILED_SESSIONS) break;
+    const section = detailedSection(m);
+    if (used + section.text.length > SEARCH_MAX_CHARS) continue;
+    detailed.set(m.session.number, section.text);
+    used += section.text.length + 2;
+    cut ||= section.cut;
+  }
+  const rest = matched.filter((m) => !detailed.has(m.session.number));
+  const listed = rest.slice(0, SEARCH_LISTED_SESSIONS).map((m) => counts.get(m.session.number)!);
+  if (rest.length > listed.length) {
+    listed.push(`- …and ${rest.length - listed.length} more sessions.`);
+  }
+  cut ||= rest.length > 0;
+
+  const sections = matched
+    .filter((m) => detailed.has(m.session.number))
+    .map((m) => detailed.get(m.session.number)!);
+  const parts = [header];
+  if (cut) {
+    parts.push(
+      `These results were cut${rest.length ? `: ${detailed.size} sessions are shown hit by hit and ${rest.length} more only by count` : ""}. To see more, search a more specific phrase, or read around a time with readTranscriptWindow.`,
+    );
+  }
+  parts.push(...sections);
+  if (listed.length) parts.push(["Also matched:", ...listed].join("\n"));
+  const result = parts.join("\n\n");
+  return result.length > SEARCH_MAX_CHARS ? `${result.slice(0, SEARCH_MAX_CHARS - 1)}…` : result;
 }

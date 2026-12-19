@@ -285,9 +285,15 @@ export interface ChatToolSources {
   // the session the page is viewed as of.
   sessions: WorldSession[];
   loadSession: (sessionId: string) => Promise<SessionViewMaterial | null>;
+  // What searchCampaign and readTranscriptWindow read, for several sessions
+  // in one batch; sessions it can't read are left out.
+  loadSearchMaterial: (sessionIds: string[]) => Promise<Map<string, SearchMaterial>>;
   cast: CampaignCastMember[];
   times: ChatTimes;
 }
+
+// The part of a session the search and window tools read.
+export type SearchMaterial = Pick<SessionViewMaterial, "ledger" | "detailedRecord" | "transcript">;
 
 function findSession(sessions: WorldSession[], ref: string): WorldSession | undefined {
   const number = Number(ref.replace(/^session\s*/i, ""));
@@ -297,33 +303,34 @@ function findSession(sessions: WorldSession[], ref: string): WorldSession | unde
   );
 }
 
-const SEARCH_CONCURRENCY = 4;
+function unreadableTime(value: string): string {
+  return `I couldn't read the time "${value}". Give times as h:mm:ss, such as 0:09:10.`;
+}
 
 const sessionRef = z.string().describe("The session's id in square brackets, or its number");
 
 // The tools that only read the campaign, for every surface.
 export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
   const sessionsById = new Map(sources.sessions.map((session) => [session.id, session]));
-  // Transcripts split into lines once per conversation turn, a few sessions
-  // at a time, however many searches and reads ask for them.
+  // Every session a search needs is loaded in one batch (one database query,
+  // then a few storage reads at a time) and split into lines once per
+  // conversation turn, however many searches and reads ask for it.
   const searchable = new Map<string, Promise<SearchableSession | null>>();
-  const loadOne = (session: WorldSession) => {
-    let loaded = searchable.get(session.id);
-    if (!loaded) {
-      loaded = sources
-        .loadSession(session.id)
-        .then((material) => (material ? searchableSession(session, material, sources.cast) : null));
-      searchable.set(session.id, loaded);
-    }
-    return loaded;
-  };
   async function loadSearchable(sessions: WorldSession[]): Promise<SearchableSession[]> {
-    const results: (SearchableSession | null)[] = [];
-    for (let index = 0; index < sessions.length; index += SEARCH_CONCURRENCY) {
-      results.push(
-        ...(await Promise.all(sessions.slice(index, index + SEARCH_CONCURRENCY).map(loadOne))),
-      );
+    const missing = sessions.filter((session) => !searchable.has(session.id));
+    if (missing.length) {
+      const batch = sources.loadSearchMaterial(missing.map((session) => session.id));
+      for (const session of missing) {
+        const loaded = batch.then((materials) => {
+          const material = materials.get(session.id);
+          return material ? searchableSession(session, material, sources.cast) : null;
+        });
+        // A failed batch is tried again by the next search, not cached.
+        loaded.catch(() => searchable.delete(session.id));
+        searchable.set(session.id, loaded);
+      }
     }
+    const results = await Promise.all(sessions.map((session) => searchable.get(session.id)!));
     return results.filter((result) => result !== null);
   }
   return {
@@ -373,7 +380,7 @@ export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
     }),
     searchCampaign: tool({
       description:
-        'Search every session\'s notes and transcript for a name or a few words, ignoring case. Separate alternative spellings with |, such as "Venn|Fen". Each match comes with its session number and elapsed time, ready to cite.',
+        'Search every session\'s notes and transcript for a name or a few words, ignoring case. Separate alternative spellings with |, such as "Venn|Fen". Each match comes with its session number and elapsed time, ready to cite. A name that comes up everywhere returns only the earliest and latest sessions in full and counts the rest; then search a more specific phrase or read a window.',
       inputSchema: z.object({
         query: z.string().describe("A name or a short phrase, with alternatives separated by |"),
       }),
@@ -393,10 +400,16 @@ export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
           ),
       }),
       execute: async ({ session, from, to }) => {
+        // A time that doesn't parse is sent back, so the model asks again
+        // rather than reading the wrong stretch.
+        const fromSeconds = parseTime(from);
+        const toSeconds = to ? parseTime(to) : null;
+        if (fromSeconds === null) return unreadableTime(from);
+        if (to && toSeconds === null) return unreadableTime(to);
         const found = findSession(sources.sessions, session);
         const [loaded] = found ? await loadSearchable([found]) : [];
         if (!found || !loaded?.lines.length) return `There is no transcript for "${session}".`;
-        return formatTranscriptWindow(found, loaded.lines, parseTime(from) ?? 0, parseTime(to));
+        return formatTranscriptWindow(found, loaded.lines, fromSeconds, toSeconds);
       },
     }),
   };
