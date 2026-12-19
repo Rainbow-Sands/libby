@@ -8,6 +8,7 @@ import {
   regenerationBanner,
   sessionProgressNote,
   sessionState,
+  sessionTitle,
   sessionWaitNotice,
   transcriptNote,
   failedWorldNote,
@@ -432,5 +433,23 @@ describe("failedRegenerationNote", () => {
     expect(failedRegenerationNote("retranscription")).toMatch(
       /^Libby couldn't finish re-transcribing this session and is looking into it\./,
     );
+  });
+});
+
+describe("sessionTitle", () => {
+  const startedAt = "2026-12-20T01:30:00Z"; // Dec 19, 11:00 p.m. in St. John's
+
+  it("keeps a session's own title", () => {
+    expect(sessionTitle({ title: "The Long Night", number: 3, startedAt }, "UTC")).toBe(
+      "The Long Night",
+    );
+  });
+
+  it("dates an untitled session by the reader's calendar day", () => {
+    expect(sessionTitle({ title: null, number: 3, startedAt }, "UTC")).toBe("Session 3 · Dec 20");
+    expect(sessionTitle({ title: null, number: 3, startedAt }, "America/St_Johns")).toBe(
+      "Session 3 · Dec 19",
+    );
+    expect(sessionTitle({ title: null, startedAt }, "America/St_Johns")).toBe("Dec 19");
   });
 });

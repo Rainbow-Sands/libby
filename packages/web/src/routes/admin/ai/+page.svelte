@@ -4,6 +4,8 @@
   import AdminTabs from "$lib/components/AdminTabs.svelte";
   import AiModelPicker from "$lib/components/AiModelPicker.svelte";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
+  import LocalTime from "$lib/components/LocalTime.svelte";
+  import { formatDate } from "$lib/dates";
   import { AI_JOB_LABELS, AI_JOB_ORDER, AI_PROVIDER_KIND_LABELS } from "$lib/ai-settings";
   import type { ActionData, PageData } from "./$types";
 
@@ -19,13 +21,12 @@
     transcription: "Libby keeps every voice clip and transcribes them once you pick one.",
   };
 
-  function checked(value: Date | null): string {
-    if (!value) return "never checked";
-    const minutes = Math.floor((Date.now() - new Date(value).getTime()) / 60_000);
+  function checked(value: Date, timeZone: string | undefined): string {
+    const minutes = Math.floor((Date.now() - value.getTime()) / 60_000);
     if (minutes < 1) return "checked just now";
     if (minutes < 60) return `checked ${minutes} min ago`;
     if (minutes < 24 * 60) return `checked ${Math.floor(minutes / 60)} h ago`;
-    return `checked ${new Date(value).toLocaleDateString("en-CA", { month: "short", day: "numeric" })}`;
+    return `checked ${formatDate(value, "dayMonth", timeZone)}`;
   }
 
   function ago(value: Date): string {
@@ -37,15 +38,6 @@
     return [days && `${days} d`, hours && `${hours} h`, !days && rest && `${rest} min`]
       .filter(Boolean)
       .join(" ");
-  }
-
-  function clock(value: Date): string {
-    return new Date(value).toLocaleString("en-CA", {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
   }
 
   function until(value: Date): string {
@@ -132,7 +124,7 @@
                   <div class="sub" title={provider.checkError}>{provider.checkError}</div>
                 {:else if provider.checkedAt}
                   <span class="status ok">Connected</span>
-                  <div class="sub">{checked(provider.checkedAt)}</div>
+                  <div class="sub"><LocalTime value={provider.checkedAt} format={checked} /></div>
                 {:else}
                   <span class="muted">Not tested</span>
                 {/if}
@@ -184,9 +176,7 @@
         <dl>
           <dt>Since</dt>
           <dd>
-            <time datetime={new Date(outage.startedAt).toISOString()}
-              >{clock(outage.startedAt)}</time
-            >
+            <LocalTime value={outage.startedAt} format="dayMonthTime" />
             <span class="muted">({ago(outage.startedAt)})</span>
           </dd>
           <dt>Next check</dt>
@@ -196,7 +186,7 @@
             {:else if outage.nextCheck.kind === "at"}
               {until(outage.nextCheck.at)}
               <span class="muted">
-                ({clock(outage.nextCheck.at)}, {outage.probes}
+                (<LocalTime value={outage.nextCheck.at} format="dayMonthTime" />, {outage.probes}
                 {outage.probes === 1 ? "check" : "checks"} so far)
               </span>
             {:else}

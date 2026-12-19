@@ -5,6 +5,9 @@
   import { avatarHref, worldPageHref } from "$lib/world";
   import { SESSION_STATUS_LABELS, sessionTitle } from "$lib/sessions";
   import { page } from "$app/state";
+  import LocalTime from "$lib/components/LocalTime.svelte";
+  import { formatDate } from "$lib/dates";
+  import { readerTimeZone } from "$lib/reader-time.svelte";
 
   let { data }: { data: PageData } = $props();
 
@@ -39,21 +42,10 @@
   const firstSession = $derived(data.campaign.sessions.at(-1));
   const sessionsSince = $derived(
     firstSession
-      ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} since ${formatMonth(firstSession.startedAt)}`
+      ? `${sessions.length} ${sessions.length === 1 ? "session" : "sessions"} since ${formatDate(firstSession.startedAt, "monthYear", readerTimeZone())}`
       : "",
   );
 
-  function formatDate(d: Date | string): string {
-    return new Date(d).toLocaleDateString("en-CA", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  }
-
-  function formatMonth(d: Date | string): string {
-    return new Date(d).toLocaleDateString("en-CA", { year: "numeric", month: "long" });
-  }
 </script>
 
 <svelte:head><title>{data.campaign.name}</title></svelte:head>
@@ -131,11 +123,11 @@
             <li>
               <a href="/campaigns/{data.campaign.id}/sessions/{session.id}">
                 <span class="number">{session.number}</span>
-                <span class="session-title">{sessionTitle(session)}</span>
+                <span class="session-title">{sessionTitle(session, readerTimeZone())}</span>
                 {#if session.status !== "done"}
                   <span class="status status-{session.status}">{SESSION_STATUS_LABELS[session.status]}</span>
                 {/if}
-                <span class="session-date">{formatDate(session.startedAt)}</span>
+                <span class="session-date"><LocalTime value={session.startedAt} format="date" /></span>
               </a>
             </li>
           {/each}

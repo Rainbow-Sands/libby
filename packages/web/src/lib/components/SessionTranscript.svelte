@@ -4,6 +4,8 @@
   import type { AiWaitReason, SessionRecap, SessionStatus } from "@rainbot/db";
   import { transcriptNote, type SessionStep } from "$lib/sessions";
   import { speakerHue } from "$lib/speakers";
+  import { formatDate } from "$lib/dates";
+  import { readerTimeZone } from "$lib/reader-time.svelte";
   import {
     formatDuration,
     formatElapsed,
@@ -755,9 +757,6 @@
     return () => observer.disconnect();
   });
 
-  function formatDate(d: string): string {
-    return new Date(d).toLocaleString("en-CA", { dateStyle: "long", timeStyle: "short" });
-  }
 </script>
 
 {#snippet text(turn: Turn)}
@@ -775,7 +774,7 @@
     <a
       class="time"
       href="#at-{Math.ceil(turn.seconds)}"
-      title={formatDate(turn.timestamp)}
+      title={formatDate(turn.timestamp, "longDateTime", readerTimeZone())}
       aria-label="{formatElapsed(turn.seconds)} into the session">{formatElapsed(turn.seconds)}</a
     >
     <button

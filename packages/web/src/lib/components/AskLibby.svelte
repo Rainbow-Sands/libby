@@ -7,6 +7,7 @@
   import WorldEditCard from "./WorldEditCard.svelte";
   import { KIND_LABELS } from "$lib/world";
   import { sessionTitle } from "$lib/sessions";
+  import { readerTimeZone } from "$lib/reader-time.svelte";
   import { askLibby, saveWidth, PANE_MIN } from "$lib/ask-libby.svelte";
   import type { ProposedWorldEdit } from "$lib/world-edit";
   import type { WorldPageKind } from "@rainbot/db";
@@ -55,7 +56,10 @@
           label: number
             ? title
               ? `Session ${number} · ${title}`
-              : sessionTitle({ title: null, number, startedAt: data.session?.startedAt ?? Date.now() })
+              : sessionTitle(
+                  { title: null, number, startedAt: data.session?.startedAt ?? Date.now() },
+                  readerTimeZone(),
+                )
             : (title ?? "Session"),
         };
       }

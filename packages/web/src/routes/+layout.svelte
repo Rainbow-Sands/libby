@@ -6,9 +6,14 @@
   import AskLibby from "$lib/components/AskLibby.svelte";
   import { askLibby } from "$lib/ask-libby.svelte";
   import ThemeToggle from "$lib/components/ThemeToggle.svelte";
+  import { onMount } from "svelte";
+  import { useReaderTimeZone } from "$lib/reader-time.svelte";
   import "../app.css";
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
+
+  // Times render in UTC on the server; from here on they use the reader's zone.
+  onMount(useReaderTimeZone);
 
   // Ask Libby belongs to a campaign, so it appears on every page inside one.
   const campaignId = $derived(page.route.id?.startsWith("/campaigns/[id]") ? page.params.id : null);

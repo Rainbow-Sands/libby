@@ -4,7 +4,7 @@
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import LinkedText from "$lib/components/LinkedText.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
-  import { formatDateTime } from "$lib/dates";
+  import LocalTime from "$lib/components/LocalTime.svelte";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import {
     KIND_LABELS,
@@ -76,7 +76,7 @@
 <svelte:head><title>{content?.name ?? "World page"} — {data.campaign.name}</title></svelte:head>
 
 {#snippet when(at: Date)}
-  <time class="when" datetime={at.toISOString()}>{formatDateTime(at)}</time>
+  <LocalTime class="when" value={at} />
 {/snippet}
 
 {#snippet sentence(parts: MentionSentence)}
@@ -622,7 +622,7 @@
   .history li.current span {
     font-weight: 600;
   }
-  .history .when {
+  .history :global(time.when) {
     display: block;
     font-size: 0.8em;
     font-weight: 400;

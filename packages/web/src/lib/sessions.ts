@@ -4,6 +4,7 @@ import type {
   SessionStatus,
   WorldUpdateAfterRegeneration,
 } from "@rainbot/db";
+import { formatDate } from "./dates.ts";
 
 // Status words people see. A failed session says plainly that Libby stopped:
 // nothing retries it on its own. "closing" is the bot finishing the last clips.
@@ -186,17 +187,18 @@ export function recapEmptyText(status: SessionStatus): string {
 
 // A session's title, or until the recap names it "Session 3 · Dec 18" (just
 // the date when its number is unknown). Used everywhere a session is listed or
-// headed, so an untitled session reads the same in each place.
-export function sessionTitle(session: {
-  title: string | null;
-  number?: number | null;
-  startedAt: Date | string;
-}): string {
+// headed, so an untitled session reads the same in each place. Pages pass
+// `readerTimeZone()` so the date is the reader's day.
+export function sessionTitle(
+  session: {
+    title: string | null;
+    number?: number | null;
+    startedAt: Date | string | number;
+  },
+  timeZone?: string,
+): string {
   if (session.title) return session.title;
-  const date = new Date(session.startedAt).toLocaleDateString("en-CA", {
-    month: "short",
-    day: "numeric",
-  });
+  const date = formatDate(session.startedAt, "dayMonth", timeZone);
   return session.number ? `Session ${session.number} · ${date}` : date;
 }
 

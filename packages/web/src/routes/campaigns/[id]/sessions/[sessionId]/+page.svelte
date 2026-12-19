@@ -20,6 +20,9 @@
   import WorldChanges from "$lib/components/WorldChanges.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
   import { partialTranscriptNote } from "$lib/transcript-gaps";
+  import LocalTime from "$lib/components/LocalTime.svelte";
+  import { formatDate, sameDay } from "$lib/dates";
+  import { readerTimeZone } from "$lib/reader-time.svelte";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -121,16 +124,9 @@
     return () => clearInterval(timer);
   });
 
-  function formatClock(d: Date | string): string {
-    return new Date(d).toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" });
-  }
-
   // A run held for days started on another day; say which.
-  function formatStarted(d: Date | string): string {
-    const date = new Date(d);
-    if (date.toDateString() === new Date(now).toDateString()) return formatClock(date);
-    const day = date.toLocaleDateString("en-CA", { month: "short", day: "numeric" });
-    return `${day}, ${formatClock(date)}`;
+  function formatStarted(date: Date, timeZone: string | undefined): string {
+    return formatDate(date, sameDay(date, now, timeZone) ? "time" : "dayMonthTime", timeZone);
   }
 
   function formatSoFar(from: Date | string): string {
@@ -144,15 +140,8 @@
       title: data.session.title,
       number: data.sequence?.number,
       startedAt: data.session.startedAt,
-    }),
+    }, readerTimeZone()),
   );
-
-  function formatDate(d: Date | string): string {
-    return new Date(d).toLocaleString("en-CA", {
-      dateStyle: "long",
-      timeStyle: "short",
-    });
-  }
 
   function confirmRegeneration(event: SubmitEvent) {
     if (!window.confirm("Regenerate the recap and title from this transcript?")) {
@@ -211,9 +200,6 @@
       : "Its mentions on the world pages go with it; no page changes otherwise.";
   }
 
-  function formatShortDate(d: Date | string): string {
-    return new Date(d).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
-  }
   function openDeleteDialog() {
     manageOpen = false;
     deleteError = null;
@@ -278,7 +264,7 @@
       class="btn quiet step"
       href="/campaigns/{data.session.campaignId}/sessions/{target.id}"
       aria-label="{label}: Session {target.number}"
-      title={sessionTitle(target)}
+      title={sessionTitle(target, readerTimeZone())}
       >{#if !forward}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg
         >{/if}S{target.number}{#if forward}<svg viewBox="0 0 24 24" aria-hidden="true"
           ><path d="M9 6l6 6-6 6" /></svg
@@ -292,7 +278,7 @@
     <div class="title">
       <p class="eyebrow">
         {#if data.sequence}Session {data.sequence.number} ·{/if}
-        {formatDate(data.session.startedAt)}
+        <LocalTime value={data.session.startedAt} format="longDateTime" />
       </p>
       <h1>
         {title}
@@ -390,7 +376,7 @@
                 {#each deletion.rollback.edits as edit (edit.id)}
                   <li>
                     {edit.summary}
-                    <span class="muted">— {edit.appliedBy}, {formatShortDate(edit.appliedAt)}</span>
+                    <span class="muted">— {edit.appliedBy}, <LocalTime value={edit.appliedAt} format="dayMonth" /></span>
                   </li>
                 {/each}
               </ul>
@@ -455,7 +441,7 @@
         ><span class="live-dot" aria-hidden="true"></span>{progress.label}</span
       >
       <span class="live-facts">
-        Started {formatClock(data.session.startedAt)}
+        Started <LocalTime value={data.session.startedAt} format="time" />
         {#if sessionStatus === "recording"}· {formatSoFar(data.session.startedAt)} so far{/if}
         {#if voices > 0}· {voices} {voices === 1 ? "voice" : "voices"}{/if}
       </span>
@@ -486,7 +472,7 @@
         <span class="live-state"
           ><span class="live-dot" aria-hidden="true"></span>{regenerationNotice.label}</span
         >
-        <span class="live-facts">Started {formatStarted(regeneration.startedAt)}</span>
+        <span class="live-facts">Started <LocalTime value={regeneration.startedAt} format={formatStarted} /></span>
         <span class="live-note">{regenerationNotice.note}</span>
       </div>
     {:else if data.failedRegeneration && sessionStatus === "done"}
@@ -607,14 +593,14 @@
         {@const previous = data.sequence.previous}
         <a href="/campaigns/{data.session.campaignId}/sessions/{previous.id}">
           <span class="eyebrow">← Session {previous.number}</span>
-          <span class="neighbour-title">{sessionTitle(previous)}</span>
+          <span class="neighbour-title">{sessionTitle(previous, readerTimeZone())}</span>
         </a>
       {/if}
       {#if data.sequence.next}
         {@const next = data.sequence.next}
         <a class="next" href="/campaigns/{data.session.campaignId}/sessions/{next.id}">
           <span class="eyebrow">Session {next.number} →</span>
-          <span class="neighbour-title">{sessionTitle(next)}</span>
+          <span class="neighbour-title">{sessionTitle(next, readerTimeZone())}</span>
         </a>
       {/if}
     </nav>

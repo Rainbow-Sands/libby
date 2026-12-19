@@ -2,6 +2,8 @@
   import { enhance } from "$app/forms";
   import AdminTabs from "$lib/components/AdminTabs.svelte";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
+  import LocalTime from "$lib/components/LocalTime.svelte";
+  import { formatDate } from "$lib/dates";
   import {
     LISTED_ADMIN_ROW,
     SOURCE_LABELS,
@@ -17,23 +19,12 @@
 
   const adminCount = $derived(data.users.filter((user) => user.isAdmin).length);
 
-  function when(value: Date): string {
-    return new Date(value).toLocaleString("en-CA", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  }
-
-  function lastSignIn(value: Date | null): string {
-    if (!value) return "Never";
-    const days = Math.floor((Date.now() - new Date(value).getTime()) / 86_400_000);
+  function lastSignIn(value: Date, timeZone: string | undefined): string {
+    const days = Math.floor((Date.now() - value.getTime()) / 86_400_000);
     if (days <= 0) return "Today";
     if (days === 1) return "Yesterday";
     if (days < 30) return `${days} days ago`;
-    return new Date(value).toLocaleDateString("en-CA", { year: "numeric", month: "short", day: "numeric" });
+    return formatDate(value, "date", timeZone);
   }
 </script>
 
@@ -66,7 +57,7 @@
               {#if user.isAdmin}<span class="badge">Admin</span>{/if}
             </td>
             <td class="num">DM of {user.dmCount} · player in {user.playerCount}</td>
-            <td>{lastSignIn(user.lastSeenAt)}</td>
+            <td>{#if user.lastSeenAt}<LocalTime value={user.lastSeenAt} format={lastSignIn} />{:else}Never{/if}</td>
             <td>
               <form method="POST" action="?/subscription" use:enhance>
                 <input type="hidden" name="userId" value={user.id} />
@@ -144,7 +135,7 @@
               <strong>{change.username}</strong>'s admin
             {/if}
           </span>
-          <span class="muted">{SOURCE_LABELS[change.source]} · {when(change.createdAt)}</span>
+          <span class="muted">{SOURCE_LABELS[change.source]} · <LocalTime value={change.createdAt} /></span>
         </li>
       {/each}
     </ul>
