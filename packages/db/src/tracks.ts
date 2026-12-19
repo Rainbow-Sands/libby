@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import { failRun } from "./run-failure.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
 // Per-player ("tracks") uploads: one long recording per speaker, all starting
@@ -203,6 +204,37 @@ export async function failTrackSplit(job: SplitTrackJob, message: string): Promi
       )
       .returning({ segmentId: sessionSegments.segmentId });
     if (failed.length > 0) await advanceTranscriptionBarrier(tx, job.runId);
+  });
+}
+
+// A track ffmpeg could read but Libby still couldn't cut into clips after
+// every retry fails its run, so the session shows as failed on its page and
+// the admin failures page instead of quietly missing a player. The track is
+// marked failed with the same message. A late dead letter, for a track
+// already split or a run already over, changes nothing.
+export async function exhaustTrackSplit(job: SplitTrackJob, message: string): Promise<boolean> {
+  await startJobQueue();
+  return db.transaction(async (tx) => {
+    const [run] = await tx
+      .select({ status: processingRuns.status })
+      .from(processingRuns)
+      .where(and(eq(processingRuns.id, job.runId), eq(processingRuns.sessionId, job.sessionId)))
+      .for("update");
+    if (run?.status !== "transcribing") return false;
+    const failed = await tx
+      .update(sessionSegments)
+      .set({ audioStatus: "failed", error: message, updatedAt: new Date() })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, job.sessionId),
+          eq(sessionSegments.segmentId, job.segmentId),
+          eq(sessionSegments.transcriptionRunId, job.runId),
+          eq(sessionSegments.audioStatus, "recording"),
+        ),
+      )
+      .returning({ segmentId: sessionSegments.segmentId });
+    if (failed.length === 0) return false;
+    return failRun(tx, job.runId, message);
   });
 }
 

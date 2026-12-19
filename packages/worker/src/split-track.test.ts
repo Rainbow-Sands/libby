@@ -48,6 +48,7 @@ vi.mock("./clip-audio.ts", async (importOriginal) => ({
 }));
 
 const { splitTrack } = await import("./split-track.ts");
+const { TrackSplitStepError, UnrecoverableTaskError } = await import("./errors.ts");
 
 const JOB: SplitTrackJob = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
 
@@ -131,5 +132,35 @@ describe("splitTrack", () => {
     audio.silenceLog = "silence_start: 0\nsilence_end: 180 | silence_duration: 180";
     await splitTrack(JOB);
     expect(db.completeTrackSplit).toHaveBeenCalledWith(JOB, []);
+  });
+
+  // splitTrackOne makes an UnrecoverableTaskError a gap at once and leaves
+  // anything else to pg-boss's retries (session-worker-stages.test.ts).
+  describe("when ffmpeg fails", () => {
+    it("is unrecoverable when it can't decode the track", async () => {
+      audio.toWav.mockRejectedValueOnce(new UnrecoverableTaskError("ffmpeg failed: bad header"));
+      const failure = await splitTrack(JOB).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(UnrecoverableTaskError);
+      expect(db.completeTrackSplit).not.toHaveBeenCalled();
+    });
+
+    it("is retryable when finding the silences fails", async () => {
+      audio.ffmpeg.mockRejectedValueOnce(new UnrecoverableTaskError("ffmpeg failed: killed"));
+      const failure = await splitTrack(JOB).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(TrackSplitStepError);
+      expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+      expect((failure as Error).message).toBe("silencedetect: ffmpeg failed: killed");
+      expect(db.completeTrackSplit).not.toHaveBeenCalled();
+    });
+
+    it("is retryable when cutting a clip fails", async () => {
+      audio.cutClip.mockRejectedValueOnce(new UnrecoverableTaskError("ffmpeg failed: no space"));
+      const failure = await splitTrack(JOB).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(TrackSplitStepError);
+      expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+      expect((failure as Error).message).toBe("cut: ffmpeg failed: no space");
+      // Nothing is registered until every clip is cut, so a retry starts clean.
+      expect(db.completeTrackSplit).not.toHaveBeenCalled();
+    });
   });
 });

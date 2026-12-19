@@ -29,8 +29,13 @@ conventions.
   so players' lines interleave in the order said (Whisper given a whole
   track joins lines across long silences and dates them by the first).
   Spans down to 0.15 s are kept, since a track is silent between lines and
-  a dice roll's "10." is that short. Two at a time; 3 attempts, then the
-  track is a gap. `clip-audio.ts` holds the ffmpeg steps it shares with
+  a dice roll's "10." is that short. Two at a time. A track ffmpeg can't
+  decode is a gap at once (`TRACK_SPLIT_UNREADABLE`); any other failure,
+  `silencedetect` or a cut included (`TrackSplitStepError`), is retried with
+  the queue's backoff, 3 retries, and then the dead letter fails the run
+  (`exhaustTrackSplit`, `TRACK_SPLIT_EXHAUSTED`), so the session page and
+  `/admin/failures` show it as failed with no Run again. ffmpeg's own words
+  go to the log only. `clip-audio.ts` holds the ffmpeg steps it shares with
   speaker detection.
 - `diarization.ts` — posts the WAV to each route `diarizationEndpoints`
   lists until one exists (404/405 moves on): audio.cpp's

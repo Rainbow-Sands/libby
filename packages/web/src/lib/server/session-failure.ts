@@ -61,6 +61,9 @@ interface KnownFailure {
   // session on its own, so it promises nothing.
   summary: (match: RegExpMatchArray) => string;
   fix: (match: RegExpMatchArray) => FailureFix;
+  // False when running the session again can't fix it, so admins get no
+  // "Run again".
+  recoverable?: boolean;
 }
 
 // Matched in order against the whole error. A run that used up its retries
@@ -126,6 +129,20 @@ const KNOWN_FAILURES: KnownFailure[] = [
     summary: () => "Libby didn't save some clips' audio",
     fix: () =>
       noLink("Lost audio can't be recovered. Finish without the lost clips, or run it again."),
+  },
+  {
+    // worker/src/session-worker.ts TRACK_SPLIT_EXHAUSTED: ffmpeg read a
+    // per-player track but kept failing to find its silences or cut its
+    // clips, through every retry. A run again only re-transcribes clips, and
+    // this track never became clips, so there is nothing to run.
+    pattern: /couldn't cut a player's recording into lines/,
+    reason: () => "Libby couldn't cut one player's recording into lines, even after several tries.",
+    summary: () => "Libby couldn't cut a player's recording into lines",
+    fix: () =>
+      noLink(
+        "ffmpeg's error is in the worker log. Once it's fixed, upload the session again: this recording can't be cut again from here.",
+      ),
+    recoverable: false,
   },
   {
     // db/src/transcription.ts: every clip is a gap.
@@ -243,7 +260,7 @@ export function describeSessionFailure(
         next: FAILURE_NEXT,
         summary: known.summary(match),
         fix: known.fix(match),
-        recoverable: true,
+        recoverable: known.recoverable ?? true,
       };
     }
   }

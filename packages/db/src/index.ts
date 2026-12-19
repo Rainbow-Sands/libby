@@ -566,6 +566,7 @@ export {
 export {
   completeTrackSplit,
   createTrackUploadSession,
+  exhaustTrackSplit,
   failTrackSplit,
   getTrackSplitTarget,
   type CreateTrackUploadInput,

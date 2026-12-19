@@ -198,6 +198,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     getRoomProgress(session.id),
   ]);
 
+  // Why a failed session failed, in plain words for everyone who can view
+  // it; what to fix and the raw error only for admins.
+  const failure = failed ? sessionFailure(runError, failedTranscriptions, canRegenerate) : null;
+
   return {
     session,
     world: {
@@ -216,7 +220,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     canRegenerate,
     canDelete,
     deletionPlan,
-    failedTranscriptions: canRegenerate ? failedTranscriptions : 0,
+    // A failure running again can't fix offers no clip retry either.
+    failedTranscriptions:
+      canRegenerate && failure?.recoverable !== false ? failedTranscriptions : 0,
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: failedWorldNote(session.regeneration, worldAfterRegeneration),
@@ -227,9 +233,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
     roomProgress,
-    // Why a failed session failed, in plain words for everyone who can view
-    // it; what to fix and the raw error only for admins.
-    failure: failed ? sessionFailure(runError, failedTranscriptions, canRegenerate) : null,
+    failure,
     preview,
   };
 };

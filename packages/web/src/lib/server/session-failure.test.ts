@@ -46,6 +46,7 @@ describe("describeSessionFailure", () => {
       "empty response",
       "failed checksum validation",
       "Processing exhausted its retry limit",
+      "Libby couldn't cut a player's recording into lines after several tries.",
     ]) {
       expect(describeSessionFailure(error, { retryableClips: 2 }).fix.text).not.toMatch(
         /try(ing)? again|retry/i,
@@ -62,6 +63,7 @@ describe("describeSessionFailure", () => {
       "401 Unauthorized",
       "fetch failed",
       "Processing exhausted its retry limit",
+      "Libby couldn't cut a player's recording into lines after several tries.",
     ]) {
       expect(describeSessionFailure(error).reason).not.toMatch(/admin/i);
       expect(describeSessionFailure(error).summary).not.toMatch(/admin/i);
@@ -83,6 +85,7 @@ describe("describeSessionFailure", () => {
       "empty response",
       "failed checksum validation",
       "Processing exhausted its retry limit",
+      "Libby couldn't cut a player's recording into lines after several tries.",
     ]) {
       const failure = describeSessionFailure(error);
       expect(failure.summary).toMatch(/^Libby /);
@@ -107,6 +110,7 @@ describe("describeSessionFailure", () => {
       "empty response",
       "failed checksum validation",
       "Processing exhausted its retry limit",
+      "Libby couldn't cut a player's recording into lines after several tries.",
     ]) {
       const failure = describeSessionFailure(error, { retryableClips: 0 });
       expect(failure.next).toBe(FAILURE_NEXT);
@@ -114,6 +118,22 @@ describe("describeSessionFailure", () => {
         /try(ing)? again|regenerat|retry|your DM|pick (it|this) back up|notified|admin/i,
       );
     }
+  });
+
+  it("explains a per-player track Libby couldn't cut, with no Run again", () => {
+    // worker TRACK_SPLIT_EXHAUSTED; ffmpeg's own error stays in the log.
+    const failure = describeSessionFailure(
+      "Libby couldn't cut a player's recording into lines after several tries.",
+      { retryableClips: 3 },
+    );
+    expect(failure).toMatchObject({
+      reason: "Libby couldn't cut one player's recording into lines, even after several tries.",
+      summary: "Libby couldn't cut a player's recording into lines",
+      next: FAILURE_NEXT,
+      // Running it again only transcribes clips, and the track never became any.
+      recoverable: false,
+    });
+    expect(failure.fix.href).toBeNull();
   });
 
   it("names transcription when that job has no model", () => {

@@ -21,6 +21,7 @@ import {
   completeProcessingRun,
   completeSegmentTranscription,
   exhaustProcessingRun,
+  exhaustTrackSplit,
   failProcessingRun,
   recordProcessingRunError,
   failSpeakerDetection,
@@ -834,16 +835,21 @@ export async function detectSpeakersOne(
   }
 }
 
+// What a run stores, and the session page shows, when Libby gave up cutting a
+// readable track into clips; ffmpeg's own words go to the log only.
 export const TRACK_SPLIT_EXHAUSTED =
-  "Libby couldn't cut this recording into lines, so it is missing from the transcript.";
+  "Libby couldn't cut a player's recording into lines after several tries.";
 // What a track ffmpeg can't read stores as its error; ffmpeg's own words go
 // to the log only.
 export const TRACK_SPLIT_UNREADABLE =
   "Libby couldn't read this recording, so it is missing from the transcript.";
 
-// Cuts a per-player track into speech clips. A track ffmpeg can't read is a
-// gap at once; anything else goes back to pg-boss to retry, and a track that
-// never splits becomes a gap from the dead letter queue.
+// Cuts a per-player track into speech clips. A track ffmpeg can't decode is a
+// gap at once: no retry reads it. Anything else, finding the silences or
+// cutting a clip included, goes back to pg-boss to retry with its backoff,
+// and a track that never splits fails the run from the dead letter queue
+// (exhaustTrackSplit), so the session shows as failed rather than missing a
+// player.
 export async function splitTrackOne(job: SplitTrackJob, signal?: AbortSignal): Promise<void> {
   try {
     await splitTrack(job, signal);
@@ -854,7 +860,23 @@ export async function splitTrackOne(job: SplitTrackJob, signal?: AbortSignal): P
       await failTrackSplit(job, TRACK_SPLIT_UNREADABLE);
       return;
     }
+    if (!signal?.aborted) {
+      console.error(
+        `[tracks] session ${job.sessionId} track ${job.segmentId} failed, will retry:`,
+        failure,
+      );
+    }
     throw failure;
+  }
+}
+
+// A track's split jobs all failed: its run fails, saying so in Libby's words.
+export async function exhaustTrackSplitJob(job: SplitTrackJob): Promise<void> {
+  if (await exhaustTrackSplit(job, TRACK_SPLIT_EXHAUSTED)) {
+    console.error(
+      `[tracks] session ${job.sessionId} track ${job.segmentId} could not be split ` +
+        `after every retry; run ${job.runId} failed`,
+    );
   }
 }
 
@@ -977,9 +999,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   });
   await boss.work<SplitTrackJob>(JOB_QUEUES.splitTrackDead, async ([job]) => {
     if (!job) return;
-    await active.run(JOB_QUEUES.splitTrackDead, job, () =>
-      failTrackSplit(job.data, TRACK_SPLIT_EXHAUSTED),
-    );
+    await active.run(JOB_QUEUES.splitTrackDead, job, () => exhaustTrackSplitJob(job.data));
   });
   await boss.work<AdvanceProcessingRunJob>(JOB_QUEUES.advanceProcessingRunDead, async ([job]) => {
     if (!job) return;

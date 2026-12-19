@@ -6,6 +6,7 @@ import type { ProcessingRunData } from "@rainbot/db";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
+  TrackSplitStepError,
   UnrecoverableTaskError,
 } from "./errors.ts";
 
@@ -60,6 +61,7 @@ const db = vi.hoisted(() => ({
   waitSpeakerDetection: vi.fn(),
   getSpeakerDetectionTarget: vi.fn(),
   failTrackSplit: vi.fn(),
+  exhaustTrackSplit: vi.fn(),
 }));
 const speakers = vi.hoisted(() => ({ detectSpeakers: vi.fn() }));
 const tracks = vi.hoisted(() => ({ splitTrack: vi.fn() }));
@@ -107,7 +109,9 @@ const {
   detectSpeakersOne,
   processRun,
   runSessionWorker,
+  TRACK_SPLIT_EXHAUSTED,
   TRACK_SPLIT_UNREADABLE,
+  exhaustTrackSplitJob,
   splitTrackOne,
   transcribeOne,
 } = await import("./session-worker.ts");
@@ -1041,9 +1045,10 @@ describe("splitTrackOne", () => {
   beforeEach(() => {
     tracks.splitTrack.mockReset();
     db.failTrackSplit.mockReset();
+    db.exhaustTrackSplit.mockReset();
   });
 
-  it("makes a track ffmpeg can't read a gap at once", async () => {
+  it("makes a track ffmpeg can't decode a gap at once", async () => {
     tracks.splitTrack.mockRejectedValueOnce(
       new UnrecoverableTaskError("ffmpeg failed: bad header"),
     );
@@ -1052,9 +1057,29 @@ describe("splitTrackOne", () => {
     expect(db.failTrackSplit).toHaveBeenCalledWith(job, TRACK_SPLIT_UNREADABLE);
   });
 
+  it.each(["silencedetect", "cut"] as const)(
+    "leaves a %s failure to pg-boss's retries",
+    async (step) => {
+      tracks.splitTrack.mockRejectedValueOnce(
+        new TrackSplitStepError(step, new UnrecoverableTaskError("ffmpeg failed: No space left")),
+      );
+      await expect(splitTrackOne(job)).rejects.toThrow(TrackSplitStepError);
+      expect(db.failTrackSplit).not.toHaveBeenCalled();
+      expect(db.exhaustTrackSplit).not.toHaveBeenCalled();
+    },
+  );
+
   it("leaves other failures to pg-boss's retries", async () => {
     tracks.splitTrack.mockRejectedValueOnce(new Error("storage down"));
     await expect(splitTrackOne(job)).rejects.toThrow("storage down");
     expect(db.failTrackSplit).not.toHaveBeenCalled();
+  });
+
+  it("fails the run in Libby's words once the retries are used up", async () => {
+    db.exhaustTrackSplit.mockResolvedValueOnce(true);
+    await exhaustTrackSplitJob(job);
+    expect(db.exhaustTrackSplit).toHaveBeenCalledWith(job, TRACK_SPLIT_EXHAUSTED);
+    expect(TRACK_SPLIT_EXHAUSTED).toMatch(/^Libby couldn't/);
+    expect(TRACK_SPLIT_EXHAUSTED).not.toMatch(/ffmpeg/);
   });
 });

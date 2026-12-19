@@ -209,6 +209,20 @@ describe("failed sessions", () => {
     expect(view.fixHref).toBeNull();
   });
 
+  it("offers nothing for a track Libby couldn't cut, even with clips left", () => {
+    const view = toProblemView(
+      problem({
+        error: "Libby couldn't cut a player's recording into lines after several tries.",
+        step: "transcribing",
+        failedClips: 5,
+        lostClips: 1,
+      }),
+      now,
+    );
+    expect(view.reason).toContain("couldn't cut one player's recording");
+    expect(view.retry).toBeNull();
+  });
+
   it("offers nothing when none of the audio was saved", () => {
     const view = toProblemView(
       problem({

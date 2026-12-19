@@ -32,7 +32,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   track and its `split-track` job in one transaction. A track waiting to be
   cut into clips has audio `recording`, which holds the barrier;
   `completeTrackSplit` swaps it (`discarded`) for its clips and their
-  transcription jobs, and `failTrackSplit` makes it a gap. Startup
+  transcription jobs, and `failTrackSplit` makes an unreadable one a gap;
+  `exhaustTrackSplit` fails the run (`failRun`) for a readable one whose
+  split used up its retries. Startup
   reconciliation and `restartStuckRun` queue a waiting track's split again
   rather than writing it off.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
