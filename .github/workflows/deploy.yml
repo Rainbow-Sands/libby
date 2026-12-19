@@ -49,9 +49,53 @@ jobs:
       - name: Run oxlint
         run: pnpm lint
 
+  db-tests:
+    name: Database tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # Keep in step with the postgres image in docker-compose.yml.
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          # Keep in sync with devEngines.packageManager in package.json.
+          version: 12.2.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run database tests
+        run: pnpm test:db
+
   build-and-push:
     if: github.event_name == 'push'
-    needs: checks
+    needs: [checks, db-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: read

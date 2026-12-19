@@ -6,14 +6,25 @@ type DB = PostgresJsDatabase<typeof schema>;
 export type DatabaseTransaction = Parameters<Parameters<DB["transaction"]>[0]>[0];
 
 let instance: DB | null = null;
+let client: postgres.Sql | null = null;
 
 function getDb(): DB {
   if (!instance) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("Missing required environment variable: DATABASE_URL");
-    instance = drizzle(postgres(url), { schema });
+    client = postgres(url);
+    instance = drizzle(client, { schema });
   }
   return instance;
+}
+
+// Closes the client's connections, for tests that drop their database. The
+// next query opens a new client.
+export async function closeDb(): Promise<void> {
+  const open = client;
+  instance = null;
+  client = null;
+  await open?.end();
 }
 
 // Lazy proxy: importing this module never reads DATABASE_URL or opens a

@@ -1,0 +1,547 @@
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { db } from "./client.ts";
+import { JOB_QUEUES } from "./jobs.ts";
+import {
+  completeProcessingRun,
+  exhaustProcessingRun,
+  failProcessingRun,
+  getProcessingRun,
+  reconcilePendingJobs,
+  recordProcessingRunError,
+  startInferenceRegeneration,
+  storeAggregatedTranscript,
+  storeRunLedger,
+  storeRunRecap,
+  storeRunTitle,
+  waitProcessingRun,
+} from "./processing-runs.ts";
+import { failureNoticeJobId, recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
+import {
+  beginClosingSession,
+  finishClosingSession,
+  registerRecordingSegment,
+} from "./recording.ts";
+import { processingRuns, sessionSegments, worldUpdates } from "./schema.ts";
+import type { SessionRecap } from "./session-notes.ts";
+import {
+  artifactWrite,
+  artifactsOf,
+  clipRef,
+  jobs,
+  recordClip,
+  run,
+  runsOf,
+  segment,
+  session,
+  startRecording,
+  steppedClock,
+  transcribeClip,
+  type RecordingFixture,
+} from "./testing/fixtures.ts";
+import { getAudioSegmentRefs, startTranscriptRegeneration } from "./transcription.ts";
+import { waitWorldUpdate } from "./world-store.ts";
+
+const recapSections = {
+  version: 1,
+  sections: {},
+  stats: { durationSeconds: 60, speakers: [] },
+} as unknown as SessionRecap;
+
+// A closed session whose only clip is transcribed, so its run is aggregating.
+async function aggregatingSession(
+  options: { notificationChannelId?: string } = {},
+): Promise<RecordingFixture> {
+  const recording = await startRecording(options);
+  await recordClip(recording, "clip-1");
+  await transcribeClip(recording.sessionId, "clip-1");
+  await beginClosingSession(recording.sessionId, recording.runId);
+  await finishClosingSession(recording.sessionId, recording.runId);
+  return recording;
+}
+
+// Walks a run through every inference stage that is still ahead of it.
+async function finishRun(runId: string, name: string): Promise<void> {
+  const { status } = await run(runId);
+  if (status === "aggregating") {
+    expect(await storeAggregatedTranscript(runId, artifactWrite(`${name}-transcript`))).toBe(true);
+  }
+  expect(await storeRunLedger(runId, artifactWrite(`${name}-ledger`))).toBe(true);
+  expect(await storeRunRecap(runId, `${name} recap`, recapSections)).toBe(true);
+  expect(await storeRunTitle(runId, `${name} title`)).toBe(true);
+  expect(await completeProcessingRun(runId)).toBe(true);
+}
+
+async function currentArtifacts(sessionId: string) {
+  return (await artifactsOf(sessionId))
+    .filter((artifact) => artifact.isCurrent)
+    .map((artifact) => [artifact.kind, artifact.objectKey])
+    .toSorted();
+}
+
+describe("a processing run", () => {
+  it("publishes its recap, title and artifacts when it completes", async () => {
+    const recording = await aggregatingSession();
+
+    await finishRun(recording.runId, "first");
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "done",
+      activeRunId: null,
+      recap: "first recap",
+      title: "first title",
+    });
+    expect(await run(recording.runId)).toMatchObject({ status: "done", error: null });
+    expect(await currentArtifacts(recording.sessionId)).toEqual([
+      ["session_ledger", "artifacts/first-ledger.json"],
+      ["transcript", "artifacts/first-transcript.json"],
+    ]);
+    const data = await getProcessingRun(recording.runId);
+    expect(data).toMatchObject({
+      campaignId: recording.campaignId,
+      generatedTranscriptArtifact: expect.objectContaining({ kind: "transcript" }),
+      generatedLedgerArtifact: expect.objectContaining({ kind: "session_ledger" }),
+    });
+  });
+
+  it("does each step once when its job is redelivered", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+
+    expect(await storeAggregatedTranscript(recording.runId, artifactWrite("again"))).toBe(false);
+    expect(await storeRunLedger(recording.runId, artifactWrite("again"))).toBe(false);
+    expect(await storeRunRecap(recording.runId, "again", recapSections)).toBe(false);
+    expect(await storeRunTitle(recording.runId, "again")).toBe(false);
+    expect(await completeProcessingRun(recording.runId)).toBe(false);
+    expect((await session(recording.sessionId)).title).toBe("first title");
+  });
+
+  it("publishes a first transcript as soon as it is aggregated", async () => {
+    const recording = await aggregatingSession();
+
+    await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
+
+    expect(await currentArtifacts(recording.sessionId)).toEqual([
+      ["transcript", "artifacts/first-transcript.json"],
+    ]);
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "summarizing",
+      activeRunId: recording.runId,
+    });
+  });
+
+  it("fails once, keeping its first error, and queues one notice", async () => {
+    const recording = await aggregatingSession({ notificationChannelId: "notify-1" });
+
+    await failProcessingRun(recording.runId, "The recap model is unreachable");
+    await failProcessingRun(recording.runId, "a later failure");
+
+    expect(await run(recording.runId)).toMatchObject({
+      status: "failed",
+      error: "The recap model is unreachable",
+    });
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "failed",
+      activeRunId: null,
+    });
+    expect(
+      (await jobs(JOB_QUEUES.advanceProcessingRun)).filter(
+        (job) => job.id === failureNoticeJobId(recording.runId),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the last retryable error when it runs out of retries", async () => {
+    const recording = await aggregatingSession();
+    expect(await recordProcessingRunError(recording.runId, "503 from the provider")).toBe(true);
+
+    await exhaustProcessingRun({ runId: recording.runId }, "Libby gave up on the recap");
+
+    expect(await run(recording.runId)).toMatchObject({
+      status: "failed",
+      error: "Libby gave up on the recap: 503 from the provider",
+    });
+    expect(await recordProcessingRunError(recording.runId, "too late")).toBe(false);
+  });
+
+  it("keeps a finished run's recap when a job runs out of retries after it", async () => {
+    const recording = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await finishRun(recording.runId, "first");
+
+    await exhaustProcessingRun({ runId: recording.runId }, "Processing exhausted its retry limit");
+
+    expect(await run(recording.runId)).toMatchObject({
+      status: "done",
+      notificationStatus: "pending",
+    });
+    expect(await session(recording.sessionId)).toMatchObject({ status: "done" });
+    expect(
+      (await jobs(JOB_QUEUES.advanceProcessingRun)).find(
+        (job) => job.id === recapLinkJobId(recording.runId),
+      )?.data,
+    ).toEqual({ runId: recording.runId, notice: "ready" });
+
+    await exhaustProcessingRun(
+      { runId: recording.runId, notice: "ready" },
+      "Processing exhausted its retry limit",
+    );
+    expect(await run(recording.runId)).toMatchObject({
+      status: "done",
+      notificationStatus: "failed",
+    });
+  });
+});
+
+describe("regenerating after a failed first run", () => {
+  it("regenerates the recap from the first run's transcript without transcribing again", async () => {
+    const recording = await aggregatingSession();
+    await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
+    await failProcessingRun(recording.runId, "The ledger model timed out");
+    const transcript = (await artifactsOf(recording.sessionId))[0]!;
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await run(runId)).toMatchObject({
+      kind: "inference",
+      status: "summarizing",
+      sourceTranscriptArtifactId: transcript.id,
+    });
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "summarizing",
+      activeRunId: runId,
+    });
+    expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: runId })]),
+    );
+    expect((await getProcessingRun(runId))?.sourceTranscriptArtifact?.id).toBe(transcript.id);
+
+    await finishRun(runId, "second");
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "done",
+      recap: "second recap",
+    });
+    expect(await currentArtifacts(recording.sessionId)).toEqual([
+      ["session_ledger", "artifacts/second-ledger.json"],
+      ["transcript", "artifacts/first-transcript.json"],
+    ]);
+  });
+
+  it("cannot regenerate a run that failed before its transcript was made", async () => {
+    const recording = await aggregatingSession();
+    await failProcessingRun(recording.runId, "aggregation failed");
+
+    await expect(startInferenceRegeneration(recording.sessionId)).rejects.toThrow("no transcript");
+    expect(await runsOf(recording.sessionId)).toHaveLength(1);
+  });
+
+  it("starts one regeneration when two are asked for at once", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+
+    const results = await Promise.allSettled([
+      startInferenceRegeneration(recording.sessionId),
+      startInferenceRegeneration(recording.sessionId),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((result) => result.status === "rejected")?.reason).toMatchObject({
+      message: expect.stringContaining("already being processed"),
+    });
+  });
+
+  it("keeps the old results when a re-transcription fails", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    const runId = await startTranscriptRegeneration(
+      recording.sessionId,
+      await getAudioSegmentRefs(recording.sessionId),
+    );
+    await transcribeClip(recording.sessionId, "clip-1");
+    await storeAggregatedTranscript(runId, artifactWrite("second-transcript"));
+
+    await failProcessingRun(runId, "The ledger model timed out");
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "failed",
+      recap: "first recap",
+      title: "first title",
+    });
+    expect(await currentArtifacts(recording.sessionId)).toEqual([
+      ["session_ledger", "artifacts/first-ledger.json"],
+      ["transcript", "artifacts/first-transcript.json"],
+    ]);
+  });
+});
+
+describe("waiting for the AI settings", () => {
+  it("keeps the run at its stage and checks it again under a derived job", async () => {
+    const recording = await aggregatingSession();
+    await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
+    const before = Date.now();
+
+    await waitProcessingRun(
+      recording.runId,
+      "job-1-id",
+      "recaps_no_model",
+      "No recap model is set",
+      600,
+    );
+    const firstWait = (await run(recording.runId)).waitingSince;
+    await waitProcessingRun(
+      recording.runId,
+      "job-2-id",
+      "recaps_no_model",
+      "No recap model is set",
+      600,
+    );
+
+    expect(await run(recording.runId)).toMatchObject({
+      status: "summarizing",
+      waitingFor: "recaps_no_model",
+      waitingSince: firstWait,
+      error: "No recap model is set",
+    });
+    expect(firstWait).toBeInstanceOf(Date);
+    const check = (await jobs(JOB_QUEUES.advanceProcessingRun)).find(
+      (job) => job.id === waitingRunJobId("job-1-id"),
+    );
+    expect(check?.data).toEqual({ runId: recording.runId });
+    expect(check!.startAfter.getTime()).toBeGreaterThanOrEqual(before + 599_000);
+  });
+
+  it("starts no second chain of checks for a redelivered job", async () => {
+    const recording = await aggregatingSession();
+    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+
+    expect(
+      (await jobs(JOB_QUEUES.advanceProcessingRun)).filter(
+        (job) => job.id === waitingRunJobId("job-1-id"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("stops waiting once the run gets past it", async () => {
+    const recording = await aggregatingSession();
+    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+
+    await recordProcessingRunError(recording.runId, "503 from the provider");
+
+    expect(await run(recording.runId)).toMatchObject({ waitingFor: null, waitingSince: null });
+  });
+
+  it("does not wait, or check again, once the run has finished", async () => {
+    const recording = await aggregatingSession();
+    await failProcessingRun(recording.runId, "stopped");
+
+    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+
+    expect(await run(recording.runId)).toMatchObject({
+      status: "failed",
+      waitingFor: null,
+      error: "stopped",
+    });
+    expect(
+      (await jobs(JOB_QUEUES.advanceProcessingRun)).some(
+        (job) => job.id === waitingRunJobId("job-1-id"),
+      ),
+    ).toBe(false);
+  });
+
+  it("clears the wait when the run fails", async () => {
+    const recording = await aggregatingSession();
+    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+
+    await failProcessingRun(recording.runId, "Libby gave up");
+
+    expect(await run(recording.runId)).toMatchObject({ waitingFor: null, waitingSince: null });
+  });
+
+  it("holds a world update until a model is set, keeping when it began", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    const step = steppedClock();
+
+    expect(
+      await waitWorldUpdate(
+        recording.campaignId,
+        recording.sessionId,
+        "recaps_no_model",
+        "No model",
+      ),
+    ).toBe(true);
+    step();
+    expect(
+      await waitWorldUpdate(
+        recording.campaignId,
+        recording.sessionId,
+        "recaps_no_model",
+        "No model",
+      ),
+    ).toBe(false);
+    const [update] = await db
+      .select()
+      .from(worldUpdates)
+      .where(eq(worldUpdates.sessionId, recording.sessionId));
+    expect(update).toMatchObject({ status: "pending", waitingFor: "recaps_no_model" });
+  });
+});
+
+describe("reconcilePendingJobs", () => {
+  it("re-queues lost transcription jobs and gives a clip without one a job", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "queued", 0);
+    await recordClip(recording, "unqueued", 1);
+    await db
+      .update(sessionSegments)
+      .set({ transcriptionJobId: null })
+      .where(eq(sessionSegments.segmentId, "unqueued"));
+    await db.execute("truncate pgboss.job");
+
+    await reconcilePendingJobs();
+
+    const queued = await segment(recording.sessionId, "queued");
+    const unqueued = await segment(recording.sessionId, "unqueued");
+    expect(unqueued!.transcriptionJobId).not.toBeNull();
+    expect((await jobs(JOB_QUEUES.transcribeSegment)).map((job) => job.id).toSorted()).toEqual(
+      [queued!.transcriptionJobId, unqueued!.transcriptionJobId].toSorted(),
+    );
+    expect(await jobs(JOB_QUEUES.transcribeSegment)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          data: {
+            jobId: unqueued!.transcriptionJobId,
+            sessionId: recording.sessionId,
+            runId: recording.runId,
+            segmentId: "unqueued",
+          },
+        }),
+      ]),
+    );
+  });
+
+  it("re-queues runs in inference and runs whose success notice is unsent", async () => {
+    const summarizing = await aggregatingSession();
+    await storeAggregatedTranscript(summarizing.runId, artifactWrite("transcript"));
+    const aggregating = await aggregatingSession();
+    const notified = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await finishRun(notified.runId, "notified");
+    const quiet = await aggregatingSession();
+    await finishRun(quiet.runId, "quiet");
+    const failed = await aggregatingSession();
+    await failProcessingRun(failed.runId, "stopped");
+    await db.execute("truncate pgboss.job");
+
+    await reconcilePendingJobs();
+
+    expect(
+      (await jobs(JOB_QUEUES.advanceProcessingRun)).map((job) => job.data.runId).toSorted(),
+    ).toEqual([summarizing.runId, aggregating.runId, notified.runId].toSorted());
+  });
+
+  it("gives a run whose job finished without moving it a job under a fresh id", async () => {
+    const recording = await aggregatingSession();
+    // pg-boss keeps a finished job's row, so the run's own id is taken.
+    await db.execute(
+      sql`update pgboss.job set state = 'completed' where id = ${recording.runId}::uuid`,
+    );
+
+    await reconcilePendingJobs();
+
+    const queued = (await jobs(JOB_QUEUES.advanceProcessingRun)).filter(
+      (job) => job.data.runId === recording.runId,
+    );
+    expect(queued).toHaveLength(2);
+    expect(queued.find((job) => job.id !== recording.runId)?.data).toEqual({
+      runId: recording.runId,
+    });
+  });
+
+  it("advances a transcribing run whose clips all finished", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1");
+    await transcribeClip(recording.sessionId, "clip-1");
+    await beginClosingSession(recording.sessionId, recording.runId);
+    // The run reached transcribing without the barrier running, as after a
+    // crash between the two.
+    await db
+      .update(processingRuns)
+      .set({ status: "transcribing" })
+      .where(eq(processingRuns.id, recording.runId));
+
+    await reconcilePendingJobs();
+
+    expect((await run(recording.runId)).status).toBe("aggregating");
+    expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toEqual([
+      expect.objectContaining({ id: recording.runId }),
+    ]);
+  });
+
+  it("leaves clips of runs that are no longer active alone", async () => {
+    const recording = await startRecording();
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("clip-1"));
+    await recordClip(recording, "clip-2", 1);
+    await failProcessingRun(recording.runId, "stopped");
+    await db.execute("truncate pgboss.job");
+
+    await reconcilePendingJobs();
+
+    expect(await jobs(JOB_QUEUES.transcribeSegment)).toEqual([]);
+    expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toEqual([]);
+  });
+
+  it("queues nothing twice when run again", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1");
+    const summarizing = await aggregatingSession();
+    await storeAggregatedTranscript(summarizing.runId, artifactWrite("transcript"));
+
+    await reconcilePendingJobs();
+    const first = await jobs(JOB_QUEUES.transcribeSegment);
+    await reconcilePendingJobs();
+
+    expect(await jobs(JOB_QUEUES.transcribeSegment)).toEqual(first);
+    expect(
+      (await jobs(JOB_QUEUES.advanceProcessingRun)).filter(
+        (job) => job.data.runId === summarizing.runId,
+      ),
+    ).toHaveLength(1);
+  });
+});
+
+describe("races", () => {
+  it("lets either completion or failure win, never both", async () => {
+    const outcomes = new Set<string>();
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const recording = await aggregatingSession();
+      await storeAggregatedTranscript(recording.runId, artifactWrite(`t-${attempt}`));
+      await storeRunLedger(recording.runId, artifactWrite(`l-${attempt}`));
+      await storeRunRecap(recording.runId, "recap", recapSections);
+      await storeRunTitle(recording.runId, "title");
+
+      const [completed] = await Promise.all([
+        completeProcessingRun(recording.runId),
+        failProcessingRun(recording.runId, "stopped"),
+      ]);
+
+      const { status } = await run(recording.runId);
+      expect(status).toBe(completed ? "done" : "failed");
+      expect(await session(recording.sessionId)).toMatchObject({ status, activeRunId: null });
+      outcomes.add(status);
+    }
+    expect(outcomes.size).toBeGreaterThan(0);
+  });
+
+  it("does not let a run that lost the session publish over the new one", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    // A stale job for an old run finds nothing to do.
+    expect(await completeProcessingRun(recording.runId)).toBe(false);
+    expect(await completeProcessingRun(randomUUID())).toBe(false);
+    expect((await session(recording.sessionId)).activeRunId).toBe(runId);
+  });
+});
