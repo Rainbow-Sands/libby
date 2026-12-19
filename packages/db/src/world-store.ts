@@ -373,6 +373,7 @@ export async function recordWorldUpdateFailure(
         error: message,
         waitingFor: null,
         waitingSince: null,
+        waitingReasonSince: null,
         updatedAt: utcClockTimestamp(),
       },
       setWhere: eq(worldUpdates.status, "pending"),
@@ -507,6 +508,7 @@ export async function requeueFailedWorldUpdate(
       error: null,
       waitingFor: null,
       waitingSince: null,
+      waitingReasonSince: null,
       updatedAt: new Date(),
     })
     .where(eq(worldUpdates.sessionId, sessionId));
@@ -647,14 +649,16 @@ export async function waitWorldUpdate(
       error: message,
       waitingFor: reason,
       waitingSince: now,
+      waitingReasonSince: now,
     })
     .onConflictDoUpdate({
       target: worldUpdates.sessionId,
       set: {
         error: message,
         waitingFor: reason,
-        // Counted from the current reason, as markProcessingRunWaiting does.
-        waitingSince: sql`case when ${worldUpdates.waitingFor} is not distinct from ${sql.param(reason, worldUpdates.waitingFor)} then coalesce(${worldUpdates.waitingSince}, ${sql.param(now, worldUpdates.waitingSince)}) else ${sql.param(now, worldUpdates.waitingSince)} end`,
+        waitingSince: sql`coalesce(${worldUpdates.waitingSince}, ${sql.param(now, worldUpdates.waitingSince)})`,
+        // Restarts with each new reason, as markProcessingRunWaiting's does.
+        waitingReasonSince: sql`case when ${worldUpdates.waitingFor} is not distinct from ${sql.param(reason, worldUpdates.waitingFor)} then coalesce(${worldUpdates.waitingReasonSince}, ${sql.param(now, worldUpdates.waitingReasonSince)}) else ${sql.param(now, worldUpdates.waitingReasonSince)} end`,
         updatedAt: utcClockTimestamp(),
       },
       setWhere: eq(worldUpdates.status, "pending"),
@@ -843,6 +847,7 @@ export async function recordWorldUpdate(
         error: null,
         waitingFor: null,
         waitingSince: null,
+        waitingReasonSince: null,
         updatedAt: utcClockTimestamp(),
       })
       .where(eq(worldUpdates.sessionId, sessionId));

@@ -371,7 +371,7 @@ export async function failProcessingRun(runId: string, message: string): Promise
 export async function recordProcessingRunError(runId: string, message: string): Promise<boolean> {
   const rows = await db
     .update(processingRuns)
-    .set({ error: message, waitingFor: null, updatedAt: new Date() })
+    .set({ error: message, waitingFor: null, waitingReasonSince: null, updatedAt: new Date() })
     .where(and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])))
     .returning({ id: processingRuns.id });
   return rows.length > 0;

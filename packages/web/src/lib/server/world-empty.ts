@@ -127,15 +127,15 @@ function heldLine(session: EmptyWorldPart, reason: AiWaitReason): EmptyWorldPart
     case "recaps_unreachable":
       return [
         ...lead,
-        ": Libby can't reach the service that adds sessions to the world right now. Libby will keep trying and pick this back up as soon as it answers.",
+        ": she can't reach the service that adds sessions to the world right now. Libby will keep trying and pick this back up as soon as it answers.",
       ];
     case "recaps_busy":
       return [
         ...lead,
-        ": Libby's AI service is busy or answering slowly right now. Libby will keep trying and pick this back up as soon as it answers.",
+        ": her AI service is busy or answering slowly right now. Libby will keep trying and pick this back up as soon as it answers.",
       ];
     default:
-      return [...lead, ". Libby will pick it back up by herself."];
+      return [...lead, ". Libby will pick it back up."];
   }
 }
 

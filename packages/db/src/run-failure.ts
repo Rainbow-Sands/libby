@@ -47,6 +47,7 @@ export async function failRun(
       error: message,
       waitingFor: null,
       waitingSince: null,
+      waitingReasonSince: null,
       updatedAt: new Date(),
       finishedAt: new Date(),
       notificationStatus: sql`case when ${processingRuns.kind} = 'recording' then ${processingRuns.notificationStatus} end`,

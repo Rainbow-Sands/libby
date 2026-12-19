@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
@@ -753,27 +753,43 @@ describe("waiting for the AI settings", () => {
     expect(update).toMatchObject({ status: "pending", waitingFor: "recaps_no_model" });
   });
 
-  it("counts a run's wait from its current reason", async () => {
+  it("keeps a run's hold time across reasons, and shows when the current reason began", async () => {
     const recording = await aggregatingSession();
     await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
     const step = steppedClock();
 
     await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
-    const first = (await run(recording.runId)).waitingSince!;
+    const first = await run(recording.runId);
+    expect(first.waitingReasonSince).toEqual(first.waitingSince);
     step();
     await waitProcessingRun(recording.runId, "job-2-id", "recaps_no_model", "No model", 60);
-    expect((await run(recording.runId)).waitingSince).toEqual(first);
+    expect(await run(recording.runId)).toMatchObject({
+      waitingSince: first.waitingSince,
+      waitingReasonSince: first.waitingSince,
+    });
     step();
     await waitProcessingRun(recording.runId, "job-3-id", "recaps_busy", "429", 60);
     const busy = await run(recording.runId);
-    expect(busy.waitingFor).toBe("recaps_busy");
-    expect(busy.waitingSince!.getTime()).toBeGreaterThan(first.getTime());
+    expect(busy.waitingSince).toEqual(first.waitingSince);
+    expect(busy.waitingReasonSince!.getTime()).toBeGreaterThan(first.waitingSince!.getTime());
     step();
     await waitProcessingRun(recording.runId, "job-4-id", "recaps_busy", "429", 60);
-    expect((await run(recording.runId)).waitingSince).toEqual(busy.waitingSince);
+    expect(await run(recording.runId)).toMatchObject({
+      waitingSince: first.waitingSince,
+      waitingReasonSince: busy.waitingReasonSince,
+    });
+    // The failures page's "waiting since" is the current reason's.
+    const [wait] = await listAiSettingsWaits();
+    expect(wait).toMatchObject({ reason: "recaps_busy", since: busy.waitingReasonSince });
+
+    await clearProcessingRunWait(recording.runId);
+    expect(await run(recording.runId)).toMatchObject({
+      waitingSince: null,
+      waitingReasonSince: null,
+    });
   });
 
-  it("counts a world update's wait from its current reason", async () => {
+  it("keeps a world update's hold time across reasons, and shows when the current reason began", async () => {
     const recording = await aggregatingSession();
     await finishRun(recording.runId, "first");
     const step = steppedClock();
@@ -785,18 +801,51 @@ describe("waiting for the AI settings", () => {
       "No model",
     );
     step();
-    const busy = await waitWorldUpdate(
-      recording.campaignId,
-      recording.sessionId,
-      "recaps_busy",
-      "429",
-    );
-    expect(busy).toEqual({ began: true, since: expect.any(Date) });
-    expect(busy!.since.getTime()).toBeGreaterThan(first!.since.getTime());
-    step();
     expect(
       await waitWorldUpdate(recording.campaignId, recording.sessionId, "recaps_busy", "429"),
-    ).toEqual({ began: false, since: busy!.since });
+    ).toEqual({ began: false, since: first!.since });
+    const [update] = await db
+      .select()
+      .from(worldUpdates)
+      .where(eq(worldUpdates.sessionId, recording.sessionId));
+    expect(update!.waitingSince).toEqual(first!.since);
+    expect(update!.waitingReasonSince!.getTime()).toBeGreaterThan(first!.since.getTime());
+    const [wait] = await listAiSettingsWaits();
+    expect(wait).toMatchObject({ stage: "world", since: update!.waitingReasonSince });
+  });
+
+  // The worker gives up on held work once it, and the provider's outage, are
+  // older than AI_OUTAGE_MAX_HOLD_HOURS (heldTooLong, worker outage.ts),
+  // counting from waiting_since. A llama-swap that answers 503 while it
+  // swaps models and 429 at its concurrency limit moves the hold between two
+  // reasons for as long as it lasts; the clock must not restart with them.
+  it("keeps the give-up clock of a run and a world update that flap between two held reasons", async () => {
+    const recording = await aggregatingSession();
+    await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
+    const world = await aggregatingSession();
+    await finishRun(world.runId, "first");
+    steppedClock();
+    const start = Date.now();
+    const maxHoldMs = 7 * 24 * 60 * 60 * 1000;
+
+    const reasons = ["recaps_unreachable", "recaps_busy"] as const;
+    let worldSince: Date | undefined;
+    for (let hour = 0; hour <= 7 * 24 + 1; hour++) {
+      vi.setSystemTime(start + hour * 60 * 60 * 1000);
+      const reason = reasons[hour % 2]!;
+      await waitProcessingRun(recording.runId, `job-${hour}`, reason, reason, 60);
+      worldSince = (await waitWorldUpdate(world.campaignId, world.sessionId, reason, reason))!
+        .since;
+    }
+
+    const held = await run(recording.runId);
+    expect(held.waitingSince!.getTime()).toBe(start);
+    expect(worldSince!.getTime()).toBe(start);
+    // As heldTooLong reads it: older than the bound, so the worker gives up.
+    expect(Date.now() - held.waitingSince!.getTime()).toBeGreaterThan(maxHoldMs);
+    expect(Date.now() - worldSince!.getTime()).toBeGreaterThan(maxHoldMs);
+    // Only the reason's own time follows the flapping.
+    expect(held.waitingReasonSince!.getTime()).toBe(Date.now());
   });
 });
 

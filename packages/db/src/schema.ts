@@ -312,7 +312,12 @@ export const processingRuns = pgTable(
     // Set while the run is paused until an admin fixes the AI settings (see
     // AI_WAIT_REASONS); `error` then holds the provider's details.
     waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),
+    // When the hold began, whatever its reasons since: the worker's upper
+    // bound on a hold (heldTooLong) counts from it.
     waitingSince: timestamp("waiting_since"),
+    // When the current reason began, for the admin failures page's "waiting
+    // since". Null for holds from before it was kept.
+    waitingReasonSince: timestamp("waiting_reason_since"),
     // The status a failed run was in when it failed: the step that failed.
     // Null for runs that have not failed and for failures from before it was kept.
     failedStep: varchar("failed_step", { length: 20 }).$type<ProcessingRunStatus>(),
@@ -567,7 +572,12 @@ export const worldUpdates = pgTable(
     error: text("error"),
     // Set while a pending update is paused until an admin picks a model.
     waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),
+    // When the hold began, whatever its reasons since: the worker's upper
+    // bound on a hold (heldTooLong) counts from it.
     waitingSince: timestamp("waiting_since"),
+    // When the current reason began, for the admin failures page's "waiting
+    // since". Null for holds from before it was kept.
+    waitingReasonSince: timestamp("waiting_reason_since"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },

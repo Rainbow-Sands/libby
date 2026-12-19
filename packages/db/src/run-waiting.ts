@@ -8,12 +8,13 @@ import { processingRuns, sessionSegments } from "./schema.ts";
 export type WaitResult = "began" | "continued" | null;
 
 // Records that an unfinished run is paused until an admin fixes the AI
-// settings, keeping when it started waiting for this reason and the
-// provider's details in `error`. A new reason restarts `waiting_since`, so the
-// admin failures page's "waiting since" and the worker's upper bound on a hold
-// (heldTooLong) count from the hold as it is now, and the worker logs the new
-// reason once. Whether this call began the wait is read from the same statement,
-// so of many clips waiting at once only one reports it. With `onlyAt`, only a
+// settings, keeping when it started waiting and the provider's details in
+// `error`. `waiting_since` stays put across reasons, so the worker's upper
+// bound on a hold (heldTooLong) still fires for work that moves between
+// reasons (a 503 during a model swap, then 429s); `waiting_reason_since`
+// restarts with each new reason, for the admin failures page. Whether this
+// call began the wait is read from the same statement, so of many clips
+// waiting at once only one reports it. With `onlyAt`, only a
 // run still at that stage waits.
 export async function markProcessingRunWaiting(
   tx: DatabaseTransaction | typeof db,
@@ -27,9 +28,8 @@ export async function markProcessingRunWaiting(
     .update(processingRuns)
     .set({
       waitingFor: reason,
-      // Counted from the current reason: a wait that moves to another
-      // reason (no model, then a busy provider) starts again.
-      waitingSince: sql`case when ${processingRuns.waitingFor} is not distinct from ${sql.param(reason, processingRuns.waitingFor)} then coalesce(${processingRuns.waitingSince}, ${sql.param(now, processingRuns.waitingSince)}) else ${sql.param(now, processingRuns.waitingSince)} end`,
+      waitingSince: sql`coalesce(${processingRuns.waitingSince}, ${sql.param(now, processingRuns.waitingSince)})`,
+      waitingReasonSince: sql`case when ${processingRuns.waitingFor} is not distinct from ${sql.param(reason, processingRuns.waitingFor)} then coalesce(${processingRuns.waitingReasonSince}, ${sql.param(now, processingRuns.waitingReasonSince)}) else ${sql.param(now, processingRuns.waitingReasonSince)} end`,
       error: message,
       updatedAt: now,
     })
@@ -54,7 +54,13 @@ export async function markProcessingRunWaiting(
 export async function clearProcessingRunWait(runId: string): Promise<void> {
   await db
     .update(processingRuns)
-    .set({ waitingFor: null, waitingSince: null, error: null, updatedAt: new Date() })
+    .set({
+      waitingFor: null,
+      waitingSince: null,
+      waitingReasonSince: null,
+      error: null,
+      updatedAt: new Date(),
+    })
     .where(and(eq(processingRuns.id, runId), isNotNull(processingRuns.waitingSince)));
 }
 
@@ -77,7 +83,7 @@ export async function interruptProcessingRunWait(
 ): Promise<void> {
   await db
     .update(processingRuns)
-    .set({ waitingFor: null, error: message, updatedAt: new Date() })
+    .set({ waitingFor: null, waitingReasonSince: null, error: message, updatedAt: new Date() })
     .where(
       and(
         eq(processingRuns.id, runId),
