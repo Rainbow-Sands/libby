@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import { marked } from "marked";
+  import { renderMarkdown } from "$lib/markdown";
   import { Chat } from "@ai-sdk/svelte";
   import { DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
   import WorldEditCard from "./WorldEditCard.svelte";
@@ -88,10 +88,6 @@
       .filter((part) => part.type === "text")
       .map((part) => part.text)
       .join("");
-  }
-
-  function renderMarkdown(text: string): string {
-    return marked(text) as string;
   }
 
   const TOOL_LINES: Record<string, [string, string]> = {

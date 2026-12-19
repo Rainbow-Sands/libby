@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { marked } from "marked";
+  import { renderMarkdown } from "$lib/markdown";
   import type { ActionData, PageData } from "./$types";
   import { page } from "$app/state";
   import { loginHref } from "$lib/login";
@@ -59,10 +59,6 @@
       dateStyle: "long",
       timeStyle: "short",
     });
-  }
-
-  function renderMarkdown(text: string): string {
-    return marked(text) as string;
   }
 
   function confirmRegeneration(event: SubmitEvent) {

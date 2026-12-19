@@ -1,4 +1,5 @@
-import { marked, type Token, type Tokens } from "marked";
+import type { Token, Tokens } from "marked";
+import { safeMarked } from "./markdown.ts";
 import type { LinkedText } from "@rainbot/db/world-links";
 
 // Recap prose rendered as a tree instead of an HTML string, so names in it can
@@ -56,7 +57,7 @@ function inline(tokens: Token[], link: Linker): Inline[] {
 }
 
 export function linkMarkdown(markdown: string, link: Linker): Block[] {
-  return marked.lexer(markdown).flatMap((token): Block[] => {
+  return safeMarked.lexer(markdown).flatMap((token): Block[] => {
     if (token.type === "space") return [];
     if (token.type === "paragraph") {
       return [
@@ -66,6 +67,6 @@ export function linkMarkdown(markdown: string, link: Linker): Block[] {
         },
       ];
     }
-    return [{ type: "html", html: marked.parser([token]) }];
+    return [{ type: "html", html: safeMarked.parser([token]) }];
   });
 }

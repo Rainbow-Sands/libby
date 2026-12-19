@@ -119,7 +119,10 @@ write access to that bucket.
   there is no server-side session store.
 - Theme is a cookie injected as `data-theme` on `<html>` in `hooks.server.ts` to
   avoid FOUC; the toggle sets the cookie client-side.
-- Summary/recap markdown is rendered with `marked` via `{@html …}` — the content
-  is model-generated (not user input).
+- Model-written markdown (recaps, detailed records, Ask Libby answers) is
+  untrusted: its inputs include transcripts and member edits. Render it only
+  through `$lib/markdown` (`renderMarkdown`, or `safeMarked` in
+  `linked-markdown.ts`), which shows raw HTML as text and drops unsafe link
+  and image URLs. Never pass `marked` output to `{@html}` directly.
 - Live transcript delivery reads `session_segments`; it does not depend on
   pg-boss tables or job events. Keep the queue private to producers and workers.
