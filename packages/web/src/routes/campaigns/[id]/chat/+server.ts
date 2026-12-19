@@ -37,8 +37,10 @@ import type { RequestHandler } from "./$types";
 export const POST: RequestHandler = async ({ params, locals, request }) => {
   if (!locals.user) throw error(401, "You must be logged in.");
 
-  const body: { messages?: UIMessage[]; context?: unknown } = await request.json();
-  if (!Array.isArray(body.messages)) {
+  const body: { messages?: UIMessage[]; context?: unknown } | null = await request
+    .json()
+    .catch(() => null);
+  if (!body || !Array.isArray(body.messages)) {
     return json({ error: "Expected a `messages` array." }, { status: 400 });
   }
   const context = parseChatContext(body.context);

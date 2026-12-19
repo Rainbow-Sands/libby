@@ -67,6 +67,19 @@ async function post(body: unknown, userId: string | null = "player") {
   }
 }
 
+// The handler's own result, without post()'s error handling.
+function rawPost(body: string) {
+  return POST({
+    params: { id: CAMPAIGN },
+    locals: { user: { id: "player" } },
+    request: new Request("http://localhost/edits", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    }),
+  } as unknown as Parameters<typeof POST>[0]);
+}
+
 beforeEach(() => {
   vi.mocked(applyWorldEditProposal).mockClear();
   store.applied.length = 0;
@@ -173,5 +186,27 @@ describe("POST /campaigns/[id]/world/edits", () => {
   it("requires a login", async () => {
     const result = await post({ proposalId: PROPOSAL }, null);
     expect(result.status).toBe(401);
+  });
+
+  it.each([
+    ["a body that isn't JSON", "{not json"],
+    ["a proposal id that isn't a uuid", { proposalId: "../../edits" }],
+    ["no proposal id", {}],
+  ])("rejects %s", async (_name, body) => {
+    const response = await rawPost(typeof body === "string" ? body : JSON.stringify(body));
+    expect(response.status).toBe(400);
+    expect(applyWorldEditProposal).not.toHaveBeenCalled();
+  });
+
+  it("checks access before reading the body", async () => {
+    const result = await post("{not json", "outsider");
+    expect(result.status).toBe(403);
+  });
+
+  it("lets an unexpected failure through to the error page", async () => {
+    vi.mocked(applyWorldEditProposal).mockRejectedValueOnce(new Error("connection reset"));
+    await expect(rawPost(JSON.stringify({ proposalId: PROPOSAL }))).rejects.toThrow(
+      "connection reset",
+    );
   });
 });

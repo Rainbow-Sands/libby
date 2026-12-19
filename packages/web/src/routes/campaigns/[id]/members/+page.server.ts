@@ -14,8 +14,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) {
     throw redirect(303, loginHref(url));
   }
-  const [, campaign, inviteCode] = await Promise.all([
-    requireCampaignManager(params.id, locals.user.id),
+  // Checked first: ensureCampaignInviteCode writes a code when there is none.
+  await requireCampaignManager(params.id, locals.user.id);
+  const [campaign, inviteCode] = await Promise.all([
     getCampaignDetail(params.id),
     ensureCampaignInviteCode(params.id),
   ]);
