@@ -19,5 +19,6 @@ export {
   type SessionViewMaterial,
 } from "./campaign-chat.ts";
 export { loadCampaignChat, type CampaignChat, type CampaignChatResult } from "./load.ts";
+export { tidyDiscordTimestamps } from "./discord-times.ts";
 export { answerCampaignQuestion, chatErrorMessage, type CampaignAnswer } from "./answer.ts";
 export { CHAT_REPLIES, chatReplyForError, isChatReplyCode, type ChatReplyCode } from "./replies.ts";

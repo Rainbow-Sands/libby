@@ -56,7 +56,11 @@ describe("session times in the prompt", () => {
   it("gives Discord timestamps, which each reader sees in their own zone", () => {
     const content = prompt("discord", "discord");
     expect(content).toContain(`- Session 2 [s2] <t:${Date.UTC(2026, 11, 20, 2, 12) / 1000}:f>:`);
-    expect(content).toMatch(/copy its timestamp exactly/);
+    expect(content).toMatch(/played in real life, copy that session's timestamp exactly/);
+    expect(content).toMatch(/Never make up or change a timestamp/);
+    // Transcript citations and in-world dates are still Libby's to give.
+    expect(content).toContain('Transcript "[h:mm:ss]" markers are elapsed time');
+    expect(content).not.toMatch(/never write a date or time/i);
     expect(content).not.toMatch(/Dec 2\d, 2026/);
   });
 

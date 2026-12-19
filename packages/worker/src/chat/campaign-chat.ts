@@ -53,7 +53,7 @@ export function formatChatTime(date: Date, times: ChatTimes): string {
 
 function timesNote(times: ChatTimes): string {
   return times === "discord"
-    ? "Session start times are Discord timestamps such as <t:1797640920:f>. When you say when a session was played, copy its timestamp exactly as written, and never write a date or time any other way: Discord shows each reader the time in their own time zone."
+    ? "Session start times are Discord timestamps such as <t:1797640920:f>, which Discord shows each reader in their own time zone. When you say when a session was played in real life, copy that session's timestamp exactly as written, outside code formatting. Never make up or change a timestamp."
     : `Session start times are in the person's time zone, ${times.timeZone}. Give any date or time in that zone, as written here.`;
 }
 
@@ -172,7 +172,8 @@ export interface CampaignChatMaterial {
 }
 
 // The campaign-wide part of the prompt. It is the same for every question in a
-// campaign until the world changes, so it is cached separately from the view.
+// campaign from askers in the same time zone (session times are written in
+// theirs) until the world changes, so it is cached separately from the view.
 export function buildCampaignSystem(
   material: CampaignChatMaterial,
   surface: ChatSurface = "web",
