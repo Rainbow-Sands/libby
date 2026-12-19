@@ -7,9 +7,9 @@ import { sessions } from "./schema.ts";
 import type { RecapSections } from "./session-notes.ts";
 import type { WorldUpdate } from "./world.ts";
 import {
-  getWorldAsOfSession,
   getWorldBeforeSession,
   getWorldPage,
+  getWorldState,
   getWorldSummary,
   listWorldSessions,
   recordWorldUpdate,
@@ -86,7 +86,9 @@ const names = (pages: { content: { name: string } }[]) => pages.map((page) => pa
 
 describe("the world as of a session whose start has microseconds", () => {
   it("includes the pages that session created", async () => {
-    expect(names(await getWorldAsOfSession(campaignId, "session-first"))).toEqual(["Madam Eva"]);
+    expect(names(await getWorldState(campaignId, { throughSession: "session-first" }))).toEqual([
+      "Madam Eva",
+    ]);
     expect(names(await getWorldSummary(campaignId, { throughSession: "session-second" }))).toEqual([
       "Ireena",
       "Madam Eva",

@@ -60,7 +60,9 @@
     };
   });
   // Regenerating waits until the session is no longer being processed.
-  let busy = $derived(["recording", "transcribing", "summarizing"].includes(data.session.status));
+  let busy = $derived(
+    ["recording", "closing", "transcribing", "summarizing"].includes(data.session.status),
+  );
   // Until the session is done there is no recap or world to show, so the
   // page is just the live transcript, without tabs.
   let inProgress = $derived(

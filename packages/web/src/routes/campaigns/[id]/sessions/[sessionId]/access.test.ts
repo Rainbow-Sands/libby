@@ -235,9 +235,12 @@ describe.each(adminActions)("action $name", ({ name, requested }) => {
     expect(requested()).not.toHaveBeenCalled();
   });
 
-  it("waits while the session is still being processed", async () => {
-    session.current = sessionRow({ status: "transcribing" });
-    expect(await call(action, ADMIN)).toMatchObject({ kind: "fail", status: 409 });
-    expect(requested()).not.toHaveBeenCalled();
-  });
+  it.each(["recording", "closing", "transcribing", "summarizing"] as const)(
+    "waits while the session is %s",
+    async (status) => {
+      session.current = sessionRow({ status });
+      expect(await call(action, ADMIN)).toMatchObject({ kind: "fail", status: 409 });
+      expect(requested()).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -179,14 +179,6 @@ export async function getWorldState(
   return rows.toSorted((a, b) => a.content.name.localeCompare(b.content.name));
 }
 
-// The world as the given session left it.
-export async function getWorldAsOfSession(
-  campaignId: string,
-  sessionId: string,
-): Promise<WorldPageSnapshot[]> {
-  return getWorldState(campaignId, { throughSession: sessionId });
-}
-
 // The world as it stood when the given session began, for prompts. Later
 // sessions are excluded so regenerating an old session cannot leak spoilers.
 export async function getWorldBeforeSession(
