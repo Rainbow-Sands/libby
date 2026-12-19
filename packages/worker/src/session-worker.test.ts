@@ -896,6 +896,7 @@ describe("updateCampaignWorldStep", () => {
       sessionId: "session-1",
       ledgerArtifact: {},
       recapSections: null,
+      speakers: [],
     });
     tasks.updateWorld.mockRejectedValue(new AiConfigurationError("recaps_no_model", NO_MODEL));
 
@@ -915,12 +916,29 @@ describe("updateCampaignWorldStep", () => {
     expect(String(warnings.mock.calls[0]![0])).toContain("session-1");
   });
 
+  it("gives the world update the session's speakers, so it can tell guests from members", async () => {
+    const speakers = [{ userId: "u-guest", name: "lurker" }];
+    db.nextWorldStep.mockResolvedValue({
+      kind: "next",
+      sessionId: "session-1",
+      ledgerArtifact: {},
+      recapSections: null,
+      speakers,
+    });
+    tasks.updateWorld.mockResolvedValue({ update: { pages: [] }, cast: [] });
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1" });
+
+    expect(tasks.updateWorld).toHaveBeenCalledWith("campaign-1", {}, null, speakers);
+  });
+
   it("stays quiet on later checks of a held update", async () => {
     db.nextWorldStep.mockResolvedValue({
       kind: "next",
       sessionId: "session-1",
       ledgerArtifact: {},
       recapSections: null,
+      speakers: [],
     });
     db.waitWorldUpdate.mockResolvedValue({ began: false, since: new Date(0) });
     tasks.updateWorld.mockRejectedValue(new AiConfigurationError("recaps_no_model", NO_MODEL));

@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { EARLIER_TITLES_LIMIT, formatElapsed, parseTranscript } from "@rainbot/db";
 import { findQuote, sameName } from "./checks.ts";
 import {
-  fixtureCast,
+  fixtureSpeakers,
   fixtureDir,
   fixtureMaterial,
   listFixtures,
@@ -36,12 +36,28 @@ describe.each(listFixtures())("fixture %s", (id) => {
     }
   });
 
-  test("the prompt's cast lists only players with characters", () => {
+  test("the prompt's cast names the GM, every player and each guest", () => {
     const material = fixtureMaterial(fixture);
-    for (const member of fixtureCast(fixture)) {
-      expect(material.transcript).toContain(`- ${member.username} plays ${member.characterName}`);
+    for (const member of fixture.members) {
+      const entry =
+        member.role === "dm"
+          ? `- ${member.username} is the game master (GM)`
+          : member.characterName
+            ? `- ${member.username} plays ${member.characterName}`
+            : `- ${member.username} (player, character not set)`;
+      expect(material.transcript).toContain(entry);
+    }
+    for (const guest of fixture.guests) {
+      expect(material.transcript).toContain(`- ${guest.username} (guest, not playing)`);
     }
     expect(material.transcript).not.toContain("(as ");
+  });
+
+  test("the world update hears the same speakers", () => {
+    const speakers = new Set(fixtureSpeakers(fixture).map((speaker) => speaker.userId));
+    for (const person of [...fixture.members, ...fixture.guests]) {
+      expect(speakers.has(person.userId)).toBe(true);
+    }
   });
 
   test("expected quotes are in the transcript at their minute marker", () => {

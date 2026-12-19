@@ -9,11 +9,13 @@ import {
   sessionLedgerSchema,
   summaryLine,
   worldUpdateSchema,
-  type CampaignCastMember,
+  castLegendLines,
   type PreviousSessionNotes,
   type RecapLink,
   type RecapSections,
   type SessionLedger,
+  type TableMember,
+  type TableSpeaker,
   type WorldPageState,
   type WorldPageSummary,
   type WorldUpdate,
@@ -262,7 +264,10 @@ export async function createTitle(
 export interface WorldMaterial {
   world: WorldPageState[];
   corrections: string[];
-  cast: CampaignCastMember[];
+  // Every campaign member, and who was heard in the session, for the same
+  // cast block the ledger and recap transcripts open with.
+  table: TableMember[];
+  speakers: TableSpeaker[];
   ledger: SessionLedger;
   recap: RecapSections | null;
 }
@@ -271,9 +276,8 @@ export async function createWorldUpdate(
   material: WorldMaterial,
   completeObject: CompleteObject,
 ): Promise<WorldUpdate> {
-  const cast = material.cast.length
-    ? material.cast.map((member) => `- ${member.characterName}, played by ${member.username}`)
-    : ["- No player characters are registered."];
+  const cast = castLegendLines(material.table, material.speakers);
+  if (cast.length === 0) cast.push("- No campaign members are registered.");
   const recap = material.recap
     ? JSON.stringify(
         {

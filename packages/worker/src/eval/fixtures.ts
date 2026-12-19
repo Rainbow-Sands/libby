@@ -25,9 +25,11 @@ import {
   formatTranscriptForInference,
   parseElapsed,
   renderRecapMarkdown,
-  type CampaignCastMember,
+  transcriptTableStats,
   type PreviousSessionNotes,
   type RecapSections,
+  type TableMember,
+  type TableSpeaker,
   type Transcript,
   type WorldPageKind,
   type WorldPageState,
@@ -235,16 +237,22 @@ export function loadFixture(id: string): Fixture {
   };
 }
 
-// What getCampaignCast returns: players with a character, by username.
-export function fixtureCast(fixture: Pick<FixtureFile, "members">): CampaignCastMember[] {
+// What getCampaignTable returns: every member, game master first.
+export function fixtureTable(fixture: Pick<FixtureFile, "members">): TableMember[] {
   return fixture.members
-    .filter((member) => member.role === "player" && member.characterName !== null)
-    .map((member) => ({
-      userId: member.userId,
-      username: member.username,
-      characterName: member.characterName!,
-    }))
-    .toSorted((a, b) => a.username.localeCompare(b.username));
+    .map((member) => ({ ...member }))
+    .toSorted(
+      (a, b) =>
+        Number(b.role === "dm") - Number(a.role === "dm") || a.username.localeCompare(b.username),
+    );
+}
+
+// Who was heard, as the world update reads it from the recap's table stats.
+export function fixtureSpeakers(fixture: Pick<Fixture, "transcript">): TableSpeaker[] {
+  return transcriptTableStats(fixture.transcript, []).speakers.map(({ userId, name }) => ({
+    userId,
+    name,
+  }));
 }
 
 export const PREVIOUS_SESSION_ID = "fixture-previous-session";
@@ -292,7 +300,7 @@ export function fixtureMaterial(fixture: Fixture): SessionMaterial {
   const world = fixtureWorld(fixture);
   const since = new Map(fixture.world.map((page) => [page.slug, page.sessionsSinceActive ?? 0]));
   return {
-    transcript: formatTranscriptForInference(fixture.transcript, fixtureCast(fixture)),
+    transcript: formatTranscriptForInference(fixture.transcript, fixtureTable(fixture)),
     previous: previousNotes(fixture),
     world,
     corrections: fixture.corrections,

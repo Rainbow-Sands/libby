@@ -41,7 +41,8 @@ import {
   type Stage,
 } from "./repeats.ts";
 import {
-  fixtureCast,
+  fixtureSpeakers,
+  fixtureTable,
   fixtureMaterial,
   fixtureWorld,
   loadFixture,
@@ -315,7 +316,8 @@ export async function runFixture(
         {
           world: material.world,
           corrections: material.corrections,
-          cast: fixtureCast(fixture),
+          table: fixtureTable(fixture),
+          speakers: fixtureSpeakers(fixture),
           ledger: fromPinned("ledger", run.ledger),
           recap: fromPinned("recap", run.recap),
         },

@@ -75,6 +75,8 @@ export {
   type WorldUpdateStatus,
 } from "./domain.ts";
 export {
+  castLegendLines,
+  characterCast,
   compareTranscriptLines,
   formatTranscriptForInference,
   pageTranscriptLines,
@@ -85,6 +87,8 @@ export {
   transcriptLines,
   transcriptTableStats,
   transcriptTimeline,
+  type TableMember,
+  type TableSpeaker,
   type Transcript,
   type TranscriptGap,
   type TranscriptLine,
@@ -172,6 +176,7 @@ export {
   isAdmin,
   getCampaignMeta,
   getCampaignCast,
+  getCampaignTable,
   getCampaignDetail,
   getSessionDetail,
   getSessionArtifactRefs,

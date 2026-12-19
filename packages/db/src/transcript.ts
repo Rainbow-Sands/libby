@@ -84,6 +84,59 @@ interface CastMember {
   characterName: string;
 }
 
+// Everyone in a campaign, for telling the model who is at the table: the game
+// master, the players (with or without a character) and, by elimination, the
+// guests.
+export interface TableMember {
+  userId: string;
+  username: string;
+  role: "dm" | "player";
+  characterName: string | null;
+}
+
+// Someone heard in a session, by user id and the label their lines carry.
+export interface TableSpeaker {
+  userId: string;
+  name: string;
+}
+
+// The players with a character, in the shape the cast readers expect.
+export function characterCast(table: TableMember[]): CastMember[] {
+  return table.flatMap((member) =>
+    member.role === "player" && member.characterName !== null
+      ? [{ userId: member.userId, username: member.username, characterName: member.characterName }]
+      : [],
+  );
+}
+
+// One line per person at the table: the game master first, then players, then
+// anyone heard who is not a campaign member. Members are named by the label
+// their transcript lines carry when they spoke. Empty when the campaign has no
+// members, since every speaker would then look like a guest.
+export function castLegendLines(table: TableMember[], speakers: TableSpeaker[] = []): string[] {
+  if (table.length === 0) return [];
+  const labelByUserId = new Map(speakers.map((speaker) => [speaker.userId, speaker.name]));
+  const label = (member: TableMember) => labelByUserId.get(member.userId) ?? member.username;
+  const members = new Set(table.map((member) => member.userId));
+
+  const gms = table
+    .filter((member) => member.role === "dm")
+    .map((member) => `- ${label(member)} is the game master (GM)`);
+  const players = table
+    .filter((member) => member.role !== "dm")
+    .map((member) =>
+      member.characterName
+        ? `- ${label(member)} plays ${member.characterName}`
+        : `- ${label(member)} (player, character not set)`,
+    );
+  const guests = new Map(
+    speakers
+      .filter((speaker) => !members.has(speaker.userId))
+      .map((speaker) => [speaker.userId, `- ${speaker.name} (guest, not playing)`]),
+  );
+  return [...gms, ...players, ...guests.values()];
+}
+
 // Whisper's own per-clip utterance segmentation, already stored verbatim
 // under TranscriptSegment.whisper. Duck-typed since that field is `unknown` —
 // @rainbot/db stays decoupled from the worker's whisper.cpp response type.
@@ -449,7 +502,15 @@ function orderedUtterances(transcript: Transcript): Utterance[] {
 // can cite where something happened without much extra context. The stored
 // transcript remains the lossless source for display and future formatting
 // improvements.
-export function formatTranscriptForInference(transcript: Transcript, cast: CastMember[]): string {
+//
+// Pass every campaign member (TableMember) so the legend names the GM,
+// players without a character and guests. A cast of characters alone
+// (CastMember) gives the older legend of players and characters only; Ask
+// Libby still reads transcripts that way.
+export function formatTranscriptForInference(
+  transcript: Transcript,
+  table: TableMember[] | CastMember[],
+): string {
   const utterances = orderedUtterances(transcript).filter((utterance) => utterance.text.trim());
   const labelByUserId = new Map<string, string>();
   const startMs = utterances.length > 0 ? new Date(utterances[0].timestamp).getTime() : NaN;
@@ -469,7 +530,11 @@ export function formatTranscriptForInference(transcript: Transcript, cast: CastM
     return [`[${formatElapsed(minute * 60)}]`, line];
   });
 
-  return buildCastLegend(cast, labelByUserId) + lines.join("\n") + "\n";
+  const speakers = [...labelByUserId].map(([userId, name]) => ({ userId, name }));
+  const legend = isTable(table)
+    ? buildCastLegend(table, speakers)
+    : buildCharacterLegend(table, labelByUserId);
+  return legend + lines.join("\n") + "\n";
 }
 
 // Session length and how much each voice spoke, for the recap's table stats.
@@ -502,13 +567,21 @@ export function transcriptTableStats(transcript: Transcript, cast: CastMember[])
   };
 }
 
-function buildCastLegend(cast: CastMember[], labelByUserId: Map<string, string>): string {
+function isTable(cast: TableMember[] | CastMember[]): cast is TableMember[] {
+  return cast.every((member) => "role" in member);
+}
+
+function buildCharacterLegend(cast: CastMember[], labelByUserId: Map<string, string>): string {
   if (cast.length === 0) return "";
-
-  const entries = cast.map((member) => {
-    const label = labelByUserId.get(member.userId) ?? member.username;
-    return `- ${label} plays ${member.characterName}`;
-  });
-
+  const entries = cast.map(
+    (member) =>
+      `- ${labelByUserId.get(member.userId) ?? member.username} plays ${member.characterName}`,
+  );
   return `Cast — the players and the characters they play:\n${entries.join("\n")}\n\nTranscript:\n`;
+}
+
+function buildCastLegend(table: TableMember[], speakers: TableSpeaker[]): string {
+  const entries = castLegendLines(table, speakers);
+  if (entries.length === 0) return "";
+  return `Cast — who is at the table:\n${entries.join("\n")}\n\nTranscript:\n`;
 }

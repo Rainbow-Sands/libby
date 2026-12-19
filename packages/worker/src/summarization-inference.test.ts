@@ -215,7 +215,15 @@ test("updates the world from the ledger and recap", async () => {
         },
       ],
       corrections: ["Venn is a magister, not a magistra."],
-      cast: [{ userId: "u1", username: "kit", characterName: "Ilsa" }],
+      table: [
+        { userId: "u0", username: "moss", role: "dm", characterName: null },
+        { userId: "u1", username: "kit", role: "player", characterName: "Ilsa" },
+        { userId: "u2", username: "jun", role: "player", characterName: null },
+      ],
+      speakers: [
+        { userId: "u0", name: "moss" },
+        { userId: "u3", name: "lurker" },
+      ],
       ledger: {
         events: [],
         entities: [],
@@ -247,7 +255,16 @@ test("updates the world from the ledger and recap", async () => {
   expect(prompt).toContain("Renamed from: Magister Fen");
   expect(prompt).toContain("#1 Kept the archive.");
   expect(prompt).not.toContain("Drowned.");
-  expect(prompt).toContain("- Ilsa, played by kit");
+  expect(prompt).toContain(
+    [
+      "<cast>",
+      "- moss is the game master (GM)",
+      "- kit plays Ilsa",
+      "- jun (player, character not set)",
+      "- lurker (guest, not playing)",
+      "</cast>",
+    ].join("\n"),
+  );
   expect(prompt).toContain("<corrections>\n- Venn is a magister, not a magistra.\n</corrections>");
   expect(prompt).toContain('"index": 0');
   expect(update.pages[0].newFacts[0].at).toBe("2:31:00");

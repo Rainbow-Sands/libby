@@ -24,6 +24,7 @@ import {
 import type { SessionRecap } from "./session-notes.ts";
 import { stallSql, withStalls } from "./stuck-run-check.ts";
 import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
+import type { TableMember } from "./transcript.ts";
 
 export async function getCampaignsForGuild(guildId: string) {
   return db
@@ -198,6 +199,25 @@ export async function getCampaignCast(campaignId: string): Promise<CampaignCastM
     .orderBy(users.username);
 
   return rows.filter((r): r is CampaignCastMember => r.characterName !== null);
+}
+
+// Every member of a campaign, game master first, for the cast legend that
+// tells the model who narrates, who plays whom and, by elimination, who is a
+// guest.
+export async function getCampaignTable(campaignId: string): Promise<TableMember[]> {
+  const rows = await db
+    .select({
+      userId: users.id,
+      username: users.username,
+      role: campaignMembers.role,
+      characterName: campaignMembers.characterName,
+    })
+    .from(campaignMembers)
+    .innerJoin(users, eq(campaignMembers.userId, users.id))
+    .where(eq(campaignMembers.campaignId, campaignId))
+    .orderBy(users.username);
+
+  return rows.toSorted((a, b) => Number(b.role === "dm") - Number(a.role === "dm"));
 }
 
 export interface CampaignSessionSummary {
