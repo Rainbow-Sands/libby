@@ -370,3 +370,33 @@ describe("room recordings", () => {
     expect(await startSpeakerReaggregation(room.sessionId)).toBeNull();
   });
 });
+
+describe("confirming speakers and the run lock order", () => {
+  it("waits for a writer that holds the run and then updates the session", async () => {
+    const room = await uploadRoom();
+    await addGm(room.campaignId);
+    await detected(room);
+    for (const { segmentId } of CLIPS) await transcribeClip(room.sessionId, segmentId);
+
+    // As failRun and storeAggregatedTranscript do: the run FOR UPDATE, then
+    // a plain update of the session.
+    let proceed!: () => void;
+    const go = new Promise<void>((resolve) => (proceed = resolve));
+    let locked!: () => void;
+    const runLocked = new Promise<void>((resolve) => (locked = resolve));
+    const writer = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${room.runId} for update`);
+      locked();
+      await go;
+      await tx.execute(sql`update sessions set title = 'The table' where id = ${room.sessionId}`);
+    });
+    await runLocked;
+    const saving = saveSpeakerAssignments(room.sessionId, NAMES, true);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    proceed();
+
+    await expect(writer).resolves.toBeUndefined();
+    expect(await saving).toEqual({ status: "confirmed", runId: room.runId });
+    expect((await run(room.runId)).status).toBe("aggregating");
+  });
+});

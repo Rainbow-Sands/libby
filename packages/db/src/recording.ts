@@ -408,6 +408,11 @@ export async function finishClosingSession(sessionId: string, runId: string): Pr
   await startJobQueue();
   await db.transaction(async (tx) => {
     await tx
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
+      .for("update");
+    await tx
       .update(sessions)
       .set({ status: "transcribing", endedAt: new Date() })
       .where(

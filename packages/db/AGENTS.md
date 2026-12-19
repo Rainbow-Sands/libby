@@ -400,13 +400,23 @@ and run lock order", pins each pairing that once did):
 
 - **Holding a run:** lock the run `FOR UPDATE` first, in a statement of its
   own, then touch the session with nothing stronger than `FOR NO KEY UPDATE`
-  (a plain `UPDATE` that leaves the key alone is that). `failRun`,
-  `storeAggregatedTranscript`, `completeProcessingRun`, `restartStuckRun` (the run alone, then its query with
-  `{ of: processingRuns }`) and `stopLostRecording` (the run, then the
-  session `FOR NO KEY UPDATE`, which still holds off the bot's heartbeat
-  and clip registration) all do.
-- **Starting a run** (a retry or regeneration): lock the session
-  `FOR UPDATE` first, and lock no existing run after it.
+  (a plain `UPDATE` that leaves the key alone is that). `failRun` (and the
+  transcription barrier, which locks the run before calling it),
+  `storeAggregatedTranscript`, `completeProcessingRun`,
+  `finishClosingSession`, `completeSpeakerDetection`,
+  `completeTrackSplit`, `exhaustTrackSplit`, `reconcilePendingJobs`,
+  `restartStuckRun` (the run alone, then its query with
+  `{ of: processingRuns }`), `stopLostRecording` (the run, then the session
+  `FOR NO KEY UPDATE`, which still holds off the bot's heartbeat and clip
+  registration) and `saveSpeakerAssignments` (the active run it read, then
+  the session `FOR NO KEY UPDATE`, reading again if the active run changed)
+  all do.
+- **Starting a run** (`startFailedTranscriptionRetry`,
+  `startTranscriptRegeneration`, `startInferenceRegeneration`,
+  `startSpeakerReaggregation`): lock the session `FOR UPDATE` first, and lock
+  no existing run after it (the barrier on the run it just inserted is
+  fine: nothing else can see that run yet). `deleteSession` locks the
+  session `FOR UPDATE` too, and only goes on when no run is active.
 - **A late clip** (`markSegmentReady`): the session `FOR KEY SHARE`, then
   the active run `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
   waits for a run starting, so that run is seen, and never blocks the

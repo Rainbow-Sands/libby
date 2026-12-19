@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "./client.ts";
-import type { AiWaitReason } from "./domain.ts";
+import type { AiWaitReason, SessionSource } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
 import {
@@ -375,11 +375,29 @@ export async function saveSpeakerAssignments(
   confirm: boolean,
 ): Promise<SaveSpeakersResult> {
   return db.transaction(async (tx) => {
-    const [session] = await tx
-      .select({ source: sessions.source, activeRunId: sessions.activeRunId })
-      .from(sessions)
-      .where(eq(sessions.id, sessionId))
-      .for("update");
+    // The session and run lock order (AGENTS.md): the active run first, then
+    // the session no stronger than FOR NO KEY UPDATE, since confirming may
+    // advance that run's barrier. A run that changed meanwhile is read again.
+    let session: { source: SessionSource; activeRunId: string | null } | undefined;
+    for (;;) {
+      const [seen] = await tx
+        .select({ activeRunId: sessions.activeRunId })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId));
+      if (seen?.activeRunId) {
+        await tx
+          .select({ id: processingRuns.id })
+          .from(processingRuns)
+          .where(eq(processingRuns.id, seen.activeRunId))
+          .for("update");
+      }
+      [session] = await tx
+        .select({ source: sessions.source, activeRunId: sessions.activeRunId })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId))
+        .for("no key update");
+      if (!seen || !session || session.activeRunId === seen.activeRunId) break;
+    }
     if (session?.source !== "room") return { status: "not-found" };
 
     const labels = await tx

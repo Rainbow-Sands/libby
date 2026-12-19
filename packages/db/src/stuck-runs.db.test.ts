@@ -9,7 +9,7 @@ import { listSessionProblems } from "./session-problems.ts";
 import { waitSpeakerDetection } from "./speakers.ts";
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
-import { markSegmentReady } from "./recording.ts";
+import { finishClosingSession, markSegmentReady } from "./recording.ts";
 
 // The stuck-run retries against a real Postgres (`pnpm test:db`), since they
 // hinge on row locks, timestamps and pg-boss's own job table.
@@ -970,5 +970,71 @@ describe("session and run lock order (Postgres)", () => {
     expect(runUpdated).toBe(false);
     go.open();
     expect(outcomes(await Promise.allSettled([late, close]))).toEqual(["ok", "ok"]);
+  });
+
+  it("G: finishClosingSession and stopLostRecording both take the run first", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "closing",
+      runStatus: "recording",
+      startedHoursAgo: 13,
+      updatedHoursAgo: 3,
+      clips: [{ audio: "ready", transcription: "completed", updatedHoursAgo: 3 }],
+    });
+    // Something reading the run holds it, so the stop queues for the run
+    // first and the close (the bot back after a hang) queues behind it.
+    const go = gate();
+    const locked = gate();
+    const reader = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for share`);
+      locked.open();
+      await go.opened;
+    });
+    await locked.opened;
+    const stop = stopLostRecording(runId);
+    await pause(150);
+    const close = finishClosingSession(sessionId, runId);
+    await pause(150);
+    go.open();
+    const results = await Promise.allSettled([reader, stop, close]);
+    expect(outcomes(results)).toEqual(["ok", "ok", "ok"]);
+    expect(await stop).toEqual({ kind: "stopped" });
+  });
+
+  it("H: a session FOR NO KEY UPDATE holds off the heartbeat and clip registration", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 5,
+      updatedHoursAgo: 3,
+    });
+    const go = gate();
+    const locked = gate();
+    const holder = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from sessions where id = ${sessionId} for no key update`);
+      locked.open();
+      await go.opened;
+      await tx.execute(sql`update sessions set status = 'transcribing' where id = ${sessionId}`);
+    });
+    await locked.opened;
+    let beatDone = false;
+    let registrationDone = false;
+    const beat = recordRecordingHeartbeat(sessionId, runId).finally(() => (beatDone = true));
+    const registration = registerRecordingSegment(sessionId, runId, {
+      segmentId: "new",
+      audioObjectKey: "k/new",
+      timestamp: "2026-12-17T20:00:00Z",
+      userId: "1",
+    }).then(
+      () => "registered",
+      (error: Error) => error.message,
+    );
+    void registration.finally(() => (registrationDone = true));
+    await pause(300);
+    expect([beatDone, registrationDone]).toEqual([false, false]);
+    go.open();
+    await holder;
+    // Both see the session no longer recording.
+    expect(await beat).toBe(false);
+    expect(await registration).toMatch(/no longer accepting/);
   });
 });
