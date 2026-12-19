@@ -61,7 +61,7 @@ import {
   loadTranscriptArtifact,
 } from "@rainbot/storage";
 import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
-import { postSessionLink } from "./notify.ts";
+import { postSessionLink, sessionLinkPosted } from "./notify.ts";
 import {
   generateTitle,
   linkRecap,
@@ -302,26 +302,40 @@ async function processCurrentStage(run: ProcessingRunData): Promise<void> {
 // "done" or "failed" after its last retry, and neither ever changes again.
 async function notifyChannel(run: ProcessingRunData, outcome: "ready" | "failed"): Promise<void> {
   if (run.notificationStatus !== "pending" || !run.notificationChannelId) return;
+  const notification = {
+    channelId: run.notificationChannelId,
+    campaignId: run.campaignId,
+    sessionId: run.sessionId,
+  };
   try {
-    await postSessionLink(
-      {
-        channelId: run.notificationChannelId,
-        campaignId: run.campaignId,
-        sessionId: run.sessionId,
-      },
-      outcome,
-    );
-    await markNotificationComplete(run.id);
+    // A retry may follow a send that reached Discord before its reply was
+    // lost, or before the status below was saved.
+    if (outcome === "ready" && (await sessionLinkPosted(notification, outcome))) {
+      await markNotificationComplete(run.id);
+      return;
+    }
+    await postSessionLink(notification, outcome);
   } catch (error) {
-    const message = errorMessage(asError(error));
+    const failure = asError(error);
+    const message = errorMessage(failure);
     if (outcome === "failed") {
       // Keep the error that failed the run; that is what the session page shows.
       console.error(`[worker] could not post the failure notice for run ${run.id}:`, message);
       await markNotificationFailed(run.id, null);
-    } else {
-      await markNotificationFailed(run.id, message);
+      return;
     }
+    if (failure instanceof UnrecoverableTaskError) {
+      // Discord refused the message itself (no access, no channel): sending
+      // it again cannot help.
+      await markNotificationFailed(run.id, message);
+      return;
+    }
+    // An outage or rate limit: pg-boss retries the job, and the dead-letter
+    // handler marks the notification failed once the retries run out.
+    console.error(`[worker] could not post the recap link for run ${run.id}:`, message);
+    throw failure;
   }
+  await markNotificationComplete(run.id);
 }
 
 export async function processRun(jobId: string, payload: AdvanceProcessingRunJob): Promise<void> {

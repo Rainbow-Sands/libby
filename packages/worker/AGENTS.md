@@ -12,6 +12,10 @@ conventions.
 - `notify.ts` / `notification-messages.ts` — the Discord message posted to the
   /start channel when a run ends: the recap link when it is `done`, or a
   notice linking the session page when it is `failed`. Each is posted once.
+  A recap link Discord could not take is retried with the run queue's backoff
+  (a 4xx other than 429 gives up at once); each attempt first looks for the
+  link in the channel's recent messages so a lost reply never posts twice, and
+  the dead-letter handler marks the notification failed when retries run out.
 - `prompts.ts` / `text.ts` — shared prompts and response cleanup.
 - `summarization-inference.ts` — text and structured completions with a resolved model.
 - `ai/` — exported as `@rainbot/worker/ai` for the web app too: builds AI SDK

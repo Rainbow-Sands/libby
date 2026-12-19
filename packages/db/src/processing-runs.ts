@@ -352,11 +352,23 @@ export async function waitProcessingRun(
 }
 
 // Fails a run whose job used up its retries, keeping the last recorded error.
+// A run that finished and only had its /start notification left keeps its
+// recap: only the notification is marked failed.
 export async function exhaustProcessingRun(runId: string, message: string): Promise<void> {
   const [run] = await db
-    .select({ error: processingRuns.error })
+    .select({
+      status: processingRuns.status,
+      error: processingRuns.error,
+      notificationStatus: processingRuns.notificationStatus,
+    })
     .from(processingRuns)
     .where(eq(processingRuns.id, runId));
+  if (run?.status === "done") {
+    if (run.notificationStatus === "pending") {
+      await markNotificationFailed(runId, "Posting the recap link exhausted its retry limit");
+    }
+    return;
+  }
   await failProcessingRun(runId, run?.error ? `${message}: ${run.error}` : message);
 }
 
@@ -489,5 +501,5 @@ export async function markNotificationFailed(runId: string, message: string | nu
       ...(message === null ? {} : { error: message }),
       updatedAt: new Date(),
     })
-    .where(eq(processingRuns.id, runId));
+    .where(and(eq(processingRuns.id, runId), eq(processingRuns.notificationStatus, "pending")));
 }

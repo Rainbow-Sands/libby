@@ -13,6 +13,36 @@ interface SessionNotification {
   sessionId: string;
 }
 
+const DISCORD_API = "https://discord.com/api/v10";
+
+// Looks through the channel's latest messages for a link this bot already
+// posted, so a retry after a send whose reply was lost does not post twice.
+// Discord's nonce only catches a repeat within a few minutes, and retries back
+// off further than that. A bot without Read Message History cannot look, so
+// that reads as "not posted" and the nonce is all that guards the retry.
+export async function sessionLinkPosted(
+  input: SessionNotification,
+  outcome: SessionOutcome = "ready",
+): Promise<boolean> {
+  const content = sessionMessage(outcome, sessionUrl(WEB_URL, input.campaignId, input.sessionId));
+  const response = await fetch(
+    `${DISCORD_API}/channels/${encodeURIComponent(input.channelId)}/messages?limit=100`,
+    { headers: { Authorization: `Bot ${DISCORD_TOKEN}` } },
+  );
+  if (response.status === 403 || response.status === 404) return false;
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error(
+      `Discord refused to list the channel's messages (${response.status}): ${detail}`,
+    );
+  }
+  const messages = (await response.json()) as {
+    author?: { bot?: boolean };
+    content?: string;
+  }[];
+  return messages.some((message) => message.author?.bot === true && message.content === content);
+}
+
 // Posts a link to the session page: the recap when it is ready, or the page
 // that shows why processing failed.
 export async function postSessionLink(
@@ -21,7 +51,7 @@ export async function postSessionLink(
 ): Promise<void> {
   const url = sessionUrl(WEB_URL, input.campaignId, input.sessionId);
   const response = await fetch(
-    `https://discord.com/api/v10/channels/${encodeURIComponent(input.channelId)}/messages`,
+    `${DISCORD_API}/channels/${encodeURIComponent(input.channelId)}/messages`,
     {
       method: "POST",
       headers: {

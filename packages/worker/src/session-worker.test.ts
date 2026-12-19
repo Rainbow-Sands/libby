@@ -18,6 +18,12 @@ const db = vi.hoisted(() => ({
   recordWorldUpdateFailure: vi.fn(),
   waitWorldUpdate: vi.fn(),
   enqueueWorldUpdate: vi.fn(),
+  markNotificationComplete: vi.fn(),
+  markNotificationFailed: vi.fn(),
+}));
+const notify = vi.hoisted(() => ({
+  postSessionLink: vi.fn(),
+  sessionLinkPosted: vi.fn(),
 }));
 const tasks = vi.hoisted(() => ({
   summarize: vi.fn(),
@@ -37,7 +43,7 @@ vi.mock("@rainbot/storage", () => ({
   loadSessionLedgerArtifact: async () => ({}),
 }));
 vi.mock("./tasks.ts", () => tasks);
-vi.mock("./notify.ts", () => ({ postSessionLink: vi.fn() }));
+vi.mock("./notify.ts", () => notify);
 
 const {
   MODEL_WAIT_SECONDS,
@@ -140,6 +146,83 @@ describe("processRun", () => {
       expect.stringContaining("truncated"),
     );
     expect(db.waitProcessingRun).not.toHaveBeenCalled();
+  });
+});
+
+describe("the recap link notification", () => {
+  const doneRun = {
+    id: "run-1",
+    sessionId: "session-1",
+    campaignId: "campaign-1",
+    kind: "recording",
+    status: "done",
+    notificationChannelId: "channel-1",
+    notificationStatus: "pending",
+    waitingFor: null,
+  };
+  const notification = { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1" };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.getProcessingRun.mockResolvedValue(doneRun);
+    notify.sessionLinkPosted.mockResolvedValue(false);
+    notify.postSessionLink.mockResolvedValue(undefined);
+  });
+
+  it("posts the link once and marks it sent", async () => {
+    await processRun("job-1", { runId: "run-1" });
+
+    expect(notify.postSessionLink).toHaveBeenCalledWith(notification, "ready");
+    expect(db.markNotificationComplete).toHaveBeenCalledWith("run-1");
+    expect(db.markNotificationFailed).not.toHaveBeenCalled();
+  });
+
+  it("leaves a link Discord could not take for pg-boss to retry", async () => {
+    notify.postSessionLink.mockRejectedValue(new Error("Discord rejected (503)"));
+
+    await expect(processRun("job-1", { runId: "run-1" })).rejects.toThrow("503");
+
+    expect(db.markNotificationFailed).not.toHaveBeenCalled();
+    expect(db.markNotificationComplete).not.toHaveBeenCalled();
+  });
+
+  it("does not post again when an earlier attempt's link is already in the channel", async () => {
+    notify.sessionLinkPosted.mockResolvedValue(true);
+
+    await processRun("job-2", { runId: "run-1" });
+
+    expect(notify.sessionLinkPosted).toHaveBeenCalledWith(notification, "ready");
+    expect(notify.postSessionLink).not.toHaveBeenCalled();
+    expect(db.markNotificationComplete).toHaveBeenCalledWith("run-1");
+  });
+
+  it("retries when it cannot tell whether the link was posted", async () => {
+    notify.sessionLinkPosted.mockRejectedValue(new Error("Discord refused (429)"));
+
+    await expect(processRun("job-1", { runId: "run-1" })).rejects.toThrow("429");
+
+    expect(notify.postSessionLink).not.toHaveBeenCalled();
+    expect(db.markNotificationFailed).not.toHaveBeenCalled();
+  });
+
+  it("gives up at once when Discord refuses the message itself", async () => {
+    notify.postSessionLink.mockRejectedValue(new UnrecoverableTaskError("Missing Access (403)"));
+
+    await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+
+    expect(db.markNotificationFailed).toHaveBeenCalledWith(
+      "run-1",
+      expect.stringContaining("Missing Access"),
+    );
+  });
+
+  it("does nothing once the link was sent", async () => {
+    db.getProcessingRun.mockResolvedValue({ ...doneRun, notificationStatus: "completed" });
+
+    await processRun("job-1", { runId: "run-1" });
+
+    expect(notify.sessionLinkPosted).not.toHaveBeenCalled();
+    expect(notify.postSessionLink).not.toHaveBeenCalled();
   });
 });
 
