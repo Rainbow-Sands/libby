@@ -84,10 +84,11 @@ skipped rather than sent late. Claiming also assigns recap duty, and
   shutdown starts is aborted (ffmpeg is killed and the clip discarded), so one
   stuck clip can't keep the bot in voice.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
-  (about 15s). If they still fail, the bot leaves voice and frees the guild
-  anyway, and the session's row stays `recording`/`closing` for startup
-  recovery. A failed shutdown isn't cached: `/stop` retries it (via
-  `getUnfinishedShutdown`) and tells the user when it still can't save.
+  (about 15s). If they still fail, the bot leaves voice anyway and the
+  session's row stays `recording`/`closing` for startup recovery; `/start`
+  stays refused until that row is closed. A failed shutdown isn't cached:
+  `/stop` retries it (via `getUnfinishedShutdown`) and tells the user when it
+  still can't save.
 - ffmpeg's stderr must always be read (`clip-encoder.ts`). An unread pipe fills
   on a long clip and ffmpeg then blocks forever.
 - Discord stops sending packets while a speaker is quiet, and a clip only ends

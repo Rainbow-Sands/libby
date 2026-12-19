@@ -160,4 +160,34 @@ describe("createSessionEnder", () => {
     );
     expect(session.inVoice.value).toBe(false);
   });
+
+  it("reports the database failure even when removing clips also fails", async () => {
+    const session = fakeSession({ finishFailures: Infinity });
+    session.steps.removeSavedClips = async () => {
+      throw new Error("EBUSY");
+    };
+
+    await expect(createSessionEnder(session.steps, options).end()).rejects.toBeInstanceOf(
+      SessionShutdownIncompleteError,
+    );
+  });
+
+  it("retries stopping the listeners after that step failed", async () => {
+    const session = fakeSession();
+    const stopListening = session.steps.stopListening;
+    let fail = true;
+    session.steps.stopListening = () => {
+      if (fail) throw new Error("listener cleanup failed");
+      stopListening();
+    };
+    const ender = createSessionEnder(session.steps, options);
+
+    await expect(ender.end()).rejects.toThrow("listener cleanup failed");
+    fail = false;
+    await ender.end();
+
+    expect(session.calls).toContain("stopListening");
+    expect(session.calls).toContain("waitForRegistrations");
+    expect(session.db.status).toBe("transcribing");
+  });
 });

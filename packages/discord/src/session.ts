@@ -240,6 +240,8 @@ export function attachRecordingSession(
       // The connection may already be gone (that is why some sessions end).
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       setActiveSession(guildId, null);
+      // Until the session is closed, /stop joins (or retries) this shutdown.
+      setUnfinishedShutdown(guildId, endSession);
     },
     waitForUploads: async () => {
       await Promise.allSettled(uploads);
@@ -251,16 +253,12 @@ export function attachRecordingSession(
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),
   });
 
+  let ended = false;
+  // A failed shutdown stays registered (see releaseVoice), so /stop can retry it.
   const endSession = async (): Promise<void> => {
-    try {
-      await ender.end();
-    } catch (error) {
-      // The bot has left voice; keep the session where /stop can retry it.
-      if (getUnfinishedShutdown(guildId) !== endSession) {
-        setUnfinishedShutdown(guildId, endSession);
-      }
-      throw error;
-    }
+    await ender.end();
+    if (ended) return;
+    ended = true;
     if (getUnfinishedShutdown(guildId) === endSession) setUnfinishedShutdown(guildId, null);
     console.log(`[session] ended — ${guildId}:${sessionId}`);
   };

@@ -80,9 +80,9 @@ export function createSessionEnder(
   const run = async () => {
     try {
       if (!stopped) {
-        stopped = true;
         steps.stopListening();
         await steps.waitForRegistrations();
+        stopped = true;
       }
       if (!begun) {
         try {
@@ -126,7 +126,10 @@ export function createSessionEnder(
         },
       );
     } finally {
-      await steps.removeSavedClips();
+      // A clean-up failure must not hide why the shutdown failed.
+      await steps
+        .removeSavedClips()
+        .catch((error: unknown) => console.error("[session] could not remove saved clips:", error));
     }
     done = true;
   };
