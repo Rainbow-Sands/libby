@@ -86,7 +86,7 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 | `DISCORD_APPLICATION_ID`                            | discord, web                     | Discord application ID for commands and OAuth                                     |
 | `DISCORD_CLIENT_SECRET`                             | web                              | Discord OAuth client secret                                                       |
 | `SESSION_SECRET`                                    | web                              | Secret used to sign login sessions                                                |
-| `SECRETS_KEY`                                       | worker, web                      | Encrypts AI provider API keys saved on the admin page (`openssl rand -base64 32`) |
+| `SECRETS_KEY`                                       | discord, worker, web             | Encrypts AI provider API keys saved on the admin page (`openssl rand -base64 32`) |
 | `ADMIN_DISCORD_IDS`                                 | web                              | Optional comma-separated Discord user IDs made admins when they sign in           |
 | `ORIGIN`                                            | web, Docker Compose              | Public web origin; Compose also passes it to discord and worker as `WEB_URL`      |
 | `WEB_URL`                                           | discord, worker                  | Public web origin used in Discord links; required when running locally            |
@@ -98,7 +98,7 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 | ----------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
 | `EMPTY_CHANNEL_GRACE_SECONDS` | discord              | Seconds the voice channel may stay empty before recording ends (default: `120`)                           |
 | `S3_ACCESS_KEY_ID`            | discord, worker, web | Optional static access key; omit both credentials to use the AWS provider chain                           |
-| `S3_BUCKET_ARTIFACT`          | worker, web          | Private bucket for durable transcripts and session ledgers                                                |
+| `S3_BUCKET_ARTIFACT`          | discord, worker, web | Private bucket for durable transcripts and session ledgers                                                |
 | `S3_BUCKET_AUDIO`             | discord, worker, web | Private, short-lived activation-audio bucket; web uses it for manual uploads                              |
 | `S3_ENDPOINT`                 | discord, worker, web | Optional shared S3-compatible endpoint; omit for AWS S3                                                   |
 | `S3_FORCE_PATH_STYLE`         | discord, worker, web | Set to `true` when the storage provider requires path-style requests                                      |
@@ -118,7 +118,33 @@ for as long as transcript regeneration should remain available; the application
 stores stable object keys and does not depend on signed URLs. Recorder and
 manual-upload scratch files use each service's local temporary
 directory and are removed after upload; no shared filesystem is required.
-The web service needs artifact read access; the worker needs read/write access.
+The web service and the Discord bot need artifact read access; the worker needs
+read/write access.
+
+## Discord bot setup
+
+In the [Discord developer portal](https://discord.com/developers/applications),
+open the application, go to **Bot › Privileged Gateway Intents** and switch on
+**Message Content Intent**, then save. The bot asks for it (with the
+`GuildMessages` intent) so it can answer questions in channels and read the
+reply chain; without the toggle the bot fails to log in with "Used disallowed
+intents". Bots in more than 100 servers need Discord's approval for it.
+
+The bot also needs the **Read Message History** permission in the channels
+where people ask, to read the messages a question replies to, alongside
+**Send Messages** and **View Channel**.
+
+### Asking Libby in Discord
+
+Mention the bot (`@Libby who is Oskar?`) or reply to one of its messages,
+and it answers like the web app's Ask Libby pane, about the campaign linked to
+the server with `/link-campaign`. A reply carries the earlier messages of its
+reply chain, so follow-ups work. Mentioning her name in text, `@everyone`,
+`@here` and role mentions don't count, and other bots are ignored. Only
+members of the campaign (and admins) get answers. In Discord she can't apply
+wiki fixes; she points people to the web app for those. With several campaigns
+linked to one server, she answers about the one whose `/reminder` channel the
+question is in, or else the only one the asker belongs to.
 
 ## AI providers and models
 
@@ -131,7 +157,7 @@ encrypted with `SECRETS_KEY`; changing it means entering the keys again.
 Each job has a default model, and a campaign can override any of them:
 
 - **Recaps and world**: session ledger, recap, title, world updates, recap links.
-- **Ask Libby**: the chat pane.
+- **Ask Libby**: the chat pane, and answers in Discord.
 - **Transcription**: posts each clip to the provider's
   `/audio/transcriptions` endpoint, so it needs an OpenAI-compatible provider.
 

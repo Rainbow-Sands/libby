@@ -3,6 +3,7 @@ import { db } from "./client.ts";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import type { AiWaitReason, CampaignMemberRole, SessionStatus } from "./domain.ts";
 import {
+  campaignReminders,
   campaigns,
   campaignMembers,
   processingRuns,
@@ -17,6 +18,42 @@ export async function getCampaignsForGuild(guildId: string) {
   return db
     .select({ id: campaigns.id, name: campaigns.name })
     .from(campaigns)
+    .where(eq(campaigns.guildId, guildId))
+    .orderBy(campaigns.name);
+}
+
+export interface GuildChatCampaign {
+  id: string;
+  name: string;
+  // The channel /reminder posts in, if one is set.
+  reminderChannelId: string | null;
+  // Whether the asker may see the campaign: a member, or an admin.
+  canAccess: boolean;
+}
+
+// The campaigns linked to a guild with what the bot needs to pick the one a
+// question is about and to check the asker may see it, in one query.
+export async function getGuildChatCampaigns(
+  guildId: string,
+  userId: string,
+): Promise<GuildChatCampaign[]> {
+  return db
+    .select({
+      id: campaigns.id,
+      name: campaigns.name,
+      reminderChannelId: campaignReminders.channelId,
+      canAccess: sql<boolean>`(
+        exists (
+          select 1 from ${users} where ${users.id} = ${userId} and ${users.isAdmin} = true
+        ) or exists (
+          select 1 from ${campaignMembers}
+          where ${campaignMembers.campaignId} = ${campaigns.id}
+            and ${campaignMembers.userId} = ${userId}
+        )
+      )`,
+    })
+    .from(campaigns)
+    .leftJoin(campaignReminders, eq(campaignReminders.campaignId, campaigns.id))
     .where(eq(campaigns.guildId, guildId))
     .orderBy(campaigns.name);
 }

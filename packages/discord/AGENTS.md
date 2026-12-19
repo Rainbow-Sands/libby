@@ -12,7 +12,10 @@ root `AGENTS.md` for workspace-wide conventions.
 - `recording.ts` — in-memory `activeSessions` map (keyed by guildId).
 - `recovery.ts` — rejoin/resume running sessions after a restart.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
-- `env.ts` — asserts Discord and S3-compatible storage configuration.
+- `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
+  choice, conversation and message-splitting rules, unit tested) and
+  `handler.ts` (the `messageCreate` handler).
+- `env.ts` — asserts Discord, S3-compatible storage and `SECRETS_KEY` configuration.
 - `testing/fake-voice.ts` — test doubles for the voice connection and receiver,
   the ffmpeg clip encoder and the Opus decoder (see `session.test.ts`).
 
@@ -66,10 +69,28 @@ is sent at most once; an occurrence that started while the bot was down is
 skipped rather than sent late. Claiming also assigns recap duty, and
 `/skip-recapper` hands it to the next member in line.
 
+## Asking Libby in Discord
+
+Libby answers in a channel only when a message mentions the bot user
+(`<@id>`; not @everyone, @here, roles or her name in text) or uses Discord's
+reply on one of her messages. Bots, herself included, are never answered.
+The answer comes from `answerCampaignQuestion` in `@rainbot/worker/chat`: the
+web pane's prompt, the "Ask Libby" model (campaign override or default) and
+its reading tools, without `proposeChanges`, since Discord can't show a fix for
+review. The reply chain (up to 10 earlier messages) is the conversation.
+
+- The campaign is the guild's linked one; with several, the one whose
+  `/reminder` channel is this channel (or the thread's parent), then the only
+  one the asker belongs to. Otherwise Libby says she can't tell.
+- Like the web app, only campaign members and admins get answers.
+- Replies use `allowedMentions: { parse: [] }`, show typing while the model
+  works, and are split under 2000 characters (at most four messages).
+
 ## Recording
 
 - Gateway intents: `Guilds` and `GuildVoiceStates` (voice state cache is how we
-  find the caller's channel and resolve usernames).
+  find the caller's channel and resolve usernames), plus `GuildMessages` and
+  the privileged `MessageContent` for answering questions.
 - Each voice activation becomes one ogg/opus clip via **ffmpeg** and is uploaded
   to S3-compatible object storage. Recording starts in the receiver's "start"
   handler, which runs on the user's first packet before that packet reaches

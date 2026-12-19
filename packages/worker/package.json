@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./ai": "./src/ai/index.ts"
+    "./ai": "./src/ai/index.ts",
+    "./chat": "./src/chat/index.ts"
   },
   "scripts": {
     "dev": "node --env-file=../../.env --watch src/worker.ts",
@@ -26,7 +27,8 @@
     "@ai-sdk/provider": "^4.0.3",
     "@rainbot/db": "workspace:*",
     "@rainbot/storage": "workspace:*",
-    "ai": "^7.0.34"
+    "ai": "^7.0.34",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^25.0.0",
