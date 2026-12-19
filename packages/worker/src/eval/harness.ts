@@ -35,6 +35,7 @@ import { scoreFixture, type PipelineOutput, type Scorecard } from "./checks.ts";
 import { renderCoverage } from "./coverage.ts";
 import {
   EMPTY_RESPONSE,
+  leftOutStages,
   passRates,
   retryAdvice,
   STAGES,
@@ -141,6 +142,8 @@ export interface RunOptions {
   // from `pinned`, so a title change can be judged on titles alone.
   stages?: readonly Stage[];
   pinned?: FixtureRun | null;
+  // Stages neither called nor copied, which the `pinned` run left out.
+  leftOut?: readonly Stage[];
   // How many times a failed call may be sent again (see retryAdvice).
   retries?: number;
   sleep?: (seconds: number) => Promise<void>;
@@ -179,7 +182,11 @@ export async function runFixture(
     rawFailures: {},
     modelOutput: {},
     ...(stages.size < STAGES.length && pinned
-      ? { pinned: STAGES.filter((stage) => !stages.has(stage)) }
+      ? {
+          pinned: STAGES.filter(
+            (stage) => !stages.has(stage) && !(options.leftOut ?? []).includes(stage),
+          ),
+        }
       : {}),
   };
   const material = fixtureMaterial(fixture);
@@ -521,9 +528,12 @@ export interface RunMeta {
   prompts: Record<string, string>;
   // How many times each fixture ran. Repeat k is in <fixture>/r<k>/.
   repeat: number;
-  // The stages the model was called for; the rest were copied from `from`.
+  // The stages the model was called for; the rest were copied from `from`,
+  // or left out (all of them without `from`; `leftOut` with it).
   stages: Stage[];
   from: { run: string; repeat: number; commit: string | null } | null;
+  // With `from`, the stages that run had left out, which this one left out too.
+  leftOut?: Stage[];
   // The request timeout and retry budget every call had, or null when the
   // run predates them.
   calls: { timeoutSeconds: number; retries: number } | null;
@@ -901,7 +911,8 @@ function renderSummary(dir: string, meta: RunMeta, scores: FixtureScores[]): str
   const total = scores
     .flatMap((s) => s.cards)
     .reduce((sum, card) => sum + card.passed + card.failed, 0);
-  const pinned = STAGES.filter((stage) => !meta.stages.includes(stage));
+  const leftOut = leftOutStages(meta);
+  const pinned = STAGES.filter((stage) => !meta.stages.includes(stage) && !leftOut.includes(stage));
   return [
     `# Eval run: ${meta.name}`,
     "",
@@ -916,11 +927,15 @@ function renderSummary(dir: string, meta: RunMeta, scores: FixtureScores[]): str
           `- Resumed after an interruption: ${meta.resumed.map((entry) => `${entry.at} at ${entry.git.commit?.slice(0, 12) ?? "unknown"}${entry.forced ? " (forced, under different code)" : ""}`).join("; ")}`,
         ]
       : []),
-    ...(pinned.length
+    ...(pinned.length || leftOut.length
       ? [
-          meta.from
-            ? `- Stages called: ${meta.stages.join(", ")}; copied from \`${meta.from.run}\` r${meta.from.repeat}: ${pinned.join(", ")}`
-            : `- Stages called: ${meta.stages.join(", ")}; left out: ${pinned.join(", ")}`,
+          [
+            `- Stages called: ${meta.stages.join(", ")}`,
+            ...(meta.from && pinned.length
+              ? [`copied from \`${meta.from.run}\` r${meta.from.repeat}: ${pinned.join(", ")}`]
+              : []),
+            ...(leftOut.length ? [`left out: ${leftOut.join(", ")}`] : []),
+          ].join("; "),
         ]
       : []),
     ...(meta.calls

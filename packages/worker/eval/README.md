@@ -149,6 +149,10 @@ A stage that is called reads the copied outputs of the stages before it. Every
 stage that reads a called stage must be called too, or its copy would ignore
 the new output: `--stages ledger,title` is refused (the recap and world read
 the ledger), and a recap change is `--stages recap,title,world,links`.
+A stage the `--from` run left out has nothing to copy, so it is left out
+here too and need not be called: a recap change on the long session is
+`--stages recap --from` a `ledger,recap` run, which pins the ledger and
+leaves out the title, world and links (`leftOut` in `run.json`).
 
 `run.json` records where each stage's output came from (`stageSources`): the
 run and repeat it was copied from, and the system-prompt hash, model and code

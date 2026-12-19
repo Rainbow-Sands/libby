@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 
-const BASELINE = path.join(import.meta.dirname, "..", "..", "eval", "runs", "baseline");
+const RUNS = path.join(import.meta.dirname, "..", "..", "eval", "runs");
+const BASELINE = path.join(RUNS, "baseline");
+// A ledger,recap run with the later stages left out.
+const LONG_SESSION = path.join(RUNS, "long-session-qwen4-v2");
 
 // These refusals happen before any model is built, so no server is needed:
 // the base URL is never contacted.
@@ -56,4 +59,20 @@ test("--stages without --from must name the first stages only", () => {
   const result = run("--stages", "recap,title");
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("unless it names the first stages only");
+});
+
+test("--stages recap from a run that left out the later stages leaves them out too", () => {
+  // The stage check passes; the run then stops at the fixture the --from run lacks.
+  const result = run("--stages", "recap", "--from", LONG_SESSION, "--fixtures", "hollowmere");
+  expect(result.status).toBe(1);
+  expect(result.stderr).not.toContain("would be copied");
+  expect(result.stderr).toContain("has no hollowmere");
+});
+
+test("--stages recap from a run that has the later stages must call them", () => {
+  const result = run("--stages", "recap", "--from", BASELINE);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(
+    "recap is called but title and world and links, which read it, would be copied",
+  );
 });
