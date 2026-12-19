@@ -13,9 +13,19 @@ export function getAuthorizeUrl(redirectUri: string, state: string): string {
   return `https://discord.com/oauth2/authorize?${params.toString()}`;
 }
 
-// Adds the bot to a server with the commands and what recording needs: view
-// channels, send messages, embed links and connect to voice.
-const BOT_PERMISSIONS = 1024n | 2048n | 16384n | 1048576n;
+// Discord permission bits the bot asks for when it is added to a server. It
+// never speaks in voice, so Speak is left out on purpose.
+const DISCORD_PERMISSION = {
+  viewChannel: 1n << 10n,
+  sendMessages: 1n << 11n,
+  embedLinks: 1n << 14n,
+  // Following reply chains needs to fetch earlier messages.
+  readMessageHistory: 1n << 16n,
+  connect: 1n << 20n,
+} as const;
+
+// 1133568 in the invite link.
+const BOT_PERMISSIONS = Object.values(DISCORD_PERMISSION).reduce((all, bit) => all | bit, 0n);
 
 export function getBotInviteUrl(): string {
   const params = new URLSearchParams({
