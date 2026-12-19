@@ -781,19 +781,19 @@ const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
 // What an edit did to a page, as what the member did, such as "renamed Marla
-// Ven to Marla Venn, changed 1 fact".
+// Ven to Marla Venn, changed 1 fact". self names the page where "this page"
+// would be unclear, such as on the page it later merged into.
 export function describeWorldEditPage(
   record: Pick<WorldEditPageRecord, "change" | "mergedInto" | "merged" | "rows">,
   remembered: boolean,
+  self = "this page",
 ): string {
   const parts: string[] = [];
-  if (record.change === "new") parts.push("created this page");
+  if (record.change === "new") parts.push(`created ${self}`);
   if (record.change === "removed") {
-    parts.push(
-      record.mergedInto ? `merged this page into ${record.mergedInto}` : "removed this page",
-    );
+    parts.push(record.mergedInto ? `merged ${self} into ${record.mergedInto}` : `removed ${self}`);
   }
-  for (const name of record.merged) parts.push(`merged ${name} into this page`);
+  for (const name of record.merged) parts.push(`merged ${name} into ${self}`);
   if (record.change === "edited") {
     for (const row of record.rows) {
       const was = row.removed[0];
@@ -836,13 +836,15 @@ export function describeWorldEditPage(
     }
   }
   if (remembered) parts.push("added a note for Libby to remember");
-  return parts.join(", ") || "corrected this page";
+  return parts.join(", ") || `corrected ${self}`;
 }
 
 // One line in a page's history for a hand edit: when it was applied, and
 // again when it was undone.
 export interface WorldPageEditEntry {
   editId: string;
+  // The page the edit touched: this page, or one since merged into it.
+  pageId: string;
   action: "applied" | "undone";
   at: Date;
   // The member's display name, or null if they have since left Libby.
@@ -850,6 +852,16 @@ export interface WorldPageEditEntry {
   // The line as the history shows it, such as "Lyra renamed Marla Ven to
   // Marla Venn" or "Lyra undid the edit that renamed Marla Ven to Marla Venn".
   text: string;
+}
+
+// A page merged into the one whose history is shown, as it was named when
+// the merge removed it.
+export interface WorldPageMergedAway {
+  name: string;
+  // The page it merged into, as named then. It may itself have merged on.
+  mergedInto: string;
+  // The edit that merged it.
+  editId: string;
 }
 
 export interface WorldPageEditRow {
@@ -860,14 +872,29 @@ export interface WorldPageEditRow {
   undoneBy: string | null;
   remembered: boolean;
   record: WorldEditPageRecord;
+  // Set when the record is on a page since merged into this one.
+  mergedAway: WorldPageMergedAway | null;
 }
 
-// The history entries hand edits left on a page, oldest first.
+// The history entries hand edits left on a page, and on the pages merged into
+// it, oldest first. An edit on a merged page says which page it was on. The
+// edit that merged a page away is told once, by the page it merged into.
 export function worldPageEditEntries(rows: WorldPageEditRow[]): WorldPageEditEntry[] {
   const entries = rows.flatMap((row): WorldPageEditEntry[] => {
-    const note = describeWorldEditPage(row.record, row.remembered);
+    const away = row.mergedAway;
+    if (
+      away &&
+      away.editId === row.editId &&
+      rows.some((other) => other.editId === row.editId && other !== row)
+    ) {
+      return [];
+    }
+    const note =
+      describeWorldEditPage(row.record, row.remembered, away?.name) +
+      (away ? ` (on ${away.name}, before it merged into ${away.mergedInto})` : "");
     const applied: WorldPageEditEntry = {
       editId: row.editId,
+      pageId: row.record.pageId,
       action: "applied",
       at: row.createdAt,
       by: row.appliedBy,
@@ -878,6 +905,7 @@ export function worldPageEditEntries(rows: WorldPageEditRow[]): WorldPageEditEnt
       applied,
       {
         editId: row.editId,
+        pageId: row.record.pageId,
         action: "undone",
         at: row.undoneAt,
         by: row.undoneBy,
@@ -886,4 +914,31 @@ export function worldPageEditEntries(rows: WorldPageEditRow[]): WorldPageEditEnt
     ];
   });
   return entries.toSorted((a, b) => a.at.getTime() - b.at.getTime());
+}
+
+// One line of a page's history: a session's revision or a hand edit.
+export type WorldPageHistoryItem<Revision> =
+  | { revision: Revision; edit: null }
+  | { revision: null; edit: WorldPageEditEntry };
+
+// A page's session revisions and hand edits in the order they happened.
+// Revisions stay in session order, each placed at writtenAt, when its
+// session's world update wrote it, so an edit made while a session was still
+// running comes before that session's entry. At the same instant the session
+// comes first. Edits keep their order, so an undo follows its edit.
+export function worldPageTimeline<Revision extends { writtenAt: Date }>(
+  revisions: Revision[],
+  edits: WorldPageEditEntry[],
+): WorldPageHistoryItem<Revision>[] {
+  const pending = edits.toSorted((a, b) => a.at.getTime() - b.at.getTime());
+  const items: WorldPageHistoryItem<Revision>[] = [];
+  let next = 0;
+  for (const revision of revisions) {
+    while (next < pending.length && pending[next].at < revision.writtenAt) {
+      items.push({ revision: null, edit: pending[next++] });
+    }
+    items.push({ revision, edit: null });
+  }
+  for (const edit of pending.slice(next)) items.push({ revision: null, edit });
+  return items;
 }

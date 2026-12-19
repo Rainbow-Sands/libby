@@ -571,7 +571,11 @@ export const worldCorrections = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
     retiredAt: timestamp("retired_at"),
   },
-  (t) => [index("world_corrections_campaign_idx").on(t.campaignId)],
+  (t) => [
+    index("world_corrections_campaign_idx").on(t.campaignId),
+    // A page's history asks whether each edit left a note.
+    index("world_corrections_edit_idx").on(t.editId),
+  ],
 );
 
 // Where Libby sends AI requests. The API key is encrypted with SECRETS_KEY

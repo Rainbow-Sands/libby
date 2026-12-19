@@ -1,0 +1,1 @@
+CREATE INDEX "world_corrections_edit_idx" ON "world_corrections" USING btree ("edit_id");

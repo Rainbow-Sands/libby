@@ -333,6 +333,7 @@ export {
   type WorldEditRow,
   type WorldEditPageRecord,
   type WorldPageEditEntry,
+  type WorldPageHistoryItem,
 } from "./world-edits.ts";
 export { formatRecapFields, type RecapChange } from "./recap-edits.ts";
 export {
