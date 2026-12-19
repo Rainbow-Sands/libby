@@ -65,12 +65,16 @@ async function seedLargeInstall(): Promise<void> {
     from generate_series(1, ${SESSIONS}) i
   `);
   // Every finished session's world update is applied, except one in a
-  // hundred, which is pending and has not moved for three hours.
+  // hundred, which is pending and has not moved for three hours. Some
+  // campaigns' newest session has none at all: the job that should have
+  // taken it was lost before its first attempt.
   await db.execute(sql`
     insert into world_updates (session_id, campaign_id, status, updated_at)
     select id, campaign_id, case when right(id, 2) = '13' then 'pending' else 'done' end,
       now() - interval '3 hours'
-    from sessions where status = 'done'
+    from sessions
+    where status = 'done'
+      and not (substr(id, 2)::int <= ${SESSIONS / 10} and substr(id, 2)::int % 70 = 0)
   `);
   // Finished jobs pg-boss keeps: clip jobs, and one advance job per run.
   await db.execute(sql`
@@ -142,10 +146,13 @@ describe("the admin failures queries on a large install", () => {
     await seedLargeInstall();
 
     // The seed's held runs whose job was lost, and its pending world updates
-    // of campaigns with no world job, are stuck.
+    // (and newest sessions with none) of campaigns with no world job, are
+    // stuck.
     const problems = await listSessionProblems();
     expect(problems.filter((problem) => problem.kind === "stuck").length).toBeGreaterThan(0);
-    expect((await listStuckWorldUpdates()).length).toBeGreaterThan(0);
+    const stuckWorld = await listStuckWorldUpdates();
+    expect(stuckWorld.some((entry) => entry.stage === "pending")).toBe(true);
+    expect(stuckWorld.some((entry) => entry.stage === "not-started")).toBe(true);
     expect(await countOpenSessionProblems()).toBeGreaterThan(problems.length);
 
     for (const query of [

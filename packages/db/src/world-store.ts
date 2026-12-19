@@ -267,7 +267,8 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
     })
     .from(sessions)
     .where(eligibleForWorld(campaignId))
-    .orderBy(asc(sessions.startedAt))
+    // The id breaks ties the way the failures page's worldHeadSql does.
+    .orderBy(asc(sessions.startedAt), asc(sessions.id))
     .limit(1);
   if (!candidate) return { kind: "finished" };
 
@@ -312,7 +313,9 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
 
 // What the world chain does with its next eligible session: write it from its
 // ledger, stop until a recap backfill gives it one (a session from before
-// ledgers), or skip it. Shared by nextWorldStep and getWorldProgress.
+// ledgers), or skip it. Shared by nextWorldStep and getWorldProgress; the
+// failures page's worldNeedsRecapSql says "needs-recap" in SQL by the same
+// rule, so change both together.
 function candidateStep(candidate: {
   hasLedger: boolean;
   hasTranscript: boolean;
@@ -606,7 +609,7 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       .from(sessions)
       .leftJoin(worldUpdates, eq(worldUpdates.sessionId, sessions.id))
       .where(eligibleForWorld(campaignId))
-      .orderBy(asc(sessions.startedAt))
+      .orderBy(asc(sessions.startedAt), asc(sessions.id))
       .limit(1),
     db
       .select({ sessionId: sessions.id })

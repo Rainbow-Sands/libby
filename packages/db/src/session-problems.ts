@@ -1,4 +1,4 @@
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
@@ -22,6 +22,7 @@ import {
   aiProviders,
   campaigns,
   handledSessionProblems,
+  handledWorldHeads,
   handledWorldUpdates,
   processingRuns,
   sessionArtifacts,
@@ -30,6 +31,7 @@ import {
   users,
   worldUpdates,
 } from "./schema.ts";
+import { newestRunFailed } from "./run-failure.ts";
 import { laterSessionApplied } from "./world-store.ts";
 
 // A run that is transcribing or writing the recap but has not moved for this
@@ -301,10 +303,12 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 // - World updates that gave up (listFailedWorldUpdates) and no admin has
 //   marked handled, once per session. A failed world update is a problem of
 //   its own, apart from the session's runs.
-// - World updates stuck with no job left to wake them
-//   (listStuckWorldUpdates), once per session; that session's world hold is
-//   not counted again. They are not marked handled: restarting one is the
-//   fix.
+// - World chains stuck with no job left to wake them
+//   (listStuckWorldUpdates: a pending update, or a session the chain never
+//   started), once per session; that session's world hold is not counted
+//   again. Only a stop at a session from before ledgers can be marked
+//   handled (it is fixed by rewriting old recaps, which a dormant campaign
+//   may not want); the others are fixed by restarting them.
 // Holds, outages and busy providers clear themselves, so they are never
 // marked handled.
 export async function countOpenSessionProblems(): Promise<number> {
@@ -342,7 +346,7 @@ export function openSessionProblemsCountQuery(): SQL {
     select (
       (select count(*) from all_problems where handled_ms is null)
       + (select count(*) from held where session_id not in (select session_id from listed))
-      + (select count(*) from stuck_world)
+      + (select count(*) from stuck_world where handled_at is null)
       + (select count(*) from ${aiOutages}
           join ${aiProviders} on ${aiProviders.id} = ${aiOutages.providerId})
       + (select count(*) from ${aiBusyProviders}
@@ -357,24 +361,31 @@ export function openSessionProblemsCountQuery(): SQL {
   `;
 }
 
-// A world update still pending, held or retrying, whose campaign's world
-// chain has nothing left to wake it. A pending update always has a world job
-// queued or running while the chain is alive: a hold wakes it every few
-// minutes, or after a Retry-After of at most an hour, and a failed attempt
-// queues the next within five minutes; each one touches the update. So it is
-// stuck after STUCK_PROCESSING_MS with no change and no live world job for
-// its campaign (liveWorldJobSql, by the same rule as liveRunJobSql). Its wait
-// (waiting_for, waiting_since) and attempts are left as they are, so the
-// worker's give-up clock (heldTooLong) keeps counting.
+// A campaign's world chain that has stopped, with nothing left to wake it.
+// While the chain is alive a world job for the campaign is always queued or
+// running: a hold wakes it every few minutes, or after a Retry-After of at
+// most an hour, a failed attempt queues the next within five minutes, and
+// each step queues the next. So the chain is stuck after STUCK_PROCESSING_MS
+// with no change and no live world job for its campaign (liveWorldJobSql, by
+// the same rule as liveRunJobSql). It is listed by the session it stopped at,
+// the one the chain would take next under the world's ordering rules (#113,
+// nextWorldStep): the oldest finished session the world has not settled,
+// newer than every session applied. Two cases:
 //
-// Only an update the chain would apply next is listed, under the world's
-// ordering rules (worldUpdateRetry "available"): its session done, with no
-// run in progress, and no later session applied. While any session of the
-// campaign has a run in progress the chain is waiting for it, and that run
-// starts the chain again when it ends. While an earlier session the world can
-// still apply is unsettled (worldWaitingSql), the chain goes there first: it
-// may stop there on purpose (one that needs a recap backfill), and if it is
-// stuck there, that session's own pending update is the one listed.
+// - "pending": that session's world update is pending, held or between
+//   failed attempts, and has not changed for STUCK_PROCESSING_MS. Its wait
+//   (waiting_for, waiting_since) and attempts are left as they are, so the
+//   worker's give-up clock (heldTooLong) keeps counting.
+// - "not-started" and "needs-recap": the session has no world update yet.
+//   Its job was lost before the first attempt ("not-started"), or the chain
+//   stopped there on purpose because the session is from before session
+//   ledgers and needs its recap rewritten first, and nothing is rewriting it
+//   ("needs-recap"). Stuck once neither the session's runs nor the campaign's
+//   world updates have changed for STUCK_PROCESSING_MS.
+//
+// A chain that is waiting is not stuck: while any session of the campaign
+// has a run in progress, that run starts the chain again when it ends, and a
+// session not yet finished is not eligible at all.
 export interface StuckWorldUpdate {
   sessionId: string;
   sessionTitle: string | null;
@@ -382,12 +393,22 @@ export interface StuckWorldUpdate {
   sessionStartedAt: Date;
   campaignId: string;
   campaignName: string;
-  // When the update last changed: its last hold, failed attempt or restart.
+  stage: StuckWorldStage;
+  // When the chain last moved: the update's last hold, failed attempt or
+  // restart, or, with no update yet, the session's or the campaign's world's
+  // last change (worldHeadActivitySql).
   at: Date;
   waitingFor: AiWaitReason | null;
   error: string | null;
   attempts: number;
+  // A "needs-recap" stop an admin marked handled (markWorldHeadHandled),
+  // while the chain stays at that session. Other stages are never handled:
+  // restarting them is the fix.
+  handledAt: Date | null;
+  handledBy: string | null;
 }
+
+export type StuckWorldStage = "pending" | "not-started" | "needs-recap";
 
 // Whether the campaign's world chain is waiting on something other than the
 // world update in the outer query (a world_updates row joined to its
@@ -417,19 +438,115 @@ export const worldWaitingSql = sql`(
   )
 )`;
 
+// The session the campaign's world chain takes next (nextWorldStep's
+// candidate, eligibleForWorld): the oldest finished session with no settled
+// world update, newer than every session applied. Null when there is none.
+export function worldHeadSql(campaignId: SQLWrapper): SQL {
+  return sql`(${worldHeadQuery(campaignId)})`;
+}
+
+function worldHeadQuery(campaignId: SQLWrapper): SQL {
+  return sql`
+    select head.id from ${sessions} head
+    where head.campaign_id = ${campaignId}
+      and head.status = 'done'
+      and not exists (
+        select 1 from ${worldUpdates} settled
+        where settled.session_id = head.id and settled.status <> 'pending'
+      )
+      and head.started_at > coalesce((
+        select max(applied_session.started_at)
+        from ${worldUpdates} applied
+        join ${sessions} applied_session on applied_session.id = applied.session_id
+        where applied.campaign_id = ${campaignId} and applied.status = 'done'
+      ), '-infinity'::timestamp)
+    order by head.started_at, head.id
+    limit 1
+  `;
+}
+
+// When the world chain stopping at a session with no world update last
+// moved: the newest change to the session's runs (it finished, or a
+// regeneration ended) or to the campaign's world updates (the step before
+// it), whichever is later.
+export function worldHeadActivitySql(sessionId: SQLWrapper, campaignId: SQLWrapper): SQL {
+  return sql`coalesce(greatest(
+    (select max(coalesce(head_run.finished_at, head_run.updated_at))
+      from ${processingRuns} head_run where head_run.session_id = ${sessionId}),
+    (select max(chain.updated_at) from ${worldUpdates} chain
+      where chain.campaign_id = ${campaignId})
+  ), (select started.started_at from ${sessions} started where started.id = ${sessionId}))`;
+}
+
+// Whether the session in the outer query (sessions) stops the world chain
+// until its recap is rewritten: candidateStep's "needs-recap" (no current
+// ledger, a current transcript, no sectioned recap, and no failed
+// regeneration).
+export const worldNeedsRecapSql = sql<boolean>`(
+  not exists (
+    select 1 from ${sessionArtifacts} ledger
+    where ledger.session_id = ${sessions}.id and ledger.is_current and ledger.kind = 'session_ledger'
+  )
+  and exists (
+    select 1 from ${sessionArtifacts} transcript
+    where transcript.session_id = ${sessions}.id and transcript.is_current
+      and transcript.kind = 'transcript'
+  )
+  and ${sessions}.recap_sections is null
+  and not ${newestRunFailed()}
+)`;
+
+const stuckSince = sql`(now() at time zone 'UTC') - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})`;
+
 function stuckWorldUpdatesQuery() {
   const w = worldUpdates;
   const s = sessions;
+  // The live-job check runs once, over both kinds, so the job table is read
+  // once per query. The candidates are materialized so Postgres can't push
+  // the check into each branch of the union, where it built the job set
+  // once per branch.
   return sql`
-    select ${w.sessionId} as session_id, ${w.campaignId} as campaign_id, ${w.updatedAt} as at
-    from ${w}
-    join ${s} on ${s.id} = ${w.sessionId}
-    where ${w.status} = 'pending'
-      and ${s.status} = 'done'
-      and ${w.updatedAt} < (now() at time zone 'UTC') - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
-      and not ${worldWaitingSql}
-      and not ${laterSessionApplied}
-      and not ${liveWorldJobSql(w.campaignId)}
+    with candidates as materialized (
+      select ${w.sessionId} as session_id, ${w.campaignId} as campaign_id, ${w.updatedAt} as at,
+        'pending' as stage
+      from ${w}
+      join ${s} on ${s.id} = ${w.sessionId}
+      where ${w.status} = 'pending'
+        and ${s.status} = 'done'
+        and ${w.updatedAt} < ${stuckSince}
+        and not ${worldWaitingSql}
+        and not ${laterSessionApplied}
+      union all
+      -- Only campaigns with a finished session that has no world update at
+      -- all can stop at one, so the head is looked up for those alone (one
+      -- anti-join), not for every campaign.
+      select ${s.id}, ${s.campaignId}, head.at,
+        case when ${worldNeedsRecapSql} then 'needs-recap' else 'not-started' end
+      from (
+        select distinct unstarted.campaign_id from ${s} unstarted
+        where unstarted.status = 'done'
+          and not exists (select 1 from ${w} started where started.session_id = unstarted.id)
+      ) campaign
+      cross join lateral (${worldHeadQuery(sql`campaign.campaign_id`)}) head_session
+      join ${s} on ${s.id} = head_session.id
+      cross join lateral (select ${worldHeadActivitySql(s.id, sql`campaign.campaign_id`)} as at) head
+      where not exists (select 1 from ${w} where ${w.sessionId} = ${s.id})
+        and not exists (
+          select 1 from ${s} active
+          where active.campaign_id = campaign.campaign_id and active.active_run_id is not null
+        )
+        and head.at < ${stuckSince}
+    )
+    select candidates.*, ${handledWorldHeads.handledAt} as handled_at,
+      ${handledWorldHeads.handledByUserId} as handled_by_user_id
+    from candidates
+    -- An admin may mark a stop at a session from before ledgers handled, as
+    -- long as the chain stays at that session.
+    left join ${handledWorldHeads}
+      on candidates.stage = 'needs-recap'
+        and ${handledWorldHeads.campaignId} = candidates.campaign_id
+        and ${handledWorldHeads.sessionId} = candidates.session_id
+    where not ${liveWorldJobSql(sql`candidates.campaign_id`)}
   `;
 }
 
@@ -444,10 +561,12 @@ export function stuckWorldUpdatesListQuery(): SQL {
           and (earlier.started_at, earlier.id) <= (${s.startedAt}, ${s.id})) as session_number,
       ${epochMs(s.startedAt)} as started_ms,
       ${campaigns.id} as campaign_id, ${campaigns.name} as campaign_name,
-      ${epochMs(sql`stuck.at`)} as at_ms,
-      ${w.waitingFor} as waiting_for, ${w.error} as error, ${w.attempts} as attempts
+      stuck.stage, ${epochMs(sql`stuck.at`)} as at_ms,
+      ${w.waitingFor} as waiting_for, ${w.error} as error, coalesce(${w.attempts}, 0) as attempts,
+      ${epochMs(sql`stuck.handled_at`)} as handled_ms, ${users.username} as handled_by
     from (${stuckWorldUpdatesQuery()}) stuck
-    join ${w} on ${w.sessionId} = stuck.session_id
+    left join ${w} on ${w.sessionId} = stuck.session_id
+    left join ${users} on ${users.id} = stuck.handled_by_user_id
     join ${s} on ${s.id} = stuck.session_id
     join ${campaigns} on ${campaigns.id} = stuck.campaign_id
     order by stuck.at desc
@@ -462,10 +581,13 @@ export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
     started_ms: number;
     campaign_id: string;
     campaign_name: string;
+    stage: StuckWorldStage;
     at_ms: number;
     waiting_for: AiWaitReason | null;
     error: string | null;
     attempts: number;
+    handled_ms: number | null;
+    handled_by: string | null;
   }>(stuckWorldUpdatesListQuery());
   return rows.map((row) => ({
     sessionId: row.session_id,
@@ -474,11 +596,35 @@ export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
     sessionStartedAt: new Date(row.started_ms),
     campaignId: row.campaign_id,
     campaignName: row.campaign_name,
+    stage: row.stage,
     at: new Date(row.at_ms),
     waitingFor: row.waiting_for,
     error: row.error,
     attempts: row.attempts,
+    handledAt: row.handled_ms === null ? null : new Date(row.handled_ms),
+    handledBy: row.handled_by,
   }));
+}
+
+// Marks a campaign's world chain, stopped at this session from before
+// ledgers ("needs-recap"), handled while it stays there. Marking it again at
+// the same session keeps the first admin and time; once the chain stops at
+// another session, the entry is open again.
+export async function markWorldHeadHandled(sessionId: string, userId: string): Promise<void> {
+  await db.execute(sql`
+    insert into ${handledWorldHeads} (campaign_id, session_id, handled_by_user_id)
+    select ${sessions.campaignId}, ${sessions.id}, ${userId}
+    from ${sessions} where ${sessions.id} = ${sessionId}
+    on conflict (campaign_id) do update set
+      session_id = excluded.session_id,
+      handled_by_user_id = excluded.handled_by_user_id,
+      handled_at = now()
+    where ${handledWorldHeads}.session_id <> excluded.session_id
+  `);
+}
+
+export async function reopenWorldHead(sessionId: string): Promise<void> {
+  await db.delete(handledWorldHeads).where(eq(handledWorldHeads.sessionId, sessionId));
 }
 
 // Whether the world update in the outer query has been marked handled since

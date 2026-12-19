@@ -344,7 +344,7 @@
             <a class="btn quiet" href={problem.sessionHref}>Open session</a>
             {#if problem.kind === "on-hold"}
               <span class="muted handled-by">Clears itself once the AI setting is fixed.</span>
-            {:else if problem.kind === "world-stuck"}
+            {:else if problem.kind === "world-stuck" && !problem.markable}
               <span class="muted handled-by">Comes off this list once Libby picks it up again.</span>
             {:else if problem.handledAt}
               <form method="POST" action="?/reopen" use:enhance>

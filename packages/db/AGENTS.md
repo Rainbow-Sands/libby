@@ -152,7 +152,21 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   only when the chain would apply them next (session done, no later session
   applied, and the chain not waiting elsewhere, `worldWaitingSql`: no run of
   the campaign in progress, no earlier session it applies first); each counts once, its
-  session's world hold not again, and none is marked handled.
+  session's world hold not again, and none is marked handled. A chain that
+  stopped at a session with no world update yet is listed by that session
+  too (`stage` `not-started`, or `needs-recap` for a session from before
+  ledgers that nothing is rewriting): the session the chain takes next
+  (`worldHeadSql`, nextWorldStep's candidate), with no run of the campaign in
+  progress, no live world job, and neither its runs nor the campaign's world
+  updates changed for `STUCK_PROCESSING_MS` (`worldHeadActivitySql`). The
+  head is looked up only for campaigns with a finished session that has no
+  world update (one anti-join), and the live-job check runs once over both
+  kinds (a materialized CTE, so it is not pushed into each branch). A
+  `needs-recap` stop can be marked handled (`markWorldHeadHandled`,
+  `handled_world_heads`: one row per campaign naming the session), so a
+  dormant old campaign comes off the badge without rewriting its recaps; it
+  is open again once the chain stops at another session. Other stages are
+  never handled.
   The live-job checks (`liveRunJobSql`, `liveWorldJobSql`) test the run or
   campaign against an uncorrelated subquery, so the job table (which keeps
   finished jobs for a week) is read once per query, never once per run. The
@@ -186,6 +200,14 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   is not waiting elsewhere (`waiting`) and no world job is live
   (`findWorldJobs`); dead world jobs are cancelled first
   (`cancelUnfinishedWorldJobs`), and the update keeps its wait and attempts.
+  For a session with no world update (`restartWorldHead`) it checks the same
+  rules as the listing under the world lock, against the chain's last move
+  the page showed; then it queues the campaign's world job, or for a
+  `needs-recap` session the campaign's recap backfill (`backfill-started`),
+  which rewrites the pre-ledger recaps oldest first, moves past a rewrite
+  that fails, and queues the world job as it goes. A second click finds the
+  job (`live-job`). A live backfill job counts as keeping the chain going
+  (`findWorldJobs`, `liveWorldJobSql`), since it always queues the world job.
   `stuck-runs.db.test.ts` runs them against a real Postgres (`pnpm test:db`).
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.
@@ -479,6 +501,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   run that fails again is a new problem. `handled_world_updates` does the
   same for failed world updates, keyed by session with the update's
   `updated_at` at the time (`failed_at`): a retry that fails again moves
-  `updated_at`, so it is open again.
+  `updated_at`, so it is open again. `handled_world_heads` holds the world
+  chains stopped at a session from before ledgers that an admin marked
+  handled, one per campaign with that session.
 - Processing writes use conditional transitions so expired or redelivered
   pg-boss jobs are safe.

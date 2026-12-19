@@ -226,12 +226,15 @@ export {
   listHandledWorldUpdates,
   listSessionProblems,
   listStuckWorldUpdates,
+  markWorldHeadHandled,
+  reopenWorldHead,
   markSessionProblemHandled,
   markWorldUpdateHandled,
   reopenSessionProblem,
   reopenWorldUpdate,
   type HandledWorldUpdate,
   type SessionProblem,
+  type StuckWorldStage,
   type StuckWorldUpdate,
 } from "./session-problems.ts";
 export {
