@@ -3,9 +3,11 @@ import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
 import {
   AiConfigurationError,
+  ContextOverflowError,
   TranscriptionServerError,
   UnrecoverableTaskError,
 } from "./errors.ts";
+import { contextOverflow } from "./context-overflow.ts";
 import {
   aiServiceAnswered as outageAnswered,
   checkAiService,
@@ -170,7 +172,7 @@ async function inferenceFailure(
     );
     if (busy) return busy;
   }
-  return rejectionError(error) ?? error;
+  return rejectionError(error, target) ?? error;
 }
 
 // The transcription model for a campaign and the address to send audio to,
@@ -395,10 +397,17 @@ function outageError(error: unknown, target: ResolvedAiModel): Error | null {
   );
 }
 
-function rejectionError(error: unknown): UnrecoverableTaskError | null {
-  if (APICallError.isInstance(error) && !error.isRetryable) {
+function rejectionError(error: unknown, target: ResolvedAiModel): UnrecoverableTaskError | null {
+  if (!APICallError.isInstance(error)) return null;
+  const status = error.statusCode ? ` (${error.statusCode})` : "";
+  // Too big for the model's context: no retry fixes that, whatever the status.
+  const overflow = contextOverflow(error);
+  if (overflow) {
+    return new ContextOverflowError(modelLabel(target), overflow, `${status}: ${error.message}`);
+  }
+  if (!error.isRetryable) {
     return new UnrecoverableTaskError(
-      `Summarization provider rejected the request${error.statusCode ? ` (${error.statusCode})` : ""}: ${error.message}`,
+      `Summarization provider rejected the request${status}: ${error.message}`,
     );
   }
   return null;

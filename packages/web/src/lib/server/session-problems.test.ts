@@ -169,7 +169,7 @@ describe("failed sessions", () => {
   it("says what to fix in AI providers and offers one Run again for after the fix", () => {
     for (const [error, fix] of [
       ["No model is set for Recaps and world. Pick one.", /^Pick a model for recaps\.$/],
-      ["This model's maximum context length is 32768 tokens", /longer context window/],
+      ["This model's maximum context length is 32768 tokens", /larger context window/],
       ["No object generated: response did not match schema", /Switch the recaps model/],
     ] as const) {
       const view = toProblemView(problem({ error }), now);

@@ -126,6 +126,44 @@ describe("failed sessions", () => {
   });
 });
 
+// Whatever else the page knows (a stale hold, the step a run was on, the
+// stream still carrying a step), a failed session's pill, banner and
+// transcript note never read as Libby still working on it.
+const IN_PROGRESS =
+  /on it|working|writing|transcribing|wrapping up|finding|on hold|will|soon|yet|once|listening/i;
+
+describe("a failed session's state", () => {
+  const steps = [null, "detecting", "closing", "transcribing", "summarizing"] as const;
+  const waits = [null, ...AI_WAIT_REASONS];
+
+  it("is failed in every combination, with no in-progress wording", () => {
+    for (const step of steps) {
+      for (const waitingFor of waits) {
+        const state = sessionState({ status: "failed", waitingFor, step });
+        expect(state.phase).toBe("failed");
+        expect(state.label).toBe("Libby couldn't finish");
+        expect(state.holdNotice).toBeNull();
+        for (const text of [state.label, state.note]) {
+          expect(text, `${step} ${waitingFor}`).not.toMatch(IN_PROGRESS);
+        }
+        for (const hasLines of [false, true]) {
+          for (const failureShown of [false, true]) {
+            const note = transcriptNote(
+              { status: "failed", waitingFor, step },
+              hasLines,
+              failureShown,
+            );
+            if (note) {
+              expect(note.listening).toBe(false);
+              expect(note.text, `${step} ${waitingFor}`).not.toMatch(IN_PROGRESS);
+            }
+          }
+        }
+      }
+    }
+  });
+});
+
 describe("sessionProgressNote", () => {
   it("waits for the end only while recording", () => {
     expect(sessionProgressNote("recording")).toBe(

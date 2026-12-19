@@ -25,6 +25,49 @@ export class TranscriptionServerError extends Error {
   }
 }
 
+// A request too big for the model's context window (contextOverflow in
+// context-overflow.ts). Retrying the same request can't fix it, so it fails
+// at once like any unrecoverable task; an admin picks a model with a larger
+// context, then runs it again. The message is what the run stores, and the
+// web app's describeSessionFailure reads the model and sizes from it, so
+// keep its wording in step with that. No stack is stored for it
+// (session-worker.ts errorMessage): the cause is known and the trace adds
+// nothing.
+export class ContextOverflowError extends UnrecoverableTaskError {
+  readonly model: string;
+  readonly contextTokens: number | null;
+  readonly requestTokens: number | null;
+
+  constructor(
+    model: string,
+    sizes: { contextTokens: number | null; requestTokens: number | null },
+    providerSaid: string,
+  ) {
+    super(
+      `Context overflow on ${model}: ${contextOverflowSizes(sizes)}. Provider said${providerSaid}`,
+    );
+    this.name = "ContextOverflowError";
+    this.model = model;
+    this.contextTokens = sizes.contextTokens;
+    this.requestTokens = sizes.requestTokens;
+  }
+}
+
+function contextOverflowSizes({
+  contextTokens,
+  requestTokens,
+}: {
+  contextTokens: number | null;
+  requestTokens: number | null;
+}): string {
+  if (contextTokens && requestTokens) {
+    return `the request needed ${requestTokens} tokens and the model's context holds ${contextTokens}`;
+  }
+  if (contextTokens) return `the model's context holds ${contextTokens} tokens`;
+  if (requestTokens) return `the request needed ${requestTokens} tokens`;
+  return "the request did not fit the model's context";
+}
+
 // ffmpeg failing on a per-player track for a reason other than the file being
 // unreadable: finding the silences or cutting a clip, or a decode that was
 // killed or ran out of disk. This is about the attempt, not the file, and

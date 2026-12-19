@@ -66,14 +66,62 @@ interface KnownFailure {
   recoverable?: boolean;
 }
 
+const CONTEXT_OVERFLOW_REASON =
+  "This session was too long for the AI model Libby writes recaps with: it didn't fit in what the model can read at once.";
+const CONTEXT_OVERFLOW_SUMMARY = "Libby's recaps model couldn't fit this session";
+// Running the same session again on the same model fails the same way.
+const RUN_AFTER = "then run it again.";
+
+function tokens(count: string): string {
+  return new Intl.NumberFormat("en-US").format(Number(count));
+}
+
+// The model and, when the provider said, its context size and what the
+// request needed, from ContextOverflowError's message.
+function contextOverflowFix(model: string, sizes: string): string {
+  const context = sizes.match(/context holds (\d+)/)?.[1];
+  const needed = sizes.match(/request needed (\d+) tokens/)?.[1];
+  let what: string;
+  if (context && needed) {
+    what = `Libby's recaps model, ${model}, has a context of ${tokens(context)} tokens, and this session's request needed ${tokens(needed)}.`;
+  } else if (context) {
+    what = `Libby's recaps model, ${model}, has a context of ${tokens(context)} tokens, and this session's request needed more.`;
+  } else if (needed) {
+    what = `Libby's recaps model, ${model}, couldn't fit the ${tokens(needed)} tokens this session's request needed.`;
+  } else {
+    what = `Libby's recaps model, ${model}, couldn't fit this session in what it can read at once.`;
+  }
+  return `${what} Pick a recaps model with a larger context window, ${RUN_AFTER}`;
+}
+
 // Matched in order against the whole error. A run that used up its retries
 // keeps the last error after "Processing exhausted its retry limit: ", so the
 // underlying cause is tested before the generic retry-limit entry.
 const KNOWN_FAILURES: KnownFailure[] = [
   {
+    // worker/src/errors.ts ContextOverflowError: the request didn't fit the
+    // model's context. It names the model and, when the provider said, the
+    // sizes. Tested first, so token counts never read as a status code.
+    pattern: /Context overflow on (.+?): (.*?)\. Provider said/,
+    reason: () => CONTEXT_OVERFLOW_REASON,
+    summary: () => CONTEXT_OVERFLOW_SUMMARY,
+    fix: ([, model, sizes]) => inAiProviders(contextOverflowFix(model, sizes)),
+  },
+  {
+    // The transcript and notes don't fit the model's context window, from
+    // a provider's own words (runs that failed before ContextOverflowError,
+    // or a failure that wraps the provider's error). Tested before the status
+    // codes, since a stored stack's line numbers can look like one.
+    pattern:
+      /context length|context window|maximum context|context_length_exceeded|exceed_context_size_error|exceeds? the available context|too many tokens|prompt is too long/i,
+    reason: () => CONTEXT_OVERFLOW_REASON,
+    summary: () => CONTEXT_OVERFLOW_SUMMARY,
+    fix: () => inAiProviders(`Pick a recaps model with a larger context window, ${RUN_AFTER}`),
+  },
+  {
     // worker/src/outage.ts outageGaveUpMessage: work held for a busy provider
     // (429 Too Many Requests) for AI_OUTAGE_MAX_HOLD_HOURS fails with this. It
-    // carries the provider's own error, so it is tested first.
+    // carries the provider's own error, so it is tested before the 429 entry.
     pattern: /was too busy to take this for .* so she stopped waiting/,
     reason: () =>
       "Libby's AI service was too busy to take this for a long time, so Libby stopped waiting for it.",
@@ -182,14 +230,6 @@ const KNOWN_FAILURES: KnownFailure[] = [
     summary: () => "Libby couldn't reach its AI service",
     fix: () =>
       inAiProviders("Make sure the provider is running and reachable, or switch to another."),
-  },
-  {
-    // The transcript and notes don't fit the model's context window.
-    pattern:
-      /context length|context window|maximum context|context_length_exceeded|too many tokens|prompt is too long/i,
-    reason: () => "This session was too long for the AI model Libby used for recaps.",
-    summary: () => "Libby's recaps model couldn't fit this session",
-    fix: () => inAiProviders("Switch the recaps model to one with a longer context window."),
   },
   {
     pattern: /empty response|No object generated|did not match schema|could not parse/i,
