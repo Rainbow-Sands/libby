@@ -225,4 +225,4 @@ local file. At startup recovery also lists the session directories under
 `RECORDINGS_DIR/<guild>` whose sessions no longer record
 (`getClosedSessionDirs`), before recovering the guild's own sessions, and in
 the background saves or clears their clips (`saveUnsavedClips` with no run,
-which discards nothing) and removes each directory once it is empty.
+which discards no clip but deletes files too short to hold audio) and removes each directory once it is empty.

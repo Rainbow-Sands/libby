@@ -31,8 +31,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   session closed (the bot back after "Stop and process what was saved", or
   an upload retried later): it joins the transcription while the session's
   active run (the recording run or a later retry) is still transcribing,
-  under that run's share lock so the barrier counts it, and otherwise is
-  kept with its audio `ready` and transcription `failed`
+  under that run's share lock so the barrier counts it (it locks the
+  session, then the clip, then the run, so a retry starting meanwhile is
+  seen), and otherwise is kept under its own run, with its audio `ready`,
+  transcription `failed` and `updated_at` untouched (so a stuck run's clock
+  doesn't restart)
   (`LATE_CLIP_MESSAGE`), a gap "Transcribe failed clips" picks up. Only a
   discarded clip, one of another run, or one whose row is gone is
   `refused`; its object is listed in `orphaned_objects` (once) and the

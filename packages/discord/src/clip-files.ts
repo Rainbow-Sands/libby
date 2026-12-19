@@ -30,8 +30,8 @@ export interface SaveClipsOptions {
 // discarded unless its upload already failed, which keeps that failure on
 // record. runId null saves every run's clips, for a session that has closed
 // (markSegmentReady still saves a late clip, or refuses it for good and the
-// upload and file are deleted); it discards nothing. Returns the number of
-// the session's clips.
+// upload and file are deleted); it discards no clip, but deletes files too
+// short to hold audio. Returns the number of the session's clips.
 export async function saveUnsavedClips(
   sessionId: string,
   runId: string | null,
@@ -71,6 +71,10 @@ export async function saveUnsavedClips(
           segment.segmentId,
           "Recording was interrupted before a usable clip was written",
         );
+      } else if (runId === null) {
+        // A closed session's file too short to hold audio would only keep
+        // its directory forever.
+        await rm(audioPath, { force: true });
       }
     } catch (error) {
       // Keep going: a clip that still can't be saved keeps its local file.

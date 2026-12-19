@@ -114,6 +114,22 @@ describe("saveUnsavedClips", () => {
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
   });
 
+  it("deletes a closed session's files too short to hold audio, so its directory can go", async () => {
+    const empty = await writeClip("empty", 10);
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("empty", "recording")]);
+    db.getSegmentAudioStatuses.mockResolvedValue([
+      { segmentId: "empty", audioStatus: "recording" },
+    ]);
+
+    await saveUnsavedClips("session-1", null, sessionDir);
+    await removeSavedClips("session-1", sessionDir);
+
+    expect(existsSync(empty)).toBe(false);
+    expect(existsSync(sessionDir)).toBe(false);
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
   it("leaves nothing behind for a clip refused for good", async () => {
     await writeClip("refused");
     db.getAudioSegmentsForRecovery.mockResolvedValue([segment("refused", "failed")]);

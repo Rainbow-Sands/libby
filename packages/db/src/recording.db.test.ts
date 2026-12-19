@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import { failureNoticeJobId } from "./processing-state.ts";
 import {
@@ -202,6 +204,41 @@ describe("a clip whose upload failed", () => {
 
     expect(await countFailedTranscriptions(recording.sessionId)).toBe(1);
     const retryRunId = await startFailedTranscriptionRetry(recording.sessionId);
+    expect(await segment(recording.sessionId, "late")).toMatchObject({
+      transcriptionRunId: retryRunId,
+      transcriptionStatus: "pending",
+    });
+  });
+
+  it("waits for a retry that is starting, and joins it", async () => {
+    const recording = await startRecording();
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("late"));
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "late", "S3 down");
+    await closeSession(recording.sessionId, recording.runId);
+    expect((await run(recording.runId)).status).toBe("failed");
+
+    // A retry holds the session row while it starts its run.
+    const retryRunId = crypto.randomUUID();
+    let commit!: () => void;
+    const committed = new Promise<void>((resolve) => (commit = resolve));
+    let started!: () => void;
+    const starting = new Promise<void>((resolve) => (started = resolve));
+    const retry = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from sessions where id = ${recording.sessionId} for update`);
+      await tx.execute(sql`insert into processing_runs (id, session_id, kind, status)
+        values (${retryRunId}, ${recording.sessionId}, 'retranscription', 'transcribing')`);
+      await tx.execute(sql`update sessions set active_run_id = ${retryRunId}, status = 'transcribing'
+        where id = ${recording.sessionId}`);
+      started();
+      await committed;
+    });
+    await starting;
+    const late = markSegmentReady(recording.sessionId, recording.runId, "late");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    commit();
+    await retry;
+
+    expect(await late).toBe("queued");
     expect(await segment(recording.sessionId, "late")).toMatchObject({
       transcriptionRunId: retryRunId,
       transcriptionStatus: "pending",

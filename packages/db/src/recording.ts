@@ -206,8 +206,16 @@ export async function markSegmentReady(
   await startJobQueue();
   const jobId = randomUUID();
   return db.transaction(async (tx): Promise<SegmentReadyResult> => {
-    // The clip first, then its session's run: the order markSegmentAudioFailed
-    // and the transcription barrier lock them in.
+    // Locks the session, then the clip, then the active run. The session's
+    // share lock waits for anything changing its active run or status (a
+    // retry starting, stopLostRecording, closing, restartStuckRun), so the
+    // run read below stays the session's until this commits. Clip then run
+    // is the order markSegmentAudioFailed and the barrier lock them in.
+    const [owner] = await tx
+      .select({ activeRunId: sessions.activeRunId })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .for("share");
     const [segment] = await tx
       .select({
         audioStatus: sessionSegments.audioStatus,
@@ -242,12 +250,13 @@ export async function markSegmentReady(
     // until this commits, and waits for one already deciding: a run that is
     // still transcribing then counts this clip, one that moved on never
     // misses it.
-    const [active] = await tx
-      .select({ id: processingRuns.id, status: processingRuns.status })
-      .from(sessions)
-      .innerJoin(processingRuns, eq(processingRuns.id, sessions.activeRunId))
-      .where(eq(sessions.id, sessionId))
-      .for("share", { of: processingRuns });
+    const [active] = owner?.activeRunId
+      ? await tx
+          .select({ id: processingRuns.id, status: processingRuns.status })
+          .from(processingRuns)
+          .where(eq(processingRuns.id, owner.activeRunId))
+          .for("share")
+      : [];
 
     if (active && (active.status === "recording" || active.status === "transcribing")) {
       await tx
@@ -276,20 +285,20 @@ export async function markSegmentReady(
     }
 
     // The transcript is made (or being written): the audio is kept, as a
-    // failed clip of the run working on the session, if any.
+    // failed clip of its own run. updated_at is left alone, and the clip is
+    // not moved onto a later run, since either would count as progress of a
+    // run past transcribing (runActivitySql) and hide it if it is stuck.
     const now = new Date();
     await tx
       .update(sessionSegments)
       .set({
         audioStatus: "ready",
         ...(endedAt ? { endedAt } : {}),
-        transcriptionRunId: active?.id ?? runId,
         transcriptionStatus: "failed",
         transcriptionJobId: null,
         transcript: null,
         transcribedAt: now,
         error: LATE_CLIP_MESSAGE,
-        updatedAt: now,
       })
       .where(
         and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, segmentId)),
