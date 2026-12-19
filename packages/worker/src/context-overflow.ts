@@ -47,6 +47,14 @@ function errorText(error: unknown): string {
     return [error.message, error.responseBody ?? ""].join("\n");
   }
   if (error instanceof Error) return error.message;
+  // A stream's error event can be a plain object.
+  if (error && typeof error === "object") {
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return "";
+    }
+  }
   return "";
 }
 
@@ -78,7 +86,8 @@ function firstMatch(text: string, patterns: RegExp[]): number | null {
   return null;
 }
 
-// Null unless the error says the request didn't fit the model's context.
+// Null unless the error says the request didn't fit the model's context: an
+// APICallError, a plain Error or stream error object, or a message.
 export function contextOverflow(error: unknown): ContextOverflow | null {
   const text = errorText(error);
   if (!OVERFLOW_PATTERNS.some((pattern) => pattern.test(text))) return null;

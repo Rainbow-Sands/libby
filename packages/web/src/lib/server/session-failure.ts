@@ -83,15 +83,15 @@ function contextOverflowFix(model: string, sizes: string): string {
   const needed = sizes.match(/request needed (\d+) tokens/)?.[1];
   let what: string;
   if (context && needed) {
-    what = `Libby's recaps model, ${model}, has a context of ${tokens(context)} tokens, and this session's request needed ${tokens(needed)}.`;
+    what = `Libby's recaps model, ${model}, had room for ${tokens(context)} tokens, and this session's request needed ${tokens(needed)}.`;
   } else if (context) {
-    what = `Libby's recaps model, ${model}, has a context of ${tokens(context)} tokens, and this session's request needed more.`;
+    what = `Libby's recaps model, ${model}, had room for ${tokens(context)} tokens, and this session's request needed more.`;
   } else if (needed) {
     what = `Libby's recaps model, ${model}, couldn't fit the ${tokens(needed)} tokens this session's request needed.`;
   } else {
     what = `Libby's recaps model, ${model}, couldn't fit this session in what it can read at once.`;
   }
-  return `${what} Pick a recaps model with a larger context window, ${RUN_AFTER}`;
+  return `${what} Pick a recaps model with a larger context window (or give this one more context on its server), ${RUN_AFTER}`;
 }
 
 // Matched in order against the whole error. A run that used up its retries
@@ -102,21 +102,11 @@ const KNOWN_FAILURES: KnownFailure[] = [
     // worker/src/errors.ts ContextOverflowError: the request didn't fit the
     // model's context. It names the model and, when the provider said, the
     // sizes. Tested first, so token counts never read as a status code.
-    pattern: /Context overflow on (.+?): (.*?)\. Provider said/,
+    pattern:
+      /Context overflow on (.+?): ((?:the request|the model's context)[^.]*)\. Provider said/,
     reason: () => CONTEXT_OVERFLOW_REASON,
     summary: () => CONTEXT_OVERFLOW_SUMMARY,
     fix: ([, model, sizes]) => inAiProviders(contextOverflowFix(model, sizes)),
-  },
-  {
-    // The transcript and notes don't fit the model's context window, from
-    // a provider's own words (runs that failed before ContextOverflowError,
-    // or a failure that wraps the provider's error). Tested before the status
-    // codes, since a stored stack's line numbers can look like one.
-    pattern:
-      /context length|context window|maximum context|context_length_exceeded|exceed_context_size_error|exceeds? the available context|too many tokens|prompt is too long/i,
-    reason: () => CONTEXT_OVERFLOW_REASON,
-    summary: () => CONTEXT_OVERFLOW_SUMMARY,
-    fix: () => inAiProviders(`Pick a recaps model with a larger context window, ${RUN_AFTER}`),
   },
   {
     // worker/src/outage.ts outageGaveUpMessage: work held for a busy provider
@@ -140,6 +130,18 @@ const KNOWN_FAILURES: KnownFailure[] = [
     summary: () => "Libby was turned away by her busy AI service",
     fix: () =>
       inAiProviders("Check the provider's quota and rate limits, or switch to another provider."),
+  },
+  {
+    // The transcript and notes don't fit the model's context window, from
+    // a provider's own words (runs that failed before ContextOverflowError,
+    // or a failure that wraps the provider's error). Tested after the
+    // busy and 429 entries (a 429 can say "too many tokens") but before the
+    // 401/403 one, since a stored stack's line numbers can look like those.
+    pattern:
+      /context length|context window|maximum context|context_length_exceeded|exceed_context_size_error|exceeds? the available context|too many tokens|prompt is too long/i,
+    reason: () => CONTEXT_OVERFLOW_REASON,
+    summary: () => CONTEXT_OVERFLOW_SUMMARY,
+    fix: () => inAiProviders(`Pick a recaps model with a larger context window, ${RUN_AFTER}`),
   },
   {
     // worker/src/tasks.ts aiModel()

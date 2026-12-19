@@ -179,7 +179,8 @@ A request too big for the model's context (llama.cpp's
 `context-overflow.ts` reads them, with the context size and the request's
 tokens when the provider gives them) fails at once as a
 `ContextOverflowError`, an `UnrecoverableTaskError`: sending it again can't
-help. Its message names the model and the sizes, is stored without a stack,
+help. It is checked before outages and busy holds, so an overflow a proxy
+relays as a 503 is not held, and covers errors from inside the stream too. Its message names the model and the sizes, is stored without a stack,
 and is what the web app's `describeSessionFailure` reads to tell admins to
 pick a model with a larger context, then run it again.
 

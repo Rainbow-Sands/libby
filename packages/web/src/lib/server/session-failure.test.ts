@@ -47,7 +47,7 @@ describe("describeSessionFailure", () => {
       expect(failure.next).toBe(FAILURE_NEXT);
       expect(failure.recoverable).toBe(true);
       expect(failure.fix).toEqual({
-        text: "Libby's recaps model, Home GPU/qwen, has a context of 32,768 tokens, and this session's request needed 75,528. Pick a recaps model with a larger context window, then run it again.",
+        text: "Libby's recaps model, Home GPU/qwen, had room for 32,768 tokens, and this session's request needed 75,528. Pick a recaps model with a larger context window (or give this one more context on its server), then run it again.",
         href: "/admin/ai",
         label: "AI providers",
       });
@@ -59,7 +59,7 @@ describe("describeSessionFailure", () => {
           "Context overflow on Cloud/gpt: the model's context holds 8192 tokens. Provider said (400): This model's maximum context length is 8192 tokens.",
         ).fix.text,
       ).toMatch(
-        /^Libby's recaps model, Cloud\/gpt, has a context of 8,192 tokens, and this session's request needed more\./,
+        /^Libby's recaps model, Cloud\/gpt, had room for 8,192 tokens, and this session's request needed more\./,
       );
       expect(
         describeSessionFailure(
@@ -71,6 +71,22 @@ describe("describeSessionFailure", () => {
       ).fix.text;
       expect(unknown).toMatch(/^Libby's recaps model, Box\/m, couldn't fit this session/);
       expect(unknown).not.toMatch(/\d/);
+    });
+
+    it("keeps a provider name with a colon whole", () => {
+      expect(
+        describeSessionFailure(
+          "Context overflow on Home: GPU/qwen: the model's context holds 4096 tokens. Provider said (400): the request exceeds the available context size",
+        ).fix.text,
+      ).toMatch(/^Libby's recaps model, Home: GPU\/qwen, had room for 4,096 tokens/);
+    });
+
+    it("leaves a 429 that mentions tokens to the rate-limit reason", () => {
+      expect(
+        describeSessionFailure(
+          "Summarization provider rejected the request (429): Too many tokens, please wait before trying again.",
+        ).summary,
+      ).toBe("Libby was turned away by her busy AI service");
     });
 
     it("reads a provider's own words in an error stored before, stack and all", () => {

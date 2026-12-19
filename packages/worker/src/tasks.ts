@@ -148,10 +148,15 @@ async function inferenceFailure(
   target: ResolvedAiModel,
   check: ServiceCheck | null,
 ): Promise<unknown> {
-  const outage = outageError(error, target);
+  // Too big for the model's context: no wait or retry fixes that, whatever
+  // the status (a proxy may relay it as a 503) and whether it came as an
+  // HTTP error or inside the stream. The provider did answer.
+  const overflow = contextOverflowError(error, target);
+  const outage = overflow ? null : outageError(error, target);
   // A stream that stalled after its headers was still an answer.
   const status = answeredStatus(error) ?? (answeredThenStalled(error) ? 200 : undefined);
   if (!outage && check && status !== undefined) await aiServiceAnswered(target, check, status);
+  if (overflow) return overflow;
   if (outage) return outage;
   // Connected, but no headers, or a gap in the stream, longer than the
   // timeout: the provider is working, only slowly. Held, not an attempt.
@@ -172,7 +177,7 @@ async function inferenceFailure(
     );
     if (busy) return busy;
   }
-  return rejectionError(error, target) ?? error;
+  return rejectionError(error) ?? error;
 }
 
 // The transcription model for a campaign and the address to send audio to,
@@ -397,17 +402,26 @@ function outageError(error: unknown, target: ResolvedAiModel): Error | null {
   );
 }
 
-function rejectionError(error: unknown, target: ResolvedAiModel): UnrecoverableTaskError | null {
-  if (!APICallError.isInstance(error)) return null;
-  const status = error.statusCode ? ` (${error.statusCode})` : "";
-  // Too big for the model's context: no retry fixes that, whatever the status.
+function contextOverflowError(
+  error: unknown,
+  target: ResolvedAiModel,
+): ContextOverflowError | null {
   const overflow = contextOverflow(error);
-  if (overflow) {
-    return new ContextOverflowError(modelLabel(target), overflow, `${status}: ${error.message}`);
-  }
-  if (!error.isRetryable) {
+  if (!overflow) return null;
+  const status = APICallError.isInstance(error) && error.statusCode ? ` (${error.statusCode})` : "";
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : JSON.stringify(error);
+  return new ContextOverflowError(modelLabel(target), overflow, `${status}: ${message}`);
+}
+
+function rejectionError(error: unknown): UnrecoverableTaskError | null {
+  if (APICallError.isInstance(error) && !error.isRetryable) {
     return new UnrecoverableTaskError(
-      `Summarization provider rejected the request${status}: ${error.message}`,
+      `Summarization provider rejected the request${error.statusCode ? ` (${error.statusCode})` : ""}: ${error.message}`,
     );
   }
   return null;

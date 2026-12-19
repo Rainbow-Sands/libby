@@ -85,6 +85,14 @@ describe("contextOverflow", () => {
     });
   });
 
+  it("reads a stream's error event object", () => {
+    expect(
+      contextOverflow({
+        error: { message: "the request exceeds the available context size", n_ctx: 4096 },
+      }),
+    ).toEqual({ contextTokens: 4096, requestTokens: null });
+  });
+
   it("leaves every other failure alone", () => {
     for (const error of [
       rejected(400, "Invalid 'messages[0].role'", "{}"),

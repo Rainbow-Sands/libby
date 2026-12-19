@@ -252,6 +252,15 @@ test("a structured request too big for the model's context fails the same way", 
   expect(failure).toMatchObject({ contextTokens: 32768, requestTokens: 75528 });
 });
 
+test("an overflow a proxy relays as a 503 fails at once rather than holding the work", async () => {
+  status = 503;
+  body = LLAMA_CPP_CONTEXT_OVERFLOW;
+  models.baseUrl = serverUrl;
+  const failure = await title();
+  expect(failure).toBeInstanceOf(ContextOverflowError);
+  expect(failure).not.toBeInstanceOf(AiServiceUnavailableError);
+});
+
 test("an OpenAI-style context_length_exceeded fails the same way", async () => {
   status = 400;
   body = JSON.stringify({
