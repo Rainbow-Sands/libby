@@ -408,6 +408,7 @@ export {
   type SpellingFix,
 } from "./spelling.ts";
 export {
+  AI_HELD_JOBS,
   AI_JOBS,
   AI_PROVIDER_KINDS,
   AI_REASONING_EFFORTS,
@@ -415,9 +416,11 @@ export {
   AI_OUTAGE_WAIT_REASONS,
   AI_SETTINGS_WAIT_REASONS,
   AI_WAIT_REASONS,
+  aiHeldJob,
   isAiBusyWait,
   isAiOutageWait,
   type AiBusyWaitReason,
+  type AiHeldJob,
   type AiJob,
   type AiOutageWaitReason,
   type AiProviderWaitReason,

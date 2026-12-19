@@ -70,15 +70,16 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `run-waiting.ts` — marks and clears a run's wait for the AI settings
   (`processing_runs.waiting_for`, also on `world_updates`); see the worker's
   AGENTS.md for when work waits instead of retrying.
-- `ai-outages.ts` — providers Libby cannot reach (`ai_outages`): records an
+- `ai-outages.ts` — providers Libby cannot reach (`ai_outages`, one row per
+  provider and job, since each job asks a different endpoint): records an
   outage once, claims probes one worker at a time, ends it, and lists them
   (`listAiOutages`, which no page reads yet); see the worker's AGENTS.md for
   the probing rules. `listAiSettingsWaits` (`queries.ts`) lists every held
   session, settings waits and outages alike, and feeds the admin failures
   page.
 - `ai-busy.ts` — providers answering 429 Too Many Requests
-  (`ai_busy_providers`): `updateAiBusy` applies one change at a time under a
-  per-provider advisory lock, and `listAiBusy` lists them (no page reads it
+  (`ai_busy_providers`, one row per provider and job): `updateAiBusy` applies
+  one change at a time under an advisory lock per provider and job, and `listAiBusy` lists them (no page reads it
   yet). The worker's `busy.ts` owns the rules; `listAiSettingsWaits` lists
   the sessions they hold with `cause: "busy"`.
 - `discord-ask-answers.ts` — the Discord message ids of Libby's Ask Libby

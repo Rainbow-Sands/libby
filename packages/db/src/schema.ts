@@ -38,6 +38,8 @@ import {
   TRANSCRIPTION_STATUSES,
   type AdminRoleAction,
   type AdminRoleSource,
+  AI_HELD_JOBS,
+  type AiHeldJob,
   type AiJob,
   type AiProviderKind,
   type AiReasoningEffort,
@@ -729,8 +731,8 @@ export const aiProviders = pgTable(
   ],
 );
 
-// A provider Libby cannot reach: connections refused, DNS failing, or a
-// gateway answering 502/503/504. Work that needs it is held (waiting_for is
+// A provider Libby cannot reach for one job: connections refused, DNS
+// failing, or a gateway answering 502/503/504. Work of that job is held (waiting_for is
 // an unreachable reason) instead of spending retries. One worker at a time
 // claims a probe of the provider (next_probe_at, backing off to every ten
 // minutes). When a probe gets an answer, answered_at lets held work try its
@@ -738,21 +740,31 @@ export const aiProviders = pgTable(
 // finds the provider still down clears answered_at again. base_url is the
 // address that failed, so a provider whose address an admin changes is tried
 // again at once.
-export const aiOutages = pgTable("ai_outages", {
-  providerId: uuid("provider_id")
-    .primaryKey()
-    .references(() => aiProviders.id, { onDelete: "cascade" }),
-  baseUrl: text("base_url").notNull(),
-  error: text("error").notNull(),
-  startedAt: timestamp("started_at").notNull(),
-  probes: integer("probes").default(0).notNull(),
-  nextProbeAt: timestamp("next_probe_at").notNull(),
-  probeStartedAt: timestamp("probe_started_at"),
-  answeredAt: timestamp("answered_at"),
-});
+export const aiOutages = pgTable(
+  "ai_outages",
+  {
+    providerId: uuid("provider_id")
+      .references(() => aiProviders.id, { onDelete: "cascade" })
+      .notNull(),
+    // The job whose requests failed. Transcription, recaps and diarization ask different
+    // endpoints of a provider, so one can be down while another answers.
+    job: varchar("job", { length: 20 }).$type<AiHeldJob>().notNull(),
+    baseUrl: text("base_url").notNull(),
+    error: text("error").notNull(),
+    startedAt: timestamp("started_at").notNull(),
+    probes: integer("probes").default(0).notNull(),
+    nextProbeAt: timestamp("next_probe_at").notNull(),
+    probeStartedAt: timestamp("probe_started_at"),
+    answeredAt: timestamp("answered_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerId, t.job] }),
+    check("ai_outages_job_check", oneOf(t.job, AI_HELD_JOBS)),
+  ],
+);
 
-// A provider that answered 429 Too Many Requests, such as a local server at
-// its concurrency limit. One 429 is only a strike (strikes, last_rejected_at);
+// A provider that answered 429 Too Many Requests to one job's requests, such
+// as a local server at its concurrency limit. One 429 is only a strike (strikes, last_rejected_at);
 // a second in a row, or one with Retry-After, makes the provider busy
 // (held_since): work that needs it is held (waiting_for is a busy reason)
 // until busy_until; then one request is let through, and the next may go at
@@ -760,22 +772,32 @@ export const aiOutages = pgTable("ai_outages", {
 // queued_until. Any other answer to a request sent since the provider became
 // busy deletes the row. The worker's busy.ts owns these rules; every change
 // goes through updateAiBusy, one at a time.
-export const aiBusyProviders = pgTable("ai_busy_providers", {
-  providerId: uuid("provider_id")
-    .primaryKey()
-    .references(() => aiProviders.id, { onDelete: "cascade" }),
-  baseUrl: text("base_url").notNull(),
-  error: text("error").notNull(),
-  strikes: integer("strikes").notNull(),
-  // How many times the hold was set or extended after it had run out, for
-  // the backoff.
-  holds: integer("holds").default(0).notNull(),
-  lastRejectedAt: timestamp("last_rejected_at").notNull(),
-  heldSince: timestamp("held_since"),
-  busyUntil: timestamp("busy_until"),
-  releaseAt: timestamp("release_at"),
-  queuedUntil: timestamp("queued_until"),
-});
+export const aiBusyProviders = pgTable(
+  "ai_busy_providers",
+  {
+    providerId: uuid("provider_id")
+      .references(() => aiProviders.id, { onDelete: "cascade" })
+      .notNull(),
+    // The job whose requests got 429s: a server may limit transcription and
+    // chat completions separately.
+    job: varchar("job", { length: 20 }).$type<AiHeldJob>().notNull(),
+    baseUrl: text("base_url").notNull(),
+    error: text("error").notNull(),
+    strikes: integer("strikes").notNull(),
+    // How many times the hold was set or extended after it had run out, for
+    // the backoff.
+    holds: integer("holds").default(0).notNull(),
+    lastRejectedAt: timestamp("last_rejected_at").notNull(),
+    heldSince: timestamp("held_since"),
+    busyUntil: timestamp("busy_until"),
+    releaseAt: timestamp("release_at"),
+    queuedUntil: timestamp("queued_until"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.providerId, t.job] }),
+    check("ai_busy_providers_job_check", oneOf(t.job, AI_HELD_JOBS)),
+  ],
+);
 
 // The model each job uses. campaignId null is the default for every campaign;
 // a campaign row overrides that one job for that campaign.

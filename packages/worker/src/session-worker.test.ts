@@ -32,6 +32,7 @@ const db = vi.hoisted(() => ({
   getAiOutage: vi.fn(),
   getAiBusy: vi.fn(async () => null),
   isAiBusyWait: (reason: string) => reason.endsWith("_busy"),
+  aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   beginAiOutage: vi.fn(),
   claimAiOutageProbe: vi.fn(),
   endAiOutage: vi.fn(),
@@ -203,7 +204,7 @@ describe("processRun", () => {
     expect(db.recordProcessingRunError).not.toHaveBeenCalled();
     // The outage is logged once, by whoever records it, not per run.
     expect(warnings).toHaveBeenCalledTimes(1);
-    expect(String(warnings.mock.calls[0]![0])).toContain('can\'t reach provider "Home GPU"');
+    expect(String(warnings.mock.calls[0]![0])).toContain('can\'t reach recaps provider "Home GPU"');
   });
 
   it("fails a run held through a whole week-long outage", async () => {

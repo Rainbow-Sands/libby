@@ -63,8 +63,9 @@ export function embeddingFromTaskResult(result: unknown): number[] | null {
 export const VOICE_MEMORY_BUSY_SECONDS = 180;
 // A lone 429 (a strike, not yet a busy provider) is tried again after this.
 const STRIKE_RETRY_SECONDS = 15;
-// Voice memory shares its provider's busy row with every other job; this only
-// names the hold, which never leaves embedVoice.
+// Voice memory runs within speaker detection's work, so it shares detection's
+// busy row for its provider ("diarization"); this names the hold, which never
+// leaves embedVoice.
 const BUSY_KEY = "diarization_unreachable";
 
 export interface VoiceMemoryBudget {
@@ -131,7 +132,7 @@ export async function embedVoice(
       return null;
     }
     if (busy && response.status !== 429 && !OUTAGE_STATUSES.has(response.status)) {
-      await busyAnswered(target, sentAt);
+      await busyAnswered(target, "diarization", sentAt);
     }
     // Not this route: try llama-swap's.
     if (response.status === 404 && index < target.endpoints.length - 1) {

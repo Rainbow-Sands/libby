@@ -12,6 +12,7 @@ const nextProbeAt = new Date("2026-12-18T20:08:00Z");
 function outage(providerId: string, fields: Partial<AiOutageSummary> = {}): AiOutageSummary {
   return {
     providerId,
+    job: "recaps",
     providerName: providerId === GPU ? "Home GPU" : "Cloud",
     baseUrl: "http://gpu.local/v1",
     error: "connect ECONNREFUSED",
@@ -55,7 +56,7 @@ function wait(reason: AiSettingsWait["reason"], campaignId = HARBOUR): AiSetting
 describe("describeAiOutages", () => {
   it("counts the sessions each job holds and says when held work checks next", () => {
     const [view] = describeAiOutages(
-      [outage(GPU)],
+      [outage(GPU, { job: "transcription" })],
       [assign("transcription", GPU), assign("recaps", GPU), assign("chat", GPU)],
       [
         wait("transcription_unreachable"),
@@ -66,13 +67,37 @@ describe("describeAiOutages", () => {
 
     expect(view).toMatchObject({
       providerName: "Home GPU",
+      job: "transcription",
       startedAt,
       nextCheck: { kind: "at", at: nextProbeAt },
-      held: [
-        { job: "transcription", sessions: 2 },
-        { job: "recaps", sessions: 0 },
-      ],
+      held: [{ job: "transcription", sessions: 2 }],
     });
+  });
+
+  it("counts under each job's outage only the work held for that job", () => {
+    const views = describeAiOutages(
+      [
+        outage(GPU, { job: "transcription", error: "transcription refused" }),
+        outage(GPU, { job: "recaps", error: "recaps 502", answeredAt: nextProbeAt }),
+      ],
+      [assign("transcription", GPU), assign("recaps", GPU)],
+      [wait("transcription_unreachable"), wait("transcription_unreachable", MARSH)],
+    );
+
+    expect(views).toMatchObject([
+      {
+        job: "transcription",
+        error: "transcription refused",
+        nextCheck: { kind: "at", at: nextProbeAt },
+        held: [{ job: "transcription", sessions: 2 }],
+      },
+      {
+        job: "recaps",
+        error: "recaps 502",
+        nextCheck: { kind: "answered" },
+        held: [{ job: "recaps", sessions: 0 }],
+      },
+    ]);
   });
 
   it("puts a held session under the provider its campaign's job goes to", () => {
@@ -96,7 +121,7 @@ describe("describeAiOutages", () => {
 
   it("says when a check got an answer and held work is trying again", () => {
     const [view] = describeAiOutages(
-      [outage(GPU, { answeredAt: nextProbeAt })],
+      [outage(GPU, { job: "transcription", answeredAt: nextProbeAt })],
       [assign("transcription", GPU)],
       [wait("transcription_unreachable")],
     );
@@ -110,15 +135,19 @@ describe("describeAiOutages", () => {
     expect(view?.held).toEqual([]);
   });
 
-  it("counts uploads held for speaker detection under their own job", () => {
-    const [view] = describeAiOutages(
-      [outage(GPU)],
+  it("counts uploads held for speaker detection under their own job's outage", () => {
+    const views = describeAiOutages(
+      [outage(GPU), outage(GPU, { job: "diarization" })],
       [assign("diarization", GPU), assign("recaps", GPU)],
-      [wait("diarization_unreachable"), wait("recaps_unreachable")],
+      [
+        wait("diarization_unreachable"),
+        wait("diarization_unreachable", MARSH),
+        wait("recaps_unreachable"),
+      ],
     );
-    expect(view!.held).toEqual([
-      { job: "recaps", sessions: 1 },
-      { job: "diarization", sessions: 1 },
+    expect(views.map((view) => view.held)).toEqual([
+      [{ job: "recaps", sessions: 1 }],
+      [{ job: "diarization", sessions: 2 }],
     ]);
   });
 });

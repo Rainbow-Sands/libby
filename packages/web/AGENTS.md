@@ -80,8 +80,8 @@ for workspace-wide conventions.
   Never "the Libby team" or "your admin", and never claim anyone was
   notified. The raw error is for admins only. A session Libby is holding,
   for the AI settings, an AI service outage (`transcription_unreachable`,
-  `recaps_unreachable`) or a busy provider (`transcription_busy`,
-  `recaps_busy`), is not failed: it shows an "On hold" notice instead
+  `recaps_unreachable`, `diarization_unreachable`) or a busy provider (`transcription_busy`,
+  `recaps_busy`, `diarization_busy`), is not failed: it shows an "On hold" notice instead
   (`sessionWaitNotice`), which says Libby picks it back up, because the worker
   requeues held work and resumes it by itself (see the comment on
   `sessionWaitNotice`). `sessionState` drives the pill and banner and never

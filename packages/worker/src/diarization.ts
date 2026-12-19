@@ -311,8 +311,8 @@ export async function requestDiarization(
   }
   if (!response) throw new Error(`No speaker detection route for model ${label}`);
   if (!OUTAGE_STATUSES.has(response.status)) {
-    if (target.recovering) await aiServiceAnswered(target);
-    if (busy && response.status !== 429) await busyAnswered(target, sentAt);
+    if (target.recovering) await aiServiceAnswered(target, "diarization");
+    if (busy && response.status !== 429) await busyAnswered(target, "diarization", sentAt);
   }
 
   const provider = { provider: target.provider.name, model: target.model };

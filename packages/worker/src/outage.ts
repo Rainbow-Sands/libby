@@ -1,10 +1,12 @@
 import {
+  aiHeldJob,
   beginAiOutage,
   claimAiOutageProbe,
   endAiOutage,
   getAiOutage,
   isAiBusyWait,
   markAiOutageAnswered,
+  type AiHeldJob,
   type AiOutageWaitReason,
   type ResolvedAiModel,
 } from "@rainbot/db";
@@ -15,7 +17,10 @@ import { AiServiceUnavailableError } from "./errors.ts";
 // Provider outages. When a request finds a provider unreachable the work
 // throws AiServiceUnavailableError and is held (waiting_for is an unreachable
 // reason) instead of spending its retries. The outage is one ai_outages row
-// per provider, shared by every worker and every held job:
+// per provider and job (transcription, recaps or diarization), shared by every worker and
+// every job held for it. Each job asks a different endpoint, so an outage of
+// one never holds, probes for or resumes another, and a held job's error
+// names its own job's failure:
 //
 // - The job that notices first records it and logs it once.
 // - Held jobs wake when the next probe is due. The first claims it and sends
@@ -104,14 +109,15 @@ export async function checkAiService(
   target: ResolvedAiModel,
   reason: AiOutageWaitReason,
 ): Promise<boolean> {
-  const outage = await getAiOutage(target.provider.id);
+  const job = aiHeldJob(reason);
+  const outage = await getAiOutage(target.provider.id, job);
   if (!outage) return false;
   const details = outageTarget(target);
   if (outage.baseUrl !== details.baseUrl) {
     // An admin moved the provider; the new address gets a real request.
-    if (await endAiOutage(outage.providerId)) {
+    if (await endAiOutage(outage.providerId, job)) {
       console.log(
-        `[worker] provider "${details.provider}" moved to ${details.baseUrl}; trying it again`,
+        `[worker] ${job} provider "${details.provider}" moved to ${details.baseUrl}; trying it again`,
       );
     }
     return false;
@@ -134,6 +140,7 @@ export async function checkAiService(
   const next = probeDelaySeconds(outage.probes + 1);
   const claimed = await claimAiOutageProbe(
     outage.providerId,
+    job,
     outage.probes,
     new Date(now),
     new Date(now + next * 1000),
@@ -143,18 +150,18 @@ export async function checkAiService(
   const probe = url ? await probeProvider(target.provider, url) : { answered: true };
   // Probe failures stay quiet: the outage was logged when it began.
   if (!probe.answered) throw hold(next);
-  await markAiOutageAnswered(outage.providerId, new Date());
+  await markAiOutageAnswered(outage.providerId, job, new Date());
   return true;
 }
 
-// A request to a provider coming back from an outage got an answer: the
-// outage is over. Logged once, by whichever job ends it.
-export async function aiServiceAnswered(target: ResolvedAiModel): Promise<void> {
-  const startedAt = await endAiOutage(target.provider.id);
+// A request for `job` to a provider coming back from an outage got an answer:
+// that job's outage is over. Logged once, by whichever job ends it.
+export async function aiServiceAnswered(target: ResolvedAiModel, job: AiHeldJob): Promise<void> {
+  const startedAt = await endAiOutage(target.provider.id, job);
   if (startedAt) {
     const { provider, baseUrl } = outageTarget(target);
     console.log(
-      `[worker] provider "${provider}" (${baseUrl}) answers again after ` +
+      `[worker] ${job} provider "${provider}" (${baseUrl}) answers again after ` +
         `${formatDuration(Date.now() - startedAt.getTime())}; resuming the work held for it`,
     );
   }
@@ -172,6 +179,7 @@ export async function holdForOutage(
   const now = Date.now();
   const { began, outage } = await beginAiOutage({
     providerId: failure.providerId,
+    job: failure.job,
     baseUrl: failure.baseUrl,
     error: failure.message,
     startedAt: new Date(now),
@@ -179,8 +187,8 @@ export async function holdForOutage(
   });
   if (began) {
     console.warn(
-      `[worker] Libby can't reach provider "${failure.provider}" (${failure.baseUrl}); ` +
-        `holding the work that needs it and checking back, at most every ` +
+      `[worker] Libby can't reach ${failure.job} provider "${failure.provider}" (${failure.baseUrl}); ` +
+        `holding the ${failure.job} work that needs it and checking back, at most every ` +
         `${MAX_PROBE_SECONDS / 60} minutes: ${failure.message}`,
     );
   }

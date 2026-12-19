@@ -286,8 +286,11 @@ world updates and recap links all wait this way.
 | 501, 404, 405, 401, 403, model-blaming 400/422 (transcription)                                        | AI settings wait          |
 | Other 4xx                                                                                             | the clip or request fails |
 
-- One `ai_outages` row per provider, shared by every worker. The first job
-  to see the outage records it and logs it once.
+- One `ai_outages` row per provider and job (transcription, recaps or speaker detection),
+  shared by every worker. Each job asks a different endpoint, so one
+  job's outage never holds, probes for or resumes another's work, and a
+  held run, clip or world update carries its own job's error. The first job
+  to see the outage records it and logs it once, naming the job.
 - Every job checks it before sending a request (`checkAiService`). Held jobs
   wake when the next probe is due; the first claims it
   (`claimAiOutageProbe`) and sends one `GET <base URL>/models`
@@ -310,9 +313,11 @@ world updates and recap links all wait this way.
 `busy.ts` holds work whose provider answers 429 Too Many Requests, such as a
 local llama-swap at its concurrency limit (`AiServiceUnavailableError`
 waiting as `transcription_busy` or `recaps_busy`). The same four kinds of
-work wait this way. One `ai_busy_providers` row per provider is shared by
-every worker; every change to it goes through `updateAiBusy`, which takes a
-per-provider advisory lock, and the rules are pure functions
+work wait this way. One `ai_busy_providers` row per provider and job is
+shared by every worker (a server may limit transcription and chat
+completions separately, so 429s to one job never hold the other); every
+change to it goes through `updateAiBusy`, which takes an advisory lock per
+provider and job, and the rules are pure functions
 (`busyAfterRejection`, `releaseFor`, `busyAfterAnswer`).
 
 - A lone 429 is a strike and an ordinary retry: one attempt, at most once per

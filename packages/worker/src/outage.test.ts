@@ -27,6 +27,7 @@ const provider = {
 };
 
 vi.mock("@rainbot/db", () => ({
+  aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   JOB_QUEUES: {},
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
     job: "transcription",
@@ -37,33 +38,40 @@ vi.mock("@rainbot/db", () => ({
   }),
   getAiBusy: async () => null,
   isAiBusyWait: (reason: string) => reason.endsWith("_busy"),
-  getAiOutage: async (id: string) => {
-    const outage = state.outages.get(id);
+  getAiOutage: async (id: string, job: string) => {
+    const outage = state.outages.get(`${id}:${job}`);
     return outage ? { ...outage } : null;
   },
   beginAiOutage: async (input: Omit<AiOutage, "probes" | "probeStartedAt" | "answeredAt">) => {
-    const existing = state.outages.get(input.providerId);
+    const key = `${input.providerId}:${input.job}`;
+    const existing = state.outages.get(key);
     if (existing && existing.baseUrl === input.baseUrl) {
       existing.answeredAt = null;
       return { began: false, outage: { ...existing } };
     }
     const outage = { ...input, probes: 0, probeStartedAt: null, answeredAt: null };
-    state.outages.set(input.providerId, outage);
+    state.outages.set(key, outage);
     return { began: true, outage: { ...outage } };
   },
-  claimAiOutageProbe: async (id: string, probes: number, now: Date, nextProbeAt: Date) => {
-    const outage = state.outages.get(id);
+  claimAiOutageProbe: async (
+    id: string,
+    job: string,
+    probes: number,
+    now: Date,
+    nextProbeAt: Date,
+  ) => {
+    const outage = state.outages.get(`${id}:${job}`);
     if (!outage || outage.probes !== probes || outage.nextProbeAt > now) return false;
     Object.assign(outage, { probes: probes + 1, nextProbeAt, probeStartedAt: now });
     return true;
   },
-  markAiOutageAnswered: async (id: string, now: Date) => {
-    const outage = state.outages.get(id);
+  markAiOutageAnswered: async (id: string, job: string, now: Date) => {
+    const outage = state.outages.get(`${id}:${job}`);
     if (outage) outage.answeredAt = now;
   },
-  endAiOutage: async (id: string) => {
-    const outage = state.outages.get(id);
-    state.outages.delete(id);
+  endAiOutage: async (id: string, job: string) => {
+    const outage = state.outages.get(`${id}:${job}`);
+    state.outages.delete(`${id}:${job}`);
     return outage?.startedAt ?? null;
   },
   claimSegmentForTranscription: async (
@@ -232,7 +240,9 @@ describe("a transcription service outage", () => {
       true,
     );
     expect(state.runWaitingFor).toBe("transcription_unreachable");
-    expect(state.outages.get("provider-1")).toMatchObject({ baseUrl: "http://gpu.local/v1" });
+    expect(state.outages.get("provider-1:transcription")).toMatchObject({
+      baseUrl: "http://gpu.local/v1",
+    });
     // Held until the first probe, 30 seconds out; no attempts are spent.
     expect(state.waits.map((wait) => wait.delaySeconds)).toEqual([30, 30, 30]);
 
@@ -245,7 +255,7 @@ describe("a transcription service outage", () => {
     expect(transcriptions).toBe(0);
 
     // Logged once when it began, not on every probe or every clip.
-    expect(outageLines(warnings, "can't reach provider")).toHaveLength(1);
+    expect(outageLines(warnings, "can't reach transcription provider")).toHaveLength(1);
     expect(warnings).toHaveBeenCalledTimes(1);
     expect(String(warnings.mock.calls[0]![0])).toContain("ECONNREFUSED");
 
@@ -323,7 +333,7 @@ describe("a transcription service outage", () => {
     // A probe gets an answer, the clips try, get 502 and go back to waiting:
     // no new outage, no recovery, and the backoff and start are kept.
     await runJobsUntil(T0 + 2 * 60 * 60 * 1000);
-    expect(state.outages.get("provider-1")).toMatchObject({
+    expect(state.outages.get("provider-1:transcription")).toMatchObject({
       startedAt: new Date(T0),
       answeredAt: null,
     });
