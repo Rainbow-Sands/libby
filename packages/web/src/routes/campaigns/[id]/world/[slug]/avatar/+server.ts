@@ -36,7 +36,8 @@ function ascii(bytes: Uint8Array, start: number, end: number): string {
 async function editablePage({ params, locals, request, url }: RequestEvent) {
   if (!locals.user) throw error(401, "Please log in to change avatars.");
   const origin = request.headers.get("origin");
-  if (origin && origin !== url.origin) throw error(403, "Cross-site requests are not allowed.");
+  if (origin && origin !== url.origin)
+    throw error(403, "Libby only takes avatar changes made on this site.");
 
   const [access, page] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),

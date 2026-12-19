@@ -75,7 +75,11 @@ export const skipRecapper = {
       result = await skipCampaignRecapper(campaignId);
     } catch (err) {
       console.error("[skip-recapper] failed to skip recapper:", err);
-      await interaction.reply(privately("Failed to skip the recapper."));
+      await interaction.reply(
+        privately(
+          "Libby couldn't skip the recapper and is looking into it. Try `/skip-recapper` again in a moment.",
+        ),
+      );
       return;
     }
 

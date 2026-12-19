@@ -69,7 +69,7 @@ export const start = {
 
     const guild = interaction.guild;
     if (!guild) {
-      await interaction.editReply("This command can only be used in a server the bot has joined.");
+      await interaction.editReply("This command only works in a server Libby has joined.");
       return;
     }
 
@@ -92,7 +92,9 @@ export const start = {
 
     const voiceChannel = guild.channels.cache.get(voiceChannelId) as VoiceBasedChannel | null;
     if (!voiceChannel) {
-      await interaction.editReply("Could not resolve the voice channel.");
+      await interaction.editReply(
+        "Libby couldn't find your voice channel. Rejoin it and try `/start` again.",
+      );
       return;
     }
 

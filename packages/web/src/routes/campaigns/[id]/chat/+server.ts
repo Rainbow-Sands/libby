@@ -54,10 +54,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
   if (!campaignName) throw error(404, "Campaign not found.");
   if (!target) {
-    throw error(
-      503,
-      "Ask Libby has no model yet. An admin can pick one under Admin › AI providers.",
-    );
+    throw error(503, "Libby can't answer questions yet: no AI model is set up for Ask Libby.");
   }
   const chatModel = languageModel(target);
   // A page viewed as of a session gets answers from what was known by then:

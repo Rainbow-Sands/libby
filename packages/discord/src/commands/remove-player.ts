@@ -80,7 +80,11 @@ export const removePlayer = {
       removed = await removeCampaignMember(campaignId, playerId);
     } catch (err) {
       console.error("[remove-player] failed to remove player:", err);
-      await interaction.reply(privately("Failed to remove the player."));
+      await interaction.reply(
+        privately(
+          "Libby couldn't remove the player and is looking into it. Try `/remove-player` again in a moment.",
+        ),
+      );
       return;
     }
 

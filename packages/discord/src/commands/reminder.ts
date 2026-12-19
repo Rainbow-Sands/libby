@@ -45,7 +45,11 @@ export const reminder = {
       });
     } catch (err) {
       console.error("[reminder] failed to save reminder channel:", err);
-      await interaction.reply(privately("Failed to save the reminder channel."));
+      await interaction.reply(
+        privately(
+          "Libby couldn't save this channel for reminders and is looking into it. Try `/reminder` again in a moment.",
+        ),
+      );
       return;
     }
 
