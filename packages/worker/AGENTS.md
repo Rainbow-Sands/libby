@@ -152,5 +152,7 @@ Models are not configured by environment. Each call resolves its job's model
 for the campaign with `resolveAiModel` (`@rainbot/db`): the campaign's
 override, else the admin's default. A job with no model throws an ordinary
 error so pg-boss retries it. Transcription posts to the provider's
-`<base URL>/audio/transcriptions`. The worker needs `SECRETS_KEY` to decrypt
+`<base URL>/audio/transcriptions`. A 408, 409, 425, 429 or 5xx response is
+retried by pg-boss (after waiting out a Retry-After of up to 30 s); any other
+4xx fails the clip at once (`transcription-http.ts`). The worker needs `SECRETS_KEY` to decrypt
 provider API keys.

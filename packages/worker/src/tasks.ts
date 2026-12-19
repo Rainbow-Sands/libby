@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
 import { UnrecoverableTaskError } from "./errors.ts";
+import { isRetryableTranscriptionStatus, retryAfterMs, waitFor } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM, TITLE_SYSTEM } from "./prompts.ts";
 import { stripCodeFence, normalizeTitle } from "./text.ts";
@@ -132,9 +133,13 @@ export async function transcribeSegment(
     const responseBody = (await res.text()).trim();
     const detail = responseBody ? `: ${responseBody}` : "";
     const message = `Transcription server returned ${res.status} ${res.statusText} for model ${modelLabel(target)}${detail}`;
-    if (res.status >= 400 && res.status < 500) {
+    if (!isRetryableTranscriptionStatus(res.status)) {
       throw new UnrecoverableTaskError(message);
     }
+    // pg-boss cannot delay one retry, so wait out a short Retry-After here
+    // rather than spend the next attempt while the provider is still limiting.
+    const wait = retryAfterMs(res.headers.get("retry-after"));
+    if (wait) await waitFor(wait, signal);
     throw new Error(message);
   }
 
