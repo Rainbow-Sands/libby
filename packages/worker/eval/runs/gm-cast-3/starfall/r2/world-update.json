@@ -1,0 +1,783 @@
+{
+  "pages": [
+    {
+      "page": "ida-marsh",
+      "name": "Ida Marsh",
+      "nameRevealed": false,
+      "kind": "character",
+      "aliases": [],
+      "references": [
+        "the Captain",
+        "Captain Marsh"
+      ],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Ida Marsh ruled that Halcyon is not allowed to have feelings about the docking clamps.",
+          "at": "0:01:00"
+        },
+        {
+          "text": "Before undocking, Ida Marsh called Broker Sato to ask what had happened to the Tern's crew.",
+          "at": "0:03:00"
+        },
+        {
+          "text": "Marsh rolled a 15 on insight and read Sato's account of the Tern as rehearsed, because Sato answered before the question was even finished.",
+          "at": "0:04:00"
+        },
+        {
+          "text": "Marsh pried the support beam off the Tern's black box with the deckhand on an athletics roll of 19.",
+          "at": "0:13:00"
+        },
+        {
+          "text": "After hearing Ensign Lowe's recording, Marsh realised Sato had lied about there being no survivors and ordered Kip to take the Gilded Mule to hull section C.",
+          "at": "0:16:00"
+        },
+        {
+          "text": "Marsh ordered Kip to seal the cargo bay and went out to Tern hull section C on foot with the deckhand.",
+          "at": "0:21:00"
+        },
+        {
+          "text": "Marsh tapped back at the three-tap knocking on the section C hatch and told the voice over the suit channel that they were real and were getting her out.",
+          "at": "0:21:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Broker Sato",
+        "Kip Oduya",
+        "Halcyon",
+        "Gilded Mule",
+        "The Tern",
+        "The Tern's Black Box",
+        "Ensign Tamsin Lowe",
+        "The Deckhand",
+        "Recover the Tern's Black Box",
+        "Sato's lie about the Tern",
+        "The survivor in hull section C"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Captain Ida Marsh commands the salvage ship Gilded Mule. She pressed Broker Sato about the Tern's crew before leaving Vesper Ring and came away convinced the broker's answer was rehearsed. She led the EVA that recovered the Tern's black box, and now stands at the hatch of Tern hull section C promising the survivor inside that they are getting her out."
+    },
+    {
+      "page": "kip-oduya",
+      "name": "Kip Oduya",
+      "nameRevealed": false,
+      "kind": "character",
+      "aliases": [],
+      "references": [
+        "the engineer"
+      ],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Kip fixed the Gilded Mule's coolant pump by hitting it with a wrench.",
+          "at": "0:01:00"
+        },
+        {
+          "text": "Kip piloted the Gilded Mule alongside the Tern's aft section on a piloting roll of 18, matching the wreck's spin to hold steady for the EVA.",
+          "at": "0:10:00"
+        },
+        {
+          "text": "Kip played the recovered black box and heard Ensign Tamsin Lowe's last recording.",
+          "at": "0:16:00"
+        },
+        {
+          "text": "Kip's attempt to dock with the faster-spinning hull section C rolled a 9 at disadvantage, clipping the wreck and opening a small breach in the cargo bay.",
+          "at": "0:18:00"
+        },
+        {
+          "text": "Marsh ordered Kip to stay aboard and seal the cargo bay breach.",
+          "at": "0:21:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Ida Marsh",
+        "Gilded Mule",
+        "Halcyon",
+        "The Tern",
+        "Tern aft section",
+        "Tern hull section C"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Kip Oduya keeps the Gilded Mule's engines running, mostly with a wrench, and this run repaired the ship's coolant pump. Kip flew the Mule onto the wreck and played the recovered black box, then damaged the ship's cargo bay trying to dock with the faster-spinning hull section C. Kip remains aboard the crippled Mule sealing the breach."
+    },
+    {
+      "page": "gilded-mule",
+      "name": "Gilded Mule",
+      "nameRevealed": false,
+      "kind": "item",
+      "aliases": [
+        "the Mule",
+        "Mule"
+      ],
+      "references": [
+        "the ship"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The Gilded Mule's coolant pump was repaired by Kip before the ship left Vesper Ring.",
+          "at": "0:01:00"
+        },
+        {
+          "text": "The Gilded Mule undocked from Vesper Ring and burned roughly six hours to reach the debris field.",
+          "at": "0:07:00"
+        },
+        {
+          "text": "The Gilded Mule matched the spin of the Tern's aft section and held steady there to allow an EVA.",
+          "at": "0:10:00"
+        },
+        {
+          "text": "The Gilded Mule clipped the Tern's hull section C while docking and took a small hull breach in the cargo bay.",
+          "at": "0:18:00"
+        }
+      ],
+      "supersededFacts": [
+        1
+      ],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Ida Marsh",
+        "Kip Oduya",
+        "Halcyon",
+        "Vesper Ring",
+        "The debris field",
+        "The Tern",
+        "Tern hull section C"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "The Gilded Mule is an old salvage ship crewed by Captain Ida Marsh and the engineer Kip Oduya, with the ship AI Halcyon aboard. Its coolant pump is now repaired, and it flew from Vesper Ring out to the debris field to work the Tern wreck. It sits clipped against Tern hull section C with a small breach in the cargo bay."
+    },
+    {
+      "page": "halcyon",
+      "name": "Halcyon",
+      "nameRevealed": false,
+      "kind": "npc",
+      "aliases": [
+        "Hal Sion"
+      ],
+      "references": [
+        "the ship AI"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Halcyon complained that the docking clamps released the Gilded Mule 'with reluctance', and Ida Marsh suspended its feelings on the matter.",
+          "at": "0:01:00"
+        },
+        {
+          "text": "Halcyon detected the black box beacon in the Tern's aft section and, separately, a very faint power signature in hull section C.",
+          "at": "0:10:00"
+        },
+        {
+          "text": "Halcyon reported the small cargo bay breach after the Gilded Mule clipped the wreck.",
+          "at": "0:18:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Gilded Mule",
+        "Ida Marsh",
+        "The Tern",
+        "Tern hull section C"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Halcyon is the Gilded Mule's onboard AI, polite and easily offended, though Captain Marsh has suspended its right to have feelings. It found both the black box beacon and a faint power signature in the Tern wreck, and reports the damage the ship takes along the way."
+    },
+    {
+      "page": "broker-sato",
+      "name": "Broker Sato",
+      "nameRevealed": false,
+      "kind": "npc",
+      "aliases": [
+        "Sato"
+      ],
+      "references": [
+        "the salvage broker",
+        "the broker"
+      ],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Broker Sato told Ida Marsh by call that the entire Tern crew died in the crash and that she had checked the manifest herself.",
+          "at": "0:03:00"
+        },
+        {
+          "text": "Sato answered Marsh's question before Marsh had finished asking it, as if the answer had been prepared in advance.",
+          "at": "0:04:00"
+        },
+        {
+          "text": "The crew now know that Sato lied about there being no survivors of the Tern.",
+          "at": "0:16:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Recover the Tern's Black Box",
+        "The Tern",
+        "Ida Marsh",
+        "Vesper Ring",
+        "Sato's lie about the Tern"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Broker Sato is a salvage broker on Vesper Ring who hired the crew of the Gilded Mule to recover the Tern's black box. She insisted the whole Tern crew had died and that she had checked the manifest herself, but a survivor is alive in hull section C. Her rehearsed, pre-answered manner has left the crew convinced she is hiding something."
+    },
+    {
+      "page": "vesper-ring",
+      "name": "Vesper Ring",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [
+        "Vesper Wing"
+      ],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The Gilded Mule was docked at Vesper Ring before undocking for the debris field, about a six-hour burn away.",
+          "at": "0:07:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Gilded Mule",
+        "Broker Sato",
+        "The debris field"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Vesper Ring is a trading station at the edge of a debris field, and the base of operations for salvage broker Sato. It is where the Gilded Mule was docked before setting out for the Tern wreck."
+    },
+    {
+      "page": "the-tern",
+      "name": "The Tern",
+      "nameRevealed": false,
+      "kind": "item",
+      "aliases": [
+        "Tern"
+      ],
+      "references": [
+        "the survey ship"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The Tern was found in the debris field broken into three big pieces.",
+          "at": "0:10:00"
+        },
+        {
+          "text": "Hull section C of the Tern held during the crash and is still powered.",
+          "at": "0:10:00"
+        },
+        {
+          "text": "The Tern's black box was wedged under a support beam in the ship's torn-open aft section.",
+          "at": "0:13:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "The Tern's Black Box",
+        "Tern aft section",
+        "Tern hull section C",
+        "The debris field",
+        "Ensign Tamsin Lowe",
+        "Broker Sato"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "The Tern is a survey ship that went down in the debris field beyond Vesper Ring, now lying broken into three big pieces. Its aft section is torn open and held the black box, while hull section C survived the crash intact and still has power. Broker Sato told the crew everyone aboard died, but at least one survivor is alive in section C."
+    },
+    {
+      "page": null,
+      "name": "The Tern's Black Box",
+      "nameRevealed": false,
+      "kind": "item",
+      "aliases": [
+        "black box"
+      ],
+      "references": [
+        "the box"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The Tern's black box was pried out from under a support beam in the Tern's aft section and caught by the deckhand as it floated free.",
+          "at": "0:13:00"
+        },
+        {
+          "text": "The box's last recording is Ensign Tamsin Lowe reporting that hull section C held, that she is alive, and that she has air for maybe nine days.",
+          "at": "0:16:00"
+        },
+        {
+          "text": "The recording is six days old, leaving Ensign Lowe roughly three days of air.",
+          "at": "0:16:00"
+        },
+        {
+          "text": "The box is aboard the Gilded Mule and has not been delivered to Broker Sato.",
+          "at": "0:16:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": "The Deckhand",
+      "holderGone": false,
+      "related": [
+        "The Tern",
+        "Tern aft section",
+        "Kip Oduya",
+        "The Deckhand",
+        "Ensign Tamsin Lowe",
+        "Broker Sato",
+        "Recover the Tern's Black Box"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "The Tern's black box is the salvage the crew of the Gilded Mule was hired to recover for Broker Sato. It was pried from under a support beam in the wreck's aft section and has since been played, revealing a six-day-old recording of a survivor alive in hull section C. The deckhand carries it aboard the damaged Mule, undelivered."
+    },
+    {
+      "page": null,
+      "name": "The Deckhand's EVA Suit",
+      "nameRevealed": false,
+      "kind": "item",
+      "aliases": [],
+      "references": [
+        "the leaking suit"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "One of the Gilded Mule's EVA suits has a cracked visor seal that can be taped but will leak.",
+          "at": "0:07:00"
+        },
+        {
+          "text": "The deckhand claimed the leaking suit as his own on the grounds that he is new and gets the bad one.",
+          "at": "0:08:00"
+        },
+        {
+          "text": "The suit's leaking seal fogged the deckhand's visor during the EVA to the Tern's aft section.",
+          "at": "0:13:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": "The Deckhand",
+      "holderGone": false,
+      "related": [
+        "The Deckhand",
+        "Gilded Mule",
+        "Tern aft section"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "This EVA suit is one of the Gilded Mule's salvage suits, with a cracked visor seal that has been taped over and still leaks. The deckhand claimed it as his own because he is new, and it fogs his visor whenever he goes out on EVA."
+    },
+    {
+      "page": null,
+      "name": "The Debris Field",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [
+        "the debris field"
+      ],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The debris field is a slow cloud of hull plates and frozen cargo roughly a six-hour burn from Vesper Ring.",
+          "at": "0:07:00"
+        },
+        {
+          "text": "The Tern lies broken into three big pieces in the debris field.",
+          "at": "0:10:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Vesper Ring",
+        "The Tern",
+        "Gilded Mule",
+        "Tern aft section",
+        "Tern hull section C"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        3
+      ],
+      "summary": "The debris field is a slow cloud of hull plates and frozen cargo sitting beyond Vesper Ring, about a six-hour burn away. The broken Tern lies in it, and the Gilded Mule is currently working the wreck there."
+    },
+    {
+      "page": null,
+      "name": "Tern Aft Section",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [
+        "aft section"
+      ],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The Tern's aft section is torn open and holds the black box wedged under a support beam.",
+          "at": "0:13:00"
+        },
+        {
+          "text": "The Gilded Mule matched the aft section's spin and held steady beside it to allow an EVA.",
+          "at": "0:10:00"
+        },
+        {
+          "text": "Ida Marsh and the deckhand pried the support beam free in the aft section, and the black box floated away into the deckhand's hands.",
+          "at": "0:13:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "The Tern",
+        "The Tern's Black Box",
+        "Gilded Mule",
+        "The Debris Field",
+        "The Deckhand"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        2
+      ],
+      "summary": "The Tern aft section is the torn-open part of the survey ship's wreck where the black box lay wedged under a support beam. The Gilded Mule held steady against its spin long enough for Ida Marsh and the deckhand to go out and free the box."
+    },
+    {
+      "page": null,
+      "name": "Tern Hull Section C",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [
+        "section C",
+        "hull section C"
+      ],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Hull section C held during the crash and still has power, giving off a faint power signature Halcyon detected.",
+          "at": "0:10:00"
+        },
+        {
+          "text": "Hull section C spins faster than the rest of the Tern wreck.",
+          "at": "0:18:00"
+        },
+        {
+          "text": "The Gilded Mule clipped the wreck while trying to dock with hull section C, opening a small breach in its cargo bay.",
+          "at": "0:18:00"
+        },
+        {
+          "text": "A survivor, Ensign Tamsin Lowe, is alive inside hull section C and signals by tapping in threes.",
+          "at": "0:21:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "The Tern",
+        "Ensign Tamsin Lowe",
+        "Gilded Mule",
+        "The Debris Field",
+        "The survivor in hull section C"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        1
+      ],
+      "summary": "Tern hull section C is the compartment of the survey ship that held during the crash and is still powered, though it spins faster than the rest of the wreck. Docking with it damaged the Gilded Mule's cargo bay. Ensign Tamsin Lowe is alive inside, tapping in threes against the hatch."
+    },
+    {
+      "page": null,
+      "name": "Ensign Tamsin Lowe",
+      "nameRevealed": false,
+      "kind": "npc",
+      "aliases": [
+        "Tamsin Lowe",
+        "Ensign Lowe"
+      ],
+      "references": [
+        "the survivor",
+        "the voice behind the hatch"
+      ],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Ensign Tamsin Lowe of the Tern left the last recording on the black box, reporting that hull section C held, that she is alive, and that she has air for maybe nine days.",
+          "at": "0:16:00"
+        },
+        {
+          "text": "Ensign Lowe is alive behind the hatch in Tern hull section C, signalling by tapping in threes.",
+          "at": "0:21:00"
+        },
+        {
+          "text": "Ensign Lowe's first words to the crew over the suit channel were 'Please tell me you're real.'",
+          "at": "0:21:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "The Tern",
+        "Tern hull section C",
+        "The Tern's Black Box",
+        "Ida Marsh",
+        "The survivor in hull section C"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        0
+      ],
+      "summary": "Ensign Tamsin Lowe is the sole known survivor of the Tern, sealed inside hull section C with air for maybe nine days as of a recording six days old. She tapped in threes at the hatch and asked the crew to prove they were real. Ida Marsh has promised to get her out, with roughly three days of air left."
+    },
+    {
+      "page": null,
+      "name": "The Deckhand",
+      "nameRevealed": false,
+      "kind": "character",
+      "aliases": [],
+      "references": [
+        "the new crewman",
+        "the new deckhand"
+      ],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The deckhand is a new hand aboard the Gilded Mule and has not yet been given a name.",
+          "at": "0:00:00"
+        },
+        {
+          "text": "The deckhand checked the salvage gear on a mechanics roll of 12 and found one EVA suit with a cracked visor seal.",
+          "at": "0:07:00"
+        },
+        {
+          "text": "The deckhand claimed the leaking EVA suit as his own because he is new and gets the bad one.",
+          "at": "0:08:00"
+        },
+        {
+          "text": "The deckhand went out on EVA with the grapple and caught the Tern's black box as it floated free.",
+          "at": "0:13:00"
+        },
+        {
+          "text": "The deckhand crossed to Tern hull section C on foot with Ida Marsh and tapped back at the knocking on the hatch.",
+          "at": "0:21:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Gilded Mule",
+        "Ida Marsh",
+        "The Tern's Black Box",
+        "The Deckhand's EVA Suit",
+        "Ensign Tamsin Lowe"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "The deckhand is the newest hand aboard the Gilded Mule and still has no name. He took the EVA suit with the cracked visor seal as his own, caught the Tern's black box on his first EVA, and now stands at the hull section C hatch with Captain Marsh."
+    },
+    {
+      "page": "recover-the-tern-s-black-box",
+      "name": "Recover the Tern's Black Box",
+      "nameRevealed": false,
+      "kind": "quest",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": "open",
+      "newFacts": [
+        {
+          "text": "The black box was pried out from under a support beam in the Tern's aft section and its last recording played aboard the Gilded Mule.",
+          "at": "0:13:00"
+        },
+        {
+          "text": "The box has not been delivered to Broker Sato and the contract is unpaid.",
+          "at": "0:16:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Broker Sato",
+        "The Tern",
+        "The Tern's Black Box",
+        "Ida Marsh",
+        "Vesper Ring",
+        "Sato's lie about the Tern"
+      ],
+      "openThreads": [
+        0
+      ],
+      "newFaces": [],
+      "summary": "Broker Sato hired the crew of the Gilded Mule to recover the Tern's black box. The box has been pulled from the wreck and read, but it has not been handed to Sato and the contract is not paid off."
+    },
+    {
+      "page": null,
+      "name": "Sato's Lie About the Tern",
+      "nameRevealed": false,
+      "kind": "quest",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": "open",
+      "newFacts": [
+        {
+          "text": "Broker Sato answered Ida Marsh's question about the Tern's crew before Marsh had finished asking it, as if the answer had been prepared in advance.",
+          "at": "0:04:00"
+        },
+        {
+          "text": "Sato insisted the whole Tern crew died and that she had checked the manifest herself, yet a survivor is alive in hull section C.",
+          "at": "0:16:00"
+        },
+        {
+          "text": "The crew now suspect Sato is hiding something about the Tern.",
+          "at": "0:16:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Broker Sato",
+        "Ida Marsh",
+        "The Tern",
+        "Ensign Tamsin Lowe",
+        "Recover the Tern's Black Box"
+      ],
+      "openThreads": [
+        1
+      ],
+      "newFaces": [],
+      "summary": "Broker Sato swore the entire Tern crew died and that she had checked the manifest herself, but a survivor is alive in hull section C. Ida Marsh's insight told her Sato's answer was ready before the question was finished. The crew now believe Sato lied on purpose and want to know why."
+    },
+    {
+      "page": null,
+      "name": "The Survivor in Hull Section C",
+      "nameRevealed": false,
+      "kind": "quest",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": "open",
+      "newFacts": [
+        {
+          "text": "Ensign Tamsin Lowe is alive behind the hatch in Tern hull section C with roughly three days of air left.",
+          "at": "0:21:00"
+        },
+        {
+          "text": "Ida Marsh and the deckhand are at the section C hatch promising to get the survivor out while the Gilded Mule sits damaged against the wreck.",
+          "at": "0:21:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Ensign Tamsin Lowe",
+        "Tern hull section C",
+        "Ida Marsh",
+        "The Deckhand",
+        "Gilded Mule"
+      ],
+      "openThreads": [
+        2
+      ],
+      "newFaces": [],
+      "summary": "Ensign Tamsin Lowe is alive behind the hatch of Tern hull section C with roughly three days of air. Captain Marsh and the deckhand are at the hatch promising to get her out, while the Gilded Mule sits clipped to the wreck with a breach in its cargo bay."
+    }
+  ],
+  "possibleDuplicates": [],
+  "nameCorrections": [
+    {
+      "heard": "Hal Sion",
+      "canonical": "Halcyon"
+    },
+    {
+      "heard": "Vesper Wing",
+      "canonical": "Vesper Ring"
+    },
+    {
+      "heard": "Mule",
+      "canonical": "Gilded Mule"
+    },
+    {
+      "heard": "Tamsin Lowe",
+      "canonical": "Ensign Tamsin Lowe"
+    },
+    {
+      "heard": "section C",
+      "canonical": "Tern Hull Section C"
+    },
+    {
+      "heard": "aft section",
+      "canonical": "Tern Aft Section"
+    },
+    {
+      "heard": "black box",
+      "canonical": "The Tern's Black Box"
+    }
+  ],
+  "epicMoments": [
+    {
+      "moment": 0,
+      "pages": [
+        "Halcyon",
+        "Ida Marsh"
+      ]
+    },
+    {
+      "moment": 1,
+      "pages": [
+        "The Deckhand",
+        "Ida Marsh"
+      ]
+    },
+    {
+      "moment": 2,
+      "pages": [
+        "Ida Marsh",
+        "Ensign Tamsin Lowe",
+        "The Deckhand"
+      ]
+    }
+  ]
+}
