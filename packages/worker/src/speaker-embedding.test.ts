@@ -10,10 +10,12 @@ import { speakerEmbeddingEndpoints } from "./ai/models.ts";
 const models = vi.hoisted(() => ({ target: null as ResolvedAiModel | null }));
 const busy = vi.hoisted(() => ({ row: null as unknown }));
 vi.mock("@rainbot/db", () => ({
+  aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   resolveAiModel: async () => models.target,
   getAiBusy: async () => busy.row,
   updateAiBusy: async (
     _providerId: string,
+    _job: string,
     update: (current: unknown) => { next: unknown; result: unknown },
   ) => {
     const { next, result } = update(busy.row);

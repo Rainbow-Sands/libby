@@ -20,6 +20,7 @@ import {
 } from "./record-pipeline.ts";
 import { completeObject, completeText } from "./summarization-inference.ts";
 import {
+  aiHeldJob,
   aliasReferencesSchema,
   resolveAiModel,
   formatTranscriptForInference,
@@ -32,6 +33,7 @@ import {
   getWorldState,
   getWorldSummary,
   transcriptTableStats,
+  type AiHeldJob,
   type AiJob,
   type ResolvedAiModel,
   type SegmentForTranscription,
@@ -77,6 +79,8 @@ async function aiModel(job: keyof typeof JOB_LABELS, campaignId: string): Promis
 // answer ends either, and when it was sent, since answers to requests sent
 // before the provider became busy do not end it (busy.ts).
 export interface ServiceCheck {
+  // The job the request is for: outages and busy periods are kept per job.
+  job: AiHeldJob;
   recovering: boolean;
   busy: boolean;
   sentAt: Date;
@@ -90,7 +94,7 @@ async function checkService(
 ): Promise<ServiceCheck> {
   const recovering = await checkAiService(target, reason);
   const busy = await checkBusy(target, reason);
-  return { recovering, busy, sentAt: new Date() };
+  return { job: aiHeldJob(reason), recovering, busy, sentAt: new Date() };
 }
 
 // The provider answered a request sent after `check` with this status
@@ -101,8 +105,8 @@ async function aiServiceAnswered(
   check: ServiceCheck,
   status?: number,
 ): Promise<void> {
-  if (check.recovering) await outageAnswered(target);
-  if (check.busy && status !== 429) await busyAnswered(target, check.sentAt);
+  if (check.recovering) await outageAnswered(target, check.job);
+  if (check.busy && status !== 429) await busyAnswered(target, check.job, check.sentAt);
 }
 
 // A recaps model whose provider is not known to be down or busy, and what an
@@ -228,6 +232,7 @@ export async function transcribeSegment(
   form.append("response_format", "verbose_json");
 
   const check: ServiceCheck = {
+    job: "transcription",
     recovering: target.recovering ?? false,
     busy: await checkBusy(target, "transcription_unreachable"),
     sentAt: new Date(),

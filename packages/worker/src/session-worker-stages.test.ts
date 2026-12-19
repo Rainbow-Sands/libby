@@ -76,6 +76,7 @@ const notify = vi.hoisted(() => ({ postSessionLink: vi.fn(), sessionLinkPosted: 
 
 vi.mock("@rainbot/db", () => ({
   JOB_QUEUES,
+  aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
   ...db,
 }));

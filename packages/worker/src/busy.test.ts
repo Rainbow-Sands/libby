@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AiBusy } from "@rainbot/db";
 
-vi.mock("@rainbot/db", () => ({}));
+vi.mock("@rainbot/db", () => ({
+  aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
+}));
 
 const {
   BUSY_STRIKE_WINDOW_SECONDS,
@@ -23,6 +25,7 @@ const at = (seconds: number) => T0 + seconds * 1000;
 function reject(current: AiBusy | null, seconds: number, retryAfterSeconds: number | null = null) {
   return busyAfterRejection(current, {
     providerId: "p1",
+    job: "recaps",
     baseUrl: "http://gpu.local/v1",
     error: `429 at ${seconds}s`,
     now: at(seconds),
@@ -113,6 +116,7 @@ describe("busyAfterRejection", () => {
       { ...first, baseUrl: "http://old.local/v1" },
       {
         providerId: "p1",
+        job: "recaps",
         baseUrl: "http://gpu.local/v1",
         error: "429",
         now: at(1),
@@ -173,6 +177,7 @@ describe("releaseFor", () => {
     // Busy until 15 s; at 20 s an old request, sent at 2 s, is refused.
     const late = busyAfterRejection(held, {
       providerId: "p1",
+      job: "recaps",
       baseUrl: "http://gpu.local/v1",
       error: "late 429",
       now: at(20),

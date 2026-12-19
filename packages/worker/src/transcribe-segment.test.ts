@@ -16,12 +16,14 @@ const models = vi.hoisted(() => ({
 }));
 
 vi.mock("@rainbot/db", () => ({
+  aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   resolveAiModel: async (): Promise<ResolvedAiModel | null> =>
     models.configured ? (models.target ?? model) : null,
   getAiOutage: async () => null,
   getAiBusy: async () => models.busy,
   updateAiBusy: async <T>(
     _id: string,
+    _job: string,
     change: (current: AiBusy | null) => { next: AiBusy | null; result: T },
   ) => {
     const { next, result } = change(models.busy);

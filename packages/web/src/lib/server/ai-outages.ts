@@ -1,8 +1,15 @@
-import type { AiAssignment, AiOutageSummary, AiSettingsWait } from "@rainbot/db";
+import {
+  aiHeldJob,
+  isAiOutageWait,
+  type AiAssignment,
+  type AiHeldJob,
+  type AiOutageSummary,
+  type AiSettingsWait,
+} from "@rainbot/db";
 
 // The work an outage holds. Ask Libby is not held: it answers that it can't
 // reach the provider.
-export type HeldJob = "transcription" | "recaps" | "diarization";
+export type HeldJob = AiHeldJob;
 
 export type NextCheck =
   // A probe found the provider answering; held work is sending its own
@@ -16,23 +23,22 @@ export type NextCheck =
 
 export interface AiOutageView {
   providerId: string;
+  // The job whose requests can't reach the provider. Each job has its own
+  // outage, since each job asks a different endpoint.
+  job: HeldJob;
   providerName: string;
   baseUrl: string;
   error: string;
   startedAt: Date;
   probes: number;
   nextCheck: NextCheck;
-  // Each job that goes to this provider, with how many sessions it holds.
+  // The outage's job, with how many sessions it holds, when that job goes to
+  // this provider or has sessions held for it; empty otherwise.
   held: { job: HeldJob; sessions: number }[];
 }
 
-const HELD_JOBS: readonly HeldJob[] = ["transcription", "recaps", "diarization"];
-
 function heldJob(wait: AiSettingsWait): HeldJob | null {
-  if (wait.cause !== "outage") return null;
-  if (wait.reason === "transcription_unreachable") return "transcription";
-  if (wait.reason === "diarization_unreachable") return "diarization";
-  return "recaps";
+  return isAiOutageWait(wait.reason) ? aiHeldJob(wait.reason) : null;
 }
 
 // Which provider a campaign's job goes to: its override, else the default.
@@ -63,11 +69,10 @@ export function describeAiOutages(
   }
 
   return outages.map((outage) => {
-    const held = HELD_JOBS.flatMap((job) => {
-      const sessions = counts.get(`${outage.providerId}:${job}`) ?? 0;
-      const assigned = assignments.some((a) => a.providerId === outage.providerId && a.job === job);
-      return sessions || assigned ? [{ job, sessions }] : [];
-    });
+    const { job } = outage;
+    const sessions = counts.get(`${outage.providerId}:${job}`) ?? 0;
+    const assigned = assignments.some((a) => a.providerId === outage.providerId && a.job === job);
+    const held = sessions || assigned ? [{ job, sessions }] : [];
     const holding = held.some((entry) => entry.sessions > 0);
     const nextCheck: NextCheck = outage.answeredAt
       ? { kind: "answered" }
@@ -76,6 +81,7 @@ export function describeAiOutages(
         : { kind: "on-demand" };
     return {
       providerId: outage.providerId,
+      job,
       providerName: outage.providerName,
       baseUrl: outage.baseUrl,
       error: outage.error,

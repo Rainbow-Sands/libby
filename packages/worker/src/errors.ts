@@ -1,4 +1,9 @@
-import type { AiProviderWaitReason, AiWaitReason } from "@rainbot/db";
+import {
+  aiHeldJob,
+  type AiHeldJob,
+  type AiProviderWaitReason,
+  type AiWaitReason,
+} from "@rainbot/db";
 
 export class UnrecoverableTaskError extends Error {
   constructor(message: string) {
@@ -40,8 +45,11 @@ export class AiConfigurationError extends Error {
 // outage was already known and says when to look again; `outageSince` is when
 // the outage began, for the upper bound on holding work. A provider that keeps
 // answering 429 is held the same way, with a busy reason (see busy.ts), and
-// `outageSince` is when it became busy.
+// `outageSince` is when it became busy. `job` is the job whose requests
+// failed: outages and busy periods are kept per provider and job, since
+// each job asks a different endpoint.
 export class AiServiceUnavailableError extends AiConfigurationError {
+  readonly job: AiHeldJob;
   readonly providerId: string;
   readonly baseUrl: string;
   readonly delaySeconds: number | null;
@@ -55,6 +63,7 @@ export class AiServiceUnavailableError extends AiConfigurationError {
   ) {
     super(reason, message, target, options);
     this.name = "AiServiceUnavailableError";
+    this.job = aiHeldJob(reason);
     this.providerId = target.providerId;
     this.baseUrl = target.baseUrl;
     this.delaySeconds = options?.delaySeconds ?? null;

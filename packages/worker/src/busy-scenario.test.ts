@@ -27,6 +27,7 @@ const provider = {
 };
 
 vi.mock("@rainbot/db", () => ({
+  aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   JOB_QUEUES: {},
   isAiBusyWait: (reason: string) => reason.endsWith("_busy"),
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
@@ -40,6 +41,7 @@ vi.mock("@rainbot/db", () => ({
   getAiBusy: async () => (state.busy ? { ...state.busy } : null),
   updateAiBusy: async <T>(
     _id: string,
+    _job: string,
     change: (current: AiBusy | null) => { next: AiBusy | null; result: T },
   ) => {
     const { next, result } = change(state.busy ? { ...state.busy } : null);

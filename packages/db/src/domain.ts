@@ -141,6 +141,34 @@ export const AI_JOBS = [
 ] as const;
 export type AiJob = ValueOf<typeof AI_JOBS>;
 
+// The jobs whose work Libby holds for an outage or a busy provider. Each has
+// its own outage and busy rows per provider (ai_outages, ai_busy_providers),
+// since each asks a different endpoint: one being down or busy says nothing
+// about another. Ask Libby is not held, and voice memory (speaker_embedding)
+// waits within speaker detection's ("diarization") turn.
+export const AI_HELD_JOBS = ["transcription", "recaps", "diarization"] as const;
+export type AiHeldJob = ValueOf<typeof AI_HELD_JOBS>;
+
+// The job a wait for its provider holds.
+export function aiHeldJob(reason: AiProviderWaitReason): AiHeldJob {
+  switch (reason) {
+    case "transcription_unreachable":
+    case "transcription_busy":
+      return "transcription";
+    case "recaps_unreachable":
+    case "recaps_busy":
+      return "recaps";
+    case "diarization_unreachable":
+    case "diarization_busy":
+      return "diarization";
+    default: {
+      // A new provider wait reason must name its job here.
+      const unhandled: never = reason;
+      throw new Error(`No held job for wait reason ${String(unhandled)}`);
+    }
+  }
+}
+
 export const AI_REASONING_EFFORTS = [
   "none",
   "minimal",

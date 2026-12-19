@@ -1,11 +1,14 @@
 import { and, asc, eq, getTableColumns, lte, sql } from "drizzle-orm";
 import { db } from "./client.ts";
+import type { AiHeldJob } from "./domain.ts";
 import { aiOutages, aiProviders } from "./schema.ts";
 
-// A provider Libby cannot reach, and when to look at it next. See ai_outages
-// in schema.ts and the worker's outage.ts, which owns the probing rules.
+// A provider Libby cannot reach for one job, and when to look at it next.
+// See ai_outages in schema.ts and the worker's outage.ts, which owns the
+// probing rules.
 export interface AiOutage {
   providerId: string;
+  job: AiHeldJob;
   baseUrl: string;
   error: string;
   startedAt: Date;
@@ -16,8 +19,12 @@ export interface AiOutage {
   answeredAt: Date | null;
 }
 
-export async function getAiOutage(providerId: string): Promise<AiOutage | null> {
-  const [row] = await db.select().from(aiOutages).where(eq(aiOutages.providerId, providerId));
+function outageKey(providerId: string, job: AiHeldJob) {
+  return and(eq(aiOutages.providerId, providerId), eq(aiOutages.job, job));
+}
+
+export async function getAiOutage(providerId: string, job: AiHeldJob): Promise<AiOutage | null> {
+  const [row] = await db.select().from(aiOutages).where(outageKey(providerId, job));
   return row ?? null;
 }
 
@@ -31,6 +38,7 @@ export async function getAiOutage(providerId: string): Promise<AiOutage | null> 
 // tried, so that only happens in a race, and is not logged again.)
 export async function beginAiOutage(input: {
   providerId: string;
+  job: AiHeldJob;
   baseUrl: string;
   error: string;
   startedAt: Date;
@@ -41,7 +49,7 @@ export async function beginAiOutage(input: {
     .insert(aiOutages)
     .values({ ...input, probes: 0, probeStartedAt: null, answeredAt: null })
     .onConflictDoUpdate({
-      target: aiOutages.providerId,
+      target: [aiOutages.providerId, aiOutages.job],
       set: {
         baseUrl: sql`excluded.base_url`,
         error: sql`case when ${moved} then excluded.error else ${aiOutages.error} end`,
@@ -56,14 +64,19 @@ export async function beginAiOutage(input: {
     // that began the outage from those that joined it, even within the same
     // millisecond.
     .returning({ ...getTableColumns(aiOutages), inserted: sql<boolean>`xmax = 0` });
-  if (!row) throw new Error(`Could not record the outage of provider ${input.providerId}`);
+  if (!row)
+    throw new Error(`Could not record the ${input.job} outage of provider ${input.providerId}`);
   const { inserted, ...outage } = row;
   return { began: inserted, outage };
 }
 
 // A probe got an answer: let held work try its own requests.
-export async function markAiOutageAnswered(providerId: string, now: Date): Promise<void> {
-  await db.update(aiOutages).set({ answeredAt: now }).where(eq(aiOutages.providerId, providerId));
+export async function markAiOutageAnswered(
+  providerId: string,
+  job: AiHeldJob,
+  now: Date,
+): Promise<void> {
+  await db.update(aiOutages).set({ answeredAt: now }).where(outageKey(providerId, job));
 }
 
 // Claims the next probe of a provider for this worker. Only one claim
@@ -71,6 +84,7 @@ export async function markAiOutageAnswered(providerId: string, now: Date): Promi
 // and be due.
 export async function claimAiOutageProbe(
   providerId: string,
+  job: AiHeldJob,
   probes: number,
   now: Date,
   nextProbeAt: Date,
@@ -80,7 +94,7 @@ export async function claimAiOutageProbe(
     .set({ probes: probes + 1, nextProbeAt, probeStartedAt: now })
     .where(
       and(
-        eq(aiOutages.providerId, providerId),
+        outageKey(providerId, job),
         eq(aiOutages.probes, probes),
         lte(aiOutages.nextProbeAt, now),
       ),
@@ -91,16 +105,17 @@ export async function claimAiOutageProbe(
 
 // Ends a provider's outage once a real request got an answer. Returns when it
 // started for the one call that ended it, null when it was already over.
-export async function endAiOutage(providerId: string): Promise<Date | null> {
+export async function endAiOutage(providerId: string, job: AiHeldJob): Promise<Date | null> {
   const [row] = await db
     .delete(aiOutages)
-    .where(eq(aiOutages.providerId, providerId))
+    .where(outageKey(providerId, job))
     .returning({ startedAt: aiOutages.startedAt });
   return row?.startedAt ?? null;
 }
 
 export interface AiOutageSummary {
   providerId: string;
+  job: AiHeldJob;
   providerName: string;
   baseUrl: string;
   error: string;
@@ -111,13 +126,14 @@ export interface AiOutageSummary {
   answeredAt: Date | null;
 }
 
-// Every provider Libby cannot reach right now, oldest outage first, for the
+// Every provider and job Libby cannot reach right now, oldest outage first, for the
 // admin AI page beside listAiSettingsWaits (whose outage rows are the work
 // held by these).
 export async function listAiOutages(): Promise<AiOutageSummary[]> {
   return db
     .select({
       providerId: aiOutages.providerId,
+      job: aiOutages.job,
       providerName: aiProviders.name,
       baseUrl: aiOutages.baseUrl,
       error: aiOutages.error,

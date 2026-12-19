@@ -1,6 +1,6 @@
 <script lang="ts">
   import { enhance } from "$app/forms";
-  import type { AiJob } from "@rainbot/db";
+  import type { AiHeldJob, AiJob } from "@rainbot/db";
   import AdminTabs from "$lib/components/AdminTabs.svelte";
   import AiModelPicker from "$lib/components/AiModelPicker.svelte";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
@@ -8,6 +8,13 @@
   import { formatDate } from "$lib/dates";
   import { AI_JOB_LABELS, AI_JOB_ORDER, AI_PROVIDER_KIND_LABELS } from "$lib/ai-settings";
   import type { ActionData, PageData } from "./$types";
+
+  // Each outage is one job's, worded to finish "Libby can't reach X for …".
+  const OUTAGE_JOBS: Record<AiHeldJob, string> = {
+    transcription: "transcription",
+    recaps: "recaps and world updates",
+    diarization: "speaker detection",
+  };
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -63,9 +70,9 @@
 <Breadcrumbs items={[{ label: "Admin", href: "/admin" }, { label: "AI providers" }]} />
 <AdminTabs current="ai" />
 
-{#each data.outages as outage (outage.providerId)}
+{#each data.outages as outage (`${outage.providerId}:${outage.job}`)}
   <p class="notice" role="status">
-    <strong>Libby can't reach {outage.providerName}.</strong>
+    <strong>Libby can't reach {outage.providerName} for {OUTAGE_JOBS[outage.job]}.</strong>
     <a href="#outages">See the outage</a>
   </p>
 {/each}
@@ -170,11 +177,12 @@
       Libby can't reach these providers. Work that uses them is held, not failed, until a check
       gets an answer or the hold runs out.
     </p>
-    {#each data.outages as outage (outage.providerId)}
+    {#each data.outages as outage (`${outage.providerId}:${outage.job}`)}
       <article class="outage">
         <h3>
           <span class="status warn">Unreachable</span>
           <a href="/admin/ai/providers/{outage.providerId}">{outage.providerName}</a>
+          <span>for {OUTAGE_JOBS[outage.job]}</span>
           {#if outage.baseUrl}<code>{outage.baseUrl}</code>{/if}
         </h3>
         <dl>
@@ -211,7 +219,9 @@
                 {/each}
               </ul>
             {:else}
-              <span class="muted">Nothing. No transcription or recaps use this provider.</span>
+              <span class="muted">
+                Nothing. No campaign sends its {OUTAGE_JOBS[outage.job]} to this provider.
+              </span>
             {/if}
           </dd>
           <dt>Last error</dt>

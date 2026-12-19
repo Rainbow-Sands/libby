@@ -9,6 +9,7 @@ import { AiServiceUnavailableError, UnrecoverableTaskError } from "./errors.ts";
 const models = vi.hoisted(() => ({ baseUrl: "", busy: null as AiBusy | null }));
 
 vi.mock("@rainbot/db", () => ({
+  aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
     job: "recaps",
     provider: {
@@ -27,6 +28,7 @@ vi.mock("@rainbot/db", () => ({
   getAiBusy: async () => models.busy,
   updateAiBusy: async <T>(
     _id: string,
+    _job: string,
     change: (current: AiBusy | null) => { next: AiBusy | null; result: T },
   ) => {
     const { next, result } = change(models.busy);

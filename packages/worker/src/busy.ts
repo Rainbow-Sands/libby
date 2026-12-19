@@ -1,8 +1,10 @@
 import {
+  aiHeldJob,
   getAiBusy,
   updateAiBusy,
   type AiBusy,
   type AiBusyWaitReason,
+  type AiHeldJob,
   type AiOutageWaitReason,
   type ResolvedAiModel,
 } from "@rainbot/db";
@@ -14,6 +16,9 @@ import { formatDuration } from "./outage.ts";
 // no room, like a local llama-swap at its concurrency limit. Busy clears in
 // seconds or minutes, so held work spends no attempts, but unlike an outage
 // the requests themselves are the probe: there is nothing cheaper to ask.
+// Like an outage, a busy period is kept per provider and job: a server may
+// limit transcription and chat completions separately, so 429s to one job's
+// requests never hold the other's, and its answers never end the other's.
 //
 // - One 429 is a strike, and an ordinary retry: the job spends one attempt on
 //   the queue's backoff. A lone 429 says little (one request too many at one
@@ -134,6 +139,7 @@ export function busyAfterRejection(
   current: AiBusy | null,
   rejection: {
     providerId: string;
+    job: AiHeldJob;
     baseUrl: string;
     error: string;
     now: number;
@@ -151,6 +157,7 @@ export function busyAfterRejection(
   const held = Boolean(base?.heldSince) || strikes >= 2 || retryAfterSeconds !== null;
   const common = {
     providerId: rejection.providerId,
+    job: rejection.job,
     baseUrl: rejection.baseUrl,
     error: rejection.error,
     strikes,
@@ -287,7 +294,8 @@ export async function checkBusy(
   reason: AiOutageWaitReason,
   options: { onlyIfHeld?: boolean } = {},
 ): Promise<boolean> {
-  const busy = await getAiBusy(target.provider.id);
+  const job = aiHeldJob(reason);
+  const busy = await getAiBusy(target.provider.id, job);
   if (!busy) return false;
   const details = busyTarget(target);
   // An admin moved the provider, whose new address gets a real request, or
@@ -295,12 +303,12 @@ export async function checkBusy(
   const gone = (current: AiBusy) =>
     current.baseUrl !== details.baseUrl || staleBusy(current, Date.now());
   if (gone(busy)) {
-    const ended = await updateAiBusy(details.providerId, (current) =>
+    const ended = await updateAiBusy(details.providerId, job, (current) =>
       current && gone(current) ? { next: null, result: current } : { next: current, result: null },
     );
     if (ended?.heldSince && ended.baseUrl === details.baseUrl) {
       console.log(
-        `[worker] provider "${details.provider}" (${details.baseUrl}) has sent no 429 since ` +
+        `[worker] ${job} provider "${details.provider}" (${details.baseUrl}) has sent no 429 since ` +
           `${ended.lastRejectedAt.toISOString()}; ending its busy period after ` +
           `${formatDuration(ended.lastRejectedAt.getTime() - ended.heldSince.getTime())}`,
       );
@@ -309,7 +317,7 @@ export async function checkBusy(
   }
   if (!busy.heldSince) return true;
   if (options.onlyIfHeld && wouldRelease(busy, Date.now())) return true;
-  const release = await updateAiBusy(details.providerId, (current) => {
+  const release = await updateAiBusy(details.providerId, job, (current) => {
     if (!current?.heldSince) return { next: current, result: { pass: true } as Release };
     const turn = releaseFor(current, Date.now());
     return { next: turn.next, result: turn.release };
@@ -334,13 +342,16 @@ export async function providerRejected(
 ): Promise<AiServiceUnavailableError | null> {
   if (quotaExhausted(response.body)) return null;
   const details = busyTarget(target);
+  const job = aiHeldJob(reason);
   const retryAfterSeconds = parseRetryAfter(response.retryAfter, Date.now());
   const { began, release } = await updateAiBusy<{ began: boolean; release: Release | null }>(
     details.providerId,
+    job,
     (current) => {
       const now = Date.now();
       const rejected = busyAfterRejection(current, {
         providerId: details.providerId,
+        job,
         baseUrl: details.baseUrl,
         error: message,
         now,
@@ -355,25 +366,30 @@ export async function providerRejected(
   if (!release || release.pass) return null;
   if (began) {
     console.warn(
-      `[worker] provider "${details.provider}" (${details.baseUrl}) is busy; holding the work ` +
-        `that needs it, ${retryAfterSeconds !== null ? `for ${retryAfterSeconds}s as it asked` : "backing off"}, ` +
+      `[worker] ${job} provider "${details.provider}" (${details.baseUrl}) is busy; holding ` +
+        `the ${job} work that needs it, ${retryAfterSeconds !== null ? `for ${retryAfterSeconds}s as it asked` : "backing off"}, ` +
         `and letting it back in one request at a time: ${message}`,
     );
   }
   return hold(reason, target, message, release, cause);
 }
 
-// A request sent at `sentAt`, when the provider had a busy row, got an answer
-// other than 429: the busy period is over. Logged once, by the job that ends it.
-export async function busyAnswered(target: ResolvedAiModel, sentAt: Date): Promise<void> {
-  const ended = await updateAiBusy(target.provider.id, (current) => {
+// A request for `job` sent at `sentAt`, when the provider had a busy row for
+// it, got an answer other than 429: that busy period is over. Logged once, by
+// the job that ends it.
+export async function busyAnswered(
+  target: ResolvedAiModel,
+  job: AiHeldJob,
+  sentAt: Date,
+): Promise<void> {
+  const ended = await updateAiBusy(target.provider.id, job, (current) => {
     const answered = busyAfterAnswer(current, sentAt.getTime());
     return { next: answered.next, result: answered.ended };
   });
   if (ended?.heldSince) {
     const { provider, baseUrl } = busyTarget(target);
     console.log(
-      `[worker] provider "${provider}" (${baseUrl}) has room again after being busy for ` +
+      `[worker] ${job} provider "${provider}" (${baseUrl}) has room again after being busy for ` +
         `${formatDuration(Date.now() - ended.heldSince.getTime())}; resuming the work held for it`,
     );
   }
