@@ -96,6 +96,7 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 
 | Variable                     | Used by              | Description                                                                                               |
 | ---------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
+| `EMPTY_CHANNEL_GRACE_SECONDS` | discord              | Seconds the voice channel may stay empty before recording ends (default: `120`) |
 | `S3_ACCESS_KEY_ID`           | discord, worker, web | Optional static access key; omit both credentials to use the AWS provider chain                           |
 | `S3_BUCKET_ARTIFACT`         | worker, web          | Private bucket for durable transcripts and session ledgers                                                |
 | `S3_BUCKET_AUDIO`            | discord, worker, web | Private, short-lived activation-audio bucket; web uses it for manual uploads                              |
