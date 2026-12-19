@@ -98,13 +98,13 @@ export async function restartStuckRun(
 ): Promise<StuckRunRestart> {
   await startJobQueue();
   return db.transaction(async (tx): Promise<StuckRunRestart> => {
-    // The session first, then the run: markSegmentReady locks the session
-    // before the clips and the run, so taking the run first could deadlock
-    // with a late clip.
+    // The run alone, in a statement of its own, and no session lock (the
+    // lock order in AGENTS.md): the query below then reads the run and its
+    // session in a fresh snapshot.
     await tx
-      .select({ id: sessions.id })
-      .from(sessions)
-      .where(eq(sessions.activeRunId, runId))
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
       .for("update");
     const [run] = await tx
       .select({
@@ -124,7 +124,7 @@ export async function restartStuckRun(
           inArray(processingRuns.status, PROCESSING_STATUSES),
         ),
       )
-      .for("update");
+      .for("update", { of: processingRuns });
     if (!run || !run.stuck) return { kind: "moved" };
     if (Math.floor(run.lastProgressMs) !== Math.floor(lastProgressMs)) return { kind: "moved" };
 
@@ -433,15 +433,24 @@ export type LostRecordingStop =
 export async function stopLostRecording(runId: string): Promise<LostRecordingStop> {
   await startJobQueue();
   return db.transaction(async (tx): Promise<LostRecordingStop> => {
-    // The lock holds off the bot's heartbeat and clip registration (which
-    // takes a share lock on the session) until this commits.
+    // The run first, then the session (the lock order in AGENTS.md), so a
+    // writer holding the run while it updates the session (failRun) is
+    // waited for, not deadlocked with. The session's no key update lock
+    // holds off the bot's heartbeat and clip registration (which takes a
+    // share lock on the session) until this commits, but not a late clip's
+    // key share lock, which then waits on the run.
+    await tx
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
+      .for("update");
     const [locked] = await tx
       .select({ id: sessions.id })
       .from(sessions)
       .where(
         and(eq(sessions.activeRunId, runId), inArray(sessions.status, ["recording", "closing"])),
       )
-      .for("update");
+      .for("no key update");
     if (!locked) return { kind: "moved" };
     const [session] = await tx
       .select({

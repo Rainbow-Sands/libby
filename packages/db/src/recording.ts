@@ -211,21 +211,33 @@ export async function markSegmentReady(
   await startJobQueue();
   const jobId = randomUUID();
   return db.transaction(async (tx): Promise<SegmentReadyResult> => {
-    // Locks the session, then the clip, then the active run. The session's
-    // key share lock waits for whatever starts or stops a run under an
-    // explicit FOR UPDATE (a retry or regeneration starting,
-    // stopLostRecording, restartStuckRun), so a run starting meanwhile is
-    // seen. It is a key share lock, not a share lock, so it never blocks the
-    // plain session updates of writers that hold the run FOR UPDATE first
-    // (failRun, storeAggregatedTranscript, completeProcessingRun), which
-    // would deadlock against this transaction waiting for that run. The
-    // run's share lock orders the rest. Clip then run is the order
-    // markSegmentAudioFailed and the barrier lock them in.
+    // Locks the session (key share), then the active run (share), then the
+    // clip: the lock order in AGENTS.md. The key share lock waits for
+    // whatever starts a run under an explicit FOR UPDATE of the session (a
+    // retry or regeneration starting), so a run starting meanwhile is seen,
+    // and never blocks the plain or no key update session writes of
+    // transactions that hold the run first (failRun,
+    // storeAggregatedTranscript, completeProcessingRun, stopLostRecording).
+    // Run before clip is safe against markSegmentAudioFailed and transcription
+    // completions, which lock a clip and then the run: they never work on a
+    // clip this is saving.
     const [owner] = await tx
       .select({ activeRunId: sessions.activeRunId })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .for("key share");
+    // The share lock holds off the barrier (which locks the run for update)
+    // until this commits, and waits for one already deciding: a run that is
+    // still transcribing then counts this clip, one that moved on never
+    // misses it.
+    const [active] = owner?.activeRunId
+      ? await tx
+          .select({ id: processingRuns.id, status: processingRuns.status })
+          .from(processingRuns)
+          .where(eq(processingRuns.id, owner.activeRunId))
+          .for("share")
+      : [];
+
     const [segment] = await tx
       .select({
         audioStatus: sessionSegments.audioStatus,
@@ -246,18 +258,6 @@ export async function markSegmentReady(
       if (segment) await listOrphanedAudioObject(segment.objectKey, tx);
       return "refused";
     }
-
-    // The share lock holds off the barrier (which locks the run for update)
-    // until this commits, and waits for one already deciding: a run that is
-    // still transcribing then counts this clip, one that moved on never
-    // misses it.
-    const [active] = owner?.activeRunId
-      ? await tx
-          .select({ id: processingRuns.id, status: processingRuns.status })
-          .from(processingRuns)
-          .where(eq(processingRuns.id, owner.activeRunId))
-          .for("share")
-      : [];
 
     if (active && (active.status === "recording" || active.status === "transcribing")) {
       await tx

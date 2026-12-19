@@ -625,8 +625,8 @@ describe("stuck run retries (Postgres)", () => {
       ],
     });
     const lastProgress = await stuckAt(runId);
-    // Something holding a key share on the session (another late clip) lets
-    // the late clip below past the session while the restart waits for it.
+    // Another late clip holds the session (key share) while the restart and
+    // this late clip both start.
     let release!: () => void;
     const released = new Promise<void>((resolve) => (release = resolve));
     let held!: () => void;
@@ -645,10 +645,16 @@ describe("stuck run retries (Postgres)", () => {
     await holder;
 
     const [restarted, saved] = await Promise.all([restart, late]);
-    // The restart waited behind the session, so the clip was queued first
-    // and the restart found the run had moved.
-    expect(saved).toBe("queued");
-    expect(restarted).toEqual({ kind: "moved" });
+    // The restart takes the run first and makes the unsaved clip a gap,
+    // which lets the run move on; the late clip then waits on the run and is
+    // kept with its audio, to transcribe later.
+    expect(restarted).toMatchObject({ kind: "restarted" });
+    expect(saved).toBe("saved");
+    const clip = await row<{ audio: string; transcription: string }>(
+      sql`select audio_status as audio, transcription_status as transcription
+        from session_segments where session_id = ${sessionId} and segment_id = 'clip-1'`,
+    );
+    expect(clip).toEqual({ audio: "ready", transcription: "failed" });
   });
 
   it("leaves a long recording alone while clips are still arriving", async () => {
@@ -789,5 +795,180 @@ describe("stuck run retries (Postgres)", () => {
       updatedHoursAgo: 4,
     });
     expect(await stopLostRecording(runId)).toEqual({ kind: "moved" });
+  });
+});
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { opened, open };
+}
+const outcomes = (results: PromiseSettledResult<unknown>[]) =>
+  results.map((result) =>
+    result.status === "rejected"
+      ? String(
+          (result.reason as { cause?: { message?: string }; message?: string })?.cause?.message ??
+            (result.reason as { message?: string })?.message,
+        )
+      : "ok",
+  );
+
+// The session and run lock order (packages/db/AGENTS.md): each case holds one
+// side's first lock, starts the other side, then lets the first go on. Every
+// pairing that once deadlocked must finish with both sides committed.
+describe("session and run lock order (Postgres)", () => {
+  beforeEach(async () => {
+    await startJobQueue();
+    await db.execute(
+      sql`insert into campaigns (id, name) values (${campaignId}, 'Lock order tests')`,
+    );
+  });
+
+  // A transcribing run whose late clip (clip-1) lost its audio.
+  const transcribing = () =>
+    seedRun({
+      sessionStatus: "transcribing",
+      runStatus: "transcribing",
+      startedHoursAgo: 5,
+      updatedHoursAgo: 3,
+      clips: [
+        { audio: "ready", transcription: "completed", updatedHoursAgo: 3 },
+        { audio: "failed", transcription: "failed", updatedHoursAgo: 3 },
+      ],
+    });
+
+  it("A: a late clip and failRun (the run FOR UPDATE, then the session)", async () => {
+    const { sessionId, runId } = await transcribing();
+    const go = gate();
+    const locked = gate();
+    const writer = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for update`);
+      locked.open();
+      await go.opened;
+      await tx.execute(sql`update processing_runs set status = 'failed' where id = ${runId}`);
+      await tx.execute(
+        sql`update sessions set status = 'failed', active_run_id = null where id = ${sessionId}`,
+      );
+    });
+    await locked.opened;
+    const late = markSegmentReady(sessionId, runId, "clip-1");
+    await pause(300);
+    go.open();
+    const results = await Promise.allSettled([writer, late]);
+    expect(outcomes(results)).toEqual(["ok", "ok"]);
+    // The run failed first, so the clip is kept to transcribe later.
+    expect(await late).toBe("saved");
+  });
+
+  it("B: restartStuckRun and failRun", async () => {
+    const { sessionId, runId } = await transcribing();
+    const go = gate();
+    const locked = gate();
+    const writer = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for update`);
+      locked.open();
+      await go.opened;
+      await tx.execute(
+        sql`update sessions set status = 'failed', active_run_id = null where id = ${sessionId}`,
+      );
+    });
+    await locked.opened;
+    const restart = restartStuckRun(runId, 0);
+    await pause(300);
+    go.open();
+    expect(outcomes(await Promise.allSettled([writer, restart]))).toEqual(["ok", "ok"]);
+  });
+
+  it("C: stopLostRecording and failRun on a recording run", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 5,
+      updatedHoursAgo: 3,
+      heartbeatHoursAgo: 3,
+      clips: [{ audio: "ready", transcription: "completed", updatedHoursAgo: 3 }],
+    });
+    const go = gate();
+    const locked = gate();
+    const writer = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for update`);
+      locked.open();
+      await go.opened;
+      await tx.execute(
+        sql`update sessions set title = 'Into the Mirrorways' where id = ${sessionId}`,
+      );
+    });
+    await locked.opened;
+    const stop = stopLostRecording(runId);
+    await pause(300);
+    go.open();
+    const results = await Promise.allSettled([writer, stop]);
+    expect(outcomes(results)).toEqual(["ok", "ok"]);
+    expect(await stop).toEqual({ kind: "stopped" });
+  });
+
+  it("D: failRun while a late clip holds the session and the run", async () => {
+    const { sessionId, runId } = await transcribing();
+    const go = gate();
+    const locked = gate();
+    const late = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from sessions where id = ${sessionId} for key share`);
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for share`);
+      locked.open();
+      await go.opened;
+    });
+    await locked.opened;
+    const writer = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for update`);
+      await tx.execute(
+        sql`update sessions set status = 'failed', active_run_id = null where id = ${sessionId}`,
+      );
+    });
+    await pause(300);
+    go.open();
+    expect(outcomes(await Promise.allSettled([late, writer]))).toEqual(["ok", "ok"]);
+  });
+
+  it("E: a late clip while a run starting holds the session FOR UPDATE", async () => {
+    const { sessionId, runId } = await transcribing();
+    const go = gate();
+    const locked = gate();
+    const starting = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from sessions where active_run_id = ${runId} for update`);
+      locked.open();
+      await go.opened;
+      await tx.execute(sql`update processing_runs set updated_at = now() where id = ${runId}`);
+    });
+    await locked.opened;
+    const late = markSegmentReady(sessionId, runId, "clip-1");
+    await pause(300);
+    go.open();
+    const results = await Promise.allSettled([starting, late]);
+    expect(outcomes(results)).toEqual(["ok", "ok"]);
+    expect(await late).toBe("queued");
+  });
+
+  it("F: closing updates the session past a late clip, and its run update waits", async () => {
+    const { sessionId, runId } = await transcribing();
+    const go = gate();
+    const locked = gate();
+    const late = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from sessions where id = ${sessionId} for key share`);
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for share`);
+      locked.open();
+      await go.opened;
+    });
+    await locked.opened;
+    let runUpdated = false;
+    const close = db.transaction(async (tx) => {
+      await tx.execute(sql`update sessions set status = 'transcribing' where id = ${sessionId}`);
+      await tx.execute(sql`update processing_runs set updated_at = now() where id = ${runId}`);
+      runUpdated = true;
+    });
+    await pause(300);
+    expect(runUpdated).toBe(false);
+    go.open();
+    expect(outcomes(await Promise.allSettled([late, close]))).toEqual(["ok", "ok"]);
   });
 });

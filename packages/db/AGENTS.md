@@ -31,12 +31,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   session closed (the bot back after "Stop and process what was saved", or
   an upload retried later): it joins the transcription while the session's
   active run (the recording run or a later retry) is still transcribing,
-  under that run's share lock so the barrier counts it (it takes a key
-  share lock on the session, then the clip, then the run, so a retry
-  starting meanwhile under FOR UPDATE is seen, while writers that hold the
-  run and then update the session, such as `failRun`, never deadlock with
-  it; `restartStuckRun` locks the session before the run for the same
-  reason), and otherwise is kept under its own run, with its audio `ready`,
+  under that run's share lock so the barrier counts it (see "Session
+  and run lock order"), and otherwise is kept under its own run, with its audio `ready`,
   transcription `failed` and `updated_at` untouched (so a stuck run's clock
   doesn't restart)
   (`LATE_CLIP_MESSAGE`), a gap an admin's "Transcribe N failed clips" picks up. Only a
@@ -252,7 +248,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `world-chain-sql.ts` — `laterSessionApplied`, shared by `world-store.ts`
   and session-problems.ts without an import cycle.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
-  transaction holding the run and session rows. `restartStuckRun` queues a
+  transaction holding the run row first (see "Session and run lock order"). `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the
   page showed and pg-boss has no live job for the run (`findRunJobs`:
   queued, retrying, active with a fresh heartbeat, or waiting in a
@@ -395,6 +391,30 @@ This is deliberate: the web app imports `@rainbot/db` at build time, and reading
 the env var at module load would break `vite build` (where `DATABASE_URL` is
 absent). **Do not read `DATABASE_URL` at import time** or add top-level DB
 connections.
+
+## Session and run lock order
+
+Every transaction that locks a session and its processing run follows one
+order, or it can deadlock with the others (`stuck-runs.db.test.ts`, "session
+and run lock order", pins each pairing that once did):
+
+- **Holding a run:** lock the run `FOR UPDATE` first, in a statement of its
+  own, then touch the session with nothing stronger than `FOR NO KEY UPDATE`
+  (a plain `UPDATE` that leaves the key alone is that). `failRun`,
+  `storeAggregatedTranscript`, `completeProcessingRun`, `restartStuckRun` (the run alone, then its query with
+  `{ of: processingRuns }`) and `stopLostRecording` (the run, then the
+  session `FOR NO KEY UPDATE`, which still holds off the bot's heartbeat
+  and clip registration) all do.
+- **Starting a run** (a retry or regeneration): lock the session
+  `FOR UPDATE` first, and lock no existing run after it.
+- **A late clip** (`markSegmentReady`): the session `FOR KEY SHARE`, then
+  the active run `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
+  waits for a run starting, so that run is seen, and never blocks the
+  session writes of transactions holding a run. The run's share lock waits
+  for the barrier (`FOR UPDATE`), so a run still transcribing counts the
+  clip. Run before clip is safe against `markSegmentAudioFailed` and
+  transcription completions (clip, then run), since they never work on a
+  clip this is saving.
 
 ## Count round trips
 
