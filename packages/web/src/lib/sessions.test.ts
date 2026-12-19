@@ -7,6 +7,7 @@ import {
   sessionProgressNote,
   sessionState,
   sessionWaitNotice,
+  transcriptNote,
 } from "./sessions.ts";
 
 describe("sessionWaitNotice", () => {
@@ -183,5 +184,74 @@ describe("sessionState", () => {
       phase: "on_hold",
       note: sessionWaitNotice("recaps_unreachable", "summarizing"),
     });
+  });
+});
+
+describe("transcriptNote", () => {
+  const transcriptionHolds = AI_WAIT_REASONS.filter((reason) =>
+    reason.startsWith("transcription_"),
+  );
+
+  it("listens only while recording", () => {
+    expect(transcriptNote({ status: "recording", waitingFor: null }, false)).toEqual({
+      text: "Listening for transcription snippets…",
+      listening: true,
+    });
+    expect(transcriptNote({ status: "recording", waitingFor: null }, true)?.listening).toBe(true);
+    for (const status of SESSION_STATUSES) {
+      if (status === "recording") continue;
+      for (const hasLines of [false, true]) {
+        const note = transcriptNote({ status, waitingFor: null }, hasLines);
+        expect(note?.listening ?? false).toBe(false);
+        expect(note?.text ?? "").not.toMatch(/listening/i);
+      }
+    }
+  });
+
+  it("says Libby adds the transcript once a transcription hold clears", () => {
+    for (const status of ["recording", "closing", "transcribing"] as const) {
+      for (const waitingFor of transcriptionHolds) {
+        expect(transcriptNote({ status, waitingFor }, false)).toEqual({
+          text: "Libby will add the transcript once transcription picks back up.",
+          listening: false,
+        });
+        expect(transcriptNote({ status, waitingFor }, true)?.text).toBe(
+          "Libby will add the rest of the transcript once transcription picks back up.",
+        );
+      }
+    }
+  });
+
+  it("says an ended session is being transcribed, not listened to", () => {
+    expect(transcriptNote({ status: "transcribing", waitingFor: null }, false)?.text).toBe(
+      "Libby is transcribing this session now.",
+    );
+    expect(transcriptNote({ status: "closing", waitingFor: null }, true)?.text).toBe(
+      "Libby is transcribing the last clips.",
+    );
+  });
+
+  it("adds nothing under a transcript that is complete", () => {
+    for (const status of ["summarizing", "done", "failed"] as const) {
+      expect(transcriptNote({ status, waitingFor: null }, true)).toBeNull();
+    }
+    expect(
+      transcriptNote({ status: "summarizing", waitingFor: "recaps_unreachable" }, true),
+    ).toBeNull();
+  });
+
+  it("never promises a transcript to a session that won't get one", () => {
+    expect(transcriptNote({ status: "done", waitingFor: null }, false)?.text).toBe(
+      "This session has no transcript.",
+    );
+    expect(transcriptNote({ status: "done", waitingFor: "recaps_no_model" }, false)?.text).toBe(
+      "This session has no transcript.",
+    );
+    expect(transcriptNote({ status: "failed", waitingFor: null }, false)?.text).toBe(
+      "Libby couldn't finish this session, so it has no transcript.",
+    );
+    expect(transcriptNote({ status: "failed", waitingFor: null }, false)?.text).not.toMatch(
+      PROMISES,
+    );
   });
 });

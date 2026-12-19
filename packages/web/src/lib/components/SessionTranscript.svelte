@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
   import type { AiWaitReason, SessionRecap, SessionStatus } from "@rainbot/db";
+  import { transcriptNote } from "$lib/sessions";
   import { speakerHue } from "$lib/speakers";
   import {
     formatDuration,
@@ -23,6 +24,7 @@
     sessionId,
     active,
     status,
+    waitingFor = null,
     recap = null,
     voices = $bindable(0),
     onstatus,
@@ -33,6 +35,9 @@
     // The transcript is showing; lines load only then.
     active: boolean;
     status: SessionStatus | null;
+    // Why Libby is holding the session, if it is; the note under the lines
+    // follows the same state as the page's banner.
+    waitingFor?: AiWaitReason | null;
     // The finished session's recap, for epic moments and timeline markers.
     recap?: SessionRecap | null;
     // How many people have spoken, for the live page's banner.
@@ -94,6 +99,11 @@
   let dmUserId = $state<string | null>(null);
   let timeline = $state<TranscriptTimelineBand[] | null>(null);
   let live = $state(false);
+  // Under the lines while more may come, and in place of them when none have.
+  let liveNote = $derived(status ? transcriptNote({ status, waitingFor }, true) : null);
+  let emptyNote = $derived(
+    status ? transcriptNote({ status, waitingFor }, false) : { text: "Not yet available.", listening: false },
+  );
   let loaded = $state(false);
   let failed = $state(false);
   let loadingBefore = $state(false);
@@ -905,10 +915,12 @@
           Loading more dialogue…
         </p>
       {/if}
-      {#if live}
+      {#if live && liveNote}
         <p class="listening">
-          <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
-          Listening. New lines appear a few seconds after they are spoken.
+          {#if liveNote.listening}<span class="dots" aria-hidden="true"
+              ><span></span><span></span><span></span></span
+            >{/if}
+          {liveNote.text}
         </p>
       {/if}
       {#if live && !following && (unseen > 0 || hasAfter)}
@@ -1018,10 +1030,8 @@
   <p class="empty">
     {#if !loaded}
       Loading the transcript…
-    {:else if status === "recording" || status === "closing" || status === "transcribing"}
-      Listening for transcription snippets…
     {:else}
-      Not yet available.
+      {emptyNote?.text}
     {/if}
   </p>
 {/if}
