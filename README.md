@@ -106,8 +106,8 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 | `S3_SECRET_ACCESS_KEY`        | discord, worker, web | Optional static secret; must be set with the access key                                                   |
 | `TRANSCRIPTION_CONCURRENCY`   | worker               | Simultaneous activation transcriptions (default: `4`)                                                     |
 | `PROCESSING_CONCURRENCY`      | worker               | Sessions processed concurrently by one worker (default: `2`)                                              |
-| `PROCESSING_MAX_ATTEMPTS`     | worker               | Maximum attempts for a session processing step before failure (default: `3`)                              |
-| `TRANSCRIPTION_MAX_ATTEMPTS`  | worker               | Maximum attempts for an activation transcription before failure (default: `8`)                            |
+| `PROCESSING_MAX_ATTEMPTS`     | worker               | Maximum attempts for a session processing step before failure (default: `13`)                             |
+| `TRANSCRIPTION_MAX_ATTEMPTS`  | worker               | Maximum attempts for an activation transcription before failure (default: `12`)                           |
 | `RECORDINGS_DIR`              | discord              | Where clips wait to be uploaded (default: `$TMPDIR/rainbot`); Compose mounts the `recordings` volume here |
 
 Keep both buckets private. Transcript and session-ledger objects share the

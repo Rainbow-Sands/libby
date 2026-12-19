@@ -44,6 +44,9 @@ of truth for workflow state:
 - Never hold a database transaction open while calling Whisper or an LLM.
 - A job may expire, retry, or be redelivered. Keep transitions idempotent and
   reject stale run IDs.
+- Both queues back off to five minutes between retries: a run step gets 13
+  attempts (35 to 40 minutes) and a clip 12 (30 to 35 minutes), so a provider
+  outage of half an hour does not fail the work.
 
 Activation audio and durable session artifacts use `@rainbot/storage` with
 separate private buckets. Workers never depend on a shared filesystem. Store
@@ -156,8 +159,10 @@ its whole history.
 
 Models are not configured by environment. Each call resolves its job's model
 for the campaign with `resolveAiModel` (`@rainbot/db`): the campaign's
-override, else the admin's default. A job with no model throws an ordinary
-error so pg-boss retries it. Transcription posts to the provider's
+override, else the admin's default. A job with no model throws
+`ModelNotConfiguredError`: a processing run then stays at its stage and checks
+again every minute (`waitProcessingRun`) without spending retries, so picking
+a model lets it continue; other jobs retry it like an outage. Transcription posts to the provider's
 `<base URL>/audio/transcriptions`. A 408, 409, 425 or 429 response, or
 any failure outside 4xx, is retried with the queue's backoff; any other 4xx
 fails the clip at once (`transcription-http.ts`). The worker needs `SECRETS_KEY` to decrypt

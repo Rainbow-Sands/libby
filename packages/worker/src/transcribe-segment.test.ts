@@ -3,24 +3,28 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { ResolvedAiModel, SegmentForTranscription } from "@rainbot/db";
-import { UnrecoverableTaskError } from "./errors.ts";
+import { ModelNotConfiguredError, UnrecoverableTaskError } from "./errors.ts";
+
+const models = vi.hoisted(() => ({ configured: true }));
 
 vi.mock("@rainbot/db", () => ({
-  resolveAiModel: async (): Promise<ResolvedAiModel> => ({
-    job: "transcription",
-    provider: {
-      id: "p1",
-      name: "Cloud Whisper",
-      kind: "openai-compatible",
-      baseUrl: "http://whisper.test/v1",
-      apiKey: null,
-      updatedAt: new Date(0),
-    },
-    model: "whisper-1",
-    reasoningEffort: null,
-    source: "default",
-  }),
+  resolveAiModel: async (): Promise<ResolvedAiModel | null> => (models.configured ? model : null),
 }));
+
+const model: ResolvedAiModel = {
+  job: "transcription",
+  provider: {
+    id: "p1",
+    name: "Cloud Whisper",
+    kind: "openai-compatible",
+    baseUrl: "http://whisper.test/v1",
+    apiKey: null,
+    updatedAt: new Date(0),
+  },
+  model: "whisper-1",
+  reasoningEffort: null,
+  source: "default",
+};
 
 const { transcribeSegment } = await import("./tasks.ts");
 
@@ -42,6 +46,7 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  models.configured = true;
 });
 
 function respond(status: number) {
@@ -62,4 +67,11 @@ test.each([408, 429, 503])("a %i is thrown as a retryable error", async (status)
 test.each([400, 401, 403, 404, 413, 422])("a %i is unrecoverable", async (status) => {
   respond(status);
   await expect(transcribeSegment(audioPath, ref)).rejects.toBeInstanceOf(UnrecoverableTaskError);
+});
+
+test("a missing model is a ModelNotConfiguredError, so pg-boss retries it", async () => {
+  models.configured = false;
+  const failure = await transcribeSegment(audioPath, ref).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(ModelNotConfiguredError);
+  expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
 });

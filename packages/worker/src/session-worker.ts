@@ -35,6 +35,7 @@ import {
   storeRunLedger,
   storeRunRecap,
   storeRunTitle,
+  waitProcessingRun,
   type AdvanceProcessingRunJob,
   type BackfillCampaignRecapsJob,
   type LinkCampaignRecapsJob,
@@ -55,7 +56,7 @@ import {
   loadSessionLedgerArtifact,
   loadTranscriptArtifact,
 } from "@rainbot/storage";
-import { UnrecoverableTaskError } from "./errors.ts";
+import { ModelNotConfiguredError, UnrecoverableTaskError } from "./errors.ts";
 import { postSessionLink } from "./notify.ts";
 import {
   generateTitle,
@@ -275,7 +276,10 @@ async function notifyChannel(run: ProcessingRunData, outcome: "ready" | "failed"
   }
 }
 
-async function processRun(payload: AdvanceProcessingRunJob): Promise<void> {
+// How long a run with no model to call waits before it checks again.
+export const MODEL_WAIT_SECONDS = 60;
+
+export async function processRun(jobId: string, payload: AdvanceProcessingRunJob): Promise<void> {
   try {
     while (true) {
       const run = await getProcessingRun(payload.runId);
@@ -297,6 +301,13 @@ async function processRun(payload: AdvanceProcessingRunJob): Promise<void> {
     const failure = asError(error);
     if (failure instanceof UnrecoverableTaskError || failure instanceof ArtifactIntegrityError) {
       await failProcessingRun(payload.runId, errorMessage(failure));
+      return;
+    }
+    if (failure instanceof ModelNotConfiguredError) {
+      // Nothing an outage-sized retry window can fix: wait at this stage until
+      // an admin picks a model, however long that takes.
+      console.warn(`[worker] run ${payload.runId} is waiting for a model: ${failure.message}`);
+      await waitProcessingRun(payload.runId, jobId, failure.message, MODEL_WAIT_SECONDS);
       return;
     }
     await recordProcessingRunError(payload.runId, errorMessage(failure)).catch((recordError) =>
@@ -474,7 +485,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     JOB_QUEUES.advanceProcessingRun,
     { localConcurrency: PROCESSING_CONCURRENCY },
     async ([job]) => {
-      if (job) await processRun(job.data);
+      if (job) await processRun(job.id, job.data);
     },
   );
   await boss.work<BackfillCampaignRecapsJob>(JOB_QUEUES.backfillCampaignRecaps, async ([job]) => {
