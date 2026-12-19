@@ -27,9 +27,10 @@ export function sessionTitle(session: {
   return session.number ? `Session ${session.number} · ${date}` : date;
 }
 
-// Why Libby has paused a session until the AI settings are fixed, for the
-// session page. Libby carries on by itself once they are, so each says so.
-// A finished session can only be waiting on its world update.
+// Why Libby has paused a session, for the session page: until the AI settings
+// are fixed, or until a service Libby can't reach answers again. Libby carries
+// on by itself either way, so each says so. A finished session can only be
+// waiting on its world update.
 export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): string {
   const resume = "Libby will pick it back up as soon as";
   switch (reason) {
@@ -43,5 +44,11 @@ export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): 
       return status === "done"
         ? `Libby can't add this session to the world yet: no model is set up for recaps. ${resume} one is.`
         : `Libby can't write this session's recap yet: no model is set up for recaps. ${resume} one is.`;
+    case "transcription_unreachable":
+      return "Libby can't reach the transcription service right now. Libby will keep trying and pick this back up as soon as it answers.";
+    case "recaps_unreachable":
+      return status === "done"
+        ? "Libby can't reach the service that adds sessions to the world right now. Libby will keep trying and pick this back up as soon as it answers."
+        : "Libby can't reach the service that writes recaps right now. Libby will keep trying and pick this back up as soon as it answers.";
   }
 }

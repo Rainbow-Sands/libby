@@ -345,12 +345,26 @@ export {
   AI_JOBS,
   AI_PROVIDER_KINDS,
   AI_REASONING_EFFORTS,
+  AI_OUTAGE_WAIT_REASONS,
+  AI_SETTINGS_WAIT_REASONS,
   AI_WAIT_REASONS,
+  isAiOutageWait,
   type AiJob,
+  type AiOutageWaitReason,
   type AiProviderKind,
   type AiReasoningEffort,
   type AiWaitReason,
 } from "./domain.ts";
+export {
+  beginAiOutage,
+  claimAiOutageProbe,
+  endAiOutage,
+  getAiOutage,
+  listAiOutages,
+  markAiOutageAnswered,
+  type AiOutage,
+  type AiOutageSummary,
+} from "./ai-outages.ts";
 export {
   createAiProvider,
   deleteAiProvider,

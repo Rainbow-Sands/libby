@@ -1,3 +1,5 @@
+import { OUTAGE_STATUSES } from "./ai/reachability.ts";
+
 // How the worker treats a failed transcription request. A clip that fails
 // unrecoverably is dropped from the session, so only statuses that resending
 // the same audio cannot fix are unrecoverable. A response that says the AI
@@ -14,7 +16,10 @@ export type TranscriptionFailure =
   // 400/422 whose body blames the model.
   | "unsupported"
   // The provider refuses Libby's key: 401 Unauthorized or 403 Forbidden.
-  | "refused";
+  | "refused"
+  // The server is down behind a gateway: 502, 503, 504 (and Cloudflare's
+  // 521-524). The clip is held until a probe finds it answering.
+  | "outage";
 
 // 408 Request Timeout, 409 Conflict, 425 Too Early and 429 Too Many Requests
 // describe the server's state, not the request, and succeed when repeated.
@@ -55,6 +60,7 @@ function blamesModel(body: string): boolean {
 }
 
 export function classifyTranscriptionFailure(status: number, body = ""): TranscriptionFailure {
+  if (OUTAGE_STATUSES.has(status)) return "outage";
   if (UNSUPPORTED_STATUSES.has(status)) return "unsupported";
   if (REFUSED_STATUSES.has(status)) return "refused";
   if (status >= 400 && status < 500) {
@@ -64,6 +70,6 @@ export function classifyTranscriptionFailure(status: number, body = ""): Transcr
     if ((status === 400 || status === 422) && blamesModel(body)) return "unsupported";
     return "unrecoverable";
   }
-  // Anything else, such as a 5xx, is retried.
+  // Anything else, such as a 500, is retried.
   return "retry";
 }

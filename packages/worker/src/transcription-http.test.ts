@@ -11,8 +11,12 @@ test.each([400, 413, 415, 422])("%i is unrecoverable", (status) => {
   );
 });
 
-test.each([500, 502, 503, 504])("server error %i is retried", (status) => {
-  expect(classifyTranscriptionFailure(status)).toBe("retry");
+test("a 500 is retried: one request can choke a server that serves others", () => {
+  expect(classifyTranscriptionFailure(500)).toBe("retry");
+});
+
+test.each([502, 503, 504, 521, 522, 523, 524])("%i means the server is down", (status) => {
+  expect(classifyTranscriptionFailure(status)).toBe("outage");
 });
 
 test("501 Not Implemented means the model or server cannot transcribe audio", () => {

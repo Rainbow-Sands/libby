@@ -1,5 +1,6 @@
 import type { AiProviderConnection } from "@rainbot/db";
 import { providerBaseUrl } from "./models.ts";
+import { OUTAGE_STATUSES } from "./reachability.ts";
 
 const TIMEOUT_MS = 10_000;
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -64,4 +65,29 @@ export async function listProviderModels(
     after = list.last_id;
   }
   return [...models].toSorted((a, b) => a.localeCompare(b));
+}
+
+// Whether a provider answers at all, for the worker's outage probe: one
+// bodiless GET to the endpoint the held work uses. Any response but a gateway
+// outage counts, a 404 or 405 included, since a server that answers would
+// also answer the work's own request.
+export async function probeProvider(
+  provider: Pick<AiProviderConnection, "kind" | "apiKey">,
+  url: string,
+): Promise<{ answered: boolean; detail: string }> {
+  try {
+    const response = await fetch(url, {
+      headers: headers(provider),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    await response.body?.cancel();
+    const detail = `${url} answered ${response.status} ${response.statusText}`;
+    return { answered: !OUTAGE_STATUSES.has(response.status), detail };
+  } catch (error) {
+    const cause = error instanceof Error ? (error.cause ?? error) : error;
+    return {
+      answered: false,
+      detail: `Couldn't reach ${url}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    };
+  }
 }

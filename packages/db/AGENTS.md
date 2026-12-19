@@ -26,6 +26,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `run-waiting.ts` — marks and clears a run's wait for the AI settings
   (`processing_runs.waiting_for`, also on `world_updates`); see the worker's
   AGENTS.md for when work waits instead of retrying.
+- `ai-outages.ts` — providers Libby cannot reach (`ai_outages`): records an
+  outage once, claims probes one worker at a time, ends it, and lists them;
+  see the worker's AGENTS.md for the probing rules.
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the

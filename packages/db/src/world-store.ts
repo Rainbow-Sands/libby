@@ -356,16 +356,17 @@ export async function recordWorldUpdateFailure(
   return row?.status ?? "failed";
 }
 
-// Holds a session's world update while no model is set for it, without
-// spending its attempts, so it carries on once an admin picks one. The
-// campaign's later sessions wait behind it, as they always do. Returns true
-// when this call began the wait.
+// Holds a session's world update while no model is set for it, or its
+// provider cannot be reached, without spending its attempts, so it carries on
+// once that is fixed. The campaign's later sessions wait behind it, as they
+// always do. Returns whether this call began the wait and when the wait began,
+// or null when the update is no longer pending.
 export async function waitWorldUpdate(
   campaignId: string,
   sessionId: string,
   reason: AiWaitReason,
   message: string,
-): Promise<boolean> {
+): Promise<{ began: boolean; since: Date } | null> {
   const now = new Date();
   const [row] = await db
     .insert(worldUpdates)
@@ -388,7 +389,8 @@ export async function waitWorldUpdate(
       setWhere: eq(worldUpdates.status, "pending"),
     })
     .returning({ since: worldUpdates.waitingSince });
-  return row?.since?.getTime() === now.getTime();
+  if (!row?.since) return null;
+  return { began: row.since.getTime() === now.getTime(), since: row.since };
 }
 
 function characterOwner(name: string, cast: CampaignCastMember[]): string | null {

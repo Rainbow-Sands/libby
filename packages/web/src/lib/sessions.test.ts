@@ -9,9 +9,18 @@ describe("sessionWaitNotice", () => {
     );
     for (const reason of AI_WAIT_REASONS) {
       const notice = sessionWaitNotice(reason, "transcribing");
-      expect(notice).toMatch(/^Libby can't .* Libby will pick it back up as soon as/);
+      expect(notice).toMatch(/^Libby can't .* Libby will .*pick (it|this) back up as soon as/);
+      expect(notice).not.toMatch(/retry|try again/i);
       expect(notice).not.toMatch(/admin|contact/i);
     }
+  });
+
+  it("says Libby keeps trying a service it can't reach", () => {
+    expect(sessionWaitNotice("transcription_unreachable", "transcribing")).toBe(
+      "Libby can't reach the transcription service right now. Libby will keep trying and pick this back up as soon as it answers.",
+    );
+    expect(sessionWaitNotice("recaps_unreachable", "summarizing")).toContain("writes recaps");
+    expect(sessionWaitNotice("recaps_unreachable", "done")).toContain("adds sessions to the world");
   });
 
   it("speaks of the world for a finished session", () => {

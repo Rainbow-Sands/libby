@@ -1,4 +1,4 @@
-import type { AiWaitReason } from "@rainbot/db";
+import type { AiOutageWaitReason, AiWaitReason } from "@rainbot/db";
 
 export class UnrecoverableTaskError extends Error {
   constructor(message: string) {
@@ -29,5 +29,33 @@ export class AiConfigurationError extends Error {
     this.reason = reason;
     this.provider = target?.provider ?? null;
     this.model = target?.model ?? null;
+  }
+}
+
+// The provider a job needs cannot be reached: connections are refused, its
+// name does not resolve, the connection times out, or a gateway in front of
+// it answers 502, 503 or 504. Like a settings problem, retrying on the queue's
+// schedule only spends attempts, so the work is held (see outage.ts) until a
+// probe finds the provider answering again. `delaySeconds` is set when the
+// outage was already known and says when to look again; `outageSince` is when
+// the outage began, for the upper bound on holding work.
+export class AiServiceUnavailableError extends AiConfigurationError {
+  readonly providerId: string;
+  readonly baseUrl: string;
+  readonly delaySeconds: number | null;
+  readonly outageSince: Date | null;
+
+  constructor(
+    reason: AiOutageWaitReason,
+    message: string,
+    target: { providerId: string; baseUrl: string; provider: string; model: string },
+    options?: ErrorOptions & { delaySeconds?: number; outageSince?: Date },
+  ) {
+    super(reason, message, target, options);
+    this.name = "AiServiceUnavailableError";
+    this.providerId = target.providerId;
+    this.baseUrl = target.baseUrl;
+    this.delaySeconds = options?.delaySeconds ?? null;
+    this.outageSince = options?.outageSince ?? null;
   }
 }

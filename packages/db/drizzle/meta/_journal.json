@@ -253,6 +253,13 @@
       "when": 1797643902722,
       "tag": "0035_world_corrections_edit_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797644970969,
+      "tag": "0036_ai_outages",
+      "breakpoints": true
     }
   ]
 }

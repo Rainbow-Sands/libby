@@ -1,7 +1,12 @@
 import { and, desc, eq, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
-import type { AiWaitReason, CampaignMemberRole, SessionStatus } from "./domain.ts";
+import {
+  isAiOutageWait,
+  type AiWaitReason,
+  type CampaignMemberRole,
+  type SessionStatus,
+} from "./domain.ts";
 import {
   campaignReminders,
   campaigns,
@@ -378,13 +383,16 @@ export interface AiSettingsWait {
   campaignId: string;
   campaignName: string;
   reason: AiWaitReason;
+  // "settings" waits for an admin to fix the AI settings; "outage" waits for
+  // a provider Libby cannot reach to answer again (see listAiOutages).
+  cause: "settings" | "outage";
   // The provider's details, for admins: which provider and model said what.
   detail: string | null;
   since: Date | null;
 }
 
-// Every session Libby is holding until an admin fixes the AI settings, oldest
-// wait first, for an admin failures view.
+// Every session Libby is holding, for the AI settings or a provider outage,
+// oldest wait first, for an admin failures view.
 export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
   const [runs, world] = await Promise.all([
     db
@@ -419,5 +427,7 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
   return [
     ...runs.map((row) => ({ ...row, stage: "run" as const, reason: row.reason! })),
     ...world.map((row) => ({ ...row, stage: "world" as const, reason: row.reason! })),
-  ].toSorted((a, b) => (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0));
+  ]
+    .map((row) => ({ ...row, cause: isAiOutageWait(row.reason) ? "outage" : "settings" }) as const)
+    .toSorted((a, b) => (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0));
 }

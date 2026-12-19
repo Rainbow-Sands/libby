@@ -1,5 +1,5 @@
 import type { ResolvedAiModel } from "@rainbot/db";
-import { asSchema, Output, streamText, type FlexibleSchema } from "ai";
+import { asSchema, NoOutputGeneratedError, Output, streamText, type FlexibleSchema } from "ai";
 import { languageModel } from "./ai/models.ts";
 
 export interface SummarizationCompletion {
@@ -15,6 +15,22 @@ export interface SummarizationObjectCompletion<T> extends Omit<SummarizationComp
   object: T;
 }
 
+// streamText reports a failed request (refused connection, 503, 401…) only to
+// onError and rejects its results with a bare NoOutputGeneratedError. This
+// keeps the request's own error so callers can tell an outage from a
+// rejection, and rethrows it in place of that.
+function streamErrors() {
+  let failure: unknown;
+  return {
+    onError: ({ error }: { error: unknown }) => {
+      failure ??= error;
+    },
+    rethrow(error: unknown): never {
+      throw NoOutputGeneratedError.isInstance(error) && failure !== undefined ? failure : error;
+    },
+  };
+}
+
 // One text completion with the model an admin picked for the job.
 export async function completeText(
   target: ResolvedAiModel,
@@ -23,6 +39,7 @@ export async function completeText(
   abortSignal?: AbortSignal,
 ): Promise<SummarizationCompletion> {
   const selected = languageModel(target);
+  const errors = streamErrors();
   const result = streamText({
     model: selected.model,
     system,
@@ -31,13 +48,14 @@ export async function completeText(
     maxRetries: 0,
     providerOptions: selected.providerOptions,
     temperature: selected.temperature,
+    onError: errors.onError,
   });
 
   const [content, finishReason, usage] = await Promise.all([
     result.text,
     result.finishReason,
     result.usage,
-  ]);
+  ]).catch(errors.rethrow);
 
   return {
     content,
@@ -67,6 +85,7 @@ export async function completeObject<T>(
   abortSignal?: AbortSignal,
 ): Promise<SummarizationObjectCompletion<T>> {
   const selected = languageModel(target);
+  const errors = streamErrors();
   const result = streamText({
     model: selected.model,
     system:
@@ -79,13 +98,14 @@ export async function completeObject<T>(
     output: Output.object({ schema, name }),
     providerOptions: selected.providerOptions,
     temperature: selected.temperature,
+    onError: errors.onError,
   });
 
   const [object, finishReason, usage] = await Promise.all([
     result.output,
     result.finishReason,
     result.usage,
-  ]);
+  ]).catch(errors.rethrow);
 
   return {
     object,

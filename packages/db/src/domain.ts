@@ -52,17 +52,25 @@ export type TranscriptionStatus = ValueOf<typeof TRANSCRIPTION_STATUSES>;
 export const WORLD_UPDATE_STATUSES = ["pending", "done", "skipped", "failed"] as const;
 export type WorldUpdateStatus = ValueOf<typeof WORLD_UPDATE_STATUSES>;
 
-// Why work is paused until an admin fixes the AI settings, rather than
-// retried like an outage: no model is set for its job, the transcription model
-// cannot transcribe audio (or does not exist), or the transcription provider
-// refuses Libby's key. The work continues by itself once the setting is fixed.
-export const AI_WAIT_REASONS = [
+// Why work is paused rather than retried. The settings reasons wait until an
+// admin fixes the AI settings: no model is set for its job, the transcription
+// model cannot transcribe audio (or does not exist), or the transcription
+// provider refuses Libby's key. The unreachable reasons wait out an outage of
+// the provider (see ai_outages). Either way the work continues by itself.
+export const AI_SETTINGS_WAIT_REASONS = [
   "transcription_no_model",
   "transcription_unsupported",
   "transcription_refused",
   "recaps_no_model",
 ] as const;
+export const AI_OUTAGE_WAIT_REASONS = ["transcription_unreachable", "recaps_unreachable"] as const;
+export const AI_WAIT_REASONS = [...AI_SETTINGS_WAIT_REASONS, ...AI_OUTAGE_WAIT_REASONS] as const;
 export type AiWaitReason = ValueOf<typeof AI_WAIT_REASONS>;
+export type AiOutageWaitReason = ValueOf<typeof AI_OUTAGE_WAIT_REASONS>;
+
+export function isAiOutageWait(reason: AiWaitReason | null): reason is AiOutageWaitReason {
+  return (AI_OUTAGE_WAIT_REASONS as readonly string[]).includes(reason ?? "");
+}
 
 export const RECAP_LINK_STATUSES = ["done", "failed"] as const;
 export type RecapLinkStatus = ValueOf<typeof RECAP_LINK_STATUSES>;
