@@ -305,7 +305,8 @@ describe("emptyWorldNote", () => {
         ],
         admin: "You can use Rewrite old recaps on the [failures page](/admin/failures).",
       });
-      // An old recap the rewrite will replace is not called safe.
+      // An old recap the rewrite will replace is not called safe (the stop
+      // world-head-stop.db.test.ts reads for a legacy recap: hasRecap true).
       expect(note(stopped({ stage: "needs-recap" })).lines[0]).toMatch(/Its transcript is safe\.$/);
       expect(note(stopped({ hasTranscript: false })).lines[0]).toMatch(/Its recap is safe\.$/);
       expect(note(stopped({ hasRecap: false, hasTranscript: false })).lines[0]).toMatch(

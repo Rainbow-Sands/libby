@@ -58,6 +58,46 @@ describe("a world chain stopped at a session with no world update", () => {
     });
   });
 
+  // A session from before recaps were sectioned keeps its free-form recap
+  // (sessions.recap) and still needs a new one: hasRecap says it has one, and
+  // the note (emptyWorldNote, whose test feeds it this same stop) still calls
+  // only the transcript safe, since Rewrite old recaps replaces that recap.
+  it("reports a needs-recap session's legacy recap without changing the stage", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2, { ledger: false });
+    await withRecap(sessionId);
+    expect(await listedStage(sessionId)).toBe("needs-recap");
+    expect((await getWorldProgress(campaignId)).writing?.stopped).toEqual({
+      stage: "needs-recap",
+      handled: false,
+      hasRecap: true,
+      hasTranscript: true,
+    });
+  });
+
+  it("leaves a chain alone while an earlier session is still being transcribed", async () => {
+    const campaignId = await campaign();
+    const { sessionId: earlier, runId } = await unstartedSession(campaignId, 3);
+    await db.execute(sql`
+      update sessions set status = 'transcribing', active_run_id = ${runId} where id = ${earlier}`);
+    await db.execute(sql`
+      update processing_runs set status = 'transcribing', updated_at = now(), finished_at = null
+      where id = ${runId}`);
+    const { sessionId: next } = await unstartedSession(campaignId, 2);
+    expect(await listedStage(next)).toBeNull();
+    expect(await getWorldProgress(campaignId)).toEqual({
+      writing: {
+        sessionId: next,
+        waitingFor: null,
+        stalled: false,
+        blockedBy: { sessionId: earlier, reason: "active-run" },
+        stopped: null,
+      },
+      failed: [],
+      unfinishedSessionId: earlier,
+    });
+  });
+
   it("leaves a legitimately waiting chain as it was", async () => {
     // A run of the campaign in progress starts the chain when it ends.
     const busy = await campaign();

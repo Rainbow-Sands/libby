@@ -575,7 +575,10 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
 // lists the chain stuck there (listStuckWorldUpdates' "not-started" and
 // "needs-recap" stages: quietWorldHeadSql, then no live world or backfill job
 // through the same memo as stalled): nothing is writing it, whatever
-// blockedBy says.
+// blockedBy says. Like stalled, the memo's answer is kept for a minute
+// (lostWorldJobs), so either may briefly disagree with /admin/failures when a
+// world job comes or goes without the chain moving; an admin's restart
+// clears it at once.
 export interface WorldProgress {
   writing: {
     sessionId: string;
