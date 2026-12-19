@@ -379,6 +379,34 @@ describe("waiting for the AI settings", () => {
   });
 });
 
+describe("waiting out a transcription outage", () => {
+  it("holds the clip and tells the next claim when the run's wait began", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1", 0);
+    const first = await claim(recording.sessionId, "clip-1");
+    expect(first.claimed).toMatchObject({ runWaiting: false, runWaitingSince: null });
+
+    expect(
+      await waitSegmentTranscription(
+        first.jobId,
+        recording.runId,
+        recording.sessionId,
+        "clip-1",
+        "transcription_unreachable",
+        "Couldn't reach the transcription server: connect ECONNREFUSED",
+        30,
+      ),
+    ).toBe("began");
+
+    const again = await claim(recording.sessionId, "clip-1");
+    expect(again.jobId).toBe(waitingSegmentJobId(first.jobId));
+    expect(again.claimed?.runWaiting).toBe(true);
+    expect(again.claimed?.runWaitingSince).toBeInstanceOf(Date);
+    expect(again.claimed?.runWaitingSince).toEqual((await run(recording.runId)).waitingSince);
+    expect(await run(recording.runId)).toMatchObject({ waitingFor: "transcription_unreachable" });
+  });
+});
+
 describe("retrying failed clips", () => {
   it("re-transcribes only failed clips, keeps completed ones and leaves lost audio as gaps", async () => {
     const recording = await failedSession();

@@ -1,4 +1,4 @@
-import { and, asc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, lte, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiOutages, aiProviders } from "./schema.ts";
 
@@ -27,7 +27,8 @@ export async function getAiOutage(providerId: string): Promise<AiOutage | null> 
 // still fail goes back to being down without starting a new outage, so it
 // keeps its start (for the upper bound on held work) and its probe backoff.
 // An outage recorded for another address is replaced: the admin moved the
-// provider.
+// provider. (checkAiService ends such an outage before the new address is
+// tried, so that only happens in a race, and is not logged again.)
 export async function beginAiOutage(input: {
   providerId: string;
   baseUrl: string;
@@ -36,7 +37,7 @@ export async function beginAiOutage(input: {
   nextProbeAt: Date;
 }): Promise<{ began: boolean; outage: AiOutage }> {
   const moved = sql`${aiOutages.baseUrl} <> excluded.base_url`;
-  const [outage] = await db
+  const [row] = await db
     .insert(aiOutages)
     .values({ ...input, probes: 0, probeStartedAt: null, answeredAt: null })
     .onConflictDoUpdate({
@@ -51,9 +52,13 @@ export async function beginAiOutage(input: {
         answeredAt: null,
       },
     })
-    .returning();
-  if (!outage) throw new Error(`Could not record the outage of provider ${input.providerId}`);
-  return { began: outage.startedAt.getTime() === input.startedAt.getTime(), outage };
+    // xmax is 0 only on a row this statement inserted, which tells the job
+    // that began the outage from those that joined it, even within the same
+    // millisecond.
+    .returning({ ...getTableColumns(aiOutages), inserted: sql<boolean>`xmax = 0` });
+  if (!row) throw new Error(`Could not record the outage of provider ${input.providerId}`);
+  const { inserted, ...outage } = row;
+  return { began: inserted, outage };
 }
 
 // A probe got an answer: let held work try its own requests.

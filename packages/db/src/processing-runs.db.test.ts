@@ -42,6 +42,7 @@ import {
 } from "./testing/fixtures.ts";
 import { getAudioSegmentRefs, startTranscriptRegeneration } from "./transcription.ts";
 import { waitWorldUpdate } from "./world-store.ts";
+import { listAiSettingsWaits } from "./queries.ts";
 
 const recapSections = {
   version: 1,
@@ -364,14 +365,13 @@ describe("waiting for the AI settings", () => {
     await finishRun(recording.runId, "first");
     const step = steppedClock();
 
-    expect(
-      await waitWorldUpdate(
-        recording.campaignId,
-        recording.sessionId,
-        "recaps_no_model",
-        "No model",
-      ),
-    ).toBe(true);
+    const first = await waitWorldUpdate(
+      recording.campaignId,
+      recording.sessionId,
+      "recaps_no_model",
+      "No model",
+    );
+    expect(first).toEqual({ began: true, since: expect.any(Date) });
     step();
     expect(
       await waitWorldUpdate(
@@ -380,12 +380,57 @@ describe("waiting for the AI settings", () => {
         "recaps_no_model",
         "No model",
       ),
-    ).toBe(false);
+    ).toEqual({ began: false, since: first!.since });
     const [update] = await db
       .select()
       .from(worldUpdates)
       .where(eq(worldUpdates.sessionId, recording.sessionId));
     expect(update).toMatchObject({ status: "pending", waitingFor: "recaps_no_model" });
+  });
+});
+
+describe("waiting out a provider outage", () => {
+  it("holds a run and a world update for an unreachable provider, listed as outages", async () => {
+    const held = await aggregatingSession();
+    await storeAggregatedTranscript(held.runId, artifactWrite("transcript"));
+    const done = await aggregatingSession();
+    await finishRun(done.runId, "done");
+
+    await waitProcessingRun(
+      held.runId,
+      "job-1-id",
+      "recaps_unreachable",
+      "Couldn't reach Home GPU/qwen: connect ECONNREFUSED",
+      30,
+    );
+    const world = await waitWorldUpdate(
+      done.campaignId,
+      done.sessionId,
+      "recaps_unreachable",
+      "Couldn't reach Home GPU/qwen (503)",
+    );
+
+    expect(await run(held.runId)).toMatchObject({
+      status: "summarizing",
+      waitingFor: "recaps_unreachable",
+      waitingSince: expect.any(Date),
+    });
+    expect(world).toEqual({ began: true, since: expect.any(Date) });
+    expect((await getProcessingRun(held.runId))?.waitingSince).toBeInstanceOf(Date);
+    const waits = await listAiSettingsWaits();
+    expect(waits.map((wait) => [wait.stage, wait.reason, wait.cause]).toSorted()).toEqual([
+      ["run", "recaps_unreachable", "outage"],
+      ["world", "recaps_unreachable", "outage"],
+    ]);
+  });
+
+  it("tells settings waits from outages", async () => {
+    const recording = await aggregatingSession();
+    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+
+    expect(await listAiSettingsWaits()).toEqual([
+      expect.objectContaining({ reason: "recaps_no_model", cause: "settings" }),
+    ]);
   });
 });
 
