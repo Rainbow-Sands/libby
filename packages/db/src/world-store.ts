@@ -382,7 +382,7 @@ export async function waitWorldUpdate(
       set: {
         error: message,
         waitingFor: reason,
-        waitingSince: sql`coalesce(${worldUpdates.waitingSince}, ${now})`,
+        waitingSince: sql`coalesce(${worldUpdates.waitingSince}, ${sql.param(now, worldUpdates.waitingSince)})`,
         updatedAt: now,
       },
       setWhere: eq(worldUpdates.status, "pending"),

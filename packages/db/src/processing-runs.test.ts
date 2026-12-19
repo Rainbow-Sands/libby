@@ -161,6 +161,14 @@ function insert(statement: string, params: unknown[]): void {
   table.push(row);
 }
 
+// A timestamp column's value arrives as drizzle's ISO string; the fake keeps
+// it as the Date the column reads back as.
+function timestamp(param: unknown): unknown {
+  return typeof param === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(param)
+    ? new Date(param)
+    : param;
+}
+
 function update(statement: string, params: unknown[]): unknown[][] {
   const match = /^update "(\w+)" set (.+?) where (.+?)(?: returning (.+))?$/s.exec(statement);
   if (!match) throw new Error(`Unsupported update: ${statement}`);
@@ -171,7 +179,7 @@ function update(statement: string, params: unknown[]): unknown[][] {
       const coalesce = /^coalesce\((.+), (now\(\)|\$\d+)\)$/.exec(right!);
       row[column(left!)] = coalesce
         ? (row[column(coalesce[1]!)] ??
-          (coalesce[2] === "now()" ? new Date() : value(coalesce[2]!, params)))
+          (coalesce[2] === "now()" ? new Date() : timestamp(value(coalesce[2]!, params))))
         : right === "null"
           ? null
           : value(right!, params);
@@ -183,6 +191,12 @@ function update(statement: string, params: unknown[]): unknown[][] {
 
 function fakeDatabase() {
   const proxy = drizzle(async (statement, params) => {
+    // drizzle turns postgres.js's own date serializers off and maps column
+    // values to strings itself, so the real client cannot bind a Date that
+    // reaches it some other way, such as inside a raw sql template.
+    if (params.some((param) => param instanceof Date)) {
+      throw new Error(`postgres.js cannot bind a Date parameter: ${statement}`);
+    }
     if (statement.startsWith("select")) return { rows: select(statement, params) };
     if (statement.startsWith("insert")) {
       insert(statement, params);
