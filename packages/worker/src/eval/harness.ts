@@ -102,6 +102,10 @@ export interface FixtureRun {
   calls: CallStats[];
   // Responses that failed the schema, for reading what went wrong.
   rawFailures: Record<string, string>;
+  // The ledger and recap as the model wrote them, before the pipeline's own
+  // clean-up (quotes checked against the transcript, times normalized), so a
+  // dropped quote can be told from one the model never wrote.
+  modelOutput: { ledger?: unknown; recap?: unknown };
 }
 
 const TRUNCATED = "Inference output reached the provider or model output limit and was truncated";
@@ -131,6 +135,7 @@ export async function runFixture(
     errors: [],
     calls: [],
     rawFailures: {},
+    modelOutput: {},
   };
   const material = fixtureMaterial(fixture);
   let proposedLinks: unknown = null;
@@ -193,6 +198,7 @@ export async function runFixture(
       return timed(stage, async () => {
         const data = await completeObject(target, prompt, system, schema, name);
         if (name === "recap_links") proposedLinks = data.object;
+        if (stage === "ledger" || stage === "recap") run.modelOutput[stage] = data.object;
         return { ...data, value: data.object };
       });
     };
@@ -347,6 +353,9 @@ export function writeFixtureRun(dir: string, run: FixtureRun): void {
   if (run.title !== null) writeFileSync(path.join(dir, "title.txt"), `${run.title}\n`);
   if (run.worldUpdate) writeJson(path.join(dir, "world-update.json"), run.worldUpdate);
   if (run.recapLinks) writeJson(path.join(dir, "recap-links.json"), run.recapLinks);
+  if (Object.keys(run.modelOutput).length) {
+    writeJson(path.join(dir, "model-output.json"), run.modelOutput);
+  }
   writeJson(path.join(dir, "calls.json"), {
     errors: run.errors,
     calls: run.calls,
@@ -374,6 +383,7 @@ export function readFixtureRun(dir: string): FixtureRun {
     errors: calls?.errors ?? [],
     calls: calls?.calls ?? [],
     rawFailures: calls?.rawFailures ?? {},
+    modelOutput: readJson(path.join(dir, "model-output.json")) ?? {},
   };
 }
 

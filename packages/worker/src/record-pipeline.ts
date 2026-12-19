@@ -213,7 +213,8 @@ export async function createSessionLedger(
     sessionLedgerSchema,
     "session_ledger",
   );
-  return material.quoteSource ? verifyLedgerQuotes(ledger, material.quoteSource) : ledger;
+  const normalized = normalizeLedger(ledger);
+  return material.quoteSource ? verifyLedgerQuotes(normalized, material.quoteSource) : normalized;
 }
 
 export async function createRecap(
@@ -380,6 +381,22 @@ function normalizeAt(at: string | null): string | null {
   }
   const [h, m, s] = parts.length === 3 ? parts : [0, parts[0], parts[1]];
   return formatElapsed(h * 3600 + m * 60 + s);
+}
+
+// The ledger requires a time on every item, so one that can't be read is
+// kept as written rather than dropped.
+function normalizeLedger(ledger: SessionLedger): SessionLedger {
+  const times = <T extends { at: string }>(items: T[]) =>
+    items.map((item) => ({ ...item, at: normalizeAt(item.at) ?? item.at }));
+  return {
+    ...ledger,
+    events: times(ledger.events),
+    entities: times(ledger.entities),
+    loot: times(ledger.loot),
+    threads: times(ledger.threads),
+    quotes: times(ledger.quotes),
+    rulings: times(ledger.rulings),
+  };
 }
 
 function normalizeRecap(sections: RecapSections): RecapSections {

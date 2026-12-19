@@ -86,7 +86,7 @@ test("ledger and recap each make one structured call with the earlier session's 
     quoteSource: null,
   };
 
-  expect(await createSessionLedger(material, complete)).toBe(ledger);
+  expect(await createSessionLedger(material, complete)).toEqual(ledger);
   const recap = await createRecap(material, ledger, complete);
 
   expect(calls.map((call) => [call.system, call.name])).toEqual([
@@ -113,7 +113,17 @@ test("open threads come from the world's quests once it has some", async () => {
   const prompts: string[] = [];
   const complete: CompleteObject = async <T>(prompt: string) => {
     prompts.push(prompt);
-    return {} as T;
+    const empty: SessionLedger = {
+      events: [],
+      entities: [],
+      loot: [],
+      threads: [],
+      quotes: [],
+      rulings: [],
+      uncertainties: [],
+      leftOff: "",
+    };
+    return empty as T;
   };
   await createSessionLedger(
     {
@@ -364,7 +374,7 @@ test("ledger and recap quotes are checked against the transcript when there is o
     gmUserId: null,
   };
   const ledger: SessionLedger = {
-    events: [],
+    events: [{ at: "1:00", summary: "They rode." }],
     entities: [],
     loot: [],
     threads: [],
@@ -403,7 +413,9 @@ test("ledger and recap quotes are checked against the transcript when there is o
     quoteSource,
   };
 
-  expect((await createSessionLedger(material, complete)).quotes).toEqual([
+  const checked = await createSessionLedger(material, complete);
+  expect(checked.events[0].at).toBe("0:01:00");
+  expect(checked.quotes).toEqual([
     { speaker: "Brenna", text: "We ride at dawn", context: "", at: "0:01:35" },
   ]);
   const recap = await createRecap(material, ledger, complete);
