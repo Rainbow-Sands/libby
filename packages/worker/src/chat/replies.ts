@@ -16,6 +16,15 @@ export const CHAT_REPLIES = {
   slow: "My AI service is answering too slowly right now, so I stopped waiting. Try again in a bit.",
   unreachable:
     "I couldn't reach my model through the mirrors just now. Try again in a little while.",
+  // The web pane's question is over ASK_LIBBY_MAX_QUESTION_CHARS.
+  questionTooLong:
+    "That message is too long for me to read. Keep it under 10,000 characters and ask me again.",
+  // The web pane sent more than the chat route reads in one request.
+  conversationTooLong:
+    "This conversation has grown too long for me to follow. Start a new conversation and ask me again.",
+  // The person started a new conversation in another tab or window.
+  conversationReplaced:
+    "You started a new conversation with me somewhere else, so I can't add to this one. Reload the page to pick up the new one.",
   // Anything else: a dropped connection, or a failure Libby can't name.
   unknown: "I lost my place in the stacks and couldn't answer that. Ask me again in a moment.",
 } as const;

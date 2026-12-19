@@ -1,6 +1,7 @@
 CREATE TABLE "ask_libby_conversations" (
 	"campaign_id" uuid NOT NULL,
 	"user_id" varchar(20) NOT NULL,
+	"conversation_id" uuid NOT NULL,
 	"messages" jsonb NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "ask_libby_conversations_campaign_id_user_id_pk" PRIMARY KEY("campaign_id","user_id")

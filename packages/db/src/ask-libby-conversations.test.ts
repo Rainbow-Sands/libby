@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  ASK_LIBBY_HARD_MAX_BYTES,
   ASK_LIBBY_MAX_BYTES,
+  ASK_LIBBY_MAX_MESSAGE_BYTES,
   ASK_LIBBY_MAX_MESSAGES,
+  ASK_LIBBY_TRIMMED_OUTPUT,
   askLibbyProposalIds,
   capAskLibbyConversation,
+  mergeAskLibbyConversation,
+  sanitizeAskLibbyMessages,
   withAskLibbyProposalStatuses,
   type AskLibbyMessage,
 } from "./ask-libby-conversations.ts";
@@ -133,5 +138,133 @@ describe("withAskLibbyProposalStatuses", () => {
 
   it("passes through anything that is not a message", () => {
     expect(withAskLibbyProposalStatuses(["nonsense", null], {})).toEqual(["nonsense", null]);
+  });
+});
+
+const tool = (state: string, type = "tool-readSession") => ({
+  type,
+  toolCallId: `call-${state}`,
+  state,
+  input: {},
+  ...(state.startsWith("output") ? { output: "notes" } : {}),
+});
+
+describe("unfinished tool calls", () => {
+  it("drops calls that never finished and keeps those that did", () => {
+    const answer: AskLibbyMessage = {
+      id: "a0",
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Checking." },
+        tool("input-streaming"),
+        tool("input-available"),
+        tool("input-available", "dynamic-tool"),
+        tool("output-available"),
+        tool("output-error"),
+      ],
+    };
+    const [, kept] = capAskLibbyConversation([message("q0", "user"), answer]);
+    expect(kept!.parts.map((part) => (part as { state?: string }).state)).toEqual([
+      undefined,
+      "output-available",
+      "output-error",
+    ]);
+  });
+
+  it("drops an answer left with nothing but its unfinished call", () => {
+    const answer: AskLibbyMessage = {
+      id: "a0",
+      role: "assistant",
+      parts: [{ type: "step-start" }, tool("input-available")],
+    };
+    expect(
+      sanitizeAskLibbyMessages([message("q0", "user"), answer, message("q1", "user")]),
+    ).toEqual([message("q0", "user"), message("q1", "user")]);
+  });
+});
+
+describe("size limits", () => {
+  it("cuts the biggest records Libby read from an answer over the message limit", () => {
+    const transcript = "t".repeat(ASK_LIBBY_MAX_MESSAGE_BYTES);
+    const answer: AskLibbyMessage = {
+      id: "a0",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-readTranscript",
+          toolCallId: "c1",
+          state: "output-available",
+          input: {},
+          output: transcript,
+        },
+        {
+          type: "tool-readSession",
+          toolCallId: "c2",
+          state: "output-available",
+          input: {},
+          output: "short notes",
+        },
+        { type: "text", text: "It was the wax seal." },
+      ],
+    };
+    const [, kept] = capAskLibbyConversation([message("q0", "user"), answer]);
+    const outputs = kept!.parts.map((part) => (part as { output?: unknown }).output);
+    expect(outputs).toEqual([ASK_LIBBY_TRIMMED_OUTPUT, "short notes", undefined]);
+  });
+
+  it("drops a message still over the limit, and an answer without its question", () => {
+    const huge = "x".repeat(ASK_LIBBY_MAX_MESSAGE_BYTES);
+    expect(
+      capAskLibbyConversation([message("q0", "user", huge), message("a0", "assistant")]),
+    ).toEqual([]);
+  });
+
+  it("never keeps more than the hard limit, even in the newest exchange", () => {
+    const big = "x".repeat(ASK_LIBBY_MAX_MESSAGE_BYTES - 1024);
+    const answers = Array.from(
+      { length: Math.ceil(ASK_LIBBY_HARD_MAX_BYTES / big.length) + 1 },
+      (_, i) => message(`a${i}`, "assistant", big),
+    );
+    const kept = capAskLibbyConversation([message("q0", "user"), ...answers]);
+    expect(Buffer.byteLength(JSON.stringify(kept))).toBeLessThanOrEqual(ASK_LIBBY_HARD_MAX_BYTES);
+  });
+});
+
+const ids = (messages: AskLibbyMessage[]) => messages.map((m) => m.id);
+
+describe("mergeAskLibbyConversation", () => {
+  it("keeps the tab's messages when it has everything stored", () => {
+    const stored = exchanges(1);
+    const incoming = [...exchanges(1), message("q1", "user")];
+    expect(mergeAskLibbyConversation(stored, incoming)).toEqual(incoming);
+  });
+
+  it("prefers the tab's copy of a message both have", () => {
+    const merged = mergeAskLibbyConversation(
+      [message("q0", "user", "old")],
+      [message("q0", "user", "new")],
+    );
+    expect(merged).toEqual([message("q0", "user", "new")]);
+  });
+
+  it("puts stored messages the tab lacks after the stored message before them", () => {
+    const stored = [...exchanges(1), message("q1", "user"), message("a1", "assistant")];
+    const incoming = [...exchanges(1), message("q2", "user")];
+    expect(ids(mergeAskLibbyConversation(stored, incoming))).toEqual([
+      "q0",
+      "a0",
+      "q1",
+      "a1",
+      "q2",
+    ]);
+  });
+
+  it("puts a conversation the tab never saw first", () => {
+    const stored = exchanges(1);
+    expect(ids(mergeAskLibbyConversation(stored, [message("q9", "user")]))).toEqual([
+      "q0",
+      "a0",
+      "q9",
+    ]);
   });
 });

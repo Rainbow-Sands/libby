@@ -1,5 +1,5 @@
 {
-  "id": "c008ac5f-98da-42a9-9f9d-62d27896bd33",
+  "id": "b6b69075-948e-4ccc-9faf-d81bed4eb47a",
   "prevId": "db2e8ad6-5dfd-4670-892f-ea7a432fa4ec",
   "version": "7",
   "dialect": "postgresql",
@@ -570,6 +570,12 @@
         "user_id": {
           "name": "user_id",
           "type": "varchar(20)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },

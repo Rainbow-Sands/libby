@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
+  ASK_LIBBY_MAX_MESSAGE_BYTES,
   clearAskLibbyConversation,
   getAskLibbyConversation,
   saveAskLibbyConversation,
@@ -22,6 +23,7 @@ import { cancelWorldEditProposal, purgeExpiredWorldEditProposals } from "./world
 import type { WorldEdit } from "./world-edits.ts";
 
 const EDIT: WorldEdit = { summary: "Spell Bramble right", remember: null, changes: [] };
+const CONVERSATION = randomUUID();
 
 async function createUser(id = "1001", isAdmin = false): Promise<string> {
   await db.insert(users).values({ id, username: `user-${id}`, isAdmin });
@@ -106,6 +108,7 @@ describe("an Ask Libby conversation", () => {
     const campaignId = await createCampaign();
     const userId = await createUser();
     expect(await getAskLibbyConversation(campaignId, userId)).toEqual({
+      conversationId: null,
       messages: [],
       proposals: {},
       updatedAt: null,
@@ -120,20 +123,23 @@ describe("an Ask Libby conversation", () => {
     await join(campaignId, userId);
     await join(otherCampaign, userId);
     await join(campaignId, otherUser);
-    await saveAskLibbyConversation(campaignId, userId, conversation());
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, conversation());
     const longer = [
       ...conversation(),
       { id: "q1", role: "user" as const, parts: [{ type: "text", text: "And Gorm?" }] },
     ];
-    await saveAskLibbyConversation(campaignId, userId, longer);
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, longer);
 
     expect((await getAskLibbyConversation(campaignId, userId)).messages).toEqual(longer);
     expect((await getAskLibbyConversation(otherCampaign, userId)).messages).toEqual([]);
     expect((await getAskLibbyConversation(campaignId, otherUser)).messages).toEqual([]);
 
-    await clearAskLibbyConversation(campaignId, userId);
-    expect((await getAskLibbyConversation(campaignId, userId)).messages).toEqual([]);
-    expect(await db.select().from(askLibbyConversations)).toEqual([]);
+    const next = randomUUID();
+    await clearAskLibbyConversation(campaignId, userId, next);
+    expect(await getAskLibbyConversation(campaignId, userId)).toMatchObject({
+      conversationId: next,
+      messages: [],
+    });
   });
 
   it("reports where each restored proposal card stands", async () => {
@@ -154,6 +160,7 @@ describe("an Ask Libby conversation", () => {
     await saveAskLibbyConversation(
       campaignId,
       userId,
+      CONVERSATION,
       conversation(open, applied, undone, expired, cancelled, someoneElses, "not-a-uuid"),
     );
     expect((await getAskLibbyConversation(campaignId, userId)).proposals).toEqual({
@@ -178,7 +185,7 @@ describe("an Ask Libby conversation", () => {
     const left = await db.select({ id: worldEditProposals.id }).from(worldEditProposals);
     expect(left).toEqual([{ id: applied }]);
     await join(campaignId, userId);
-    await saveAskLibbyConversation(campaignId, userId, conversation(applied, stale));
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, conversation(applied, stale));
     expect((await getAskLibbyConversation(campaignId, userId)).proposals).toEqual({
       [applied]: { state: "applied", editId, undone: false },
       [stale]: { state: "closed" },
@@ -196,11 +203,12 @@ describe("who can see and keep an Ask Libby conversation", () => {
     await join(campaignId, dm, "dm");
     await join(campaignId, owner);
     await join(campaignId, player);
-    await saveAskLibbyConversation(campaignId, owner, conversation());
+    await saveAskLibbyConversation(campaignId, owner, CONVERSATION, conversation());
 
     expect((await getAskLibbyConversation(campaignId, owner)).messages).toEqual(conversation());
     for (const reader of [dm, player, admin]) {
       expect(await getAskLibbyConversation(campaignId, reader)).toEqual({
+        conversationId: null,
         messages: [],
         proposals: {},
         updatedAt: null,
@@ -212,8 +220,8 @@ describe("who can see and keep an Ask Libby conversation", () => {
     const campaignId = await createCampaign();
     const outsider = await createUser("1001");
     const admin = await createUser("1002", true);
-    await saveAskLibbyConversation(campaignId, outsider, conversation());
-    await saveAskLibbyConversation(campaignId, admin, conversation());
+    await saveAskLibbyConversation(campaignId, outsider, CONVERSATION, conversation());
+    await saveAskLibbyConversation(campaignId, admin, CONVERSATION, conversation());
     expect(await savedRows()).toEqual([{ campaignId, userId: admin }]);
   });
 
@@ -228,9 +236,9 @@ describe("who can see and keep an Ask Libby conversation", () => {
     await join(campaignId, stays);
     await join(otherCampaign, removed);
     for (const userId of [dm, removed, stays]) {
-      await saveAskLibbyConversation(campaignId, userId, conversation());
+      await saveAskLibbyConversation(campaignId, userId, CONVERSATION, conversation());
     }
-    await saveAskLibbyConversation(otherCampaign, removed, conversation());
+    await saveAskLibbyConversation(otherCampaign, removed, CONVERSATION, conversation());
 
     expect(await removeCampaignMember(campaignId, removed)).toBe(true);
     const left = (rows: { campaignId: string; userId: string }[]) =>
@@ -240,7 +248,7 @@ describe("who can see and keep an Ask Libby conversation", () => {
     expect(left(await savedRows())).toEqual([`here:${dm}`, `here:${stays}`, `other:${removed}`]);
 
     // An answer that was still streaming ends after the removal.
-    await saveAskLibbyConversation(campaignId, removed, conversation());
+    await saveAskLibbyConversation(campaignId, removed, CONVERSATION, conversation());
     expect(left(await savedRows())).toEqual([`here:${dm}`, `here:${stays}`, `other:${removed}`]);
   });
 
@@ -248,7 +256,7 @@ describe("who can see and keep an Ask Libby conversation", () => {
     const campaignId = await createCampaign();
     const dm = await createUser("1001");
     await join(campaignId, dm, "dm");
-    await saveAskLibbyConversation(campaignId, dm, conversation());
+    await saveAskLibbyConversation(campaignId, dm, CONVERSATION, conversation());
     expect(await removeCampaignMember(campaignId, dm)).toBe(false);
     expect(await savedRows()).toEqual([{ campaignId, userId: dm }]);
   });
@@ -259,8 +267,8 @@ describe("who can see and keep an Ask Libby conversation", () => {
     const userId = await createUser();
     await join(campaignId, userId);
     await join(otherCampaign, userId);
-    await saveAskLibbyConversation(campaignId, userId, conversation());
-    await saveAskLibbyConversation(otherCampaign, userId, conversation());
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, conversation());
+    await saveAskLibbyConversation(otherCampaign, userId, CONVERSATION, conversation());
 
     await db.delete(campaignMembers).where(eq(campaignMembers.campaignId, campaignId));
     await db.delete(campaigns).where(eq(campaigns.id, campaignId));
@@ -270,9 +278,154 @@ describe("who can see and keep an Ask Libby conversation", () => {
   it("is deleted with its owner", async () => {
     const campaignId = await createCampaign();
     const admin = await createUser("1001", true);
-    await saveAskLibbyConversation(campaignId, admin, conversation());
+    await saveAskLibbyConversation(campaignId, admin, CONVERSATION, conversation());
     await db.delete(users).where(eq(users.id, admin));
     expect(await savedRows()).toEqual([]);
+  });
+});
+
+async function member() {
+  const campaignId = await createCampaign();
+  const userId = await createUser();
+  await join(campaignId, userId);
+  return { campaignId, userId };
+}
+
+const question = (id: string): AskLibbyMessage => ({
+  id,
+  role: "user",
+  parts: [{ type: "text", text: `Question ${id}` }],
+});
+const answer = (id: string): AskLibbyMessage => ({
+  id,
+  role: "assistant",
+  parts: [{ type: "text", text: `Answer ${id}` }],
+});
+// An answer stopped while Libby was reading a session.
+const stopped = (id: string): AskLibbyMessage => ({
+  id,
+  role: "assistant",
+  parts: [
+    { type: "step-start" },
+    { type: "text", text: "Let me check." },
+    { type: "tool-readSession", toolCallId: "c1", state: "input-available", input: {} },
+  ],
+});
+
+describe("saving an Ask Libby conversation", () => {
+  it("never keeps a tool call that didn't finish, and a row saved with one still opens", async () => {
+    const { campaignId, userId } = await member();
+    const saved = await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      question("q0"),
+      stopped("a0"),
+    ]);
+    expect(saved![1]!.parts).toEqual([
+      { type: "step-start" },
+      { type: "text", text: "Let me check." },
+    ]);
+
+    // A row saved before this fix, holding the unfinished call.
+    await db
+      .update(askLibbyConversations)
+      .set({ messages: [question("q0"), stopped("a0")] })
+      .where(eq(askLibbyConversations.userId, userId));
+    const restored = await getAskLibbyConversation(campaignId, userId);
+    expect(JSON.stringify(restored.messages)).not.toContain("input-available");
+
+    // The pane sends back what it was given, and the stored row is fixed.
+    const next = await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      ...restored.messages,
+      question("q1"),
+    ]);
+    expect(next!.map((message) => message.id)).toEqual(["q0", "a0", "q1"]);
+    const [row] = await db.select().from(askLibbyConversations);
+    expect(JSON.stringify(row!.messages)).not.toContain("input-available");
+  });
+
+  it("refuses a save for a conversation started over since, so clearing wins", async () => {
+    const { campaignId, userId } = await member();
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [question("q0")]);
+    const next = randomUUID();
+    await clearAskLibbyConversation(campaignId, userId, next);
+
+    // The stopped answer's save arrives after the clear.
+    expect(
+      await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+        question("q0"),
+        answer("a0"),
+      ]),
+    ).toBeNull();
+    expect(await getAskLibbyConversation(campaignId, userId)).toMatchObject({
+      conversationId: next,
+      messages: [],
+    });
+
+    await saveAskLibbyConversation(campaignId, userId, next, [question("q1")]);
+    expect((await getAskLibbyConversation(campaignId, userId)).messages).toEqual([question("q1")]);
+  });
+
+  it("clears before any save, so a save already on its way can't create the old one", async () => {
+    const { campaignId, userId } = await member();
+    const next = randomUUID();
+    await clearAskLibbyConversation(campaignId, userId, next);
+    expect(
+      await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [question("q0")]),
+    ).toBeNull();
+  });
+
+  it("gives no row to someone who can't open the campaign when they clear", async () => {
+    const campaignId = await createCampaign();
+    const outsider = await createUser();
+    await clearAskLibbyConversation(campaignId, outsider, randomUUID());
+    expect(await savedRows()).toEqual([]);
+  });
+
+  it("keeps an exchange from another tab when an older tab saves", async () => {
+    const { campaignId, userId } = await member();
+    // Both tabs opened on [q0, a0]; tab A asks q1, then tab B asks q2.
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      question("q0"),
+      answer("a0"),
+    ]);
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      question("q0"),
+      answer("a0"),
+      question("q1"),
+      answer("a1"),
+    ]);
+    const kept = await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      question("q0"),
+      answer("a0"),
+      question("q2"),
+    ]);
+    expect(kept!.map((message) => message.id)).toEqual(["q0", "a0", "q1", "a1", "q2"]);
+  });
+
+  it("keeps an answer saved as the page reloaded when the reloaded page asks again", async () => {
+    const { campaignId, userId } = await member();
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [question("q0")]);
+    // The reloaded page read [q0] before the cancelled answer's save landed.
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      question("q0"),
+      answer("a0"),
+    ]);
+    const kept = await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      question("q0"),
+      question("q1"),
+    ]);
+    expect(kept!.map((message) => message.id)).toEqual(["q0", "a0", "q1"]);
+  });
+
+  it("never stores a message past the hard limit", async () => {
+    const { campaignId, userId } = await member();
+    const huge: AskLibbyMessage = {
+      id: "q0",
+      role: "user",
+      parts: [{ type: "text", text: "x".repeat(ASK_LIBBY_MAX_MESSAGE_BYTES + 1) }],
+    };
+    expect(await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [huge])).toEqual([]);
+    const [row] = await db.select().from(askLibbyConversations);
+    expect(row!.messages).toEqual([]);
   });
 });
 

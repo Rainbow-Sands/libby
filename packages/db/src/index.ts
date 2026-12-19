@@ -399,10 +399,17 @@ export {
   type OrphanedObject,
 } from "./orphaned-objects.ts";
 export {
+  ASK_LIBBY_HARD_MAX_BYTES,
   ASK_LIBBY_MAX_BYTES,
+  ASK_LIBBY_MAX_MESSAGE_BYTES,
   ASK_LIBBY_MAX_MESSAGES,
+  ASK_LIBBY_MAX_QUESTION_CHARS,
+  ASK_LIBBY_TRIMMED_OUTPUT,
   askLibbyProposalIds,
   capAskLibbyConversation,
+  isAskLibbyConversationId,
+  mergeAskLibbyConversation,
+  sanitizeAskLibbyMessages,
   clearAskLibbyConversation,
   getAskLibbyConversation,
   getAskLibbyProposalStatuses,

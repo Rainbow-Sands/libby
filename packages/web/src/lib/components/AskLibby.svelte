@@ -79,13 +79,17 @@
 
   const context = $derived<Context>(scoped ? here.context : { kind: "campaign" });
 
+  // Which saved conversation this pane adds to. Starting a new one picks a
+  // new id, so the server refuses a save still on its way for the old one.
+  let conversationId: string = crypto.randomUUID();
+
   const chat = untrack(
     () =>
       new Chat({
         transport: new DefaultChatTransport({
           api: `/campaigns/${campaignId}/chat`,
           // The asker's zone, so the dates Libby gives are their own.
-          body: () => ({ context, timeZone: browserTimeZone() }),
+          body: () => ({ context, conversationId, timeZone: browserTimeZone() }),
         }),
       }),
   );
@@ -103,10 +107,12 @@
       const response = await fetch(`/campaigns/${campaignId}/chat`);
       if (!response.ok) throw new Error(String(response.status));
       const saved = (await response.json()) as {
+        conversationId: string | null;
         messages: UIMessage[];
         proposals: Record<string, ProposalStatus>;
       };
       proposals = saved.proposals;
+      if (saved.conversationId) conversationId = saved.conversationId;
       // A question sent while loading cannot happen, but never drop one.
       if (chat.messages.length === 0) chat.messages = saved.messages;
       history = "ready";
@@ -127,8 +133,14 @@
     clearing = true;
     try {
       await chat.stop();
-      const response = await fetch(`/campaigns/${campaignId}/chat`, { method: "DELETE" });
+      const next = crypto.randomUUID();
+      const response = await fetch(`/campaigns/${campaignId}/chat`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId: next }),
+      });
       if (!response.ok) throw new Error(String(response.status));
+      conversationId = next;
       chat.messages = [];
       chat.clearError();
       proposals = {};

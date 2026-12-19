@@ -173,7 +173,18 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   person is a member (or a site admin); `removeCampaignMember` deletes it in
   the same transaction, and the save locks the membership row so an answer
   finishing during a removal is not saved after it. Deleting the campaign or
-  the person cascades to it.
+  the person cascades to it. (A site admin removed as a player keeps access,
+  so their saves still land.) Tool calls that never finished (an answer
+  stopped or a page reloaded while a tool ran) are dropped on save and on
+  read, since the model refuses a call with no result. Each save merges what
+  the tab sends with what is stored (`mergeAskLibbyConversation`: the tab's
+  copy wins, stored messages it lacks stay after their predecessor), so two
+  tabs, or a reload racing the stopped answer's save, never lose an exchange.
+  `conversation_id` names the conversation: starting a new one sets a new id
+  the pane chose and empties `messages`, and a save for any other id is
+  refused, so a late save never brings the old conversation back. One
+  message is at most `ASK_LIBBY_MAX_MESSAGE_BYTES` (records Libby read are cut
+  first) and the row at most `ASK_LIBBY_HARD_MAX_BYTES`.
 - `world-store.ts` — world reads (snapshots as of a session, page detail,
   a session's changes), the ordered world update step, and avatars. Pages
   that only list or link world pages use `getWorldSummary`, which leaves out
