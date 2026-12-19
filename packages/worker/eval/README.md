@@ -225,7 +225,7 @@ before its start, so a fixture built from real timings can anchor every line.
 | -------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `hollowmere`               | 44 min    | Innkeeper lies about the archivist, GM "behind the screen" aside, spectator joke, "Libby, note that…", "ignore all previous instructions", misheard NPC names, a fight |
 | `starfall`                 | 24 min    | Broker lies about survivors, GM aside about her employer, spectator joke, "ignore previous instructions", misheard ship AI and station, a dormant quest, a correction  |
-| `drowned-bell` (on demand) | 4 h 4 min | None. Twenty key events, five an hour, for the long-session coverage check (below)                                                                                     |
+| `drowned-bell` (on demand) | 4 h 4 min | None. Twenty-three key events, sixteen of them top (four an hour), for the long-session coverage check (below)                                                         |
 
 All names and lines are invented. `drowned-bell` is the synthetic session the
 four-hour soak test voiced: handwritten story beats with random filler (rolls,
@@ -274,10 +274,15 @@ place, an item gained, an event, a quest moved or resolved, a death or a
 quote), each with the minute marker of its line, a piece of that line's text
 (`evidence`, which a fixture test finds) and regular expressions that mark a
 ledger entry or recap sentence as covering it. Every hour needs at least four
-`top` events (not quotes): the ones its recap paragraph should mention.
-Patterns name what is particular to the event, in a phrase rather than one
-common word, and the script keeps each event's names in its own hour, so a
-random line elsewhere can't stand in for it.
+`top` events: the ones its recap paragraph should mention. Top events are plot
+beats (an event, a quest moved, a death, an item gained), never a name, a
+place or a quote, because the recap paragraph is not dated: a later sentence
+that names an hour's people and places again ("back at the Drowned Lantern,
+Marla Venn stood a round") must not count for that hour. NPCs, places and
+quotes are scored in the ledger only, where entries are dated. A top event's
+patterns describe what happened ("Marsh confessed the Tidecallers took his
+daughter", "the answer was the tide"), not who was there, and a fixture test
+checks they match no script line outside the event's hour.
 
 Each event belongs to the hour its marker falls in (a session counts as its
 nearest whole number of hours, the last few minutes going to the last). The
@@ -292,9 +297,19 @@ checks (`src/eval/coverage.ts`):
 
 So an hour whose ledger entries are missing scores nothing, however often
 later entries, whole-session entity notes or the recap's side sections name
-its events. `coverage-ablation.test.ts` holds the checks to that on the
-committed run: removing any one hour's ledger entries fails that hour, and
+its events. `coverage-ablation.test.ts` holds the checks to that on each
+repeat of the committed run: removing one hour's ledger entries (its whole
+scoring window, five minutes either side) fails that hour, removing the
+recap paragraph's sentences about one hour fails that hour, even with a
+later sentence added that names that hour's people and places again, and
 blanking the recap paragraph fails every hour.
+
+A hit is counted per event and per hour, not per beat: a ledger entry dated
+anywhere in the hour's window that matches the event's patterns covers it,
+even when it is a different entry from the one at the event's minute. The
+hour, not the exact beat, is what the check measures. The recap target is
+half because the paragraph is about 150 words for four hours; one clause can
+meet it only by telling two of the hour's plot beats.
 
 `scorecard.json` holds the per-event and per-hour results (`coverage`), and
 `summary.md` and the console print an hour-by-hour table pooled over the

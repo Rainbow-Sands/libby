@@ -99,8 +99,8 @@
         },
         {
           "seconds": 1070,
-          "passed": 11,
-          "failed": 2,
+          "passed": 9,
+          "failed": 4,
           "skipped": 4
         }
       ],
@@ -162,7 +162,7 @@
           "of": 3
         },
         "coverage-recap": {
-          "passed": 3,
+          "passed": 2,
           "of": 3
         },
         "coverage-middle-ledger": {
@@ -170,7 +170,7 @@
           "of": 3
         },
         "coverage-middle-recap": {
-          "passed": 3,
+          "passed": 2,
           "of": 3
         }
       }

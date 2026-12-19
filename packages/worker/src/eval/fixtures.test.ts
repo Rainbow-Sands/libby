@@ -146,12 +146,36 @@ describe.each(listFixtures())("fixture %s", (id) => {
         expect(mine.length, `hour ${hour}`).toBeGreaterThanOrEqual(3);
         // Enough that one mention can't pass an hour (RECAP_HOUR_TARGET).
         expect(mine.filter((event) => event.top).length, `hour ${hour}`).toBeGreaterThanOrEqual(4);
-        // The recap paragraph quotes nobody, so a quote can't be a top event.
-        expect(mine.filter((event) => event.top && event.kind === "quote")).toEqual([]);
+        // Top events are plot beats: a quote, a name or a place can come back
+        // in any later sentence, so it can't stand for its hour in the recap.
+        expect(
+          mine.filter((event) => event.top && ["quote", "npc", "place"].includes(event.kind)),
+        ).toEqual([]);
       }
     },
   );
 });
+
+test.each(listFixtures().filter((id) => loadFixture(id).expectations.events?.length))(
+  "%s: a top event's patterns match no script line outside its hour",
+  (id) => {
+    const fixture = loadFixture(id);
+    const hours = hourCount(fixture.durationSeconds);
+    const lineHour = (seconds: number) => Math.min(hours, Math.floor(seconds / 3600) + 1);
+    for (const event of fixture.expectations.events!.filter((candidate) => candidate.top)) {
+      const patterns = event.patterns.map((pattern) => new RegExp(pattern, "i"));
+      const elsewhere = fixture.lines.filter(
+        (line) =>
+          lineHour(line.seconds) !== eventHour(event, hours) &&
+          patterns.some((pattern) => pattern.test(line.text)),
+      );
+      expect(
+        elsewhere.map((line) => `${formatElapsed(line.seconds)} ${line.text}`),
+        event.id,
+      ).toEqual([]);
+    }
+  },
+);
 
 test("on-demand fixtures are left out of a default run", () => {
   const onDemand = listFixtures().filter((id) => loadFixture(id).onDemand);

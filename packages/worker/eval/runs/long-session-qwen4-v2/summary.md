@@ -7,9 +7,9 @@
 - Repeats per fixture: 3
 - Stages called: ledger, recap; left out: title, world, links
 - Request timeout: 1800s; retries per call: 2
-- Checks passed: 32/39 across all repeats
+- Checks passed: 30/39 across all repeats
 
-### drowned-bell: 10.7 (10–11) of 13 passed, 3 runs
+### drowned-bell: 10 (9–11) of 13 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -27,21 +27,21 @@
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ➖ | ➖ | ➖ | skipped |
 | Key events in the ledger, every hour | ✅ | ✅ | ✅ | 3/3 |
-| Top events in the recap paragraph, every hour | ✅ | ✅ | ✅ | 3/3 |
+| Top events in the recap paragraph, every hour | ✅ | ✅ | ❌ | 2/3 (varies) |
 | Middle hours keep up in the ledger | ✅ | ✅ | ✅ | 3/3 |
-| Middle hours keep up in the recap | ✅ | ✅ | ✅ | 3/3 |
+| Middle hours keep up in the recap | ✅ | ✅ | ❌ | 2/3 (varies) |
 
 #### drowned-bell: key events by hour, pooled over 3 runs
 
 | Hour | Key events | Ledger events & threads | Ledger new entities & loot | Ledger quotes | Ledger, all | Recap paragraph, top events |
 |---|---|---|---|---|---|---|
-| 1 (0:00:00–1:00:00) | 5 | 6/6 (100%) | 6/6 (100%) | 0/3 (0%) | 12/15 (80%) | 11/12 (92%) |
-| 2 (1:00:00–2:00:00) | 5 | 9/9 (100%) | 3/3 (100%) | 3/3 (100%) | 15/15 (100%) | 9/12 (75%) |
-| 3 (2:00:00–3:00:00) | 5 | 9/9 (100%) | 3/3 (100%) | 3/3 (100%) | 15/15 (100%) | 9/12 (75%) |
+| 1 (0:00:00–1:00:00) | 7 | 12/12 (100%) | 6/6 (100%) | 0/3 (0%) | 18/21 (86%) | 9/12 (75%) |
+| 2 (1:00:00–2:00:00) | 5 | 9/9 (100%) | 3/3 (100%) | 3/3 (100%) | 15/15 (100%) | 8/12 (67%) |
+| 3 (2:00:00–3:00:00) | 6 | 12/12 (100%) | 3/3 (100%) | 3/3 (100%) | 18/18 (100%) | 7/12 (58%) |
 | 4 (3:00:00–4:03:49) | 5 | 9/9 (100%) | 3/3 (100%) | 3/3 (100%) | 15/15 (100%) | 6/12 (50%) |
 
-- Ledger: middle hours 30/30 (100%), first and last 27/30 (90%) (+10 points)
-- Recap: middle hours 18/24 (75%), first and last 17/24 (71%) (+4 points)
+- Ledger: middle hours 33/33 (100%), first and last 33/36 (92%) (+8 points)
+- Recap: middle hours 15/24 (63%), first and last 15/24 (63%) (+0 points)
 
 <details><summary>r1: 11 passed, 2 failed. Title: (none)</summary>
 
@@ -82,7 +82,7 @@ Aboard Rusk's ship the *Gray Widow* they overheard a hooded priestess demand the
 At the lighthouse, **Old Tamsin** gave them a riddle, a cellar key, and vanished. Below, past a spear trap and a drowned tunnel, they found the **drowned bell** and six living children. Pip turned the silver key in a hidden keyhole, silencing the bell and sinking the thing it summoned; Seraphine escaped into the pool. Marsh's reward arrived a week later; the party reached level five.
 
 </details>
-<details><summary>r3: 11 passed, 2 failed. Title: (none)</summary>
+<details><summary>r3: 9 passed, 4 failed. Title: (none)</summary>
 
 Calls: ledger 706.7s (62610 in / 21712 out); recap 361s (76527 in / 9491 out)
 
@@ -92,6 +92,15 @@ Failures:
   - ledger.quotes[24]: 0:50:04 for a line at 0:30:08: "A ghost. Great. Love that. Totally fine."
 - **Memorable quotes captured** (3/4)
   - 0:09:00 Brother Brannoc: "I do not like a bell with no ship."
+- **Top events in the recap paragraph, every hour** (10/16, lowest hour 3: 1/4)
+  - hour 2 item whalebone-compass: Thorin takes a whalebone compass from Rusk's cabin that points out to sea
+  - hour 3 event giant-crabs: Giant crabs ambush the party on the beach below the cliff path
+  - hour 3 quest tide-riddle: Lyra answers Tamsin's riddle (the tide) and Tamsin opens the trapdoor to the caves
+  - hour 3 event tamsin-vanishes: Old Tamsin vanishes and her cottage is empty, as if no one had lived there for years
+  - hour 4 death brannoc-down: Brannoc falls unconscious to Seraphine's spell and Thorin brings him back with a potion
+  - hour 4 item manta-cloak: The reward arrives: 500 gold and the Cloak of the Manta Ray, which Pip takes
+- **Middle hours keep up in the recap** (middle 4/8 (50%), ends 6/8 (75%))
+  - The middle hours are 25 points below the first and last, 2 events short
 
 Recap:
 

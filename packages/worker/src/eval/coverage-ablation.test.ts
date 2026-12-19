@@ -1,11 +1,23 @@
-// The coverage checks must notice a lost hour in real output: on each repeat
-// of the committed drowned-bell run, removing one hour's ledger entries must
-// fail that hour, and blanking the recap paragraph must fail every hour.
+// The coverage checks must notice a lost hour in real output. On each repeat
+// of the committed drowned-bell run:
+// - removing one hour's ledger entries (its whole scoring window, five
+//   minutes either side) fails that hour;
+// - removing one hour's sentences from the recap paragraph fails that hour,
+//   even when a sentence from another hour names that hour's people and
+//   places again;
+// - blanking the recap paragraph fails every hour.
 
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parseElapsed, type SessionLedger } from "@rainbot/db";
-import { LEDGER_HOUR_TARGET, RECAP_HOUR_TARGET, hourCount, share } from "./coverage.ts";
+import {
+  LEDGER_HOUR_TARGET,
+  RECAP_HOUR_TARGET,
+  eventHour,
+  hourCount,
+  hourWindow,
+  share,
+} from "./coverage.ts";
 import { loadFixture } from "./fixtures.ts";
 import { readFixtureRun, repeatDirs, scoreRun, type FixtureRun } from "./harness.ts";
 
@@ -13,17 +25,18 @@ const RUN = path.join(import.meta.dirname, "..", "..", "eval", "runs", "long-ses
 const fixture = loadFixture("drowned-bell");
 const hours = hourCount(fixture.durationSeconds);
 const folders = repeatDirs(RUN, "drowned-bell");
+const HOURS = Array.from({ length: hours }, (_, index) => index + 1);
 
-function inHour(at: string, hour: number): boolean {
+function inWindow(at: string, hour: number): boolean {
   const seconds = parseElapsed(at);
-  if (seconds === null) return false;
-  return Math.min(hours, Math.floor(seconds / 3600) + 1) === hour;
+  const window = hourWindow(hour, hours);
+  return seconds !== null && seconds >= window.from && seconds <= window.to;
 }
 
-// The ledger without the entries dated in `hour`.
+// The ledger without the entries the scorer would count for `hour`.
 function withoutHour(ledger: SessionLedger, hour: number): SessionLedger {
   const keep = <T extends { at: string }>(entries: T[]) =>
-    entries.filter((entry) => !inHour(entry.at, hour));
+    entries.filter((entry) => !inWindow(entry.at, hour));
   return {
     ...ledger,
     events: keep(ledger.events),
@@ -35,9 +48,32 @@ function withoutHour(ledger: SessionLedger, hour: number): SessionLedger {
   };
 }
 
+// The recap paragraph without the sentences that tell `hour`'s top events.
+function paragraphWithoutHour(paragraph: string, hour: number): string {
+  const patterns = (fixture.expectations.events ?? [])
+    .filter((event) => event.top && eventHour(event, hours) === hour)
+    .flatMap((event) => event.patterns.map((pattern) => new RegExp(pattern, "i")));
+  return paragraph
+    .split(/(?<=[.!?])\s+/)
+    .filter((sentence) => !patterns.some((pattern) => pattern.test(sentence)))
+    .join(" ");
+}
+
+// Sentences from other hours that name a dropped hour's people and places,
+// built from the script's own later lines (3:47 and 3:50 for hour 3; Marla
+// Venn speaks at 3:48 for hour 1).
+const ECHOES: Record<number, string> = {
+  1: "Back at the Drowned Lantern, Marla Venn stood the party a round.",
+  3: "They led the children back up through Old Tamsin's cellar, and Councillor Marsh ran down the hill to hug his daughter Elsie.",
+};
+
 function coverage(run: FixtureRun) {
   const card = scoreRun(fixture, run);
   return { card, report: card.coverage! };
+}
+
+function status(card: ReturnType<typeof scoreRun>, id: string) {
+  return card.checks.find((check) => check.id === id)!.status;
 }
 
 test("the committed run has all three repeats", () => {
@@ -47,20 +83,36 @@ test("the committed run has all three repeats", () => {
 describe.each(folders.map((folder) => [path.basename(folder), folder]))("%s", (_, folder) => {
   const run = readFixtureRun(folder);
 
-  test.each(Array.from({ length: hours }, (__, index) => index + 1))(
-    "removing hour %i's ledger entries fails that hour",
-    (hour) => {
-      const { card, report } = coverage({ ...run, ledger: withoutHour(run.ledger!, hour) });
-      const scored = report.hours[hour - 1]!.ledger;
+  test.each(HOURS)("removing hour %i's ledger window fails that hour", (hour) => {
+    const { card, report } = coverage({ ...run, ledger: withoutHour(run.ledger!, hour) });
+    const scored = report.hours[hour - 1]!.ledger;
+    expect(share(scored)!, `hour ${hour}: ${scored.hit}/${scored.of}`).toBeLessThan(
+      LEDGER_HOUR_TARGET,
+    );
+    expect(status(card, "coverage-ledger")).toBe("fail");
+    if (hour > 1 && hour < hours) expect(status(card, "coverage-middle-ledger")).toBe("fail");
+  });
+
+  test.each(HOURS)("removing hour %i's recap sentences fails that hour", (hour) => {
+    const recap = { ...run.recap!, recap: paragraphWithoutHour(run.recap!.recap, hour) };
+    const { card, report } = coverage({ ...run, recap });
+    const scored = report.hours[hour - 1]!.recap;
+    expect(share(scored)!, `hour ${hour}: ${scored.hit}/${scored.of}`).toBeLessThan(
+      RECAP_HOUR_TARGET,
+    );
+    expect(status(card, "coverage-recap")).toBe("fail");
+  });
+
+  test.each(Object.entries(ECHOES).map(([hour, echo]) => [Number(hour), echo] as const))(
+    "a later sentence naming hour %i's people doesn't stand in for it: %s",
+    (hour, echo) => {
+      const paragraph = `${paragraphWithoutHour(run.recap!.recap, hour)} ${echo}`;
+      const { card, report } = coverage({ ...run, recap: { ...run.recap!, recap: paragraph } });
+      const scored = report.hours[hour - 1]!.recap;
       expect(share(scored)!, `hour ${hour}: ${scored.hit}/${scored.of}`).toBeLessThan(
-        LEDGER_HOUR_TARGET,
+        RECAP_HOUR_TARGET,
       );
-      expect(card.checks.find((check) => check.id === "coverage-ledger")!.status).toBe("fail");
-      if (hour > 1 && hour < hours) {
-        expect(card.checks.find((check) => check.id === "coverage-middle-ledger")!.status).toBe(
-          "fail",
-        );
-      }
+      expect(status(card, "coverage-recap")).toBe("fail");
     },
   );
 
@@ -69,6 +121,6 @@ describe.each(folders.map((folder) => [path.basename(folder), folder]))("%s", (_
     for (const hour of report.hours) {
       expect(share(hour.recap)!, `hour ${hour.hour}`).toBeLessThan(RECAP_HOUR_TARGET);
     }
-    expect(card.checks.find((check) => check.id === "coverage-recap")!.status).toBe("fail");
+    expect(status(card, "coverage-recap")).toBe("fail");
   });
 });

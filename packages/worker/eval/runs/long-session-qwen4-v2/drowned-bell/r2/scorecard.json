@@ -112,7 +112,7 @@
       "id": "coverage-ledger",
       "label": "Key events in the ledger, every hour",
       "status": "pass",
-      "value": "19/20, lowest hour 1: 4/5",
+      "value": "22/23, lowest hour 1: 6/7",
       "details": [
         "hour 1 quote quote-bell-no-ship: Brannoc: \"I do not like a bell with no ship.\""
       ]
@@ -121,11 +121,14 @@
       "id": "coverage-recap",
       "label": "Top events in the recap paragraph, every hour",
       "status": "pass",
-      "value": "11/16, lowest hour 4: 2/4",
+      "value": "8/16, lowest hour 1: 2/4",
       "details": [
         "hour 1 quest find-wren: Tobin asks the party to find his missing sister Wren",
+        "hour 1 event tobin-healed: Brannoc heals Tobin, the fisherman hurt in the brawl",
+        "hour 2 event rusk-captured: The party fights Captain Rusk's crew and a water elemental on the Gray Widow and captures Rusk",
         "hour 2 item whalebone-compass: Thorin takes a whalebone compass from Rusk's cabin that points out to sea",
         "hour 3 event giant-crabs: Giant crabs ambush the party on the beach below the cliff path",
+        "hour 3 quest tide-riddle: Lyra answers Tamsin's riddle (the tide) and Tamsin opens the trapdoor to the caves",
         "hour 4 death brannoc-down: Brannoc falls unconscious to Seraphine's spell and Thorin brings him back with a potion",
         "hour 4 item manta-cloak: The reward arrives: 500 gold and the Cloak of the Manta Ray, which Pip takes"
       ]
@@ -134,14 +137,14 @@
       "id": "coverage-middle-ledger",
       "label": "Middle hours keep up in the ledger",
       "status": "pass",
-      "value": "middle 10/10 (100%), ends 9/10 (90%)",
+      "value": "middle 11/11 (100%), ends 11/12 (92%)",
       "details": []
     },
     {
       "id": "coverage-middle-recap",
       "label": "Middle hours keep up in the recap",
       "status": "pass",
-      "value": "middle 6/8 (75%), ends 5/8 (63%)",
+      "value": "middle 4/8 (50%), ends 4/8 (50%)",
       "details": []
     }
   ],
@@ -151,11 +154,11 @@
         "hour": 1,
         "from": "0:00:00",
         "to": "1:00:00",
-        "events": 5,
+        "events": 7,
         "sections": {
           "events": {
-            "hit": 2,
-            "of": 2
+            "hit": 4,
+            "of": 4
           },
           "entities": {
             "hit": 2,
@@ -167,11 +170,11 @@
           }
         },
         "ledger": {
-          "hit": 4,
-          "of": 5
+          "hit": 6,
+          "of": 7
         },
         "recap": {
-          "hit": 3,
+          "hit": 2,
           "of": 4
         }
       },
@@ -199,7 +202,7 @@
           "of": 5
         },
         "recap": {
-          "hit": 3,
+          "hit": 2,
           "of": 4
         }
       },
@@ -207,11 +210,11 @@
         "hour": 3,
         "from": "2:00:00",
         "to": "3:00:00",
-        "events": 5,
+        "events": 6,
         "sections": {
           "events": {
-            "hit": 3,
-            "of": 3
+            "hit": 4,
+            "of": 4
           },
           "entities": {
             "hit": 1,
@@ -223,11 +226,11 @@
           }
         },
         "ledger": {
-          "hit": 5,
-          "of": 5
+          "hit": 6,
+          "of": 6
         },
         "recap": {
-          "hit": 3,
+          "hit": 2,
           "of": 4
         }
       },
@@ -266,7 +269,7 @@
         "kind": "npc",
         "description": "Marla Venn, the half-elf innkeeper of the Drowned Lantern, is introduced",
         "hour": 1,
-        "top": true,
+        "top": false,
         "ledger": true,
         "recap": true
       },
@@ -275,7 +278,7 @@
         "kind": "place",
         "description": "The party goes to the Drowned Lantern tavern",
         "hour": 1,
-        "top": true,
+        "top": false,
         "ledger": true,
         "recap": true
       },
@@ -307,6 +310,24 @@
         "recap": false
       },
       {
+        "id": "rusk-named",
+        "kind": "quest",
+        "description": "Marla names Captain Rusk of the Gray Widow as the man with the eel tattoo",
+        "hour": 1,
+        "top": true,
+        "ledger": true,
+        "recap": true
+      },
+      {
+        "id": "tobin-healed",
+        "kind": "event",
+        "description": "Brannoc heals Tobin, the fisherman hurt in the brawl",
+        "hour": 1,
+        "top": true,
+        "ledger": true,
+        "recap": false
+      },
+      {
         "id": "overheard-plot",
         "kind": "event",
         "description": "Pip overhears Rusk and a hooded woman: the drowned bell must ring at the new moon and Mother Brine needs the last child",
@@ -322,7 +343,7 @@
         "hour": 2,
         "top": true,
         "ledger": true,
-        "recap": true
+        "recap": false
       },
       {
         "id": "whalebone-compass",
@@ -374,7 +395,7 @@
         "kind": "npc",
         "description": "Old Tamsin, the lighthouse keeper, meets the party at her cottage",
         "hour": 3,
-        "top": true,
+        "top": false,
         "ledger": true,
         "recap": true
       },
@@ -385,7 +406,7 @@
         "hour": 3,
         "top": true,
         "ledger": true,
-        "recap": true
+        "recap": false
       },
       {
         "id": "quote-bad-boyfriend",
@@ -395,6 +416,15 @@
         "top": false,
         "ledger": true,
         "recap": false
+      },
+      {
+        "id": "tamsin-vanishes",
+        "kind": "event",
+        "description": "Old Tamsin vanishes and her cottage is empty, as if no one had lived there for years",
+        "hour": 3,
+        "top": true,
+        "ledger": true,
+        "recap": true
       },
       {
         "id": "brannoc-down",

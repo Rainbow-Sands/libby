@@ -1,5 +1,5 @@
 # Synthetic session: "The Drowned Bell", a four-hour fantasy session. No real player data.
-# Source: the procedural script LIB Reliability voiced for its four-hour soak test (run a,
+# Source: the procedural script voiced for the four-hour soak test (run a,
 # 2,561 Discord-style activations), with each activation's real start time as an anchor.
 # Story beats are handwritten; filler between them (checks, combat rounds, banter) is
 # random and sometimes incoherent, as a long real session can be. The key events the

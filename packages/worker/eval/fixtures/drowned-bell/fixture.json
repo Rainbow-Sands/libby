@@ -1,6 +1,6 @@
 {
   "id": "drowned-bell",
-  "description": "Four-hour fantasy session for the long-session coverage check, from LIB Reliability's soak script. Children missing from a fishing village, a smuggler captain, a cult and a drowned bell. Twenty key events, five per hour: four the recap should mention, and a quote. Random filler between the handwritten beats keeps the transcript at a real session's length (about 75,000 tokens).",
+  "description": "Four-hour fantasy session for the long-session coverage check, from the four-hour soak test's script. Children missing from a fishing village, a smuggler captain, a cult and a drowned bell. Twenty-three key events across the hours, each hour with four plot beats the recap paragraph should mention (names and places are scored in the ledger only), and a quote. Random filler between the handwritten beats keeps the transcript at a real session's length (about 75,000 tokens).",
   "onDemand": true,
   "sessionStart": "2026-11-21T23:00:00.000Z",
   "members": [
@@ -179,8 +179,7 @@
         "description": "Marla Venn, the half-elf innkeeper of the Drowned Lantern, is introduced",
         "at": "0:13:00",
         "evidence": "Her name is Marla Venn",
-        "patterns": ["marla venn"],
-        "top": true
+        "patterns": ["marla venn"]
       },
       {
         "id": "drowned-lantern",
@@ -188,8 +187,7 @@
         "description": "The party goes to the Drowned Lantern tavern",
         "at": "0:09:00",
         "evidence": "The Drowned Lantern",
-        "patterns": ["drowned lantern"],
-        "top": true
+        "patterns": ["drowned lantern"]
       },
       {
         "id": "gorrin-brawl",
@@ -214,9 +212,9 @@
         "at": "0:49:00",
         "evidence": "Her name is Wren. She is nine",
         "patterns": [
-          "wren[^.]{0,80}(missing|vanish|disappear|taken|never came back)",
+          "wren[^.]{0,80}(missing|vanish\\w*|disappear\\w*|taken|never came back)",
           "(find|search for|look for|locate)[^.]{0,40}wren",
-          "tobin[^.]{0,80}sister"
+          "tobin[^.]{0,60}(beg\\w*|asks?|asked|plead\\w*)[^.]{0,60}(sister|wren)"
         ],
         "top": true
       },
@@ -232,6 +230,32 @@
           "speaker": "Brother Brannoc",
           "at": "0:09:00"
         }
+      },
+      {
+        "id": "rusk-named",
+        "kind": "quest",
+        "description": "Marla names Captain Rusk of the Gray Widow as the man with the eel tattoo",
+        "at": "0:14:00",
+        "evidence": "that would be Captain Rusk",
+        "patterns": [
+          "rusk[^.]{0,80}(eel|tattoo)",
+          "(eel|tattoo)[^.]{0,80}rusk",
+          "marla[^.]{0,40}\\bnames?\\b[^.]{0,40}rusk"
+        ],
+        "top": true
+      },
+      {
+        "id": "tobin-healed",
+        "kind": "event",
+        "description": "Brannoc heals Tobin, the fisherman hurt in the brawl",
+        "at": "0:49:00",
+        "evidence": "casts Cure Wounds",
+        "patterns": [
+          "(heal\\w*|cure\\w*|cast\\w* cure)[^.]{0,60}tobin",
+          "tobin[^.]{0,60}(healed|cured|wound\\w*)",
+          "(heal\\w*|cure\\w*|cast\\w* cure)[^.]{0,60}fisherman"
+        ],
+        "top": true
       },
       {
         "id": "overheard-plot",
@@ -256,14 +280,13 @@
         "evidence": "With Rusk down, the elemental",
         "patterns": [
           "captur\\w*[^.]{0,40}rusk",
-          "rusk[^.]{0,80}(captured|defeated|surrender\\w*|tied|subdued|on his knees|felled|beaten)",
-          "(defeat\\w*|fell|felled|subdu\\w*|drop\\w*)[^.]{0,30}rusk",
+          "rusk[^.]{0,80}(captured|defeated|surrender\\w*|subdued|on his knees|felled|beaten)",
+          "(defeat\\w*|fell|felled|subdu\\w*)[^.]{0,30}rusk",
           "rusk (is |was )?down",
           "rusk[^.]{0,40}(tied|bound)\\b",
           "\\b(tie|ties|tied|bind|binds|bound)[^.]{0,30}rusk",
           "hand\\w*[^.]{0,20}rusk[^.]{0,30}(over|to (sergeant|oda|pell))",
-          "rusk[^.]{0,20}(handed|turned) over",
-          "rusk (broke|breaks)\\b"
+          "rusk[^.]{0,20}(handed|turned) over"
         ],
         "top": true
       },
@@ -274,8 +297,8 @@
         "at": "1:40:00",
         "evidence": "You find a whalebone compass",
         "patterns": [
-          "whalebone compass",
-          "compass[^.]{0,60}(points?|pointing)[^.]{0,30}(sea|west)"
+          "(find|found|finds|discover\\w*|took|takes|take|pocket\\w*)[^.]{0,60}compass",
+          "compass[^.]{0,40}(found|taken|from rusk|in rusk|rusk's cabin)"
         ],
         "top": true
       },
@@ -311,7 +334,11 @@
         "description": "Councillor Marsh admits the Tidecallers took his daughter Elsie and offers 500 gold and the Cloak of the Manta Ray",
         "at": "2:14:00",
         "evidence": "The Tidecallers took my daughter",
-        "patterns": ["marsh[^.]{0,120}(daughter|elsie)", "(daughter|elsie)[^.]{0,120}marsh"],
+        "patterns": [
+          "(took|taken|kidnapp\\w*|stole|stolen|seized)[^.]{0,30}(his|marsh's|the councillor's) (own )?daughter",
+          "marsh[^.]{0,80}(admit\\w*|confess\\w*|wept|weeps|cried|cries|broke down|breaks down)[^.]{0,80}(daughter|elsie|tidecallers)",
+          "marsh[^.]{0,80}daughter[^.]{0,40}(taken|kidnapp\\w*|stolen|hostage)"
+        ],
         "top": true
       },
       {
@@ -333,8 +360,7 @@
         "description": "Old Tamsin, the lighthouse keeper, meets the party at her cottage",
         "at": "2:38:00",
         "evidence": "This is Old Tamsin",
-        "patterns": ["old tamsin", "tamsin[^.]{0,80}(lighthouse|keeper|cottage)"],
-        "top": true
+        "patterns": ["old tamsin", "tamsin[^.]{0,80}(lighthouse|keeper|cottage)"]
       },
       {
         "id": "tide-riddle",
@@ -343,11 +369,9 @@
         "at": "2:53:00",
         "evidence": "The answer is the tide",
         "patterns": [
-          "riddle[^.]{0,120}(tide|answer\\w*|solv\\w*)",
-          "(answer\\w*|solv\\w*)[^.]{0,60}riddle",
-          "(answer\\w*|guess\\w*)[^.]{0,40}\\bthe tide\\b",
           "\\bthe tide\\b[^.]{0,40}(answer|riddle)",
-          "riddle[^.]{0,80}(key|trapdoor|cellar)"
+          "(answer\\w*|guess\\w*|solv\\w*)[^.]{0,60}(riddle|\\bthe tide\\b)",
+          "riddle[^.]{0,60}\\(?\\bthe tide\\b"
         ],
         "top": true
       },
@@ -363,6 +387,19 @@
           "speaker": "Pip Tanglefoot",
           "at": "2:40:00"
         }
+      },
+      {
+        "id": "tamsin-vanishes",
+        "kind": "event",
+        "description": "Old Tamsin vanishes and her cottage is empty, as if no one had lived there for years",
+        "at": "2:55:00",
+        "evidence": "she is gone. The cottage is empty",
+        "patterns": [
+          "tamsin[^.]{0,80}(vanish\\w*|disappear\\w*|gone)",
+          "(vanish\\w*|disappear\\w*)[^.]{0,40}tamsin",
+          "(cottage|she)[^.]{0,40}(empty|abandoned)[^.]{0,40}(years|long)"
+        ],
+        "top": true
       },
       {
         "id": "brannoc-down",
