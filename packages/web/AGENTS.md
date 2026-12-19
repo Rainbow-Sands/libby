@@ -90,8 +90,10 @@ lists the unsuitable ones under "Probably won't work here", and only fills in a
 model on its own when exactly one suits the job. A passing Test connection is
 kept in memory on the server (`$lib/server/provider-tests`), keyed to the admin,
 the provider and the exact kind, base URL and API key; saving those same
-details within half an hour records the check as of when the test ran. The
-browser never vouches for a test.
+details within half an hour records the check as of when the test ran. Saving
+a different kind, base URL or key without such a test clears the last check,
+so the provider shows "Not tested"; other edits keep it. The browser never
+vouches for a test.
 
 The web service needs `S3_BUCKET_AUDIO` for manual ingestion and
 `S3_BUCKET_ARTIFACT` to read transcript/detailed-record tabs and Ask Libby

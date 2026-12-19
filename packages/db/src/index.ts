@@ -360,6 +360,7 @@ export {
   type AiAssignmentInput,
   type AiProviderConnection,
   type AiProviderInput,
+  type AiProviderPassedTest,
   type AiProviderSummary,
   type ResolvedAiModel,
 } from "./ai-settings.ts";
