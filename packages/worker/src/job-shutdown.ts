@@ -4,6 +4,9 @@ import type { ActiveJob } from "@rainbot/db";
 // a shutdown can hand them back to the queue (see releaseActiveJobs).
 export class ActiveJobs {
   readonly #jobs = new Map<string, ActiveJob>();
+  // Jobs a shutdown is handing back, so a handler that fails meanwhile knows
+  // its attempt was not spent.
+  readonly #released = new Set<string>();
 
   async run<T>(name: string, job: { id: string; retryCount: number }, handler: () => Promise<T>) {
     const key = `${name}:${job.id}`;
@@ -12,7 +15,21 @@ export class ActiveJobs {
       return await handler();
     } finally {
       this.#jobs.delete(key);
+      this.#released.delete(key);
     }
+  }
+
+  markReleased(jobs: ActiveJob[], released = true): void {
+    for (const job of jobs) {
+      const key = `${job.name}:${job.id}`;
+      if (!this.#jobs.has(key)) continue;
+      if (released) this.#released.add(key);
+      else this.#released.delete(key);
+    }
+  }
+
+  released(name: string, id: string): boolean {
+    return this.#released.has(`${name}:${id}`);
   }
 
   list(): ActiveJob[] {
@@ -62,10 +79,12 @@ export async function drainAndStop(deps: ShutdownDeps): Promise<void> {
       .filter((job) => !released.has(`${job.name}:${job.id}:${job.retryCount}`));
     if (remaining.length === 0) return;
     for (const job of remaining) released.add(`${job.name}:${job.id}:${job.retryCount}`);
+    deps.active.markReleased(remaining);
     try {
       const count = await deps.releaseActiveJobs(remaining);
       console.log(`[worker] released ${count} unfinished job(s) without spending an attempt`);
     } catch (error) {
+      deps.active.markReleased(remaining, false);
       console.error("[worker] could not release unfinished jobs:", error);
     }
   };

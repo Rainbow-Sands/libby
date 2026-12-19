@@ -188,12 +188,14 @@ function logAiWait(subject: string, failure: AiConfigurationError): void {
 const RETRY_LOG_MESSAGE_CHARS = 500;
 
 // What transcribeOne knows of the attempt beyond its retry count: the job's
-// own retry limit (pg-boss stores it on the job when it is sent), and the
-// worker's shutdown signal, which tells a job handed back by a shutdown from
-// one whose claim was lost.
+// own retry limit (pg-boss stores it on the job when it is sent), the
+// worker's shutdown signal, which tells a job stopped by a shutdown from one
+// whose claim was lost, and whether a shutdown released the job
+// (releaseActiveJobs), which spends no attempt.
 export interface TranscriptionAttempt {
   retryLimit?: number;
   shutdown?: AbortSignal;
+  released?: () => boolean;
 }
 
 // One line per clip attempt that spends a retry, and one when a clip that
@@ -201,7 +203,7 @@ export interface TranscriptionAttempt {
 // server from a healthy one without reading pg-boss's tables. Only the
 // error's status and message are logged, never audio or keys.
 function logTranscriptionRetry(
-  segment: SegmentForTranscription,
+  segment: { sessionId: string; segmentId: string },
   retryCount: number,
   retryLimit: number | undefined,
   failure: Error,
@@ -233,12 +235,32 @@ function logTranscriptionRecovered(segment: SegmentForTranscription, retryCount:
   );
 }
 
+// Every throw spends one of the clip's attempts, whatever threw (the
+// transcription server, storage or the database), so each is logged here,
+// once. A job a shutdown hands back spends none and is not logged.
 export async function transcribeOne(
   jobId: string,
   payload: TranscribeSegmentJob,
   signal?: AbortSignal,
   retryCount = 0,
   attempt: TranscriptionAttempt = {},
+): Promise<void> {
+  try {
+    await transcribeClip(jobId, payload, signal, retryCount);
+  } catch (error) {
+    const stoppedByShutdown = signal?.aborted && attempt.shutdown?.aborted;
+    if (!stoppedByShutdown && !attempt.released?.()) {
+      logTranscriptionRetry(payload, retryCount, attempt.retryLimit, asError(error));
+    }
+    throw error;
+  }
+}
+
+async function transcribeClip(
+  jobId: string,
+  payload: TranscribeSegmentJob,
+  signal: AbortSignal | undefined,
+  retryCount: number,
 ): Promise<void> {
   if (payload.jobId !== jobId) {
     throw new UnrecoverableTaskError(`Transcription job id mismatch: ${jobId}`);
@@ -252,9 +274,6 @@ export async function transcribeOne(
   if (!segment) return;
 
   let cleanup: () => Promise<void> = noCleanup;
-  // Set once the transcript is saved: a failure after that (ending the run's
-  // wait) is retried, but is not a failed transcription.
-  let transcribed = false;
   try {
     const target = await transcriptionModel(segment.campaignId);
     const materialized = await materializeAudio(segment);
@@ -267,7 +286,6 @@ export async function transcribeOne(
       segment.segmentId,
       transcript,
     );
-    transcribed = true;
     if (retryCount > 0) logTranscriptionRecovered(segment, retryCount);
     if (segment.runWaiting) await clearProcessingRunWait(segment.runId);
   } catch (error) {
@@ -342,13 +360,6 @@ export async function transcribeOne(
         errorMessage(failure),
       );
       return;
-    }
-    // A job stopped by a shutdown goes back to the queue without spending an
-    // attempt (releaseActiveJobs), so it is not a retry. One stopped because
-    // its claim was lost (a missed heartbeat) does spend one.
-    const shutDown = signal?.aborted && attempt.shutdown?.aborted;
-    if (!transcribed && !shutDown) {
-      logTranscriptionRetry(segment, retryCount, attempt.retryLimit, failure);
     }
     throw failure;
   } finally {
@@ -993,6 +1004,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
               transcribeOne(job.id, job.data, job.signal, job.retryCount, {
                 retryLimit: job.retryLimit,
                 shutdown: signal,
+                released: () => active.released(JOB_QUEUES.transcribeSegment, job.id),
               }),
             );
             return { id: job.id, status: "completed" as const };

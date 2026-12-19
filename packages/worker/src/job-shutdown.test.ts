@@ -86,6 +86,37 @@ describe("drainAndStop", () => {
     late.resolve();
   });
 
+  it("marks the jobs it hands back as released while their handlers finish", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const handler = deferred();
+    const { active, running, deps } = setup(handler.promise);
+    let duringRelease: boolean | undefined;
+    deps.releaseActiveJobs.mockImplementation(async (jobs: ActiveJob[]) => {
+      duringRelease = active.released("advance-processing-run", "job-1");
+      return jobs.length;
+    });
+
+    await drainAndStop(deps);
+
+    expect(duringRelease).toBe(true);
+    expect(active.released("advance-processing-run", "job-1")).toBe(true);
+    handler.resolve();
+    await running;
+    expect(active.released("advance-processing-run", "job-1")).toBe(false);
+  });
+
+  it("does not mark jobs released when releasing fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const handler = deferred();
+    const { active, deps } = setup(handler.promise);
+    deps.releaseActiveJobs.mockRejectedValue(new Error("connection lost"));
+
+    await drainAndStop(deps);
+
+    expect(active.released("advance-processing-run", "job-1")).toBe(false);
+    handler.resolve();
+  });
+
   it("still stops when releasing fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const handler = deferred();
