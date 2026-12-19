@@ -1,13 +1,14 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canCreateCampaigns, createCampaign } from "@rainbot/db";
 import { cleanName } from "$lib/server/campaign-access";
+import { loginHref } from "$lib/login";
 import type { Actions, PageServerLoad } from "./$types";
 
 const NOT_ALLOWED = "Creating campaigns needs an active subscription.";
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   if (!locals.user) {
-    throw redirect(303, `/auth/login?returnTo=${encodeURIComponent(url.pathname)}`);
+    throw redirect(303, loginHref(url));
   }
   if (!(await canCreateCampaigns(locals.user.id))) throw error(403, NOT_ALLOWED);
   return {};

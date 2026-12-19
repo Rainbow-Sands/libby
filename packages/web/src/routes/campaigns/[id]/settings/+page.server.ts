@@ -6,11 +6,12 @@ import {
   updateCampaignDetails,
 } from "@rainbot/db";
 import { cleanName, requireCampaignManager } from "$lib/server/campaign-access";
+import { loginHref } from "$lib/login";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) {
-    throw redirect(303, `/auth/login?returnTo=${encodeURIComponent(url.pathname)}`);
+    throw redirect(303, loginHref(url));
   }
   const [, settings, reminder, aiModels] = await Promise.all([
     requireCampaignManager(params.id, locals.user.id),

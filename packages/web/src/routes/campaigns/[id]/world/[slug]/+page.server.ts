@@ -8,10 +8,11 @@ import {
   listWorldSessions,
 } from "@rainbot/db";
 import { toWorldLinkPages } from "$lib/server/world";
+import { loginHref } from "$lib/login";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
-  if (!locals.user) throw redirect(303, "/");
+  if (!locals.user) throw redirect(303, loginHref(url));
 
   const [access, campaign, worldSessions] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),

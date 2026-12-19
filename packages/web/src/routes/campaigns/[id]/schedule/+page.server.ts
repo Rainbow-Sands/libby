@@ -13,6 +13,7 @@ import {
   skipCampaignRecapper,
 } from "@rainbot/db";
 import { requireCampaignManager as requireScheduleAccess } from "$lib/server/campaign-access";
+import { loginHref } from "$lib/login";
 import type { Actions, PageServerLoad } from "./$types";
 
 function formatSessionTime(instant: Date, timeZone: string): string {
@@ -36,7 +37,7 @@ function formatClockTime(instant: Date, timeZone: string): string {
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) {
-    throw redirect(303, `/auth/login?returnTo=${encodeURIComponent(url.pathname)}`);
+    throw redirect(303, loginHref(url));
   }
   const [, campaign, reminder, rotation] = await Promise.all([
     requireScheduleAccess(params.id, locals.user.id),

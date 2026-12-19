@@ -32,8 +32,10 @@ for workspace-wide conventions.
   session page shows only the live transcript (no tabs); when the stream
   completes it moves to `?tab=transcript`.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
-  linked from Discord's `/reminder`. Pages that need a login can redirect to
-  `/auth/login?returnTo=<path>`; the callback returns there (same-site paths only).
+  linked from Discord's `/reminder`. Pages that need a login redirect to
+  `loginHref(url)` (`$lib/login`), which is `/auth/login?returnTo=<path>`; the
+  callback returns there (same-site paths only). Login links built in the
+  browser pass `page.url`, so `#at-…` anchors survive sign-in.
 - `src/hooks.server.ts` — session cookie verification + theme injection.
 - `src/lib/server/` — `env.ts`, `session.ts` (HMAC cookie), `discord.ts` (OAuth).
 - `src/lib/components/`, `src/app.css`, `src/app.html`.
