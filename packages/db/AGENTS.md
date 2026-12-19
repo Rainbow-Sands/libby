@@ -94,6 +94,16 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   `.sql` files. Let `drizzle-kit` manage them; don't hand-edit. (If you must
   discard an _uncommitted, never-applied_ migration, delete its `.sql` +
   snapshot and revert the journal entry, then regenerate.)
+- `pnpm check:migrations` (`scripts/check-migrations.ts`, run in CI) catches
+  clashes between parallel PRs without a database: SQL files sharing a number
+  or skipping one, snapshots that fork from the same `prevId` or break the
+  id/prevId chain, a journal whose entries don't match the SQL files one to one
+  (order, `idx`, `tag`, rising `when`, since the migrator skips a migration
+  older than the newest applied one), and `schema.ts` changes with no
+  migration. It runs `drizzle-kit check`, then `drizzle-kit generate` into a
+  scratch copy of `drizzle/`: any file it would write, or a rename prompt it
+  cannot ask, is drift. To fix a clash, delete your migration's SQL, snapshot
+  and journal entry, rebase onto main, and run `db:generate` again.
 - In production, the `db-migrate` compose service runs `db:migrate` on deploy;
   this applies both Drizzle application migrations and pg-boss schema migrations.
 

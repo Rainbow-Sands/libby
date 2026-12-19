@@ -5,6 +5,7 @@
     "dev": "pnpm --parallel --recursive dev",
     "test": "pnpm --recursive test",
     "typecheck": "pnpm --recursive typecheck",
+    "check:migrations": "pnpm --filter @rainbot/db check:migrations",
     "format": "oxfmt",
     "format:fix": "oxfmt --write",
     "lint": "oxlint",
