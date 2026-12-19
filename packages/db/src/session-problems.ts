@@ -480,6 +480,29 @@ export function quietPendingWorldUpdateSql(): SQL<boolean> {
         and not ${laterSessionApplied})`;
 }
 
+// Whether the world chain is a "not-started" or "needs-recap" stop at the
+// session `sessionId` of `campaignId` (the chain's head, worldHeadSql), short
+// of the live-job check: the session has no world update, no run of the
+// campaign is in progress, and the chain last moved (`at`,
+// worldHeadActivitySql) STUCK_PROCESSING_MS ago or more. Such a stop is stuck
+// unless a world or backfill job is live for the campaign (liveWorldJobSql).
+// Reads no job table, so the empty world's note (getWorldProgress) asks it of
+// the head and looks at the job table only when it holds (world-stall-check.ts).
+export function quietWorldHeadSql(
+  sessionId: SQLWrapper,
+  campaignId: SQLWrapper,
+  at: SQLWrapper = worldHeadActivitySql(sessionId, campaignId),
+): SQL<boolean> {
+  return sql<boolean>`(not exists (
+      select 1 from ${worldUpdates} head_update where head_update.session_id = ${sessionId}
+    )
+    and not exists (
+      select 1 from ${sessions} active
+      where active.campaign_id = ${campaignId} and active.active_run_id is not null
+    )
+    and ${at} < ${stuckSince})`;
+}
+
 function stuckWorldUpdatesQuery() {
   const w = worldUpdates;
   const s = sessions;
@@ -508,12 +531,7 @@ function stuckWorldUpdatesQuery() {
       cross join lateral (${worldHeadQuery(sql`campaign.campaign_id`)}) head_session
       join ${s} on ${s.id} = head_session.id
       cross join lateral (select ${worldHeadActivitySql(s.id, sql`campaign.campaign_id`)} as at) head
-      where not exists (select 1 from ${w} where ${w.sessionId} = ${s.id})
-        and not exists (
-          select 1 from ${s} active
-          where active.campaign_id = campaign.campaign_id and active.active_run_id is not null
-        )
-        and head.at < ${stuckSince}
+      where ${quietWorldHeadSql(s.id, sql`campaign.campaign_id`, sql`head.at`)}
     )
     select candidates.*, ${handledWorldHeads.handledAt} as handled_at,
       ${handledWorldHeads.handledByUserId} as handled_by_user_id

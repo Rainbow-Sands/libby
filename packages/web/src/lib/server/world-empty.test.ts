@@ -35,6 +35,28 @@ function note(
   return { lines: result.lines.map(text), admin: text(result.adminLine) };
 }
 
+// A chain stopped before writing anything from Session 1 (getWorldProgress' stopped).
+function stopped(
+  stop: Partial<NonNullable<NonNullable<WorldProgress["writing"]>["stopped"]>> = {},
+  blockedBy: NonNullable<WorldProgress["writing"]>["blockedBy"] = null,
+): Partial<WorldProgress> {
+  return {
+    writing: {
+      sessionId: "s1",
+      waitingFor: null,
+      stalled: false,
+      blockedBy,
+      stopped: {
+        stage: "not-started",
+        handled: false,
+        hasRecap: true,
+        hasTranscript: true,
+        ...stop,
+      },
+    },
+  };
+}
+
 describe("emptyWorldNote", () => {
   it("tells a brand-new campaign its first session fills the world", () => {
     expect(note({}, { sessions: new Map() })).toEqual({
@@ -60,7 +82,13 @@ describe("emptyWorldNote", () => {
   it("says Libby is writing the first pages now", () => {
     expect(
       note({
-        writing: { sessionId: "s1", waitingFor: null, stalled: false, blockedBy: null },
+        writing: {
+          sessionId: "s1",
+          waitingFor: null,
+          stalled: false,
+          stopped: null,
+          blockedBy: null,
+        },
         unfinishedSessionId: "s2",
       }).lines,
     ).toEqual(["Libby is writing the first pages from [Session 1](s1) now."]);
@@ -68,14 +96,22 @@ describe("emptyWorldNote", () => {
 
   it("says Libby is writing the first pages only when nothing holds up the chain", () => {
     expect(
-      note({ writing: { sessionId: "s1", waitingFor: null, stalled: false, blockedBy: null } })
-        .lines[0],
+      note({
+        writing: {
+          sessionId: "s1",
+          waitingFor: null,
+          stalled: false,
+          stopped: null,
+          blockedBy: null,
+        },
+      }).lines[0],
     ).toContain("now.");
     const blocked = note({
       writing: {
         sessionId: "s1",
         waitingFor: null,
         stalled: false,
+        stopped: null,
         blockedBy: { sessionId: "s2", reason: "active-run" },
       },
     }).lines;
@@ -89,6 +125,7 @@ describe("emptyWorldNote", () => {
           sessionId: "s1",
           waitingFor: null,
           stalled: false,
+          stopped: null,
           blockedBy: { sessionId: "s2", reason: "active-run" },
         },
         unfinishedSessionId: "s2",
@@ -105,6 +142,7 @@ describe("emptyWorldNote", () => {
           sessionId: "s1",
           waitingFor: null,
           stalled: false,
+          stopped: null,
           blockedBy: { sessionId: "s1", reason: "active-run" },
         },
       }).lines,
@@ -120,6 +158,7 @@ describe("emptyWorldNote", () => {
           sessionId: "s1",
           waitingFor: "recaps_no_model",
           stalled: false,
+          stopped: null,
           blockedBy: { sessionId: "s1", reason: "needs-recap" },
         },
       }).lines,
@@ -135,6 +174,7 @@ describe("emptyWorldNote", () => {
           sessionId: "s1",
           waitingFor: "recaps_no_model",
           stalled: false,
+          stopped: null,
           blockedBy: null,
         },
       }).lines,
@@ -147,20 +187,27 @@ describe("emptyWorldNote", () => {
           sessionId: "s1",
           waitingFor: "recaps_unreachable",
           stalled: false,
+          stopped: null,
           blockedBy: null,
         },
       }).lines[0],
     ).toContain("can't reach the service that adds sessions to the world");
     expect(
       note({
-        writing: { sessionId: "s1", waitingFor: "recaps_busy", stalled: false, blockedBy: null },
+        writing: {
+          sessionId: "s1",
+          waitingFor: "recaps_busy",
+          stalled: false,
+          stopped: null,
+          blockedBy: null,
+        },
       }).lines[0],
     ).toContain("busy or answering slowly right now");
   });
 
   it("says Libby stopped partway through a stalled first session, never that she picks it back up", () => {
     const [line] = note({
-      writing: { sessionId: "s1", waitingFor: null, stalled: true, blockedBy: null },
+      writing: { sessionId: "s1", waitingFor: null, stalled: true, stopped: null, blockedBy: null },
     }).lines;
     expect(line).toBe(
       "Libby stopped partway through writing the first pages from [Session 1](s1). Libby is aware of this and looking into it. Its recap and transcript are safe.",
@@ -206,7 +253,7 @@ describe("emptyWorldNote", () => {
   it("never says She'll in a held line", () => {
     for (const waitingFor of ["recaps_no_model", "recaps_unreachable", "recaps_busy"] as const) {
       const [line] = note({
-        writing: { sessionId: "s1", waitingFor, stalled: false, blockedBy: null },
+        writing: { sessionId: "s1", waitingFor, stalled: false, stopped: null, blockedBy: null },
       }).lines;
       expect(line).toContain("Libby will");
       expect(line).not.toMatch(/She'll/);
@@ -222,12 +269,75 @@ describe("emptyWorldNote", () => {
   it("names a failed session beside the one being written", () => {
     expect(
       note({
-        writing: { sessionId: "s2", waitingFor: null, stalled: false, blockedBy: null },
+        writing: {
+          sessionId: "s2",
+          waitingFor: null,
+          stalled: false,
+          stopped: null,
+          blockedBy: null,
+        },
         failed: [{ sessionId: "s1", retry: "available" }],
       }).lines,
     ).toEqual([
       "Libby is writing the first pages from [Session 2](s2) now.",
       "Libby couldn't add [Session 1](s1?tab=world) to the world. Libby is aware of this and looking into it. Its recap and transcript are safe.",
     ]);
+  });
+  describe("a chain stopped before its first pages", () => {
+    it("says Libby stopped when the chain's job was lost, not that she is writing", () => {
+      expect(note(stopped(), { isAdmin: true })).toEqual({
+        lines: [
+          "Libby stopped before writing the first pages from [Session 1](s1). Libby is aware of this and looking into it. Its recap and transcript are safe.",
+        ],
+        admin: "You can use Restart this step on the [failures page](/admin/failures).",
+      });
+      expect(note(stopped()).admin).toBeNull();
+    });
+
+    it("says a session from before ledgers needs a new recap, and claims only what it has is safe", () => {
+      const needsRecap = stopped(
+        { stage: "needs-recap", hasRecap: false },
+        { sessionId: "s1", reason: "needs-recap" },
+      );
+      expect(note(needsRecap, { isAdmin: true })).toEqual({
+        lines: [
+          "Libby stopped before writing the first pages from [Session 1](s1), which needs a new recap first. Libby is aware of this and looking into it. Its transcript is safe.",
+        ],
+        admin: "You can use Rewrite old recaps on the [failures page](/admin/failures).",
+      });
+      expect(note(stopped({ stage: "needs-recap" })).lines[0]).toContain(
+        "Its recap and transcript are safe.",
+      );
+      expect(note(stopped({ hasTranscript: false })).lines[0]).toMatch(/Its recap is safe\.$/);
+      expect(note(stopped({ hasRecap: false, hasTranscript: false })).lines[0]).toMatch(
+        /looking into it\.$/,
+      );
+    });
+
+    it("says only that Libby is aware once an admin marked the stop handled", () => {
+      expect(
+        note(stopped({ stage: "needs-recap", handled: true, hasRecap: false }), { isAdmin: true }),
+      ).toEqual({
+        lines: [
+          "Libby stopped before writing the first pages from [Session 1](s1), which needs a new recap first. Libby is aware of this. Its transcript is safe.",
+        ],
+        admin: null,
+      });
+    });
+
+    it("offers admins both a failed update's Run again and the stop's restart", () => {
+      expect(
+        note(
+          {
+            ...stopped(),
+            writing: { ...stopped().writing!, sessionId: "s2" },
+            failed: [{ sessionId: "s1", retry: "available" }],
+          },
+          { isAdmin: true },
+        ).admin,
+      ).toBe(
+        "You can use Run again in [Session 1](s1)'s menu or on the [failures page](/admin/failures). You can use Restart this step on the [failures page](/admin/failures).",
+      );
+    });
   });
 });

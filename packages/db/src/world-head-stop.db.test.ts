@@ -1,0 +1,128 @@
+import { sql } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { db } from "./client.ts";
+import { enqueueCampaignBackfill, enqueueWorldUpdate, startJobQueue } from "./jobs.ts";
+import { listStuckWorldUpdates, markWorldHeadHandled } from "./session-problems.ts";
+import { DM, campaign, unstartedSession } from "./testing/world-fixtures.ts";
+import { lostWorldJobs } from "./world-stall-check.ts";
+import { getWorldProgress } from "./world-store.ts";
+
+// The empty world's note (getWorldProgress) for a chain stopped at a session
+// with no world update, by the failures page's own rule
+// (listStuckWorldUpdates' "not-started" and "needs-recap" stages): while the
+// failures page lists it stuck, nothing is writing it, so writing.stopped
+// says so; while the chain is waiting or a job is live, it is left as it was.
+
+const listedStage = async (sessionId: string) =>
+  (await listStuckWorldUpdates()).find((entry) => entry.sessionId === sessionId)?.stage ?? null;
+
+const withRecap = (sessionId: string) =>
+  db.execute(sql`update sessions set recap = 'The party met Marla.' where id = ${sessionId}`);
+
+describe("a world chain stopped at a session with no world update", () => {
+  it("says the chain stopped when its job was lost (not-started)", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2);
+    await withRecap(sessionId);
+    expect(await listedStage(sessionId)).toBe("not-started");
+    expect((await getWorldProgress(campaignId)).writing).toEqual({
+      sessionId,
+      waitingFor: null,
+      stalled: false,
+      blockedBy: null,
+      stopped: { stage: "not-started", handled: false, hasRecap: true, hasTranscript: true },
+    });
+  });
+
+  it("says the chain stopped at a session from before ledgers nothing is rewriting (needs-recap)", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2, { ledger: false });
+    expect(await listedStage(sessionId)).toBe("needs-recap");
+    expect((await getWorldProgress(campaignId)).writing).toEqual({
+      sessionId,
+      waitingFor: null,
+      stalled: false,
+      blockedBy: { sessionId, reason: "needs-recap" },
+      // It has a transcript but no recap, so the note says only the transcript is safe.
+      stopped: { stage: "needs-recap", handled: false, hasRecap: false, hasTranscript: true },
+    });
+
+    // An admin left it as it is: still stopped, now handled.
+    await markWorldHeadHandled(sessionId, DM);
+    expect((await getWorldProgress(campaignId)).writing?.stopped).toEqual({
+      stage: "needs-recap",
+      handled: true,
+      hasRecap: false,
+      hasTranscript: true,
+    });
+  });
+
+  it("leaves a legitimately waiting chain as it was", async () => {
+    // A run of the campaign in progress starts the chain when it ends.
+    const busy = await campaign();
+    const { sessionId: waiting } = await unstartedSession(busy, 2);
+    const { sessionId: other, runId } = await unstartedSession(busy, 0);
+    await db.execute(sql`update sessions set active_run_id = ${runId} where id = ${other}`);
+    await db.execute(
+      sql`update processing_runs set status = 'recapping', updated_at = now(), finished_at = null where id = ${runId}`,
+    );
+    expect(await listedStage(waiting)).toBeNull();
+    expect((await getWorldProgress(busy)).writing).toEqual({
+      sessionId: waiting,
+      waitingFor: null,
+      stalled: false,
+      blockedBy: { sessionId: other, reason: "active-run" },
+      stopped: null,
+    });
+
+    // It finished recently: the job it queued may still be on its way.
+    const recent = await campaign();
+    const { sessionId: fresh } = await unstartedSession(recent, 1, { hoursAgo: 1 });
+    expect(await listedStage(fresh)).toBeNull();
+    expect((await getWorldProgress(recent)).writing).toEqual({
+      sessionId: fresh,
+      waitingFor: null,
+      stalled: false,
+      blockedBy: null,
+      stopped: null,
+    });
+  });
+
+  it("leaves a chain with a live world job as it was", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2);
+    await startJobQueue();
+    await enqueueWorldUpdate({ campaignId });
+    expect(await listedStage(sessionId)).toBeNull();
+    expect((await getWorldProgress(campaignId)).writing).toEqual({
+      sessionId,
+      waitingFor: null,
+      stalled: false,
+      blockedBy: null,
+      stopped: null,
+    });
+
+    // Once the job is lost (and the memo's minute is up), it is stopped.
+    await db.execute(sql`update pgboss.job set state = 'failed', completed_on = now()`);
+    lostWorldJobs.clear();
+    expect(await listedStage(sessionId)).toBe("not-started");
+    expect((await getWorldProgress(campaignId)).writing?.stopped).toMatchObject({
+      stage: "not-started",
+    });
+  });
+
+  it("leaves a session from before ledgers with a live recap backfill as it was", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2, { ledger: false });
+    await startJobQueue();
+    await enqueueCampaignBackfill({ campaignId });
+    expect(await listedStage(sessionId)).toBeNull();
+    expect((await getWorldProgress(campaignId)).writing).toEqual({
+      sessionId,
+      waitingFor: null,
+      stalled: false,
+      blockedBy: { sessionId, reason: "needs-recap" },
+      stopped: null,
+    });
+  });
+});
