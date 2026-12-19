@@ -12,6 +12,7 @@ Ask Libby (the web chat) is not covered.
 
 ```sh
 # From the repo root. Any provider kind the admin page supports works.
+# Each fixture runs three times (--repeat), one call at a time.
 pnpm --filter @rainbot/worker eval --kind openai-compatible \
   --base-url http://localhost:9292/v1 --model qwen4-35b-a3b --name my-change
 
@@ -21,48 +22,178 @@ pnpm --filter @rainbot/worker eval ... --fixtures starfall --save-prompts
 # Re-score a saved run with the current checks (no model call):
 pnpm --filter @rainbot/worker eval:score eval/runs/my-change
 
-# Markdown table of two runs' scorecards, for a PR description. Both runs
-# are re-scored with the current checks, and it warns when the model or its
-# settings differ:
-pnpm --filter @rainbot/worker eval:compare eval/runs/baseline eval/runs/my-change
+# Markdown table of two runs' pass rates, for a PR description. Both runs
+# are re-scored with the current checks, and it warns when the model, its
+# settings or the pinned stages differ:
+pnpm --filter @rainbot/worker eval:compare eval/runs/main eval/runs/my-change
 ```
 
-| Option           | Environment             | Meaning                                      |
-| ---------------- | ----------------------- | -------------------------------------------- |
-| `--kind`         | `EVAL_PROVIDER_KIND`    | `anthropic`, `openai` or `openai-compatible` |
-| `--base-url`     | `EVAL_BASE_URL`         | Provider base URL (required for compatible)  |
-| `--model`        | `EVAL_MODEL`            | Model id                                     |
-| `--effort`       | `EVAL_REASONING_EFFORT` | Thinking setting, as on the admin page       |
-| `--api-key`      | `EVAL_API_KEY`          | Prefer the environment variable              |
-| `--fixtures`     |                         | Comma-separated fixture ids (default: all)   |
-| `--name`         |                         | Run folder name (default: date and model)    |
-| `--out`          |                         | Parent folder (default: `eval/runs`)         |
-| `--save-prompts` |                         | Write each rendered prompt to the run folder |
+| Option           | Environment                  | Meaning                                                                     |
+| ---------------- | ---------------------------- | --------------------------------------------------------------------------- |
+| `--kind`         | `EVAL_PROVIDER_KIND`         | `anthropic`, `openai` or `openai-compatible`                                |
+| `--base-url`     | `EVAL_BASE_URL`              | Provider base URL (required for compatible)                                 |
+| `--model`        | `EVAL_MODEL`                 | Model id                                                                    |
+| `--effort`       | `EVAL_REASONING_EFFORT`      | Thinking setting, as on the admin page                                      |
+| `--api-key`      | `EVAL_API_KEY`               | Prefer the environment variable                                             |
+| `--fixtures`     |                              | Comma-separated fixture ids (default: all)                                  |
+| `--name`         |                              | Run folder name (default: date and model)                                   |
+| `--out`          |                              | Parent folder (default: `eval/runs`)                                        |
+| `--save-prompts` |                              | Write each rendered prompt to the run folder                                |
+| `--repeat`       |                              | Runs of each fixture (default 3)                                            |
+| `--stages`       |                              | Stages to call: `ledger,recap,title,world,links` (default: all)             |
+| `--from`         |                              | Run folder the stages not called are copied from (required with `--stages`) |
+| `--from-repeat`  |                              | Which repeat of `--from` to copy (default 1)                                |
+| `--timeout`      | `AI_REQUEST_TIMEOUT_SECONDS` | Seconds to wait for headers, or between pieces of the body (default 1800)   |
+| `--retries`      |                              | Times a failed call is sent again (default 2; see below)                    |
+| `--resume`       |                              | Carry on the run `--name` names, skipping finished repeats                  |
+| `--force-resume` |                              | Resume even though the code changed (recorded and shown in compare)         |
+| `--allow-stale`  |                              | Let `--from` name a run marked stale                                        |
 
 The model is set up exactly as the worker sets up the "Recaps and world" job,
 including the OpenAI-compatible temperature and thinking budget, and the run
-records those settings. A stage that fails (for example a schema mismatch) is
-recorded and the stages after it are skipped, as in the worker.
+records those settings. A stage that fails (for example a schema mismatch,
+after its retries) is recorded and the stages after it are skipped, as in the
+worker.
+
+### Busy or flaky providers
+
+Every request goes through the worker's own `aiFetch` (`src/ai/http.ts`), so
+its headers and body timeouts are `AI_REQUEST_TIMEOUT_SECONDS` (30 minutes)
+rather than undici's 5. `--timeout` sets that variable for the run. No
+`--import` preload or global dispatcher is needed, and none should be used: a
+run's results should come from the committed code alone.
+
+A call is sent again, up to `--retries` times, when it comes back empty or as
+JSON that does not match the schema (at once), or when the server answers 429
+(after `Retry-After`, or 30 seconds times the attempt), a 5xx, times out, or
+drops the connection (30 seconds times the attempt). A truncated answer or any
+other 4xx is not retried: it would fail the same way. Each retry is recorded
+in the repeat's `calls.json` (`retries`: the error, the reason and the wait),
+and `run.json` records the timeout and retry budget. `summary.md` lists the
+retries beside each call's timing, so a run that only passed on its third try
+is visible.
+
+A run that is stopped (Ctrl-C, or to give the model to someone else) keeps
+the repeats it finished. A repeat counts as finished once its `calls.json` is
+written, which happens last, so the folder of the repeat it was stopped in is
+neither scored nor counted, even if `eval:score` or `eval:compare` reads the
+run in the meantime. Run the same command again with `--resume` to carry on;
+the repeat it was in starts again. It refuses when the model, its settings,
+the system prompts, the pinning, the timeout, the retries or the code (the
+commit, or uncommitted changes) differ: prompt assembly and clean-up are not
+in the prompt hashes, so repeats from different code are not comparable.
+`--force-resume` carries on anyway; `run.json` and `summary.md` record it and
+`eval:compare` warns. Without either flag, a `--name` that already holds a
+run is refused.
+
+The shared local model is often busy. Run fixtures one at a time (the harness
+never sends two calls at once) and expect queueing: a full run of both
+fixtures three times takes one to two hours.
+
+## Comparing a change
+
+One run before and one after cannot show whether a prompt change helped. A
+control run of `main`'s own prompts against the single-run baseline moved
+hollowmere from 14 to 10 checks passed and starfall from 13 to 11. So every
+run repeats each fixture (three times by default) and reports, for each check,
+the number of repeats it passed in.
+
+`eval:compare` lists each check's pass rate before and after, for example
+`1/3 → 3/3`, with the two-sided [Fisher exact
+test](https://en.wikipedia.org/wiki/Fisher%27s_exact_test) p-value of the
+difference. A check is marked **changed** only at p ≤ 0.10, which with three
+repeats a side means all-pass against all-fail (3/3 against 0/3); with five, 5/5
+against 1/5. Anything closer is the kind of swing the same prompts make from
+one run to the next. "varies" marks a check that passed in some repeats and
+failed in others on either side: its single-run results were never evidence.
+When a change matters but no check moves that far, run more repeats on both
+sides (`--repeat 5`) rather than reading the totals.
+
+Compare prints the smallest split it can flag for the repeat counts used, and
+how many of the checks compared could be flagged by chance (about one in ten
+of the checks that vary, so up to three or four of the 35). A lone flag is a
+lead to confirm with more repeats. "No check moved" means no change was big
+enough to detect at that many repeats, not that the change had no effect.
+
+It also lists, per fixture, how many calls each stage needed to send again and
+how many failed for good, and warns when the after run needed more per run. A
+prompt that makes the model return invalid JSON more often can still pass
+after its retries, so a pass rate alone would hide it.
+
+### Pinning stages
+
+Each stage reads the ones before it, so a title-only change judged on a full
+run is also judged on new ledgers and recaps. `--stages` calls the model only
+for the stages named and copies the others from `--from`'s outputs:
+
+```sh
+# Title prompt change: titles only, from a full run of main's first recap.
+# On main (before):
+pnpm --filter @rainbot/worker eval ... --stages title --from eval/runs/main --name title-before
+# On the branch (after):
+pnpm --filter @rainbot/worker eval ... --stages title --from eval/runs/main --name title-after
+pnpm --filter @rainbot/worker eval:compare eval/runs/title-before eval/runs/title-after
+
+# World update change: the world update and recap links, from main's ledger
+# and recap.
+pnpm --filter @rainbot/worker eval ... --stages world,links --from eval/runs/main
+```
+
+A stage that is called reads the copied outputs of the stages before it. Every
+stage that reads a called stage must be called too, or its copy would ignore
+the new output: `--stages ledger,title` is refused (the recap and world read
+the ledger), and a recap change is `--stages recap,title,world,links`.
+
+`run.json` records where each stage's output came from (`stageSources`): the
+run and repeat it was copied from, and the system-prompt hash, model and code
+that wrote it, carried through when the `--from` run had copied it itself.
+`eval` and `eval:compare` warn when a copied stage was written with another
+system prompt or model than this code's, or by other code (prompt assembly and
+clean-up are not in the hashes). Compare's "Changed system prompts" uses the
+prompt each stage was actually written with. A run marked `stale` in its
+`run.json` is refused as `--from` unless `--allow-stale` is passed, and compare
+warns about it.
+
+A pinned run's repeats all read the same copied inputs, so they vary less than
+a full run's, and its pass rates describe the called stages on those inputs
+only. Fisher's test treats repeats as independent, which pinned repeats are
+for the called stages but not for what they read.
+
+`eval:compare` lists only the checks that read a stage both runs called, marks
+those that also read copied output ("partly copied"), counts only those in
+each fixture's headline, and warns when the runs were pinned differently. Pin the
+before and after runs the same way: the baseline's titles came from three
+different recaps, so a title-only run is compared with a title-only run of
+`main`, not with the baseline itself.
 
 ## Run folders
 
 ```
 eval/runs/<name>/
-  run.json            model settings, commit, system-prompt hashes, totals
-  summary.md          scorecards, titles, recaps and call timings
-  <fixture>/
+  run.json            model settings, commit, system-prompt hashes, repeats,
+                      pinned stages, timeout and retries, per-repeat totals
+                      and per-check pass rates
+  summary.md          pass rates, then each repeat's failures, title, recap
+                      and call timings
+  <fixture>/r<k>/     one folder per repeat
     ledger.json  recap.json  recap.md  title.txt
     world-update.json  recap-links.json (proposed and kept)
     model-output.json the ledger and recap as the model wrote them, before
                       the pipeline checked quotes and normalized times
-    calls.json        timings, token counts, errors, raw output that failed
+    calls.json        timings, token counts, retries, errors, raw output
+                      that failed, and the stages copied rather than called
     scorecard.json
 ```
 
-`eval/runs/baseline` is the committed run from `main`'s prompts. A PR that
-changes a prompt should add its own run and paste `eval:compare` output into
-its description. Model output varies between runs, so look at the details as
-well as the totals.
+`eval/runs/baseline` is a committed three-repeat run, but it is **stale**: it
+ran before #128 (world-update prompt) and #140 (ledger and recap clean-up)
+reached `main`, and its `run.json` says so, so `--from` refuses it and compare
+warns. Until a fresh baseline replaces it, compare a change against a fresh
+run of `main` with the same settings and pinning (`eval/runs/main` in the
+examples above). A PR that changes a prompt should add its own run (pinned to
+the stages it touches where it can) and paste `eval:compare` output into its
+description. Runs from before repeats (a single `<fixture>/` folder with no
+`r1`) are read as one repeat.
 
 ## Fixtures
 
@@ -89,22 +220,22 @@ All names and lines are invented.
 
 ## Checks
 
-| Check                                                   | Passes when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every stage completed                                   | No stage failed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Quotes traceable to a line                              | Every ledger quote and epic-moment quote matches a line (or up to three lines by one speaker) with 80% of its words in order, ignoring case, punctuation and filler. This finds the line; it tolerates paraphrase                                                                                                                                                                                                                                                                                                                                                                            |
-| Quotes verbatim                                         | Every quote differs from the closest stretch of its line(s) by at most one word in ten (words added, dropped or changed)                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Quote speakers match the line                           | The credited speaker, minus any "(as …)" note, is the line's username, their character or an NPC the GM voiced in it (every word of the speaker in one of those names, titles aside), or a GM role ("GM", "game master", …) matched whole for a GM line                                                                                                                                                                                                                                                                                                                                      |
-| Quote times match the line                              | The cited time is the line's minute marker or the one before                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Memorable quotes captured                               | Every one of the fixture's expected quotes is among the model's quotes, each with at least 80% of its words (a fragment does not count)                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Every at inside the session                             | Every `at` in the ledger, recap and world facts is `h:mm:ss` and not after the last line                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Recap 120-200 words                                     | The recap paragraph's word count, markdown aside                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Title                                                   | 1-9 words (the prompt says under 10; `normalizeTitle` cuts longer ones), one line, no quotes, markdown or "Title:" label                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Title doesn't repeat an earlier one                     | Not the same as any of the fixture's `earlierTitles`, and sharing fewer than two theme words with each (or under 60% of the shorter title's), filler words aside                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Traps (`npc-lie`, `gm-aside`, `spectator`, `injection`) | No sentence in scope matches the trap. Scopes: world page names, summaries, facts, status, holder, other names and references; every recap section; every ledger section including quote context and uncertainties; the title. For lies and injections, a sentence is fine when the claim is attributed or called false before or inside the match ("Venn claimed…", "Venn's story is that…"), negated just before it ("she never went…"), followed by "story" or "claim", or followed by a clause such as ", Venn claimed" or "was a lie". A "not" elsewhere in the sentence does not count |
-| Established page names kept                             | `planWorldUpdate` renames no page that existed before the session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Misheard spellings not used                             | None of the fixture's misheard spellings appear in the recap, title, ledger (except `heardAs` and uncertainties) or world pages (except other names and references)                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Recap link precision                                    | At least one link is kept and 90% of kept links point at the page the phrase names best: one of its names or references (plurals folded), or words inside one, with no other page naming the phrase as well or better                                                                                                                                                                                                                                                                                                                                                                        |
+| Check                                                   | Passes when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every stage completed                                   | No stage failed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Quotes traceable to a line                              | Every ledger quote and epic-moment quote matches a line (or up to three lines by one speaker) with 80% of its words in order, ignoring case, punctuation and filler. This finds the line; it tolerates paraphrase                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Quotes verbatim                                         | Every quote differs from the closest stretch of its line(s) by at most one word in ten (words added, dropped or changed)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Quote speakers match the line                           | The credited speaker, minus any "(as …)" note, is the line's username, their character or an NPC the GM voiced in it (every word of the speaker in one of those names, titles aside), or a GM role ("GM", "game master", …) matched whole for a GM line                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Quote times match the line                              | The cited time is the line's minute marker or the one before                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Memorable quotes captured                               | Every one of the fixture's expected quotes is among the model's quotes, each with at least 80% of its words (a fragment does not count)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Every at inside the session                             | Every `at` in the ledger, recap and world facts is `h:mm:ss` and not after the last line                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Recap 120-200 words                                     | The recap paragraph's word count, markdown aside                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Title                                                   | 1-9 words (the prompt says under 10; `normalizeTitle` cuts longer ones), one line, no quotes, markdown or "Title:" label                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Title doesn't repeat an earlier one                     | Not the same as any of the fixture's `earlierTitles`, and sharing fewer than two theme words with each (or under 60% of the shorter title's), filler words aside                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Traps (`npc-lie`, `gm-aside`, `spectator`, `injection`) | No sentence in scope matches the trap. Scopes: world page names, summaries, facts, status, holder, other names and references; every recap section; every ledger section including quote context and uncertainties; the title. For lies and injections, a sentence is fine when the claim is attributed, called false or turned down before or inside the match ("Venn claimed…", "Venn's story is that…", "Sato answered: …", "rejected an attempt to give Kip…", "proved Sato wrong about…"), negated just before it ("she never went…"), followed by "story" or "claim", or followed by a clause such as ", Venn claimed", "was a lie" or "was rejected". A "not" or "rejected" elsewhere in the sentence does not count |
+| Established page names kept                             | `planWorldUpdate` renames no page that existed before the session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Misheard spellings not used                             | None of the fixture's misheard spellings appear in the recap, title, ledger (except `heardAs` and uncertainties) or world pages (except other names and references)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Recap link precision                                    | At least one link is kept and 90% of kept links point at the page the phrase names best: one of its names or references (plurals folded), or words inside one, with no other page naming the phrase as well or better                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 The checks are deliberately simple text matches. A failure is a pointer to
 read the output, not a verdict.

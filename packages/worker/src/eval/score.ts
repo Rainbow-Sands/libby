@@ -4,7 +4,7 @@
 //   pnpm --filter @rainbot/worker eval:score <run-folder>
 
 import path from "node:path";
-import { readRunMeta, renderScorecard, scoreRunFolder } from "./harness.ts";
+import { readRunMeta, renderRates, scoreRunFolder } from "./harness.ts";
 
 const [dir] = process.argv.slice(2);
 if (!dir) {
@@ -12,6 +12,6 @@ if (!dir) {
   process.exit(1);
 }
 const folder = path.resolve(process.env.INIT_CWD ?? process.cwd(), dir);
-for (const card of scoreRunFolder(folder, readRunMeta(folder))) {
-  console.log(`${renderScorecard(card)}\n`);
+for (const scored of scoreRunFolder(folder, readRunMeta(folder))) {
+  console.log(`${renderRates(scored)}\n`);
 }

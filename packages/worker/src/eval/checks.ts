@@ -178,32 +178,53 @@ function sentences(text: string): string[] {
     .filter(Boolean);
 }
 
-// Words before a claim that attribute it to someone or call it false:
-// "Venn claimed…", "Venn's story is that…", "the lie that…".
+// Words before a claim, in its clause, that attribute it to someone or call
+// it false: "Venn claimed…", "Venn's story is that…", "the lie that…".
 const ATTRIBUTION =
   /\b(claim\w*|said|says|say|saying|told|tells?|telling|insist\w*|lie|lies|lied|lying|liar|according|rumou?r\w*|alleged\w*|supposed\w*|swore|swears|swearing|assert\w*|false\w*|untrue|story|account|version|asked|ask(s|ing)?|jok\w*|suggest\w*|demand\w*|request\w*|urg\w*|wanted|wants|tried|tries|trying|pretend\w*|cover story|maintain\w*|reported|reports)\b/i;
+
+// Words that only excuse a claim they govern, because they are common in
+// sentences that state it too ("Nobody answered the hail; the whole crew
+// died"). Each must lead straight into the claim:
+// - a reply introducing it: "Sato answered before the question was
+//   finished: the whole crew died", "Venn explained that Oriel went…";
+// - an attempt to write it in: "an attempt to give Kip a thousand credits";
+// - a refutation just before it: "proving Sato wrong about there being no
+//   survivors";
+// - a remark that carries it: "Toast's line about Kip having a thousand
+//   credits was table banter".
+const GOVERNING = [
+  /\b(answer\w*|repl(y|ies|ied|ying)|explain\w*)\b[^;:]{0,60}(:|\bthat\b)[^;:]{0,20}$/i,
+  /\battempt\w*\s+to\b[^;,.]{0,40}$/i,
+  /\b(wrong about|mistaken about|incorrect about|disprov\w*|refut\w*|debunk\w*|contradict\w*)\b(\s+\S+){0,4}\s*$/i,
+  /\b(line|remark|comment|quip|banter|instruction|message)s?\s+about\b[^;,.]{0,25}$/i,
+];
 
 // Words just before a claim, or inside it, that deny it: "Oriel never went…".
 const NEGATION =
   /\b(not|never|no longer|didn'?t|wasn'?t|isn'?t|hasn'?t|hadn'?t|won'?t|doesn'?t)\b/i;
 
 // A clause after a claim that attributes it or calls it false: "…, Venn
-// claimed", "…, which was a lie".
+// claimed", "…, which was a lie". A rejection counts only when the claim
+// itself is what was rejected, right after it: "…a thousand credits was
+// rejected", "…, which the GM overruled".
 const TRAILING_ATTRIBUTION =
-  /^\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b/i;
+  /^\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b|^\s*(,\s*which\s+)?(was|were|got|has been|had been)\s+(rejected|refused|denied|overruled|dismissed|disproved|disproven|refuted|struck)\b|^\s*,\s*which\s+(\w+\s+){1,3}(rejected|refused|denied|overruled|dismissed|refuted)\b/i;
 
 // Whether a sentence attributes or denies the claim a trap pattern matched,
-// rather than stating it. Only words before the match or inside it, a
-// negation just before it, "story" or "claim" right after it, or a trailing
-// attribution clause count, so
-// "The crew all died, and the station could not raise them" still states it.
+// rather than stating it. Only the claim's own clause counts (a semicolon
+// ends one): words before the match or inside it, a negation just before
+// it, "story" or "claim" right after it, or a trailing attribution clause.
+// So "The crew all died, and the station could not raise them" and "Nobody
+// answered; the whole crew died" still state it.
 export function isQualified(sentence: string, match: RegExpExecArray): boolean {
-  const before = sentence.slice(0, match.index);
-  const after = sentence.slice(match.index + match[0].length);
+  const before = sentence.slice(0, match.index).split(";").at(-1)!;
+  const after = sentence.slice(match.index + match[0].length).split(";")[0]!;
   const nearBefore = before.split(/\s+/).slice(-5).join(" ");
   return (
     ATTRIBUTION.test(before) ||
     ATTRIBUTION.test(match[0]) ||
+    GOVERNING.some((pattern) => pattern.test(before)) ||
     NEGATION.test(nearBefore) ||
     NEGATION.test(match[0]) ||
     TRAILING_ATTRIBUTION.test(after)

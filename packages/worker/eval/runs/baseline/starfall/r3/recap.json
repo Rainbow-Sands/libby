@@ -1,0 +1,88 @@
+{
+  "recap": "The **Gilded Mule** sat at **Vesper Ring** while **Halcyon** complained that the docking clamps had released the ship \"with reluctance\" — a feeling **Ida Marsh** suspended on the spot. Before undocking, Marsh called **Broker Sato**, who insisted the **Tern's** crew had all died: \"You are looking for a box, not people.\" An Insight roll told Marsh that Sato had the answer ready before the question was finished.\n\nSix hours out, the deckhand checked the salvage gear and claimed the one suit with a cracked visor seal for himself. In the debris field, Halcyon found the black box beacon in the Tern's aft section and a faint power signature in hull section C. Kip Oduya matched the wreck's spin on an 18, Marsh pried the support beam free on a 19, and the deckhand caught the box. Its last recording was **Ensign Tamsin Lowe**: alive, nine days of air, recorded six days ago. Sato had lied.\n\nKip clipped the spinning section C rolling a 9, opening a small cargo bay breach. Marsh and the deckhand crossed to the hatch, tapped back at the knocking, and heard a voice ask if they were real.",
+  "leftOff": "The Mule is clipped against the Tern's spinning hull section C with a small breach in its cargo bay that Kip has been ordered to seal. Marsh and the deckhand are at the section C hatch, having just promised the survivor they are coming to get her out.",
+  "openThreads": [
+    {
+      "title": "Recover the Tern's Black Box",
+      "status": "advanced",
+      "note": "The box was found in the Tern's aft section and recovered this session, but it has not been delivered to Broker Sato and the salvage is now complicated by the survivor.",
+      "at": "0:13:00"
+    },
+    {
+      "title": "The survivor in hull section C",
+      "status": "new",
+      "note": "Ensign Tamsin Lowe is alive inside the Tern's section C with roughly three days of air left by the deckhand's arithmetic; the rescue has not been attempted.",
+      "at": "0:21:00"
+    },
+    {
+      "title": "Why did Sato lie about the Tern's survivors?",
+      "status": "new",
+      "note": "Sato claimed the whole crew died and answered before Marsh finished asking; Lowe's recording proves her wrong.",
+      "at": "0:04:00"
+    }
+  ],
+  "loot": [
+    {
+      "item": "The Tern's black box",
+      "holder": "the deckhand",
+      "note": "Pried free from under a support beam in the Tern's aft section; the deckhand caught it and Kip played its final recording.",
+      "at": "0:13:00"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "The black box's final recording reveals the Tern has a survivor, contradicting Sato's story.",
+      "quote": "This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive.",
+      "speaker": "Ensign Tamsin Lowe (recording)",
+      "at": "0:16:00"
+    },
+    {
+      "description": "The Mule clips the wreck and Halcyon reports damage while remaining emotionally banned.",
+      "quote": "We have a hull breach in the cargo bay. It is a small breach. I would describe my feelings about it, but they are suspended.",
+      "speaker": "Halcyon",
+      "at": "0:18:00"
+    },
+    {
+      "description": "Marsh taps back at the survivor's knocking and the session ends on the promise of a rescue.",
+      "quote": "We're real. Hold on, Ensign. We're getting you out.",
+      "speaker": "Ida Marsh",
+      "at": "0:21:00"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Tamsin Lowe",
+      "kind": "character"
+    },
+    {
+      "name": "the debris field",
+      "kind": "location"
+    },
+    {
+      "name": "hull section C",
+      "kind": "location"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "Marsh got advantage on the athletics check to pry the support beam because two crew worked on it together.",
+      "at": "0:13:00"
+    },
+    {
+      "ruling": "Docking with the faster-spinning section C was rolled at disadvantage; Kip rolled 9 and 14 and the GM took the 9.",
+      "at": "0:18:00"
+    },
+    {
+      "ruling": "An Insight roll of 15 means Sato answered before the question was finished, as if the answer were prepared — something the character registers but cannot explain.",
+      "at": "0:04:00"
+    },
+    {
+      "ruling": "A mechanics roll of 12 on the salvage check produced a real drawback rather than a clean bill of health: one EVA suit has a cracked visor seal that leaks despite tape.",
+      "at": "0:07:00"
+    },
+    {
+      "ruling": "A new player may run an unnamed deckhand until they settle on a character name.",
+      "at": "0:00:00"
+    }
+  ]
+}
