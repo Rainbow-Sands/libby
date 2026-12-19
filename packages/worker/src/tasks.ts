@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
 import { UnrecoverableTaskError } from "./errors.ts";
+import { isRetryableTranscriptionStatus } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM, TITLE_SYSTEM } from "./prompts.ts";
 import { stripCodeFence, normalizeTitle } from "./text.ts";
@@ -132,9 +133,11 @@ export async function transcribeSegment(
     const responseBody = (await res.text()).trim();
     const detail = responseBody ? `: ${responseBody}` : "";
     const message = `Transcription server returned ${res.status} ${res.statusText} for model ${modelLabel(target)}${detail}`;
-    if (res.status >= 400 && res.status < 500) {
+    if (!isRetryableTranscriptionStatus(res.status)) {
       throw new UnrecoverableTaskError(message);
     }
+    // pg-boss retries with its queue backoff. It cannot delay a single retry
+    // by Retry-After, and waiting here would hold the whole transcription batch.
     throw new Error(message);
   }
 
