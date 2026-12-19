@@ -369,10 +369,13 @@ export function toWorldUpdateView(
   };
 }
 
-// A session whose world update is stuck: pending, held or retrying, with no
-// world job left to wake it. The failures page restarts the campaign's world
-// chain (restartStuckWorldUpdate), refused if the update moved since the page
-// loaded, a world job is alive, or the world's ordering rules say no.
+// A campaign's world chain that stopped with no world job left to wake it,
+// listed by the session it stopped at: one whose world update is pending,
+// held or retrying ("pending"), one it never started ("not-started"), or one
+// from before session notes whose recap must be rewritten first
+// ("needs-recap"). The failures page restarts the chain there
+// (restartStuckWorldUpdate), refused if it moved since the page loaded, a
+// world job is alive, or the world's ordering rules say no.
 export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): ProblemView {
   const session = {
     title: update.sessionTitle,
@@ -380,6 +383,8 @@ export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): Pro
     startedAt: update.sessionStartedAt,
   };
   const title = sessionTitle(session);
+  const waiting = `Later sessions of ${update.campaignName} wait behind it.`;
+  const stuck = STUCK_WORLD_TEXT[update.stage];
   return {
     key: `world-stuck:${update.sessionId}`,
     kind: "world-stuck",
@@ -392,14 +397,14 @@ export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): Pro
     sessionStartedAt: update.sessionStartedAt,
     at: update.at,
     step: "Updating the world",
-    reason: `Libby hasn't made progress adding this session to the world for ${sinceLabel(update.at, now)}, and no job is working on it now. The worker may have stopped or lost its job. Later sessions of ${update.campaignName} wait behind it.`,
+    reason: `${stuck.reason(sinceLabel(update.at, now))} ${waiting}`,
     error: update.error,
     retry: {
       action: "restartStuckWorld",
       formAction: "?/restartStuckWorld",
       fields: { sessionId: update.sessionId, lastProgress: String(update.at.getTime()) },
-      label: "Restart this step",
-      confirm: `Pick up adding "${title}" to ${update.campaignName}'s world again? This is refused if a world job for the campaign is still queued or running.`,
+      label: stuck.label,
+      confirm: stuck.confirm(title, update.campaignName),
     },
     worldRetry: false,
     fix: null,
@@ -408,6 +413,37 @@ export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): Pro
     handledBy: null,
   };
 }
+
+const STUCK_WORLD_TEXT: Record<
+  StuckWorldUpdate["stage"],
+  {
+    reason: (since: string) => string;
+    label: string;
+    confirm: (title: string, campaign: string) => string;
+  }
+> = {
+  pending: {
+    reason: (since) =>
+      `Libby hasn't made progress adding this session to the world for ${since}, and no job is working on it now. The worker may have stopped or lost its job.`,
+    label: "Restart this step",
+    confirm: (title, campaign) =>
+      `Pick up adding "${title}" to ${campaign}'s world again? This is refused if a world job for the campaign is still queued or running.`,
+  },
+  "not-started": {
+    reason: (since) =>
+      `Libby should have started adding this session to the world ${since} ago, but no job is working on it. The worker may have stopped or lost its job before it began.`,
+    label: "Restart this step",
+    confirm: (title, campaign) =>
+      `Start adding "${title}" to ${campaign}'s world? This is refused if a world job for the campaign is still queued or running.`,
+  },
+  "needs-recap": {
+    reason: (since) =>
+      `This session is from before session notes, so Libby has to rewrite its recap before adding it to the world. Nothing has been rewriting it for ${since}.`,
+    label: "Rewrite the recap",
+    confirm: (title, campaign) =>
+      `Rewrite the recap of "${title}" so Libby can add it to ${campaign}'s world? Its new recap replaces the old one, and the world carries on once it's done.`,
+  },
+};
 
 // Sessions already listed as failed or stuck (a run, or a world update).
 // Their holds are left out, so no session is listed twice (a failed session

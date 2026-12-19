@@ -137,7 +137,10 @@ for workspace-wide conventions.
   (`listStuckWorldUpdates`) is "World update stuck", with "Restart this
   step" (`restartStuckWorld`, calling `restartStuckWorldUpdate`, which says
   why it refuses); it hides that session's world hold and is never marked
-  handled.
+  handled. A chain stopped at a session with no world update is listed the
+  same way, worded by its `stage`: never started ("Restart this step"), or a
+  session from before session notes whose recap must be rewritten first
+  ("Rewrite the recap", which starts that rewrite).
   World updates that gave up (`listFailedWorldUpdates`) are their own kind,
   "World update failed", listed even beside a failure of the same session's
   run. "Run again" shows only when `retry` is `available` and posts

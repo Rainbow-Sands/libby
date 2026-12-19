@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
-import { db } from "./client.ts";
+import { db, type DatabaseTransaction } from "./client.ts";
 import type { ProcessingRunStatus } from "./domain.ts";
 import {
   JOB_QUEUES,
@@ -15,10 +15,18 @@ import {
   startJobQueue,
 } from "./jobs.ts";
 import type { TranscribeSegmentJob } from "./jobs.ts";
+import { beginInferenceRegeneration } from "./processing-runs.ts";
 import { stuckRunRetryJobId, stuckSpeakerDetectionRetryJobId } from "./processing-state.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { processingRuns, sessionSegments, sessions, worldUpdates } from "./schema.ts";
-import { STUCK_PROCESSING_MS, STUCK_RECORDING_MS, worldWaitingSql } from "./session-problems.ts";
+import {
+  STUCK_PROCESSING_MS,
+  STUCK_RECORDING_MS,
+  worldHeadActivitySql,
+  worldHeadSql,
+  worldNeedsRecapSql,
+  worldWaitingSql,
+} from "./session-problems.ts";
 import { waitingTracks } from "./tracks.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
@@ -219,6 +227,9 @@ export async function restartStuckRun(
 export type StuckWorldUpdateRestart =
   // The campaign's world chain was queued again.
   | { kind: "restarted"; campaignId: string }
+  // The chain stopped at a session from before session ledgers ("needs-recap"):
+  // its recap is being rewritten, and the chain carries on when that run ends.
+  | { kind: "recap-started"; campaignId: string; runId: string }
   // The update moved since the page loaded, or is no longer pending.
   | { kind: "moved" }
   // The chain is waiting on something else: a run of the campaign in
@@ -232,8 +243,9 @@ export type StuckWorldUpdateRestart =
   // has been applied since, or the session itself is not finished.
   | { kind: Exclude<WorldUpdateRetry, "available"> };
 
-// Wakes a campaign's world chain whose pending update (held or retrying)
-// lost its job, as listStuckWorldUpdates lists it. `lastProgressMs` is the
+// Wakes a campaign's world chain that stopped, as listStuckWorldUpdates lists
+// it: at a pending update (held or retrying) that lost its job, or at a
+// session with no world update yet (restartWorldHead, below). `lastProgressMs` is the
 // time the failures page showed (the update's updated_at); the restart only
 // happens while that is still the update's newest change, more than
 // STUCK_PROCESSING_MS ago, and pg-boss has no live world job for the
@@ -257,7 +269,7 @@ export async function restartStuckWorldUpdate(
       .select({ campaignId: worldUpdates.campaignId })
       .from(worldUpdates)
       .where(eq(worldUpdates.sessionId, sessionId));
-    if (!current) return { kind: "moved" };
+    if (!current) return restartWorldHead(tx, sessionId, lastProgressMs);
     const { campaignId } = current;
     // Under the world lock no later session is applied, and no hand edit
     // writes, between the checks and the restart.
@@ -300,6 +312,77 @@ export async function restartStuckWorldUpdate(
       .where(eq(worldUpdates.sessionId, sessionId));
     return { kind: "restarted", campaignId };
   });
+}
+
+// Wakes a campaign's world chain that stopped at a session with no world
+// update yet ("not-started" or "needs-recap" in listStuckWorldUpdates), by
+// the same rules as listing it: under the world lock, only while that session
+// is still the one the chain takes next (worldHeadSql) with no world update,
+// no run of the campaign is in progress, the chain's last move is still the
+// one the page showed (worldHeadActivitySql) and more than
+// STUCK_PROCESSING_MS ago, and pg-boss has no live world job for the
+// campaign.
+//
+// A session the chain passes or writes from its ledger gets the campaign's
+// world job, which takes it next, in order. A session from before ledgers
+// gets the one step a recap backfill would take for it: its recap is
+// rewritten (an inference run, as startInferenceRegeneration starts one),
+// and that run queues the world job when it finishes. Either way a second
+// click finds the job or the run and does nothing.
+async function restartWorldHead(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  lastProgressMs: number,
+): Promise<StuckWorldUpdateRestart> {
+  const [session] = await tx
+    .select({ campaignId: sessions.campaignId })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId));
+  if (!session) return { kind: "moved" };
+  const { campaignId } = session;
+  await lockWorld(tx, campaignId);
+  // Raw SQL, so every column names its table: the shared fragments' subqueries
+  // have columns of the same names.
+  const activity = worldHeadActivitySql(sql`${sessions}.id`, sql`${sessions}.campaign_id`);
+  const [head] = await tx.execute<{
+    is_head: boolean;
+    has_update: boolean;
+    active_run: boolean;
+    needs_recap: boolean;
+    last_progress_ms: number;
+    stuck: boolean;
+  }>(sql`
+    select ${sessions}.id = ${worldHeadSql(sql`${sessions}.campaign_id`)} as is_head,
+      exists (
+        select 1 from ${worldUpdates} update_row where update_row.session_id = ${sessions}.id
+      ) as has_update,
+      exists (
+        select 1 from ${sessions} active
+        where active.campaign_id = ${sessions}.campaign_id and active.active_run_id is not null
+      ) as active_run,
+      ${worldNeedsRecapSql} as needs_recap,
+      (extract(epoch from ${activity}) * 1000)::float8 as last_progress_ms,
+      ${activity} < (now() at time zone 'UTC') - make_interval(secs => ${STUCK_PROCESSING_MS / 1000}) as stuck
+    from ${sessions}
+    where ${sessions}.id = ${sessionId}
+    for update of ${sessions}
+  `);
+  if (!head || !head.is_head || head.has_update) return { kind: "moved" };
+  if (head.active_run) return { kind: "waiting" };
+  if (!head.stuck) return { kind: "moved" };
+  if (Math.floor(head.last_progress_ms) !== Math.floor(lastProgressMs)) return { kind: "moved" };
+
+  const jobs = await findWorldJobs(tx, campaignId);
+  if (jobs.live > 0) return { kind: "live-job" };
+  await cancelUnfinishedWorldJobs(tx, campaignId);
+  if (head.needs_recap) {
+    const runId = randomUUID();
+    await beginInferenceRegeneration(tx, sessionId, runId);
+    return { kind: "recap-started", campaignId, runId };
+  }
+  // As in restartStuckWorldUpdate: a duplicate means a job is waiting after all.
+  if (!(await enqueueWorldUpdate({ campaignId }, 0, tx))) return { kind: "live-job" };
+  return { kind: "restarted", campaignId };
 }
 
 export type LostRecordingStop =

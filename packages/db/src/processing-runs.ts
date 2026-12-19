@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import type { SessionArtifactRef, SessionArtifactWrite } from "./artifacts.ts";
-import { db } from "./client.ts";
+import { db, type DatabaseTransaction } from "./client.ts";
 import type {
   AiWaitReason,
   NotificationStatus,
@@ -445,42 +445,51 @@ export async function exhaustProcessingRun(
 export async function startInferenceRegeneration(sessionId: string): Promise<string> {
   await startJobQueue();
   const runId = randomUUID();
-  await db.transaction(async (tx) => {
-    const [session] = await tx
-      .select({ activeRunId: sessions.activeRunId })
-      .from(sessions)
-      .where(eq(sessions.id, sessionId))
-      .for("update");
-    if (!session) throw new Error(`Session ${sessionId} was not found`);
-    if (session.activeRunId) throw new Error(`Session ${sessionId} is already being processed`);
-    const [transcriptArtifact] = await tx
-      .select({ id: sessionArtifacts.id })
-      .from(sessionArtifacts)
-      .where(
-        and(
-          eq(sessionArtifacts.sessionId, sessionId),
-          eq(sessionArtifacts.kind, "transcript"),
-          eq(sessionArtifacts.isCurrent, true),
-        ),
-      )
-      .limit(1);
-    if (!transcriptArtifact) throw new Error(`Session ${sessionId} has no transcript`);
-
-    await tx.insert(processingRuns).values({
-      id: runId,
-      sessionId,
-      kind: "inference",
-      status: "summarizing",
-      sourceTranscriptArtifactId: transcriptArtifact.id,
-      ...laterRunNotification(sessionId),
-    });
-    await tx
-      .update(sessions)
-      .set({ activeRunId: runId, status: laterRunSessionStatus("summarizing") })
-      .where(eq(sessions.id, sessionId));
-    await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, runId);
-  });
+  await db.transaction((tx) => beginInferenceRegeneration(tx, sessionId, runId));
   return runId;
+}
+
+// startInferenceRegeneration inside the caller's transaction, which must
+// have started the job queue: the run, the session's active run and the
+// run's first job commit together.
+export async function beginInferenceRegeneration(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  runId: string,
+): Promise<void> {
+  const [session] = await tx
+    .select({ activeRunId: sessions.activeRunId })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId))
+    .for("update");
+  if (!session) throw new Error(`Session ${sessionId} was not found`);
+  if (session.activeRunId) throw new Error(`Session ${sessionId} is already being processed`);
+  const [transcriptArtifact] = await tx
+    .select({ id: sessionArtifacts.id })
+    .from(sessionArtifacts)
+    .where(
+      and(
+        eq(sessionArtifacts.sessionId, sessionId),
+        eq(sessionArtifacts.kind, "transcript"),
+        eq(sessionArtifacts.isCurrent, true),
+      ),
+    )
+    .limit(1);
+  if (!transcriptArtifact) throw new Error(`Session ${sessionId} has no transcript`);
+
+  await tx.insert(processingRuns).values({
+    id: runId,
+    sessionId,
+    kind: "inference",
+    status: "summarizing",
+    sourceTranscriptArtifactId: transcriptArtifact.id,
+    ...laterRunNotification(sessionId),
+  });
+  await tx
+    .update(sessions)
+    .set({ activeRunId: runId, status: laterRunSessionStatus("summarizing") })
+    .where(eq(sessions.id, sessionId));
+  await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, runId);
 }
 
 export async function reconcilePendingJobs(): Promise<void> {

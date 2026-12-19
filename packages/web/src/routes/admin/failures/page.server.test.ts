@@ -769,6 +769,7 @@ describe("stuck world updates", () => {
     sessionStartedAt: new Date("2026-12-10T15:00:00Z"),
     campaignId: "c1",
     campaignName: "The Salt Crown",
+    stage: "pending" as const,
     at: new Date("2026-12-11T02:00:00Z"),
     waitingFor: "recaps_busy",
     error: "Home GPU/qwen is busy (429)",
@@ -821,6 +822,57 @@ describe("stuck world updates", () => {
     expect(view!.reason).not.toMatch(/admin|Libby team|notified/i);
     expect(data.outages.busyHeld).toEqual([]);
     expect(data.counts.open).toBe(1);
+  });
+
+  // The chain stopped at a session with no world update: its job was lost
+  // before the first attempt, or the session needs its recap rewritten.
+  it("lists a chain stopped where it never started, or at a recap to rewrite", async () => {
+    const now = Date.now();
+    const unstarted = {
+      ...stuck,
+      stage: "not-started" as const,
+      at: new Date(now - 3 * 60 * 60 * 1000),
+      waitingFor: null,
+      error: null,
+      attempts: 0,
+    };
+    const needsRecap = {
+      ...unstarted,
+      sessionId: "old-session",
+      stage: "needs-recap" as const,
+      at: new Date(now - 4 * 60 * 60 * 1000),
+    };
+    db.listStuckWorldUpdates.mockResolvedValue([unstarted, needsRecap]);
+    const data = (await load(event(ADMIN))) as Data;
+    const [first, second] = data.problems;
+    expect(first).toMatchObject({
+      key: `world-stuck:${stuck.sessionId}`,
+      kind: "world-stuck",
+      retry: { formAction: "?/restartStuckWorld", label: "Restart this step" },
+    });
+    expect(first!.reason).toMatch(/^Libby should have started adding this session to the world/);
+    expect(first!.reason).toMatch(/Later sessions of The Salt Crown wait behind it\.$/);
+    expect(second).toMatchObject({
+      key: "world-stuck:old-session",
+      retry: { label: "Rewrite the recap" },
+    });
+    expect(second!.reason).toMatch(/Libby has to rewrite its recap before adding it to the world/);
+    for (const view of data.problems) {
+      expect(view.reason).not.toMatch(/admin|Libby team|notified/i);
+    }
+    expect(data.counts.open).toBe(2);
+  });
+
+  it("says when it started rewriting a recap", async () => {
+    db.restartStuckWorldUpdate.mockResolvedValue({
+      kind: "recap-started",
+      campaignId: "c1",
+      runId: "r1",
+    });
+    expect(await actions.restartStuckWorld(event(ADMIN, form))).toMatchObject({
+      restarted: `world-stuck:${stuck.sessionId}`,
+      message: expect.stringMatching(/^Libby is rewriting that session's recap/),
+    });
   });
 
   it("restarts one with the progress the page showed, refused to all but a site admin", async () => {

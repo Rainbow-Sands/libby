@@ -162,6 +162,12 @@ export const actions: Actions = {
           restarted: `world-stuck:${sessionId}`,
           message: "Libby picked that session's world update up again.",
         };
+      case "recap-started":
+        return {
+          restarted: `world-stuck:${sessionId}`,
+          message:
+            "Libby is rewriting that session's recap, and adds it to the world once it's done.",
+        };
       case "moved":
         return fail(409, { message: MOVED_MESSAGE });
       case "waiting":

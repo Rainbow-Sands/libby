@@ -252,6 +252,164 @@ describe("stuck world updates", () => {
   });
 });
 
+// A finished session whose run ended `hoursAgo` hours back, with a current
+// transcript (and a ledger unless it is from before ledgers), and no world
+// update: the world chain stops here when the job that should take it next
+// was lost, or, for a session from before ledgers, on purpose until its
+// recap is rewritten.
+async function unstartedSession(
+  campaignId: string,
+  daysAgo: number,
+  options: { ledger?: boolean; hoursAgo?: number } = {},
+) {
+  const sessionId = await session(campaignId, daysAgo);
+  const runId = randomUUID();
+  const ended = sql`(now() at time zone 'UTC') - make_interval(hours => ${options.hoursAgo ?? 3})`;
+  await db.execute(sql`
+    insert into processing_runs (id, session_id, kind, status, created_at, updated_at, finished_at)
+    values (${runId}, ${sessionId}, 'recording', 'done', ${ended}, ${ended}, ${ended})`);
+  const kinds = options.ledger === false ? ["transcript"] : ["transcript", "session_ledger"];
+  for (const kind of kinds) {
+    await db.execute(sql`
+      insert into session_artifacts (session_id, generated_by_run_id, kind, bucket, object_key,
+        content_type, byte_size, sha256, is_current)
+      values (${sessionId}, ${runId}, ${kind}, 'artifacts', ${`${sessionId}/${kind}.json`},
+        'application/json', 1, ${"0".repeat(64)}, true)`);
+  }
+  return { sessionId, runId };
+}
+
+const activeRunOf = async (sessionId: string) =>
+  (
+    await row<{ active_run_id: string | null }>(
+      sql`select active_run_id from sessions where id = ${sessionId}`,
+    )
+  ).active_run_id;
+
+describe("a world chain stopped at a session with no world update", () => {
+  it("is listed by that session, counted once, and restarts the chain there", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2);
+    const [stuck, ...rest] = await listStuckWorldUpdates();
+    expect(rest).toEqual([]);
+    expect(stuck).toMatchObject({
+      sessionId,
+      campaignId,
+      stage: "not-started",
+      sessionNumber: 1,
+      waitingFor: null,
+      error: null,
+      attempts: 0,
+    });
+    expect(await countOpenSessionProblems()).toBe(1);
+
+    expect(await restartStuckWorldUpdate(sessionId, stuck!.at.getTime() - 1000)).toEqual({
+      kind: "moved",
+    });
+    expect(await restartStuckWorldUpdate(sessionId, stuck!.at.getTime())).toEqual({
+      kind: "restarted",
+      campaignId,
+    });
+    expect([...(await worldJobs(campaignId))]).toEqual([
+      expect.objectContaining({ state: "created" }),
+    ]);
+    expect(await listed(sessionId)).toBe(false);
+    // The same restart sent again finds the job alive and does nothing.
+    expect(await restartStuckWorldUpdate(sessionId, stuck!.at.getTime())).toEqual({
+      kind: "live-job",
+    });
+    expect(await worldJobs(campaignId)).toHaveLength(1);
+  });
+
+  // The chain takes the earlier session first, so a later session's held
+  // update is not where it is stuck.
+  it("is listed by the earlier session ahead of a later held update", async () => {
+    const { campaignId, sessionId: later } = await heldWorld();
+    const { sessionId: earlier } = await unstartedSession(campaignId, 3);
+    expect((await listStuckWorldUpdates()).map((entry) => entry.sessionId)).toEqual([earlier]);
+    expect(await listed(later)).toBe(false);
+  });
+
+  it("passes over sessions the world settled and applied", async () => {
+    const campaignId = await campaign();
+    const { sessionId: applied } = await unstartedSession(campaignId, 3);
+    expect(
+      await record(
+        campaignId,
+        applied,
+        update([page("Marla", "npc", null, ["Marla appeared."], "A ferrywoman.")]),
+        noRecap,
+      ),
+    ).toBe("recorded");
+    await db.execute(sql`
+      update world_updates set updated_at = (now() at time zone 'UTC') - interval '3 hours'
+      where session_id = ${applied}`);
+    const { sessionId: next } = await unstartedSession(campaignId, 1);
+    expect((await listStuckWorldUpdates()).map((entry) => entry.sessionId)).toEqual([next]);
+  });
+
+  it("rewrites the recap of a session from before ledgers, then waits for it", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2, { ledger: false });
+    const [stuck] = await listStuckWorldUpdates();
+    expect(stuck).toMatchObject({ sessionId, stage: "needs-recap" });
+
+    const restart = await restartStuckWorldUpdate(sessionId, stuck!.at.getTime());
+    expect(restart).toEqual({ kind: "recap-started", campaignId, runId: expect.any(String) });
+    const runId = (restart as { runId: string }).runId;
+    expect(await activeRunOf(sessionId)).toBe(runId);
+    expect(
+      await row<{ count: number }>(sql`
+        select count(*)::int as count from pgboss.job
+        where name = ${JOB_QUEUES.advanceProcessingRun} and data->>'runId' = ${runId}`),
+    ).toEqual({ count: 1 });
+    // No world job yet: the run queues it when it finishes.
+    expect(await worldJobs(campaignId)).toHaveLength(0);
+    // The chain now waits for that run, so it is not listed, and a second
+    // click starts nothing.
+    expect(await listed(sessionId)).toBe(false);
+    expect(await restartStuckWorldUpdate(sessionId, stuck!.at.getTime())).toEqual({
+      kind: "waiting",
+    });
+  });
+
+  it("is not listed while the chain is legitimately waiting", async () => {
+    // A run of the campaign in progress starts the chain when it ends.
+    const busy = await campaign();
+    const { sessionId: waiting } = await unstartedSession(busy, 2);
+    const { sessionId: other, runId } = await unstartedSession(busy, 0);
+    await db.execute(sql`update sessions set active_run_id = ${runId} where id = ${other}`);
+    await db.execute(
+      sql`update processing_runs set status = 'recapping', updated_at = now(), finished_at = null where id = ${runId}`,
+    );
+
+    // The next session is not finished: it failed, so the world passes it,
+    // and there is nothing after it.
+    const unfinished = await campaign();
+    await session(unfinished, 2, "failed");
+
+    // It finished recently: the job it queued may still be on its way.
+    const recent = await campaign();
+    const { sessionId: fresh } = await unstartedSession(recent, 1, { hoursAgo: 1 });
+
+    // A world job is queued for it.
+    const queued = await campaign();
+    const { sessionId: withJob } = await unstartedSession(queued, 1);
+    await worldJob(queued, "created");
+
+    expect(await listStuckWorldUpdates()).toEqual([]);
+    expect(await countOpenSessionProblems()).toBe(0);
+    expect(await restartStuckWorldUpdate(waiting, Date.now())).toEqual({ kind: "waiting" });
+    expect(await restartStuckWorldUpdate(fresh, Date.now())).toEqual({ kind: "moved" });
+    const [{ at }] = [
+      await row<{ at: number }>(sql`
+        select (extract(epoch from finished_at) * 1000)::float8 as at from processing_runs
+        where session_id = ${withJob}`),
+    ];
+    expect(await restartStuckWorldUpdate(withJob, at)).toEqual({ kind: "live-job" });
+  });
+});
+
 describe("a world update's give-up clock", () => {
   // An ordinary failure ends the hold's reason but not its time, as for runs:
   // held again before the update is applied, the give-up clock (heldTooLong)

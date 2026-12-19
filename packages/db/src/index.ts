@@ -232,6 +232,7 @@ export {
   reopenWorldUpdate,
   type HandledWorldUpdate,
   type SessionProblem,
+  type StuckWorldStage,
   type StuckWorldUpdate,
 } from "./session-problems.ts";
 export {
