@@ -66,6 +66,9 @@ for workspace-wide conventions.
   sign-in.
 - `src/hooks.server.ts` — session cookie verification + theme injection.
 - `src/lib/server/` — `env.ts`, `session.ts` (HMAC cookie), `discord.ts` (OAuth).
+- `src/lib/dates.ts` — `formatDateTime`, how a page writes when something
+  happened ("Dec 19, 2026, 9:42 p.m."); world page history shows it in a
+  `<time datetime>` for each session revision and each Ask Libby edit.
 - `src/lib/components/`, `src/app.css`, `src/app.html`.
 
 ## Checks

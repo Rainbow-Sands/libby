@@ -4,6 +4,7 @@
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import LinkedText from "$lib/components/LinkedText.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
+  import { formatDateTime } from "$lib/dates";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import {
     KIND_LABELS,
@@ -73,6 +74,10 @@
 </script>
 
 <svelte:head><title>{content?.name ?? "World page"} — {data.campaign.name}</title></svelte:head>
+
+{#snippet when(at: Date)}
+  <time class="when" datetime={at.toISOString()}>{formatDateTime(at)}</time>
+{/snippet}
 
 {#snippet sentence(parts: MentionSentence)}
   <q>{#each parts as part, index (index)}{#if part.mention}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</q>
@@ -308,15 +313,16 @@
                       href={worldPageHref(data.campaign.id, detail.slug, entry.sessionId)}
                       title={sessionLabel(entry.sessionId)}>{shortSession(entry.sessionId)}</a
                     >
-                    <span>{historyNote(entry)}{#if current && data.asOf}&nbsp;· viewing{/if}</span>
+                    <span
+                      >{historyNote(entry)}{#if current && data.asOf}&nbsp;· viewing{/if}
+                      {@render when(entry.writtenAt)}</span
+                    >
                   </li>
                 {:else if item.edit}
                   {@const entry = item.edit}
                   <li class="edit">
-                    <time class="n" datetime={entry.at.toISOString()}
-                      >{entry.action === "undone" ? "Undo" : "Edit"}</time
-                    >
-                    <span>{entry.text}</span>
+                    <span class="n">{entry.action === "undone" ? "Undo" : "Edit"}</span>
+                    <span>{entry.text} {@render when(entry.at)}</span>
                   </li>
                 {/if}
               {/each}
@@ -615,6 +621,12 @@
   }
   .history li.current span {
     font-weight: 600;
+  }
+  .history .when {
+    display: block;
+    font-size: 0.8em;
+    font-weight: 400;
+    color: var(--ink-soft);
   }
   @container (max-width: 820px) {
     .page-grid {
