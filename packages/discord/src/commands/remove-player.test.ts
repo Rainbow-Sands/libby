@@ -41,7 +41,11 @@ function fakeCommand(campaign: string, player: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  db.getCampaignMeta.mockResolvedValue({ guildId: "guild-1", dmId: "dm-1" });
+  db.getCampaignMeta.mockResolvedValue({
+    guildId: "guild-1",
+    name: "Curse of Strahd",
+    dmId: "dm-1",
+  });
   db.getCampaignCast.mockResolvedValue([
     { userId: "111", username: "alice", characterName: "Ireena" },
     { userId: "222", username: "bob", characterName: "Ismark" },
@@ -58,7 +62,11 @@ describe("/remove-player autocomplete", () => {
   });
 
   it("suggests nobody to a caller who isn't the campaign's DM", async () => {
-    db.getCampaignMeta.mockResolvedValue({ guildId: "guild-1", dmId: "someone-else" });
+    db.getCampaignMeta.mockResolvedValue({
+      guildId: "guild-1",
+      name: "Curse of Strahd",
+      dmId: "someone-else",
+    });
     const interaction = fakeAutocomplete({ name: "player", value: "" }, CAMPAIGN);
 
     await removePlayer.autocomplete(interaction as unknown as AutocompleteArg);

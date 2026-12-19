@@ -84,14 +84,14 @@ export interface CampaignMember {
   characterName: string | null;
 }
 
-// Lightweight lookup for command authorization: which guild owns the campaign
-// and who is its DM. Returns null if the campaign does not exist.
+// Lightweight lookup for command authorization: which guild owns the campaign,
+// what it is called and who is its DM. Returns null if the campaign does not exist.
 export async function getCampaignMeta(
   campaignId: string,
-): Promise<{ guildId: string | null; dmId: string | null } | null> {
+): Promise<{ guildId: string | null; name: string; dmId: string | null } | null> {
   const [[campaign], [dm]] = await Promise.all([
     db
-      .select({ guildId: campaigns.guildId })
+      .select({ guildId: campaigns.guildId, name: campaigns.name })
       .from(campaigns)
       .where(eq(campaigns.id, campaignId))
       .limit(1),
@@ -103,7 +103,7 @@ export async function getCampaignMeta(
   ]);
   if (!campaign) return null;
 
-  return { guildId: campaign.guildId, dmId: dm?.userId ?? null };
+  return { guildId: campaign.guildId, name: campaign.name, dmId: dm?.userId ?? null };
 }
 
 export interface CampaignCastMember {

@@ -4,13 +4,15 @@ import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, isCampaignId } from "./autocomple
 import { privately } from "./replies.ts";
 
 // Validates that the interaction targets a campaign in this guild that the
-// caller is the DM of. On failure it replies with the reason and returns null;
-// on success it returns the campaign metadata.
+// caller is the DM of. On failure it replies privately with the reason and
+// returns null; on success it returns the campaign metadata. These commands are
+// visible to every member, so this check is what keeps them DM-only. `action`
+// finishes the refusal: "Only the DM of <campaign> can <action>."
 export async function requireDmOfCampaign(
   interaction: ChatInputCommandInteraction,
   campaignId: string,
-  action = "manage players",
-): Promise<{ guildId: string | null; dmId: string | null } | null> {
+  action: string,
+): Promise<{ guildId: string | null; name: string; dmId: string | null } | null> {
   if (campaignId === NO_CAMPAIGN_VALUE) {
     await interaction.reply(privately(NO_CAMPAIGN_REPLY));
     return null;
@@ -21,7 +23,7 @@ export async function requireDmOfCampaign(
     return null;
   }
   if (meta.dmId !== interaction.user.id) {
-    await interaction.reply(privately(`Only the campaign's DM can ${action}.`));
+    await interaction.reply(privately(`Only the DM of **${meta.name}** can ${action}.`));
     return null;
   }
   return meta;

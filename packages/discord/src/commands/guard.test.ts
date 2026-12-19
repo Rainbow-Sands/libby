@@ -20,10 +20,18 @@ beforeEach(() => {
 
 describe("requireDmOfCampaign", () => {
   it("privately rejects a campaign from another server", async () => {
-    db.getCampaignMeta.mockResolvedValue({ guildId: "guild-2", dmId: "player-1" });
+    db.getCampaignMeta.mockResolvedValue({
+      guildId: "guild-2",
+      name: "Curse of Strahd",
+      dmId: "player-1",
+    });
     const interaction = fakeInteraction();
 
-    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, CAMPAIGN);
+    const meta = await requireDmOfCampaign(
+      interaction as unknown as GuardInteraction,
+      CAMPAIGN,
+      "add players",
+    );
 
     expect(meta).toBeNull();
     expect(interaction.reply).toHaveBeenCalledWith({
@@ -33,25 +41,41 @@ describe("requireDmOfCampaign", () => {
   });
 
   it("privately rejects a caller who isn't the DM", async () => {
-    db.getCampaignMeta.mockResolvedValue({ guildId: "guild-1", dmId: "dm-1" });
+    db.getCampaignMeta.mockResolvedValue({
+      guildId: "guild-1",
+      name: "Curse of Strahd",
+      dmId: "dm-1",
+    });
     const interaction = fakeInteraction();
 
-    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, CAMPAIGN);
+    const meta = await requireDmOfCampaign(
+      interaction as unknown as GuardInteraction,
+      CAMPAIGN,
+      "add players",
+    );
 
     expect(meta).toBeNull();
     expect(interaction.reply).toHaveBeenCalledWith({
-      content: "Only the campaign's DM can manage players.",
+      content: "Only the DM of **Curse of Strahd** can add players.",
       flags: MessageFlags.Ephemeral,
     });
   });
 
   it("returns the campaign for its DM without replying", async () => {
-    db.getCampaignMeta.mockResolvedValue({ guildId: "guild-1", dmId: "player-1" });
+    db.getCampaignMeta.mockResolvedValue({
+      guildId: "guild-1",
+      name: "Curse of Strahd",
+      dmId: "player-1",
+    });
     const interaction = fakeInteraction();
 
-    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, CAMPAIGN);
+    const meta = await requireDmOfCampaign(
+      interaction as unknown as GuardInteraction,
+      CAMPAIGN,
+      "add players",
+    );
 
-    expect(meta).toEqual({ guildId: "guild-1", dmId: "player-1" });
+    expect(meta).toEqual({ guildId: "guild-1", name: "Curse of Strahd", dmId: "player-1" });
     expect(interaction.reply).not.toHaveBeenCalled();
   });
 
@@ -61,6 +85,7 @@ describe("requireDmOfCampaign", () => {
     const meta = await requireDmOfCampaign(
       interaction as unknown as GuardInteraction,
       "no-linked-campaign",
+      "add players",
     );
 
     expect(meta).toBeNull();
@@ -77,6 +102,7 @@ describe("requireDmOfCampaign", () => {
     const meta = await requireDmOfCampaign(
       interaction as unknown as GuardInteraction,
       "Curse of Strahd",
+      "add players",
     );
 
     expect(meta).toBeNull();

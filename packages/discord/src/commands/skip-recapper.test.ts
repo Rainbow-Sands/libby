@@ -28,7 +28,11 @@ function fakeCommand() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  db.getCampaignMeta.mockResolvedValue({ guildId: "guild-1", dmId: "dm-1" });
+  db.getCampaignMeta.mockResolvedValue({
+    guildId: "guild-1",
+    name: "Curse of Strahd",
+    dmId: "dm-1",
+  });
   db.getCampaignAccess.mockResolvedValue({ isMember: true });
 });
 
