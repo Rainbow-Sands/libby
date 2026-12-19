@@ -2,6 +2,7 @@
 // model, so they can be re-run on a saved run after a check changes.
 
 import { TITLE_MAX_WORDS } from "../text.ts";
+import { commonWords, findQuote, QUOTE_MATCH_THRESHOLD, quoteTokens } from "../quotes.ts";
 import {
   formatElapsed,
   nameKey,
@@ -59,115 +60,15 @@ export interface CheckContext {
 
 // ── Text helpers ─────────────────────────────────────────────────────────────
 
-const FILLER = new Set(["um", "uh", "uhm", "umm", "uhh", "er", "erm", "ah", "hmm", "mm"]);
-
-// Lowercase words without punctuation, accents or filler, for comparing a
-// quote with what was said.
-export function quoteTokens(text: string): string[] {
-  return text
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[\u2018\u2019']/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .split(" ")
-    .filter((word) => word && !FILLER.has(word));
-}
-
-// Length of the longest common subsequence of two word lists.
-function commonWords(a: string[], b: string[]): number {
-  let previous = Array.from({ length: b.length + 1 }, () => 0);
-  for (const word of a) {
-    const current = [0];
-    for (let j = 0; j < b.length; j++) {
-      current.push(word === b[j] ? previous[j] + 1 : Math.max(previous[j + 1], current[j]));
-    }
-    previous = current;
-  }
-  return previous[b.length];
-}
-
-// Word-level edit distance between a quote and the closest stretch of what
-// was said: words added, dropped or changed inside the quoted stretch all
-// count, while the words before and after it are free.
-export function quoteDistance(quote: string[], said: string[]): number {
-  let previous = Array.from({ length: said.length + 1 }, () => 0);
-  for (let i = 1; i <= quote.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= said.length; j++) {
-      current.push(
-        Math.min(
-          previous[j - 1] + (quote[i - 1] === said[j - 1] ? 0 : 1),
-          previous[j] + 1,
-          current[j - 1] + 1,
-        ),
-      );
-    }
-    previous = current;
-  }
-  return Math.min(...previous);
-}
-
-// A lenient match finds the line a quote came from; it tolerates paraphrase.
-export const QUOTE_MATCH_THRESHOLD = 0.8;
-
-// A verbatim quote may differ from what was said by one word in ten, for
-// stutters and repeated words the ledger prompt allows cleaning up.
-export function verbatimAllowance(words: number): number {
-  return Math.floor(words / 10);
-}
-
-export interface QuoteMatch {
-  // The first matched line, and every line in the match.
-  line: ScriptLine;
-  lines: ScriptLine[];
-  // Share of the quote's words found in order in the line(s).
-  ratio: number;
-  // Word edits between the quote and the closest stretch of the line(s).
-  distance: number;
-  // True when distance is within verbatimAllowance.
-  verbatim: boolean;
-  // Words in the matched line(s); ties go to the tightest match.
-  size: number;
-}
-
-// The line a quote came from: the best in-order word overlap with one line,
-// or with up to three consecutive lines by the same speaker, when at least
-// QUOTE_MATCH_THRESHOLD of the quote's words are there.
-export function findQuote(quote: string, lines: ScriptLine[]): QuoteMatch | null {
-  const words = quoteTokens(quote);
-  if (!words.length) return null;
-  let best: QuoteMatch | null = null;
-  lines.forEach((line, index) => {
-    let said: string[] = [];
-    const window: ScriptLine[] = [];
-    for (let k = index; k < Math.min(lines.length, index + 3); k++) {
-      if (lines[k].userId !== line.userId) break;
-      window.push(lines[k]);
-      said = [...said, ...quoteTokens(lines[k].text)];
-      const share = commonWords(words, said) / words.length;
-      const distance = quoteDistance(words, said);
-      const current = best as QuoteMatch | null;
-      if (
-        !current ||
-        share > current.ratio ||
-        (share === current.ratio && distance < current.distance) ||
-        (share === current.ratio && distance === current.distance && said.length < current.size)
-      ) {
-        best = {
-          line,
-          lines: [...window],
-          ratio: share,
-          distance,
-          verbatim: distance <= verbatimAllowance(words.length),
-          size: said.length,
-        };
-      }
-    }
-  });
-  const found = best as QuoteMatch | null;
-  return found && found.ratio >= QUOTE_MATCH_THRESHOLD ? found : null;
-}
+// Quote matching is shared with the pipeline's own quote check.
+export {
+  findQuote,
+  QUOTE_MATCH_THRESHOLD,
+  quoteDistance,
+  quoteTokens,
+  verbatimAllowance,
+  type QuoteMatch,
+} from "../quotes.ts";
 
 // What a GM may be credited as. Matched whole, never word by word.
 const GM_NAMES = new Set(

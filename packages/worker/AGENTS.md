@@ -184,6 +184,19 @@ relays as a 503 is not held, and covers errors from inside the stream too. Its m
 and is what the web app's `describeSessionFailure` reads to tell admins to
 pick a model with a larger context, then run it again.
 
+After each of the first two calls, `quotes.ts` checks the quotes against the
+transcript (`verifyLedgerQuotes`, `verifyRecapQuotes`; no model call). A
+quote is kept only when a line, or up to three consecutive lines by one
+speaker, holds 80% of its words in order and differs by at most one word in
+five, ignoring case, punctuation, filler and curly quotes. A kept quote takes
+that line's exact elapsed time and its speaker: a player's character, the
+username of anyone without one, and for the GM the model's speaker (the NPC)
+unless it names someone else at the table, else "GM". A ledger quote that
+matches nothing is dropped; an epic moment keeps its description and loses
+the quote and speaker. Any other `at` past the last line is cut back to it in
+the ledger (which requires one) and cleared in the recap. The eval's quote
+checks share the same matching.
+
 ### World updates
 
 After a run completes, the worker enqueues `update-campaign-world`, another

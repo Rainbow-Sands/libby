@@ -33,6 +33,7 @@ import {
   type WorldPageState,
 } from "@rainbot/db";
 import { unresolvedQuests, type SessionMaterial } from "../record-pipeline.ts";
+import { quoteSource } from "../quotes.ts";
 
 export const FIXTURES_DIR = fileURLToPath(new URL("../../eval/fixtures/", import.meta.url));
 
@@ -296,5 +297,10 @@ export function fixtureMaterial(fixture: Fixture): SessionMaterial {
     world,
     corrections: fixture.corrections,
     quests: unresolvedQuests(world, (page) => since.get(page.slug) ?? 0),
+    quoteSource: quoteSource(
+      fixture.transcript,
+      fixtureCast(fixture),
+      fixture.members.find((member) => member.role === "dm")?.userId ?? null,
+    ),
   };
 }

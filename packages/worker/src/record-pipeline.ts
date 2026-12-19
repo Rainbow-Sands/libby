@@ -26,6 +26,7 @@ import {
   TITLE_SYSTEM,
   WORLD_UPDATE_SYSTEM,
 } from "./prompts.ts";
+import { verifyLedgerQuotes, verifyRecapQuotes, type QuoteSource } from "./quotes.ts";
 import { normalizeTitle } from "./text.ts";
 
 export type CompleteObject = <T>(
@@ -49,6 +50,10 @@ export interface SessionMaterial {
   // The world's unresolved quests, or null before the world has any pages,
   // when open threads still come from the previous recap.
   quests: QuestState[] | null;
+  // The transcript's lines and cast, for checking quotes and times after the
+  // ledger and recap are written. Null skips the check (a plain-text
+  // transcript with nothing to check against).
+  quoteSource: QuoteSource | null;
 }
 
 export interface QuestState {
@@ -202,7 +207,13 @@ export async function createSessionLedger(
     tagged("earlier_session", formatPrevious(material.previous, material.quests)),
     tagged("transcript", material.transcript),
   ].join("\n\n");
-  return completeObject(prompt, SESSION_LEDGER_SYSTEM, sessionLedgerSchema, "session_ledger");
+  const ledger = await completeObject(
+    prompt,
+    SESSION_LEDGER_SYSTEM,
+    sessionLedgerSchema,
+    "session_ledger",
+  );
+  return material.quoteSource ? verifyLedgerQuotes(ledger, material.quoteSource) : ledger;
 }
 
 export async function createRecap(
@@ -217,9 +228,12 @@ export async function createRecap(
     tagged("ledger", JSON.stringify(ledger, null, 2)),
     tagged("transcript", material.transcript),
   ].join("\n\n");
-  const sections = normalizeRecap(
+  const normalized = normalizeRecap(
     await completeObject(prompt, RECAP_SYSTEM, recapSectionsSchema, "session_recap"),
   );
+  const sections = material.quoteSource
+    ? verifyRecapQuotes(normalized, material.quoteSource)
+    : normalized;
   return { sections, markdown: renderRecapMarkdown(sections) };
 }
 

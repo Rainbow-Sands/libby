@@ -108,6 +108,8 @@ try {
     world: [],
     corrections: [],
     quests: null,
+    // A plain-text transcript has no lines to check quotes against.
+    quoteSource: null,
   };
   const base = transcriptPath.replace(/\.txt$/, "");
 
