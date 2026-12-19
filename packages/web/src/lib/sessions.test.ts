@@ -44,7 +44,8 @@ describe("sessionWaitNotice", () => {
     );
     for (const reason of AI_WAIT_REASONS) {
       const notice = sessionWaitNotice(reason, "transcribing");
-      expect(notice).toMatch(/^Libby.* (Libby will|She'll) .*pick (it|this) back up as soon as/);
+      expect(notice).toMatch(/^Libby.* Libby will .*pick (it|this) back up as soon as/);
+      expect(notice).not.toMatch(/She'll/);
       expect(notice).not.toMatch(/retry|try again/i);
       expect(notice).not.toMatch(/admin|contact/i);
     }
@@ -60,16 +61,16 @@ describe("sessionWaitNotice", () => {
 
   it("says Libby waits for a busy or slow service, since a slow hold uses the same reason", () => {
     expect(sessionWaitNotice("recaps_busy", "summarizing")).toBe(
-      "Libby's AI service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.",
+      "Libby's AI service is busy or answering slowly right now. Libby will keep trying and pick this back up as soon as it answers.",
     );
     expect(sessionWaitNotice("recaps_busy", "done")).toBe(
-      "Libby's AI service is busy or answering slowly right now. She'll keep trying and add this session to the world as soon as it answers.",
+      "Libby's AI service is busy or answering slowly right now. Libby will keep trying and add this session to the world as soon as it answers.",
     );
     expect(sessionWaitNotice("transcription_busy", "transcribing")).toBe(
-      "Libby's transcription service is busy or answering slowly right now. She'll keep trying for a while and pick this back up as soon as it answers.",
+      "Libby's transcription service is busy or answering slowly right now. Libby will keep trying for a while and pick this back up as soon as it answers.",
     );
     expect(sessionWaitNotice("diarization_busy", "detecting")).toBe(
-      "Libby's speaker detection service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.",
+      "Libby's speaker detection service is busy or answering slowly right now. Libby will keep trying and pick this back up as soon as it answers.",
     );
   });
 
@@ -118,7 +119,6 @@ describe("failed sessions", () => {
       SESSION_STATUS_LABELS.failed,
       recapEmptyText("failed"),
       recapEmptyText("failed", true),
-      WORLD_UPDATE_FAILED_TEXT,
       sessionProgressNote("failed"),
     ]) {
       expect(text).not.toMatch(PROMISES);
@@ -398,7 +398,7 @@ describe("regenerationBanner", () => {
 describe("worldRetryBlockedMessage", () => {
   it("is true to a done session that is being regenerated", () => {
     expect(worldRetryBlockedMessage({ status: "done", regeneration: { kind: "inference" } })).toBe(
-      "Libby is regenerating this session. If the world update is still failed once that finishes, run it again from the session menu.",
+      "Libby is regenerating this session. If the world update is still failed once that finishes, use Run again in the session menu.",
     );
     // A later session's update may be applied before the regeneration ends.
     expect(
@@ -407,7 +407,7 @@ describe("worldRetryBlockedMessage", () => {
         "later-pending",
       ),
     ).toBe(
-      "Libby is regenerating this session. If the world update is still failed once that finishes, run it again from the session menu.",
+      "Libby is regenerating this session. If the world update is still failed once that finishes, use Run again in the session menu.",
     );
   });
 
@@ -463,7 +463,12 @@ describe("failedWorldNote", () => {
     );
   });
 
-  it("promises nothing otherwise", () => {
+  it("otherwise says Libby is aware of it and the recap and transcript are safe", () => {
+    expect(plain).toBe(
+      "Libby couldn't add this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.",
+    );
+    // Libby owns it: no time promised, no retry offered, nobody said to be told.
+    expect(plain).not.toMatch(/soon|once|retry|try again|admin|team|notif|told/i);
     expect(failedWorldNote(null, null)).toBe(plain);
     expect(failedWorldNote({ kind: "inference" }, "later-sessions")).toBe(plain);
     expect(failedWorldNote({ kind: "inference" }, "later-pending")).toBe(plain);

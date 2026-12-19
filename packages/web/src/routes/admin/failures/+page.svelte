@@ -269,7 +269,7 @@
     <p class="empty">
       {data.view === "handled"
         ? "Nothing has been marked handled yet."
-        : "Nothing needs a look. Every session Libby has worked on is finished."}
+        : "Nothing needs a look. No session or world update has failed, lost audio or stalled."}
     </p>
   {:else}
     <ul class="problems">

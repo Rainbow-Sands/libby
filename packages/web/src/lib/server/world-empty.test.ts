@@ -16,7 +16,9 @@ function text(line: EmptyWorldPart[] | null): string | null {
     .map((part) =>
       typeof part === "string"
         ? part
-        : `[${part.label}](${part.sessionId}${part.tab ? `?tab=${part.tab}` : ""})`,
+        : "href" in part
+          ? `[${part.label}](${part.href})`
+          : `[${part.label}](${part.sessionId}${part.tab ? `?tab=${part.tab}` : ""})`,
     )
     .join("");
 }
@@ -125,7 +127,7 @@ describe("emptyWorldNote", () => {
     expect(
       note({ writing: { sessionId: "s1", waitingFor: "recaps_no_model", blockedBy: null } }).lines,
     ).toEqual([
-      "Libby can't write the first pages from [Session 1](s1) yet: no model is set up for recaps. She'll pick it back up as soon as one is.",
+      "Libby can't write the first pages from [Session 1](s1) yet: no model is set up for recaps. Libby will pick it back up as soon as one is.",
     ]);
     expect(
       note({ writing: { sessionId: "s1", waitingFor: "recaps_unreachable", blockedBy: null } })
@@ -136,19 +138,22 @@ describe("emptyWorldNote", () => {
     ).toContain("busy or answering slowly right now");
   });
 
-  it("says a failed session didn't make it in, without promising another session fixes it or that anyone is looking into it", () => {
+  it("says a failed session didn't make it in, that Libby is aware of it, and that its recap and transcript are safe", () => {
     const { lines, admin } = note({ failed: [{ sessionId: "s1", retry: "available" }] });
     expect(lines).toEqual([
-      "Libby couldn't add [Session 1](s1?tab=world) to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
+      "Libby couldn't add [Session 1](s1?tab=world) to the world, so it has no pages yet. Libby is aware of this and looking into it. Its recap and transcript are safe. Sessions recapped from here on will still add their pages.",
     ]);
-    expect(lines.join(" ")).not.toMatch(/next session|looking into|aware of|notified|told/);
+    // Says the same as the World changes tab, and offers the DM no retry.
+    expect(lines.join(" ")).not.toMatch(/next session|notified|told|retry|Run again/i);
     expect(admin).toBeNull();
   });
 
-  it("tells site admins they can retry a failed update from the session menu", () => {
+  it("tells site admins they can Run again from the session menu or the failures page", () => {
     expect(
       note({ failed: [{ sessionId: "s1", retry: "available" }] }, { isAdmin: true }).admin,
-    ).toBe("You can try again with Retry world update in [Session 1](s1)'s menu.");
+    ).toBe(
+      "You can use Run again in [Session 1](s1)'s menu or on the [failures page](/admin/failures).",
+    );
     expect(
       note(
         {
@@ -161,11 +166,19 @@ describe("emptyWorldNote", () => {
       ),
     ).toEqual({
       lines: [
-        "Libby couldn't add [Session 1](s1?tab=world) and [Session 2](s2?tab=world) to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
+        "Libby couldn't add [Session 1](s1?tab=world) and [Session 2](s2?tab=world) to the world, so it has no pages yet. Libby is aware of this and looking into it. Their recaps and transcripts are safe. Sessions recapped from here on will still add their pages.",
       ],
       admin:
-        "You can try again with Retry world update in the menu of [Session 1](s1) and [Session 2](s2).",
+        "You can use Run again in the menu of [Session 1](s1) and [Session 2](s2) or on the [failures page](/admin/failures).",
     });
+  });
+
+  it("never says She'll in a held line", () => {
+    for (const waitingFor of ["recaps_no_model", "recaps_unreachable", "recaps_busy"] as const) {
+      const [line] = note({ writing: { sessionId: "s1", waitingFor, blockedBy: null } }).lines;
+      expect(line).toContain("Libby will");
+      expect(line).not.toMatch(/She'll/);
+    }
   });
 
   it("offers admins no retry the session menu won't have", () => {
@@ -182,7 +195,7 @@ describe("emptyWorldNote", () => {
       }).lines,
     ).toEqual([
       "Libby is writing the first pages from [Session 2](s2) now.",
-      "Libby couldn't add [Session 1](s1?tab=world) to the world.",
+      "Libby couldn't add [Session 1](s1?tab=world) to the world. Libby is aware of this and looking into it. Its recap and transcript are safe.",
     ]);
   });
 });

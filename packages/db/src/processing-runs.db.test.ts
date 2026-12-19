@@ -752,6 +752,52 @@ describe("waiting for the AI settings", () => {
       .where(eq(worldUpdates.sessionId, recording.sessionId));
     expect(update).toMatchObject({ status: "pending", waitingFor: "recaps_no_model" });
   });
+
+  it("counts a run's wait from its current reason", async () => {
+    const recording = await aggregatingSession();
+    await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
+    const step = steppedClock();
+
+    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+    const first = (await run(recording.runId)).waitingSince!;
+    step();
+    await waitProcessingRun(recording.runId, "job-2-id", "recaps_no_model", "No model", 60);
+    expect((await run(recording.runId)).waitingSince).toEqual(first);
+    step();
+    await waitProcessingRun(recording.runId, "job-3-id", "recaps_busy", "429", 60);
+    const busy = await run(recording.runId);
+    expect(busy.waitingFor).toBe("recaps_busy");
+    expect(busy.waitingSince!.getTime()).toBeGreaterThan(first.getTime());
+    step();
+    await waitProcessingRun(recording.runId, "job-4-id", "recaps_busy", "429", 60);
+    expect((await run(recording.runId)).waitingSince).toEqual(busy.waitingSince);
+  });
+
+  it("counts a world update's wait from its current reason", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    const step = steppedClock();
+
+    const first = await waitWorldUpdate(
+      recording.campaignId,
+      recording.sessionId,
+      "recaps_no_model",
+      "No model",
+    );
+    step();
+    const busy = await waitWorldUpdate(
+      recording.campaignId,
+      recording.sessionId,
+      "recaps_busy",
+      "429",
+    );
+    expect(busy).toEqual({ began: true, since: expect.any(Date) });
+    expect(busy!.since.getTime()).toBeGreaterThan(first!.since.getTime());
+    step();
+    expect(
+      await waitWorldUpdate(recording.campaignId, recording.sessionId, "recaps_busy", "429"),
+    ).toEqual({ began: false, since: busy!.since });
+  });
 });
 
 describe("waiting out a provider outage", () => {

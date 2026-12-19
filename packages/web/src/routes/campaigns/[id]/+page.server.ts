@@ -4,13 +4,16 @@ import {
   getCampaignAccess,
   getCampaignDetail,
   getLatestRunErrors,
+  getWorldProgress,
   getWorldSummary,
+  listWorldSessions,
   nameKey,
   type WorldPageKind,
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
 import { getBotInviteUrl } from "$lib/server/discord";
 import { describeSessionFailure, failureNeedsRetryableClips } from "$lib/server/session-failure";
+import { emptyWorldNote } from "$lib/server/world-empty";
 import { hasRecordedSession } from "$lib/sessions";
 import type { PageServerLoad } from "./$types";
 
@@ -71,6 +74,22 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
   const recorded = hasRecordedSession(campaign.sessions);
 
+  // An empty world says why, as the world index does (emptyWorldNote).
+  const empty =
+    world.length === 0
+      ? await (async () => {
+          const [progress, worldSessions] = await Promise.all([
+            getWorldProgress(campaign.id),
+            listWorldSessions(campaign.id),
+          ]);
+          return emptyWorldNote({
+            progress,
+            numbers: new Map(worldSessions.map((session) => [session.id, session.number])),
+            isAdmin: access.isAdmin,
+          });
+        })()
+      : null;
+
   return {
     campaign,
     failures,
@@ -79,7 +98,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // The DM's get-started steps, until the campaign is linked and recorded.
     botInviteUrl: canManage && (!campaign.linked || !recorded) ? getBotInviteUrl() : null,
     recorded,
-    world: { total: world.length, counts, openQuests },
+    world: { total: world.length, counts, openQuests, empty },
     characterPages,
   };
 };

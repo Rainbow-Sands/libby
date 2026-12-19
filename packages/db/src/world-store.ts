@@ -653,7 +653,8 @@ export async function waitWorldUpdate(
       set: {
         error: message,
         waitingFor: reason,
-        waitingSince: sql`coalesce(${worldUpdates.waitingSince}, ${sql.param(now, worldUpdates.waitingSince)})`,
+        // Counted from the current reason, as markProcessingRunWaiting does.
+        waitingSince: sql`case when ${worldUpdates.waitingFor} is not distinct from ${sql.param(reason, worldUpdates.waitingFor)} then coalesce(${worldUpdates.waitingSince}, ${sql.param(now, worldUpdates.waitingSince)}) else ${sql.param(now, worldUpdates.waitingSince)} end`,
         updatedAt: utcClockTimestamp(),
       },
       setWhere: eq(worldUpdates.status, "pending"),

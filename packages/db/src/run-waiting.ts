@@ -8,8 +8,11 @@ import { processingRuns, sessionSegments } from "./schema.ts";
 export type WaitResult = "began" | "continued" | null;
 
 // Records that an unfinished run is paused until an admin fixes the AI
-// settings, keeping when it started waiting and the provider's details in
-// `error`. Whether this call began the wait is read from the same statement,
+// settings, keeping when it started waiting for this reason and the
+// provider's details in `error`. A new reason restarts `waiting_since`, so the
+// admin failures page's "waiting since" and the worker's upper bound on a hold
+// (heldTooLong) count from the hold as it is now, and the worker logs the new
+// reason once. Whether this call began the wait is read from the same statement,
 // so of many clips waiting at once only one reports it. With `onlyAt`, only a
 // run still at that stage waits.
 export async function markProcessingRunWaiting(
@@ -24,7 +27,9 @@ export async function markProcessingRunWaiting(
     .update(processingRuns)
     .set({
       waitingFor: reason,
-      waitingSince: sql`coalesce(${processingRuns.waitingSince}, ${sql.param(now, processingRuns.waitingSince)})`,
+      // Counted from the current reason: a wait that moves to another
+      // reason (no model, then a busy provider) starts again.
+      waitingSince: sql`case when ${processingRuns.waitingFor} is not distinct from ${sql.param(reason, processingRuns.waitingFor)} then coalesce(${processingRuns.waitingSince}, ${sql.param(now, processingRuns.waitingSince)}) else ${sql.param(now, processingRuns.waitingSince)} end`,
       error: message,
       updatedAt: now,
     })

@@ -260,7 +260,8 @@ describe("session header", () => {
 // regenerates it: the run puts the update back itself when it can.
 describe("failed world update during a regeneration", () => {
   const WORLD_TAB = `${BASE}?tab=world`;
-  const PLAIN = "Libby couldn't add this session to the world, so it hasn't changed the world.";
+  const PLAIN =
+    "Libby couldn't add this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.";
   const TRY_AGAIN =
     "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
 
@@ -412,7 +413,7 @@ describe("action retryWorldUpdate", () => {
       status: 409,
       data: {
         message:
-          "Libby is regenerating this session. If the world update is still failed once that finishes, run it again from the session menu.",
+          "Libby is regenerating this session. If the world update is still failed once that finishes, use Run again in the session menu.",
       },
     });
   });

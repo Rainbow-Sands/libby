@@ -207,6 +207,19 @@ function update(statement: string, params: unknown[]): unknown[][] {
           before[column(caseWhen[1]!)] === caseWhen[2] ? before[column(caseWhen[3]!)] : null;
         continue;
       }
+      // waiting_since: kept while the reason is the same, else restarted.
+      const sameReason =
+        /^case when (\S+) is not distinct from (\$\d+) then coalesce\((\S+), (\$\d+)\) else (\$\d+) end$/.exec(
+          right,
+        );
+      if (sameReason) {
+        const now = timestamp(value(sameReason[5]!, params, before));
+        row[column(left)] =
+          before[column(sameReason[1]!)] === value(sameReason[2]!, params, before)
+            ? (before[column(sameReason[3]!)] ?? now)
+            : now;
+        continue;
+      }
       const coalesce = /^coalesce\((.+), (now\(\)|\$\d+)\)$/.exec(right);
       row[column(left)] = coalesce
         ? (before[column(coalesce[1]!)] ??
