@@ -3,6 +3,7 @@
 - Model: openai-compatible `qwen4-35b-a3b` at http://localhost:9292/v1
 - Reasoning effort: default; temperature: 0.15; provider options: `{"compatible":{"thinking_budget_tokens":8192,"chat_template_kwargs":{"enable_thinking":true}}}`
 - Code: 7ec4fefbfcfe on DanielPower/libby-eval-long-session
+- Re-scored without a model call under the final fixture and checks at 0654342; the run itself was made at 7ec4fef, which is b60b1b2 since the branch was rebased on main
 - Run at: 2026-12-19T16:16:37.209Z
 - Repeats per fixture: 3
 - Stages called: ledger, recap; left out: title, world, links
