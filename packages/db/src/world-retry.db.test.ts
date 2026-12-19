@@ -8,6 +8,7 @@ import type { RecapSections } from "./session-notes.ts";
 import type { WorldUpdate } from "./world.ts";
 import {
   getWorldSummary,
+  getWorldUpdateAfterRegeneration,
   getWorldUpdateRetry,
   listFailedWorldUpdates,
   nextWorldStep,
@@ -246,6 +247,44 @@ describe("retryWorldUpdate", () => {
   it("has nothing to retry for a done update or a session never tried", async () => {
     expect(await retryWorldUpdate("s1")).toEqual({ kind: "not-failed" });
     expect(await retryWorldUpdate("s3")).toEqual({ kind: "not-failed" });
+  });
+});
+
+async function regenerateS2() {
+  await db.update(sessions).set({ activeRunId: randomUUID() }).where(eq(sessions.id, "s2"));
+}
+
+describe("getWorldUpdateAfterRegeneration", () => {
+  it("says a regeneration will put the update back while nothing later is applied", async () => {
+    await failS2();
+    await recordWorldUpdateFailure(campaignId, "s3", "model fell over again", 1);
+    await regenerateS2();
+
+    expect(await getWorldUpdateRetry("s2")).toBe("session-unfinished");
+    expect(await getWorldUpdateAfterRegeneration("s2")).toBe("available");
+  });
+
+  it("says only a rebuild adds it once a later session has been applied", async () => {
+    await failS2();
+    await recordWorldUpdate(campaignId, "s3", introduces("Ireena"), noRecap, []);
+    await regenerateS2();
+
+    expect(await getWorldUpdateAfterRegeneration("s2")).toBe("later-sessions");
+  });
+
+  it("promises nothing while a later session's update may be applied first", async () => {
+    await failS2();
+    await waitWorldUpdate(campaignId, "s3", "recaps_no_model", "No model.");
+    await regenerateS2();
+
+    expect(await getWorldUpdateAfterRegeneration("s2")).toBe("later-pending");
+  });
+
+  it("is null when the update has not failed", async () => {
+    await regenerateS2();
+
+    expect(await getWorldUpdateAfterRegeneration("s1")).toBeNull();
+    expect(await getWorldUpdateAfterRegeneration("s2")).toBeNull();
   });
 });
 

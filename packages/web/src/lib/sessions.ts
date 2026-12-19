@@ -1,4 +1,9 @@
-import type { AiWaitReason, ProcessingRunKind, SessionStatus } from "@rainbot/db";
+import type {
+  AiWaitReason,
+  ProcessingRunKind,
+  SessionStatus,
+  WorldUpdateAfterRegeneration,
+} from "@rainbot/db";
 
 // Status words people see. A failed session says plainly that Libby stopped:
 // nothing retries it on its own. "closing" is the bot finishing the last clips.
@@ -266,16 +271,42 @@ export function regenerationBanner(
 
 // Why an admin can't retry a session's world update yet, true to where the
 // session is. A regeneration keeps the session done but holds the world
-// chain; when it finishes, the failed update still needs this retry.
-export function worldRetryBlockedMessage(session: {
-  status: SessionStatus;
-  regeneration: unknown;
-}): string {
+// chain. When it publishes a new ledger, completeProcessingRun puts a failed
+// update back in the chain itself while no later session is in the world
+// (requeueFailedWorldUpdate), so the message says so where that is sure:
+// `after` is getWorldUpdateAfterRegeneration. A re-transcription that hears
+// no speech writes no ledger, and nobody can know that in advance.
+export function worldRetryBlockedMessage(
+  session: { status: SessionStatus; regeneration: { kind: ProcessingRunKind } | null },
+  after: WorldUpdateAfterRegeneration | null = null,
+): string {
   if (session.regeneration) {
+    if (after === "later-sessions") {
+      return "A later session is already in the world, so adding this one needs a full world rebuild.";
+    }
+    if (after === "available") {
+      return session.regeneration.kind === "retranscription"
+        ? "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed."
+        : "Libby will add this session to the world once the regeneration finishes.";
+    }
     return "Libby is regenerating this session. Retry the world update once that finishes.";
   }
   if (session.status === "failed") {
     return "Libby couldn't finish this session, so it can't add it to the world.";
   }
   return "Libby has to finish this session before it can add it to the world.";
+}
+
+// The World changes tab's note for a failed world update, for everyone in
+// the campaign. Only a recap rewrite is sure to write a new ledger, so only
+// then, and only while no later session is in the world, does Libby promise
+// to try again (see worldRetryBlockedMessage).
+export function failedWorldNote(
+  regeneration: { kind: ProcessingRunKind } | null,
+  after: WorldUpdateAfterRegeneration | null,
+): string {
+  if (regeneration?.kind === "inference" && after === "available") {
+    return "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
+  }
+  return "Libby couldn't add this session to the world and is looking into it.";
 }

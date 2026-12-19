@@ -10,6 +10,7 @@ import {
   sessionState,
   sessionWaitNotice,
   transcriptNote,
+  failedWorldNote,
   worldRetryBlockedMessage,
 } from "./sessions.ts";
 
@@ -342,9 +343,49 @@ describe("regenerationBanner", () => {
 
 describe("worldRetryBlockedMessage", () => {
   it("is true to a done session that is being regenerated", () => {
+    expect(worldRetryBlockedMessage({ status: "done", regeneration: { kind: "inference" } })).toBe(
+      "Libby is regenerating this session. Retry the world update once that finishes.",
+    );
+    // A later session's update may be applied before the regeneration ends.
     expect(
-      worldRetryBlockedMessage({ status: "done", regeneration: { step: "summarizing" } }),
+      worldRetryBlockedMessage(
+        { status: "done", regeneration: { kind: "inference" } },
+        "later-pending",
+      ),
     ).toBe("Libby is regenerating this session. Retry the world update once that finishes.");
+  });
+
+  it("says Libby adds a regenerated session itself while nothing later is in the world", () => {
+    expect(
+      worldRetryBlockedMessage(
+        { status: "done", regeneration: { kind: "inference" } },
+        "available",
+      ),
+    ).toBe("Libby will add this session to the world once the regeneration finishes.");
+  });
+
+  it("only promises a re-transcription's world update if it hears speech", () => {
+    expect(
+      worldRetryBlockedMessage(
+        { status: "done", regeneration: { kind: "retranscription" } },
+        "available",
+      ),
+    ).toBe(
+      "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed.",
+    );
+  });
+
+  it("says a later session in the world means a rebuild, with no retry promised", () => {
+    for (const kind of ["inference", "retranscription"] as const) {
+      const message = worldRetryBlockedMessage(
+        { status: "done", regeneration: { kind } },
+        "later-sessions",
+      );
+      expect(message).toBe(
+        "A later session is already in the world, so adding this one needs a full world rebuild.",
+      );
+      expect(message).not.toMatch(/retry|will add/i);
+    }
   });
 
   it("doesn't promise a failed session will be finished", () => {
@@ -354,6 +395,32 @@ describe("worldRetryBlockedMessage", () => {
     expect(worldRetryBlockedMessage({ status: "summarizing", regeneration: null })).toBe(
       "Libby has to finish this session before it can add it to the world.",
     );
+  });
+});
+
+describe("failedWorldNote", () => {
+  const looking = "Libby couldn't add this session to the world and is looking into it.";
+
+  it("says Libby will try again after a recap rewrite while nothing later is in the world", () => {
+    expect(failedWorldNote({ kind: "inference" }, "available")).toBe(
+      "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.",
+    );
+  });
+
+  it("promises nothing otherwise", () => {
+    expect(failedWorldNote(null, null)).toBe(looking);
+    expect(failedWorldNote({ kind: "inference" }, "later-sessions")).toBe(looking);
+    expect(failedWorldNote({ kind: "inference" }, "later-pending")).toBe(looking);
+    // A re-transcription that hears nothing writes no ledger.
+    expect(failedWorldNote({ kind: "retranscription" }, "available")).toBe(looking);
+  });
+
+  it("never mentions anyone but Libby", () => {
+    for (const after of ["available", "later-sessions", "later-pending", null] as const) {
+      expect(failedWorldNote({ kind: "inference" }, after)).not.toMatch(
+        /admin|team|notified|retry/i,
+      );
+    }
   });
 });
 
