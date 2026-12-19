@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { citationSessions, linkCitations } from "./citations";
+
+const CAMPAIGN = "c1";
+const SESSIONS = { "1": "s-one", "3": "s-three" };
+
+describe("linkCitations", () => {
+  it("links a citation to the transcript at that moment", () => {
+    expect(linkCitations("They met Venn (Session 1, 0:09:10).", CAMPAIGN, SESSIONS)).toBe(
+      "They met Venn ([Session 1, 0:09:10](/campaigns/c1/sessions/s-one?tab=transcript#at-550)).",
+    );
+  });
+
+  it("links each place in a citation of several", () => {
+    expect(
+      linkCitations("Venn lied (Session 1, 0:12:00; Session 3, 1:02:03).", CAMPAIGN, SESSIONS),
+    ).toBe(
+      "Venn lied ([Session 1, 0:12:00](/campaigns/c1/sessions/s-one?tab=transcript#at-720); [Session 3, 1:02:03](/campaigns/c1/sessions/s-three?tab=transcript#at-3723)).",
+    );
+  });
+
+  it("links a session-only citation to the transcript's start and reads m:ss", () => {
+    expect(linkCitations("(Session 3) and (session 1, 9:10)", CAMPAIGN, SESSIONS)).toBe(
+      "([Session 3](/campaigns/c1/sessions/s-three?tab=transcript)) and ([session 1, 9:10](/campaigns/c1/sessions/s-one?tab=transcript#at-550))",
+    );
+  });
+
+  it("leaves unknown sessions and ordinary parentheses alone", () => {
+    const text = "A sealed door (Session 9, 0:01:00), (see above), (Session one).";
+    expect(linkCitations(text, CAMPAIGN, SESSIONS)).toBe(text);
+    expect(linkCitations("(Session 1, 0:00:05)", CAMPAIGN, {})).toBe("(Session 1, 0:00:05)");
+  });
+});
+
+describe("citationSessions", () => {
+  it("reads the endpoint's metadata and ignores anything else", () => {
+    expect(citationSessions({ sessions: { "1": "s-one", "2": 5 } })).toEqual({ "1": "s-one" });
+    expect(citationSessions(undefined)).toEqual({});
+    expect(citationSessions({ sessions: "nope" })).toEqual({});
+  });
+});

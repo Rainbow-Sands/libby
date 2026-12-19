@@ -2,6 +2,7 @@
   import { tick, untrack } from "svelte";
   import { page } from "$app/state";
   import { renderMarkdown } from "$lib/markdown";
+  import { citationSessions, linkCitations } from "$lib/citations";
   import { Chat } from "@ai-sdk/svelte";
   import { DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
   import WorldEditCard from "./WorldEditCard.svelte";
@@ -172,7 +173,8 @@
   const TOOL_LINES: Record<string, [string, string]> = {
     readPage: ["Reading a world page", "Read a world page"],
     readSession: ["Reading a session's notes", "Read a session's notes"],
-    readTranscript: ["Reading a session's transcript", "Read a session's transcript"],
+    searchCampaign: ["Searching the campaign's records", "Searched the campaign's records"],
+    readTranscriptWindow: ["Reading part of a transcript", "Read part of a transcript"],
   };
 
   function toolLine(name: string, done: boolean): string {
@@ -283,7 +285,9 @@
                 <div class="prose reasoning-content">{@html renderMarkdown(part.text)}</div>
               </details>
             {:else if part.type === "text" && part.text}
-              <div class="prose">{@html renderMarkdown(part.text)}</div>
+              <div class="prose">
+                {@html renderMarkdown(linkCitations(part.text, campaignId, citationSessions(message.metadata)))}
+              </div>
             {:else if isToolUIPart(part)}
               {@const name = getToolName(part)}
               {#if name === "proposeChanges"}

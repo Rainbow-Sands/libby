@@ -137,7 +137,7 @@ export async function loadCampaignChat(options: {
     sessionMaterial = await loadSession(context.sessionId);
     if (sessionMaterial) {
       const { number, title } = sessionMaterial.session;
-      view = `The person is looking at session ${number}: ${title ?? "Untitled"} [${sessionMaterial.session.id}]. Its recap and ledger follow; read its transcript with readTranscript when they don't answer the question.`;
+      view = `The person is looking at session ${number}: ${title ?? "Untitled"} [${sessionMaterial.session.id}]. Its recap and ledger follow; read its transcript with readTranscriptWindow when they don't answer the question.`;
     }
   }
 

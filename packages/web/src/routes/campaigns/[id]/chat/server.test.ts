@@ -313,6 +313,25 @@ describe("POST /campaigns/[id]/chat: access", () => {
   });
 });
 
+describe("POST /campaigns/[id]/chat: citations", () => {
+  it("sends the session ids by number, so citations can link to the transcript", async () => {
+    script.steps = [answer("The door was sealed with wax (Session 1, 0:12:04).")];
+    const streamed = await parts(await ask({ messages: [question("What sealed the door?")] }));
+    const start = streamed.find((part) => part.type === "start");
+    expect(start?.messageMetadata).toEqual({ sessions: { 1: SESSION } });
+  });
+
+  it("offers the search and window tools instead of a whole transcript", async () => {
+    script.steps = [answer("Hello.")];
+    await parts(await ask({ messages: [question("Hi")] }));
+    const [step] = vi.mocked(languageModel).mock.results;
+    const model = step?.value.model as { doStreamCalls: { tools?: { name: string }[] }[] };
+    const tools = model.doStreamCalls[0]?.tools?.map((tool) => tool.name);
+    expect(tools).toEqual(expect.arrayContaining(["searchCampaign", "readTranscriptWindow"]));
+    expect(tools).not.toContain("readTranscript");
+  });
+});
+
 describe("POST /campaigns/[id]/chat: input", () => {
   it.each([
     ["no messages", {}],
