@@ -50,6 +50,15 @@ for workspace-wide conventions.
 `pnpm --filter @rainbot/web check` (svelte-check). This is the typecheck for this
 package — plain `tsc` is not used here.
 
+`pnpm --filter @rainbot/web test` (vitest). Route tests call the real
+`+server.ts` / `+page.server.ts` handlers with `@rainbot/db` mocked; they run
+without the SvelteKit plugin, so they mock `$lib/server/env` rather than
+`$env`. `src/test/route.ts` builds request events and reads what a handler
+returned, threw or redirected; `src/test/campaign-access.ts` is an in-memory
+campaign with a DM, a player, a site admin, an outsider and a removed player,
+for checking every role against a route. Ask Libby's tests script the model
+with `MockLanguageModelV4` from `ai/test`; no test calls a real model.
+
 ## Deployment gotcha — do not undo
 
 adapter-node emits the app's runtime dependencies (`svelte`, `@sveltejs/kit`,

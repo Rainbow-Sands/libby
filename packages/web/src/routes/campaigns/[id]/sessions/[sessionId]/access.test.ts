@@ -1,0 +1,243 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionDetail } from "@rainbot/db";
+import {
+  ADMIN,
+  CAMPAIGN,
+  DM,
+  OTHER_CAMPAIGN,
+  OUTSIDER,
+  PLAYER,
+  REMOVED,
+  resetAccess,
+  resetAccessQueries,
+} from "../../../../../test/campaign-access.ts";
+import { outcome, routeEvent, type Outcome } from "../../../../../test/route.ts";
+
+// Who may see a session, its transcript, and run the admin-only reprocessing
+// actions. The transcript event stream has its own tests in transcript/events.
+
+const SESSION = "55555555-5555-4555-8555-555555555555";
+
+const session = vi.hoisted(() => ({ current: null as SessionDetail | null }));
+
+vi.mock("@rainbot/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@rainbot/db")>();
+  const { accessQueries } = await import("../../../../../test/campaign-access.ts");
+  return {
+    ...actual,
+    ...accessQueries,
+    getSessionDetail: vi.fn(async (id: string) =>
+      session.current?.id === id ? session.current : null,
+    ),
+    getCampaignCast: vi.fn(async () => []),
+    listWorldSessions: vi.fn(async () => [
+      { id: SESSION, number: 1, title: "Into the stacks", startedAt: new Date(0) },
+    ]),
+    getWorldSummary: vi.fn(async () => []),
+    getSessionRecapLinks: vi.fn(async () => []),
+    getSessionWorldChanges: vi.fn(async () => []),
+    countSessionWorldChanges: vi.fn(async () => 0),
+    countFailedTranscriptions: vi.fn(async () => 0),
+    canFinishWithGaps: vi.fn(async () => false),
+    getTranscriptGapSummary: vi.fn(async () => null),
+  };
+});
+
+vi.mock("@rainbot/worker", () => ({
+  requestInferenceRegeneration: vi.fn(async () => {}),
+  requestTranscriptRegeneration: vi.fn(async () => {}),
+  requestFailedTranscriptionRetry: vi.fn(async () => {}),
+}));
+
+vi.mock("@rainbot/storage", () => ({
+  loadDetailedRecordArtifact: vi.fn(async () => null),
+  loadSessionLedgerArtifact: vi.fn(async () => null),
+  loadTranscriptArtifact: vi.fn(async () => null),
+}));
+
+vi.mock("$lib/server/transcript-lines", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/server/transcript-lines")>()),
+  sessionTranscriptLines: vi.fn(async () => ({
+    lines: [
+      {
+        id: "line-1",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        userId: PLAYER,
+        speaker: PLAYER,
+        characterName: null,
+        text: "We open the sealed door.",
+      },
+    ],
+    live: false,
+    cursor: null,
+  })),
+}));
+
+const worker = await import("@rainbot/worker");
+const page = await import("./+page.server.ts");
+const layout = await import("./+layout.server.ts");
+const lines = await import("./transcript/lines/+server.ts");
+const search = await import("./transcript/search/+server.ts");
+
+const BASE = `http://localhost/campaigns/${CAMPAIGN}/sessions/${SESSION}`;
+
+function call(
+  handler: (event: never) => unknown,
+  user: string | null,
+  { campaign = CAMPAIGN, url = BASE } = {},
+): Promise<Outcome> {
+  return outcome(() =>
+    handler(
+      routeEvent(handler, { user, url, params: { id: campaign, sessionId: SESSION } }) as never,
+    ),
+  );
+}
+
+function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
+  return {
+    id: SESSION,
+    campaignId: CAMPAIGN,
+    title: "Into the stacks",
+    status: "done",
+    startedAt: new Date("2026-01-01T00:00:00Z"),
+    endedAt: new Date("2026-01-01T03:00:00Z"),
+    transcriptArtifact: { bucket: "artifacts", objectKey: "t.json" } as never,
+    detailedRecordArtifact: null,
+    ledgerArtifact: null,
+    recap: "The party found the **drowned index**.",
+    recapSections: null,
+    waitingFor: null,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  resetAccess();
+  resetAccessQueries();
+  vi.clearAllMocks();
+  session.current = sessionRow();
+});
+
+const memberEndpoints = [
+  { name: "transcript lines", handler: lines.GET },
+  { name: "transcript search", handler: search.GET, url: `${BASE}/transcript/search?q=door` },
+];
+
+describe.each(memberEndpoints)("$name", ({ handler, url }) => {
+  it.each([DM, PLAYER, ADMIN])("answers %s", async (user) => {
+    expect((await call(handler, user, { url })).kind).toBe("ok");
+  });
+
+  it.each([OUTSIDER, REMOVED])("refuses %s", async (user) => {
+    expect(await call(handler, user, { url })).toMatchObject({ kind: "error", status: 403 });
+  });
+
+  it("needs a login", async () => {
+    expect(await call(handler, null, { url })).toMatchObject({ kind: "error", status: 401 });
+  });
+
+  it("is a 404 when the session belongs to another campaign", async () => {
+    // A member of the other campaign can't read this session through it.
+    session.current = sessionRow({ campaignId: CAMPAIGN });
+    expect(await call(handler, OUTSIDER, { campaign: OTHER_CAMPAIGN, url })).toMatchObject({
+      kind: "error",
+      status: 404,
+    });
+  });
+});
+
+describe("session page", () => {
+  it("shows a signed-out visitor only the public preview", async () => {
+    const result = await call(page.load, null);
+    const data = (result as { value: Record<string, unknown> }).value;
+    expect(data.canViewDetails).toBe(false);
+    expect(data.world).toBeNull();
+    expect(data.session).toMatchObject({ recap: null, recapSections: null });
+    // The preview is plain text, for link unfurls.
+    expect(data.preview).toEqual({
+      title: "Into the stacks",
+      description: "The party found the drowned index .",
+    });
+  });
+
+  it.each([DM, PLAYER, ADMIN])("shows %s the whole session", async (user) => {
+    const result = await call(page.load, user);
+    const data = (result as { value: Record<string, unknown> }).value;
+    expect(data.canViewDetails).toBe(true);
+    expect(data.session).toMatchObject({ recap: "The party found the **drowned index**." });
+  });
+
+  it.each([OUTSIDER, REMOVED])("refuses %s", async (user) => {
+    expect(await call(page.load, user)).toMatchObject({ kind: "error", status: 403 });
+  });
+
+  it("offers reprocessing to site admins only, not to the DM", async () => {
+    const canRegenerate = async (user: string) =>
+      ((await call(page.load, user)) as { value: { canRegenerate: boolean } }).value.canRegenerate;
+    expect(await canRegenerate(ADMIN)).toBe(true);
+    expect(await canRegenerate(DM)).toBe(false);
+    expect(await canRegenerate(PLAYER)).toBe(false);
+  });
+
+  it("is a 404 through another campaign's URL", async () => {
+    expect(await call(page.load, OUTSIDER, { campaign: OTHER_CAMPAIGN })).toMatchObject({
+      kind: "error",
+      status: 404,
+    });
+  });
+});
+
+describe("session header", () => {
+  it("names the neighbours to members", async () => {
+    const result = (await call(layout.load, PLAYER)) as { value: { sequence: unknown } };
+    expect(result.value.sequence).toMatchObject({
+      campaignName: "The Sunken Library",
+      number: 1,
+    });
+  });
+
+  it.each([null, OUTSIDER, REMOVED])("tells %s nothing", async (user) => {
+    expect(await call(layout.load, user)).toEqual({ kind: "ok", value: { sequence: null } });
+  });
+});
+
+// Reprocessing spends model time, so only site admins may ask for it.
+const adminActions = [
+  { name: "regenerate", requested: () => worker.requestInferenceRegeneration },
+  { name: "regenerateTranscript", requested: () => worker.requestTranscriptRegeneration },
+  { name: "retryFailedTranscriptions", requested: () => worker.requestFailedTranscriptionRetry },
+] as const;
+
+describe.each(adminActions)("action $name", ({ name, requested }) => {
+  const action = page.actions[name] as (event: never) => unknown;
+
+  it("runs for a site admin", async () => {
+    const result = await call(action, ADMIN);
+    expect(result).toMatchObject({ kind: "redirect", status: 303 });
+    expect(requested()).toHaveBeenCalledWith(SESSION);
+  });
+
+  it.each([DM, PLAYER, OUTSIDER])("refuses %s", async (user) => {
+    expect(await call(action, user)).toMatchObject({ kind: "error", status: 403 });
+    expect(requested()).not.toHaveBeenCalled();
+  });
+
+  it("needs a login", async () => {
+    expect(await call(action, null)).toMatchObject({ kind: "error", status: 401 });
+    expect(requested()).not.toHaveBeenCalled();
+  });
+
+  it("is a 404 through another campaign's URL, even for an admin", async () => {
+    expect(await call(action, ADMIN, { campaign: OTHER_CAMPAIGN })).toMatchObject({
+      kind: "error",
+      status: 404,
+    });
+    expect(requested()).not.toHaveBeenCalled();
+  });
+
+  it("waits while the session is still being processed", async () => {
+    session.current = sessionRow({ status: "transcribing" });
+    expect(await call(action, ADMIN)).toMatchObject({ kind: "fail", status: 409 });
+    expect(requested()).not.toHaveBeenCalled();
+  });
+});
