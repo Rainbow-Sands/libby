@@ -1,9 +1,12 @@
 import {
+  correctLedgerSpelling,
+  correctSpellings,
   getCampaignCast,
   getCampaignName,
   getSessionDetail,
   getWorldPageHistory,
   getWorldSummary,
+  listSpellingFixes,
   listWorldCorrections,
   listWorldSessions,
   resolveAiModel,
@@ -53,14 +56,16 @@ export async function loadCampaignChat(options: {
   canAccess: Promise<boolean>;
 }): Promise<CampaignChatResult> {
   const { campaignId, context, surface } = options;
-  const [canAccess, campaignName, cast, allSessions, corrections, target] = await Promise.all([
-    options.canAccess,
-    getCampaignName(campaignId),
-    getCampaignCast(campaignId),
-    listWorldSessions(campaignId),
-    listWorldCorrections(campaignId),
-    resolveAiModel("chat", campaignId),
-  ]);
+  const [canAccess, campaignName, cast, allSessions, corrections, spelling, target] =
+    await Promise.all([
+      options.canAccess,
+      getCampaignName(campaignId),
+      getCampaignCast(campaignId),
+      listWorldSessions(campaignId),
+      listWorldCorrections(campaignId),
+      listSpellingFixes(campaignId),
+      resolveAiModel("chat", campaignId),
+    ]);
   if (!canAccess) return { ok: false, reason: "forbidden" };
   if (!campaignName) return { ok: false, reason: "no-campaign" };
   if (!target) return { ok: false, reason: "no-model" };
@@ -91,12 +96,14 @@ export async function loadCampaignChat(options: {
         : null,
       detail.transcriptArtifact ? loadTranscriptArtifact(detail.transcriptArtifact) : null,
     ]);
+    // Stored ledgers and records keep the spellings they were written with;
+    // spelling fixes from hand edits apply as they are read.
     return {
       session,
       recap: detail.recap,
       recapSections: detail.recapSections?.sections ?? null,
-      ledger,
-      detailedRecord,
+      ledger: ledger && correctLedgerSpelling(ledger, spelling),
+      detailedRecord: detailedRecord && correctSpellings(detailedRecord, spelling).text,
       transcript,
     };
   }

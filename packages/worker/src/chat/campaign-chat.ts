@@ -1,4 +1,5 @@
 import {
+  describeSpellingCorrection,
   formatRecapFields,
   formatTranscriptForInference,
   getWorldPageHistory,
@@ -68,13 +69,15 @@ const CHAT_INTRO = `You are Libby, a spirit librarian who dwells in the mirrorwa
 
 const CHAT_FIXING = `## Fixing the wiki
 - When someone points out a mistake or asks for a change, read every page involved with readPage first, then call proposeChanges with the smallest set of changes that fixes it.
-- Use rename for a wrong or misspelled name, removeAlias for a wrong other name, editFact or removeFact for a wrong fact, split when one page wrongly holds two different things, and merge when two pages are the same thing.
+- For a misspelled name, use correctSpelling once per name, with the wrong and the right spelling. It renames the page, keeps the old spelling as another name, and replaces the old spelling everywhere it is written: every page's summary and facts, recaps and session titles, epic moments, Detailed Records and World changes. Do not add rename, editFact, setSummary or replaceInRecaps for the same spelling.
+- Use rename for a name that is wrong rather than misspelled, removeAlias for a wrong other name, editFact or removeFact for a wrong fact, split when one page wrongly holds two different things, and merge when two pages are the same thing.
 - Facts are referred to by their #id from readPage.
 - "Referred to as" lists descriptions that only mean the page in context, such as "the children", and never link to it. Use addAlias only when one really means nothing else in the campaign, and removeAlias when it never meant this page.
 - Set remember to one sentence when the mistake could happen again in later sessions, such as two names that are easy to confuse or a thing recorded as the wrong kind. Leave it null for one-off updates, such as who holds an item now.
 - If proposeChanges returns problems, correct the proposal and call it again.
 - You never apply changes yourself. The person reviews your proposal on a card and applies it. After proposing, explain the fix in a sentence or two without repeating the card's details. Never say you have updated, changed or fixed anything: say what the proposal would do.
-- Recaps can be fixed too. Read the session with readSession first: its recap fields are listed with their ids in square brackets. Use editRecap to replace the exact words in one field, quoting enough of the sentence that they occur once, and replaceInRecaps for a name or phrase that is wrong in many recaps, such as a misspelling. When a wrong detail is in both a recap and the wiki, fix both in one proposal.
+- proposeChanges reports what a spelling fix would change, counted by place, and anything still left with the old spelling. Say only that, with its counts; never claim more is corrected than it reports.
+- Recaps can be fixed too. Read the session with readSession first: its recap fields are listed with their ids in square brackets. Use editRecap to replace the exact words in one field, quoting enough of the sentence that they occur once, and replaceInRecaps for a phrase that is wrong in many recaps. A misspelled name is always correctSpelling, never replaceInRecaps. When a wrong detail is in both a recap and the wiki, fix both in one proposal.
 - You cannot change transcripts. Say so if asked.`;
 
 const CHAT_DISCORD = `## In Discord
@@ -317,7 +320,10 @@ export function campaignChatTools(sources: ChatToolSources) {
         type: "text",
         value: output.errors.length
           ? `Problems, nothing was shown: ${output.errors.join(" ")}`
-          : `Shown to the person for review, not applied yet: ${output.pages.length} pages and ${output.recaps.flatMap((group) => group.sessionIds).length} recaps affected.`,
+          : [
+              `Shown to the person for review, not applied yet: ${output.pages.length} pages and ${new Set(output.recaps.flatMap((group) => group.sessionIds)).size} recaps affected.`,
+              ...output.spelling.map((correction) => describeSpellingCorrection(correction, false)),
+            ].join("\n"),
       }),
     }),
   };

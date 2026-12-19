@@ -1,5 +1,10 @@
 import { error, json } from "@sveltejs/kit";
-import { WorldEditError, applyWorldEditProposal, getCampaignAccess } from "@rainbot/db";
+import {
+  WorldEditError,
+  applyWorldEditProposal,
+  describeSpellingCorrection,
+  getCampaignAccess,
+} from "@rainbot/db";
 import { z } from "zod";
 import type { RequestHandler } from "./$types";
 
@@ -23,7 +28,13 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
       locals.user.id,
       parsed.data.proposalId,
     );
-    return json({ editId, preview });
+    // What a spelling fix actually changed, counted from the edit as written,
+    // and what still has the old spelling, for the card to say after applying.
+    const report =
+      preview.spelling
+        .map((correction) => describeSpellingCorrection(correction, true))
+        .join(" ") || null;
+    return json({ editId, preview, report });
   } catch (err) {
     if (err instanceof WorldEditError) return json({ error: err.message }, { status: err.status });
     throw err;

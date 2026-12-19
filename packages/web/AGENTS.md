@@ -27,7 +27,9 @@ for workspace-wide conventions.
 - The Detailed Record tab (`?tab=record`, old links use `?tab=summary`) shows
   the session ledger (`SessionLedger.svelte`), or the markdown detailed record
   for sessions processed before the ledger. Entity, thread and loot names link
-  to world pages as of the session by exact name or alias.
+  to world pages as of the session by exact name or alias. It and the World
+  changes tab show stored text with the campaign's spelling fixes applied
+  (`listSpellingFixes`).
 - While a session is recording, closing, transcribing or summarizing, the
   session page shows only the live transcript (no tabs); when the stream
   completes it moves to `?tab=transcript`.
@@ -166,7 +168,9 @@ write access to that bucket.
   shows the preview and applies it by posting only its `proposalId` to
   `campaigns/[id]/world/edits`, never the edit itself, so nobody can write
   changes or standing corrections Libby did not propose to them. A proposal
-  applies once, only for the member it was made to, within a day. Any member
+  applies once, only for the member it was made to, within a day. After a
+  spelling fix is applied, the card shows the endpoint's `report`: what it
+  changed, counted by place, and what still has the old spelling. Any member
   can ask for, apply and undo edits, including `remember` notes (capped at
   200 characters): asking Libby is the only way to edit the world, so this is
   by design.

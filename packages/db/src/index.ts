@@ -331,6 +331,7 @@ export {
   WorldEditError,
   applyWorldEditProposal,
   getWorldPageHistory,
+  listSpellingFixes,
   listWorldCorrections,
   previewCampaignWorldEdit,
   proposeWorldEdit,
@@ -339,8 +340,10 @@ export {
   type WorldPageHistory,
 } from "./world-edit-store.ts";
 export {
+  describeSpellingCorrection,
   planWorldEdit,
   previewWorldEdit,
+  spellingNote,
   worldEditChangeSchema,
   worldEditProposalRefusal,
   worldEditSchema,
@@ -355,10 +358,19 @@ export {
   type WorldEditRecapPreview,
   type WorldEditRow,
   type WorldEditPageRecord,
+  type SpellingCorrection,
   type WorldPageEditEntry,
   type WorldPageHistoryItem,
 } from "./world-edits.ts";
 export { formatRecapFields, type RecapChange } from "./recap-edits.ts";
+export {
+  correctLedgerSpelling,
+  correctSpelling,
+  correctSpellings,
+  correctWorldChangeSpelling,
+  countSpelling,
+  type SpellingFix,
+} from "./spelling.ts";
 export {
   AI_JOBS,
   AI_PROVIDER_KINDS,

@@ -1,14 +1,14 @@
 <script lang="ts">
   import { invalidateAll } from "$app/navigation";
   import { KIND_LABELS, worldPageHref } from "$lib/world";
-  import type { ProposedWorldEdit } from "$lib/world-edit";
+  import { spellingPageCounts, type ProposedWorldEdit } from "$lib/world-edit";
 
   let { proposal, campaignId }: { proposal: ProposedWorldEdit; campaignId: string } = $props();
 
   type CardState =
     | { kind: "proposed" }
     | { kind: "working" }
-    | { kind: "applied"; editId: string }
+    | { kind: "applied"; editId: string; report: string | null }
     | { kind: "undone" }
     | { kind: "cancelled" };
   let card = $state<CardState>({ kind: "proposed" });
@@ -48,7 +48,11 @@
       const result = await post(`/campaigns/${campaignId}/world/edits`, {
         proposalId: proposal.proposalId,
       });
-      card = { kind: "applied", editId: String(result.editId) };
+      card = {
+        kind: "applied",
+        editId: String(result.editId),
+        report: typeof result.report === "string" ? result.report : null,
+      };
       await invalidateAll();
     } catch (err) {
       failure = err instanceof Error ? err.message : String(err);
@@ -56,7 +60,7 @@
     }
   }
 
-  async function undo(editId: string) {
+  async function undo(editId: string, report: string | null) {
     failure = null;
     card = { kind: "working" };
     try {
@@ -65,7 +69,7 @@
       await invalidateAll();
     } catch (err) {
       failure = err instanceof Error ? err.message : String(err);
-      card = { kind: "applied", editId };
+      card = { kind: "applied", editId, report };
     }
   }
 
@@ -92,6 +96,45 @@
         {/if}
       </span>
     </header>
+
+    {#each proposal.spelling ?? [] as fix, index (index)}
+      <section class="change">
+        <div class="change-head">
+          <span class="pill spelling">Spelling</span>
+          <span class="name">“{fix.wrong}” → “{fix.right}”</span>
+        </div>
+        <ul class="counts">
+          {#each fix.renamed as rename (rename.from)}
+            <li>Renames {rename.from}, keeping the old spelling as another name</li>
+          {/each}
+          {#each fix.merged as merge (merge.from)}
+            <li>Keeps {merge.from} as another name of {merge.into}, which it merges into</li>
+          {/each}
+          {#if fix.pages}
+            <li>{spellingPageCounts(fix)}</li>
+          {/if}
+          {#if fix.recapMentions || fix.titles}
+            <li>
+              {fix.recapMentions}
+              {fix.recapMentions === 1 ? "mention" : "mentions"} in {fix.recapSessions}
+              {fix.recapSessions === 1 ? "recap" : "recaps"}{#if fix.titles}, {fix.titles}
+                {fix.titles === 1 ? "title" : "titles"}{/if}
+            </li>
+          {/if}
+          {#if fix.moments}
+            <li>{fix.moments} {fix.moments === 1 ? "epic moment" : "epic moments"} on pages</li>
+          {/if}
+          <li>Detailed Records and World changes show the new spelling</li>
+        </ul>
+        {#if fix.left.length}
+          <p class="note">
+            Still “{fix.wrong}”: {fix.left
+              .map((entry) => `${entry.count} in ${entry.place}`)
+              .join(", ")}.
+          </p>
+        {/if}
+      </section>
+    {/each}
 
     {#each proposal.recaps as group, groupIndex (groupIndex)}
       {@const shown =
@@ -203,15 +246,18 @@
       {:else if card.kind === "working"}
         <span class="note">Working…</span>
       {:else if card.kind === "applied"}
-        {@const editId = card.editId}
+        {@const { editId, report } = card}
         <span class="done">Applied.</span>
-        <button type="button" onclick={() => undo(editId)}>Undo</button>
+        <button type="button" onclick={() => undo(editId, report)}>Undo</button>
       {:else if card.kind === "undone"}
         <span class="note">Undone. The world is back as it was.</span>
       {:else}
         <span class="note">Cancelled. Nothing was changed.</span>
       {/if}
     </footer>
+    {#if card.kind === "applied" && card.report}
+      <p class="report">{card.report}</p>
+    {/if}
     {#if failure}
       <p class="problem">{failure}</p>
     {/if}
@@ -303,6 +349,20 @@
   .pill.recap {
     background: var(--recap-soft);
     color: var(--recap);
+  }
+  .pill.spelling {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .counts {
+    margin: 0;
+    padding-left: 1.1rem;
+    display: grid;
+    gap: 0.15rem;
+  }
+  .report {
+    margin: 0;
+    padding: 0.6rem 0.85rem;
   }
   .pill.links {
     background: var(--warn-soft);
