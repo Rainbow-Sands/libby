@@ -92,14 +92,28 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `session-problems.ts` — the admin failures page's one query over every
   campaign: failed sessions, finished sessions with transcript gaps, and stuck
   runs (no change for `STUCK_PROCESSING_MS`, or still recording
-  `STUCK_RECORDING_MS` after starting; a run held for the AI settings or an
-  AI service outage is not stuck; a stalled regeneration of a finished
+  `STUCK_RECORDING_MS` after starting; a run held for the AI settings, an
+  AI service outage or a busy provider is not stuck; a stalled regeneration of a finished
   session is, though the session stays `done`), plus marking them handled.
   `countOpenSessionProblems` also counts sessions held for the AI settings,
   once each and not when already failed or stuck, and each provider outage
   (`ai_outages`) once, however many sessions it holds, each busy provider
   holding work (`isAiBusyHolding`) once likewise, and each failed world
   update (`listFailedWorldUpdates`) no admin has marked handled.
+- `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
+  transaction holding the run and session rows. `restartStuckRun` queues a
+  stalled step again only while the run's last progress is still what the
+  page showed and pg-boss has no live job for the run (`findRunJobs`:
+  queued, retrying, active with a fresh heartbeat, or waiting in a
+  dead-letter queue). Waiting clips get new
+  job ids, so a late old job matches nothing; clips that never finished
+  saving become gaps; later steps get one advance job whose id derives from
+  the progress seen. `stopLostRecording` closes a session still recording
+  `STUCK_RECORDING_MS` after it started, refused while any clip changed in
+  the last `STUCK_PROCESSING_MS`, and starts processing what was saved.
+  A run held for the AI settings, an AI service outage or a busy provider is
+  never restarted.
+  `stuck-runs.db.test.ts` runs them against a real Postgres (`pnpm test:db`).
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the

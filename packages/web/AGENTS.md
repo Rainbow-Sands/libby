@@ -99,16 +99,20 @@ for workspace-wide conventions.
   for site admins only, plus sessions held for the AI settings
   (`listAiSettingsWaits`) as "Waiting on AI settings", each once, never
   beside the same session's failure, with "Fix in AI providers". Holds clear
-  themselves and can't be marked handled. Nothing Libby resumes by herself
+  themselves and can't be marked handled. Sessions are named with
+  `sessionTitle`, like everywhere else. Nothing Libby resumes by herself
   (holds, outages, world updates within their attempts) gets an action. A
   failed run, gaps Libby couldn't transcribe and a failed world update are
   real failures: the reason, "To fix" (the `fix` from
   `describeSessionFailure`, linked to AI providers where that is the place)
   and one "Run again" for after the fix; lost audio gets "Finish without
-  lost clips" instead. The session-run buttons post to the session page's
-  own actions, which check `users.is_admin`; "Mark handled"
-  hides a problem from the counts on the header's Admin link and the admin
-  tabs (root layout `openFailures`, which counts holds too). Providers Libby
+  lost clips" instead. Those post to the session page's own actions, which
+  check `users.is_admin`; stuck ones post to the page's `restartStuck`
+  ("Restart this step") or `stopRecording` ("Stop and process what was
+  saved"), which call `restartStuckRun`/`stopLostRecording` and refuse a run
+  that moved since the page loaded. "Mark handled" hides a problem from the
+  counts on the header's Admin link and the admin tabs (root layout
+  `openFailures`, which counts holds too). Providers Libby
   can't reach (`listAiOutages`) show apart, under "AI service outage", with
   the provider, since when and the next check, and the sessions held for an
   outage (`cause: "outage"`) are listed there rather than as holds. An outage

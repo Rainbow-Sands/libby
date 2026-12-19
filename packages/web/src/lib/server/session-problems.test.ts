@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { SessionProblem } from "@rainbot/db";
+import { sessionTitle } from "$lib/sessions";
 import { formatDuration, toProblemView } from "./session-problems.ts";
+
+// "Dec 18" in the test's time zone, as sessionTitle writes it.
+function localDay(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
+}
 
 const now = new Date("2026-12-18T20:00:00Z");
 
@@ -11,6 +17,7 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     runKind: "recording",
     sessionId: "s1",
     sessionTitle: "The Drowned Bell",
+    sessionNumber: 4,
     sessionStatus: "failed",
     sessionStartedAt: new Date("2026-12-18T14:00:00Z"),
     campaignId: "c1",
@@ -70,7 +77,7 @@ describe("toProblemView", () => {
     expect(retryable.fix?.href).toBe("/admin/ai");
   });
 
-  it("says how long a stuck run has gone without progress and offers no retry", () => {
+  it("says how long a stuck run has gone without progress and offers to restart it", () => {
     const stuck = toProblemView(
       problem({ kind: "stuck", sessionStatus: "summarizing", error: null }),
       now,
@@ -78,12 +85,52 @@ describe("toProblemView", () => {
     expect(stuck.reason).toBe(
       "Libby hasn't made progress on this session for 1 hour. The worker may have stopped or lost its job.",
     );
-    expect(stuck.retry).toBeNull();
+    expect(stuck.retry).toMatchObject({
+      action: "restartStuck",
+      formAction: "?/restartStuck",
+      label: "Restart this step",
+      fields: {
+        runId: "aaaaaaaa-0000-0000-0000-000000000001",
+        lastProgress: String(new Date("2026-12-18T19:00:00Z").getTime()),
+      },
+    });
+    expect(stuck.retry?.confirm).toContain("from writing the recap");
+  });
+
+  it("offers to stop a recording the bot lost and process what was saved", () => {
     const recording = toProblemView(
-      problem({ kind: "stuck", step: "recording", at: new Date("2026-12-17T14:00:00Z") }),
+      problem({
+        kind: "stuck",
+        sessionStatus: "recording",
+        step: "recording",
+        at: new Date("2026-12-17T14:00:00Z"),
+      }),
       now,
     );
     expect(recording.reason).toMatch(/^Libby has been recording this session for 30 hours\./);
+    expect(recording.retry).toMatchObject({
+      action: "stopRecording",
+      formAction: "?/stopRecording",
+      label: "Stop and process what was saved",
+    });
+  });
+});
+
+describe("session titles", () => {
+  it("names an untitled session by its number and date, like the rest of the site", () => {
+    const view = toProblemView(
+      problem({ kind: "stuck", sessionTitle: null, sessionNumber: 7, error: null }),
+      now,
+    );
+    expect(sessionTitle(view.session)).toBe(`Session 7 · ${localDay("2026-12-18T14:00:00Z")}`);
+    expect(view.retry?.confirm).toContain(`"Session 7 · ${localDay("2026-12-18T14:00:00Z")}"`);
+  });
+
+  it("keeps a title the recap chose and uses it in the retry's question", () => {
+    const view = toProblemView(problem({ failedClips: 1 }), now);
+    expect(sessionTitle(view.session)).toBe("The Drowned Bell");
+    expect(view.retry?.confirm).toContain('"The Drowned Bell"');
+    expect(view.retry?.formAction).toBe("/campaigns/c1/sessions/s1?/retryFailedTranscriptions");
   });
 });
 
