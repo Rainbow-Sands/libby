@@ -92,6 +92,14 @@ skipped rather than sent late. Claiming also assigns recap duty, and
   other speakers' replies in order. Don't pipe the receiver straight into the
   decoder.
 - Bots in the voice channel (music bots) are never recorded.
+- `superviseVoiceConnection` (`voice-connection.ts`) keeps a recording's voice
+  connection alive: when it leaves Ready it gives @discordjs/voice 5s to
+  reconnect by itself, then rejoins with bounded backoff, posting a warning to
+  the session's notification channel. If someone disconnected the bot from the
+  channel, rejoining fails, or the connection is destroyed by something else,
+  the session ends through the normal shutdown (a kicked bot never rejoins).
+  The empty-channel auto-end (`voice-channel-watch.ts`) follows the bot when it
+  is moved to another channel.
 - The transcript speaker label is the **account username** resolved from the
   guild member cache (`session.ts`), falling back to the user id. It is joined to
   campaign members by `userId` downstream, so keep the id flowing through.
