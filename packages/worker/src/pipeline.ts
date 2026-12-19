@@ -92,11 +92,14 @@ export async function completeAudioSegment(
       () => getAudioStorage().uploadFile(objectKey, localPath, contentType),
       retryDelaysMs,
     );
-    await withRetry(() => markSegmentReady(sessionId, runId, ref.segmentId), retryDelaysMs);
+    await withRetry(
+      () => markSegmentReady(sessionId, runId, ref.segmentId, ref.endedAt),
+      retryDelaysMs,
+    );
   } catch (error) {
     // The local file is kept: it is the only copy until an upload succeeds.
     const message = error instanceof Error ? error.stack || error.message : String(error);
-    await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message).catch(
+    await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message, ref.endedAt).catch(
       (markError: unknown) => {
         console.error(`[pipeline] could not mark segment ${ref.segmentId} failed:`, markError);
       },

@@ -154,6 +154,12 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   an ID or revoking admin is a manual `UPDATE users SET is_admin = false`.
 - `users.subscription_status` gates campaign creation for non-admins
   (`canCreateCampaigns`: admin or `active`); admins set it on the admin page.
+- A clip whose audio was never saved, or that Whisper gave up on, is a gap,
+  not a failure: the barrier moves on once every clip is terminal and fails
+  the run only when no clip was transcribed. The transcript artifact lists
+  its gaps (`Transcript.gaps`), `session_segments.ended_at` gives their
+  length, and the session page says how much is missing. A failed-clip retry
+  re-transcribes clips whose audio exists and leaves lost audio as gaps.
 - A ready audio segment and its `transcribe-segment` job are committed in the
   same transaction. Completing the last segment after session close advances
   the run and enqueues its `advance-processing-run` job atomically.

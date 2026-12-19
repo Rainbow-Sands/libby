@@ -24,6 +24,7 @@ import {
   recordProcessingRunError,
   failSegmentTranscription,
   getProcessingRun,
+  getTranscriptGaps,
   getTranscriptSegments,
   markNotificationComplete,
   markNotificationFailed,
@@ -168,9 +169,15 @@ async function transcribeOne(
 }
 
 async function aggregateRun(run: ProcessingRunData): Promise<void> {
+  const [segments, gaps] = await Promise.all([
+    getTranscriptSegments(run.id),
+    getTranscriptGaps(run.sessionId, run.id),
+  ]);
+  // Clips that failed are recorded as gaps, which marks the transcript partial.
   const transcript: Transcript = {
     version: 1,
-    segments: await getTranscriptSegments(run.id),
+    segments,
+    ...(gaps.length > 0 ? { gaps } : {}),
   };
   const artifact = await uploadSessionArtifact(
     run.campaignId,

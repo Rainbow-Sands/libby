@@ -225,6 +225,13 @@
       "when": 1797641230235,
       "tag": "0031_world_edit_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797641658496,
+      "tag": "0032_transcript_gaps",
+      "breakpoints": true
     }
   ]
 }

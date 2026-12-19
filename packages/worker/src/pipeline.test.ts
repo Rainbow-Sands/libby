@@ -28,6 +28,7 @@ const ref = {
   segmentId: "seg-1",
   audioFile: "clips/seg-1.ogg",
   timestamp: "2026-01-01T00:00:00.000Z",
+  endedAt: "2026-01-01T00:00:12.000Z",
   userId: "user-1",
 };
 
@@ -65,7 +66,12 @@ describe("completeAudioSegment", () => {
 
     expect(await complete()).toBeUndefined();
     expect(storage.uploadFile).toHaveBeenCalledTimes(6);
-    expect(db.markSegmentReady).toHaveBeenCalledWith("session-1", "run-1", "seg-1");
+    expect(db.markSegmentReady).toHaveBeenCalledWith(
+      "session-1",
+      "run-1",
+      "seg-1",
+      "2026-01-01T00:00:12.000Z",
+    );
     expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
     expect(existsSync(clipPath)).toBe(false);
   });
@@ -75,6 +81,8 @@ describe("completeAudioSegment", () => {
 
     expect(await complete()).toEqual(new Error("storage down"));
     expect(db.markSegmentAudioFailed).toHaveBeenCalledOnce();
+    // The lost clip's length is kept so the session page can report the gap.
+    expect(db.markSegmentAudioFailed.mock.calls[0]![4]).toBe("2026-01-01T00:00:12.000Z");
     expect(db.markSegmentReady).not.toHaveBeenCalled();
     expect(existsSync(clipPath)).toBe(true);
   });

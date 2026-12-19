@@ -61,6 +61,17 @@
     });
   }
 
+  // "3 clips (about 2 minutes)": how much of the session the transcript lacks.
+  function describeGaps(gaps: NonNullable<PageData["transcriptGaps"]>): string {
+    const clips = `${gaps.clips} ${gaps.clips === 1 ? "clip" : "clips"}`;
+    if (gaps.unknownLength === gaps.clips) return clips;
+    const minutes = Math.round(gaps.seconds / 60);
+    const length = `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+    // Some clips' lengths are unknown, so the known total is only a floor.
+    if (gaps.unknownLength > 0) return minutes < 1 ? clips : `${clips} (at least ${length})`;
+    return `${clips} (${minutes < 1 ? "under a minute" : `about ${length}`})`;
+  }
+
   function confirmRegeneration(event: SubmitEvent) {
     if (!window.confirm("Regenerate the recap and title from this transcript?")) {
       event.preventDefault();
@@ -231,6 +242,14 @@
     {#if page.url.searchParams.has("regeneratingTranscript")}
       <p class="muted">
         Transcript regeneration is running. Refresh this page to see its progress.
+      </p>
+    {/if}
+
+    {#if data.transcriptGaps}
+      <p class="partial" role="note">
+        <strong>Partial transcript.</strong>
+        {describeGaps(data.transcriptGaps)} could not be transcribed, so the transcript and recap may
+        miss what was said then.
       </p>
     {/if}
 
@@ -529,6 +548,19 @@
   }
   .error {
     color: var(--accent-bright);
+  }
+  .partial {
+    margin: 0 0 1rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.9rem;
+    color: var(--ink-soft);
+    background: var(--surface-sunken);
+    border: 1px solid var(--edge);
+    border-left: 3px solid var(--accent-bright);
+    border-radius: 4px;
+  }
+  .partial strong {
+    color: var(--ink);
   }
   .tabs {
     display: flex;
