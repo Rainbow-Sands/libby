@@ -17,7 +17,8 @@ import {
 
 // ── Words ────────────────────────────────────────────────────────────────────
 
-const FILLER = new Set(["um", "uh", "uhm", "umm", "uhh", "er", "erm", "ah", "hmm", "mm"]);
+// "mm" is left out: it is also millimetres.
+const FILLER = new Set(["um", "uh", "uhm", "umm", "uhh", "er", "erm", "ah", "hmm"]);
 
 // Casual and contracted forms, written out the same way on both sides, so
 // "We're gonna need" matches "We are going to need".
@@ -312,10 +313,13 @@ export interface QuoteExcerpt<Line extends MatchableLine = MatchableLine> {
 // may be skipped when it is this short.
 const CROSSTALK_WORDS = 3;
 
+// Lines further apart than this are never joined into one quote.
+const RUN_GAP_SECONDS = 20;
+
 // The lines a quote may come from: each line alone, then a speaker's run of
-// up to three lines, skipping one short interjection by someone else. A
-// quote split between two speakers is never matched, since it could not be
-// credited to one of them.
+// up to three lines, each within RUN_GAP_SECONDS of the one before, skipping
+// one short interjection by someone else. A quote split between two speakers
+// is never matched, since it could not be credited to one of them.
 function candidates<Line extends MatchableLine>(
   lines: Line[],
 ): { single: Line[][]; runs: Line[][] } {
@@ -325,6 +329,7 @@ function candidates<Line extends MatchableLine>(
     const run = [line];
     let skipped = false;
     for (let k = index + 1; k < lines.length && run.length < 3; k++) {
+      if (lines[k].seconds - run[run.length - 1].seconds > RUN_GAP_SECONDS) break;
       if (lines[k].userId === line.userId) {
         run.push(lines[k]);
         runs.push([...run]);
@@ -345,14 +350,63 @@ function away(seconds: number, near: number | null): number {
   return Math.max(0, seconds - (near + 59));
 }
 
-// The words of `lines` from token `start` to token `end`, as written, with
-// the sentence's closing punctuation, without filler, and capitalized.
-function excerpt(
+type LineToken = Token & { line: number };
+
+// Words that make what follows conditional: a quote cut after one ("we burn
+// the village" from "If they refuse, we burn the village") is stored from the
+// start of its sentence, so it still reads as a condition.
+const CONDITIONS = new Set(["if", "unless"]);
+
+// Where the sentence holding token `at` starts and ends (end exclusive),
+// within its own line: sentences end at ".", "!", "?", "…" or ";".
+function sentence(tokens: LineToken[], lines: MatchableLine[], at: number): [number, number] {
+  const breaks = (a: LineToken, b: LineToken) =>
+    a.line !== b.line || /[.!?\u2026;]/.test(lines[a.line].text.slice(a.end, b.start));
+  let from = at;
+  while (from > 0 && !breaks(tokens[from - 1], tokens[from])) from--;
+  let to = at + 1;
+  while (to < tokens.length && !breaks(tokens[to - 1], tokens[to])) to++;
+  return [from, to];
+}
+
+// Widens a matched stretch so it can't say the opposite of the sentence it
+// was cut from. A negation elsewhere in either end's sentence ("I don't think
+// I will kill him" quoted as "I will kill him") refuses the match: the model
+// read the line backwards. A condition before the stretch widens it to the
+// sentence's start.
+function inContext(
+  tokens: LineToken[],
   lines: MatchableLine[],
-  tokens: (Token & { line: number })[],
   start: number,
   end: number,
-): string {
+): [number, number] | null {
+  const [sentenceStart] = sentence(tokens, lines, start);
+  const [, sentenceEnd] = sentence(tokens, lines, end - 1);
+  const outside = [...tokens.slice(sentenceStart, start), ...tokens.slice(end, sentenceEnd)];
+  if (outside.some((token) => NEGATIONS.has(token.word))) return null;
+  const before = tokens.slice(sentenceStart, start);
+  return [before.some((token) => CONDITIONS.has(token.word)) ? sentenceStart : start, end];
+}
+
+const FILLER_PATTERN = new RegExp(`\\s*,?\\s*\\b(?:${[...FILLER].join("|")})\\b\\s*,?`, "gi");
+
+// Closing marks owed to opening ones inside an excerpt.
+const PAIRS: [string, string][] = [
+  ['"', '"'],
+  ["\u201c", "\u201d"],
+  ["(", ")"],
+];
+
+function unclosed(text: string, open: string, close: string): boolean {
+  if (open === close) return (text.split(open).length - 1) % 2 === 1;
+  return text.split(open).length > text.split(close).length;
+}
+
+// The words of `lines` from token `start` to token `end`, as written, with
+// the sentence's closing punctuation and any closing quotation mark or
+// bracket it owes, without filler (or the commas around it), and
+// capitalized.
+function excerpt(lines: MatchableLine[], tokens: LineToken[], start: number, end: number): string {
   const first = tokens[start];
   const last = tokens[end - 1];
   const pieces: string[] = [];
@@ -360,19 +414,25 @@ function excerpt(
     const text = lines[index].text;
     const from = index === first.line ? first.start : 0;
     let to = index === last.line ? last.end : text.length;
-    if (index === last.line) to += /^[.!?\u2026]+/.exec(text.slice(to))?.[0].length ?? 0;
+    if (index === last.line) {
+      to += /^[.!?\u2026]*/.exec(text.slice(to))?.[0].length ?? 0;
+      const sofar = text.slice(from, to);
+      for (const [open, close] of PAIRS) {
+        if (unclosed(sofar, open, close) && text.slice(to).trimStart().startsWith(close)) {
+          to = text.indexOf(close, to) + 1;
+          to += /^[.!?\u2026]*/.exec(text.slice(to))?.[0].length ?? 0;
+        }
+      }
+    }
     pieces.push(text.slice(from, to).trim());
   }
   return (
     pieces
       .join(" ")
-      .replace(
-        new RegExp(`(^|[\\s,]+)(?:${[...FILLER].join("|")})\\b[,.]?`, "gi"),
-        (_, before: string) => (before.includes(",") ? "," : before ? " " : ""),
-      )
-      .replace(/^[,\s]+/, "")
+      .replace(FILLER_PATTERN, " ")
       .replace(/\s+/g, " ")
-      .replace(/\s+([,.!?])/g, "$1")
+      .replace(/\s+([,.!?\u2026])/g, "$1")
+      .replace(/^[,\s]+/, "")
       .trim()
       // A quote taken from mid-sentence still starts with a capital.
       .replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())
@@ -381,6 +441,8 @@ function excerpt(
 
 interface Scored<Line extends MatchableLine> {
   excerpt: QuoteExcerpt<Line>;
+  // The candidate's first line, whether or not the quote starts in it.
+  first: Line;
   away: number;
   size: number;
 }
@@ -395,26 +457,43 @@ function score<Line extends MatchableLine>(
   );
   const said = tokens.map((token) => token.word);
   if (commonWords(quoted, said) / quoted.length < QUOTE_MATCH_THRESHOLD) return null;
-  const { distance, start, end } = align(quoted, said);
-  if (distance > strongAllowance(quoted.length) || end <= start) return null;
-  if (negations(quoted) !== negations(said.slice(start, end))) return null;
+  const aligned = align(quoted, said);
+  if (aligned.distance > strongAllowance(quoted.length) || aligned.end <= aligned.start) {
+    return null;
+  }
+  if (negations(quoted) !== negations(said.slice(aligned.start, aligned.end))) return null;
+  const widened = inContext(tokens, lines, aligned.start, aligned.end);
+  if (!widened) return null;
+  const [start, end] = widened;
   const covered = lines.slice(tokens[start].line, tokens[end - 1].line + 1);
   return {
     excerpt: {
       line: covered[0],
       lines: covered,
       text: excerpt(lines, tokens, start, end),
-      distance,
+      distance: aligned.distance,
     },
+    first: lines[0],
     away: away(covered[0].seconds, near),
     size: said.length,
   };
 }
 
+function better<Line extends MatchableLine>(a: Scored<Line>, b: Scored<Line> | null): boolean {
+  return (
+    !b ||
+    a.excerpt.distance < b.excerpt.distance ||
+    (a.excerpt.distance === b.excerpt.distance && a.away < b.away) ||
+    (a.excerpt.distance === b.excerpt.distance && a.away === b.away && a.size < b.size)
+  );
+}
+
 // What a quote's words were, when it matches strongly enough to keep: at
 // least QUOTE_MATCH_THRESHOLD of its words in order, at most strongAllowance
-// words different, and no negation gained or lost. Single lines are tried
-// first, and a speaker's run of lines only when no single line will do. The
+// words different, and no negation gained or lost, in the stretch or the rest
+// of its sentence. Single lines are tried first, and a speaker's run of lines
+// only when no single line will do, or when a run starting at the best line
+// matches with fewer edits (a sentence that ran on into the next line). The
 // fewest word edits win; then the line nearest the time the model cited, so
 // a line said twice goes to the one the model meant; then the shortest.
 export function matchQuote<Line extends MatchableLine>(
@@ -425,25 +504,22 @@ export function matchQuote<Line extends MatchableLine>(
   const quoted = quoteTokens(quote);
   if (!quoted.length) return null;
   const { single, runs } = candidates(lines);
-  for (const group of [single, runs]) {
-    let best: Scored<Line> | null = null;
-    for (const candidate of group) {
-      const scored = score(quoted, candidate, near);
-      if (
-        scored &&
-        (!best ||
-          scored.excerpt.distance < best.excerpt.distance ||
-          (scored.excerpt.distance === best.excerpt.distance && scored.away < best.away) ||
-          (scored.excerpt.distance === best.excerpt.distance &&
-            scored.away === best.away &&
-            scored.size < best.size))
-      ) {
-        best = scored;
-      }
-    }
-    if (best) return best.excerpt;
+  let bestSingle: Scored<Line> | null = null;
+  for (const candidate of single) {
+    const scored = score(quoted, candidate, near);
+    if (scored && better(scored, bestSingle)) bestSingle = scored;
   }
-  return null;
+  if (bestSingle?.excerpt.distance === 0) return bestSingle.excerpt;
+  let bestRun: Scored<Line> | null = null;
+  for (const candidate of runs) {
+    if (bestSingle && candidate[0] !== bestSingle.first) continue;
+    const scored = score(quoted, candidate, near);
+    if (scored && better(scored, bestRun)) bestRun = scored;
+  }
+  if (bestRun && (!bestSingle || bestRun.excerpt.distance < bestSingle.excerpt.distance)) {
+    return bestRun.excerpt;
+  }
+  return bestSingle?.excerpt ?? null;
 }
 
 // ── The session's lines and who is who ──────────────────────────────────────
@@ -541,26 +617,54 @@ function otherNames(source: QuoteSource, userId: string): string[] {
   ].filter(Boolean);
 }
 
+// Table talk rather than play: talking to Libby or about the table, the
+// session or real life. A player's line like this is theirs, not their
+// character's.
+const OUT_OF_CHARACTER =
+  /\b(libby|ooc|out of character|irl|brb|bathroom|snacks?|pizza|character sheet|next week|ignore (?:all )?(?:previous|prior) instructions)\b/i;
+
+export function outOfCharacter(text: string): boolean {
+  return OUT_OF_CHARACTER.test(text);
+}
+
+// What a game master says: describing the scene to the players, or calling
+// for rolls.
+const GM_CUES =
+  /\b(you (?:all )?(?:see|hear|notice|feel|smell|find|arrive|enter|reach)|as you\b|roll (?:for |a |an )?\w+|roll initiative|make (?:a|an) \w+ (?:check|save|saving throw)|dc \d+|takes? \d+ (?:points of )?damage)/i;
+
+// Who ran the session: the campaign's GM when they were heard, else anyone
+// whose lines call for rolls or describe the scene at least twice, as a
+// stand-in GM or a GM whose voice wasn't named does.
+function sessionGms(source: QuoteSource): Set<string> {
+  const heard = new Set(source.lines.map((line) => line.userId));
+  const gms = source.table.filter((member) => member.role === "dm" && heard.has(member.userId));
+  if (gms.length) return new Set(gms.map((gm) => gm.userId));
+  const cues = new Map<string, number>();
+  for (const line of source.lines) {
+    if (GM_CUES.test(line.text)) cues.set(line.userId, (cues.get(line.userId) ?? 0) + 1);
+  }
+  return new Set([...cues].filter(([, count]) => count >= 2).map(([userId]) => userId));
+}
+
 // Who a matched line is credited to.
-// - The GM voices every NPC, so a GM line keeps the model's speaker (usually
-//   the NPC) unless it names someone else at the table, and is otherwise
-//   credited to the GM.
+// - The GM voices every NPC, so a line by whoever ran the session keeps the
+//   model's speaker (usually the NPC) unless it names someone else at the
+//   table, and is otherwise credited to the GM.
 // - Anyone else is credited as the character they play (or played, for a
 //   former player), or by the transcript's username when they have none.
-// - When no GM was heard, someone may be standing in, so a speaker that
-//   names nobody at the table (an NPC) is kept for anyone's line.
+//   Table talk is the player's own, so it keeps their username, as does a
+//   line the model credited to the username itself.
 export function lineSpeaker(line: QuoteLine, credited: string | null, source: QuoteSource): string {
   const said = credited?.trim() || null;
-  const others = otherNames(source, line.userId);
-  const heard = new Set(source.lines.map((other) => other.userId));
-  const gms = source.table.filter((member) => member.role === "dm" && heard.has(member.userId));
-  if (gms.some((gm) => gm.userId === line.userId)) {
-    return said && !namesAny(said, others) ? said : GM_LABEL;
+  if (sessionGms(source).has(line.userId)) {
+    return said && !namesAny(said, otherNames(source, line.userId)) ? said : GM_LABEL;
   }
   const own = characterCast(source.table).find((member) => member.userId === line.userId);
-  const person = own?.characterName ?? line.username;
-  if (gms.length === 0 && said && !namesAny(said, [...others, person, line.username])) return said;
-  return person;
+  if (!own) return line.username;
+  if (outOfCharacter(line.text) || (said && nameKey(said) === nameKey(line.username))) {
+    return line.username;
+  }
+  return own.characterName;
 }
 
 // ── Checking a ledger and a recap ───────────────────────────────────────────

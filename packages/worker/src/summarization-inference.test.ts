@@ -381,7 +381,7 @@ test("ledger and recap quotes are checked against the transcript when there is o
     loot: [],
     threads: [],
     quotes: [
-      { speaker: "alice", text: "We ride at dawn", context: "", at: "0:01:00" },
+      { speaker: "Brenna the Bold", text: "We ride at dawn", context: "", at: "0:01:00" },
       { speaker: "alice", text: "Never again", context: "", at: "0:01:00" },
     ],
     rulings: [],
@@ -394,7 +394,7 @@ test("ledger and recap quotes are checked against the transcript when there is o
     openThreads: [],
     loot: [],
     epicMoments: [
-      { description: "The charge.", quote: "We ride at dawn!", speaker: "Alice", at: "1:00" },
+      { description: "The charge.", quote: "We ride at dawn!", speaker: "The bard", at: "1:00" },
       { description: "A vow.", quote: "Never again", speaker: "Brenna", at: "0:01:00" },
     ],
     newFaces: [],
