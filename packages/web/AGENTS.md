@@ -106,9 +106,15 @@ write access to that bucket.
   width queries, not `@media`, and adapt to the room the pane leaves.
   Each request carries the page the person is on, so "this page" resolves.
   Its tools read pages, session notes and transcripts, and `proposeChanges`
-  previews a world edit without writing it. `WorldEditCard` shows the preview
-  and applies or undoes it through `campaigns/[id]/world/edits`. Any member
-  can apply and undo.
+  previews a world edit without writing it, holding the edit server-side as a
+  proposal for the person who asked (`proposeWorldEdit`). `WorldEditCard`
+  shows the preview and applies it by posting only its `proposalId` to
+  `campaigns/[id]/world/edits`, never the edit itself, so nobody can write
+  changes or standing corrections Libby did not propose to them. A proposal
+  applies once, only for the member it was made to, within a day. Any member
+  can ask for, apply and undo edits, including `remember` notes (capped at
+  200 characters): asking Libby is the only way to edit the world, so this is
+  by design.
 - Avatars are cropped and resized in the browser (`AvatarUploader`), posted
   raw to `/campaigns/[id]/world/[slug]/avatar`, checked by magic bytes, and
   stored under a content-hash key. Any campaign member can change them.

@@ -118,7 +118,13 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     }
   }
 
-  const tools = campaignChatTools({ campaignId: params.id, sessions, loadSession, cast });
+  const tools = campaignChatTools({
+    campaignId: params.id,
+    userId: locals.user.id,
+    sessions,
+    loadSession,
+    cast,
+  });
   const result = streamText({
     model: chatModel.model,
     system: [

@@ -2,7 +2,7 @@ import {
   formatRecapFields,
   formatTranscriptForInference,
   getWorldPageHistory,
-  previewCampaignWorldEdit,
+  proposeWorldEdit,
   summaryLine,
   worldEditSchema,
   type CampaignCastMember,
@@ -175,6 +175,8 @@ export function buildViewSystem(
 
 export interface ChatToolSources {
   campaignId: string;
+  // The person asking. Proposals are held for them alone to apply.
+  userId: string;
   // Only the sessions the person may hear about: all of them, or those up to
   // the session the page is viewed as of.
   sessions: WorldSession[];
@@ -255,7 +257,11 @@ export function campaignChatTools(sources: ChatToolSources) {
         "Propose changes to the world wiki. Nothing is written: the person sees every affected page and applies or cancels the proposal.",
       inputSchema: worldEditSchema,
       execute: async (edit): Promise<ProposedWorldEdit> => {
-        const preview = await previewCampaignWorldEdit(sources.campaignId, edit);
+        const { proposalId, preview } = await proposeWorldEdit(
+          sources.campaignId,
+          sources.userId,
+          edit,
+        );
         const mentioned = [
           preview.fromSessionId,
           ...preview.pages.map((p) => p.fromSessionId),
@@ -263,6 +269,7 @@ export function campaignChatTools(sources: ChatToolSources) {
         ];
         return {
           ...preview,
+          proposalId,
           sessionNumbers: Object.fromEntries(
             mentioned.flatMap((id) => {
               const number = id ? sessionsById.get(id)?.number : undefined;

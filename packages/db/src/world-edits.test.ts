@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
 import {
+  WORLD_EDIT_REMEMBER_MAX_LENGTH,
   planWorldEdit,
   previewWorldEdit,
+  worldEditProposalRefusal,
+  worldEditSchema,
   type EditPage,
   type EditWorld,
   type WorldEdit,
@@ -465,4 +468,48 @@ test("a name is replaced as whole words across every recap", () => {
     planWorldEdit({ ...world, recaps }, [{ op: "replaceInRecaps", find: "Strahd", replace: "S" }])
       .errors,
   ).toEqual(['Change 1 (replaceInRecaps): no recap mentions "Strahd".']);
+});
+
+const held = { campaignId: "c1", userId: "u1", applied: false, expired: false };
+const asker = { campaignId: "c1", userId: "u1" };
+
+test("a held proposal can be applied by the person it was proposed to", () => {
+  expect(worldEditProposalRefusal(held, asker)).toBeNull();
+});
+
+test("an unknown proposal is refused as not found", () => {
+  expect(worldEditProposalRefusal(undefined, asker)?.status).toBe(404);
+});
+
+test("a proposal from another campaign reads as not found", () => {
+  expect(worldEditProposalRefusal({ ...held, campaignId: "c2" }, asker)?.status).toBe(404);
+});
+
+test("a proposal made to someone else reads as not found", () => {
+  expect(worldEditProposalRefusal(held, { ...asker, userId: "u2" })?.status).toBe(404);
+});
+
+test("a proposal is applied only once", () => {
+  expect(worldEditProposalRefusal({ ...held, applied: true }, asker)?.status).toBe(409);
+});
+
+test("an expired proposal is refused", () => {
+  expect(worldEditProposalRefusal({ ...held, expired: true }, asker)?.status).toBe(409);
+});
+
+const fix: WorldEdit = {
+  summary: "Fix a name",
+  remember: null,
+  changes: [{ op: "replaceInRecaps", find: "Bob", replace: "Rob" }],
+};
+
+test("a remember note may be one short sentence", () => {
+  const note = "x".repeat(WORLD_EDIT_REMEMBER_MAX_LENGTH);
+  expect(worldEditSchema.safeParse({ ...fix, remember: note }).success).toBe(true);
+  expect(worldEditSchema.safeParse(fix).success).toBe(true);
+});
+
+test("a remember note longer than the cap is refused", () => {
+  const note = "x".repeat(WORLD_EDIT_REMEMBER_MAX_LENGTH + 1);
+  expect(worldEditSchema.safeParse({ ...fix, remember: note }).success).toBe(false);
 });

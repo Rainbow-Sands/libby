@@ -3,6 +3,7 @@ import { db, type DatabaseTransaction } from "./client.ts";
 import {
   sessions,
   worldCorrections,
+  worldEditProposals,
   worldEdits,
   worldPageAvatars,
   worldPageMoments,
@@ -23,6 +24,8 @@ import {
   type EditWorld,
   type WorldEdit,
   type WorldEditPreview,
+  worldEditProposalRefusal,
+  WORLD_EDIT_PROPOSAL_TTL_SECONDS,
 } from "./world-edits.ts";
 import type { WorldMoment, WorldPageContent, WorldPageKind } from "./world.ts";
 import { getWorldSummary, lockWorld, worldRedirectSlugs } from "./world-store.ts";
@@ -30,7 +33,13 @@ import { getWorldSummary, lockWorld, worldRedirectSlugs } from "./world-store.ts
 type Queryable = typeof db | DatabaseTransaction;
 
 // A refusal the person can act on, shown as it is.
-export class WorldEditError extends Error {}
+export class WorldEditError extends Error {
+  readonly status: 404 | 409;
+  constructor(message: string, status: 404 | 409 = 409) {
+    super(message);
+    this.status = status;
+  }
+}
 
 type PageRow = typeof worldPages.$inferSelect;
 
@@ -206,204 +215,255 @@ export async function previewCampaignWorldEdit(
   return previewWorldEdit(world, edit, planWorldEdit(world, edit.changes));
 }
 
-export async function applyWorldEdit(
+// Previews a change set Libby proposed and, when it fits the world, holds it
+// for the person it was proposed to. Applying it later sends only the id back,
+// so nothing the browser sends can become an edit or a standing correction.
+export async function proposeWorldEdit(
+  campaignId: string,
+  userId: string,
+  edit: WorldEdit,
+): Promise<{ proposalId: string | null; preview: WorldEditPreview }> {
+  const preview = await previewCampaignWorldEdit(campaignId, edit);
+  if (preview.errors.length) return { proposalId: null, preview };
+  const [held] = await db
+    .insert(worldEditProposals)
+    .values({ campaignId, userId, edit })
+    .returning({ id: worldEditProposals.id });
+  return { proposalId: held.id, preview };
+}
+
+// Applies a held proposal, exactly as it was proposed, once, and only for the
+// person it was proposed to in the campaign it was proposed in.
+export async function applyWorldEditProposal(
+  campaignId: string,
+  userId: string,
+  proposalId: string,
+): Promise<{ editId: string; preview: WorldEditPreview }> {
+  const applied = await db.transaction(async (tx) => {
+    // Scoped to the campaign and the person it was proposed to, so nobody can
+    // load or lock someone else's proposal.
+    const [proposal] = await tx
+      .select({
+        campaignId: worldEditProposals.campaignId,
+        userId: worldEditProposals.userId,
+        edit: worldEditProposals.edit,
+        applied: sql<boolean>`${worldEditProposals.appliedAt} is not null`,
+        expired: sql<boolean>`${worldEditProposals.createdAt} <= now() - make_interval(secs => ${WORLD_EDIT_PROPOSAL_TTL_SECONDS})`,
+      })
+      .from(worldEditProposals)
+      .where(
+        and(
+          eq(worldEditProposals.id, proposalId),
+          eq(worldEditProposals.campaignId, campaignId),
+          eq(worldEditProposals.userId, userId),
+        ),
+      )
+      .for("update");
+    const refusal = worldEditProposalRefusal(proposal, { campaignId, userId });
+    if (refusal) throw new WorldEditError(refusal.message, refusal.status);
+    const result = await applyWorldEditIn(tx, campaignId, userId, proposal!.edit);
+    await tx
+      .update(worldEditProposals)
+      .set({ appliedEditId: result.editId, appliedAt: sql`now()` })
+      .where(eq(worldEditProposals.id, proposalId));
+    return result;
+  });
+  if (applied.preview.recaps.length) await relinkRecaps(campaignId);
+  return applied;
+}
+
+async function applyWorldEditIn(
+  tx: DatabaseTransaction,
   campaignId: string,
   userId: string,
   edit: WorldEdit,
 ): Promise<{ editId: string; preview: WorldEditPreview }> {
-  const applied = await db.transaction(async (tx) => {
-    await lockWorld(tx, campaignId);
-    const { world, rows } = await loadEditWorld(campaignId, edit, tx);
-    const planned = planWorldEdit(world, edit.changes);
-    const preview = previewWorldEdit(world, edit, planned);
-    if (planned.errors.length) throw new WorldEditError(planned.errors.join(" "));
+  await lockWorld(tx, campaignId);
+  const { world, rows } = await loadEditWorld(campaignId, edit, tx);
+  const planned = planWorldEdit(world, edit.changes);
+  const preview = previewWorldEdit(world, edit, planned);
+  if (planned.errors.length) throw new WorldEditError(planned.errors.join(" "));
 
-    const existingIds = rows.map((row) => row.id);
-    const [revisions, moments, avatars] = existingIds.length
-      ? await Promise.all([
-          tx
-            .select({
-              id: worldPageRevisions.id,
-              pageId: worldPageRevisions.pageId,
-              sessionId: worldPageRevisions.sessionId,
-              content: worldPageRevisions.content,
-            })
-            .from(worldPageRevisions)
-            .where(inArray(worldPageRevisions.pageId, existingIds)),
-          tx.select().from(worldPageMoments).where(inArray(worldPageMoments.pageId, existingIds)),
-          tx
-            .select({ id: worldPageAvatars.id, pageId: worldPageAvatars.pageId })
-            .from(worldPageAvatars)
-            .where(inArray(worldPageAvatars.pageId, existingIds)),
-        ])
-      : [[], [], []];
+  const existingIds = rows.map((row) => row.id);
+  const [revisions, moments, avatars] = existingIds.length
+    ? await Promise.all([
+        tx
+          .select({
+            id: worldPageRevisions.id,
+            pageId: worldPageRevisions.pageId,
+            sessionId: worldPageRevisions.sessionId,
+            content: worldPageRevisions.content,
+          })
+          .from(worldPageRevisions)
+          .where(inArray(worldPageRevisions.pageId, existingIds)),
+        tx.select().from(worldPageMoments).where(inArray(worldPageMoments.pageId, existingIds)),
+        tx
+          .select({ id: worldPageAvatars.id, pageId: worldPageAvatars.pageId })
+          .from(worldPageAvatars)
+          .where(inArray(worldPageAvatars.pageId, existingIds)),
+      ])
+    : [[], [], []];
 
-    const ids = new Map(rows.map((row) => [row.slug, row.id]));
-    const created = planned.pages.filter((page) => page.id === null);
-    if (created.length) {
-      const inserted = await tx
-        .insert(worldPages)
-        .values(
-          created.map((page) => ({
-            campaignId,
-            slug: page.slug,
-            kind: page.kind,
-            createdInSessionId: page.createdInSessionId,
-          })),
-        )
-        .returning({ id: worldPages.id, slug: worldPages.slug });
-      for (const row of inserted) ids.set(row.slug, row.id);
+  const ids = new Map(rows.map((row) => [row.slug, row.id]));
+  const created = planned.pages.filter((page) => page.id === null);
+  if (created.length) {
+    const inserted = await tx
+      .insert(worldPages)
+      .values(
+        created.map((page) => ({
+          campaignId,
+          slug: page.slug,
+          kind: page.kind,
+          createdInSessionId: page.createdInSessionId,
+        })),
+      )
+      .returning({ id: worldPages.id, slug: worldPages.slug });
+    for (const row of inserted) ids.set(row.slug, row.id);
+  }
+
+  const kept = planned.pages.filter((page) => !page.removed);
+  const keptIds = kept.map((page) => ids.get(page.slug)!);
+  const updated = kept.filter((page) => page.id !== null);
+  if (updated.length) {
+    const values = sql.join(
+      updated.map((page) => sql`(${page.id}::uuid, ${page.kind}, ${page.createdInSessionId})`),
+      sql`, `,
+    );
+    await tx.execute(sql`
+      update ${worldPages} as p
+      set kind = v.kind, created_in_session_id = v.created_in, updated_at = now()
+      from (values ${values}) as v(id, kind, created_in)
+      where p.id = v.id`);
+  }
+  // An edit that only fixes recaps touches no page.
+  if (kept.length) {
+    await tx.delete(worldPageRevisions).where(inArray(worldPageRevisions.pageId, keptIds));
+    await tx.insert(worldPageRevisions).values(
+      kept.flatMap((page) =>
+        page.revisions.map((revision) => ({
+          pageId: ids.get(page.slug)!,
+          sessionId: revision.sessionId,
+          content: revision.content,
+        })),
+      ),
+    );
+  }
+
+  const recapLinks: { id: string; pageId: string }[] = [];
+  const redirects: { id: string; pageId: string }[] = [];
+  const createdRedirectIds: string[] = [];
+  for (const page of planned.pages.filter((p) => p.removed && p.id !== null)) {
+    const intoId = ids.get(page.mergedInto!)!;
+    const fromId = page.id!;
+    const row = rows.find((r) => r.id === fromId)!;
+    const intoRow = rows.find((r) => r.id === intoId);
+    await tx.execute(sql`
+      insert into ${worldPageMoments} (page_id, session_id, position, moment)
+      select ${intoId}, session_id, position, moment from ${worldPageMoments} where page_id = ${fromId}
+      on conflict do nothing`);
+    await tx.delete(worldPageMoments).where(eq(worldPageMoments.pageId, fromId));
+    const moved = await tx
+      .update(worldRecapLinks)
+      .set({ pageId: intoId })
+      .where(eq(worldRecapLinks.pageId, fromId))
+      .returning({ id: worldRecapLinks.id });
+    recapLinks.push(...moved.map((link) => ({ id: link.id, pageId: fromId })));
+    await tx
+      .update(worldPageAvatars)
+      .set({ pageId: intoId })
+      .where(eq(worldPageAvatars.pageId, fromId));
+    if (row.avatarId && !intoRow?.avatarId) {
+      await tx.update(worldPages).set({ avatarId: row.avatarId }).where(eq(worldPages.id, intoId));
     }
-
-    const kept = planned.pages.filter((page) => !page.removed);
-    const keptIds = kept.map((page) => ids.get(page.slug)!);
-    const updated = kept.filter((page) => page.id !== null);
-    if (updated.length) {
-      const values = sql.join(
-        updated.map((page) => sql`(${page.id}::uuid, ${page.kind}, ${page.createdInSessionId})`),
-        sql`, `,
-      );
-      await tx.execute(sql`
-        update ${worldPages} as p
-        set kind = v.kind, created_in_session_id = v.created_in, updated_at = now()
-        from (values ${values}) as v(id, kind, created_in)
-        where p.id = v.id`);
-    }
-    // An edit that only fixes recaps touches no page.
-    if (kept.length) {
-      await tx.delete(worldPageRevisions).where(inArray(worldPageRevisions.pageId, keptIds));
-      await tx.insert(worldPageRevisions).values(
-        kept.flatMap((page) =>
-          page.revisions.map((revision) => ({
-            pageId: ids.get(page.slug)!,
-            sessionId: revision.sessionId,
-            content: revision.content,
-          })),
+    // The merged page's slug, and any slugs that already led to it, now
+    // lead to the page that kept its facts.
+    const leading = await tx
+      .select({ id: worldPageRedirects.id, pageId: worldPageRedirects.pageId })
+      .from(worldPageRedirects)
+      .where(
+        and(
+          eq(worldPageRedirects.campaignId, campaignId),
+          or(eq(worldPageRedirects.pageId, fromId), eq(worldPageRedirects.slug, row.slug)),
         ),
       );
-    }
-
-    const recapLinks: { id: string; pageId: string }[] = [];
-    const redirects: { id: string; pageId: string }[] = [];
-    const createdRedirectIds: string[] = [];
-    for (const page of planned.pages.filter((p) => p.removed && p.id !== null)) {
-      const intoId = ids.get(page.mergedInto!)!;
-      const fromId = page.id!;
-      const row = rows.find((r) => r.id === fromId)!;
-      const intoRow = rows.find((r) => r.id === intoId);
-      await tx.execute(sql`
-        insert into ${worldPageMoments} (page_id, session_id, position, moment)
-        select ${intoId}, session_id, position, moment from ${worldPageMoments} where page_id = ${fromId}
-        on conflict do nothing`);
-      await tx.delete(worldPageMoments).where(eq(worldPageMoments.pageId, fromId));
-      const moved = await tx
-        .update(worldRecapLinks)
-        .set({ pageId: intoId })
-        .where(eq(worldRecapLinks.pageId, fromId))
-        .returning({ id: worldRecapLinks.id });
-      recapLinks.push(...moved.map((link) => ({ id: link.id, pageId: fromId })));
+    redirects.push(...leading);
+    if (leading.length) {
       await tx
-        .update(worldPageAvatars)
+        .update(worldPageRedirects)
         .set({ pageId: intoId })
-        .where(eq(worldPageAvatars.pageId, fromId));
-      if (row.avatarId && !intoRow?.avatarId) {
-        await tx
-          .update(worldPages)
-          .set({ avatarId: row.avatarId })
-          .where(eq(worldPages.id, intoId));
-      }
-      // The merged page's slug, and any slugs that already led to it, now
-      // lead to the page that kept its facts.
-      const leading = await tx
-        .select({ id: worldPageRedirects.id, pageId: worldPageRedirects.pageId })
-        .from(worldPageRedirects)
         .where(
-          and(
-            eq(worldPageRedirects.campaignId, campaignId),
-            or(eq(worldPageRedirects.pageId, fromId), eq(worldPageRedirects.slug, row.slug)),
+          inArray(
+            worldPageRedirects.id,
+            leading.map((redirect) => redirect.id),
           ),
         );
-      redirects.push(...leading);
-      if (leading.length) {
-        await tx
-          .update(worldPageRedirects)
-          .set({ pageId: intoId })
-          .where(
-            inArray(
-              worldPageRedirects.id,
-              leading.map((redirect) => redirect.id),
-            ),
-          );
-      }
-      const added = await tx
-        .insert(worldPageRedirects)
-        .values({ campaignId, slug: row.slug, pageId: intoId })
-        .onConflictDoNothing()
-        .returning({ id: worldPageRedirects.id });
-      createdRedirectIds.push(...added.map((redirect) => redirect.id));
-      await tx.delete(worldPageRevisions).where(eq(worldPageRevisions.pageId, fromId));
-      await tx.delete(worldPages).where(eq(worldPages.id, fromId));
     }
+    const added = await tx
+      .insert(worldPageRedirects)
+      .values({ campaignId, slug: row.slug, pageId: intoId })
+      .onConflictDoNothing()
+      .returning({ id: worldPageRedirects.id });
+    createdRedirectIds.push(...added.map((redirect) => redirect.id));
+    await tx.delete(worldPageRevisions).where(eq(worldPageRevisions.pageId, fromId));
+    await tx.delete(worldPages).where(eq(worldPages.id, fromId));
+  }
 
-    await setRelated(
-      tx,
-      [...planned.links].map(([revisionId, related]) => ({ revisionId, related })),
-    );
+  await setRelated(
+    tx,
+    [...planned.links].map(([revisionId, related]) => ({ revisionId, related })),
+  );
 
-    const recapSnapshots: NonNullable<WorldEditSnapshot["recaps"]> = [];
-    for (const fixed of planned.recaps) {
-      const [before] = await tx
-        .select({ recapSections: sessions.recapSections, recap: sessions.recap })
-        .from(sessions)
-        .where(eq(sessions.id, fixed.sessionId));
-      if (!before?.recapSections) continue;
-      const [written] = await tx
-        .update(sessions)
-        .set({
-          recapSections: { ...before.recapSections, sections: fixed.sections },
-          recap: renderRecapMarkdown(fixed.sections),
-        })
-        .where(eq(sessions.id, fixed.sessionId))
-        .returning({ hash: sql<string>`md5(${sessions.recapSections}::text)` });
-      recapSnapshots.push({
-        sessionId: fixed.sessionId,
-        recapSections: before.recapSections,
-        recap: before.recap,
-        writtenHash: written.hash,
-      });
-    }
+  const recapSnapshots: NonNullable<WorldEditSnapshot["recaps"]> = [];
+  for (const fixed of planned.recaps) {
+    const [before] = await tx
+      .select({ recapSections: sessions.recapSections, recap: sessions.recap })
+      .from(sessions)
+      .where(eq(sessions.id, fixed.sessionId));
+    if (!before?.recapSections) continue;
+    const [written] = await tx
+      .update(sessions)
+      .set({
+        recapSections: { ...before.recapSections, sections: fixed.sections },
+        recap: renderRecapMarkdown(fixed.sections),
+      })
+      .where(eq(sessions.id, fixed.sessionId))
+      .returning({ hash: sql<string>`md5(${sessions.recapSections}::text)` });
+    recapSnapshots.push({
+      sessionId: fixed.sessionId,
+      recapSections: before.recapSections,
+      recap: before.recap,
+      writtenHash: written.hash,
+    });
+  }
 
-    const snapshot: WorldEditSnapshot = {
-      pages: rows,
-      revisions,
-      moments,
-      avatars,
-      recapLinks,
-      redirects,
-      createdRedirectIds,
-      recaps: recapSnapshots,
-      links: world.links
-        .filter((link) => planned.links.has(link.revisionId))
-        .map((link) => ({ revisionId: link.revisionId, related: link.related })),
-      createdPageIds: created.map((page) => ids.get(page.slug)!),
-      worldUpdatedAt: await latestWorldUpdate(tx, campaignId),
-    };
-    const [saved] = await tx
-      .insert(worldEdits)
-      .values({ campaignId, userId, summary: edit.summary, changes: edit.changes, snapshot })
-      .returning({ id: worldEdits.id });
-    if (preview.remember) {
-      await tx.insert(worldCorrections).values({
-        campaignId,
-        editId: saved.id,
-        note: preview.remember,
-        createdByUserId: userId,
-      });
-    }
-    return { editId: saved.id, preview };
-  });
-  if (applied.preview.recaps.length) await relinkRecaps(campaignId);
-  return applied;
+  const snapshot: WorldEditSnapshot = {
+    pages: rows,
+    revisions,
+    moments,
+    avatars,
+    recapLinks,
+    redirects,
+    createdRedirectIds,
+    recaps: recapSnapshots,
+    links: world.links
+      .filter((link) => planned.links.has(link.revisionId))
+      .map((link) => ({ revisionId: link.revisionId, related: link.related })),
+    createdPageIds: created.map((page) => ids.get(page.slug)!),
+    worldUpdatedAt: await latestWorldUpdate(tx, campaignId),
+  };
+  const [saved] = await tx
+    .insert(worldEdits)
+    .values({ campaignId, userId, summary: edit.summary, changes: edit.changes, snapshot })
+    .returning({ id: worldEdits.id });
+  if (preview.remember) {
+    await tx.insert(worldCorrections).values({
+      campaignId,
+      editId: saved.id,
+      note: preview.remember,
+      createdByUserId: userId,
+    });
+  }
+  return { editId: saved.id, preview };
 }
 
 // A fixed recap has new text, so its links to the world are worked out again.

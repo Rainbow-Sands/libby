@@ -81,10 +81,15 @@ export const worldEditChangeSchema = z.discriminatedUnion("op", [
   }),
 ]);
 
+// A standing correction is one short sentence. The cap keeps a note from
+// carrying a long block of instructions into every later prompt.
+export const WORLD_EDIT_REMEMBER_MAX_LENGTH = 200;
+
 export const worldEditSchema = z.object({
   summary: z.string().describe("One sentence describing the whole edit"),
   remember: z
     .string()
+    .max(WORLD_EDIT_REMEMBER_MAX_LENGTH)
     .nullable()
     .describe(
       "A short standing note future recaps and world updates should follow so the mistake is not repeated, or null",
@@ -680,4 +685,48 @@ export function previewWorldEdit(
       ...recaps.flatMap((group) => group.sessionIds),
     ]),
   };
+}
+
+// How long a proposal Libby made can still be applied. The card is shown in
+// the chat it was made in; a day covers any reasonable pause before applying.
+// Compared in SQL against the database's own now(), the same clock that
+// stamped the proposal.
+export const WORLD_EDIT_PROPOSAL_TTL_SECONDS = 24 * 60 * 60;
+
+// A held proposal as the apply step reads it. applied and expired are worked
+// out by the database, so only its clock is involved.
+export interface WorldEditProposalState {
+  campaignId: string;
+  userId: string;
+  applied: boolean;
+  expired: boolean;
+}
+
+export interface WorldEditProposalRefusal {
+  status: 404 | 409;
+  message: string;
+}
+
+// Why a held proposal cannot be applied by this person in this campaign, or
+// null when it can. The lookup is already scoped to the campaign and person;
+// the same checks here are a backstop. A proposal made for someone else, or in
+// another campaign, reads as missing so its existence is not revealed.
+export function worldEditProposalRefusal(
+  proposal: WorldEditProposalState | undefined,
+  request: { campaignId: string; userId: string },
+): WorldEditProposalRefusal | null {
+  if (
+    !proposal ||
+    proposal.campaignId !== request.campaignId ||
+    proposal.userId !== request.userId
+  ) {
+    return { status: 404, message: "That proposal was not found. Ask Libby again." };
+  }
+  if (proposal.applied) {
+    return { status: 409, message: "That proposal was already applied." };
+  }
+  if (proposal.expired) {
+    return { status: 409, message: "That proposal has expired. Ask Libby again." };
+  }
+  return null;
 }
