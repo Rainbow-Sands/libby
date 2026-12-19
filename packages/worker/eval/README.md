@@ -27,17 +27,25 @@ pnpm --filter @rainbot/worker eval:score eval/runs/my-change
 pnpm --filter @rainbot/worker eval:compare eval/runs/baseline eval/runs/my-change
 ```
 
-| Option           | Environment             | Meaning                                      |
-| ---------------- | ----------------------- | -------------------------------------------- |
-| `--kind`         | `EVAL_PROVIDER_KIND`    | `anthropic`, `openai` or `openai-compatible` |
-| `--base-url`     | `EVAL_BASE_URL`         | Provider base URL (required for compatible)  |
-| `--model`        | `EVAL_MODEL`            | Model id                                     |
-| `--effort`       | `EVAL_REASONING_EFFORT` | Thinking setting, as on the admin page       |
-| `--api-key`      | `EVAL_API_KEY`          | Prefer the environment variable              |
-| `--fixtures`     |                         | Comma-separated fixture ids (default: all)   |
-| `--name`         |                         | Run folder name (default: date and model)    |
-| `--out`          |                         | Parent folder (default: `eval/runs`)         |
-| `--save-prompts` |                         | Write each rendered prompt to the run folder |
+| Option             | Environment             | Meaning                                          |
+| ------------------ | ----------------------- | ------------------------------------------------ |
+| `--kind`           | `EVAL_PROVIDER_KIND`    | `anthropic`, `openai` or `openai-compatible`     |
+| `--base-url`       | `EVAL_BASE_URL`         | Provider base URL (required for compatible)      |
+| `--model`          | `EVAL_MODEL`            | Model id                                         |
+| `--effort`         | `EVAL_REASONING_EFFORT` | Thinking setting, as on the admin page           |
+| `--api-key`        | `EVAL_API_KEY`          | Prefer the environment variable                  |
+| `--fixtures`       |                         | Comma-separated fixture ids (default: all)       |
+| `--name`           |                         | Run folder name (default: date and model)        |
+| `--out`            |                         | Parent folder (default: `eval/runs`)             |
+| `--save-prompts`   |                         | Write each rendered prompt to the run folder     |
+| `--context-tokens` |                         | Size prompts for an N-token context window       |
+| `--chunk-tokens`   |                         | Split the ledger's transcript into N-token parts |
+
+Prompts are sized from the model's limits as the worker resolves them
+(`resolveInferenceLimits`), recorded in `run.json` as `limits`. The fixtures
+are short enough for one ledger call on any context, so use `--chunk-tokens`
+(for example 2000) to exercise a long session's split and merge; a ledger
+read in parts records one call per part (`ledger-part-1-of-3`).
 
 The model is set up exactly as the worker sets up the "Recaps and world" job,
 including the OpenAI-compatible temperature and thinking budget, and the run

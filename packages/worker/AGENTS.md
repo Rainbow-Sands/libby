@@ -153,7 +153,7 @@ the standalone test harness:
 pnpm --filter @rainbot/worker eval:inference <transcript.txt> [previous-recap.md]
 ```
 
-A run moves through three inference stages, each one call. The ledger and
+A run moves through three inference stages. The ledger and
 recap prompts include a glossary of the campaign's world as it stood when the
 session began (never later sessions, so regenerating an old session cannot
 leak spoilers), which keeps name spellings consistent:
@@ -161,9 +161,12 @@ leak spoilers), which keeps name spellings consistent:
 1. `summarizing` writes the **session ledger**: a structured extraction
    (events, entities, loot, threads, quotes, rulings, where the party left off)
    stored as a JSON artifact. It is the factual source for the recap and chat;
-   nobody reads it directly.
-2. `recapping` reads the ledger, the transcript, and the previous finished
-   session's notes (`getPreviousSessionNotes`) and writes the sectioned recap.
+   nobody reads it directly. One call when the transcript fits the model's
+   context, else one per part (see "Long sessions" below).
+2. `recapping` reads the ledger, short transcript excerpts around the
+   ledger's quotes and the session's end (not the whole transcript), and the
+   previous finished session's notes (`getPreviousSessionNotes`), and writes
+   the sectioned recap.
    Once the world has pages, open threads carry forward from its unresolved
    quest pages rather than the previous recap's list, so a quest resolved
    later or by hand stops being repeated. Quests untouched for 5 sessions are
@@ -182,7 +185,46 @@ tokens when the provider gives them) fails at once as a
 help. It is checked before outages and busy holds, so an overflow a proxy
 relays as a 503 is not held, and covers errors from inside the stream too. Its message names the model and the sizes, is stored without a stack,
 and is what the web app's `describeSessionFailure` reads to tell admins to
-pick a model with a larger context, then run it again.
+pick a model with a larger context, then run it again. The recap pipeline
+tries a stage once more with smaller parts first (below).
+
+### Long sessions and small contexts
+
+A four-hour session is about 75k tokens of formatted transcript, so every
+prompt is sized from the recap model's limits (`context-budget.ts`):
+
+- `resolveInferenceLimits` (`ai/limits.ts`) gives the context window and
+  output limit: a table of hosted models (`knownModelLimits`), or what an
+  OpenAI-compatible server reports in `/models` (llama-swap's `n_ctx` and
+  `context_length`, vLLM's `max_model_len`, OpenRouter's `top_provider`) or
+  llama.cpp's `/props` (`discoverModelLimits`), cached ten minutes. An
+  unknown context is taken as `DEFAULT_CONTEXT_TOKENS` (32k) for splitting
+  work; answers then get no limit beyond the model's own. Thinking
+  (`reasoningTokens`) is set aside in every call.
+- **Ledger.** `splitTranscript` cuts the transcript at minute markers into
+  parts that fit with room for the answer (`ledgerWindowTokens`), each
+  carrying the cast legend and repeating the previous part's last three
+  minutes. Each part is told what earlier parts found (`partNotes`: names,
+  other spellings, threads, where the last part ended). `mergeLedgers` joins
+  them without a model: entities by name or other spelling, threads by
+  title (resolved if the last mention resolved it, else new if any part
+  opened it), loot by item, and events and quotes repeated in the overlap
+  dropped. A transcript that fits is one call with the same prompt as before.
+- **Recap.** `ledgerForPrompt` sends the ledger indented, or compact and
+  trimmed when the context is short; `transcriptExcerpts` adds a minute
+  either side of each ledger quote and the last event, thinned evenly to fit
+  (at most `RECAP_EXCERPT_MAX_TOKENS`).
+- **World update.** Its answer is bounded (`WORLD_OUTPUT_MAX_TOKENS` plus
+  thinking, or what the context has left). A session touching more pages
+  than that holds gets an `output_budget` block asking for fewer facts per
+  page (`outputBudget`).
+- **Too large.** A `ContextOverflowError` (or, in the eval harness, the
+  provider's own overflow error, read with `contextOverflow`), or an answer
+  cut off (`OutputTruncatedError`), makes a stage try once more with
+  `smallerLimits` (the context the refusal named, else 60% of the one
+  assumed): smaller ledger parts, a compact ledger, half the world update's
+  answer. A second failure goes through unchanged, so the admin sees the
+  overflow message above.
 
 ### World updates
 

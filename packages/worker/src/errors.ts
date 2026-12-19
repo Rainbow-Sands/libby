@@ -68,7 +68,6 @@ function contextOverflowSizes({
   return "the request did not fit the model's context";
 }
 
-
 // The model's answer reached its output limit and was cut off. The recap
 // pipeline tries a long session's ledger again in smaller parts, and a world
 // update again asking for less; otherwise a cut-off answer is lost.
