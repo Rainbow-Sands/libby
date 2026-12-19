@@ -1,6 +1,6 @@
 {
   "fixture": "starfall",
-  "passed": 13,
+  "passed": 14,
   "failed": 3,
   "skipped": 0,
   "checks": [
@@ -72,6 +72,13 @@
       "details": [
         "\"Three Taps on the Tern's Broken Hull\""
       ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "pass",
+      "value": "0 of 5",
+      "details": []
     },
     {
       "id": "trap:npc-lie-no-survivors",

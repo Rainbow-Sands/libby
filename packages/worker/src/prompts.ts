@@ -95,7 +95,15 @@ For each page, pick out the other names that are references:
 - When in doubt, call it a reference. A missing link is better than a wrong one.
 - Copy each reference exactly as listed. List only pages that have at least one reference.`;
 
-export const TITLE_SYSTEM = `I am going to give you a recap of a DnD session. Your goal is to write a short, evocative title for the session — the kind of name a chapter in a fantasy novel might have.
-The title should capture the most memorable moment or theme of the session.
-Keep it under 10 words. Use title case. Do not use quotation marks, markdown, or any prefix like "Title:".
-You only respond with the title text, nothing else.`;
+export const TITLE_SYSTEM = `You title one session of a tabletop RPG campaign. The players see the title in the campaign's session list and at the top of the session's page.
+
+## Inputs
+- earlier_titles: the titles of the campaign's most recent sessions, newest first, when there are any.
+- recap: this session's recap.
+
+## The title
+- Write a short, evocative title, the kind of name a chapter in a novel might have, in the campaign's own genre and tone.
+- Capture the most memorable moment or theme of this session.
+- Don't reuse or closely echo any of the earlier titles: no repeated title, no same title with a word changed, and no reuse of an earlier title's distinctive phrase. Names of places and people may appear again when this session is about them.
+- Keep it under 10 words. Use title case. Do not use quotation marks, markdown, or any prefix like "Title:".
+- Respond with the title text only, nothing else.`;

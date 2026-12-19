@@ -24,6 +24,7 @@ import {
   createRecap,
   createSessionLedger,
   createWorldUpdate,
+  titlePrompt,
   type SessionMaterial,
 } from "../record-pipeline.ts";
 import { resolveAiModel, type ResolvedAiModel } from "@rainbot/db";
@@ -120,7 +121,7 @@ try {
   writeFileSync(`${base}.recap.md`, recap.markdown, "utf8");
 
   const title = await stage("Title", recap.markdown, async () => {
-    const data = await completeText(target, recap.markdown, TITLE_SYSTEM);
+    const data = await completeText(target, titlePrompt(recap.markdown, []), TITLE_SYSTEM);
     return { ...data, result: normalizeTitle(stripCodeFence(data.content.trim())) };
   });
   writeFileSync(`${base}.title.txt`, title, "utf8");

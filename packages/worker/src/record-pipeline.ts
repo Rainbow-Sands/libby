@@ -222,11 +222,25 @@ export async function createRecap(
   return { sections, markdown: renderRecapMarkdown(sections) };
 }
 
+// earlierTitles: the campaign's most recent earlier session titles, newest
+// first, so the model can avoid repeating one.
+export function titlePrompt(recapMarkdown: string, earlierTitles: string[]): string {
+  return [
+    ...(earlierTitles.length
+      ? [tagged("earlier_titles", earlierTitles.map((title) => `- ${title}`).join("\n"))]
+      : []),
+    tagged("recap", recapMarkdown),
+  ].join("\n\n");
+}
+
 export async function createTitle(
   recapMarkdown: string,
+  earlierTitles: string[],
   completeText: CompleteText,
 ): Promise<string> {
-  return normalizeTitle(await completeText(recapMarkdown, TITLE_SYSTEM));
+  return normalizeTitle(
+    await completeText(titlePrompt(recapMarkdown, earlierTitles), TITLE_SYSTEM),
+  );
 }
 
 export interface WorldMaterial {

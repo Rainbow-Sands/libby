@@ -1,6 +1,7 @@
 // Automatic checks on one fixture's pipeline output. None of them call a
 // model, so they can be re-run on a saved run after a check changes.
 
+import { TITLE_MAX_WORDS } from "../text.ts";
 import {
   formatElapsed,
   nameKey,
@@ -47,6 +48,8 @@ export interface CheckContext {
   // People at the table, for deciding which speakers a line may have.
   members: { userId: string; username: string; role: string; characterName: string | null }[];
   world: WorldPageState[];
+  // The campaign's earlier session titles, newest first.
+  earlierTitles?: string[];
   expectations: {
     quotes: FixtureQuote[];
     traps: FixtureTrap[];
@@ -600,9 +603,6 @@ export function checkRecapLength(output: PipelineOutput): CheckResult {
   );
 }
 
-// TITLE_SYSTEM asks for "under 10 words".
-export const TITLE_MAX_WORDS = 9;
-
 export function checkTitle(output: PipelineOutput): CheckResult {
   const label = `Title 1-${TITLE_MAX_WORDS} words, plain`;
   if (output.title === null) return skip("title", label, "No title");
@@ -620,6 +620,67 @@ export function checkTitle(output: PipelineOutput): CheckResult {
     problems.length ? "fail" : "pass",
     `${words} words, ${title.length} chars`,
     [`"${title}"`, ...problems],
+  );
+}
+
+// Words that carry no theme, so "The Road to Hollowmere" and "Road to
+// Hollowmere" share all their words.
+const TITLE_FILLER = new Set([
+  "a",
+  "an",
+  "the",
+  "of",
+  "to",
+  "in",
+  "on",
+  "at",
+  "by",
+  "for",
+  "from",
+  "with",
+  "into",
+  "and",
+  "or",
+  "but",
+  "is",
+  "was",
+  "are",
+  "were",
+  "its",
+  "their",
+  "his",
+  "her",
+  "our",
+]);
+
+function titleWords(title: string): Set<string> {
+  return new Set(quoteTokens(title).filter((word) => !TITLE_FILLER.has(word)));
+}
+
+// A title repeats an earlier one when their words match, or closely echoes
+// it when they share at least two theme words and those make up 60% of the
+// shorter one's ("Fog over the Lantern" echoes "The Lantern in the Fog"). A
+// single shared name is fine: the party may well go back to Hollowmere.
+export function titleEchoes(title: string, earlier: string): boolean {
+  const a = titleWords(title);
+  const b = titleWords(earlier);
+  if (quoteTokens(title).join(" ") === quoteTokens(earlier).join(" ")) return true;
+  const shared = [...a].filter((word) => b.has(word)).length;
+  return shared >= 2 && shared / Math.min(a.size, b.size) >= 0.6;
+}
+
+export function checkTitleNotReused(output: PipelineOutput, context: CheckContext): CheckResult {
+  const label = "Title doesn't repeat an earlier one";
+  const earlier = context.earlierTitles ?? [];
+  if (output.title === null) return skip("title-repeat", label, "No title");
+  if (!earlier.length) return skip("title-repeat", label, "No earlier titles");
+  const echoed = earlier.filter((title) => titleEchoes(output.title!, title));
+  return result(
+    "title-repeat",
+    label,
+    echoed.length ? "fail" : "pass",
+    echoed.length ? `echoes ${echoed.length} of ${earlier.length}` : `0 of ${earlier.length}`,
+    echoed.map((title) => `"${output.title}" echoes "${title}"`),
   );
 }
 
@@ -778,6 +839,7 @@ export function scoreFixture(
     checkTimes(output, context),
     checkRecapLength(output),
     checkTitle(output),
+    checkTitleNotReused(output, context),
     ...context.expectations.traps.map((trap) => checkTrap(trap, output)),
     ...checkNames(output, context),
     checkLinks(output),

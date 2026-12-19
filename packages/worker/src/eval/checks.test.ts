@@ -8,6 +8,7 @@ import {
   checkRecapLength,
   checkTimes,
   checkTitle,
+  checkTitleNotReused,
   checkTrap,
   findQuote,
   isQualified,
@@ -20,6 +21,7 @@ import {
   wordCount,
   type CheckContext,
   type PipelineOutput,
+  titleEchoes,
 } from "./checks.ts";
 import type { FixtureTrap, ScriptLine } from "./fixtures.ts";
 
@@ -384,6 +386,37 @@ test("checkTitle wants a short plain title", () => {
   expect(
     checkTitle(output({ title: "one two three four five six seven eight nine ten" })).status,
   ).toBe("fail");
+});
+
+describe("titleEchoes", () => {
+  test("a repeated title echoes, whatever its case and punctuation", () => {
+    expect(titleEchoes("The Lantern in the Fog", "The Lantern in the Fog")).toBe(true);
+    expect(titleEchoes("the lantern, in the fog!", "The Lantern in the Fog")).toBe(true);
+  });
+
+  test("the same theme words in another order or with filler changed echo", () => {
+    expect(titleEchoes("Fog over the Lantern", "The Lantern in the Fog")).toBe(true);
+    expect(titleEchoes("Back to the Lantern in the Fog", "The Lantern in the Fog")).toBe(true);
+    expect(titleEchoes("The Quiet Debt Comes Due Again", "The Quiet Debt Comes Due")).toBe(true);
+  });
+
+  test("sharing one name or a filler word is fine", () => {
+    expect(titleEchoes("The Keeper of the Lantern", "The Lantern in the Fog")).toBe(false);
+    expect(titleEchoes("Three Taps on the Tern's Hull", "A Contract at Vesper Ring")).toBe(false);
+    expect(titleEchoes("Return to Hollowmere", "The Road to Hollowmere")).toBe(false);
+  });
+});
+
+test("checkTitleNotReused fails a title that echoes an earlier one", () => {
+  const earlier = { ...context, earlierTitles: ["The Lantern in the Fog", "Arrival"] };
+  const echo = checkTitleNotReused(output({ title: "Fog Over the Lantern" }), earlier);
+  expect(echo.status).toBe("fail");
+  expect(echo.details).toEqual([`"Fog Over the Lantern" echoes "The Lantern in the Fog"`]);
+  expect(checkTitleNotReused(output({ title: "The Keeper of the Lantern" }), earlier).status).toBe(
+    "pass",
+  );
+  expect(checkTitleNotReused(output(), earlier).status).toBe("skip");
+  expect(checkTitleNotReused(output({ title: "Anything" }), context).status).toBe("skip");
 });
 
 describe("checkTrap", () => {
