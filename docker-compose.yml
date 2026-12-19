@@ -20,7 +20,7 @@ services:
   # ── One-shot setup ──────────────────────────────────────────────────────────
 
   db-migrate:
-    image: ghcr.io/rainbow-sands/rainbot-sands/db:main
+    image: ghcr.io/rainbow-sands/libby/db:main
     depends_on:
       postgres:
         condition: service_healthy
@@ -31,7 +31,7 @@ services:
   # ── Application ─────────────────────────────────────────────────────────────
 
   discord:
-    image: ghcr.io/rainbow-sands/rainbot-sands/discord:main
+    image: ghcr.io/rainbow-sands/libby/discord:main
     depends_on:
       db-migrate:
         condition: service_completed_successfully
@@ -49,7 +49,7 @@ services:
     restart: unless-stopped
 
   worker:
-    image: ghcr.io/rainbow-sands/rainbot-sands/worker:main
+    image: ghcr.io/rainbow-sands/libby/worker:main
     depends_on:
       db-migrate:
         condition: service_completed_successfully
@@ -72,7 +72,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: ghcr.io/rainbow-sands/rainbot-sands/web:main
+    image: ghcr.io/rainbow-sands/libby/web:main
     depends_on:
       db-migrate:
         condition: service_completed_successfully
