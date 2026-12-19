@@ -37,9 +37,11 @@ export interface TranscriptLinesResponse {
 // GET transcript/search?q=
 export interface TranscriptSearchResponse {
   query: string;
+  // A chunk of the matches, starting with match number `offset` (from 0).
   matches: TranscriptSearchMatch[];
   // Every match, when there are more than were sent.
   total: number;
+  offset: number;
 }
 
 // "lines" events on transcript/events

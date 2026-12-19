@@ -157,15 +157,21 @@
   let copied = $state<string | null>(null);
 
   // The find bar: what is typed, and the matches for what was last searched.
+  // A long search comes in chunks: `matches` are matches `offset` onwards
+  // of `total`, and `matchIndex` is the current one within the chunk.
   let findText = $state("");
-  let search = $state<{ query: string; matches: TranscriptSearchMatch[]; total: number } | null>(
-    null,
-  );
+  let search = $state<{
+    query: string;
+    matches: TranscriptSearchMatch[];
+    total: number;
+    offset: number;
+  } | null>(null);
   let matchIndex = $state(-1);
   let searching = $state(false);
   let searchRun = 0;
 
   let list = $state<HTMLOListElement>();
+  let layout = $state<HTMLElement>();
   let findBar = $state<HTMLElement>();
   let topSentinel = $state<HTMLElement>();
   let bottomSentinel = $state<HTMLElement>();
@@ -339,7 +345,7 @@
     if (!search || !match) return;
     tip = {
       top: percent(match.seconds),
-      title: `${speakerLabel(match.userId).name} · match ${(index + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`,
+      title: `${speakerLabel(match.userId).name} · match ${(search.offset + index + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`,
       detail: null,
       time: formatElapsed(match.seconds),
       parts: splitMatches(excerpt(match.text, search.query), search.query),
@@ -415,12 +421,16 @@
     }
   }
 
-  // The turn holding keyboard focus, which is never dropped: focus would
-  // fall back to the page.
-  function focusedTurn(): string | null {
+  // Dropping the turn that holds focus (a Copy link button you clicked or
+  // tabbed to, then scrolled far from) would leave focus on nothing, so it
+  // moves to the list first: Tab then goes on from the turns still there.
+  function keepFocus(dropping: Turn[]) {
     const focused = document.activeElement;
-    if (!(focused instanceof HTMLElement) || !list?.contains(focused)) return null;
-    return focused.closest<HTMLElement>("[data-turn]")?.dataset.turn ?? null;
+    if (!list || !(focused instanceof HTMLElement) || !list.contains(focused)) return;
+    const turn = focused.closest<HTMLElement>("[data-turn]")?.dataset.turn;
+    if (turn && dropping.some((candidate) => candidate.id === turn)) {
+      list.focus({ preventScroll: true });
+    }
   }
 
   // How many lines of whole turns, from the start (or the end), lie far
@@ -430,9 +440,8 @@
     const excess = lines.length - KEEP_LINES;
     const dropped = { lines: 0, turns: 0 };
     if (live || excess <= 0) return dropped;
-    const focused = focusedTurn();
     for (const turn of from === "start" ? turns : turns.toReversed()) {
-      if (dropped.lines + turn.keys.length > excess || turn.id === focused) break;
+      if (dropped.lines + turn.keys.length > excess) break;
       const box = turnElement(turn.id)?.getBoundingClientRect();
       if (!box) break;
       const away =
@@ -451,6 +460,7 @@
   async function dropAbove() {
     const dropped = droppable("start");
     if (dropped.lines === 0) return;
+    keepFocus(turns.slice(0, dropped.turns));
     await keepPosition(() => {
       lines = lines.slice(dropped.lines);
       firstTurn += dropped.turns;
@@ -461,6 +471,7 @@
   function dropBelow() {
     const dropped = droppable("end");
     if (dropped.lines === 0) return;
+    keepFocus(turns.slice(-dropped.turns));
     lines = lines.slice(0, lines.length - dropped.lines);
     hasAfter = true;
   }
@@ -481,10 +492,16 @@
     return top + (window.innerHeight - top) / 3;
   }
 
+  // Puts the turn's own line at the reading line; epic moments it carries
+  // sit above it.
   function scrollToTurn(id: string | null | undefined) {
     const element = id ? turnElement(id) : null;
     if (!element) return;
-    window.scrollTo({ top: window.scrollY + element.getBoundingClientRect().top - readingLine() + 4 });
+    const moments = element.querySelector<HTMLElement>(":scope > .moments");
+    const top = moments
+      ? moments.getBoundingClientRect().bottom
+      : element.getBoundingClientRect().top;
+    window.scrollTo({ top: window.scrollY + top - readingLine() + 4 });
   }
 
   function updateFollowing() {
@@ -563,14 +580,38 @@
     }
   }
 
+  // Pages load one at a time: a load below drops turns above (and the other
+  // way round), so a page loading above meanwhile would join onto turns
+  // that are gone and leave a gap. A load asked for while another runs
+  // waits for it.
+  let paging = false;
+  const pagesWanted = new Set<"before" | "after">();
+  async function pageIn(side: "before" | "after") {
+    pagesWanted.add(side);
+    if (paging) return;
+    paging = true;
+    try {
+      while (pagesWanted.size > 0) {
+        const next = pagesWanted.has("before") ? "before" : "after";
+        pagesWanted.delete(next);
+        await (next === "before" ? loadBefore() : loadAfter());
+      }
+    } finally {
+      paging = false;
+    }
+  }
+
   async function loadBefore() {
     const first = lines[0];
     if (!first || loadingBefore || !hasBefore) return;
     loadingBefore = true;
     const run = generation;
+    const key = lineKey(first);
     try {
-      const result = await fetchLines(`before=${encodeURIComponent(lineKey(first))}`);
+      const result = await fetchLines(`before=${encodeURIComponent(key)}`);
       if (!result || run !== generation) return;
+      // The page must still join onto the first line.
+      if (!lines[0] || lineKey(lines[0]) !== key) return;
       apply(result);
       await keepPosition(() => {
         lines = merge(lines, result.lines);
@@ -590,9 +631,13 @@
     if (!last || loadingAfter || !hasAfter) return;
     loadingAfter = true;
     const run = generation;
+    const key = lineKey(last);
     try {
-      const result = await fetchLines(`after=${encodeURIComponent(lineKey(last))}`);
+      const result = await fetchLines(`after=${encodeURIComponent(key)}`);
       if (!result || run !== generation) return;
+      // The page must still join onto the last line.
+      const end = lines.at(-1);
+      if (!end || lineKey(end) !== key) return;
       apply(result);
       lines = merge(lines, result.lines);
       hasAfter = result.hasAfter;
@@ -625,6 +670,11 @@
         text: line.text,
       }));
     if (fresh.length === 0) return;
+    // Only a chunk that reaches the newest match takes the new ones in.
+    if (search.offset + search.matches.length < search.total) {
+      search = { ...search, total: search.total + fresh.length };
+      return;
+    }
     const current = search.matches[matchIndex]?.key;
     const matches = [...search.matches, ...fresh].toSorted((a, b) => a.key.localeCompare(b.key));
     search = { ...search, matches, total: search.total + fresh.length };
@@ -695,14 +745,11 @@
     }
     searching = true;
     try {
-      const response = await fetch(`${base}/search?q=${encodeURIComponent(query)}`);
-      if (!response.ok) throw new Error(`Transcript search failed: ${response.status}`);
-      const result = (await response.json()) as TranscriptSearchResponse;
+      const from = turns.find((turn) => turn.seconds >= position)?.keys[0] ?? "";
+      const result = await fetchMatches(query, `from=${encodeURIComponent(from)}`);
       if (run !== searchRun) return;
       search = result;
-      const from = turns.find((turn) => turn.seconds >= position)?.keys[0] ?? "";
-      const next = result.matches.findIndex((match) => match.key >= from);
-      matchIndex = result.matches.length === 0 ? -1 : Math.max(0, next);
+      matchIndex = result.matches.length === 0 ? -1 : 0;
       if (matchIndex >= 0) await goToMatch(matchIndex);
     } catch (error) {
       console.error(error);
@@ -720,17 +767,43 @@
     else await load(`around=${encodeURIComponent(match.key)}`, { key: match.key });
   }
 
-  function stepMatch(direction: 1 | -1) {
-    const count = search?.matches.length ?? 0;
-    if (count === 0) return;
-    void goToMatch((matchIndex + direction + count) % count);
+  // A chunk of the matches for `query` (see transcript/search).
+  async function fetchMatches(query: string, start: string): Promise<TranscriptSearchResponse> {
+    const response = await fetch(`${base}/search?q=${encodeURIComponent(query)}&${start}`);
+    if (!response.ok) throw new Error(`Transcript search failed: ${response.status}`);
+    return (await response.json()) as TranscriptSearchResponse;
+  }
+
+  // The next or previous match of every match in the session, wrapping
+  // around; past the chunk at hand, the chunk holding it loads first.
+  async function stepMatch(direction: 1 | -1) {
+    const current = search;
+    if (!current || current.total === 0 || current.matches.length === 0) return;
+    const wanted = (current.offset + matchIndex + direction + current.total) % current.total;
+    const local = wanted - current.offset;
+    if (local >= 0 && local < current.matches.length) {
+      await goToMatch(local);
+      return;
+    }
+    const run = searchRun;
+    // Going back, the chunk ends at the wanted match.
+    const offset = direction === 1 ? wanted : Math.max(0, wanted - current.matches.length + 1);
+    try {
+      const result = await fetchMatches(current.query, `offset=${offset}`);
+      if (run !== searchRun || search !== current) return;
+      search = result;
+      matchIndex = Math.min(Math.max(0, wanted - result.offset), result.matches.length - 1);
+      if (matchIndex >= 0) await goToMatch(matchIndex);
+    } catch (error) {
+      console.error(error);
+    }
   }
 
   function onFindKey(event: KeyboardEvent) {
     if (event.key === "Enter") {
       event.preventDefault();
       if (search?.query !== findText.trim()) void runSearch(findText);
-      else stepMatch(event.shiftKey ? -1 : 1);
+      else void stepMatch(event.shiftKey ? -1 : 1);
     } else if (event.key === "Escape") {
       findText = "";
     }
@@ -746,28 +819,33 @@
     if (!findText.trim()) return "";
     if (searching && search?.query !== findText.trim()) return "Searching…";
     if (!search || search.total === 0) return "No matches";
-    return `${(matchIndex + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`;
+    return `${(search.offset + matchIndex + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`;
   });
 
   // Most of a long transcript isn't on the page, where the browser's own
   // find can't see it, so Ctrl+F (Cmd+F) opens the transcript's find bar,
-  // which searches every line. Pressed again in the bar, or while typing
-  // somewhere else (such as Ask Libby), the browser's find opens as usual.
+  // which searches every line. That is only while you are on the transcript
+  // (focus on the page or in it) and the bar can be used: pressed again in
+  // the bar, with a dialog open, or from Ask Libby or another field, the
+  // browser's find opens as usual.
   function onFindShortcut(event: KeyboardEvent) {
-    if (!active || !findBar || event.defaultPrevented) return;
+    if (!active || !findBar || !layout || event.defaultPrevented) return;
     if (event.key.toLowerCase() !== "f" || event.altKey || event.shiftKey) return;
     if (!(event.ctrlKey || event.metaKey) || (event.ctrlKey && event.metaKey)) return;
     const input = findBar.querySelector("input");
     const focused = document.activeElement;
     if (!input || focused === input) return;
-    if (
-      focused instanceof HTMLElement &&
-      (focused.isContentEditable || focused.matches("input, textarea, select"))
-    ) {
-      return;
-    }
-    event.preventDefault();
+    const onPage = !focused || focused === document.body || focused === document.documentElement;
+    if (!onPage && !(layout.contains(focused) && focused !== input)) return;
+    if (focused instanceof HTMLElement && focused.matches("input, textarea, select")) return;
+    if (document.querySelector("dialog[open]")) return;
+    // Something drawn over the bar (Ask Libby full screen) hides it.
+    const box = input.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    if (hit && !findBar.contains(hit)) return;
     input.focus();
+    if (document.activeElement !== input) return;
+    event.preventDefault();
     input.select();
   }
 
@@ -853,8 +931,7 @@
       (entries) => {
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
-          if (entry.target === topSentinel) void loadBefore();
-          else void loadAfter();
+          void pageIn(entry.target === topSentinel ? "before" : "after");
         }
       },
       { rootMargin: PRELOAD_MARGIN },
@@ -904,7 +981,7 @@
 {/snippet}
 
 {#if turns.length}
-  <div class="transcript-layout" class:with-timeline={showTimeline}>
+  <div class="transcript-layout" class:with-timeline={showTimeline} bind:this={layout}>
     <section class="transcript-view" aria-label="Session transcript">
       {#if !live}
         <header class="transcript-header">
@@ -983,7 +1060,8 @@
           Loading earlier dialogue…
         </p>
       {/if}
-      <ol class="transcript-list" bind:this={list}>
+      <!-- Focusable from script only, to take focus from a turn being dropped. -->
+      <ol class="transcript-list" bind:this={list} tabindex="-1">
         {#each rows as row (row.id)}
           {#if row.kind === "divider"}
             <li class="divider" aria-hidden="true"><span>{row.label}</span></li>
@@ -1360,6 +1438,9 @@
     .spinner {
       animation: none;
     }
+  }
+  .transcript-list:focus {
+    outline: none;
   }
   .transcript-list {
     margin: 0;

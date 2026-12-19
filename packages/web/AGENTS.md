@@ -18,18 +18,25 @@ for workspace-wide conventions.
   until processing ends. The component does its own scroll anchoring
   (`keepPosition`) and turns off the browser's while mounted. A finished
   transcript keeps about `KEEP_LINES` lines on the page: as pages load,
-  whole turns far outside the viewport (never the one holding focus) are
-  dropped and the loading row pages them back in, so a four-hour session
-  stays a few hundred rows. Rows are its turns, numbered for screen readers
-  with `aria-posinset`/`aria-setsize` from the page's `firstTurn`; epic
-  moments sit inside the turn they precede. Since the browser's find can't
-  see dropped rows, Ctrl/Cmd+F focuses the transcript's find bar (a second
-  press, or one while typing elsewhere, is left to the browser).
+  whole turns far outside the viewport are dropped and the loading row
+  pages them back in, so a four-hour session stays a few hundred rows.
+  Pages load one at a time (`pageIn`), since a drop on one side would
+  leave a page loading on the other with nothing to join onto. Dropping
+  the turn that holds focus moves focus to the list first. Rows are its
+  turns, numbered for screen readers with `aria-posinset`/`aria-setsize`
+  from the page's `firstTurn`; epic moments sit inside the turn they
+  precede, and jumps put the turn's own line at the reading line. Since the
+  browser's find can't see dropped rows, Ctrl/Cmd+F focuses the
+  transcript's find bar when focus is on the page or in the transcript and
+  the bar is usable; a second press, a dialog, Ask Libby or another field
+  leaves it to the browser.
 - Transcript layout: elapsed time, character (player beneath), text; the
   campaign DM's turns (`dmUserId`) read as shaded narration. The find bar asks
-  `transcript/search?q=` for every matching line in the session and steps
-  through them, loading `around=<line key>` when a match is outside the loaded
-  window; live lines that match join the results. A finished transcript also
+  `transcript/search?q=` for the matching lines in the session, 1,000 at a
+  time (`from=<line key>` for the first search, `offset=` for the chunk
+  holding the next or previous match), and steps through all of them,
+  loading `around=<line key>` when a match is outside the loaded window;
+  live lines that match join the results. A finished transcript also
   gets a timeline rail (speaker bands from `transcriptTimeline`, markers from
   the recap's `at` fields) and inline epic moments.
 - The Detailed Record tab (`?tab=record`, old links use `?tab=summary`) shows

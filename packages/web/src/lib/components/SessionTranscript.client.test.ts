@@ -9,6 +9,7 @@ import {
   type TranscriptLine,
   type TranscriptLineQuery,
 } from "../../../../db/src/transcript.ts";
+import type { SessionRecap } from "@rainbot/db";
 import { page } from "../../test/app-state.svelte.ts";
 import SessionTranscript from "./SessionTranscript.svelte";
 
@@ -27,14 +28,29 @@ const LINES: TranscriptLine[] = Array.from({ length: 1200 }, (_, index) => ({
 const TURNS = LINES.length / 3;
 
 let requests: string[] = [];
+// How many matches a search sends at a time (the route sends 1,000).
+let matchLimit = 1000;
+// Requests starting with `holding` wait until the test releases them.
+let holding: string | null = null;
+let held: (() => void)[] = [];
+function release() {
+  holding = null;
+  for (const go of held.splice(0)) go();
+}
 
-function fakeServer(input: RequestInfo | URL): Promise<Response> {
+async function fakeServer(input: RequestInfo | URL): Promise<Response> {
   const url = new URL(String(input), "http://localhost");
-  requests.push(`${url.pathname.split("/").at(-1)}${url.search}`);
+  const request = `${url.pathname.split("/").at(-1)}${url.search}`;
+  requests.push(request);
+  if (holding && request.startsWith(holding)) {
+    await new Promise<void>((resolve) => held.push(resolve));
+  }
   const params = url.searchParams;
   if (url.pathname.endsWith("/search")) {
     const query = params.get("q") ?? "";
-    return Promise.resolve(Response.json({ query, ...searchTranscriptLines(LINES, query, 1000) }));
+    const from = params.get("from");
+    const start = from !== null ? { from } : { offset: Number(params.get("offset") ?? 0) };
+    return Response.json({ query, ...searchTranscriptLines(LINES, query, matchLimit, start) });
   }
   const at = params.get("at");
   const query: TranscriptLineQuery = params.get("before")
@@ -48,18 +64,16 @@ function fakeServer(input: RequestInfo | URL): Promise<Response> {
           : params.has("end")
             ? { end: true }
             : {};
-  return Promise.resolve(
-    Response.json({
-      ...pageTranscriptLines(LINES, query, 150),
-      stats: transcriptLineStats(LINES),
-      startedAt: LINES[0].timestamp,
-      durationSeconds: (LINES.length - 1) * 10,
-      dmUserId: null,
-      timeline: null,
-      live: false,
-      cursor: null,
-    }),
-  );
+  return Response.json({
+    ...pageTranscriptLines(LINES, query, 150),
+    stats: transcriptLineStats(LINES),
+    startedAt: LINES[0].timestamp,
+    durationSeconds: (LINES.length - 1) * 10,
+    dmUserId: null,
+    timeline: null,
+    live: false,
+    cursor: null,
+  });
 }
 
 // happy-dom lays nothing out, so rows get a fixed height and the window a
@@ -86,6 +100,8 @@ function layout(this: HTMLElement): DOMRect {
     return box(LIST_TOP + [...list.children].indexOf(this) * ROW - scrollY, ROW);
   }
   if (this === list) return box(LIST_TOP - scrollY, list.children.length * ROW);
+  // An epic moment fills the top 50px of its turn.
+  if (this.matches(".moments")) return box(this.parentElement!.getBoundingClientRect().top, 50);
   return box(0, 0);
 }
 
@@ -125,7 +141,7 @@ async function settle() {
 
 let target: HTMLElement;
 let app: ReturnType<typeof mount> | null = null;
-async function open(url = SESSION_URL) {
+async function open(url = SESSION_URL, recap: SessionRecap | null = null) {
   page.url = new URL(url);
   target = document.createElement("div");
   document.body.append(target);
@@ -136,6 +152,7 @@ async function open(url = SESSION_URL) {
       sessionId: "s1",
       active: true,
       status: "done",
+      recap,
       onstatus: () => {},
       oncomplete: () => {},
     },
@@ -165,6 +182,9 @@ const readingTop = () => window.innerHeight / 3 - 4;
 beforeEach(() => {
   requests = [];
   scrollY = 0;
+  matchLimit = 1000;
+  holding = null;
+  held = [];
   vi.stubGlobal("fetch", vi.fn(fakeServer));
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(layout);
@@ -199,6 +219,21 @@ describe("SessionTranscript citations", () => {
     expect(turn.getAttribute("aria-setsize")).toBe(String(TURNS));
     expect(turn.getBoundingClientRect().top).toBe(readingTop());
     expect(target.querySelectorAll("li.turn.cited")).toHaveLength(1);
+  });
+
+  it("puts a cited line with an epic moment at the reading line, the moment above it", async () => {
+    const recap = {
+      sections: {
+        openThreads: [],
+        loot: [],
+        rulings: [],
+        epicMoments: [{ description: "The bell rings.", quote: "", speaker: "", at: "0:50:00" }],
+      },
+    } as unknown as SessionRecap;
+    await open(`${SESSION_URL}#at-3000`, recap);
+    const turn = cited()!;
+    expect(turn.querySelector(".moments")!.textContent).toContain("The bell rings.");
+    expect(turn.getBoundingClientRect().top + 50).toBe(readingTop());
   });
 
   it("moves to a new citation in another part of the session", async () => {
@@ -285,20 +320,95 @@ describe("SessionTranscript windowing", () => {
     expect(anchor.getBoundingClientRect().top).toBe(anchorTop);
   });
 
-  it("never drops the turn that holds keyboard focus", async () => {
+  it("keeps the window bounded when a turn far behind holds focus, and keeps focus on the list", async () => {
     await open();
     const copy = rows()[1].querySelector<HTMLButtonElement>("button.copy")!;
+    // Clicking Copy link focuses it, then the reader scrolls on.
     copy.focus();
-    for (let i = 0; i < 5; i++) {
+    let most = 0;
+    while (target.querySelector(".loading.after")) {
+      scrollY = LIST_TOP + rows().length * ROW - window.innerHeight;
+      reach(target.querySelector(".loading.after")!);
+      await settle();
+      most = Math.max(most, rows().length);
+    }
+    expect(most).toBeLessThanOrEqual(200);
+    expect(copy.isConnected).toBe(false);
+    // Focus is on the list, not lost to the page.
+    expect(document.activeElement).toBe(target.querySelector("ol.transcript-list"));
+  });
+
+  it("keeps a turn that holds focus while it is near the viewport", async () => {
+    await open();
+    for (let i = 0; i < 3; i++) {
       scrollY = LIST_TOP + rows().length * ROW - window.innerHeight;
       reach(target.querySelector(".loading.after")!);
       await settle();
     }
+    const near = rows().find((row) => row.getBoundingClientRect().bottom > 0)!;
+    const copy = near.querySelector<HTMLButtonElement>("button.copy")!;
+    copy.focus();
+    reach(target.querySelector(".loading.after")!);
+    await settle();
     expect(copy.isConnected).toBe(true);
     expect(document.activeElement).toBe(copy);
-    // Turns before it may go; it and everything after it stay.
-    expect(copy.closest("li")!.getAttribute("aria-posinset")).toBe("2");
-    expect(numbers()[0]).toBeLessThanOrEqual(2);
+  });
+
+  // Every turn on the page is numbered from its first line, with no gaps.
+  function expectWhole() {
+    expect(numbers()).toEqual(numbers().map((_, index) => numbers()[0] + index));
+    for (const row of rows()) {
+      expect(firstLine(row)).toBe((Number(row.getAttribute("aria-posinset")) - 1) * 3);
+    }
+  }
+  async function readOn(pages: number) {
+    for (let i = 0; i < pages; i++) {
+      scrollY = LIST_TOP + rows().length * ROW - window.innerHeight;
+      reach(target.querySelector(".loading.after")!);
+      await settle();
+    }
+  }
+
+  it("leaves no gap when a page above is loading while you page down", async () => {
+    await open();
+    await readOn(4);
+    expect(target.querySelector(".loading:not(.after)")).not.toBeNull();
+    // A slow page above, then the reader jumps down and pages on.
+    holding = "lines?before=";
+    scrollY = 0;
+    reach(target.querySelector(".loading:not(.after)")!);
+    await settle();
+    scrollY = LIST_TOP + rows().length * ROW - window.innerHeight;
+    reach(target.querySelector(".loading.after")!);
+    await settle();
+    release();
+    await settle();
+    await settle();
+    expectWhole();
+  });
+
+  it("leaves no gap when a page below is loading while you page up", async () => {
+    await open();
+    await readOn(6);
+    // Back up until the end was dropped, so there are pages either side.
+    while (!target.querySelector(".loading.after")) {
+      scrollY = 0;
+      reach(target.querySelector(".loading:not(.after)")!);
+      await settle();
+    }
+    holding = "lines?after=";
+    scrollY = LIST_TOP + rows().length * ROW - window.innerHeight;
+    reach(target.querySelector(".loading.after")!);
+    await settle();
+    for (let i = 0; i < 3; i++) {
+      scrollY = 0;
+      reach(target.querySelector(".loading:not(.after)")!);
+      await settle();
+    }
+    release();
+    await settle();
+    await settle();
+    expectWhole();
   });
 });
 
@@ -317,7 +427,9 @@ describe("SessionTranscript find", () => {
   it("searches every line and goes to matches that aren't on the page", async () => {
     await open();
     const input = await find("grey widow");
-    expect(requests).toContain("search?q=grey%20widow");
+    expect(requests.some((request) => request.startsWith("search?q=grey%20widow&from="))).toBe(
+      true,
+    );
     expect(count()).toBe("1 of 5");
     expect(firstLine(current()!)).toBe(6);
     expect(current()!.querySelector("mark")!.textContent).toBe("Grey Widow");
@@ -337,6 +449,35 @@ describe("SessionTranscript find", () => {
     await settle();
     expect(count()).toBe("1 of 5");
     expect(current()!.textContent).toContain("line 7 aboard the Grey Widow");
+  });
+
+  it("steps through every match when there are more than one chunk", async () => {
+    matchLimit = 2;
+    await open();
+    const input = await find("grey widow");
+    const enter = async (shiftKey = false) => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey, bubbles: true }));
+      await settle();
+    };
+    expect(count()).toBe("1 of 5");
+    await enter();
+    expect(count()).toBe("2 of 5");
+    // Matches 3 to 5 come in later chunks.
+    await enter();
+    expect(requests).toContain("search?q=grey%20widow&offset=2");
+    expect(count()).toBe("3 of 5");
+    expect(current()!.textContent).toContain("line 507 aboard");
+    await enter();
+    await enter();
+    expect(count()).toBe("5 of 5");
+    expect(current()!.textContent).toContain("line 1007 aboard");
+    // Then round to the first, and back to the last.
+    await enter();
+    expect(count()).toBe("1 of 5");
+    expect(current()!.textContent).toContain("line 7 aboard");
+    await enter(true);
+    expect(count()).toBe("5 of 5");
+    expect(current()!.textContent).toContain("line 1007 aboard");
   });
 
   it("says when nothing matches", async () => {
@@ -366,6 +507,42 @@ describe("SessionTranscript find", () => {
 
     other.blur();
     expect(press({ ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    expect(press({}).defaultPrevented).toBe(false);
+  });
+
+  it("leaves Ctrl+F to the browser while a dialog is open", async () => {
+    await open();
+    const dialog = document.createElement("dialog");
+    dialog.innerHTML = "<button>Delete session</button>";
+    document.body.append(dialog);
+    dialog.setAttribute("open", "");
+    dialog.querySelector("button")!.focus();
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+    dialog.querySelector("button")!.blur();
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(document.activeElement).not.toBe(target.querySelector("#transcript-find"));
+  });
+
+  it("leaves Ctrl+F to the browser from Ask Libby, or with it drawn over the find bar", async () => {
+    await open();
+    const pane = document.createElement("aside");
+    pane.innerHTML = "<button>Send</button>";
+    document.body.append(pane);
+    pane.querySelector("button")!.focus();
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(pane.querySelector("button"));
+
+    pane.querySelector("button")!.blur();
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(pane);
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(document.activeElement).not.toBe(target.querySelector("#transcript-find"));
+  });
+
+  it("opens the find bar on Ctrl+F from a line of the transcript", async () => {
+    await open();
+    rows()[0].querySelector<HTMLButtonElement>("button.copy")!.focus();
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(target.querySelector("#transcript-find"));
     expect(press({}).defaultPrevented).toBe(false);
   });
 });

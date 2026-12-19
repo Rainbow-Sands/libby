@@ -344,30 +344,41 @@ export interface TranscriptSearchMatch {
   text: string;
 }
 
+// Where a chunk of search matches starts: at the `offset`th match, or at the
+// first match whose key is at least `from` (the first match when none is).
+export interface TranscriptSearchStart {
+  offset?: number;
+  from?: string;
+}
+
 // Lines whose text contains `query`, ignoring case, in transcript order. At
-// most `limit` are returned; `total` counts them all.
+// most `limit` are returned, from `start` (the first match by default);
+// `total` counts them all and `offset` is the index of the first returned.
 export function searchTranscriptLines(
   lines: TranscriptLine[],
   query: string,
   limit: number,
-): { matches: TranscriptSearchMatch[]; total: number } {
+  start: TranscriptSearchStart = {},
+): { matches: TranscriptSearchMatch[]; total: number; offset: number } {
   const needle = query.trim().toLocaleLowerCase();
-  const matches: TranscriptSearchMatch[] = [];
-  let total = 0;
-  if (!needle) return { matches, total };
-  for (const line of lines) {
-    if (!line.text.toLocaleLowerCase().includes(needle)) continue;
-    total++;
-    if (matches.length < limit) {
-      matches.push({
-        key: transcriptLineKey(line),
-        seconds: elapsedSeconds(lines, line),
-        userId: line.userId,
-        text: line.text,
-      });
-    }
+  if (!needle) return { matches: [], total: 0, offset: 0 };
+  const found = lines.filter((line) => line.text.toLocaleLowerCase().includes(needle));
+  let offset = Math.max(0, Math.min(Math.floor(start.offset ?? 0), found.length));
+  if (start.from !== undefined) {
+    const at = found.findIndex((line) => transcriptLineKey(line).localeCompare(start.from!) >= 0);
+    offset = at === -1 ? 0 : at;
   }
-  return { matches, total };
+  if (offset >= found.length) offset = 0;
+  return {
+    matches: found.slice(offset, offset + limit).map((line) => ({
+      key: transcriptLineKey(line),
+      seconds: elapsedSeconds(lines, line),
+      userId: line.userId,
+      text: line.text,
+    })),
+    total: found.length,
+    offset,
+  };
 }
 
 export interface TranscriptTimelineBand {

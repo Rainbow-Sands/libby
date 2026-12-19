@@ -215,9 +215,24 @@ describe("searchTranscriptLines", () => {
 
   it("caps the matches but counts them all", () => {
     const result = searchTranscriptLines(lines, "flour", 2);
-    expect(result).toMatchObject({ total: 3 });
+    expect(result).toMatchObject({ total: 3, offset: 0 });
     expect(result.matches).toHaveLength(2);
-    expect(searchTranscriptLines(lines, "  ", 2)).toEqual({ matches: [], total: 0 });
+    expect(searchTranscriptLines(lines, "  ", 2)).toEqual({ matches: [], total: 0, offset: 0 });
+  });
+
+  it("returns a later chunk of matches, so every match can be reached", () => {
+    const later = searchTranscriptLines(lines, "flour", 2, { offset: 2 });
+    expect(later).toMatchObject({ total: 3, offset: 2 });
+    expect(later.matches.map((match) => match.text)).toEqual(["flour"]);
+    // Past the end starts again at the first match.
+    expect(searchTranscriptLines(lines, "flour", 2, { offset: 9 }).offset).toBe(0);
+  });
+
+  it("starts at the first match from a line's key, or the first match after the last", () => {
+    const from = searchTranscriptLines(lines, "flour", 2, { from: transcriptLineKey(lines[1]) });
+    expect(from.offset).toBe(1);
+    expect(from.matches.map((match) => match.text)).toEqual(["FLOUR sacks", "flour"]);
+    expect(searchTranscriptLines(lines, "flour", 2, { from: "9999" }).offset).toBe(0);
   });
 });
 
