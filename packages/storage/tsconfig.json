@@ -1,4 +1,8 @@
 {
   "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    // dev/stack.test.ts lives outside this package; resolve its vitest here.
+    "paths": { "vitest": ["./node_modules/vitest"] }
+  },
   "include": ["src", "scripts", "../../dev"]
 }

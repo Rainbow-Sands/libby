@@ -2,13 +2,14 @@
 # (SeaweedFS). Production uses docker-compose.yml and never reads this file.
 #
 #   pnpm dev:setup   # starts these, creates the buckets, runs migrations
+#   pnpm dev:down    # stops them (--volumes also deletes their data)
 #
-# Values come from the root .env (see .env.example). Change the host ports with
-# LIBBY_DEV_POSTGRES_PORT and LIBBY_DEV_S3_PORT if 5432 or 8333 are taken, and
-# update DATABASE_URL and S3_ENDPOINT to match.
-# The dev scripts also pass -p libby-dev, so COMPOSE_PROJECT_NAME never moves
-# these containers into another project.
-name: libby-dev
+# Each checkout runs its own copy: dev:setup writes a Compose project name
+# (LIBBY_DEV_PROJECT) and host ports (LIBBY_DEV_PG_PORT, LIBBY_DEV_S3_PORT)
+# into the root .env, with DATABASE_URL and S3_ENDPOINT to match, and the dev
+# scripts pass -p with that name. The defaults below only apply when this file
+# is run by hand without them.
+name: ${LIBBY_DEV_PROJECT:-libby-dev}
 
 services:
   postgres:
@@ -18,7 +19,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
       POSTGRES_DB: ${POSTGRES_DB:-rainbot}
     ports:
-      - "127.0.0.1:${LIBBY_DEV_POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${LIBBY_DEV_PG_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -46,6 +47,13 @@ services:
       timeout: 5s
       retries: 30
 
+# The label records which checkout created the data, so `pnpm dev:down`
+# and `pnpm dev:setup` can tell this checkout's stack from another's even
+# while its containers are gone. The dev scripts set LIBBY_DEV_ROOT.
 volumes:
   postgres_data:
+    labels:
+      dev.libby.checkout: ${LIBBY_DEV_ROOT:-}
   s3_data:
+    labels:
+      dev.libby.checkout: ${LIBBY_DEV_ROOT:-}

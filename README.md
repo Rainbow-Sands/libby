@@ -42,21 +42,76 @@ Then open <http://localhost:5173/auth/dev>, type a name, and press **Sign in**.
 `pnpm dev:setup` is safe to run again. It:
 
 1. copies `.env.example` to a root `.env` if there is none, with fresh random
-   `SESSION_SECRET` and `SECRETS_KEY`; an existing `.env` is left alone;
-2. starts PostgreSQL 16 and SeaweedFS (S3-compatible storage) from
-   `docker-compose.dev.yml` and waits for both to be healthy;
-3. creates the `S3_BUCKET_AUDIO` and `S3_BUCKET_ARTIFACT` buckets;
-4. runs the Drizzle and pg-boss migrations.
+   `SESSION_SECRET` and `SECRETS_KEY`;
+2. gives this checkout its own Docker Compose project and host ports, and
+   keeps them in `.env` (see below);
+3. starts PostgreSQL 16 and SeaweedFS (S3-compatible storage) from
+   `docker-compose.dev.yml` under that project and waits for both to be
+   healthy;
+4. creates the `S3_BUCKET_AUDIO` and `S3_BUCKET_ARTIFACT` buckets;
+5. runs the Drizzle and pg-boss migrations.
 
-If 5432 or 8333 are already taken, set `LIBBY_DEV_POSTGRES_PORT` and
-`LIBBY_DEV_S3_PORT` in `.env`, and change `DATABASE_URL` and `S3_ENDPOINT` to
-match. The containers belong to the Compose project `libby-dev`, set in
-`docker-compose.dev.yml` and passed with `-p` by the dev scripts; don't set
+`pnpm dev:down` stops this checkout's containers and keeps their data;
+`pnpm dev:down --volumes` also deletes it. With your own Postgres and storage,
+point `.env` at them and run `pnpm dev:setup --no-docker`, which leaves `.env`
+as it is.
+
+### One stack per checkout
+
+Each checkout (a clone or a git worktree) runs its own Postgres and SeaweedFS,
+so several can run side by side on one machine without sharing a database. On
+its first run `pnpm dev:setup` picks, and writes into `.env`:
+
+| Key                 | Default                                                             |
+| ------------------- | ------------------------------------------------------------------- |
+| `LIBBY_DEV_PROJECT` | `libby-dev-<folder>`, from the checkout's folder name               |
+| `LIBBY_DEV_PG_PORT` | A free port between 20000 and 31999, derived from the checkout path |
+| `LIBBY_DEV_S3_PORT` | The port after it                                                   |
+| `DATABASE_URL`      | `postgresql://…@localhost:<LIBBY_DEV_PG_PORT>/…`                    |
+| `S3_ENDPOINT`       | `http://localhost:<LIBBY_DEV_S3_PORT>`                              |
+
+Later runs reuse what `.env` holds, so a checkout always gets the same stack.
+The stack's volumes carry a `dev.libby.checkout` label with the checkout's
+folder, which outlives its containers. `pnpm dev:setup` refuses to start a
+project whose label names another folder, or that has no label, and
+`pnpm dev:down` acts only when the label proves the project is this
+checkout's. If `dev:setup` fails to start the stack (say a port was taken in
+the meantime), the ports it picked aren't written to `.env`, so the next run
+picks again. If another
+checkout with the same folder name already owns `libby-dev-<folder>`, the name
+also gets a short hash of the full path. An `.env` that predates these keys
+gains only the missing ones; `DATABASE_URL` and `S3_ENDPOINT` change only while
+they still hold the shared `.env.example` defaults (ports 5432 and 8333), and
+`dev:setup` says which keys it added or changed.
+
+To choose the values yourself, set `LIBBY_DEV_PROJECT`, `LIBBY_DEV_PG_PORT`
+and `LIBBY_DEV_S3_PORT`, or `LIBBY_DEV_PORT_BASE` (Postgres on the base port,
+S3 on the next), in `.env` or in the shell for the first run. Once `.env` has
+a value, edit it there; the shell no longer changes it. Don't set
 `COMPOSE_PROJECT_NAME` in `.env`, which would also rename the production and
-test projects. With your own Postgres and storage, point `.env` at them and run
-`pnpm dev:setup --no-docker`. `pnpm dev:infra:down` stops the containers and
-keeps their data; `docker compose -p libby-dev -f docker-compose.dev.yml down -v`
-also wipes it.
+test projects.
+
+When you copy `.env` into another checkout to bring your keys along, delete
+the `LIBBY_DEV_*` lines (and `DATABASE_URL` and `S3_ENDPOINT` if they point at
+the first checkout's ports) before running `pnpm dev:setup` there; otherwise
+setup stops and tells you to.
+
+Stacks started before this change belong to the shared project `libby-dev`.
+Stop it, after checking no other checkout still uses it, with
+`docker compose -p libby-dev -f docker-compose.dev.yml down`.
+
+Two checkouts side by side:
+
+```sh
+git worktree add ../libby-review main
+cd ../libby-review && pnpm install && pnpm dev:setup   # libby-dev-libby-review
+pnpm --filter @rainbot/web dev                         # Vite takes 5174 if 5173 is busy
+pnpm dev:down                                          # stops libby-dev-libby-review only
+```
+
+Vite moves to the next free port when 5173 is taken and prints the address;
+`ORIGIN` and `WEB_URL` in `.env` still say 5173, which only matters for
+Discord login and the links the worker posts to Discord.
 
 ### Dev sign-in
 

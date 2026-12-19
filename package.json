@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "pnpm --parallel --recursive dev",
     "dev:setup": "node dev/setup.ts",
-    "dev:infra:down": "docker compose -p libby-dev -f docker-compose.dev.yml down",
+    "dev:down": "node dev/down.ts",
     "test": "pnpm --recursive test",
     "test:db": "pnpm --filter @rainbot/db test:db",
     "test:db:up": "docker compose -f docker-compose.test.yml up -d --wait",
