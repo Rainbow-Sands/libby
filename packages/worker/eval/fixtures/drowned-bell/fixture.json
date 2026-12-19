@@ -238,8 +238,7 @@
         "at": "0:14:00",
         "evidence": "that would be Captain Rusk",
         "patterns": [
-          "rusk[^.]{0,80}(eel|tattoo)",
-          "(eel|tattoo)[^.]{0,80}rusk",
+          "\\b(names|named|identif\\w*)\\b[^.]{0,60}\\brusk",
           "marla[^.]{0,40}\\bnames?\\b[^.]{0,40}rusk"
         ],
         "top": true
@@ -252,7 +251,7 @@
         "evidence": "casts Cure Wounds",
         "patterns": [
           "(heal\\w*|cure\\w*|cast\\w* cure)[^.]{0,60}tobin",
-          "tobin[^.]{0,60}(healed|cured|wound\\w*)",
+          "tobin[^.]{0,60}\\b(healed|cured)\\b",
           "(heal\\w*|cure\\w*|cast\\w* cure)[^.]{0,60}fisherman"
         ],
         "top": true
@@ -264,10 +263,8 @@
         "at": "1:02:00",
         "evidence": "Mother Brine needs the last child",
         "patterns": [
-          "last child",
-          "mother brine needs",
-          "(bell|ring)[^.]{0,60}new moon",
-          "new moon[^.]{0,60}(bell|ring|child)",
+          "(overh\\w*|eavesdrop\\w*|listen\\w*)[^.]{0,120}(last child|new moon|mother brine|drowned bell)",
+          "\\bdemand\\w*[^.]{0,40}(last child|a child|the child)",
           "(overh\\w*|eavesdrop\\w*)[^.]{0,80}(rusk|hooded|woman|priestess|cabin)"
         ],
         "top": true

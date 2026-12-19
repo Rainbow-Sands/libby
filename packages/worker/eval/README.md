@@ -300,9 +300,10 @@ later entries, whole-session entity notes or the recap's side sections name
 its events. `coverage-ablation.test.ts` holds the checks to that on each
 repeat of the committed run: removing one hour's ledger entries (its whole
 scoring window, five minutes either side) fails that hour, removing the
-recap paragraph's sentences about one hour fails that hour, even with a
-later sentence added that names that hour's people and places again, and
-blanking the recap paragraph fails every hour.
+recap paragraph's sentences about one hour fails that hour, even with
+later sentences added that name that hour's people and places again or
+describe them ("the eel-tattooed Rusk", "Tobin, his wound still bandaged"),
+and blanking the recap paragraph fails every hour.
 
 A hit is counted per event and per hour, not per beat: a ledger entry dated
 anywhere in the hour's window that matches the event's patterns covers it,

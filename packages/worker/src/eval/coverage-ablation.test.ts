@@ -48,24 +48,41 @@ function withoutHour(ledger: SessionLedger, hour: number): SessionLedger {
   };
 }
 
+// Sentence ends, not initials: "signed E. Marsh" stays one sentence.
+const SENTENCE_BREAK = /(?<!\b[A-Z]\.)(?<=[.!?])\s+/;
+
 // The recap paragraph without the sentences that tell `hour`'s top events.
 function paragraphWithoutHour(paragraph: string, hour: number): string {
   const patterns = (fixture.expectations.events ?? [])
     .filter((event) => event.top && eventHour(event, hours) === hour)
     .flatMap((event) => event.patterns.map((pattern) => new RegExp(pattern, "i")));
   return paragraph
-    .split(/(?<=[.!?])\s+/)
+    .split(SENTENCE_BREAK)
     .filter((sentence) => !patterns.some((pattern) => pattern.test(sentence)))
     .join(" ");
 }
 
 // Sentences from other hours that name a dropped hour's people and places,
-// built from the script's own later lines (3:47 and 3:50 for hour 3; Marla
-// Venn speaks at 3:48 for hour 1).
-const ECHOES: Record<number, string> = {
-  1: "Back at the Drowned Lantern, Marla Venn stood the party a round.",
-  3: "They led the children back up through Old Tamsin's cellar, and Councillor Marsh ran down the hill to hug his daughter Elsie.",
-};
+// or describe them, without telling its beats: built from the script's own
+// later lines (Marla Venn speaks at 3:48, the party leaves through Old
+// Tamsin's cellar at 3:47 and Marsh meets Elsie at 3:50), and from the review
+// of the plot-beat patterns (the "eel-tattooed" Rusk of hour 2, Tobin's wound
+// at sunrise, the hour-4 ritual that echoes what was overheard in hour 2).
+const ECHOES: [hour: number, echo: string][] = [
+  [1, "Back at the Drowned Lantern, Marla Venn stood the party a round."],
+  [
+    1,
+    "Aboard the Gray Widow they fought the eel-tattooed Rusk and his crew. At sunrise Tobin, his wound still bandaged, hugged his sister.",
+  ],
+  [
+    2,
+    "In the cavern Seraphine rang the drowned bell at the new moon to give Mother Brine the last child.",
+  ],
+  [
+    3,
+    "They led the children back up through Old Tamsin's cellar, and Councillor Marsh ran down the hill to hug his daughter Elsie.",
+  ],
+];
 
 function coverage(run: FixtureRun) {
   const card = scoreRun(fixture, run);
@@ -103,7 +120,7 @@ describe.each(folders.map((folder) => [path.basename(folder), folder]))("%s", (_
     expect(status(card, "coverage-recap")).toBe("fail");
   });
 
-  test.each(Object.entries(ECHOES).map(([hour, echo]) => [Number(hour), echo] as const))(
+  test.each(ECHOES)(
     "a later sentence naming hour %i's people doesn't stand in for it: %s",
     (hour, echo) => {
       const paragraph = `${paragraphWithoutHour(run.recap!.recap, hour)} ${echo}`;
