@@ -14,6 +14,7 @@ import {
 } from "drizzle-orm";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
+import { utcClockTimestamp } from "./clock.ts";
 import type { CampaignCastMember } from "./queries.ts";
 import {
   sessionArtifacts,
@@ -518,7 +519,7 @@ export async function recordWorldUpdate(
         error: null,
         waitingFor: null,
         waitingSince: null,
-        updatedAt: sql`clock_timestamp()`,
+        updatedAt: utcClockTimestamp(),
       })
       .where(eq(worldUpdates.sessionId, sessionId));
     return true;
