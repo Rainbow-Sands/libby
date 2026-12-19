@@ -7,6 +7,7 @@ import {
   readFixtureRun,
   readRunMeta,
   repeatDirs,
+  resumeProblems,
   scoreRunOutputs,
   worldAfterSession,
 } from "./harness.ts";
@@ -62,4 +63,26 @@ test("a misheard name on an established page becomes an alias, not a rename", ()
   const page = after.pages.find((candidate) => candidate.slug === "magister-venn")!;
   expect(page.content.name).toBe("Magister Venn");
   expect(page.content.aliases).toContain("Magister Fen");
+});
+
+test("resumeProblems allows new code but not a new model, prompt or pinning", () => {
+  const meta = readRunMeta(BASELINE);
+  const later = { ...meta, git: { ...meta.git, commit: "0000000" }, createdAt: "later" };
+  expect(resumeProblems(meta, later)).toEqual([]);
+  expect(
+    resumeProblems(meta, {
+      ...later,
+      model: { ...meta.model, temperature: 0.7 },
+      prompts: { ...meta.prompts, TITLE_SYSTEM: "changed" },
+      repeat: meta.repeat + 2,
+      stages: ["title"],
+      calls: { timeoutSeconds: 60, retries: 0 },
+    }),
+  ).toEqual([
+    `temperature: ${meta.model.temperature} → 0.7`,
+    "system prompts changed: TITLE_SYSTEM",
+    `repeat: ${meta.repeat} → ${meta.repeat + 2}`,
+    "stages: ledger,recap,title,world,links → title",
+    `timeout or retries: ${JSON.stringify(meta.calls)} → {"timeoutSeconds":60,"retries":0}`,
+  ]);
 });

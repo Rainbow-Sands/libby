@@ -24,9 +24,11 @@
 //               the body, per request          [AI_REQUEST_TIMEOUT_SECONDS]
 //   --retries   times a call that comes back empty, with invalid JSON, 429,
 //               5xx, timed out or unreachable is sent again (default 2)
+//   --resume    carry on the run --name names, skipping the repeats it
+//               finished; the model, settings and prompts must match
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -44,6 +46,7 @@ import {
   renderRates,
   repeatDir,
   repeatDirs,
+  resumeProblems,
   runFixture,
   scoreRunFolder,
   writeFixtureRun,
@@ -74,6 +77,7 @@ const { values } = parseArgs({
     "from-repeat": { type: "string", default: "1" },
     timeout: { type: "string" },
     retries: { type: "string", default: "2" },
+    resume: { type: "boolean", default: false },
   },
 });
 
@@ -164,6 +168,7 @@ function git(...args: string[]): string | null {
   }
 }
 
+if (values.resume && !values.name) fail("--resume needs --name, the run to carry on");
 const createdAt = new Date().toISOString();
 const name =
   values.name ??
@@ -180,7 +185,7 @@ const status = git(
   ":(top)",
   ":(top,exclude)packages/worker/eval/runs",
 );
-const meta: RunMeta = {
+const fresh: RunMeta = {
   name,
   createdAt,
   git: {
@@ -203,7 +208,23 @@ const meta: RunMeta = {
   fixtures: [],
 };
 
-console.log(`Run ${name} → ${dir}`);
+// A resumed run keeps its folder's run.json and the repeats it finished.
+let meta = fresh;
+if (values.resume) {
+  if (!existsSync(path.join(dir, "run.json"))) fail(`${dir} has no run.json to resume`);
+  const existing = readRunMeta(dir);
+  const problems = resumeProblems(existing, fresh);
+  if (problems.length) fail(`Can't resume ${name}:\n- ${problems.join("\n- ")}`);
+  meta = existing;
+  meta.resumed = [...(meta.resumed ?? []), { at: createdAt, git: fresh.git }];
+} else if (existsSync(path.join(dir, "run.json"))) {
+  fail(`${dir} already holds a run; pick another --name, or add --resume to carry it on`);
+}
+
+// Written now, so a run stopped during its first repeat can be resumed.
+writeFileSync(path.join(dir, "run.json"), `${JSON.stringify(meta, null, 2)}\n`);
+
+console.log(`Run ${name}${values.resume ? " (resumed)" : ""} → ${dir}`);
 console.log(`Model: ${kind} ${model}${baseUrl ? ` at ${baseUrl}` : ""}`);
 console.log(
   `${repeat} run${repeat === 1 ? "" : "s"} per fixture, one call at a time; timeout ${timeoutSeconds}s, ${retries} retries per call`,
@@ -218,11 +239,16 @@ for (const id of ids) {
   console.log(
     `\n${id}: ${fixture.lines.length} lines, ${Math.round(fixture.durationSeconds / 60)} min`,
   );
-  const entry: RunMeta["fixtures"][number] = { id, repeats: [], rates: {} };
-  meta.fixtures.push(entry);
-  for (let k = 1; k <= repeat; k++) {
+  let entry = meta.fixtures.find((candidate) => candidate.id === id);
+  if (!entry) {
+    entry = { id, repeats: [], rates: {} };
+    meta.fixtures.push(entry);
+  }
+  for (let k = entry.repeats.length + 1; k <= repeat; k++) {
     console.log(`${id} r${k}/${repeat}`);
     const folder = repeatDir(dir, id, k);
+    // A repeat an interruption cut short starts again from nothing.
+    rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder, { recursive: true });
     const savePrompt = values["save-prompts"]
       ? (stage: string, system: string, prompt: string) =>

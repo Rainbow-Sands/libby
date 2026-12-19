@@ -45,6 +45,7 @@ pnpm --filter @rainbot/worker eval:compare eval/runs/baseline eval/runs/my-chang
 | `--from-repeat`  |                              | Which repeat of `--from` to copy (default 1)                                |
 | `--timeout`      | `AI_REQUEST_TIMEOUT_SECONDS` | Seconds to wait for headers, or between pieces of the body (default 1800)   |
 | `--retries`      |                              | Times a failed call is sent again (default 2; see below)                    |
+| `--resume`       |                              | Carry on the run `--name` names, skipping finished repeats                  |
 
 The model is set up exactly as the worker sets up the "Recaps and world" job,
 including the OpenAI-compatible temperature and thinking budget, and the run
@@ -69,6 +70,13 @@ in the repeat's `calls.json` (`retries`: the error, the reason and the wait),
 and `run.json` records the timeout and retry budget. `summary.md` lists the
 retries beside each call's timing, so a run that only passed on its third try
 is visible.
+
+A run that is stopped (Ctrl-C, or to give the model to someone else) keeps
+the repeats it finished: `run.json` is written after each one. Run the same
+command again with `--resume` to carry on; the repeat it was in starts again.
+It refuses when the model, its settings, the system prompts, the pinning, the
+timeout or the retries differ, and `run.json` records each resume. Without
+`--resume`, a `--name` that already holds a run is refused.
 
 The shared local model is often busy. Run fixtures one at a time (the harness
 never sends two calls at once) and expect queueing: a full run of both

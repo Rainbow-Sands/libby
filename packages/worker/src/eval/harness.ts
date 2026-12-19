@@ -445,6 +445,8 @@ export interface RunMeta {
   // The request timeout and retry budget every call had, or null when the
   // run predates them.
   calls: { timeoutSeconds: number; retries: number } | null;
+  // When and from which code an interrupted run was carried on (--resume).
+  resumed?: { at: string; git: RunMeta["git"] }[];
   fixtures: {
     id: string;
     repeats: RepeatTotals[];
@@ -590,6 +592,33 @@ export function modelDifferences(a: RunMeta["model"], b: RunMeta["model"]): stri
   return differences;
 }
 
+// Why a run can't be carried on with the given settings: its repeats would
+// not be comparable. The code may differ (a resumed baseline picks up harness
+// fixes), but the model, its settings, the system prompts and what is pinned
+// may not.
+export function resumeProblems(existing: RunMeta, fresh: RunMeta): string[] {
+  const problems = modelDifferences(existing.model, fresh.model);
+  const changed = [...new Set([...Object.keys(existing.prompts), ...Object.keys(fresh.prompts)])]
+    .filter((name) => existing.prompts[name] !== fresh.prompts[name])
+    .toSorted();
+  if (changed.length) problems.push(`system prompts changed: ${changed.join(", ")}`);
+  if (existing.repeat !== fresh.repeat) {
+    problems.push(`repeat: ${existing.repeat} → ${fresh.repeat}`);
+  }
+  if (existing.stages.join() !== fresh.stages.join()) {
+    problems.push(`stages: ${existing.stages.join(",")} → ${fresh.stages.join(",")}`);
+  }
+  if (JSON.stringify(existing.from) !== JSON.stringify(fresh.from)) {
+    problems.push("--from or --from-repeat changed");
+  }
+  if (JSON.stringify(existing.calls) !== JSON.stringify(fresh.calls)) {
+    problems.push(
+      `timeout or retries: ${JSON.stringify(existing.calls)} → ${JSON.stringify(fresh.calls)}`,
+    );
+  }
+  return problems;
+}
+
 // Scores every repeat of every fixture in a run folder and writes their
 // scorecard.json files, run.json's totals and pass rates, and summary.md.
 export function scoreRunFolder(dir: string, meta: RunMeta): FixtureScores[] {
@@ -717,6 +746,11 @@ function renderSummary(dir: string, meta: RunMeta, scores: FixtureScores[]): str
     `- Code: ${meta.git.commit?.slice(0, 12) ?? "unknown"}${meta.git.branch ? ` on ${meta.git.branch}` : ""}${meta.git.dirty ? " (uncommitted changes)" : ""}`,
     `- Run at: ${meta.createdAt}`,
     `- Repeats per fixture: ${meta.repeat}`,
+    ...(meta.resumed?.length
+      ? [
+          `- Resumed after an interruption: ${meta.resumed.map((entry) => `${entry.at} at ${entry.git.commit?.slice(0, 12) ?? "unknown"}`).join("; ")}`,
+        ]
+      : []),
     ...(pinned.length
       ? [
           `- Stages called: ${meta.stages.join(", ")}; copied from \`${meta.from?.run ?? "?"}\` r${meta.from?.repeat ?? 1}: ${pinned.join(", ")}`,
