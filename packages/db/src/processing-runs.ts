@@ -22,6 +22,7 @@ import { recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { failRun } from "./run-failure.ts";
 import { laterRunNotification } from "./run-notification.ts";
+import { laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
@@ -188,7 +189,7 @@ export async function storeAggregatedTranscript(
     if (!updated[0]) return false;
     await tx
       .update(sessions)
-      .set({ status: "summarizing" })
+      .set({ status: laterRunSessionStatus("summarizing") })
       .where(and(eq(sessions.id, updated[0].sessionId), eq(sessions.activeRunId, runId)));
     return true;
   });
@@ -442,7 +443,7 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
     });
     await tx
       .update(sessions)
-      .set({ activeRunId: runId, status: "summarizing" })
+      .set({ activeRunId: runId, status: laterRunSessionStatus("summarizing") })
       .where(eq(sessions.id, sessionId));
     await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, runId);
   });

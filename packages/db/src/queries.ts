@@ -254,8 +254,50 @@ export interface SessionDetail {
   recap: string | null;
   recapSections: SessionRecap | null;
   // Why Libby cannot go on with this session until an admin fixes the AI
-  // settings: its processing run's wait, else its world update's.
+  // settings: its processing run's wait, else its world update's. While a
+  // regeneration runs, this is that run's wait.
   waitingFor: AiWaitReason | null;
+  // A later run working on a finished session, which stays done meanwhile.
+  regeneration: SessionRegeneration | null;
+}
+
+// A regeneration, re-transcription or failed-clip retry of a finished
+// session. The session stays done with its current recap, title and
+// transcript until the run publishes new ones; if the run fails, the session
+// keeps them (see getFailedRegeneration).
+export interface SessionRegeneration {
+  kind: ProcessingRunKind;
+  // The step the run is on: re-transcribing the clips (and stitching the
+  // transcript together), or writing the recap and title.
+  step: "transcribing" | "summarizing";
+  startedAt: Date;
+}
+
+// The finished session's active run, for a select that left-joins
+// processing_runs on sessionRegenerationJoin. Null when the session is not
+// done or no run is active.
+const sessionRegenerationJoin = and(
+  eq(processingRuns.id, sessions.activeRunId),
+  eq(sessions.status, "done"),
+);
+// Flat columns, since drizzle may null a nested object from a left join.
+const regenerationColumns = {
+  regenerationKind: processingRuns.kind,
+  regenerationStep: sql<"transcribing" | "summarizing" | null>`case
+    when ${processingRuns.status} in ('transcribing', 'aggregating') then 'transcribing'
+    when ${processingRuns.status} in ('summarizing', 'recapping', 'titling') then 'summarizing'
+  end`,
+  regenerationStartedAt: processingRuns.createdAt,
+};
+
+function toRegeneration(row: {
+  regenerationKind: ProcessingRunKind | null;
+  regenerationStep: "transcribing" | "summarizing" | null;
+  regenerationStartedAt: Date | null;
+}): SessionRegeneration | null {
+  const { regenerationKind: kind, regenerationStep: step, regenerationStartedAt } = row;
+  if (!kind || !step || !regenerationStartedAt) return null;
+  return { kind, step, startedAt: regenerationStartedAt };
 }
 
 // A session's wait for the AI settings, read in the same statement as the
@@ -285,8 +327,10 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recap: sessions.recap,
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
+        ...regenerationColumns,
       })
       .from(sessions)
+      .leftJoin(processingRuns, sessionRegenerationJoin)
       .where(eq(sessions.id, sessionId))
       .limit(1),
     db
@@ -315,8 +359,10 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
   const detailedRecordArtifact = toRef("detailed_record");
   const ledgerArtifact = toRef("session_ledger");
 
+  const { regenerationKind, regenerationStep, regenerationStartedAt, ...row } = session;
   return {
-    ...session,
+    ...row,
+    regeneration: toRegeneration({ regenerationKind, regenerationStep, regenerationStartedAt }),
     transcriptArtifact,
     detailedRecordArtifact,
     ledgerArtifact,
@@ -388,17 +434,29 @@ export async function getFailedRegeneration(sessionId: string): Promise<FailedRe
 export interface SessionProgress {
   status: SessionStatus;
   waitingFor: AiWaitReason | null;
+  regeneration: SessionRegeneration | null;
 }
 
-// What the live session page polls: the status, and whether Libby is waiting
-// for the AI settings.
+// What the live session page polls: the status, whether Libby is waiting for
+// the AI settings, and a finished session's regeneration.
 export async function getSessionProgress(sessionId: string): Promise<SessionProgress | null> {
   const [session] = await db
-    .select({ status: sessions.status, waitingFor: sessionWaitingFor() })
+    .select({
+      status: sessions.status,
+      waitingFor: sessionWaitingFor(),
+      ...regenerationColumns,
+    })
     .from(sessions)
+    .leftJoin(processingRuns, sessionRegenerationJoin)
     .where(eq(sessions.id, sessionId))
     .limit(1);
-  return session ? { status: session.status, waitingFor: session.waitingFor ?? null } : null;
+  return session
+    ? {
+        status: session.status,
+        waitingFor: session.waitingFor ?? null,
+        regeneration: toRegeneration(session),
+      }
+    : null;
 }
 
 export interface AiSettingsWait {

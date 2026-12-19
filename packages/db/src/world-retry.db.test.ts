@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "./client.ts";
@@ -222,6 +223,15 @@ describe("retryWorldUpdate", () => {
     await failS2();
     await db.update(sessions).set({ status: "summarizing" }).where(eq(sessions.id, "s2"));
 
+    expect(await retryWorldUpdate("s2")).toEqual({ kind: "session-unfinished" });
+    expect(await worldUpdate("s2")).toMatchObject({ status: "failed" });
+  });
+
+  it("refuses while a run regenerates the session, which stays done meanwhile", async () => {
+    await failS2();
+    await db.update(sessions).set({ activeRunId: randomUUID() }).where(eq(sessions.id, "s2"));
+
+    expect(await getWorldUpdateRetry("s2")).toBe("session-unfinished");
     expect(await retryWorldUpdate("s2")).toEqual({ kind: "session-unfinished" });
     expect(await worldUpdate("s2")).toMatchObject({ status: "failed" });
   });

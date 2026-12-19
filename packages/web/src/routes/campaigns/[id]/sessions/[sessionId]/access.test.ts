@@ -96,6 +96,12 @@ function call(
   );
 }
 
+const REGENERATION = {
+  kind: "inference",
+  step: "summarizing",
+  startedAt: new Date("2026-01-02T00:00:00Z"),
+} as const;
+
 function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
   return {
     id: SESSION,
@@ -110,6 +116,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     recap: "The party found the **drowned index**.",
     recapSections: null,
     waitingFor: null,
+    regeneration: null,
     ...overrides,
   };
 }
@@ -197,6 +204,24 @@ describe("session page", () => {
     expect(await failedRegeneration(PLAYER)).toBeNull();
   });
 
+  it.each([DM, PLAYER])(
+    "shows %s the recap of a finished session while it is regenerated",
+    async (user) => {
+      session.current = sessionRow({
+        status: "done",
+        waitingFor: "recaps_unreachable",
+        regeneration: REGENERATION,
+      });
+      const data = ((await call(page.load, user)) as { value: Record<string, unknown> }).value;
+      expect(data.session).toMatchObject({
+        status: "done",
+        recap: "The party found the **drowned index**.",
+        waitingFor: "recaps_unreachable",
+        regeneration: REGENERATION,
+      });
+    },
+  );
+
   it("is a 404 through another campaign's URL", async () => {
     expect(await call(page.load, OUTSIDER, { campaign: OTHER_CAMPAIGN })).toMatchObject({
       kind: "error",
@@ -261,6 +286,12 @@ describe.each(adminActions)("action $name", ({ name, requested }) => {
       expect(requested()).not.toHaveBeenCalled();
     },
   );
+
+  it("waits while a regeneration of the finished session runs", async () => {
+    session.current = sessionRow({ status: "done", regeneration: REGENERATION });
+    expect(await call(action, ADMIN)).toMatchObject({ kind: "fail", status: 409 });
+    expect(requested()).not.toHaveBeenCalled();
+  });
 });
 
 // Retrying a world update also spends model time, so it is the site admin's.

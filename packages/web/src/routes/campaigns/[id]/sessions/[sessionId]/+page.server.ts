@@ -75,6 +75,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         recap: null,
         recapSections: null,
         waitingFor: null,
+        regeneration: null,
       },
       world: null,
       recapLinks: [],
@@ -169,7 +170,10 @@ export const actions: Actions = {
     if (!session.transcriptArtifact) {
       return fail(409, { message: "This session has no transcript to regenerate from." });
     }
-    if (["recording", "closing", "transcribing", "summarizing"].includes(session.status)) {
+    if (
+      session.regeneration ||
+      ["recording", "closing", "transcribing", "summarizing"].includes(session.status)
+    ) {
       return fail(409, { message: "This session is already being processed." });
     }
 
@@ -201,7 +205,10 @@ export const actions: Actions = {
     if (!admin) {
       throw error(403, "Only administrators can regenerate session transcripts.");
     }
-    if (["recording", "closing", "transcribing", "summarizing"].includes(session.status)) {
+    if (
+      session.regeneration ||
+      ["recording", "closing", "transcribing", "summarizing"].includes(session.status)
+    ) {
       return fail(409, { message: "This session is already being processed." });
     }
 
@@ -265,7 +272,7 @@ export const actions: Actions = {
     if (!admin) {
       throw error(403, "Only administrators can retry failed transcriptions.");
     }
-    if (session.status !== "failed" && session.status !== "done") {
+    if (session.regeneration || (session.status !== "failed" && session.status !== "done")) {
       return fail(409, { message: "This session is still being processed." });
     }
 

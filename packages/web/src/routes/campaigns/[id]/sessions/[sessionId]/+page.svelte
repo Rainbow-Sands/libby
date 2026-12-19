@@ -32,8 +32,13 @@
   let waitingFor = $derived(
     streamedWaitingFor ? streamedWaitingFor.value : (data.session.waitingFor ?? null),
   );
+  // A regeneration of a finished session: the session stays done, with its
+  // recap and transcript, and the run's step and hold show as notices.
+  let regeneration = $derived(data.session.regeneration);
   // The pill and live banner both read this, so they never disagree.
-  let progress = $derived(sessionState({ status: sessionStatus, waitingFor }));
+  let progress = $derived(
+    sessionState({ status: sessionStatus, waitingFor, step: regeneration?.step ?? null }),
+  );
 
   function sessionTab(value: string | null): SessionTab {
     // "summary" is the Detailed Record tab's name before the session ledger.
@@ -66,7 +71,8 @@
   });
   // Regenerating waits until the session is no longer being processed.
   let busy = $derived(
-    ["recording", "closing", "transcribing", "summarizing"].includes(data.session.status),
+    Boolean(regeneration) ||
+      ["recording", "closing", "transcribing", "summarizing"].includes(data.session.status),
   );
   // Until the session is done there is no recap or world to show, so the
   // page is just the live transcript, without tabs.
@@ -255,7 +261,7 @@
     </div>
   </div>
   <TaperedRule />
-  {#if progress.phase !== "done" && !inProgress}
+  {#if progress.phase !== "done" && !inProgress && !regeneration}
     <p class="status"><span class="pill status-{progress.phase}">{progress.label}</span></p>
   {/if}
 
@@ -309,10 +315,10 @@
         <strong>Not regenerated.</strong>
         {failedRegenerationNote(data.failedRegeneration.kind)}
       </p>
-    {:else if page.url.searchParams.has("regenerating") || sessionStatus === "summarizing"}
+    {:else if regeneration?.step === "summarizing"}
+      <!-- Placeholder until the regeneration banner lands. -->
       <p class="muted">Regeneration is running. Refresh this page to see its progress.</p>
-    {/if}
-    {#if page.url.searchParams.has("regeneratingTranscript") && !data.failedRegeneration}
+    {:else if regeneration?.step === "transcribing"}
       <p class="muted">
         Transcript regeneration is running. Refresh this page to see its progress.
       </p>

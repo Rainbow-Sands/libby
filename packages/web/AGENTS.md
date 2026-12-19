@@ -31,6 +31,11 @@ for workspace-wide conventions.
 - While a session is recording, closing, transcribing or summarizing, the
   session page shows only the live transcript (no tabs); when the stream
   completes it moves to `?tab=transcript`.
+- A finished session that an admin regenerates, re-transcribes or retries
+  stays `done`, with every tab and its current recap and transcript, until
+  the run publishes. The page reads the run from `session.regeneration`
+  (`kind`, `step`, `startedAt`; null otherwise) and its hold from
+  `session.waitingFor`, and shows them as notices; the manage menu waits.
 - A session Libby is holding, for the AI settings or a provider it can't
   reach, shows an "On hold" notice with the reason (`sessionWaitNotice` in
   `$lib/sessions`); the hold clears itself, so there is nothing to click.
