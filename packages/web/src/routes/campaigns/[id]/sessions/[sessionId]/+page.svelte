@@ -3,13 +3,7 @@
   import type { ActionData, PageData } from "./$types";
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
-  import {
-    SESSION_STATUS_LABELS,
-    recapEmptyText,
-    sessionProgressNote,
-    sessionTitle,
-    sessionWaitNotice,
-  } from "$lib/sessions";
+  import { recapEmptyText, sessionState, sessionTitle } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
@@ -33,6 +27,8 @@
   let waitingFor = $derived(
     streamedWaitingFor ? streamedWaitingFor.value : (data.session.waitingFor ?? null),
   );
+  // The pill and live banner both read this, so they never disagree.
+  let progress = $derived(sessionState({ status: sessionStatus, waitingFor }));
 
   function sessionTab(value: string | null): SessionTab {
     // "summary" is the Detailed Record tab's name before the session ledger.
@@ -247,23 +243,28 @@
     </div>
   </div>
   <TaperedRule />
-  {#if sessionStatus && sessionStatus !== "done" && !inProgress}
-    <p class="status"><span class="pill status-{sessionStatus}">{SESSION_STATUS_LABELS[sessionStatus]}</span></p>
+  {#if progress.phase !== "done" && !inProgress}
+    <p class="status"><span class="pill status-{progress.phase}">{progress.label}</span></p>
   {/if}
 
   {#if inProgress}
     {#if form?.message}
       <p class="error" role="alert">{form.message}</p>
     {/if}
-    {#if waitingFor && sessionStatus}
+    {#if progress.holdNotice}
       <p class="partial" role="status">
         <strong>On hold.</strong>
-        {sessionWaitNotice(waitingFor, sessionStatus)}
+        {progress.holdNotice}
       </p>
     {/if}
-    <div class="live-banner" class:recording={sessionStatus === "recording"}>
+    <div
+      class="live-banner"
+      class:recording={progress.phase === "recording"}
+      class:held={progress.phase === "on_hold"}
+      role={progress.phase === "on_hold" ? "status" : undefined}
+    >
       <span class="live-state"
-        ><span class="live-dot" aria-hidden="true"></span>{SESSION_STATUS_LABELS[sessionStatus]}</span
+        ><span class="live-dot" aria-hidden="true"></span>{progress.label}</span
       >
       <span class="live-facts">
         Started {formatClock(data.session.startedAt)}
@@ -271,7 +272,7 @@
         {#if voices > 0}· {voices} {voices === 1 ? "voice" : "voices"}{/if}
       </span>
       <span class="live-note">
-        {sessionProgressNote(sessionStatus)}
+        {progress.note}
       </span>
     </div>
     <SessionTranscript
@@ -299,10 +300,10 @@
       </p>
     {/if}
 
-    {#if waitingFor && sessionStatus}
+    {#if progress.phase === "on_hold" || progress.holdNotice}
       <p class="partial" role="status">
         <strong>On hold.</strong>
-        {sessionWaitNotice(waitingFor, sessionStatus)}
+        {progress.holdNotice ?? progress.note}
       </p>
     {/if}
 
@@ -549,6 +550,19 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--ok);
+  }
+  /* Waiting, not working: amber, like the other "On hold" notices. */
+  .live-banner.held {
+    background: var(--warn-soft);
+    border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  }
+  .live-banner.held .live-state {
+    color: var(--warn);
+  }
+  /* The hold's reason is a sentence; read it from the left, under the label. */
+  .live-banner.held .live-note {
+    flex-basis: 100%;
+    margin-left: 0;
   }
   .live-dot {
     width: 0.6rem;
