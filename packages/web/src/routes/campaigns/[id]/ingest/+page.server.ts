@@ -1,33 +1,17 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import { getCampaignAccess, getCampaignDetail } from "@rainbot/db";
+import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
 import {
+  audioMimeType,
   beginSessionShutdown,
-  completeAudioSegment,
+  completeUploadedAudioSegment,
   finishSessionShutdown,
   registerAudioSegment,
   startRecordingSession,
 } from "@rainbot/worker";
-import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { audioExtension, multipartParts, streamToAudioBucket } from "$lib/server/audio-upload";
 import type { Actions, PageServerLoad } from "./$types";
-
-const AUDIO_EXTENSIONS = new Set([
-  ".aac",
-  ".flac",
-  ".m4a",
-  ".mp3",
-  ".mp4",
-  ".oga",
-  ".ogg",
-  ".opus",
-  ".wav",
-  ".webm",
-]);
 
 export const load: PageServerLoad = async ({ params, locals }) => {
   if (!locals.user) throw redirect(303, "/");
@@ -51,95 +35,104 @@ export const actions: Actions = {
     const member = campaign.members.some((m) => m.id === locals.user!.id);
     if (!member) throw error(403, "You are not a member of this campaign.");
 
-    const formData = await request.formData();
-    const files = formData.getAll("audio");
-    const userIds = formData.getAll("userId");
-    if (files.length === 0 || files.length !== userIds.length) {
-      return fail(400, { message: "Add an audio file and speaker for every recording." });
-    }
-
-    const uploads: { file: File; userId: string; username: string }[] = [];
-    for (let index = 0; index < files.length; index++) {
-      const file = files[index];
-      const userId = userIds[index];
-      if (!(file instanceof File) || file.size === 0 || typeof userId !== "string") {
-        return fail(400, {
-          message: "Every recording must include a non-empty audio file and speaker.",
-        });
-      }
-
-      const extension = path.extname(file.name).toLowerCase();
-      if (!AUDIO_EXTENSIONS.has(extension)) {
-        return fail(400, {
-          message: `${file.name || "That file"} is not a supported audio format.`,
-        });
-      }
-
-      const speaker = campaign.members.find((campaignMember) => campaignMember.id === userId);
-      if (!speaker) {
-        return fail(400, { message: "Each recording's speaker must belong to this campaign." });
-      }
-      uploads.push({ file, userId, username: speaker.username });
-    }
-
+    // The form is read part by part and each file streams straight into the
+    // audio bucket as it arrives, so a long recording is never held in
+    // memory or on disk. Every file follows its speaker field.
     const sessionId = `manual-${Date.now()}-${randomUUID().slice(0, 8)}`;
-    const sessionDir = await mkdtemp(path.join(tmpdir(), "rainbot-manual-"));
+    const timestamp = new Date().toISOString();
+    const segments: {
+      segmentId: string;
+      audioFile: string;
+      timestamp: string;
+      userId: string;
+      username: string;
+    }[] = [];
+    const uploadedKeys: string[] = [];
+    let speakerId: string | null = null;
+    let problem: string | null = null;
     try {
-      const clipsDir = path.join(sessionDir, "clips");
-      await mkdir(clipsDir, { recursive: true });
+      for await (const part of multipartParts(request)) {
+        if (part.kind === "field") {
+          if (part.name === "userId") speakerId = part.value;
+          continue;
+        }
+        if (part.name !== "audio" || problem) continue;
 
-      const timestamp = new Date().toISOString();
-      const segments = await Promise.all(
-        uploads.map(async ({ file, userId, username }, index) => {
-          const extension = path.extname(file.name).toLowerCase();
-          const segmentId = `${index}-${randomUUID()}`;
-          const audioFile = `clips/${segmentId}${extension}`;
-          await pipeline(
-            Readable.fromWeb(file.stream() as unknown as Parameters<typeof Readable.fromWeb>[0]),
-            createWriteStream(path.join(sessionDir, audioFile)),
-          );
-          return { segmentId, audioFile, timestamp, userId, username };
-        }),
-      );
+        const userId = speakerId;
+        speakerId = null;
+        const extension = audioExtension(part.filename);
+        const speaker = campaign.members.find((campaignMember) => campaignMember.id === userId);
+        if (!part.filename || userId === null) {
+          problem = "Every recording must include a non-empty audio file and speaker.";
+          continue;
+        }
+        if (!extension) {
+          problem = `${part.filename} is not a supported audio format.`;
+          continue;
+        }
+        if (!speaker) {
+          problem = "Each recording's speaker must belong to this campaign.";
+          continue;
+        }
 
-      const runId = await startRecordingSession({
-        id: sessionId,
-        channelId: "manual",
-        campaignId: params.id,
-        source: "tracks",
-        sessionDir,
-      });
-
-      await Promise.all(segments.map((segment) => registerAudioSegment(sessionId, runId, segment)));
-      await beginSessionShutdown(sessionId, runId);
-      const results = await Promise.allSettled(
-        segments.map((segment) =>
-          // The uploaded files are deleted either way, so a short retry
-          // budget keeps the request from hanging through a storage outage.
-          completeAudioSegment(
-            sessionId,
-            runId,
-            path.join(sessionDir, segment.audioFile),
-            segment,
-            {
-              retryDelaysMs: [1_000, 2_000],
-            },
-          ),
-        ),
-      );
-      await finishSessionShutdown(sessionId, runId);
-      // A file that failed to upload is a gap in the transcript, and the
-      // session goes on without it; only a session with nothing saved fails.
-      const failedUpload = results.find(
-        (result): result is PromiseRejectedResult => result.status === "rejected",
-      );
-      if (failedUpload && results.every((result) => result.status === "rejected")) {
-        throw failedUpload.reason;
+        const segmentId = `${segments.length}-${randomUUID()}`;
+        const audioFile = `clips/${segmentId}${extension}`;
+        const objectKey = audioObjectKey(sessionId, segmentId, audioFile);
+        uploadedKeys.push(objectKey);
+        const bytes = await streamToAudioBucket(objectKey, part.stream, audioMimeType(audioFile));
+        if (bytes === 0) {
+          problem = "Every recording must include a non-empty audio file and speaker.";
+          continue;
+        }
+        segments.push({ segmentId, audioFile, timestamp, userId, username: speaker.username });
       }
-    } finally {
-      await rm(sessionDir, { recursive: true, force: true });
+    } catch (err) {
+      await removeUploads(uploadedKeys);
+      throw err;
+    }
+
+    if (problem || segments.length === 0) {
+      await removeUploads(uploadedKeys);
+      return fail(400, {
+        message: problem ?? "Add an audio file and speaker for every recording.",
+      });
+    }
+
+    const runId = await startRecordingSession({
+      id: sessionId,
+      channelId: "manual",
+      campaignId: params.id,
+      source: "tracks",
+      sessionDir: "",
+    });
+
+    await Promise.all(segments.map((segment) => registerAudioSegment(sessionId, runId, segment)));
+    await beginSessionShutdown(sessionId, runId);
+    const results = await Promise.allSettled(
+      segments.map((segment) =>
+        // The audio is already stored, so only a database outage can fail
+        // this; a short retry budget keeps the request from hanging on one.
+        completeUploadedAudioSegment(sessionId, runId, segment, { retryDelaysMs: [1_000, 2_000] }),
+      ),
+    );
+    await finishSessionShutdown(sessionId, runId);
+    // A clip that failed is a gap in the transcript, and the session goes on
+    // without it; only a session with nothing saved fails.
+    const failed = results.find(
+      (result): result is PromiseRejectedResult => result.status === "rejected",
+    );
+    if (failed && results.every((result) => result.status === "rejected")) {
+      throw failed.reason;
     }
 
     throw redirect(303, `/campaigns/${params.id}`);
   },
 };
+
+// Files from a form Libby turned down are not kept.
+async function removeUploads(objectKeys: string[]): Promise<void> {
+  if (objectKeys.length === 0) return;
+  await getAudioStorage()
+    .deleteObjects(objectKeys)
+    .catch((err: unknown) => console.error("[ingest] could not remove uploaded audio:", err));
+}
