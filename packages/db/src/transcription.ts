@@ -23,6 +23,8 @@ export interface SegmentForTranscription extends AudioSegmentRef {
   // The run is paused for the AI settings, so a clip that transcribes should
   // clear that (clearProcessingRunWait).
   runWaiting: boolean;
+  // When the run's wait began, so work held through a long outage can give up.
+  runWaitingSince: Date | null;
 }
 
 export async function claimSegmentForTranscription(
@@ -64,6 +66,10 @@ export async function claimSegmentForTranscription(
       username: sessionSegments.username,
       campaignId: sql<string>`(select ${sessions.campaignId} from ${sessions} where ${sessions.id} = ${sessionSegments.sessionId})`,
       runWaiting: sql<boolean>`exists (select 1 from ${processingRuns} where ${processingRuns.id} = ${runId} and ${processingRuns.waitingFor} is not null)`,
+      runWaitingSince:
+        sql<Date | null>`(select ${processingRuns.waitingSince} from ${processingRuns} where ${processingRuns.id} = ${runId})`.mapWith(
+          processingRuns.waitingSince,
+        ),
     });
 
   if (!row) return null;
@@ -73,6 +79,7 @@ export async function claimSegmentForTranscription(
     runId,
     jobId,
     runWaiting: Boolean(row.runWaiting),
+    runWaitingSince: row.runWaitingSince ?? null,
     segmentId,
     audioObjectKey: row.audioObjectKey,
     timestamp: row.timestamp,

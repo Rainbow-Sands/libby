@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
+import {
+  AiConfigurationError,
+  AiServiceUnavailableError,
+  UnrecoverableTaskError,
+} from "./errors.ts";
 
 const db = vi.hoisted(() => ({
   JOB_QUEUES: {},
@@ -21,6 +25,14 @@ const db = vi.hoisted(() => ({
   markNotificationComplete: vi.fn(),
   markNotificationFailed: vi.fn(),
   enqueueRecapLinkNotice: vi.fn(),
+  nextRecapLinkStep: vi.fn(),
+  recordRecapLinks: vi.fn(),
+  recordRecapLinkFailure: vi.fn(),
+  enqueueRecapLinks: vi.fn(),
+  getAiOutage: vi.fn(),
+  beginAiOutage: vi.fn(),
+  claimAiOutageProbe: vi.fn(),
+  endAiOutage: vi.fn(),
 }));
 const notify = vi.hoisted(() => ({
   postSessionLink: vi.fn(),
@@ -31,6 +43,7 @@ const tasks = vi.hoisted(() => ({
   transcriptionModel: vi.fn(),
   transcribeSegment: vi.fn(),
   updateWorld: vi.fn(),
+  linkRecap: vi.fn(),
 }));
 
 vi.mock("@rainbot/db", () => db);
@@ -49,10 +62,38 @@ vi.mock("./notify.ts", () => notify);
 const {
   MODEL_WAIT_SECONDS,
   PROVIDER_WAIT_SECONDS,
+  linkCampaignRecapsStep,
   processRun,
   transcribeOne,
   updateCampaignWorldStep,
 } = await import("./session-worker.ts");
+const { OUTAGE_MAX_HOLD_SECONDS } = await import("./outage.ts");
+
+const DAY = 24 * 60 * 60 * 1000;
+const OUTAGE_TARGET = {
+  providerId: "provider-1",
+  baseUrl: "http://gpu.local/v1",
+  provider: "Home GPU",
+  model: "gemma3",
+};
+// A request that just found the provider unreachable.
+function refused(
+  reason: "transcription_unreachable" | "recaps_unreachable" = "recaps_unreachable",
+) {
+  return new AiServiceUnavailableError(reason, "connect ECONNREFUSED", OUTAGE_TARGET);
+}
+// Work held behind an outage that began at `outageSince`.
+function heldBehind(outageSince: Date) {
+  return new AiServiceUnavailableError(
+    "recaps_unreachable",
+    "connect ECONNREFUSED",
+    OUTAGE_TARGET,
+    {
+      delaySeconds: 600,
+      outageSince,
+    },
+  );
+}
 
 const NO_MODEL = "No model is set for Recaps and world. An admin can pick one.";
 const NOT_IMPLEMENTED =
@@ -68,7 +109,11 @@ beforeEach(() => {
   db.waitProcessingRun.mockResolvedValue(undefined);
   db.clearProcessingRunWait.mockResolvedValue(undefined);
   db.waitSegmentTranscription.mockResolvedValue("began");
-  db.waitWorldUpdate.mockResolvedValue(true);
+  db.waitWorldUpdate.mockResolvedValue({ began: true, since: new Date() });
+  db.beginAiOutage.mockImplementation(async (input: { startedAt: Date; nextProbeAt: Date }) => ({
+    began: true,
+    outage: { ...input, probes: 0, probeStartedAt: null },
+  }));
   db.getProcessingRun.mockResolvedValue({
     id: "run-1",
     sessionId: "session-1",
@@ -78,6 +123,7 @@ beforeEach(() => {
     generatedTranscriptArtifact: { id: "transcript-1" },
     notificationStatus: null,
     waitingFor: null,
+    waitingSince: null,
   });
 });
 
@@ -135,6 +181,63 @@ describe("processRun", () => {
     );
     expect(db.waitProcessingRun).not.toHaveBeenCalled();
     expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("holds the run while its provider is down, without spending retries", async () => {
+    tasks.summarize.mockRejectedValue(refused());
+
+    await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+
+    expect(db.waitProcessingRun).toHaveBeenCalledWith(
+      "run-1",
+      "job-1",
+      "recaps_unreachable",
+      "connect ECONNREFUSED",
+      30,
+    );
+    expect(db.recordProcessingRunError).not.toHaveBeenCalled();
+    // The outage is logged once, by whoever records it, not per run.
+    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(String(warnings.mock.calls[0]![0])).toContain('can\'t reach provider "Home GPU"');
+  });
+
+  it("fails a run held through a whole week-long outage", async () => {
+    const weekAgo = new Date(Date.now() - OUTAGE_MAX_HOLD_SECONDS * 1000 - 1000);
+    db.getProcessingRun.mockResolvedValue({
+      ...(await db.getProcessingRun()),
+      waitingFor: "recaps_unreachable",
+      waitingSince: weekAgo,
+    });
+    tasks.summarize.mockRejectedValue(heldBehind(weekAgo));
+
+    await processRun("job-1", { runId: "run-1" });
+
+    expect(db.failProcessingRun).toHaveBeenCalledWith(
+      "run-1",
+      expect.stringContaining('Libby couldn\'t reach provider "Home GPU" for 7d'),
+    );
+    expect(db.waitProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("keeps holding a run that joined a long outage recently", async () => {
+    db.getProcessingRun.mockResolvedValue({
+      ...(await db.getProcessingRun()),
+      waitingFor: "recaps_unreachable",
+      waitingSince: new Date(Date.now() - DAY),
+    });
+    tasks.summarize.mockRejectedValue(heldBehind(new Date(Date.now() - 30 * DAY)));
+
+    await processRun("job-1", { runId: "run-1" });
+
+    expect(db.waitProcessingRun).toHaveBeenCalledWith(
+      "run-1",
+      "job-1",
+      "recaps_unreachable",
+      "connect ECONNREFUSED",
+      600,
+    );
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(db.beginAiOutage).not.toHaveBeenCalled();
   });
 
   it("fails the run at once on an unrecoverable error", async () => {
@@ -322,6 +425,44 @@ describe("transcribeOne", () => {
     expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
   });
 
+  it("holds the clip while the transcription service is down", async () => {
+    tasks.transcribeSegment.mockRejectedValue(refused("transcription_unreachable"));
+
+    await transcribeOne("job-1", job);
+
+    expect(db.waitSegmentTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      "transcription_unreachable",
+      "connect ECONNREFUSED",
+      30,
+    );
+    expect(db.failSegmentTranscription).not.toHaveBeenCalled();
+  });
+
+  it("gives up on a clip held through a week-long outage", async () => {
+    const weekAgo = new Date(Date.now() - OUTAGE_MAX_HOLD_SECONDS * 1000 - 1000);
+    db.claimSegmentForTranscription.mockResolvedValue({
+      ...claimed,
+      runWaiting: true,
+      runWaitingSince: weekAgo,
+    });
+    tasks.transcriptionModel.mockRejectedValue(heldBehind(weekAgo));
+
+    await transcribeOne("job-1", job);
+
+    expect(db.failSegmentTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      expect.stringContaining("stopped waiting"),
+    );
+    expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
+  });
+
   it("still drops a clip the provider rejects for its own sake", async () => {
     tasks.transcribeSegment.mockRejectedValue(new UnrecoverableTaskError("413 Content Too Large"));
 
@@ -365,11 +506,92 @@ describe("updateCampaignWorldStep", () => {
       ledgerArtifact: {},
       recapSections: null,
     });
-    db.waitWorldUpdate.mockResolvedValue(false);
+    db.waitWorldUpdate.mockResolvedValue({ began: false, since: new Date(0) });
     tasks.updateWorld.mockRejectedValue(new AiConfigurationError("recaps_no_model", NO_MODEL));
 
     await updateCampaignWorldStep({ campaignId: "campaign-1" });
 
     expect(warnings).not.toHaveBeenCalled();
+  });
+});
+
+describe("updateCampaignWorldStep outages", () => {
+  beforeEach(() => {
+    db.nextWorldStep.mockResolvedValue({
+      kind: "next",
+      sessionId: "session-1",
+      ledgerArtifact: {},
+      recapSections: null,
+    });
+  });
+
+  it("holds the world update while its provider is down", async () => {
+    tasks.updateWorld.mockRejectedValue(refused());
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1" });
+
+    expect(db.waitWorldUpdate).toHaveBeenCalledWith(
+      "campaign-1",
+      "session-1",
+      "recaps_unreachable",
+      "connect ECONNREFUSED",
+    );
+    expect(db.recordWorldUpdateFailure).not.toHaveBeenCalled();
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" }, 30);
+  });
+
+  it("fails the update once it has been held a week, and moves on", async () => {
+    const weekAgo = new Date(Date.now() - OUTAGE_MAX_HOLD_SECONDS * 1000 - 1000);
+    db.waitWorldUpdate.mockResolvedValue({ began: false, since: weekAgo });
+    tasks.updateWorld.mockRejectedValue(heldBehind(weekAgo));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1" });
+
+    expect(db.recordWorldUpdateFailure).toHaveBeenCalledWith(
+      "campaign-1",
+      "session-1",
+      expect.stringContaining("stopped waiting"),
+      1,
+    );
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" });
+  });
+});
+
+describe("linkCampaignRecapsStep", () => {
+  beforeEach(() => {
+    db.nextRecapLinkStep.mockResolvedValue({
+      kind: "next",
+      sessionId: "session-1",
+      startedAt: new Date(0),
+      recapHash: "hash",
+      recapSections: {},
+    });
+  });
+
+  it("waits for a recaps model instead of spending its retries", async () => {
+    tasks.linkRecap.mockRejectedValue(new AiConfigurationError("recaps_no_model", NO_MODEL));
+
+    await expect(linkCampaignRecapsStep({ campaignId: "campaign-2" })).resolves.toBeUndefined();
+    await linkCampaignRecapsStep({ campaignId: "campaign-2" });
+
+    expect(db.enqueueRecapLinks).toHaveBeenCalledTimes(2);
+    expect(db.enqueueRecapLinks).toHaveBeenCalledWith(
+      { campaignId: "campaign-2" },
+      MODEL_WAIT_SECONDS,
+    );
+    expect(db.recordRecapLinkFailure).not.toHaveBeenCalled();
+    // Logged when the wait begins, not on every check.
+    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(String(warnings.mock.calls[0]![0])).toContain("recap links for campaign campaign-2");
+  });
+
+  it("waits out an outage of its provider", async () => {
+    tasks.linkRecap.mockRejectedValue(refused());
+
+    await linkCampaignRecapsStep({ campaignId: "campaign-3" });
+
+    expect(db.enqueueRecapLinks).toHaveBeenCalledWith({ campaignId: "campaign-3" }, 30);
+    expect(db.recordRecapLinkFailure).not.toHaveBeenCalled();
   });
 });

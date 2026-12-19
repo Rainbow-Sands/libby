@@ -62,8 +62,13 @@ import {
   loadSessionLedgerArtifact,
   loadTranscriptArtifact,
 } from "@rainbot/storage";
-import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
+import {
+  AiConfigurationError,
+  AiServiceUnavailableError,
+  UnrecoverableTaskError,
+} from "./errors.ts";
 import { ActiveJobs, drainAndStop } from "./job-shutdown.ts";
+import { heldTooLong, holdForOutage, outageGaveUpMessage } from "./outage.ts";
 import { postSessionLink, sessionLinkPosted } from "./notify.ts";
 import {
   generateTitle,
@@ -186,6 +191,31 @@ export async function transcribeOne(
     if (segment.runWaiting) await clearProcessingRunWait(segment.runId);
   } catch (error) {
     const failure = asError(error);
+    if (failure instanceof AiServiceUnavailableError) {
+      // The provider is down: hold the clip until a probe finds it answering,
+      // spending none of its attempts. The outage itself is logged once.
+      const hold = await holdForOutage(failure);
+      if (heldTooLong(segment.runWaitingSince, hold.outageSince)) {
+        await failSegmentTranscription(
+          jobId,
+          segment.runId,
+          segment.sessionId,
+          segment.segmentId,
+          outageGaveUpMessage(failure),
+        );
+        return;
+      }
+      await waitSegmentTranscription(
+        jobId,
+        segment.runId,
+        segment.sessionId,
+        segment.segmentId,
+        failure.reason,
+        failure.message,
+        hold.delaySeconds,
+      );
+      return;
+    }
     if (failure instanceof AiConfigurationError) {
       // Every clip would fail the same way, so none is dropped: each waits and
       // is tried again once the settings may have changed. The clip that
@@ -352,12 +382,14 @@ async function notifyChannel(run: ProcessingRunData, outcome: "ready" | "failed"
 export async function processRun(jobId: string, payload: AdvanceProcessingRunJob): Promise<void> {
   let sessionId: string | null = null;
   let waitingFor: AiWaitReason | null = null;
+  let waitingSince: Date | null = null;
   try {
     while (true) {
       const run = await getProcessingRun(payload.runId);
       if (!run) return;
       sessionId = run.sessionId;
       waitingFor = run.waitingFor;
+      waitingSince = run.waitingSince;
       if (run.status === "failed") {
         // failRun queues one job to post this; any other job that sees the
         // run failed would post the same nonce, which Discord drops.
@@ -377,6 +409,23 @@ export async function processRun(jobId: string, payload: AdvanceProcessingRunJob
     const failure = asError(error);
     if (failure instanceof UnrecoverableTaskError || failure instanceof ArtifactIntegrityError) {
       await failProcessingRun(payload.runId, errorMessage(failure));
+      return;
+    }
+    if (failure instanceof AiServiceUnavailableError) {
+      // Held at this stage until its provider answers, without spending the
+      // job's retries; after the upper bound it fails like any other run.
+      const hold = await holdForOutage(failure);
+      if (heldTooLong(waitingSince, hold.outageSince)) {
+        await failProcessingRun(payload.runId, outageGaveUpMessage(failure));
+        return;
+      }
+      await waitProcessingRun(
+        payload.runId,
+        jobId,
+        failure.reason,
+        failure.message,
+        hold.delaySeconds,
+      );
       return;
     }
     if (failure instanceof AiConfigurationError) {
@@ -479,16 +528,36 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
         );
       } catch (error) {
         const failure = asError(error);
-        if (failure instanceof AiConfigurationError) {
-          // Not this session's fault, and no number of attempts fixes it: hold
-          // the world here until an admin picks a model.
-          const began = await waitWorldUpdate(
+        if (failure instanceof AiServiceUnavailableError) {
+          // The provider is down: hold the world here, spending no attempts,
+          // until it answers or the hold runs past its upper bound.
+          const hold = await holdForOutage(failure);
+          const wait = await waitWorldUpdate(
             payload.campaignId,
             step.sessionId,
             failure.reason,
             failure.message,
           );
-          if (began) logAiWait(`world update for session ${step.sessionId}`, failure);
+          if (wait && heldTooLong(wait.since, hold.outageSince)) {
+            const message = outageGaveUpMessage(failure);
+            await recordWorldUpdateFailure(payload.campaignId, step.sessionId, message, 1);
+            console.error(`[world] session ${step.sessionId} failed (failed): ${message}`);
+            await enqueueWorldUpdate(payload);
+            return;
+          }
+          await enqueueWorldUpdate(payload, hold.delaySeconds);
+          return;
+        }
+        if (failure instanceof AiConfigurationError) {
+          // Not this session's fault, and no number of attempts fixes it: hold
+          // the world here until an admin picks a model.
+          const wait = await waitWorldUpdate(
+            payload.campaignId,
+            step.sessionId,
+            failure.reason,
+            failure.message,
+          );
+          if (wait?.began) logAiWait(`world update for session ${step.sessionId}`, failure);
           await enqueueWorldUpdate(payload, aiWaitSeconds(failure.reason));
           return;
         }
@@ -509,11 +578,15 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
   }
 }
 
+// Campaigns whose recap linking is waiting for the AI settings, and why, so
+// the wait is logged when it begins rather than on every check.
+const linkWaitsLogged = new Map<string, AiWaitReason>();
+
 // One step of linking a campaign's recaps: link the oldest recap whose
 // session the world has handled and whose current text has no links yet, then
 // continue with the next. A failure is recorded so one bad recap cannot stall
 // the rest; it is tried again when the recap changes.
-async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Promise<void> {
+export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Promise<void> {
   const step = await nextRecapLinkStep(payload.campaignId);
   if (step.kind === "finished") return;
   try {
@@ -535,8 +608,27 @@ async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Promise<v
     console.log(
       `[links] campaign ${payload.campaignId}: linked ${step.sessionId} (${links.length} links)`,
     );
+    linkWaitsLogged.delete(payload.campaignId);
   } catch (error) {
     const failure = asError(error);
+    if (failure instanceof AiConfigurationError) {
+      // Linking waits like the other stages: for an admin to pick a recaps
+      // model, or for the provider to answer, spending no attempts. Links
+      // keep no wait state, so the settings wait is logged once per campaign
+      // per process; outages are logged by holdForOutage.
+      let delaySeconds: number;
+      if (failure instanceof AiServiceUnavailableError) {
+        delaySeconds = (await holdForOutage(failure)).delaySeconds;
+      } else {
+        delaySeconds = aiWaitSeconds(failure.reason);
+        if (linkWaitsLogged.get(payload.campaignId) !== failure.reason) {
+          linkWaitsLogged.set(payload.campaignId, failure.reason);
+          logAiWait(`recap links for campaign ${payload.campaignId}`, failure);
+        }
+      }
+      await enqueueRecapLinks(payload, delaySeconds);
+      return;
+    }
     if (!(failure instanceof UnrecoverableTaskError)) throw failure;
     await recordRecapLinkFailure(
       payload.campaignId,

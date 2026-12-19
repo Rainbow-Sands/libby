@@ -99,6 +99,7 @@ function baseRun(overrides: Partial<ProcessingRunData> = {}): ProcessingRunData 
     notificationChannelId: null,
     notificationStatus: null,
     waitingFor: null,
+    waitingSince: null,
     startedAt: new Date(0),
     ...overrides,
   };

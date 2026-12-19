@@ -3,13 +3,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { ResolvedAiModel, SegmentForTranscription } from "@rainbot/db";
-import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
+import {
+  AiConfigurationError,
+  AiServiceUnavailableError,
+  UnrecoverableTaskError,
+} from "./errors.ts";
 
 const models = vi.hoisted(() => ({ configured: true, target: null as ResolvedAiModel | null }));
 
 vi.mock("@rainbot/db", () => ({
   resolveAiModel: async (): Promise<ResolvedAiModel | null> =>
     models.configured ? (models.target ?? model) : null,
+  getAiOutage: async () => null,
 }));
 
 const model: ResolvedAiModel = {
@@ -59,13 +64,66 @@ function respond(status: number, body = "nope") {
   );
 }
 
-test.each([408, 429, 503])("a %i is thrown as a retryable error", async (status) => {
+test.each([408, 429, 500])("a %i is thrown as a retryable error", async (status) => {
   respond(status);
   const failure = await transcribeSegment(audioPath, ref, target).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(Error);
   expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
   expect(failure).not.toBeInstanceOf(AiConfigurationError);
   expect((failure as Error).message).toContain(String(status));
+});
+
+test.each([502, 503, 504])(
+  "a %i means the service is down, so the clip is held",
+  async (status) => {
+    respond(status, "Bad Gateway");
+    const failure = await transcribeSegment(audioPath, ref, target).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+    expect(failure).toMatchObject({
+      reason: "transcription_unreachable",
+      providerId: "p1",
+      baseUrl: "http://whisper.test/v1",
+      delaySeconds: null,
+    });
+  },
+);
+
+test.each(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"])(
+  "a connection that fails with %s means the service is down",
+  async (code) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed", {
+          cause: Object.assign(new Error(`connect ${code}`), { code }),
+        });
+      }),
+    );
+    const failure = await transcribeSegment(audioPath, ref, target).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+    expect((failure as Error).message).toContain(code);
+  },
+);
+
+test("a request the job itself aborted is not an outage", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("socket closed"), { code: "UND_ERR_SOCKET" }),
+      });
+    }),
+  );
+  const failure = await transcribeSegment(audioPath, ref, target, controller.signal).catch(
+    (error: unknown) => error,
+  );
+  expect(failure).not.toBeInstanceOf(AiConfigurationError);
 });
 
 test.each([400, 413, 422])("a %i about the clip is unrecoverable", async (status) => {

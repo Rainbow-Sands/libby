@@ -108,6 +108,7 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 | `PROCESSING_CONCURRENCY`      | worker               | Sessions processed concurrently by one worker (default: `2`)                                              |
 | `PROCESSING_MAX_ATTEMPTS`     | worker               | Maximum attempts for a session processing step before failure (default: `13`)                             |
 | `TRANSCRIPTION_MAX_ATTEMPTS`  | worker               | Maximum attempts for an activation transcription before failure (default: `12`)                           |
+| `AI_OUTAGE_MAX_HOLD_HOURS`    | worker               | How long work waits for an unreachable AI provider before it fails (default: `168`, 7 days)               |
 | `RECORDINGS_DIR`              | discord              | Where clips wait to be uploaded (default: `$TMPDIR/rainbot`); Compose mounts the `recordings` volume here |
 
 Keep both buckets private. Transcript and session-ledger objects share the

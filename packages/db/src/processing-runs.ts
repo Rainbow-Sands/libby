@@ -53,8 +53,9 @@ export interface ProcessingRunData {
   title: string | null;
   notificationChannelId: string | null;
   notificationStatus: NotificationStatus | null;
-  // Set while the run is paused until an admin fixes the AI settings.
+  // Set while the run is paused for the AI settings or an outage.
   waitingFor: AiWaitReason | null;
+  waitingSince: Date | null;
   startedAt: Date;
 }
 
@@ -72,6 +73,7 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
       notificationChannelId: processingRuns.notificationChannelId,
       notificationStatus: processingRuns.notificationStatus,
       waitingFor: processingRuns.waitingFor,
+      waitingSince: processingRuns.waitingSince,
       startedAt: sessions.startedAt,
     })
     .from(processingRuns)
@@ -112,6 +114,7 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
     notificationChannelId: run.notificationChannelId,
     notificationStatus: run.notificationStatus,
     waitingFor: run.waitingFor ?? null,
+    waitingSince: run.waitingSince ?? null,
     startedAt: run.startedAt,
   };
 }

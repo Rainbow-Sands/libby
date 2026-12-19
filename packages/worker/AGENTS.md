@@ -64,8 +64,8 @@ of truth for workflow state:
 - A job may expire, retry, or be redelivered. Keep transitions idempotent and
   reject stale run IDs.
 - Both queues back off to five minutes between retries: a run step gets 13
-  attempts (35 to 40 minutes) and a clip 12 (30 to 35 minutes), so a provider
-  outage of half an hour does not fail the work.
+  attempts (35 to 40 minutes) and a clip 12 (30 to 35 minutes). A provider
+  that is down altogether does not spend them: see "Provider outages" below.
 - On startup, `reconcilePendingJobs` gives a run in progress with no live
   job a new `advance-processing-run` job under a fresh id: the run id is
   its first job's id, and pg-boss keeps that row after it finishes, so
@@ -197,12 +197,45 @@ A clip that transcribes, or a stage that completes, clears the wait
 an admin view. Transcription posts to the provider's
 `<base URL>/audio/transcriptions` (`transcription-http.ts`):
 
-- 408, 409, 425, 429 or any failure outside 4xx except 501 is retried with the
-  queue's backoff.
+- 408, 409, 425, 429, 500 and any other 5xx not listed below is retried with
+  the queue's backoff.
 - 501 Not Implemented, 404 and 405 (no such model or endpoint), and a 400/422
   whose body blames the model wait as `transcription_unsupported`; 401 and 403
   wait as `transcription_refused`.
+- 502, 503, 504 (and Cloudflare's 521-524) are an outage (below).
 - Any other 4xx is about the clip and fails it at once.
+
+### Provider outages
+
+`outage.ts` holds work whose provider cannot be reached instead of letting it
+spend its retries (`AiServiceUnavailableError`, waiting as
+`transcription_unreachable` or `recaps_unreachable`). Clips, run stages,
+world updates and recap links all wait this way.
+
+| Failure                                                                                               | Treated as                |
+| ----------------------------------------------------------------------------------------------------- | ------------------------- |
+| Connection refused or reset, DNS failure (`ENOTFOUND`, `EAI_AGAIN`), unroutable host, connect timeout | outage                    |
+| 502, 503, 504, 521-524                                                                                | outage                    |
+| 500, 408, 409, 425, 429, a slow response (headers or body timeout)                                    | ordinary retry            |
+| 501, 404, 405, 401, 403, model-blaming 400/422 (transcription)                                        | AI settings wait          |
+| Other 4xx                                                                                             | the clip or request fails |
+
+- One `ai_outages` row per provider, shared by every worker. The first job
+  to see the outage records it and logs it once.
+- Every job checks it before sending a request (`checkAiService`). Held jobs
+  wake when the next probe is due; the first claims it
+  (`claimAiOutageProbe`) and sends one `GET <base URL>/models`
+  (`probeProvider`). Any answer but a gateway outage counts as up. The others
+  wait 15 seconds for its answer. Probes back off from 30 seconds to every
+  10 minutes.
+- When the provider answers, the row is deleted, the recovery is logged once
+  with the outage's length, and held work carries on as it wakes. A provider
+  whose base URL an admin changes is tried at once.
+- Work held longer than `AI_OUTAGE_MAX_HOLD_HOURS` (7 days), through an
+  outage at least that old, fails as it would have without the hold: a clip
+  becomes a gap, a run fails, a world update is marked failed.
+- `listAiSettingsWaits` lists the held sessions (`cause: "outage"`), and
+  `listAiOutages` the providers.
 
 The worker needs `SECRETS_KEY` to decrypt
 provider API keys.
