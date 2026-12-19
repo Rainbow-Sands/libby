@@ -1,0 +1,125 @@
+import type { WorldProgress } from "@rainbot/db";
+import { describe, expect, it } from "vitest";
+import { emptyWorldNote, type EmptyWorldPart } from "./world-empty.ts";
+
+const numbers = new Map([
+  ["s1", 1],
+  ["s2", 2],
+  ["s3", 3],
+]);
+const idle: WorldProgress = { writing: null, failed: [], unfinishedSessionId: null };
+
+// Reads parts as the page shows them, a session link as [label](id).
+function text(line: EmptyWorldPart[] | null): string | null {
+  if (!line) return null;
+  return line
+    .map((part) =>
+      typeof part === "string"
+        ? part
+        : `[${part.label}](${part.sessionId}${part.tab ? `?tab=${part.tab}` : ""})`,
+    )
+    .join("");
+}
+
+function note(
+  progress: Partial<WorldProgress>,
+  options: { isAdmin?: boolean; sessions?: Map<string, number> } = {},
+) {
+  const result = emptyWorldNote({
+    progress: { ...idle, ...progress },
+    numbers: options.sessions ?? numbers,
+    isAdmin: options.isAdmin ?? false,
+  });
+  return { lines: result.lines.map(text), admin: text(result.adminLine) };
+}
+
+describe("emptyWorldNote", () => {
+  it("tells a brand-new campaign its first session fills the world", () => {
+    expect(note({}, { sessions: new Map() })).toEqual({
+      lines: [
+        "The world fills in as sessions are recapped. Its first pages appear after the first session finishes.",
+      ],
+      admin: null,
+    });
+  });
+
+  it("waits for the next session when every session so far is settled without pages", () => {
+    expect(note({}).lines).toEqual([
+      "The world fills in as sessions are recapped. Its first pages appear after the next session finishes.",
+    ]);
+  });
+
+  it("names the session still being recorded or recapped", () => {
+    expect(note({ unfinishedSessionId: "s3" }).lines).toEqual([
+      "The world fills in as sessions are recapped. Its first pages appear once [Session 3](s3) is recapped.",
+    ]);
+  });
+
+  it("says Libby is writing the first pages now", () => {
+    expect(
+      note({ writing: { sessionId: "s1", waitingFor: null }, unfinishedSessionId: "s2" }).lines,
+    ).toEqual(["Libby is writing the first pages from [Session 1](s1) now."]);
+  });
+
+  it("says why the first pages are on hold and that Libby carries on by herself", () => {
+    expect(note({ writing: { sessionId: "s1", waitingFor: "recaps_no_model" } }).lines).toEqual([
+      "Libby can't write the first pages from [Session 1](s1) yet: no model is set up for recaps. Libby will pick it back up as soon as one is.",
+    ]);
+    expect(
+      note({ writing: { sessionId: "s1", waitingFor: "recaps_unreachable" } }).lines[0],
+    ).toContain("can't reach the service that adds sessions to the world");
+    expect(note({ writing: { sessionId: "s1", waitingFor: "recaps_busy" } }).lines[0]).toContain(
+      "busy right now",
+    );
+  });
+
+  it("says a failed session didn't make it in, without promising another session fixes it or that anyone was told", () => {
+    const { lines, admin } = note({ failed: [{ sessionId: "s1", retry: "available" }] });
+    expect(lines).toEqual([
+      "Libby couldn't add [Session 1](s1?tab=world) to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
+    ]);
+    expect(lines.join(" ")).not.toMatch(/next session|looking into|notified|told/);
+    expect(admin).toBeNull();
+  });
+
+  it("tells site admins they can retry a failed update from the session menu", () => {
+    expect(
+      note({ failed: [{ sessionId: "s1", retry: "available" }] }, { isAdmin: true }).admin,
+    ).toBe("You can try again with Retry world update in [Session 1](s1)'s menu.");
+    expect(
+      note(
+        {
+          failed: [
+            { sessionId: "s1", retry: "available" },
+            { sessionId: "s2", retry: "available" },
+          ],
+        },
+        { isAdmin: true },
+      ),
+    ).toEqual({
+      lines: [
+        "Libby couldn't add [Session 1](s1?tab=world) and [Session 2](s2?tab=world) to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
+      ],
+      admin:
+        "You can try again with Retry world update in the menu of [Session 1](s1) and [Session 2](s2).",
+    });
+  });
+
+  it("offers admins no retry the session menu won't have", () => {
+    expect(
+      note({ failed: [{ sessionId: "s1", retry: "session-unfinished" }] }, { isAdmin: true }).admin,
+    ).toBeNull();
+  });
+
+  it("names a failed session beside the one being written", () => {
+    expect(
+      note({
+        writing: { sessionId: "s2", waitingFor: null },
+        failed: [{ sessionId: "s1", retry: "available" }],
+      }).lines,
+    ).toEqual([
+      "Libby is writing the first pages from [Session 2](s2) now.",
+      "Libby couldn't add [Session 1](s1?tab=world) to the world.",
+    ]);
+  });
+});

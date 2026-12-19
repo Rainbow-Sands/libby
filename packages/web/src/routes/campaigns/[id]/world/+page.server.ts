@@ -3,6 +3,7 @@ import {
   DORMANT_AFTER_SESSIONS,
   getCampaignAccess,
   getCampaignDetail,
+  getWorldProgress,
   getWorldSummary,
   lastMentioned,
   listWorldSessions,
@@ -10,6 +11,7 @@ import {
   summaryLine,
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
+import { emptyWorldNote } from "$lib/world-empty";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
@@ -33,7 +35,19 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     ),
   );
 
+  // An empty world says why, from where its chain stands; it's rare and
+  // small, so the extra round trip only happens then.
+  const empty =
+    world.length === 0
+      ? emptyWorldNote({
+          progress: await getWorldProgress(campaign.id),
+          numbers,
+          isAdmin: access.isAdmin,
+        })
+      : null;
+
   return {
+    empty,
     campaign: { id: campaign.id, name: campaign.name },
     latestSession: latest || null,
     dormantAfter: DORMANT_AFTER_SESSIONS,

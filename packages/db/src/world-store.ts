@@ -61,7 +61,7 @@ import {
   type WorldRecap,
   type WorldUpdateReport,
 } from "./world.ts";
-import type { AiWaitReason, WorldUpdateStatus } from "./domain.ts";
+import type { AiWaitReason, SessionStatus, WorldUpdateStatus } from "./domain.ts";
 
 type Queryable = typeof db | DatabaseTransaction;
 
@@ -530,6 +530,48 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
     .where(eq(worldUpdates.status, "failed"))
     .orderBy(asc(worldUpdates.updatedAt));
 }
+
+// Where a campaign's world chain stands, for the world index while it has no
+// pages: the session it writes next (held while waitingFor is set), the
+// sessions whose update gave up, oldest first, and the oldest session still
+// being recorded or recapped. Failed updates don't stop the chain; later
+// sessions are still written.
+export interface WorldProgress {
+  writing: { sessionId: string; waitingFor: AiWaitReason | null } | null;
+  failed: { sessionId: string; retry: WorldUpdateRetry }[];
+  unfinishedSessionId: string | null;
+}
+
+export async function getWorldProgress(campaignId: string): Promise<WorldProgress> {
+  const [[writing], failed, [unfinished]] = await Promise.all([
+    db
+      .select({ sessionId: sessions.id, waitingFor: worldUpdates.waitingFor })
+      .from(sessions)
+      .leftJoin(worldUpdates, eq(worldUpdates.sessionId, sessions.id))
+      .where(eligibleForWorld(campaignId))
+      .orderBy(asc(sessions.startedAt))
+      .limit(1),
+    db
+      .select({ sessionId: sessions.id, retry: worldUpdateRetry })
+      .from(worldUpdates)
+      .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
+      .where(and(eq(worldUpdates.campaignId, campaignId), eq(worldUpdates.status, "failed")))
+      .orderBy(asc(sessions.startedAt)),
+    db
+      .select({ sessionId: sessions.id })
+      .from(sessions)
+      .where(and(eq(sessions.campaignId, campaignId), inArray(sessions.status, SESSION_UNFINISHED)))
+      .orderBy(asc(sessions.startedAt))
+      .limit(1),
+  ]);
+  return {
+    writing: writing ?? null,
+    failed,
+    unfinishedSessionId: unfinished?.sessionId ?? null,
+  };
+}
+
+const SESSION_UNFINISHED: SessionStatus[] = ["recording", "closing", "transcribing", "summarizing"];
 
 // Holds a session's world update while no model is set for it, or its
 // provider cannot be reached, without spending its attempts, so it carries on

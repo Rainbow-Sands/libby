@@ -7,6 +7,7 @@ import { sessions, worldUpdates } from "./schema.ts";
 import type { RecapSections } from "./session-notes.ts";
 import type { WorldUpdate } from "./world.ts";
 import {
+  getWorldProgress,
   getWorldSummary,
   getWorldUpdateAfterRegeneration,
   getWorldUpdateRetry,
@@ -323,5 +324,51 @@ describe("recordWorldUpdate after a retry", () => {
 
     await finishedSession(campaignId, "s4", "2026-12-22 20:00:00");
     expect(await record("s4", introduces("Ireena"))).toBe("recorded");
+  });
+});
+
+describe("getWorldProgress", () => {
+  it("names the next session the world writes, oldest first", async () => {
+    expect(await getWorldProgress(campaignId)).toEqual({
+      writing: { sessionId: "s2", waitingFor: null },
+      failed: [],
+      unfinishedSessionId: null,
+    });
+  });
+
+  it("says why the next session is held", async () => {
+    await waitWorldUpdate(campaignId, "s2", "recaps_no_model", "No model.");
+
+    expect((await getWorldProgress(campaignId)).writing).toEqual({
+      sessionId: "s2",
+      waitingFor: "recaps_no_model",
+    });
+  });
+
+  it("lists a failed update and moves on to the session after it", async () => {
+    await failS2();
+
+    expect(await getWorldProgress(campaignId)).toEqual({
+      writing: { sessionId: "s3", waitingFor: null },
+      failed: [{ sessionId: "s2", retry: "available" }],
+      unfinishedSessionId: null,
+    });
+  });
+
+  it("names the oldest session still being recorded or recapped", async () => {
+    expect(await record("s2", introduces("Ireena"))).toBe("recorded");
+    expect(await record("s3", introduces("Strahd"))).toBe("recorded");
+    await createRecordingSession({
+      id: "s4",
+      campaignId,
+      channelId: "channel-1",
+      sessionDir: "/s4",
+    });
+
+    expect(await getWorldProgress(campaignId)).toEqual({
+      writing: null,
+      failed: [],
+      unfinishedSessionId: "s4",
+    });
   });
 });

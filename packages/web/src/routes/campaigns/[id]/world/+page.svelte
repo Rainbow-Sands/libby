@@ -5,6 +5,7 @@
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import { KIND_LABELS, KIND_PLURALS, avatarHref, worldPageHref } from "$lib/world";
+  import type { EmptyWorldPart } from "$lib/world-empty";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -113,11 +114,21 @@
   <h1>{data.campaign.name}</h1>
   <TaperedRule />
 
-  {#if data.pages.length === 0}
-    <p class="empty">
-      The world fills in as sessions are recapped. Its first pages appear after the next session
-      finishes.
-    </p>
+  {#snippet parts(line: EmptyWorldPart[])}
+    {#each line as part, index (index)}{#if typeof part === "string"}{part}{:else}<a
+          href="/campaigns/{data.campaign.id}/sessions/{part.sessionId}{part.tab
+            ? `?tab=${part.tab}`
+            : ''}">{part.label}</a
+        >{/if}{/each}
+  {/snippet}
+
+  {#if data.empty}
+    {#each data.empty.lines as line, index (index)}
+      <p class="empty">{@render parts(line)}</p>
+    {/each}
+    {#if data.empty.adminLine}
+      <p class="empty admin">{@render parts(data.empty.adminLine)}</p>
+    {/if}
   {:else}
     <div class="toolbar">
       <nav class="kinds" aria-label="Kinds of page">
@@ -220,6 +231,10 @@
 </div>
 
 <style>
+  .empty.admin {
+    font-size: 0.92rem;
+    color: var(--ink-soft);
+  }
   .toolbar {
     display: flex;
     flex-wrap: wrap;
