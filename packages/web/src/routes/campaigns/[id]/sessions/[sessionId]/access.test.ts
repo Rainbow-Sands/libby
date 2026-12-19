@@ -40,6 +40,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     countFailedTranscriptions: vi.fn(async () => 0),
     canFinishWithGaps: vi.fn(async () => false),
     getTranscriptGapSummary: vi.fn(async () => null),
+    getWorldUpdateRetry: vi.fn(async () => "available"),
   };
 });
 
@@ -47,6 +48,7 @@ vi.mock("@rainbot/worker", () => ({
   requestInferenceRegeneration: vi.fn(async () => {}),
   requestTranscriptRegeneration: vi.fn(async () => {}),
   requestFailedTranscriptionRetry: vi.fn(async () => {}),
+  requestWorldUpdateRetry: vi.fn(async () => ({ kind: "queued", campaignId: "campaign" })),
 }));
 
 vi.mock("@rainbot/storage", () => ({
@@ -243,4 +245,36 @@ describe.each(adminActions)("action $name", ({ name, requested }) => {
       expect(requested()).not.toHaveBeenCalled();
     },
   );
+});
+
+// Retrying a world update also spends model time, so it is the site admin's.
+describe("action retryWorldUpdate", () => {
+  const action = page.actions.retryWorldUpdate as (event: never) => unknown;
+
+  it("queues the retry for a site admin", async () => {
+    expect(await call(action, ADMIN)).toMatchObject({ kind: "redirect", status: 303 });
+    expect(worker.requestWorldUpdateRetry).toHaveBeenCalledWith(SESSION);
+  });
+
+  it.each([DM, PLAYER, OUTSIDER])("refuses %s", async (user) => {
+    expect(await call(action, user)).toMatchObject({ kind: "error", status: 403 });
+    expect(worker.requestWorldUpdateRetry).not.toHaveBeenCalled();
+  });
+
+  it("needs a login", async () => {
+    expect(await call(action, null)).toMatchObject({ kind: "error", status: 401 });
+  });
+
+  it("explains when later sessions already built on the world", async () => {
+    vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({ kind: "later-sessions" });
+    expect(await call(action, ADMIN)).toMatchObject({ kind: "fail", status: 409 });
+  });
+
+  it("is offered to site admins only", async () => {
+    const offered = async (user: string) =>
+      ((await call(page.load, user)) as { value: { canRetryWorldUpdate: boolean } }).value
+        .canRetryWorldUpdate;
+    expect(await offered(ADMIN)).toBe(true);
+    expect(await offered(DM)).toBe(false);
+  });
 });

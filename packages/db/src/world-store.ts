@@ -14,9 +14,11 @@ import {
 } from "drizzle-orm";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
+import { enqueueWorldUpdate } from "./jobs.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import type { CampaignCastMember } from "./queries.ts";
 import {
+  campaigns,
   sessionArtifacts,
   sessions,
   users,
@@ -203,10 +205,39 @@ export type WorldStep =
   | { kind: "skip"; sessionId: string }
   | { kind: "finished" };
 
+// Started time of the newest session whose world update wrote to the world
+// (done), or -infinity when there is none. Skipped and failed updates wrote
+// nothing, so a session older than them can still be applied in order.
+function latestAppliedStart(campaignId: string) {
+  return sql`coalesce((
+    select max(applied_session.started_at)
+    from ${worldUpdates} applied
+    join ${sessions} applied_session on applied_session.id = applied.session_id
+    where applied.campaign_id = ${campaignId} and applied.status = 'done'
+  ), '-infinity'::timestamp)`;
+}
+
+// Finished sessions the world can still apply: never settled, and newer than
+// the newest applied one. Shared by nextWorldStep and recordWorldUpdate's
+// check that no earlier session should go first.
+function eligibleForWorld(campaignId: string) {
+  return and(
+    eq(sessions.campaignId, campaignId),
+    eq(sessions.status, "done"),
+    sql`not exists (
+      select 1 from ${worldUpdates}
+      where ${worldUpdates.sessionId} = ${sessions.id} and ${worldUpdates.status} <> 'pending'
+    )`,
+    gt(sessions.startedAt, latestAppliedStart(campaignId)),
+  );
+}
+
 // Sessions update the world strictly oldest first, each reading the world the
 // previous one left. A session is eligible only after the newest session
-// already handled, so a session that finishes late (a failure retried much
-// later) never rewrites history; rebuilding the world handles that.
+// already applied, so a session that finishes late (a failure retried much
+// later) never rewrites history; rebuilding the world handles that. A failed
+// update an admin retries (retryWorldUpdate) is eligible again only while no
+// later session has been applied.
 export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
   const [active] = await db
     .select({ id: sessions.id })
@@ -215,28 +246,6 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
     .limit(1);
   if (active) return { kind: "waiting", sessionId: active.id };
 
-  const [latest] = await db
-    .select({ startedAt: sessions.startedAt })
-    .from(worldUpdates)
-    .innerJoin(sessions, eq(worldUpdates.sessionId, sessions.id))
-    .where(
-      and(
-        eq(worldUpdates.campaignId, campaignId),
-        inArray(worldUpdates.status, ["done", "skipped", "failed"]),
-      ),
-    )
-    .orderBy(desc(sessions.startedAt))
-    .limit(1);
-
-  const conditions = [
-    eq(sessions.campaignId, campaignId),
-    eq(sessions.status, "done"),
-    sql`not exists (
-      select 1 from ${worldUpdates}
-      where ${worldUpdates.sessionId} = ${sessions.id} and ${worldUpdates.status} <> 'pending'
-    )`,
-  ];
-  if (latest) conditions.push(gt(sessions.startedAt, latest.startedAt));
   const [candidate] = await db
     .select({
       id: sessions.id,
@@ -244,7 +253,7 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       recapSections: sessions.recapSections,
     })
     .from(sessions)
-    .where(and(...conditions))
+    .where(eligibleForWorld(campaignId))
     .orderBy(asc(sessions.startedAt))
     .limit(1);
   if (!candidate) return { kind: "finished" };
@@ -306,13 +315,16 @@ export async function markWorldUpdateSkipped(campaignId: string, sessionId: stri
 }
 
 // Counts a failed attempt. After maxAttempts the session is marked failed and
-// the world moves on without it, so one bad session cannot stall a campaign.
+// the world moves on without it, so one bad session cannot stall a campaign;
+// an admin can retry it (retryWorldUpdate). Returns the status and the
+// attempts spent so far, or null when the update was already settled (another
+// delivery applied it) and nothing was counted.
 export async function recordWorldUpdateFailure(
   campaignId: string,
   sessionId: string,
   message: string,
   maxAttempts: number,
-): Promise<WorldUpdateStatus> {
+): Promise<{ status: WorldUpdateStatus; attempts: number } | null> {
   const [row] = await db
     .insert(worldUpdates)
     .values({
@@ -334,8 +346,126 @@ export async function recordWorldUpdateFailure(
       },
       setWhere: eq(worldUpdates.status, "pending"),
     })
-    .returning({ status: worldUpdates.status });
-  return row?.status ?? "failed";
+    .returning({ status: worldUpdates.status, attempts: worldUpdates.attempts });
+  return row ?? null;
+}
+
+// Whether an admin can retry a session's failed world update: "available",
+// "later-sessions" when a later session has been applied since (see
+// laterSessionApplied), or "session-unfinished" while the session itself is
+// not done (being regenerated, or failed), which the chain would pass over.
+export type WorldUpdateRetry = "available" | "later-sessions" | "session-unfinished";
+
+// A later session's applied update means the world already moved on past
+// this session. Applying it now would write its facts beneath revisions that
+// later sessions wrote from a world without them, so the current world would
+// still lack them; only rebuilding the world from that session can fix it.
+// Later updates that were skipped or failed wrote nothing and do not count.
+// The session is the one world_updates row in the outer query.
+const laterSessionApplied = sql`exists (
+  select 1 from ${worldUpdates} later
+  join ${sessions} later_session on later_session.id = later.session_id
+  where later.campaign_id = ${worldUpdates.campaignId}
+    and later.status = 'done'
+    and later_session.started_at > ${sessions.startedAt}
+)`;
+
+const worldUpdateRetry = sql<WorldUpdateRetry>`case
+  when ${sessions.status} <> 'done' then 'session-unfinished'
+  when ${laterSessionApplied} then 'later-sessions'
+  else 'available'
+end`;
+
+// Null when the session's world update has not failed.
+export async function getWorldUpdateRetry(sessionId: string): Promise<WorldUpdateRetry | null> {
+  const [row] = await db
+    .select({ retry: worldUpdateRetry })
+    .from(worldUpdates)
+    .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
+    .where(and(eq(worldUpdates.sessionId, sessionId), eq(worldUpdates.status, "failed")));
+  return row?.retry ?? null;
+}
+
+export type RetryWorldUpdateResult =
+  | { kind: "queued"; campaignId: string }
+  | { kind: "not-failed" }
+  | { kind: Exclude<WorldUpdateRetry, "available"> };
+
+// Puts a failed world update back in the chain with a fresh set of attempts,
+// short of rebuilding the world, and wakes the campaign's world chain in the
+// same transaction. Only while the session is done and no later session has
+// been applied: the chain then picks it up next, in order, and
+// recordWorldUpdate holds back a later session already being written. A
+// pending update is left as it is and reported queued.
+export async function retryWorldUpdate(sessionId: string): Promise<RetryWorldUpdateResult> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ campaignId: worldUpdates.campaignId, status: worldUpdates.status })
+      .from(worldUpdates)
+      .where(eq(worldUpdates.sessionId, sessionId));
+    if (!current) return { kind: "not-failed" };
+    if (current.status === "pending") return { kind: "queued", campaignId: current.campaignId };
+    if (current.status !== "failed") return { kind: "not-failed" };
+    // Under the world lock, no later session can be applied between the check
+    // and the reset.
+    await lockWorld(tx, current.campaignId);
+    const [row] = await tx
+      .select({ status: worldUpdates.status, retry: worldUpdateRetry })
+      .from(worldUpdates)
+      .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
+      .where(eq(worldUpdates.sessionId, sessionId));
+    if (row?.status !== "failed") return { kind: "not-failed" };
+    if (row.retry !== "available") return { kind: row.retry };
+    await tx
+      .update(worldUpdates)
+      .set({
+        status: "pending",
+        attempts: 0,
+        error: null,
+        waitingFor: null,
+        waitingSince: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(worldUpdates.sessionId, sessionId));
+    // The queue keeps one world job per campaign, so this never runs two.
+    await enqueueWorldUpdate({ campaignId: current.campaignId }, 0, tx);
+    return { kind: "queued", campaignId: current.campaignId };
+  });
+}
+
+export interface FailedWorldUpdate {
+  sessionId: string;
+  sessionTitle: string | null;
+  sessionStartedAt: Date;
+  campaignId: string;
+  campaignName: string;
+  // The last error, as the worker recorded it.
+  error: string | null;
+  attempts: number;
+  failedAt: Date;
+  // Whether retryWorldUpdate can put it back in the chain.
+  retry: WorldUpdateRetry;
+}
+
+// Every world update that gave up, oldest first, for the admin failures view.
+export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
+  return db
+    .select({
+      sessionId: sessions.id,
+      sessionTitle: sessions.title,
+      sessionStartedAt: sessions.startedAt,
+      campaignId: campaigns.id,
+      campaignName: campaigns.name,
+      error: worldUpdates.error,
+      attempts: worldUpdates.attempts,
+      failedAt: worldUpdates.updatedAt,
+      retry: worldUpdateRetry,
+    })
+    .from(worldUpdates)
+    .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
+    .innerJoin(campaigns, eq(campaigns.id, worldUpdates.campaignId))
+    .where(eq(worldUpdates.status, "failed"))
+    .orderBy(asc(worldUpdates.updatedAt));
 }
 
 // Holds a session's world update while no model is set for it, or its
@@ -382,7 +512,8 @@ function characterOwner(name: string, cast: CampaignCastMember[]): string | null
 
 // Applies one session's world update. The plan is recomputed from the world
 // read inside this transaction, so a redelivered job writes the same result
-// once and a settled session is never applied twice.
+// once and a settled session is never applied twice. Returns false, writing
+// nothing, when the session is already settled or an earlier one must go first.
 export async function recordWorldUpdate(
   campaignId: string,
   sessionId: string,
@@ -397,6 +528,15 @@ export async function recordWorldUpdate(
       .values({ sessionId, campaignId, status: "pending" })
       .onConflictDoNothing();
     if (await settledWorldUpdate(tx, sessionId)) return false;
+    // An earlier session became eligible while this one's update was being
+    // written (an admin retried its failed update): it goes first, and this
+    // session is read again on top of it.
+    const [earlier] = await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(and(eligibleForWorld(campaignId), lt(sessions.startedAt, sessionStartedAt(sessionId))))
+      .limit(1);
+    if (earlier) return false;
 
     const existing = await getWorldState(campaignId, {}, tx);
     const pageIds = new Map(existing.map((page) => [page.slug, page.id]));

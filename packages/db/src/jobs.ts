@@ -289,14 +289,18 @@ export async function enqueueCampaignBackfill(
   });
 }
 
+// With `tx`, the job is sent in that transaction, so it exists exactly when
+// the change that needs it commits.
 export async function enqueueWorldUpdate(
   data: UpdateCampaignWorldJob,
   startAfterSeconds = 0,
+  tx?: DrizzleTransactionLike,
 ): Promise<string | null> {
   const instance = await startJobQueue();
   return instance.send(JOB_QUEUES.updateCampaignWorld, data, {
     singletonKey: data.campaignId,
     startAfter: startAfterSeconds,
+    ...(tx ? { db: fromDrizzle(tx, sql) } : {}),
   });
 }
 

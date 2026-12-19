@@ -9,12 +9,14 @@ import {
   getSessionWorldChanges,
   getTranscriptGapSummary,
   getWorldSummary,
+  getWorldUpdateRetry,
   isAdmin,
 } from "@rainbot/db";
 import {
   requestFailedTranscriptionRetry,
   requestInferenceRegeneration,
   requestTranscriptRegeneration,
+  requestWorldUpdateRetry,
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
 import { toWorldLinkPages } from "$lib/server/world";
@@ -85,6 +87,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       canRegenerate: false,
       failedTranscriptions: 0,
       finishWithGaps: false,
+      canRetryWorldUpdate: false,
       transcriptGaps: null,
       preview,
     };
@@ -97,19 +100,26 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   // A finished session can still be missing clips that failed; they are gaps
   // in its transcript, and admins can retry those whose audio was saved.
   const finished = session.status === "done" || session.status === "failed";
-  const [failedTranscriptions, finishWithGaps, transcriptGaps, ledger, detailedRecord] =
-    await Promise.all([
-      access.isAdmin && finished ? countFailedTranscriptions(session.id) : 0,
-      // A session failed only by lost audio, from before lost audio was a gap.
-      access.isAdmin && session.status === "failed" ? canFinishWithGaps(session.id) : false,
-      session.status === "done" ? getTranscriptGapSummary(session.id) : null,
-      recordTab && session.ledgerArtifact
-        ? loadSessionLedgerArtifact(session.ledgerArtifact)
-        : null,
-      recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
-        ? loadDetailedRecordArtifact(session.detailedRecordArtifact)
-        : null,
-    ]);
+  const [
+    failedTranscriptions,
+    worldUpdateRetry,
+    finishWithGaps,
+    transcriptGaps,
+    ledger,
+    detailedRecord,
+  ] = await Promise.all([
+    access.isAdmin && finished ? countFailedTranscriptions(session.id) : 0,
+    // A failed world update can go back in the chain while nothing later
+    // has been applied.
+    access.isAdmin && session.status === "done" ? getWorldUpdateRetry(session.id) : null,
+    // A session failed only by lost audio, from before lost audio was a gap.
+    access.isAdmin && session.status === "failed" ? canFinishWithGaps(session.id) : false,
+    session.status === "done" ? getTranscriptGapSummary(session.id) : null,
+    recordTab && session.ledgerArtifact ? loadSessionLedgerArtifact(session.ledgerArtifact) : null,
+    recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
+      ? loadDetailedRecordArtifact(session.detailedRecordArtifact)
+      : null,
+  ]);
 
   return {
     session,
@@ -129,6 +139,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     canRegenerate: access.isAdmin,
     failedTranscriptions,
     finishWithGaps,
+    canRetryWorldUpdate: worldUpdateRetry === "available",
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
     preview,
   };
@@ -201,6 +212,38 @@ export const actions: Actions = {
       303,
       `/campaigns/${params.id}/sessions/${params.sessionId}?tab=transcript&regeneratingTranscript=1`,
     );
+  },
+  retryWorldUpdate: async ({ params, locals }) => {
+    if (!locals.user) throw error(401, "Please log in to retry this session's world update.");
+
+    const [session, admin] = await Promise.all([
+      getSessionDetail(params.sessionId),
+      isAdmin(locals.user.id),
+    ]);
+    if (!session || session.campaignId !== params.id) {
+      throw error(404, "Session not found.");
+    }
+    if (!admin) {
+      throw error(403, "Only administrators can retry a world update.");
+    }
+
+    const result = await requestWorldUpdateRetry(session.id);
+    switch (result.kind) {
+      case "later-sessions":
+        return fail(409, {
+          message:
+            "Later sessions have already added to the world, so Libby can't fit this one in " +
+            "without rebuilding the world from here.",
+        });
+      case "session-unfinished":
+        return fail(409, {
+          message: "Libby has to finish this session before it can add it to the world.",
+        });
+      case "not-failed":
+        return fail(409, { message: "This session's world update hasn't failed." });
+      case "queued":
+        throw redirect(303, `/campaigns/${params.id}/sessions/${params.sessionId}?tab=world`);
+    }
   },
   retryFailedTranscriptions: async ({ params, locals }) => {
     if (!locals.user) throw error(401, "Please log in to retry failed transcriptions.");

@@ -117,8 +117,8 @@ After a run completes, the worker enqueues `update-campaign-world`, another
 `stately` queue keyed by campaign. Each job applies one session's world
 update, then re-enqueues itself until none remain:
 
-- `nextWorldStep` picks the oldest `done` session newer than the last one
-  the world has seen. Sessions are applied strictly in order because each
+- `nextWorldStep` picks the oldest `done` session, not yet handled, newer
+  than the last one the world applied. Sessions are applied strictly in order because each
   reads the world the previous one left; a session that finishes out of order
   later is not replayed (rebuilding the world will handle that).
 - The update is one structured call (`WORLD_UPDATE_SYSTEM`) over the current
@@ -131,8 +131,25 @@ update, then re-enqueues itself until none remain:
   transaction and writes new immutable page revisions, so redelivery is safe.
 - A session without a ledger stops the chain when it still needs a recap
   backfill (the backfill resumes the world when it finishes) and is skipped
-  otherwise. A failed update is retried three times a minute apart, then
-  marked failed so the world moves on.
+  otherwise. A failed update gets a run step's retries (13 attempts, backing
+  off from 10 seconds to five minutes, about 40 minutes in all), then is
+  marked failed so the world moves on. AI settings waits and provider
+  outages hold it without spending attempts (below).
+- `listFailedWorldUpdates` lists the updates that gave up, for the admin
+  failures view, each with `retry`: whether an admin can put it back.
+- An admin can retry one session's failed update from the session's manage
+  menu (`requestWorldUpdateRetry`, `retryWorldUpdate` in `@rainbot/db`). It
+  goes back to `pending` with fresh attempts and the chain applies it next,
+  in order, and the chain's job is sent in the same transaction. This only
+  works while no later session has been applied (a later update that was
+  skipped or failed wrote nothing and does not count): later
+  revisions were written from a world without it, so applying it underneath
+  them would still leave the current world without its facts. Once a later
+  session is applied the retry is refused (`later-sessions`) and only a
+  world rebuild from that session can fix it. It is also refused while the
+  session itself is not `done`. `recordWorldUpdate` writes nothing when an
+  earlier session became eligible while it was being written (a retry during
+  a later session's update), and the chain re-reads the world.
 
 ### Recap links
 

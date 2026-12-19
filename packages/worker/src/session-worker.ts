@@ -487,9 +487,18 @@ async function backfillCampaignStep(payload: BackfillCampaignRecapsJob): Promise
   await enqueueCampaignBackfill(payload, BACKFILL_POLL_SECONDS);
 }
 
-// A failed world update is retried a few times, then the world moves on
-// without that session rather than stalling the campaign.
-const WORLD_UPDATE_ATTEMPTS = 3;
+// A failed world update gets the same retries as a run step: thirteen
+// attempts backing off to five minutes, about 40 minutes in all, so a cold
+// model or a short blip does not cost the session its world update. Then the
+// world moves on without it rather than stalling the campaign, and an admin
+// can retry it (requestWorldUpdateRetry).
+export const WORLD_UPDATE_ATTEMPTS = 13;
+
+// The wait before the next attempt, after `attempts` failed ones: 10 seconds,
+// doubling, at most five minutes.
+export function worldUpdateRetrySeconds(attempts: number): number {
+  return Math.min(300, 10 * 2 ** Math.max(0, attempts - 1));
+}
 
 // One step of a campaign's world: apply the oldest finished session the world
 // has not seen, then continue with the next. A live session finishing, or a
@@ -519,7 +528,7 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
       try {
         const ledger = await loadSessionLedgerArtifact(step.ledgerArtifact);
         const { update, cast } = await updateWorld(payload.campaignId, ledger, step.recapSections);
-        await recordWorldUpdate(
+        const applied = await recordWorldUpdate(
           payload.campaignId,
           step.sessionId,
           update,
@@ -527,7 +536,10 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
           cast,
         );
         console.log(
-          `[world] campaign ${payload.campaignId}: applied ${step.sessionId} (${update.pages.length} pages)`,
+          applied
+            ? `[world] campaign ${payload.campaignId}: applied ${step.sessionId} (${update.pages.length} pages)`
+            : `[world] campaign ${payload.campaignId}: did not apply ${step.sessionId}; ` +
+                "it was already settled or an earlier session goes first",
         );
       } catch (error) {
         const failure = asError(error);
@@ -566,14 +578,25 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
         }
         const unrecoverable =
           failure instanceof UnrecoverableTaskError || failure instanceof ArtifactIntegrityError;
-        const status = await recordWorldUpdateFailure(
+        const counted = await recordWorldUpdateFailure(
           payload.campaignId,
           step.sessionId,
           errorMessage(failure),
           unrecoverable ? 1 : WORLD_UPDATE_ATTEMPTS,
         );
-        console.error(`[world] session ${step.sessionId} failed (${status}):`, failure);
-        await enqueueWorldUpdate(payload, status === "pending" ? BACKFILL_POLL_SECONDS : 0);
+        if (!counted) {
+          // Another delivery settled it meanwhile; carry on with the chain.
+          await enqueueWorldUpdate(payload);
+          return;
+        }
+        console.error(
+          `[world] session ${step.sessionId} failed (${counted.status}, attempt ${counted.attempts}):`,
+          failure,
+        );
+        await enqueueWorldUpdate(
+          payload,
+          counted.status === "pending" ? worldUpdateRetrySeconds(counted.attempts) : 0,
+        );
         return;
       }
       await enqueueWorldUpdate(payload);

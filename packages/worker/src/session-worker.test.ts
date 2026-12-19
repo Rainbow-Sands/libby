@@ -65,7 +65,9 @@ const {
   linkCampaignRecapsStep,
   processRun,
   transcribeOne,
+  WORLD_UPDATE_ATTEMPTS,
   updateCampaignWorldStep,
+  worldUpdateRetrySeconds,
 } = await import("./session-worker.ts");
 const { OUTAGE_MAX_HOLD_SECONDS } = await import("./outage.ts");
 
@@ -512,6 +514,63 @@ describe("updateCampaignWorldStep", () => {
     await updateCampaignWorldStep({ campaignId: "campaign-1" });
 
     expect(warnings).not.toHaveBeenCalled();
+  });
+});
+
+describe("updateCampaignWorldStep retries", () => {
+  beforeEach(() => {
+    db.nextWorldStep.mockResolvedValue({
+      kind: "next",
+      sessionId: "session-1",
+      ledgerArtifact: {},
+      recapSections: null,
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("gives a failed update a run step's retries, backing off", async () => {
+    tasks.updateWorld.mockRejectedValue(new Error("500 Internal Server Error"));
+    db.recordWorldUpdateFailure.mockResolvedValue({ status: "pending", attempts: 4 });
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1" });
+
+    expect(db.recordWorldUpdateFailure).toHaveBeenCalledWith(
+      "campaign-1",
+      "session-1",
+      expect.stringContaining("500 Internal Server Error"),
+      13,
+    );
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" }, 80);
+  });
+
+  it("moves on at once when the last attempt fails", async () => {
+    tasks.updateWorld.mockRejectedValue(new Error("500 Internal Server Error"));
+    db.recordWorldUpdateFailure.mockResolvedValue({ status: "failed", attempts: 13 });
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1" });
+
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" }, 0);
+  });
+
+  it("re-reads the chain when an earlier session goes first", async () => {
+    tasks.updateWorld.mockResolvedValue({ update: { pages: [] }, cast: [] });
+    db.recordWorldUpdate.mockResolvedValue(false);
+    const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1" });
+
+    expect(String(logs.mock.calls[0]![0])).toContain("did not apply session-1");
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" });
+  });
+
+  it("spans about forty minutes, like a run step", () => {
+    const delays = Array.from({ length: WORLD_UPDATE_ATTEMPTS - 1 }, (_, index) =>
+      worldUpdateRetrySeconds(index + 1),
+    );
+    expect(delays.slice(0, 6)).toEqual([10, 20, 40, 80, 160, 300]);
+    const total = delays.reduce((sum, delay) => sum + delay, 0);
+    expect(total).toBeGreaterThan(35 * 60);
+    expect(total).toBeLessThan(45 * 60);
   });
 });
 

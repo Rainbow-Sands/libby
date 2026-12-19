@@ -218,6 +218,11 @@
             <form method="POST" action="?/regenerateTranscript" onsubmit={confirmTranscriptRegeneration}>
               <button type="submit" disabled={busy}>Regenerate transcript</button>
             </form>
+            {#if data.canRetryWorldUpdate}
+              <form method="POST" action="?/retryWorldUpdate">
+                <button type="submit" disabled={busy}>Retry world update</button>
+              </form>
+            {/if}
             {#if data.failedTranscriptions > 0}
               <form
                 method="POST"

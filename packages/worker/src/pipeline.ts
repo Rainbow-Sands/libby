@@ -9,10 +9,12 @@ import {
   markSegmentDiscarded,
   markSegmentReady,
   registerRecordingSegment,
+  retryWorldUpdate,
   startFailedTranscriptionRetry,
   startInferenceRegeneration,
   startTranscriptRegeneration,
   type CreateRecordingSessionInput,
+  type RetryWorldUpdateResult,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
 import type { SegmentRef } from "./types.ts";
@@ -137,4 +139,10 @@ export async function requestTranscriptRegeneration(sessionId: string): Promise<
 
 export async function requestFailedTranscriptionRetry(sessionId: string): Promise<string> {
   return startFailedTranscriptionRetry(sessionId);
+}
+
+// Puts a session's failed world update back in its campaign's world chain;
+// retryWorldUpdate wakes the chain in the same transaction.
+export async function requestWorldUpdateRetry(sessionId: string): Promise<RetryWorldUpdateResult> {
+  return retryWorldUpdate(sessionId);
 }
