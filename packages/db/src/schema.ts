@@ -275,14 +275,24 @@ export const processingRuns = pgTable(
 // and ledgers, and the avatars of world pages it created. Written in the same
 // transaction that deletes the rows, so a crash before the objects are removed
 // leaves them listed here; the web app removes them right away and the worker
-// sweeps whatever is left. bucket is null for the audio bucket.
-export const orphanedObjects = pgTable("orphaned_objects", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  kind: varchar("kind", { length: 20 }).$type<"audio" | "artifact">().notNull(),
-  bucket: text("bucket"),
-  objectKey: text("object_key").notNull(),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+// sweeps whatever is left. bucket is null for the audio bucket. An object
+// storage refused waits longer each time (attempts, next_try_at, in UTC), so
+// it never holds up newer ones.
+export const orphanedObjects = pgTable(
+  "orphaned_objects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: varchar("kind", { length: 20 }).$type<"audio" | "artifact">().notNull(),
+    bucket: text("bucket"),
+    objectKey: text("object_key").notNull(),
+    attempts: integer("attempts").default(0).notNull(),
+    nextTryAt: timestamp("next_try_at")
+      .default(sql`(now() at time zone 'UTC')`)
+      .notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("orphaned_objects_next_try_idx").on(t.nextTryAt)],
+);
 
 // The object body lives in private S3-compatible storage. Rows retain immutable
 // provenance and integrity metadata; isCurrent identifies the version published

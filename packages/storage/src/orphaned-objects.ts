@@ -1,4 +1,9 @@
-import { forgetOrphanedObjects, listOrphanedObjects, type OrphanedObject } from "@rainbot/db";
+import {
+  deferOrphanedObjects,
+  forgetOrphanedObjects,
+  listOrphanedObjects,
+  type OrphanedObject,
+} from "@rainbot/db";
 import { getArtifactStorage, getAudioStorage, type ObjectStorage } from "./object-storage.ts";
 
 type Remover = Pick<ObjectStorage, "deleteObjects">;
@@ -12,7 +17,7 @@ const defaultStores: OrphanStores = { audio: getAudioStorage, artifacts: getArti
 
 // Removes the objects from storage, then forgets the ones that are gone.
 // Returns the keys storage refused or could not be reached for; they stay in
-// orphaned_objects for the worker's next sweep.
+// orphaned_objects, put off for a later sweep.
 export async function removeOrphanedObjects(
   objects: readonly OrphanedObject[],
   stores: OrphanStores = defaultStores,
@@ -34,31 +39,37 @@ export async function removeOrphanedObjects(
         );
         return {
           removed: group.filter((object) => !refused.has(object.objectKey)).map((o) => o.id),
+          deferred: group.filter((object) => refused.has(object.objectKey)).map((o) => o.id),
           left: [...refused],
         };
       } catch (error) {
         console.error(`[storage] could not remove ${keys.length} orphaned objects:`, error);
-        return { removed: [], left: keys };
+        return { removed: [], deferred: group.map((object) => object.id), left: keys };
       }
     }),
   );
-  await forgetOrphanedObjects(results.flatMap((result) => result.removed));
+  await Promise.all([
+    forgetOrphanedObjects(results.flatMap((result) => result.removed)),
+    deferOrphanedObjects(results.flatMap((result) => result.deferred)),
+  ]);
   return results.flatMap((result) => result.left);
 }
 
-// Removes every orphaned object storage will let go of, oldest first, a batch
-// at a time. Stops at the first batch with a failure, so objects storage keeps
-// refusing are tried again on the next sweep rather than in a loop.
+// Removes every orphaned object that is due, oldest first, a batch at a
+// time. Objects storage refuses are put off, so they drop out of the next
+// batch and never hold up newer ones; the sweep ends when nothing due is left.
 export async function sweepOrphanedObjects(
   stores: OrphanStores = defaultStores,
   batchSize = 1000,
 ): Promise<{ removed: number; left: number }> {
   let removed = 0;
+  let left = 0;
   for (;;) {
     const batch = await listOrphanedObjects(batchSize);
-    if (!batch.length) return { removed, left: 0 };
-    const left = await removeOrphanedObjects(batch, stores);
-    removed += batch.length - left.length;
-    if (left.length || batch.length < batchSize) return { removed, left: left.length };
+    if (!batch.length) return { removed, left };
+    const refused = await removeOrphanedObjects(batch, stores);
+    removed += batch.length - refused.length;
+    left += refused.length;
+    if (batch.length < batchSize) return { removed, left };
   }
 }

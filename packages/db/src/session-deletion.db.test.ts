@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { db } from "./client.ts";
@@ -13,248 +12,32 @@ import {
   SessionDeletionError,
   setWorldPageAvatar,
   undoWorldEdit,
+  listOrphanedObjects,
+  forgetOrphanedObjects,
+  recordWorldUpdateFailure,
+  waitWorldUpdate,
 } from "./index.ts";
-import type { WorldRecap, WorldUpdate } from "./world.ts";
+import {
+  DM,
+  PLAYER,
+  campaign,
+  session,
+  record,
+  remove,
+  noRecap,
+  page,
+  update,
+  applyEdit,
+  isFigure,
+  worldOf,
+  sessionExists,
+  twoSessionWorld,
+  setRecap,
+  editIds,
+} from "./testing/world-fixtures.ts";
 
 // Deleting a session, and taking it back out of the world, against Postgres.
-// The second group are the attacks from PR #78's review, one per finding.
-
-const DM = "900000000000000001";
-const PLAYER = "900000000000000002";
-
-let sessionCount = 0;
-
-async function campaign(): Promise<string> {
-  const id = randomUUID();
-  await db.execute(sql`
-    insert into users (id, username) values (${DM}, 'Mira'), (${PLAYER}, 'Thorin')
-    on conflict do nothing`);
-  await db.execute(sql`insert into campaigns (id, name) values (${id}, 'Test campaign')`);
-  await db.execute(sql`
-    insert into campaign_members (campaign_id, user_id, role, character_name)
-    values (${id}, ${DM}, 'dm', null), (${id}, ${PLAYER}, 'player', 'Thorin Ironvein')`);
-  return id;
-}
-
-async function session(
-  campaignId: string,
-  daysAgo: number,
-  status: "done" | "failed" = "done",
-): Promise<string> {
-  const id = `test-${randomUUID().slice(0, 20)}-${++sessionCount}`;
-  await db.execute(sql`
-    insert into sessions (id, campaign_id, channel_id, session_dir, status, started_at, title)
-    values (${id}, ${campaignId}, '1', ${`media/${id}`}, ${status},
-      now() - make_interval(days => ${daysAgo}), ${`Session from ${daysAgo} days ago`})`);
-  return id;
-}
-
-// Writes a session's world update as the worker does, from the world as it
-// stands.
-async function record(
-  campaignId: string,
-  sessionId: string,
-  worldUpdate: WorldUpdate,
-  recap: WorldRecap,
-  cast: Parameters<typeof recordWorldUpdate>[4] = [],
-) {
-  const version = await worldVersion(db, campaignId);
-  return recordWorldUpdate(campaignId, sessionId, worldUpdate, recap, cast, version);
-}
-
-// Deletes as the dialog does, confirming the changes its plan lists.
-async function remove(campaignId: string, sessionId: string) {
-  const plan = await getSessionDeletionPlan(campaignId, sessionId);
-  const edits = plan.rollback?.edits.map((edit) => edit.id) ?? [];
-  return deleteSession(campaignId, sessionId, DM, edits);
-}
-
-const noRecap: WorldRecap = { epicMoments: [], openThreads: [], newFaces: [] };
-
-function page(
-  name: string,
-  kind: WorldUpdate["pages"][number]["kind"],
-  slug: string | null,
-  facts: string[],
-  summary: string,
-): WorldUpdate["pages"][number] {
-  return {
-    page: slug,
-    name,
-    kind,
-    aliases: [],
-    references: [],
-    status: null,
-    questStatus: null,
-    newFacts: facts.map((text) => ({ text, at: null })),
-    supersededFacts: [],
-    holder: null,
-    holderGone: false,
-    related: [],
-    openThreads: [],
-    newFaces: [],
-    summary,
-  };
-}
-
-function update(pages: WorldUpdate["pages"], epicMoments: WorldUpdate["epicMoments"] = []) {
-  return { pages, possibleDuplicates: [], nameCorrections: [], epicMoments } as WorldUpdate;
-}
-
-async function applyEdit(campaignId: string, edit: Parameters<typeof proposeWorldEdit>[2]) {
-  const { proposalId, preview } = await proposeWorldEdit(campaignId, DM, edit);
-  expect(preview.errors).toEqual([]);
-  return applyWorldEditProposal(campaignId, DM, proposalId!);
-}
-
-const allRows = async (query: ReturnType<typeof sql>) => [...(await db.execute(query))];
-const isFigure = (row: Record<string, unknown>) => row.slug === "hooded-figure";
-
-// Every world row of a campaign, in a stable order. Page timestamps are left
-// out: undoing an Ask Libby change stamps the pages it puts back.
-async function worldOf(campaignId: string) {
-  return {
-    pages: await allRows(sql`
-      select id, slug, kind, member_user_id, avatar_id, created_in_session_id
-      from world_pages where campaign_id = ${campaignId} order by slug`),
-    revisions: await allRows(sql`
-      select r.id, r.page_id, r.session_id, r.content from world_page_revisions r
-      join world_pages p on p.id = r.page_id
-      where p.campaign_id = ${campaignId} order by r.id`),
-    moments: await allRows(sql`
-      select m.* from world_page_moments m join world_pages p on p.id = m.page_id
-      where p.campaign_id = ${campaignId} order by m.page_id, m.session_id, m.position`),
-    recapLinks: await allRows(sql`
-      select l.* from world_recap_links l join world_pages p on p.id = l.page_id
-      where p.campaign_id = ${campaignId} order by l.id`),
-    linkRuns: await allRows(sql`
-      select session_id, recap_hash, status from world_recap_link_runs
-      where campaign_id = ${campaignId} order by session_id`),
-    redirects: await allRows(sql`
-      select id, slug, page_id from world_page_redirects
-      where campaign_id = ${campaignId} order by slug`),
-    avatars: await allRows(sql`
-      select a.id, a.page_id, a.object_key from world_page_avatars a
-      join world_pages p on p.id = a.page_id
-      where p.campaign_id = ${campaignId} order by a.id`),
-    corrections: await allRows(sql`
-      select id, note from world_corrections
-      where campaign_id = ${campaignId} and retired_at is null order by id`),
-    updates: await allRows(sql`
-      select session_id, status from world_updates
-      where campaign_id = ${campaignId} order by session_id`),
-  };
-}
-
-async function linkRecap(campaignId: string, sessionId: string, pageId: string, phrase: string) {
-  await db.execute(sql`
-    insert into world_recap_links (session_id, page_id, field, phrase, occurrence, position)
-    values (${sessionId}, ${pageId}, 'recap', ${phrase}, 1, 0)`);
-  await db.execute(sql`
-    insert into world_recap_link_runs (session_id, campaign_id, recap_hash, status)
-    values (${sessionId}, ${campaignId}, ${"0".repeat(32)}, 'done')`);
-}
-
-async function findPageId(campaignId: string, slug: string): Promise<string> {
-  const [row] = await db.execute<{ id: string }>(sql`
-    select id from world_pages where campaign_id = ${campaignId} and slug = ${slug}`);
-  return row!.id;
-}
-
-async function sessionExists(id: string): Promise<boolean> {
-  const rows = await db.execute(sql`select 1 from sessions where id = ${id}`);
-  return rows.length > 0;
-}
-
-// A campaign whose first session made the silver key (and a figure the world
-// only knew as "other"), and whose second, the accident, revised the key,
-// named the figure an NPC, introduced the hag with a moment, recap link and
-// avatar, and was followed by Ask Libby changes.
-async function twoSessionWorld() {
-  const campaignId = await campaign();
-  const first = await session(campaignId, 14);
-  const accident = await session(campaignId, 1);
-
-  await record(
-    campaignId,
-    first,
-    update([
-      page("Silver Key", "item", null, ["Found in the smugglers' cave."], "A silver key."),
-      page("Hooded Figure", "other", null, ["Watched the party from the docks."], "Someone."),
-    ]),
-    noRecap,
-    [],
-  );
-  const keyId = await findPageId(campaignId, "silver-key");
-  await linkRecap(campaignId, first, keyId, "silver key");
-  const before = await worldOf(campaignId);
-  const [figureBefore] = await db.execute<{ updated_at: string }>(sql`
-    select updated_at::text from world_pages where id = ${await findPageId(campaignId, "hooded-figure")}`);
-
-  await record(
-    campaignId,
-    accident,
-    update(
-      [
-        page(
-          "Silver Key",
-          "item",
-          "silver-key",
-          ["It opens the Sunken Bell."],
-          "A silver key to the bell.",
-        ),
-        page("Hooded Figure", "npc", "hooded-figure", [], "A smuggler in a hood."),
-        page("Sea Hag", "npc", null, ["Lives under Gull Rock."], "A hag of the drowned coast."),
-      ],
-      [{ moment: 0, pages: ["Sea Hag"] }],
-    ),
-    {
-      ...noRecap,
-      epicMoments: [
-        { description: "The hag rose from the surf.", quote: null, speaker: null, at: null },
-      ],
-    },
-    [],
-  );
-  const hagId = await findPageId(campaignId, "sea-hag");
-  await linkRecap(campaignId, accident, hagId, "sea hag");
-  await db.execute(sql`
-    insert into world_page_avatars (page_id, bucket, object_key, content_type, byte_size, sha256)
-    values (${hagId}, 'libby-artifacts', ${`campaigns/${campaignId}/world/${hagId}/avatars/x.webp`},
-      'image/webp', 1, ${"0".repeat(64)})`);
-
-  return {
-    campaignId,
-    first,
-    accident,
-    keyId,
-    hagId,
-    before,
-    figureBefore: figureBefore!.updated_at,
-  };
-}
-
-async function setRecap(sessionId: string, text: string) {
-  const sections = {
-    recap: text,
-    leftOff: "At the docks.",
-    openThreads: [],
-    loot: [],
-    epicMoments: [],
-    newFaces: [],
-    rulings: [],
-  };
-  const recap = { version: 1, sections, stats: { durationSeconds: 60, speakers: [] } };
-  await db.execute(sql`
-    update sessions set recap_sections = ${JSON.stringify(recap)}::jsonb, recap = ${text}
-    where id = ${sessionId}`);
-}
-
-async function editIds(campaignId: string) {
-  return db.execute<{ id: string; summary: string; undone_at: string | null }>(sql`
-    select id, summary, undone_at::text from world_edits where campaign_id = ${campaignId}
-    order by created_at`);
-}
+// The later groups are the attacks from PR #78's reviews, one per finding.
 
 describe("deleting a session", () => {
   test("rolls the world back to exactly how it was before the newest session", async () => {
@@ -394,7 +177,6 @@ describe("deleting a session", () => {
     expect(deleted.objects).toMatchObject([
       { kind: "audio", bucket: null, objectKey: `sessions/${failed}/activations/seg-1.ogg` },
     ]);
-    const { listOrphanedObjects, forgetOrphanedObjects } = await import("./index.ts");
     expect(await listOrphanedObjects()).toEqual(deleted.objects);
     await forgetOrphanedObjects(deleted.objects.map((object) => object.id));
     expect(await listOrphanedObjects()).toEqual([]);
@@ -723,5 +505,146 @@ describe("attacks on session deletion", () => {
       sql`select avatar_id from world_pages where id = ${world.keyId}`,
     );
     expect(key!.avatar_id).toBe(avatarId);
+  });
+});
+
+// A later session's update that touches nothing the others wrote.
+const rock = () => update([page("Gull Rock", "location", null, ["A rock."], "A rock.")]);
+
+// The second review's attacks on the world version and the undo stamp.
+describe("second review: the world version and old undo stamps", () => {
+  test("N1: Ask Libby edits landing during the model call don't make the update stale", async () => {
+    const world = await twoSessionWorld();
+    const later = await session(world.campaignId, 0);
+    const basedOn = await worldVersion(db, world.campaignId);
+    for (let i = 0; i < 3; i++) {
+      await applyEdit(world.campaignId, {
+        summary: `Edit ${i}`,
+        remember: null,
+        changes: [{ op: "addFact", page: "silver-key", text: `Fact ${i}` }],
+      });
+    }
+    expect(await recordWorldUpdate(world.campaignId, later, rock(), noRecap, [], basedOn)).toBe(
+      "recorded",
+    );
+  });
+
+  test("N2: the session's own waits and failed attempts (still pending) don't make it stale", async () => {
+    const world = await twoSessionWorld();
+    const later = await session(world.campaignId, 0);
+    const basedOn = await worldVersion(db, world.campaignId);
+    await waitWorldUpdate(world.campaignId, later, "recaps_no_model", "no model");
+    await recordWorldUpdateFailure(world.campaignId, later, "boom", 3);
+    expect(await recordWorldUpdate(world.campaignId, later, rock(), noRecap, [], basedOn)).toBe(
+      "recorded",
+    );
+  });
+
+  test("N3: deleting an unrelated failed session mid-update doesn't drop the update", async () => {
+    const world = await twoSessionWorld();
+    const failed = await session(world.campaignId, 3, "failed");
+    const later = await session(world.campaignId, 0);
+    const basedOn = await worldVersion(db, world.campaignId);
+    await remove(world.campaignId, failed);
+    expect(await recordWorldUpdate(world.campaignId, later, rock(), noRecap, [], basedOn)).toBe(
+      "recorded",
+    );
+  });
+
+  test("N4: deleting the newest session mid-update makes it stale; the retry records", async () => {
+    const world = await twoSessionWorld();
+    const later = await session(world.campaignId, 0);
+    const basedOn = await worldVersion(db, world.campaignId);
+    await remove(world.campaignId, world.accident);
+    const hag = update([page("Sea Hag", "npc", "sea-hag", ["She cursed the bell."], "A hag.")]);
+    expect(await recordWorldUpdate(world.campaignId, later, hag, noRecap, [], basedOn)).toBe(
+      "stale",
+    );
+    expect(await record(world.campaignId, later, hag, noRecap)).toBe("recorded");
+  });
+
+  test("N5: an edit stamped by the old code while a pending row was newest stays undoable", async () => {
+    // Before this PR, worldUpdatedAt was the newest world_updates row of any
+    // status, pending included (a wait restamps it every minute).
+    const world = await twoSessionWorld();
+    const later = await session(world.campaignId, 0);
+    await db.execute(sql`
+      insert into world_updates (session_id, campaign_id, status, updated_at)
+      values (${later}, ${world.campaignId}, 'pending', now() at time zone 'UTC' + interval '1 second')`);
+    await applyEdit(world.campaignId, {
+      summary: "An edit made under the old code",
+      remember: null,
+      changes: [{ op: "addFact", page: "silver-key", text: "Old." }],
+    });
+    await db.execute(sql`
+      update world_edits e set snapshot = jsonb_set(e.snapshot, '{worldUpdatedAt}',
+        to_jsonb((select max(updated_at)::text from world_updates where campaign_id = ${world.campaignId})))
+      where e.campaign_id = ${world.campaignId}`);
+    const [edit] = await editIds(world.campaignId);
+    await expect(undoWorldEdit(world.campaignId, edit!.id, DM)).resolves.toBeUndefined();
+  });
+
+  test("N5: an old-stamp edit still can't be undone once a world update settles after it", async () => {
+    const world = await twoSessionWorld();
+    const later = await session(world.campaignId, 0);
+    await db.execute(sql`
+      insert into world_updates (session_id, campaign_id, status, updated_at)
+      values (${later}, ${world.campaignId}, 'pending', now() at time zone 'UTC' + interval '1 second')`);
+    await applyEdit(world.campaignId, {
+      summary: "An edit made under the old code",
+      remember: null,
+      changes: [{ op: "addFact", page: "silver-key", text: "Old." }],
+    });
+    await db.execute(sql`
+      update world_edits e set snapshot = jsonb_set(e.snapshot, '{worldUpdatedAt}',
+        to_jsonb((select max(updated_at)::text from world_updates where campaign_id = ${world.campaignId})))
+      where e.campaign_id = ${world.campaignId}`);
+    await record(world.campaignId, later, rock(), noRecap);
+    const [edit] = await editIds(world.campaignId);
+    await expect(undoWorldEdit(world.campaignId, edit!.id, DM)).rejects.toThrow(/can't be undone/);
+  });
+
+  test("N6: a later session in the world still stops deleting an older one", async () => {
+    const world = await twoSessionWorld();
+    const later = await session(world.campaignId, 0);
+    await record(world.campaignId, later, rock(), noRecap);
+    const plan = await getSessionDeletionPlan(world.campaignId, world.accident);
+    expect(plan.refusal).toMatch(/after this one/);
+  });
+
+  test("N7: a pre-0037 update that linked a character page to its player says so, and keeps both", async () => {
+    const world = await twoSessionWorld();
+    const later = await session(world.campaignId, 0);
+    const first = update([
+      page("Thorin Ironvein", "other", null, ["A dwarf at the docks."], "A dwarf."),
+    ]);
+    await record(world.campaignId, later, first, noRecap);
+    // The newest session makes the page Thorin's character.
+    const newest = await session(world.campaignId, -1);
+    const thorin = update([
+      page("Thorin Ironvein", "character", "thorin-ironvein", ["Swore an oath."], "A dwarf."),
+    ]);
+    await record(world.campaignId, newest, thorin, noRecap, [
+      { userId: PLAYER, username: "Thorin", characterName: "Thorin Ironvein" },
+    ]);
+    await db.execute(
+      sql`update world_updates set pages_before = null where session_id = ${newest}`,
+    );
+    const plan = await getSessionDeletionPlan(world.campaignId, newest);
+    expect(plan.rollback).toMatchObject({ kindsKept: true, playersKept: true });
+    await remove(world.campaignId, newest);
+    const [row] = await db.execute<{ kind: string; member_user_id: string | null }>(sql`
+      select kind, member_user_id from world_pages
+      where campaign_id = ${world.campaignId} and slug = 'thorin-ironvein'`);
+    expect(row).toEqual({ kind: "character", member_user_id: PLAYER });
+    // With pages_before kept, the same delete puts both back.
+    const again = await session(world.campaignId, -1);
+    await record(world.campaignId, again, thorin, noRecap, [
+      { userId: PLAYER, username: "Thorin", characterName: "Thorin Ironvein" },
+    ]);
+    expect((await getSessionDeletionPlan(world.campaignId, again)).rollback).toMatchObject({
+      kindsKept: false,
+      playersKept: false,
+    });
   });
 });

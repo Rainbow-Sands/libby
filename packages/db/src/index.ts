@@ -343,6 +343,7 @@ export {
   type SessionDeletionPlan,
 } from "./session-deletion.ts";
 export {
+  deferOrphanedObjects,
   forgetOrphanedObjects,
   listOrphanedObjects,
   type OrphanedObject,

@@ -12,6 +12,7 @@ function facts(overrides: Partial<SessionDeletionFacts> = {}): SessionDeletionFa
     revisions: 0,
     pagesCreated: 0,
     pagesRevised: 0,
+    charactersRevised: 0,
     moments: 0,
     recapLinks: 0,
     builtOnBy: null,

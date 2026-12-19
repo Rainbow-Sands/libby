@@ -39,6 +39,9 @@ export interface SessionDeletionFacts {
   revisions: number;
   pagesCreated: number;
   pagesRevised: number;
+  // Of those, the ones that are character pages now: a world update may have
+  // linked them to the player whose character they are.
+  charactersRevised: number;
   moments: number;
   recapLinks: number;
   // The newest later session that is in the world, or whose recap links lead
@@ -66,6 +69,9 @@ export interface SessionDeletionPlan {
     // pages' kind and player (world_updates.pages_before), so those stay as
     // they are now; their facts and names still go back.
     kindsKept: boolean;
+    // As kindsKept, and a rewritten page is a character page now, so the
+    // player it is linked to stays too.
+    playersKept: boolean;
   } | null;
 }
 
@@ -142,6 +148,7 @@ function deletionPlan(
             pagesRevised: facts.pagesRevised,
             edits: facts.editsAfter,
             kindsKept: facts.pagesRevised > 0 && !facts.worldUpdate?.pagesBefore,
+            playersKept: facts.charactersRevised > 0 && !facts.worldUpdate?.pagesBefore,
           }
         : null,
   };
@@ -164,6 +171,7 @@ async function readDeletionFacts(
     revisions: number;
     pages_created: number;
     pages_revised: number;
+    characters_revised: number;
     moments: number;
     recap_links: number;
     built_on_by: { number: number; title: string | null } | null;
@@ -202,6 +210,10 @@ async function readDeletionFacts(
       (select count(*)::int from world_page_revisions r
         join world_pages p on p.id = r.page_id
         where r.session_id = s.id and p.created_in_session_id <> s.id) as pages_revised,
+      (select count(*)::int from world_page_revisions r
+        join world_pages p on p.id = r.page_id
+        where r.session_id = s.id and p.created_in_session_id <> s.id
+          and p.kind = 'character') as characters_revised,
       (select count(*)::int from world_page_moments m where m.session_id = s.id) as moments,
       (select count(*)::int from world_recap_links l where l.session_id = s.id) as recap_links,
       (select json_build_object(
@@ -257,6 +269,7 @@ async function readDeletionFacts(
     revisions: row.revisions,
     pagesCreated: row.pages_created,
     pagesRevised: row.pages_revised,
+    charactersRevised: row.characters_revised,
     moments: row.moments,
     recapLinks: row.recap_links,
     builtOnBy: row.built_on_by,

@@ -1,4 +1,4 @@
-import { asc, inArray } from "drizzle-orm";
+import { asc, inArray, lte, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import { orphanedObjects } from "./schema.ts";
 
@@ -12,7 +12,11 @@ export type OrphanedObject = {
   objectKey: string;
 };
 
-// The oldest objects still waiting, at most limit of them.
+// The database's clock in UTC, which next_try_at holds.
+const utcNow = sql`(now() at time zone 'UTC')`;
+
+// The oldest objects due a try, at most limit of them. Objects storage
+// refused wait (see deferOrphanedObjects), so they never hold up newer ones.
 export async function listOrphanedObjects(limit = 1000): Promise<OrphanedObject[]> {
   return db
     .select({
@@ -22,6 +26,7 @@ export async function listOrphanedObjects(limit = 1000): Promise<OrphanedObject[
       objectKey: orphanedObjects.objectKey,
     })
     .from(orphanedObjects)
+    .where(lte(orphanedObjects.nextTryAt, utcNow))
     .orderBy(asc(orphanedObjects.createdAt))
     .limit(limit);
 }
@@ -30,4 +35,17 @@ export async function listOrphanedObjects(limit = 1000): Promise<OrphanedObject[
 export async function forgetOrphanedObjects(ids: readonly string[]): Promise<void> {
   if (!ids.length) return;
   await db.delete(orphanedObjects).where(inArray(orphanedObjects.id, [...ids]));
+}
+
+// Puts off objects storage refused or couldn't be reached for: an hour after
+// the first refusal, doubling each time up to a week.
+export async function deferOrphanedObjects(ids: readonly string[]): Promise<void> {
+  if (!ids.length) return;
+  await db
+    .update(orphanedObjects)
+    .set({
+      attempts: sql`${orphanedObjects.attempts} + 1`,
+      nextTryAt: sql`${utcNow} + least(interval '1 hour' * power(2, ${orphanedObjects.attempts}), interval '7 days')`,
+    })
+    .where(inArray(orphanedObjects.id, [...ids]));
 }

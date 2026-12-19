@@ -23,6 +23,7 @@ import {
   worldPageRevisions,
   worldPages,
   worldRecapLinks,
+  worldUpdates,
 } from "./schema.ts";
 import { enqueueRecapLinks } from "./jobs.ts";
 import { renderRecapMarkdown, type SessionRecap } from "./session-notes.ts";
@@ -115,6 +116,20 @@ function anyLike(column: SQLWrapper, patterns: string[]) {
     patterns.map((pattern) => sql`${column}::text ilike ${pattern}`),
     sql` or `,
   )})`;
+}
+
+// The newest time on any of the campaign's world update rows, pending ones
+// included: what edits saved before worldVersion recorded as worldUpdatedAt.
+// If it still matches, no update has written since such an edit either.
+async function latestWorldUpdateRow(
+  tx: DatabaseTransaction,
+  campaignId: string,
+): Promise<string | null> {
+  const [row] = await tx
+    .select({ at: sql<string | null>`max(${worldUpdates.updatedAt})::text` })
+    .from(worldUpdates)
+    .where(eq(worldUpdates.campaignId, campaignId));
+  return row?.at ?? null;
 }
 
 // The pages an edit names, with their whole history, and the other revisions
@@ -643,8 +658,9 @@ export async function undoWorldEdit(
     if (!edit) throw new WorldEditError("That change no longer exists.");
     if (edit.undoneAt) throw new WorldEditError("That change was already undone.");
 
-    const [worldUpdatedAt, newerEdit] = await Promise.all([
+    const [worldUpdatedAt, worldUpdateRowAt, newerEdit] = await Promise.all([
       latestWorldUpdate(tx, campaignId),
+      latestWorldUpdateRow(tx, campaignId),
       tx
         .select({ id: worldEdits.id })
         .from(worldEdits)
@@ -659,7 +675,8 @@ export async function undoWorldEdit(
         )
         .limit(1),
     ]);
-    if (worldUpdatedAt !== edit.snapshot.worldUpdatedAt || newerEdit.length) {
+    const stamped = edit.snapshot.worldUpdatedAt;
+    if ((stamped !== worldUpdatedAt && stamped !== worldUpdateRowAt) || newerEdit.length) {
       throw new WorldEditError(
         "The world has changed since this was applied, so it can't be undone. Ask Libby for a new fix instead.",
       );
@@ -741,6 +758,12 @@ export async function restoreWorldEditSnapshot(
     await tx.delete(worldPageRevisions).where(inArray(worldPageRevisions.pageId, touched));
   }
   if (snapshot.pages.length) {
+    const knownAvatars = snapshot.avatars.length
+      ? sql`array[${sql.join(
+          snapshot.avatars.map((avatar) => sql`${avatar.id}`),
+          sql`, `,
+        )}]::uuid[]`
+      : sql`array[]::uuid[]`;
     await tx
       .insert(worldPages)
       .values(
@@ -755,13 +778,12 @@ export async function restoreWorldEditSnapshot(
         set: {
           slug: sql`excluded.slug`,
           kind: sql`excluded.kind`,
-          // An avatar uploaded since the edit stays; otherwise the page gets
-          // back the one it had (a merge may have given it the merged page's).
-          avatarId: sql`case when exists (
-            select 1 from ${worldPageAvatars} a
-            where a.id = ${worldPages.avatarId}
-              and a.created_at > (select e.created_at from ${worldEdits} e where e.id = ${edit.id})
-          ) then ${worldPages.avatarId} else excluded.avatar_id end`,
+          // An avatar uploaded since the edit (one the snapshot doesn't hold)
+          // stays; otherwise the page gets back the one it had (a merge may
+          // have given it the merged page's). Decided by id, not by clocks.
+          avatarId: sql`case when ${worldPages.avatarId} is not null
+            and not (${worldPages.avatarId} = any(${knownAvatars}))
+            then ${worldPages.avatarId} else excluded.avatar_id end`,
           memberUserId: sql`excluded.member_user_id`,
           createdInSessionId: sql`excluded.created_in_session_id`,
           updatedAt: new Date(),

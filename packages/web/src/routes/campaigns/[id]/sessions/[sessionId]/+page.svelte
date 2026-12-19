@@ -397,9 +397,11 @@
             {/if}
             {#if deletion.rollback.kindsKept}
               <p>
-                Libby wrote this session into the world before it kept track of page kinds, so any
-                page it moved from "other" to a person, place or thing keeps its new kind. Ask
-                Libby to change it back if that's wrong.
+                Libby wrote this session into the world before it kept track of what it changed on
+                a page beyond the text, so any page it moved from "other" to a person, place or
+                thing keeps its new kind{deletion.rollback.playersKept
+                  ? ", and a character page keeps the player Libby linked it to"
+                  : ""}. Ask Libby to change a kind back if that's wrong.
               </p>
             {/if}
           </div>
