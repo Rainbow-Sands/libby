@@ -31,33 +31,39 @@ export const start = {
 
     const guildId = interaction.guildId;
 
+    // Acknowledge before any database work: Discord drops an interaction that
+    // isn't answered within 3 seconds.
+    await interaction.deferReply();
+
     if (getActiveSession(guildId) || (await hasOpenRecordingForGuild(guildId))) {
-      await interaction.reply("A recording is already in progress. Use `/stop` to stop it first.");
+      await interaction.editReply(
+        "A recording is already in progress. Use `/stop` to stop it first.",
+      );
       return;
     }
 
     const guild = interaction.guild;
     if (!guild) {
-      await interaction.reply("This command can only be used in a server the bot has joined.");
+      await interaction.editReply("This command can only be used in a server the bot has joined.");
       return;
     }
 
     const campaignId = interaction.options.getString("campaign", true);
     const guildCampaigns = await getCampaignsForGuild(guildId);
     if (!guildCampaigns.some((c) => c.id === campaignId)) {
-      await interaction.reply("That campaign does not exist in this server.");
+      await interaction.editReply("That campaign does not exist in this server.");
       return;
     }
 
     const voiceChannelId = guild.voiceStates.cache.get(interaction.user.id)?.channelId;
     if (!voiceChannelId) {
-      await interaction.reply("You must be in a voice channel to use this command.");
+      await interaction.editReply("You must be in a voice channel to use this command.");
       return;
     }
 
     const voiceChannel = guild.channels.cache.get(voiceChannelId) as VoiceBasedChannel | null;
     if (!voiceChannel) {
-      await interaction.reply("Could not resolve the voice channel.");
+      await interaction.editReply("Could not resolve the voice channel.");
       return;
     }
 
@@ -84,7 +90,7 @@ export const start = {
       sessionDir,
     );
 
-    await interaction.reply(
+    await interaction.editReply(
       `Joined **${voiceChannel.name}** and started recording. Session \`${sessionId}\`.`,
     );
   },
