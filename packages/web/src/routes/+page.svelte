@@ -28,6 +28,11 @@
     </p>
     {#if data.canCreate}
       <p><a class="btn" href="/campaigns/new">New campaign</a></p>
+    {:else}
+      <p class="muted">
+        Want to run a game? Libby keeps a short list of Dungeon Masters for now. Ask whoever set
+        Libby up to add you.
+      </p>
     {/if}
   </div>
 {:else if data.campaigns.length === 0}
@@ -56,7 +61,11 @@
         <a href="/campaigns/{campaign.id}">
           <span class="head">
             <span class="title">{campaign.name}</span>
-            <span class="role">{campaign.role}</span>
+            {#if campaign.role}
+              <span class="role">{campaign.role === "dm" ? "DM" : "Player"}</span>
+            {:else}
+              <span class="role admin" title="You see this campaign as a site admin">Admin</span>
+            {/if}
           </span>
           <span class="meta">
             {campaign.sessionCount}
@@ -147,5 +156,10 @@
     border: 1px solid var(--gold);
     border-radius: 999px;
     padding: 0.15rem 0.6rem;
+  }
+  .role.admin {
+    color: var(--ink-soft);
+    border-style: dashed;
+    border-color: var(--ink-soft);
   }
 </style>

@@ -6,6 +6,7 @@
   import { DefaultChatTransport, getToolName, isToolUIPart, type UIMessage } from "ai";
   import WorldEditCard from "./WorldEditCard.svelte";
   import { KIND_LABELS } from "$lib/world";
+  import { sessionTitle } from "$lib/sessions";
   import { askLibby, saveWidth, PANE_MIN } from "$lib/ask-libby.svelte";
   import type { ProposedWorldEdit } from "$lib/world-edit";
   import type { WorldPageKind } from "@rainbot/db";
@@ -46,10 +47,15 @@
       }
       case "/campaigns/[id]/sessions/[sessionId]": {
         const number = data.sequence?.number;
-        const title = data.session?.title ?? "Untitled session";
+        const title = data.session?.title;
         return {
           context: { kind: "session", sessionId: page.params.sessionId ?? "" },
-          label: number ? `Session ${number} · ${title}` : title,
+          // An untitled session's fallback title already starts "Session N".
+          label: number
+            ? title
+              ? `Session ${number} · ${title}`
+              : sessionTitle({ title: null, number, startedAt: data.session?.startedAt ?? Date.now() })
+            : (title ?? "Session"),
         };
       }
       case "/campaigns/[id]/world":

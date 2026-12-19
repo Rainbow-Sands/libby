@@ -3,6 +3,7 @@
   import type { ActionData, PageData } from "./$types";
   import { page } from "$app/state";
   import { loginHref } from "$lib/login";
+  import { SESSION_STATUS_LABELS, sessionTitle } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
@@ -76,6 +77,14 @@
     return hours > 0 ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
   }
 
+  const title = $derived(
+    sessionTitle({
+      title: data.session.title,
+      number: data.sequence?.number,
+      startedAt: data.session.startedAt,
+    }),
+  );
+
   function formatDate(d: Date | string): string {
     return new Date(d).toLocaleString("en-CA", {
       dateStyle: "long",
@@ -140,7 +149,7 @@
 </script>
 
 <svelte:head>
-  <title>{data.session.title ?? formatDate(data.session.startedAt)} — Session</title>
+  <title>{title} — Session</title>
   <meta property="og:title" content={data.preview.title}>
   <meta property="og:description" content={data.preview.description}>
   <meta property="og:type" content="article">
@@ -164,7 +173,7 @@
       class="btn quiet step"
       href="/campaigns/{data.session.campaignId}/sessions/{target.id}"
       aria-label="{label}: Session {target.number}"
-      title={target.title ?? undefined}
+      title={sessionTitle(target)}
       >{#if !forward}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg
         >{/if}S{target.number}{#if forward}<svg viewBox="0 0 24 24" aria-hidden="true"
           ><path d="M9 6l6 6-6 6" /></svg
@@ -181,7 +190,7 @@
         {formatDate(data.session.startedAt)}
       </p>
       <h1>
-        {data.session.title ?? (inProgress ? "Session in progress" : formatDate(data.session.startedAt))}
+        {title}
       </h1>
     </div>
     <div class="actions">
@@ -237,7 +246,7 @@
   </div>
   <TaperedRule />
   {#if sessionStatus && sessionStatus !== "done" && !inProgress}
-    <p class="status"><span class="pill status-{sessionStatus}">{sessionStatus}</span></p>
+    <p class="status"><span class="pill status-{sessionStatus}">{SESSION_STATUS_LABELS[sessionStatus]}</span></p>
   {/if}
 
   {#if inProgress}
@@ -246,11 +255,7 @@
     {/if}
     <div class="live-banner" class:recording={sessionStatus === "recording"}>
       <span class="live-state"
-        ><span class="live-dot" aria-hidden="true"></span>{sessionStatus === "recording"
-          ? "Recording"
-          : sessionStatus === "summarizing"
-            ? "Writing the recap"
-            : "Transcribing"}</span
+        ><span class="live-dot" aria-hidden="true"></span>{SESSION_STATUS_LABELS[sessionStatus]}</span
       >
       <span class="live-facts">
         Started {formatClock(data.session.startedAt)}
@@ -382,14 +387,14 @@
         {@const previous = data.sequence.previous}
         <a href="/campaigns/{data.session.campaignId}/sessions/{previous.id}">
           <span class="eyebrow">← Session {previous.number}</span>
-          <span class="neighbour-title">{previous.title ?? "Untitled session"}</span>
+          <span class="neighbour-title">{sessionTitle(previous)}</span>
         </a>
       {/if}
       {#if data.sequence.next}
         {@const next = data.sequence.next}
         <a class="next" href="/campaigns/{data.session.campaignId}/sessions/{next.id}">
           <span class="eyebrow">Session {next.number} →</span>
-          <span class="neighbour-title">{next.title ?? "Untitled session"}</span>
+          <span class="neighbour-title">{sessionTitle(next)}</span>
         </a>
       {/if}
     </nav>
