@@ -19,6 +19,16 @@ describe("campaignChatSystem", () => {
     for (const sentence of misspellings)
       expect(sentence).toMatch(/never replaceInRecaps|Do not add/);
   });
+
+  // correctSpelling keeps the old spelling as another name on purpose, and
+  // Libby reads other names on every surface, not only when proposing.
+  it.each(["web", "discord"] as const)("leaves kept other names alone on %s", (surface) => {
+    const prompt = campaignChatSystem(surface);
+    const answering = prompt.slice(0, prompt.indexOf("## ", prompt.indexOf("## Answering") + 1));
+    expect(answering).toMatch(/other names .* kept on purpose, including earlier spellings/);
+    expect(answering).toMatch(/never mistakes or leftovers/);
+    expect(answering).toMatch(/do not offer to remove or change them unless someone asks/);
+  });
 });
 
 // Session 2 started on Dec 19 at 10:42 p.m. in St. John's, already Dec 20 in UTC.
