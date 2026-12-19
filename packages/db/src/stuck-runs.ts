@@ -142,6 +142,10 @@ export async function restartStuckRun(
             eq(sessionSegments.audioStatus, "recording"),
           ),
         );
+      // Each waiting clip gets a new job at once, so none is held any more:
+      // its error goes, so interruptProcessingRunWait no longer counts it as
+      // held. The run keeps waiting_for (and waiting_since) until a clip gets
+      // past the hold or fails in an ordinary way, as it would have.
       const waiting = await tx
         .update(sessionSegments)
         .set({

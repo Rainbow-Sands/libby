@@ -63,8 +63,8 @@ export async function clearProcessingRunWait(runId: string): Promise<void> {
 //
 // For a clip (`segmentId`), the run stays held while another of its clips is
 // still held: waiting again under a delayed job (pending, with the hold's
-// message, as waitSegmentTranscription leaves it). The last held clip to fail
-// in an ordinary way ends the wait.
+// message, as waitSegmentTranscription leaves it; the two must stay in step).
+// The last held clip to fail in an ordinary way ends the wait.
 export async function interruptProcessingRunWait(
   runId: string,
   message: string,

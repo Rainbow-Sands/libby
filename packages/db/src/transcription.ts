@@ -186,6 +186,9 @@ export async function waitSegmentTranscription(
     const moved = await tx
       .update(sessionSegments)
       .set({
+        // Pending with the hold's message is what marks a clip as held:
+        // interruptProcessingRunWait (run-waiting.ts) keeps the run held
+        // while another clip looks like this, and a claim clears the error.
         transcriptionStatus: "pending",
         transcriptionJobId: nextJobId,
         error: message,
