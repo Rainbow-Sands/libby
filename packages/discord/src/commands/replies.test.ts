@@ -37,7 +37,7 @@ describe("announce", () => {
     interaction.followUp.mockRejectedValue(new Error("missing access"));
     vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await expect(announce(interaction, "Recording stopped.")).resolves.toBeUndefined();
+    await expect(announce(interaction, "Recording stopped.")).resolves.toBeNull();
 
     expect(interaction.deleteReply).not.toHaveBeenCalled();
   });

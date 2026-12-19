@@ -1,4 +1,9 @@
-import { MessageFlags } from "discord.js";
+import {
+  MessageFlags,
+  type APIActionRowComponent,
+  type APIComponentInMessageActionRow,
+  type APIEmbed,
+} from "discord.js";
 
 // Validation, permission and failure replies are only shown to the person who
 // ran the command, so a mistyped command doesn't leave an error in the game
@@ -7,11 +12,19 @@ export function privately(content: string): { content: string; flags: MessageFla
   return { content, flags: MessageFlags.Ephemeral };
 }
 
+// A message with more than text, such as the recording notice's embed.
+export interface AnnouncePayload {
+  content?: string;
+  embeds?: APIEmbed[];
+  components?: APIActionRowComponent<APIComponentInMessageActionRow>[];
+  allowedMentions?: { parse: never[] };
+}
+
 // The parts of a deferred interaction `announce` needs.
 export interface DeferredInteraction {
   commandName: string;
-  editReply(content: string): Promise<unknown>;
-  followUp(options: { content: string }): Promise<unknown>;
+  editReply(content: string | AnnouncePayload): Promise<unknown>;
+  followUp(options: AnnouncePayload): Promise<unknown>;
   deleteReply(): Promise<unknown>;
 }
 
@@ -19,15 +32,28 @@ export interface DeferredInteraction {
 // (so its validation errors stay private). A deferred reply can't change its
 // visibility, so the private reply is filled in first, then the public
 // follow-up is posted and the private copy removed. If the follow-up fails the
-// caller still has the private copy.
-export async function announce(interaction: DeferredInteraction, content: string): Promise<void> {
-  await interaction.editReply(content);
+// caller still has the private copy. Returns the public message's id, or null
+// when it couldn't be posted.
+export async function announce(
+  interaction: DeferredInteraction,
+  message: string | AnnouncePayload,
+): Promise<string | null> {
+  await interaction.editReply(message);
   try {
-    await interaction.followUp({ content });
+    const posted = await interaction.followUp(
+      typeof message === "string" ? { content: message } : message,
+    );
     await interaction.deleteReply();
+    return messageId(posted);
   } catch (error) {
     console.error(`Could not post the public reply for /${interaction.commandName}:`, error);
+    return null;
   }
+}
+
+function messageId(message: unknown): string | null {
+  if (typeof message !== "object" || message === null || !("id" in message)) return null;
+  return typeof message.id === "string" ? message.id : null;
 }
 
 // "3h 02m", "42m" or "35s".

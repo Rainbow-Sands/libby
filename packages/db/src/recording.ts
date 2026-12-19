@@ -53,6 +53,7 @@ export async function createRecordingSession(input: CreateRecordingSessionInput)
 
 export interface RecoverableSession {
   id: string;
+  campaignId: string;
   channelId: string;
   sessionDir: string;
   runId: string;
@@ -66,6 +67,7 @@ export async function getRecoverableSessionsForGuild(
   const rows = await db
     .select({
       id: sessions.id,
+      campaignId: sessions.campaignId,
       channelId: sessions.channelId,
       sessionDir: sessions.sessionDir,
       runId: sessions.activeRunId,
@@ -86,6 +88,38 @@ export async function getRecoverableSessionsForGuild(
     }
     return [{ ...row, runId: row.runId, status: row.status }];
   });
+}
+
+// The public notice /start posted for a recording, so it can be updated when
+// the recording stops (also after a restart).
+export interface RecordingNotice {
+  campaignId: string;
+  sessionId: string;
+  channelId: string;
+  messageId: string;
+}
+
+export async function setRecordingNoticeMessage(runId: string, messageId: string): Promise<void> {
+  await db
+    .update(processingRuns)
+    .set({ recordingNoticeMessageId: messageId, updatedAt: new Date() })
+    .where(eq(processingRuns.id, runId));
+}
+
+export async function getRecordingNotice(runId: string): Promise<RecordingNotice | null> {
+  const [row] = await db
+    .select({
+      campaignId: sessions.campaignId,
+      sessionId: sessions.id,
+      channelId: processingRuns.notificationChannelId,
+      messageId: processingRuns.recordingNoticeMessageId,
+    })
+    .from(processingRuns)
+    .innerJoin(sessions, eq(processingRuns.sessionId, sessions.id))
+    .where(eq(processingRuns.id, runId))
+    .limit(1);
+  if (!row?.channelId || !row.messageId) return null;
+  return { ...row, channelId: row.channelId, messageId: row.messageId };
 }
 
 export async function hasOpenRecordingForGuild(guildId: string): Promise<boolean> {

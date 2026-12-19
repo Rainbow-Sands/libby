@@ -5,7 +5,11 @@ import {
   type ChatInputCommandInteraction,
   type VoiceBasedChannel,
 } from "discord.js";
-import { getCampaignsForGuild, hasOpenRecordingForGuild } from "@rainbot/db";
+import {
+  getCampaignsForGuild,
+  hasOpenRecordingForGuild,
+  setRecordingNoticeMessage,
+} from "@rainbot/db";
 import {
   beginSessionShutdown,
   finishSessionShutdown,
@@ -15,6 +19,9 @@ import { getActiveSession } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
 import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, campaignAutocomplete } from "./autocomplete.ts";
 import { announce, privately } from "./replies.ts";
+import { checkRecordingControl } from "./recording-control.ts";
+import { recordingNotice } from "../recording-notice.ts";
+import { WEB_URL } from "../env.ts";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { recordingsDir } from "../recordings-dir.ts";
@@ -83,6 +90,12 @@ export const start = {
       await interaction.editReply("That campaign does not exist in this server.");
       return;
     }
+    // Still private: the deferred reply is ephemeral until announce() below.
+    const control = await checkRecordingControl(interaction.user.id, campaignId, "start");
+    if (!control.allowed) {
+      await interaction.editReply(control.reply);
+      return;
+    }
 
     const voiceChannelId = guild.voiceStates.cache.get(interaction.user.id)?.channelId;
     if (!voiceChannelId) {
@@ -102,6 +115,7 @@ export const start = {
     const sessionId = Date.now().toString();
     const sessionDir = path.join(recordingsDir(), guildId, sessionId);
 
+    const startedAt = new Date();
     const runId = await startRecordingSession({
       id: sessionId,
       guildId,
@@ -120,6 +134,9 @@ export const start = {
         sessionId,
         runId,
         sessionDir,
+        campaignId,
+        0,
+        startedAt,
       );
     } catch (error) {
       // The session row is open but nothing is recording it. Close it now so
@@ -129,9 +146,23 @@ export const start = {
       throw error;
     }
 
-    await announce(
+    const noticeId = await announce(
       interaction,
-      `Joined **${voiceChannel.name}** and started recording. Session \`${sessionId}\`.`,
+      recordingNotice({
+        campaignId,
+        campaignName: control.campaignName,
+        sessionId,
+        voiceChannelId: channelId,
+        startedBy: interaction.user.id,
+        startedAt,
+        webUrl: WEB_URL,
+      }),
     );
+    if (noticeId) {
+      // Remembered so the notice can say the recording stopped, even after a restart.
+      await setRecordingNoticeMessage(runId, noticeId).catch((error: unknown) =>
+        console.error(`Could not save the recording notice for session ${sessionId}:`, error),
+      );
+    }
   },
 };

@@ -27,6 +27,7 @@ import {
   WORLD_UPDATE_STATUSES,
   RECAP_LINK_STATUSES,
   CAMPAIGN_MEMBER_ROLES,
+  RECORDING_CONTROLS,
   NOTIFICATION_STATUSES,
   PROCESSING_RUN_KINDS,
   PROCESSING_RUN_STATUSES,
@@ -41,6 +42,7 @@ import {
   type AiWaitReason,
   type AudioStatus,
   type CampaignMemberRole,
+  type RecordingControl,
   type NotificationStatus,
   type ProcessingRunKind,
   type ProcessingRunStatus,
@@ -129,10 +131,18 @@ export const campaigns = pgTable(
     name: varchar("name", { length: 200 }).notNull(),
     description: text("description"),
     inviteCode: varchar("invite_code", { length: 32 }),
+    // Who may start and stop recording in Discord (see RECORDING_CONTROLS).
+    recordingControl: varchar("recording_control", { length: 10 })
+      .$type<RecordingControl>()
+      .notNull()
+      .default("members"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
-  (t) => [uniqueIndex("campaigns_invite_code_idx").on(t.inviteCode)],
+  (t) => [
+    uniqueIndex("campaigns_invite_code_idx").on(t.inviteCode),
+    check("campaigns_recording_control_check", oneOf(t.recordingControl, RECORDING_CONTROLS)),
+  ],
 );
 
 // characterName is the player's character (null for the DM).
@@ -244,6 +254,9 @@ export const processingRuns = pgTable(
     recapSections: jsonb("recap_sections").$type<SessionRecap>(),
     title: text("title"),
     notificationChannelId: varchar("notification_channel_id", { length: 20 }),
+    // The public "recording" notice /start posted in that channel, updated
+    // when the recording stops.
+    recordingNoticeMessageId: varchar("recording_notice_message_id", { length: 20 }),
     notificationStatus: varchar("notification_status", { length: 20 }).$type<NotificationStatus>(),
     error: text("error"),
     // Set while the run is paused until an admin fixes the AI settings (see

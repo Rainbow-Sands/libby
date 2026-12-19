@@ -1,0 +1,218 @@
+import { MessageFlags, type APIEmbed } from "discord.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const recording = vi.hoisted(() => ({
+  getActiveSession: vi.fn(),
+  getUnfinishedShutdown: vi.fn(),
+}));
+vi.mock("../recording.ts", () => recording);
+const db = vi.hoisted(() => ({
+  getCampaignMeta: vi.fn(),
+  getCampaignAccess: vi.fn(),
+  getRecordingNotice: vi.fn(),
+}));
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...db,
+  canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+}));
+vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
+
+const { stopButton, ALREADY_STOPPED_REPLY } = await import("./stop-button.ts");
+const { recordingNotice, stopButtonId } = await import("../recording-notice.ts");
+
+type Interaction = Parameters<typeof stopButton>[0];
+
+const SESSION = "1766088000000";
+const notice = recordingNotice({
+  campaignId: "campaign-1",
+  campaignName: "The Sunken Library",
+  sessionId: SESSION,
+  voiceChannelId: "voice-1",
+  startedBy: "dm-1",
+  startedAt: new Date("2026-12-18T20:00:00Z"),
+  webUrl: "https://libby.example",
+});
+
+const toMessageComponents = (rows: unknown[]) =>
+  (rows as { components: Record<string, unknown>[] }[]).map((row) => ({
+    components: row.components.map((c) => ({
+      customId: (c.custom_id as string | undefined) ?? null,
+      url: (c.url as string | undefined) ?? null,
+      disabled: (c.disabled as boolean | undefined) ?? false,
+    })),
+  }));
+
+// The notice message as discord.js exposes it on a click: components carry
+// camelCase customId/url/disabled.
+function noticeMessage(payload: { embeds: APIEmbed[]; components: unknown[] } = notice) {
+  const message = {
+    embeds: payload.embeds.map((embed) => ({ toJSON: () => embed })),
+    components: toMessageComponents(payload.components),
+    edit: vi.fn(async (next: { embeds: APIEmbed[]; components: unknown[] }) => {
+      message.embeds = next.embeds.map((embed) => ({ toJSON: () => embed }));
+      message.components = toMessageComponents(next.components);
+    }),
+  };
+  return message;
+}
+
+function click(userId: string, message = noticeMessage(), customId = stopButtonId(SESSION)) {
+  return {
+    customId,
+    guildId: "guild-1",
+    user: { id: userId },
+    message,
+    reply: vi.fn(async () => {}),
+    deferReply: vi.fn(async () => {}),
+    editReply: vi.fn(async () => {}),
+  };
+}
+
+let control: "members" | "dm" = "members";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-18T23:02:30Z"));
+  control = "members";
+  recording.getUnfinishedShutdown.mockReturnValue(null);
+  db.getCampaignMeta.mockImplementation(async () => ({
+    guildId: "guild-1",
+    name: "The Sunken Library",
+    dmId: "dm-1",
+    recordingControl: control,
+  }));
+  db.getCampaignAccess.mockImplementation(async (_c: string, userId: string) => {
+    const isAdmin = userId === "admin-1";
+    const isMember = userId === "dm-1" || userId === "player-1";
+    return { isAdmin, isMember, canAccess: isAdmin || isMember };
+  });
+});
+
+function activeSession(end = vi.fn(async () => {})) {
+  const session = {
+    sessionId: SESSION,
+    campaignId: "campaign-1",
+    startedAt: new Date("2026-12-18T20:00:00Z"),
+    end,
+  };
+  recording.getActiveSession.mockReturnValue(session);
+  return session;
+}
+
+describe("Stop recording button", () => {
+  it("stops the recording for a player and confirms privately", async () => {
+    const session = activeSession();
+    const interaction = click("player-1");
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(session.end).toHaveBeenCalledOnce();
+    expect(interaction.editReply).toHaveBeenCalledWith("Stopped. Libby recorded for 3h 02m.");
+  });
+
+  it.each([
+    [
+      "members",
+      "outsider-1",
+      "Libby only lets the DM and players of **The Sunken Library** stop recording.",
+    ],
+    ["dm", "player-1", "Libby only lets the DM of **The Sunken Library** stop recording."],
+  ] as const)("with %s, refuses %s privately and keeps recording", async (setting, user, reply) => {
+    control = setting;
+    const session = activeSession();
+    const interaction = click(user);
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(interaction.editReply).toHaveBeenCalledWith(reply);
+    expect(session.end).not.toHaveBeenCalled();
+    expect(interaction.message.edit).not.toHaveBeenCalled();
+  });
+
+  it.each(["dm-1", "admin-1"])("with dm, lets %s stop", async (user) => {
+    control = "dm";
+    const session = activeSession();
+
+    await stopButton(click(user) as unknown as Interaction);
+
+    expect(session.end).toHaveBeenCalledOnce();
+  });
+
+  it("answers a click after the recording stopped privately", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    const interaction = click("player-1");
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(interaction.reply).toHaveBeenCalledWith({
+      content: ALREADY_STOPPED_REPLY,
+      flags: MessageFlags.Ephemeral,
+    });
+    expect(interaction.deferReply).not.toHaveBeenCalled();
+  });
+
+  it("won't stop a newer recording from an old notice", async () => {
+    const session = activeSession();
+    const interaction = click("dm-1", noticeMessage(), stopButtonId("1700000000000"));
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(session.end).not.toHaveBeenCalled();
+    expect(interaction.reply).toHaveBeenCalledWith({
+      content: ALREADY_STOPPED_REPLY,
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("disables a stale notice's button when clicked", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    const interaction = click("player-1");
+
+    await stopButton(interaction as unknown as Interaction);
+
+    const edited = interaction.message.edit.mock.calls[0]![0];
+    expect(edited.embeds[0]).toMatchObject({ title: "Recording stopped" });
+    expect((edited.components as { components: unknown[] }[])[0]!.components[0]).toMatchObject({
+      label: "Recording stopped",
+      disabled: true,
+    });
+
+    // A further click finds the button disabled and changes nothing.
+    const again = click("player-1", interaction.message);
+    await stopButton(again as unknown as Interaction);
+    expect(again.reply).toHaveBeenCalledWith({
+      content: ALREADY_STOPPED_REPLY,
+      flags: MessageFlags.Ephemeral,
+    });
+    expect(again.message.edit).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the notice to a shutdown still in progress", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    recording.getUnfinishedShutdown.mockReturnValue(vi.fn());
+    const interaction = click("player-1");
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(interaction.message.edit).not.toHaveBeenCalled();
+  });
+
+  it("says privately when the recording stopped but couldn't be saved", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    activeSession(
+      vi.fn(async () => {
+        throw new Error("database down");
+      }),
+    );
+    const interaction = click("dm-1");
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.stringMatching(/^Libby stopped recording but couldn't save the session/),
+    );
+  });
+});

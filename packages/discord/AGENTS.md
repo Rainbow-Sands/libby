@@ -54,6 +54,25 @@ pointing at `/link-campaign`; Discord still runs the command if it's picked, so
 handlers answer that value (and any typed text that isn't a UUID) without a
 database lookup. `/remove-player` suggests the picked campaign's players.
 
+Who may start and stop recording is a campaign setting (`campaigns.recording_control`:
+any campaign member, the default, or only the DM; whoever `canManageCampaign`
+allows, the DM or a site admin, always can). The DM
+or a site admin changes it on the web app's campaign settings page.
+`commands/recording-control.ts` (`checkRecordingControl`) is the one check behind
+`/start`, `/stop` and the notice's Stop recording button; it reads Libby's own
+records only, never Discord server permissions. Refusals are private.
+
+`/start` posts a public notice (`recording-notice.ts`): an embed naming the
+campaign, the voice channel and who started it when, with a Stop recording
+button (`customId` `stop-recording:<sessionId>`, routed in `discord.ts` to
+`commands/stop-button.ts`) and a Live transcript link. Its message id is saved on
+the processing run, and `closeRecordingNotice` edits it to "Recording stopped
+after …" with the button disabled whenever recording stops: in `releaseVoice`
+for /stop, the button, an empty channel or a lost connection, and in recovery
+(without a length) for a session a crash ended. A suspend for a deploy leaves it
+live. A click on a stale notice gets a private "already stopped" and disables
+the button if it was still live.
+
 Every command sets `setContexts(InteractionContextType.Guild)` and none sets
 default member permissions: a DM usually doesn't manage the server, so the
 DM-only commands (`/add-player`, `/remove-player`, `/link-campaign`,

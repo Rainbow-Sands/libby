@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   hasOpenRecordingForGuild: vi.fn(),
   getCampaignsForGuild: vi.fn(),
+  getCampaignMeta: vi.fn(),
+  getCampaignAccess: vi.fn(),
+  setRecordingNoticeMessage: vi.fn(async () => {}),
 }));
 const worker = vi.hoisted(() => ({
   startRecordingSession: vi.fn(),
@@ -12,9 +15,13 @@ const worker = vi.hoisted(() => ({
 }));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 
-vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...db,
+  canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+}));
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("../session.ts", () => session);
+vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
 const { start } = await import("./start.ts");
 
@@ -43,8 +50,9 @@ function fakeInteraction() {
     editReply: vi.fn(async (content: unknown) => {
       calls.push(`editReply:${String(content)}`);
     }),
-    followUp: vi.fn(async (options: { content: string }) => {
-      calls.push(`followUp:${options.content}`);
+    followUp: vi.fn(async (options: { content?: string }) => {
+      calls.push(`followUp:${options.content ?? "notice"}`);
+      return { id: "notice-1" };
     }),
     deleteReply: vi.fn(async () => {
       calls.push("deleteReply");
@@ -53,6 +61,8 @@ function fakeInteraction() {
 }
 
 type StartInteraction = Parameters<typeof start.handler>[0];
+
+let recordingControl: "members" | "dm" = "members";
 
 beforeEach(() => {
   calls.length = 0;
@@ -65,6 +75,16 @@ beforeEach(() => {
     calls.push("getCampaignsForGuild");
     return [{ id: "campaign-1" }];
   });
+  db.getCampaignMeta.mockImplementation(async () => {
+    calls.push("getCampaignMeta");
+    return { guildId: "guild-1", name: "The Sunken Library", dmId: "dm-1", recordingControl };
+  });
+  db.getCampaignAccess.mockImplementation(async () => ({
+    isAdmin: false,
+    isMember: true,
+    canAccess: true,
+  }));
+  recordingControl = "members";
   worker.startRecordingSession.mockImplementation(async () => {
     calls.push("startRecordingSession");
     return "run-1";
@@ -73,31 +93,93 @@ beforeEach(() => {
 
 describe("/start", () => {
   it("defers privately before any database work and announces success publicly", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T23:32:00Z"));
+    const interaction = fakeInteraction();
+
+    await start.handler(interaction as unknown as StartInteraction);
+    vi.useRealTimers();
+
+    expect(calls[0]).toBe("deferReply");
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(calls.slice(1, 5)).toEqual([
+      "hasOpenRecordingForGuild",
+      "getCampaignsForGuild",
+      "getCampaignMeta",
+      "startRecordingSession",
+    ]);
+    expect(calls.slice(-3)).toEqual([
+      "editReply:[object Object]",
+      "followUp:notice",
+      "deleteReply",
+    ]);
+    const sessionId = String(worker.startRecordingSession.mock.calls[0][0].id);
+    // A follow-up without flags is public.
+    expect(interaction.followUp).toHaveBeenCalledWith({
+      embeds: [
+        {
+          color: 0xd83c3e,
+          title: "Libby is recording",
+          fields: [
+            { name: "Campaign", value: "The Sunken Library", inline: true },
+            { name: "Voice channel", value: "<#voice-1>", inline: true },
+            { name: "Started by", value: "<@user-1> at <t:1797636720:t>", inline: true },
+          ],
+        },
+      ],
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              custom_id: `stop-recording:${sessionId}`,
+              style: 4,
+              label: "Stop recording",
+              disabled: false,
+            },
+            {
+              type: 2,
+              style: 5,
+              label: "Live transcript",
+              url: `https://libby.example/campaigns/campaign-1/sessions/${sessionId}`,
+            },
+          ],
+        },
+      ],
+      allowedMentions: { parse: [] },
+    });
+    expect(db.setRecordingNoticeMessage).toHaveBeenCalledWith("run-1", "notice-1");
+    expect(interaction.reply).not.toHaveBeenCalled();
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a player privately when only the DM may record", async () => {
+    recordingControl = "dm";
     const interaction = fakeInteraction();
 
     await start.handler(interaction as unknown as StartInteraction);
 
     expect(calls[0]).toBe("deferReply");
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(calls.slice(1, 4)).toEqual([
-      "hasOpenRecordingForGuild",
-      "getCampaignsForGuild",
-      "startRecordingSession",
-    ]);
-    expect(calls.slice(-3)).toEqual([
-      expect.stringMatching(/^editReply:Joined \*\*Tavern\*\*/),
-      expect.stringMatching(/^followUp:Joined \*\*Tavern\*\*/),
-      "deleteReply",
-    ]);
-    // A follow-up without flags is public.
-    expect(interaction.followUp).toHaveBeenCalledWith({
-      content:
-        "Joined **Tavern** and started recording. Session `" +
-        String(worker.startRecordingSession.mock.calls[0][0].id) +
-        "`.",
-    });
-    expect(interaction.reply).not.toHaveBeenCalled();
-    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      "Libby only lets the DM of **The Sunken Library** start recording.",
+    );
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("refuses someone outside the campaign privately", async () => {
+    db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: false, canAccess: false });
+    const interaction = fakeInteraction();
+
+    await start.handler(interaction as unknown as StartInteraction);
+
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      "Libby only lets the DM and players of **The Sunken Library** start recording.",
+    );
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });
 
   it("answers a validation failure privately by editing the deferred reply", async () => {

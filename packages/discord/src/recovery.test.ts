@@ -21,6 +21,8 @@ vi.mock("@rainbot/worker", () => worker);
 vi.mock("./session.ts", () => session);
 vi.mock("./clip-files.ts", () => clipFiles);
 vi.mock("@discordjs/voice", () => discordVoice);
+const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn(async () => {}) }));
+vi.mock("./recording-notice.ts", () => notice);
 
 const { recoverSessions } = await import("./recovery.ts");
 const { setActiveSession } = await import("./recording.ts");
@@ -28,6 +30,7 @@ const { setActiveSession } = await import("./recording.ts");
 function recoverable(id: string, status: "recording" | "closing" = "closing") {
   return {
     id,
+    campaignId: "campaign-1",
     channelId: `channel-${id}`,
     sessionDir: `/media/${id}`,
     runId: `run-${id}`,
@@ -186,11 +189,14 @@ describe("recoverSessions", () => {
       "s1",
       "run-s1",
       "/media/s1",
+      "campaign-1",
       42,
       new Date("2026-01-01T00:00:00.000Z"),
     );
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
     expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    // Still recording, so the notice keeps its Stop recording button.
+    expect(notice.closeRecordingNotice).not.toHaveBeenCalled();
   });
 
   it("finishes a closing session without marking it closing again, and removes its saved clips", async () => {
@@ -202,6 +208,11 @@ describe("recoverSessions", () => {
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
     expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
     expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("s1", "/media/s1");
+    // The recording stopped in the crash; when exactly isn't known.
+    expect(notice.closeRecordingNotice).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      "run-s1",
+    );
   });
 
   it("removes saved clips even when finishing the session fails", async () => {
@@ -237,6 +248,8 @@ describe("recoverSessions", () => {
     const end = vi.fn(async () => {});
     session.attachRecordingSession.mockImplementation(() => {
       setActiveSession("guild-1", {
+        sessionId: "s1",
+        campaignId: "campaign-1",
         segmentCount: 0,
         startedAt: new Date(),
         end,

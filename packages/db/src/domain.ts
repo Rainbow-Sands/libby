@@ -4,6 +4,11 @@ export const CAMPAIGN_MEMBER_ROLES = ["dm", "player"] as const;
 export type CampaignMemberRole = ValueOf<typeof CAMPAIGN_MEMBER_ROLES>;
 export type CampaignAccessRole = CampaignMemberRole | "admin";
 
+// Who may start and stop recording a campaign in Discord: any campaign member
+// (the DM and the players) or only the DM. Site admins always can.
+export const RECORDING_CONTROLS = ["members", "dm"] as const;
+export type RecordingControl = ValueOf<typeof RECORDING_CONTROLS>;
+
 export const SUBSCRIPTION_STATUSES = ["none", "active"] as const;
 export type SubscriptionStatus = ValueOf<typeof SUBSCRIPTION_STATUSES>;
 

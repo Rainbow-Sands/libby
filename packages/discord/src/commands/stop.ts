@@ -6,8 +6,9 @@ import {
 } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
 import { announce, formatDuration, privately } from "./replies.ts";
+import { checkRecordingControl } from "./recording-control.ts";
 
-const UNFINISHED_SHUTDOWN_REPLY =
+export const UNFINISHED_SHUTDOWN_REPLY =
   "Libby stopped recording but couldn't save the session, and is looking into it. Run `/stop` again to retry; otherwise Libby will finish saving it the next time Libby restarts.";
 const SHUTDOWN_RETRIED_MESSAGE =
   "Libby has saved the previous recording. The recap will be posted here when it's ready.";
@@ -26,6 +27,7 @@ export const stop = {
     const session = getActiveSession(interaction.guildId);
     if (!session) {
       // An earlier stop left voice but could not close the session; retry it.
+      // Recording has already stopped, so this only saves what was recorded.
       const retry = getUnfinishedShutdown(interaction.guildId);
       if (!retry) {
         await interaction.reply(privately("No recording is currently in progress."));
@@ -47,6 +49,11 @@ export const stop = {
     // The deferred reply is private so a failure stays private; a successful
     // stop is announced publicly.
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
+    if (!control.allowed) {
+      await interaction.editReply(control.reply);
+      return;
+    }
     const duration = formatDuration(Date.now() - session.startedAt.getTime());
     try {
       await session.end();

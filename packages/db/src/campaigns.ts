@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { grantAdminAtSignIn } from "./admin-roles.ts";
 import { db } from "./client.ts";
-import type { AdminRoleSource } from "./domain.ts";
+import type { AdminRoleSource, RecordingControl } from "./domain.ts";
 import { guilds, users, campaigns, campaignMembers } from "./schema.ts";
 
 interface DiscordUser {
@@ -104,6 +104,7 @@ export interface CampaignSettings {
   description: string | null;
   inviteCode: string | null;
   guildName: string | null;
+  recordingControl: RecordingControl;
 }
 
 export async function getCampaignSettings(campaignId: string): Promise<CampaignSettings | null> {
@@ -114,6 +115,7 @@ export async function getCampaignSettings(campaignId: string): Promise<CampaignS
       description: campaigns.description,
       inviteCode: campaigns.inviteCode,
       guildName: guilds.name,
+      recordingControl: campaigns.recordingControl,
     })
     .from(campaigns)
     .leftJoin(guilds, eq(campaigns.guildId, guilds.id))
@@ -129,6 +131,16 @@ export async function updateCampaignDetails(
   await db
     .update(campaigns)
     .set({ ...details, updatedAt: new Date() })
+    .where(eq(campaigns.id, campaignId));
+}
+
+export async function setCampaignRecordingControl(
+  campaignId: string,
+  recordingControl: RecordingControl,
+): Promise<void> {
+  await db
+    .update(campaigns)
+    .set({ recordingControl, updatedAt: new Date() })
     .where(eq(campaigns.id, campaignId));
 }
 

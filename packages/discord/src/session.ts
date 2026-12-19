@@ -13,6 +13,7 @@ import {
   setUnfinishedShutdown,
 } from "./recording.ts";
 import { createSessionEnder } from "./session-end.ts";
+import { closeRecordingNotice } from "./recording-notice.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder } from "./clip-encoder.ts";
 import { OpusGapFiller } from "./gap-filler.ts";
@@ -209,6 +210,7 @@ export function attachRecordingSession(
   sessionId: string,
   runId: string,
   sessionDir: string,
+  campaignId: string,
   initialSegmentCount = 0,
   startedAt = new Date(),
 ): void {
@@ -256,6 +258,8 @@ export function attachRecordingSession(
       setActiveSession(guildId, null);
       // Until the session is closed, /stop joins (or retries) this shutdown.
       setUnfinishedShutdown(guildId, endSession);
+      // Recording has stopped, whatever happens to the rest of the shutdown.
+      void closeRecordingNotice(client, runId, Date.now() - startedAt.getTime());
     },
     waitForUploads: async () => {
       await Promise.allSettled(uploads);
@@ -333,6 +337,8 @@ export function attachRecordingSession(
   });
 
   setActiveSession(guildId, {
+    sessionId,
+    campaignId,
     segmentCount: initialSegmentCount,
     startedAt,
     end: endSession,
