@@ -12,7 +12,7 @@ import {
   lte,
   sql,
 } from "drizzle-orm";
-import type { SessionArtifactRef } from "./artifacts.ts";
+import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { enqueueWorldUpdate } from "./jobs.ts";
 import { utcClockTimestamp } from "./clock.ts";
@@ -61,7 +61,7 @@ import {
   type WorldRecap,
   type WorldUpdateReport,
 } from "./world.ts";
-import type { AiWaitReason, WorldUpdateStatus } from "./domain.ts";
+import type { AiWaitReason, SessionStatus, WorldUpdateStatus } from "./domain.ts";
 
 type Queryable = typeof db | DatabaseTransaction;
 
@@ -249,6 +249,7 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       .select({ id: sessions.id })
       .from(sessions)
       .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.activeRunId)))
+      .orderBy(asc(sessions.startedAt))
       .limit(1),
     worldVersion(db, campaignId),
   ]);
@@ -280,7 +281,13 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       ),
     );
   const ledger = artifacts.find((artifact) => artifact.kind === "session_ledger");
-  if (ledger) {
+  const kind = candidateStep({
+    hasLedger: Boolean(ledger),
+    hasTranscript: artifacts.some((artifact) => artifact.kind === "transcript"),
+    hasRecap: Boolean(candidate.recapSections),
+    regenerationFailed: candidate.regenerationFailed,
+  });
+  if (kind === "next" && ledger) {
     return {
       kind: "next",
       sessionId: candidate.id,
@@ -299,11 +306,23 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       worldVersion: version,
     };
   }
-  const hasTranscript = artifacts.some((artifact) => artifact.kind === "transcript");
-  if (hasTranscript && !candidate.recapSections && !candidate.regenerationFailed) {
-    return { kind: "needs-recap", sessionId: candidate.id };
+  return { kind: kind === "needs-recap" ? kind : "skip", sessionId: candidate.id };
+}
+
+// What the world chain does with its next eligible session: write it from its
+// ledger, stop until a recap backfill gives it one (a session from before
+// ledgers), or skip it. Shared by nextWorldStep and getWorldProgress.
+function candidateStep(candidate: {
+  hasLedger: boolean;
+  hasTranscript: boolean;
+  hasRecap: boolean;
+  regenerationFailed: boolean;
+}): "next" | "needs-recap" | "skip" {
+  if (candidate.hasLedger) return "next";
+  if (candidate.hasTranscript && !candidate.hasRecap && !candidate.regenerationFailed) {
+    return "needs-recap";
   }
-  return { kind: "skip", sessionId: candidate.id };
+  return "skip";
 }
 
 async function settledWorldUpdate(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
@@ -530,6 +549,82 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
     .where(eq(worldUpdates.status, "failed"))
     .orderBy(asc(worldUpdates.updatedAt));
 }
+
+// Where a campaign's world chain stands, for the world index while it has no
+// pages: the session it writes next (held while waitingFor is set), what it
+// is waiting on first, the sessions whose update gave up, oldest first, and
+// the oldest session still being recorded or recapped. Failed updates don't
+// stop the chain; later sessions are still written. blockedBy follows
+// nextWorldStep: nothing is written while any session of the campaign has a
+// run in progress ("active-run", naming that session), and a session from
+// before ledgers waits for a recap backfill ("needs-recap", naming itself).
+export interface WorldProgress {
+  writing: {
+    sessionId: string;
+    waitingFor: AiWaitReason | null;
+    blockedBy: { sessionId: string; reason: "active-run" | "needs-recap" } | null;
+  } | null;
+  failed: { sessionId: string; retry: WorldUpdateRetry }[];
+  unfinishedSessionId: string | null;
+}
+
+const currentArtifact = (kind: SessionArtifactKind) => sql<boolean>`exists (
+  select 1 from ${sessionArtifacts}
+  where ${sessionArtifacts.sessionId} = ${sessions.id}
+    and ${sessionArtifacts.isCurrent} = true
+    and ${sessionArtifacts.kind} = ${kind}
+)`;
+
+export async function getWorldProgress(campaignId: string): Promise<WorldProgress> {
+  const [[candidate], [active], failed, [unfinished]] = await Promise.all([
+    db
+      .select({
+        sessionId: sessions.id,
+        waitingFor: worldUpdates.waitingFor,
+        hasLedger: currentArtifact("session_ledger"),
+        hasTranscript: currentArtifact("transcript"),
+        hasRecap: sql<boolean>`${sessions.recapSections} is not null`,
+        regenerationFailed: newestRunFailed(),
+      })
+      .from(sessions)
+      .leftJoin(worldUpdates, eq(worldUpdates.sessionId, sessions.id))
+      .where(eligibleForWorld(campaignId))
+      .orderBy(asc(sessions.startedAt))
+      .limit(1),
+    db
+      .select({ sessionId: sessions.id })
+      .from(sessions)
+      .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.activeRunId)))
+      .orderBy(asc(sessions.startedAt))
+      .limit(1),
+    db
+      .select({ sessionId: sessions.id, retry: worldUpdateRetry })
+      .from(worldUpdates)
+      .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
+      .where(and(eq(worldUpdates.campaignId, campaignId), eq(worldUpdates.status, "failed")))
+      .orderBy(asc(sessions.startedAt)),
+    db
+      .select({ sessionId: sessions.id })
+      .from(sessions)
+      .where(and(eq(sessions.campaignId, campaignId), inArray(sessions.status, SESSION_UNFINISHED)))
+      .orderBy(asc(sessions.startedAt))
+      .limit(1),
+  ]);
+  const blockedBy = active
+    ? { sessionId: active.sessionId, reason: "active-run" as const }
+    : candidate && candidateStep(candidate) === "needs-recap"
+      ? { sessionId: candidate.sessionId, reason: "needs-recap" as const }
+      : null;
+  return {
+    writing: candidate
+      ? { sessionId: candidate.sessionId, waitingFor: candidate.waitingFor, blockedBy }
+      : null,
+    failed,
+    unfinishedSessionId: unfinished?.sessionId ?? null,
+  };
+}
+
+const SESSION_UNFINISHED: SessionStatus[] = ["recording", "closing", "transcribing", "summarizing"];
 
 // Holds a session's world update while no model is set for it, or its
 // provider cannot be reached, without spending its attempts, so it carries on
