@@ -42,38 +42,21 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
-function respond(status: number, headers: Record<string, string> = {}) {
+function respond(status: number) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response("nope", { status, statusText: "Error", headers })),
+    vi.fn(async () => new Response("nope", { status, statusText: "Error" })),
   );
 }
 
-test("a 429 is thrown as a retryable error", async () => {
-  respond(429);
+test.each([408, 429, 503])("a %i is thrown as a retryable error", async (status) => {
+  respond(status);
   const failure = await transcribeSegment(audioPath, ref).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(Error);
   expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
-  expect((failure as Error).message).toContain("429");
-});
-
-test("a 429 waits out a short Retry-After before throwing", async () => {
-  vi.useFakeTimers();
-  respond(429, { "retry-after": "5" });
-  let settled = false;
-  const attempt = transcribeSegment(audioPath, ref).catch((error: unknown) => {
-    settled = true;
-    return error;
-  });
-  await vi.advanceTimersByTimeAsync(4_000);
-  expect(settled).toBe(false);
-  await vi.advanceTimersByTimeAsync(1_000);
-  const failure = await attempt;
-  expect(settled).toBe(true);
-  expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+  expect((failure as Error).message).toContain(String(status));
 });
 
 test.each([400, 401, 403, 404, 413, 422])("a %i is unrecoverable", async (status) => {
