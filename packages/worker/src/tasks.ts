@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
-import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
+import {
+  AiConfigurationError,
+  TranscriptionServerError,
+  UnrecoverableTaskError,
+} from "./errors.ts";
 import {
   aiServiceAnswered as outageAnswered,
   checkAiService,
@@ -316,13 +320,13 @@ export async function transcribeSegment(
           sentAt: check.sentAt,
         });
         if (busy) throw busy;
-        throw new Error(message);
+        throw new TranscriptionServerError(res.status, message);
       }
       case "unrecoverable":
         throw new UnrecoverableTaskError(message);
       case "retry":
         // pg-boss retries with its queue backoff.
-        throw new Error(message);
+        throw new TranscriptionServerError(res.status, message);
     }
   }
 

@@ -77,6 +77,7 @@ import { splitTrack } from "./split-track.ts";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
+  TranscriptionServerError,
   UnrecoverableTaskError,
 } from "./errors.ts";
 import { ActiveJobs, drainAndStop } from "./job-shutdown.ts";
@@ -182,11 +183,84 @@ function logAiWait(subject: string, failure: AiConfigurationError): void {
   );
 }
 
+// The most of an error's message a retry's log line carries: a server's error
+// body can be long.
+const RETRY_LOG_MESSAGE_CHARS = 500;
+
+// What transcribeOne knows of the attempt beyond its retry count: the job's
+// own retry limit (pg-boss stores it on the job when it is sent), the
+// worker's shutdown signal, which tells a job stopped by a shutdown from one
+// whose claim was lost, and whether a shutdown released the job
+// (releaseActiveJobs), which spends no attempt.
+export interface TranscriptionAttempt {
+  retryLimit?: number;
+  shutdown?: AbortSignal;
+  released?: () => boolean;
+}
+
+// One line per clip attempt that spends a retry, and one when a clip that
+// needed retries transcribes, so an admin can tell a flaky transcription
+// server from a healthy one without reading pg-boss's tables. Only the
+// error's status and message are logged, never audio or keys.
+function logTranscriptionRetry(
+  segment: { sessionId: string; segmentId: string },
+  retryCount: number,
+  retryLimit: number | undefined,
+  failure: Error,
+): void {
+  const attempt = retryCount + 1;
+  const status = failure instanceof TranscriptionServerError ? ` (status ${failure.status})` : "";
+  let outcome = "";
+  if (retryLimit !== undefined) {
+    outcome =
+      retryCount < retryLimit
+        ? "; pg-boss will retry it"
+        : "; no retries left, so it becomes a gap";
+  }
+  // One line, however many lines the server's error body had.
+  const flat = failure.message.replace(/\s+/g, " ").trim();
+  const message =
+    flat.length > RETRY_LOG_MESSAGE_CHARS ? `${flat.slice(0, RETRY_LOG_MESSAGE_CHARS)}…` : flat;
+  const of = retryLimit === undefined ? "" : ` of ${retryLimit + 1}`;
+  console.warn(
+    `[worker] session ${segment.sessionId} segment ${segment.segmentId} transcription attempt ` +
+      `${attempt}${of} failed${status}${outcome}: ${message}`,
+  );
+}
+
+function logTranscriptionRecovered(segment: SegmentForTranscription, retryCount: number): void {
+  console.log(
+    `[worker] session ${segment.sessionId} segment ${segment.segmentId} transcribed on attempt ` +
+      `${retryCount + 1} after ${retryCount} failed ${retryCount === 1 ? "attempt" : "attempts"}`,
+  );
+}
+
+// Every throw spends one of the clip's attempts, whatever threw (the
+// transcription server, storage or the database), so each is logged here,
+// once. A job a shutdown hands back spends none and is not logged.
 export async function transcribeOne(
   jobId: string,
   payload: TranscribeSegmentJob,
   signal?: AbortSignal,
   retryCount = 0,
+  attempt: TranscriptionAttempt = {},
+): Promise<void> {
+  try {
+    await transcribeClip(jobId, payload, signal, retryCount);
+  } catch (error) {
+    const stoppedByShutdown = signal?.aborted && attempt.shutdown?.aborted;
+    if (!stoppedByShutdown && !attempt.released?.()) {
+      logTranscriptionRetry(payload, retryCount, attempt.retryLimit, asError(error));
+    }
+    throw error;
+  }
+}
+
+async function transcribeClip(
+  jobId: string,
+  payload: TranscribeSegmentJob,
+  signal: AbortSignal | undefined,
+  retryCount: number,
 ): Promise<void> {
   if (payload.jobId !== jobId) {
     throw new UnrecoverableTaskError(`Transcription job id mismatch: ${jobId}`);
@@ -212,6 +286,7 @@ export async function transcribeOne(
       segment.segmentId,
       transcript,
     );
+    if (retryCount > 0) logTranscriptionRecovered(segment, retryCount);
     if (segment.runWaiting) await clearProcessingRunWait(segment.runId);
   } catch (error) {
     const { failure, slowHolds } = slowHold(
@@ -911,19 +986,26 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   const boss = await startJobQueue({ worker: true });
   const active = new ActiveJobs();
 
-  await boss.work<TranscribeSegmentJob>(
+  const transcriptionWork = {
+    batchSize: TRANSCRIPTION_CONCURRENCY,
+    burstWhenBatchFull: true,
+    perJobResults: true,
+    // For each job's own retry limit, in its retry log line.
+    includeMetadata: true,
+  } as const;
+  await boss.work<TranscribeSegmentJob, unknown, typeof transcriptionWork>(
     JOB_QUEUES.transcribeSegment,
-    {
-      batchSize: TRANSCRIPTION_CONCURRENCY,
-      burstWhenBatchFull: true,
-      perJobResults: true,
-    },
+    transcriptionWork,
     async (jobs) => {
       return Promise.all(
         jobs.map(async (job) => {
           try {
             await active.run(JOB_QUEUES.transcribeSegment, job, () =>
-              transcribeOne(job.id, job.data, job.signal, job.retryCount),
+              transcribeOne(job.id, job.data, job.signal, job.retryCount, {
+                retryLimit: job.retryLimit,
+                shutdown: signal,
+                released: () => active.released(JOB_QUEUES.transcribeSegment, job.id),
+              }),
             );
             return { id: job.id, status: "completed" as const };
           } catch (error) {

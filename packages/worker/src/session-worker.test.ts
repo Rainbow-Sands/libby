@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
+  TranscriptionServerError,
   UnrecoverableTaskError,
 } from "./errors.ts";
 
@@ -451,6 +452,13 @@ describe("the recap link notification", () => {
   });
 });
 
+// The retry lines transcribeOne logged, leaving out holds' own warnings.
+function retryLines(): string[] {
+  return warnings.mock.calls
+    .map((call: unknown[]) => String(call[0]))
+    .filter((line: string) => line.includes("transcription attempt"));
+}
+
 describe("transcribeOne", () => {
   const job = { jobId: "job-1", sessionId: "session-1", runId: "run-1", segmentId: "segment-1" };
   const claimed = {
@@ -685,6 +693,164 @@ describe("transcribeOne", () => {
     await expect(transcribeOne("job-1", job, stop.signal)).rejects.toThrow("aborted");
 
     expect(db.interruptProcessingRunWait).not.toHaveBeenCalled();
+  });
+
+  it("logs a retryable failure with the session, segment, attempt and status", async () => {
+    tasks.transcribeSegment.mockRejectedValue(
+      new TranscriptionServerError(500, "Transcription server returned 500 Internal Server Error"),
+    );
+
+    await expect(transcribeOne("job-1", job, undefined, 2, { retryLimit: 11 })).rejects.toThrow(
+      "500",
+    );
+
+    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(String(warnings.mock.calls[0]![0])).toBe(
+      "[worker] session session-1 segment segment-1 transcription attempt 3 of 12 failed " +
+        "(status 500); pg-boss will retry it: " +
+        "Transcription server returned 500 Internal Server Error",
+    );
+  });
+
+  it("says so when a clip's last attempt fails, on one line", async () => {
+    tasks.transcribeSegment.mockRejectedValue(
+      new TranscriptionServerError(
+        500,
+        "Transcription server returned 500:\n<html>\n  oops\n</html>",
+      ),
+    );
+
+    await expect(transcribeOne("job-1", job, undefined, 4, { retryLimit: 4 })).rejects.toThrow(
+      "500",
+    );
+
+    expect(String(warnings.mock.calls[0]![0])).toBe(
+      "[worker] session session-1 segment segment-1 transcription attempt 5 of 5 failed " +
+        "(status 500); no retries left, so it becomes a gap: " +
+        "Transcription server returned 500: <html> oops </html>",
+    );
+  });
+
+  it("logs no retry for a job handed back by a shutdown", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    tasks.transcribeSegment.mockRejectedValue(new Error("This operation was aborted"));
+
+    await expect(
+      transcribeOne("job-1", job, stop.signal, 0, { retryLimit: 11, shutdown: stop.signal }),
+    ).rejects.toThrow("aborted");
+
+    expect(warnings).not.toHaveBeenCalled();
+  });
+
+  it("logs a job whose claim was lost, which spends an attempt", async () => {
+    const lost = new AbortController();
+    lost.abort();
+    tasks.transcribeSegment.mockRejectedValue(new Error("This operation was aborted"));
+
+    await expect(
+      transcribeOne("job-1", job, lost.signal, 0, {
+        retryLimit: 11,
+        shutdown: new AbortController().signal,
+      }),
+    ).rejects.toThrow("aborted");
+
+    expect(String(warnings.mock.calls[0]![0])).toContain("transcription attempt 1 of 12 failed");
+  });
+
+  it("logs when a clip transcribes after a retry, and stays quiet on a first try", async () => {
+    const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+    tasks.transcribeSegment.mockResolvedValue(null);
+
+    await transcribeOne("job-1", job);
+    expect(logs).not.toHaveBeenCalled();
+
+    await transcribeOne("job-1", job, undefined, 2, { retryLimit: 11 });
+    expect(logs).toHaveBeenCalledWith(
+      "[worker] session session-1 segment segment-1 transcribed on attempt 3 after 2 failed attempts",
+    );
+  });
+
+  it("logs a retry spent after the transcript was saved, when ending the wait fails", async () => {
+    db.claimSegmentForTranscription.mockResolvedValue({ ...claimed, runWaiting: true });
+    db.clearProcessingRunWait.mockRejectedValue(new Error("db down"));
+    tasks.transcribeSegment.mockResolvedValue(null);
+
+    await expect(transcribeOne("job-1", job, undefined, 0, { retryLimit: 11 })).rejects.toThrow(
+      "db down",
+    );
+
+    expect(retryLines()).toEqual([
+      "[worker] session session-1 segment segment-1 transcription attempt 1 of 12 failed; " +
+        "pg-boss will retry it: db down",
+    ]);
+  });
+
+  it("logs a retry spent by the database before the clip is claimed", async () => {
+    db.claimSegmentForTranscription.mockRejectedValue(new Error("connection terminated"));
+
+    await expect(transcribeOne("job-1", job, undefined, 1, { retryLimit: 11 })).rejects.toThrow(
+      "connection terminated",
+    );
+
+    expect(retryLines()).toEqual([
+      "[worker] session session-1 segment segment-1 transcription attempt 2 of 12 failed; " +
+        "pg-boss will retry it: connection terminated",
+    ]);
+  });
+
+  it("logs a retry spent when holding the clip fails", async () => {
+    db.waitSegmentTranscription.mockRejectedValue(new Error("deadlock detected"));
+    tasks.transcribeSegment.mockRejectedValue(slow("transcription_busy"));
+
+    await expect(transcribeOne("job-1", job, undefined, 0, { retryLimit: 11 })).rejects.toThrow(
+      "deadlock detected",
+    );
+
+    expect(retryLines()).toHaveLength(1);
+    expect(retryLines()[0]).toContain("deadlock detected");
+  });
+
+  it("logs no retry for a job a shutdown released", async () => {
+    tasks.transcribeSegment.mockRejectedValue(new Error("500 Internal Server Error"));
+
+    await expect(
+      transcribeOne("job-1", job, undefined, 0, { retryLimit: 11, released: () => true }),
+    ).rejects.toThrow("500");
+
+    expect(retryLines()).toEqual([]);
+  });
+
+  it.each([
+    ["an outage", () => refused("transcription_unreachable")],
+    ["a slow answer", () => slow("transcription_busy")],
+    [
+      "the AI settings",
+      () =>
+        new AiConfigurationError("transcription_no_model", "No model is set for Transcription."),
+    ],
+    ["a rejection of the clip itself", () => new UnrecoverableTaskError("413 Content Too Large")],
+  ])("logs no retry for a clip held or dropped for %s", async (_, failure) => {
+    tasks.transcribeSegment.mockRejectedValue(failure());
+
+    await transcribeOne("job-1", job, undefined, 0, { retryLimit: 11 });
+
+    expect(retryLines()).toEqual([]);
+  });
+
+  it("logs a retry for a slow answer past its limit, which spends an attempt", async () => {
+    tasks.transcribeSegment.mockRejectedValue(slow("transcription_busy"));
+
+    await expect(
+      transcribeOne("job-1", { ...job, slowHolds: TRANSCRIPTION_SLOW_HOLD_LIMIT }, undefined, 0, {
+        retryLimit: 11,
+      }),
+    ).rejects.toThrow("times in a row");
+
+    expect(retryLines()).toHaveLength(1);
+    expect(retryLines()[0]).toContain(
+      "transcription attempt 1 of 12 failed; pg-boss will retry it",
+    );
   });
 
   it("still throws the clip's own failure when ending the wait fails", async () => {

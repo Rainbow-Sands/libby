@@ -8,6 +8,7 @@ import type { AiBusy, ResolvedAiModel, SegmentForTranscription } from "@rainbot/
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
+  TranscriptionServerError,
   UnrecoverableTaskError,
 } from "./errors.ts";
 
@@ -100,6 +101,8 @@ test.each([408, 429, 500])("a lone %i is thrown as a retryable error", async (st
   expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
   expect(failure).not.toBeInstanceOf(AiConfigurationError);
   expect((failure as Error).message).toContain(String(status));
+  expect(failure).toBeInstanceOf(TranscriptionServerError);
+  expect(failure).toMatchObject({ status });
 });
 
 test("a second 429 in a row holds the clip as busy, spending no attempt", async () => {
