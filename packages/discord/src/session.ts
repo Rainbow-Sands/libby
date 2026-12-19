@@ -204,8 +204,10 @@ export function attachRecordingSession(
   // not finished uploading yet.
   const listening = new Map<string, ActiveActivation>();
   const activeActivations = new Set<ActiveActivation>();
-  // Segments whose clip is still being recorded, encoded or uploaded.
+  // Segments whose clip is still being recorded, encoded or uploaded, and
+  // the uploads in progress.
   const pendingSegments = new Set<string>();
+  const uploads = new Set<Promise<void>>();
   const registrations = new Set<Promise<boolean>>();
 
   const endSession = (): Promise<void> => {
@@ -219,6 +221,9 @@ export function attachRecordingSession(
       await Promise.allSettled(registrations);
       await beginSessionShutdown(sessionId, runId);
       await finishActiveActivations(activeActivations.values());
+      // An upload retries for longer than the finalize deadline, and closing
+      // the session while one is in progress would leave its clip behind.
+      await Promise.allSettled(uploads);
 
       connection.destroy();
       setActiveSession(guildId, null);
@@ -302,8 +307,16 @@ export function attachRecordingSession(
       ref,
       connection,
       async () => {
-        if (await registered) await completeAudioSegment(sessionId, runId, clipPath, ref);
-        else await rm(clipPath, { force: true });
+        if (!(await registered)) {
+          await rm(clipPath, { force: true });
+          return;
+        }
+        const upload = completeAudioSegment(sessionId, runId, clipPath, ref).finally(() => {
+          uploads.delete(upload);
+          pendingSegments.delete(segmentId);
+        });
+        uploads.add(upload);
+        await upload;
       },
       async (reason) => {
         if (await registered) await discardAudioSegment(sessionId, runId, segmentId, reason);
