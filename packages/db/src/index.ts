@@ -510,7 +510,6 @@ export {
 export {
   AI_BUSY_STALE_MS,
   getAiBusy,
-  isAiBusyHolding,
   listAiBusy,
   updateAiBusy,
   type AiBusy,

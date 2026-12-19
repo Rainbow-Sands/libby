@@ -174,6 +174,7 @@ describe("describeAiBusy", () => {
     busyUntil: new Date("2026-12-18T20:31:00Z"),
     releaseAt: null,
     queuedUntil: null,
+    holding: true,
   };
 
   it("gives one entry per busy provider and job, each with its own held sessions", () => {
@@ -182,7 +183,9 @@ describe("describeAiBusy", () => {
         busy,
         { ...busy, job: "diarization" },
         // A single strike holds nothing and isn't listed.
-        { ...busy, providerId: CLOUD, heldSince: null, busyUntil: null },
+        { ...busy, providerId: CLOUD, heldSince: null, busyUntil: null, holding: false },
+        // Nor is a busy period whose held work has all resumed.
+        { ...busy, providerId: CLOUD, job: "transcription", holding: false },
       ],
       [assign("diarization", GPU), assign("recaps", GPU)],
       [
@@ -272,6 +275,7 @@ describe("describeAiSlow", () => {
       busyUntil: null,
       releaseAt: null,
       queuedUntil: null,
+      holding: true,
     } satisfies AiBusySummary;
     const [view] = describeAiBusy(
       [busy],

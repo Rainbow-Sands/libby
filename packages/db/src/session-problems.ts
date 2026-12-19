@@ -260,8 +260,8 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 //   much work is held behind it. The sessions held for an outage are listed
 //   under that outage, so they add nothing of their own.
 // - Providers busy with too many requests (ai_busy_providers past a single
-//   strike and not stale, isAiBusyHolding), likewise once per provider; the
-//   sessions they hold are listed under them.
+//   strike, not stale and with held work left, aiBusyHoldingSql), likewise
+//   once per provider; the sessions they hold are listed under them.
 // - Providers too slow to answer (slowProvidersSql), likewise once per
 //   provider and job; the sessions they hold are listed under them.
 // - World updates that gave up (listFailedWorldUpdates) and no admin has

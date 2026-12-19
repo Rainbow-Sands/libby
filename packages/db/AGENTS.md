@@ -91,10 +91,15 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   one change at a time under an advisory lock per provider and job, and
   `listAiBusy` lists them (read by the admin failures page). The worker's
   `busy.ts` owns the rules; `listAiSettingsWaits` lists the sessions they
-  hold with `cause: "busy"`. `isAiBusyHolding` (and `aiBusyHoldingSql`, the
-  same rule for `countOpenSessionProblems`) says whether a provider's job is
-  holding work now: past a single strike, and not stale by the worker's
-  `staleBusy` (`AI_BUSY_STALE_MS`).
+  hold with `cause: "busy"`. `aiBusyHoldingSql` (`listAiBusy`'s `holding`,
+  and what `countOpenSessionProblems` counts) says whether a provider's job is
+  holding work now: past a single strike, not stale by the worker's
+  `staleBusy` (`AI_BUSY_STALE_MS`), and with held work left (a held job's
+  turn still ahead, or a run or pending world update waiting on that
+  provider and job that is not a slow hold). The held provider and job
+  pairs are worked out once per query (uncorrelated), helped by partial
+  indexes on `waiting_for`. It only reads, so the row itself keeps the
+  worker's rules and logs.
 - `ai-slow.ts` — work held for a slow provider (a request with no answer
   within its timeout, sent again a minute later without spending an
   attempt). Nothing records the provider, and the work waits under the busy
@@ -122,7 +127,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `countOpenSessionProblems` also counts sessions held for the AI settings,
   once each and not when already failed or stuck, and each provider outage
   (`ai_outages`) once, however many sessions it holds, each busy provider
-  holding work (`isAiBusyHolding`) once likewise, and each failed world
+  holding work (`aiBusyHoldingSql`) once likewise, and each failed world
   update (`listFailedWorldUpdates`) no admin has marked handled.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run and session rows. `restartStuckRun` queues a

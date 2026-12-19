@@ -7,8 +7,6 @@ const db = vi.hoisted(() => ({
   aiHeldJob: (reason: string) => reason.split("_")[0],
   isAiOutageWait: (reason: string | null) => reason?.endsWith("_unreachable") ?? false,
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
-  // The real rule, without its staleness (tested in @rainbot/db).
-  isAiBusyHolding: (busy: { heldSince: Date | null }) => busy.heldSince !== null,
   listAiAssignments: vi.fn(),
   listAiBusy: vi.fn(),
   listAiOutages: vi.fn(),
@@ -357,6 +355,7 @@ describe("sessions on hold for the AI settings", () => {
     busyUntil: new Date(Date.now() + 60 * 1000),
     releaseAt: null,
     queuedUntil: null,
+    holding: true,
   };
   const busyWait = {
     ...wait,
@@ -387,7 +386,7 @@ describe("sessions on hold for the AI settings", () => {
     db.listAiBusy.mockResolvedValue([
       busyProvider,
       // A single strike holds nothing and isn't listed.
-      { ...busyProvider, providerId: "p3", heldSince: null, busyUntil: null },
+      { ...busyProvider, providerId: "p3", heldSince: null, busyUntil: null, holding: false },
     ]);
     db.listAiOutages.mockResolvedValue([outage]);
     db.listAiSettingsWaits.mockResolvedValue([wait, outageWait, busyWait]);

@@ -337,6 +337,13 @@
       "when": 1797663401444,
       "tag": "0047_waiting_reason_since",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797663838904,
+      "tag": "0048_waiting_for_indexes",
+      "breakpoints": true
     }
   ]
 }

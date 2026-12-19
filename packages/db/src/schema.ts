@@ -328,6 +328,10 @@ export const processingRuns = pgTable(
   (t) => [
     index("processing_runs_status_idx").on(t.status),
     index("processing_runs_session_idx").on(t.sessionId),
+    // Held runs, for the failures page and its badge (aiBusyHoldingSql).
+    index("processing_runs_waiting_for_idx")
+      .on(t.waitingFor)
+      .where(sql`${t.waitingFor} is not null`),
     check("processing_runs_kind_check", oneOf(t.kind, PROCESSING_RUN_KINDS)),
     check("processing_runs_status_check", oneOf(t.status, PROCESSING_RUN_STATUSES)),
     check("processing_runs_waiting_for_check", oneOf(t.waitingFor, AI_WAIT_REASONS)),
@@ -583,6 +587,10 @@ export const worldUpdates = pgTable(
   },
   (t) => [
     index("world_updates_campaign_idx").on(t.campaignId),
+    // Held world updates, likewise.
+    index("world_updates_waiting_for_idx")
+      .on(t.waitingFor)
+      .where(sql`${t.waitingFor} is not null`),
     check("world_updates_status_check", oneOf(t.status, WORLD_UPDATE_STATUSES)),
     check("world_updates_waiting_for_check", oneOf(t.waitingFor, AI_WAIT_REASONS)),
   ],

@@ -1,0 +1,2 @@
+CREATE INDEX "processing_runs_waiting_for_idx" ON "processing_runs" USING btree ("waiting_for") WHERE "processing_runs"."waiting_for" is not null;--> statement-breakpoint
+CREATE INDEX "world_updates_waiting_for_idx" ON "world_updates" USING btree ("waiting_for") WHERE "world_updates"."waiting_for" is not null;

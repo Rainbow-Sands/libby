@@ -129,7 +129,7 @@ for workspace-wide conventions.
   titled with both ("Home GPU · Transcription"), a provider down for two jobs
   shows two entries, and the badge counts one per provider and job.
   Providers too busy to take more requests (`listAiBusy`, those
-  `isAiBusyHolding`) show the same way under "Busy AI service", with since
+  `holding`: with held work left) show the same way under "Busy AI service", with since
   when, when the next request goes and the sessions each job holds, and the
   sessions held for them (`cause: "busy"`) below; no action, counted once
   each, and never beside the same session's failure or stuck run.
