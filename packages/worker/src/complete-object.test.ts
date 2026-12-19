@@ -1,11 +1,13 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { sessionLedgerSchema, type ResolvedAiModel, type SessionLedger } from "@rainbot/db";
 import { completeObject } from "./summarization-inference.ts";
 
 const requests: Record<string, any>[] = [];
 let reply = "";
+// The reply is streamed in pieces of this many characters; 0 sends it whole.
+let chunkSize = 0;
 let server: Server;
 let baseUrl = "";
 
@@ -17,9 +19,13 @@ beforeAll(async () => {
       requests.push(JSON.parse(body));
       res.writeHead(200, { "content-type": "text/event-stream" });
       const chunk = { id: "1", object: "chat.completion.chunk", created: 0, model: "qwen" };
-      res.write(
-        `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: reply } }] })}\n\n`,
-      );
+      const size = chunkSize || reply.length;
+      for (let at = 0; at < reply.length; at += size) {
+        const content = reply.slice(at, at + size);
+        res.write(
+          `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { role: "assistant", content } }] })}\n\n`,
+        );
+      }
       res.write(
         `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } })}\n\n`,
       );
@@ -82,4 +88,36 @@ test("a response with the wrong field names fails validation", async () => {
   await expect(
     completeObject(target(), "prompt", "system", schema, "session_ledger"),
   ).rejects.toThrow();
+});
+
+test("a long streamed response is not parsed again for every piece", async () => {
+  // A four-hour session's ledger is tens of thousands of tokens. Reparsing
+  // everything received so far on each token is quadratic: in the soak test
+  // the worker grew to over 850 MB during one world update.
+  reply = JSON.stringify({
+    ...ledger,
+    events: Array.from({ length: 200 }, (_, index) => ({
+      at: `1:${String(index % 60).padStart(2, "0")}:00`,
+      summary: `Event ${index}: the party argued with Captain Rusk about the drowned bell.`,
+    })),
+  });
+  chunkSize = 4;
+  const pieces = Math.ceil(reply.length / chunkSize);
+  const parse = vi.spyOn(JSON, "parse");
+  try {
+    const result = await completeObject(target(), "prompt", "system", schema, "session_ledger");
+    expect(result.object.events).toHaveLength(200);
+    expect(pieces).toBeGreaterThan(4000);
+    // Leaving out the request and each piece's event, the reply should be
+    // parsed about once; reparsing the response so far on every piece would
+    // parse about pieces × length / 2 characters.
+    const parsed = parse.mock.calls
+      .map(([text]) => String(text))
+      .filter((text) => !text.includes('"chat.completion.chunk"') && !text.includes('"messages"'))
+      .reduce((total, text) => total + text.length, 0);
+    expect(parsed).toBeLessThan(reply.length * 5);
+  } finally {
+    parse.mockRestore();
+    chunkSize = 0;
+  }
 });
