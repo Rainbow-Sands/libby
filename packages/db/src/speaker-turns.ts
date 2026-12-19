@@ -24,13 +24,58 @@ export interface ClipPlanOptions {
 
 const CLIP_DEFAULTS: ClipPlanOptions = { maxGap: 1, maxLength: 30, minLength: 0.6 };
 
+function turnLength(turn: DetectedTurn): number {
+  return turn.end - turn.start;
+}
+
+// Gives every moment of the recording to one speaker. Models such as
+// Sortformer report overlapping turns when two people talk at once; cutting
+// both would transcribe the same words twice. Where turns overlap, the
+// moment goes to the longest of them (the earliest on a tie), so an "mm-hm"
+// under someone's long turn stays in theirs, and at a handover the overlap
+// stays with whoever held the floor longer.
+export function separateTurns(turns: DetectedTurn[]): DetectedTurn[] {
+  const valid = turns.filter((turn) => turn.end > turn.start);
+  const order = valid.toSorted((a, b) => a.start - b.start);
+  const position = new Map(order.map((turn, index) => [turn, index]));
+  const better = (a: DetectedTurn, b: DetectedTurn) =>
+    turnLength(a) > turnLength(b) ||
+    (turnLength(a) === turnLength(b) && position.get(a)! < position.get(b)!);
+  const bounds = [...new Set(valid.flatMap((turn) => [turn.start, turn.end]))].toSorted(
+    (a, b) => a - b,
+  );
+  const result: DetectedTurn[] = [];
+  let active: DetectedTurn[] = [];
+  let next = 0;
+  let owner: DetectedTurn | null = null;
+  for (let index = 0; index < bounds.length - 1; index++) {
+    const from = bounds[index]!;
+    const to = bounds[index + 1]!;
+    active = active.filter((turn) => turn.end > from);
+    while (next < order.length && order[next]!.start <= from) active.push(order[next++]!);
+    const covering = active.filter((turn) => turn.start <= from && turn.end >= to);
+    const best = covering.reduce<DetectedTurn | null>(
+      (top, turn) => (!top || better(turn, top) ? turn : top),
+      null,
+    );
+    const last = result.at(-1);
+    if (best && best === owner && last && last.end === from) {
+      last.end = to;
+    } else if (best) {
+      result.push({ speaker: best.speaker, start: from, end: to });
+    }
+    owner = best;
+  }
+  return result;
+}
+
 export function planClips(
   turns: DetectedTurn[],
   options: Partial<ClipPlanOptions> = {},
 ): PlannedClip[] {
   const { maxGap, maxLength, minLength } = { ...CLIP_DEFAULTS, ...options };
   const merged: PlannedClip[] = [];
-  for (const turn of turns.toSorted((a, b) => a.start - b.start)) {
+  for (const turn of separateTurns(turns)) {
     if (turn.end <= turn.start) continue;
     const last = merged.at(-1);
     if (

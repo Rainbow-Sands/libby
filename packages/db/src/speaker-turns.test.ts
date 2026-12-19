@@ -5,11 +5,64 @@ import {
   meanEmbedding,
   pickSamples,
   planClips,
+  separateTurns,
   speakerTimeline,
 } from "./speaker-turns.ts";
 import type { TranscriptSegment } from "./transcript.ts";
 
+describe("separateTurns", () => {
+  it("gives overlapping speech to one speaker", () => {
+    expect(
+      separateTurns([
+        { speaker: "speaker_0", start: 0, end: 12.4 },
+        // A handover: both talk from 11 to 12.4.
+        { speaker: "speaker_1", start: 11, end: 18 },
+        // An "mm-hm" under speaker_1's turn.
+        { speaker: "speaker_2", start: 14, end: 14.6 },
+        { speaker: "speaker_2", start: 19, end: 25 },
+      ]),
+    ).toEqual([
+      { speaker: "speaker_0", start: 0, end: 12.4 },
+      { speaker: "speaker_1", start: 12.4, end: 18 },
+      { speaker: "speaker_2", start: 19, end: 25 },
+    ]);
+  });
+
+  it("leaves turns that don't overlap as they are", () => {
+    const turns = [
+      { speaker: "a", start: 0, end: 2 },
+      { speaker: "b", start: 2, end: 3 },
+      { speaker: "a", start: 4, end: 9 },
+    ];
+    expect(separateTurns(turns)).toEqual(turns);
+  });
+
+  it("keeps the earlier turn when two of the same length overlap", () => {
+    expect(
+      separateTurns([
+        { speaker: "b", start: 1, end: 3 },
+        { speaker: "a", start: 0, end: 2 },
+      ]),
+    ).toEqual([
+      { speaker: "a", start: 0, end: 2 },
+      { speaker: "b", start: 2, end: 3 },
+    ]);
+  });
+});
+
 describe("planClips", () => {
+  it("never cuts the same moment twice when turns overlap", () => {
+    const clips = planClips([
+      { speaker: "speaker_0", start: 0, end: 12.4 },
+      { speaker: "speaker_1", start: 11, end: 18 },
+      { speaker: "speaker_0", start: 17.5, end: 25 },
+    ]);
+    for (const [index, clip] of clips.entries()) {
+      expect(clip.start).toBeGreaterThanOrEqual(clips[index - 1]?.end ?? 0);
+    }
+    expect(clips.map((clip) => clip.speaker)).toEqual(["speaker_0", "speaker_1", "speaker_0"]);
+  });
+
   it("joins a speaker's turns across short pauses", () => {
     const clips = planClips([
       { start: 0, end: 2, speaker: "A" },

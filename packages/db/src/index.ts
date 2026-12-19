@@ -484,6 +484,7 @@ export {
   meanEmbedding,
   pickSamples,
   planClips,
+  separateTurns,
   speakerLabel,
   speakerTimeline,
   type ClipPlanOptions,

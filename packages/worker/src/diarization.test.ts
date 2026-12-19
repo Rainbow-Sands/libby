@@ -120,10 +120,15 @@ describe("parseDiarization", () => {
   });
 });
 
+const never = () => false;
+
 describe("requestDiarization", () => {
   let server: http.Server;
   let base = "";
   let reply: (req: http.IncomingMessage, body: string, res: http.ServerResponse) => void;
+  // Routes the server says aren't there before reading any upload.
+  let missing: (url: string) => boolean = never;
+  const uploads: string[] = [];
   let directory = "";
   let wav = "";
 
@@ -131,7 +136,19 @@ describe("requestDiarization", () => {
     server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (chunk: Buffer) => chunks.push(chunk));
-      req.on("end", () => reply(req, Buffer.concat(chunks).toString("latin1"), res));
+      req.on("end", () => {
+        uploads.push(req.url ?? "");
+        reply(req, Buffer.concat(chunks).toString("latin1"), res);
+      });
+    });
+    server.on("checkContinue", (req, res) => {
+      if (missing(req.url ?? "")) {
+        res.writeHead(404);
+        res.end("404 page not found");
+        return;
+      }
+      res.writeContinue();
+      server.emit("request", req, res);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
@@ -146,9 +163,15 @@ describe("requestDiarization", () => {
   afterEach(() => {
     models.target = null;
     busy.row = null;
+    missing = never;
+    uploads.length = 0;
   });
 
-  const target = () => ({ ...model, endpoint: `${base}/audio/transcriptions`, recovering: false });
+  const target = () => ({
+    ...model,
+    endpoints: [`${base}/audio/transcriptions`],
+    recovering: false,
+  });
 
   it("streams the WAV after the model, and reads the turns", async () => {
     let seen = "";
@@ -213,7 +236,7 @@ describe("requestDiarization", () => {
     };
     await expect(requestDiarization(wav, target())).rejects.toBeInstanceOf(UnrecoverableTaskError);
 
-    const closed = { ...target(), endpoint: "http://127.0.0.1:1/v1/audio/transcriptions" };
+    const closed = { ...target(), endpoints: ["http://127.0.0.1:1/v1/audio/transcriptions"] };
     await expect(requestDiarization(wav, closed)).rejects.toMatchObject({
       name: "AiServiceUnavailableError",
       reason: "diarization_unreachable",
@@ -274,8 +297,60 @@ describe("requestDiarization", () => {
     });
     models.target = model;
     await expect(diarizationModel("campaign-1")).resolves.toMatchObject({
-      endpoint: "http://audio.test/v1/audio/transcriptions",
+      endpoints: [
+        "http://audio.test/v1/batches/transcriptions",
+        "http://audio.test/upstream/nemotron-3-diar/v1/batches/transcriptions",
+        "http://audio.test/v1/audio/transcriptions",
+      ],
       recovering: false,
     });
+  });
+
+  it("finds audio.cpp's batch route behind llama-swap, uploading only to it", async () => {
+    // llama-swap at its /v1: only the passthrough reaches audio.cpp's batch
+    // route, which answers Nemotron's turns (overlapping, in samples).
+    missing = (url) => !url.startsWith("/upstream/nemotron-3-diar/");
+    reply = (_req, _body, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        'data: {"type":"batch.transcription.result","index":0,"text":"","speaker_turns":[' +
+          '{"start_sample":0,"end_sample":32000,"speaker_id":"speaker_0","confidence":0.99},' +
+          '{"start_sample":24000,"end_sample":48000,"speaker_id":"speaker_1","confidence":0.9}' +
+          '],"sample_rate":16000}\n\n' +
+          'data: {"type":"batch.transcription.done","result_count":1}\n\ndata: [DONE]\n\n',
+      );
+    };
+    models.target = { ...model, provider: { ...model.provider, baseUrl: base } };
+    const found = await diarizationModel("campaign-1");
+    await expect(requestDiarization(wav, found)).resolves.toEqual([
+      { speaker: "speaker_0", start: 0, end: 2 },
+      { speaker: "speaker_1", start: 1.5, end: 3 },
+    ]);
+    expect(uploads).toEqual(["/upstream/nemotron-3-diar/v1/batches/transcriptions"]);
+    // The next session goes straight there.
+    const again = await diarizationModel("campaign-1");
+    expect(again.endpoints[0]).toBe(
+      `${base.replace(/\/v1$/, "")}/upstream/nemotron-3-diar/v1/batches/transcriptions`,
+    );
+  });
+
+  it("asks an OpenAI-style server last, and waits when no route answers", async () => {
+    missing = (url) => url.endsWith("/batches/transcriptions");
+    reply = (_req, _body, res) => {
+      res.writeHead(404);
+      res.end("no such model");
+    };
+    const all = {
+      ...target(),
+      endpoints: [
+        `${base}/batches/transcriptions`,
+        `${base}/upstream/x/v1/batches/transcriptions`,
+        `${base}/audio/transcriptions`,
+      ],
+    };
+    await expect(requestDiarization(wav, all)).rejects.toMatchObject({
+      reason: "diarization_unsupported",
+    });
+    expect(uploads).toEqual(["/v1/audio/transcriptions"]);
   });
 });

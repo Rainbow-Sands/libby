@@ -151,15 +151,37 @@ export function transcriptionEndpoint(provider: AiProviderConnection): string {
   return `${baseURL}/audio/transcriptions`;
 }
 
-// Where speaker detection sends a recording: the OpenAI audio transcription
-// route, which audio.cpp's server answers with speaker turns for a
-// diarization model, and which llama-swap routes by the form's model field.
-export function diarizationEndpoint(provider: AiProviderConnection): string {
+// Where speaker detection sends a recording, in the order they are tried
+// (a 404 or 405 moves on to the next):
+// 1. <base URL>/batches/transcriptions, audio.cpp's batch route, which
+//    answers a diarization model with speaker turns. This is the one to use
+//    with a base URL that already points at one model, such as llama-swap's
+//    http://llama-swap:8080/upstream/nemotron-3-diar/v1.
+// 2. The same route through llama-swap's passthrough for the model, when the
+//    base URL is llama-swap's own /v1. llama-swap routes only the OpenAI
+//    routes itself, and its OpenAI route refuses an answer with no text.
+// 3. <base URL>/audio/transcriptions, for OpenAI-style servers that answer
+//    with diarized_json, and audio.cpp's streaming diarization models.
+export function diarizationEndpoints(provider: AiProviderConnection, model: string): string[] {
   const baseURL = providerBaseUrl(provider);
   if (provider.kind === "anthropic" || !baseURL) {
     throw new Error(`Provider ${provider.name} can't find speakers in audio`);
   }
-  return `${baseURL}/audio/transcriptions`;
+  const endpoints = [`${baseURL}/batches/transcriptions`];
+  const url = new URL(baseURL);
+  const prefix = url.pathname.replace(/\/v1$/, "");
+  if (prefix !== url.pathname && !prefix.includes("/upstream/")) {
+    endpoints.push(
+      `${url.origin}${prefix}/upstream/${encodeURIComponent(model)}/v1/batches/transcriptions`,
+    );
+  }
+  endpoints.push(`${baseURL}/audio/transcriptions`);
+  return endpoints;
+}
+
+// What the outage probe asks when speaker detection can't reach its server.
+export function diarizationEndpoint(provider: AiProviderConnection): string {
+  return diarizationEndpoints(provider, "")[0]!;
 }
 
 // Where a voice goes to become a speaker embedding: audio.cpp's generic task

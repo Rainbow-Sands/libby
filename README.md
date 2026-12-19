@@ -344,15 +344,29 @@ name each voice on the session's **Who's who** page before the recap is
 written. Everything runs on your own servers; no third-party account is
 needed.
 
-Speaker detection posts the WAV to the provider's
-`<base URL>/audio/transcriptions` with `stream=true`. That is how
-[audio.cpp](https://github.com/0xShug0/audio.cpp)'s `audiocpp_server` serves a
-diarization model, and llama-swap routes it by model name like Whisper. The
-reader also takes OpenAI's `diarized_json` segments. A tested setup is
-`audio-cpp/Nemotron-3-Diarization-GGUF` (NVIDIA Sortformer, up to eight
-speakers, OpenMDW licence) as an audio.cpp model with `"task": "diar"`. Until a
-model is picked, uploads wait with an "On hold" notice and carry on once one
-is.
+Speaker detection is served by
+[audio.cpp](https://github.com/0xShug0/audio.cpp)'s `audiocpp_server`, usually
+behind llama-swap. A tested model is `audio-cpp/Nemotron-3-Diarization-GGUF`
+(NVIDIA Sortformer, up to eight speakers, OpenMDW licence), set up in audio.cpp
+with `"task": "diar"`. To use it, pick it in Admin › AI providers:
+
+| Setting                   | Value                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| Provider                  | your llama-swap provider (OpenAI-compatible), base URL `http://llama-swap:8080/v1` |
+| Speaker detection › model | the model's name in llama-swap, such as `nemotron-3-diar`                          |
+
+The same provider that serves Whisper works; nothing else needs setting.
+Libby posts the WAV to audio.cpp's batch route,
+`<base URL>/batches/transcriptions`. llama-swap only routes the OpenAI routes
+itself, so behind its `/v1` Libby goes through its passthrough,
+`/upstream/<model>/v1/batches/transcriptions`. A provider whose base URL
+already points at one model, such as
+`http://llama-swap:8080/upstream/nemotron-3-diar/v1`, or at audio.cpp directly,
+works too. Last, Libby tries `<base URL>/audio/transcriptions`, for servers
+that answer with OpenAI's `diarized_json`. Where two people talk at once, the
+overlap goes to whichever of them has the longer turn, so nothing is
+transcribed twice. Until a model is picked, uploads wait with an "On hold"
+notice and carry on once one is.
 
 **Voice memory** is optional. Pick a **Voice memory** model and Libby embeds
 each detected voice, so Who's who suggests the member whose voice it matched
