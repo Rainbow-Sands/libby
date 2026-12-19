@@ -257,6 +257,9 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
   // queues rely on keeping finished rows for days: resending a job under the
   // id it already had is skipped (see enqueueMissingRunJobs). Queries over the
   // job table must look it up once per query (liveRunJobSql), not per row.
+  // That lookup is still a full scan of the job table, linear in the jobs
+  // kept (about 190 ms at 2 million), and the admin badge runs it on every
+  // admin page: raise deleteAfterSeconds only with that in mind.
   boss = new PgBoss({
     connectionString: pgConnectionString(connectionString),
     migrate: false,

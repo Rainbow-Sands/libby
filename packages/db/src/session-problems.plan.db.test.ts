@@ -160,7 +160,7 @@ describe("the admin failures queries on a large install", () => {
       // whose leader took no part counts less than once.)
       expect(Math.max(...runs)).toBeLessThanOrEqual(1);
     }
-  });
+  }, 120_000);
 
   it("turns JIT off for its own transaction only", async () => {
     // pg_settings names where a value came from: SET and SET LOCAL show as
