@@ -15,7 +15,11 @@ import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { restartStuckRun } from "./stuck-runs.ts";
-import { createRoomRecordingSession, waitSpeakerDetection } from "./speakers.ts";
+import {
+  completeSpeakerDetection,
+  createRoomRecordingSession,
+  waitSpeakerDetection,
+} from "./speakers.ts";
 import { LostHoldMemo, lostHolds, runsWithoutLiveJob } from "./stuck-run-check.ts";
 import {
   artifactWrite,
@@ -256,6 +260,38 @@ async function quiet(recording: { sessionId: string; runId: string }) {
     .where(eq(sessionSegments.sessionId, recording.sessionId));
 }
 
+// A room recording whose voices were found: three clips, one per speaker.
+async function detectedRoom(id: string) {
+  const campaignId = await createCampaign();
+  const runId = await createRoomRecordingSession({
+    id,
+    campaignId,
+    startedAt: new Date(Date.now() - 4 * 60 * 60 * 1000),
+    recordingObjectKey: `uploads/${id}.ogg`,
+    expectedSpeakers: 3,
+  });
+  const start = Date.now() - 4 * 60 * 60 * 1000;
+  const at = (seconds: number) => new Date(start + seconds * 1000).toISOString();
+  const speakers = [1, 2, 3].map((n) => ({
+    label: `speaker:${n}`,
+    position: n,
+    talkSeconds: 10,
+    turns: [[n * 10, n * 10 + 9]] as [number, number][],
+    samples: [],
+    embedding: null,
+  }));
+  const clips = [1, 2, 3].map((n) => ({
+    segmentId: `turn-0000${n}`,
+    audioObjectKey: `audio/${id}-${n}.ogg`,
+    timestamp: at(n * 10),
+    endedAt: at(n * 10 + 9),
+    label: `speaker:${n}`,
+    username: `Speaker ${n}`,
+  }));
+  expect(await completeSpeakerDetection(id, runId, speakers, clips)).toBe(true);
+  return { sessionId: id, runId, campaignId };
+}
+
 describe("a stalled session players and DMs see", () => {
   it("says a moving run has not stalled", async () => {
     const recording = await closedSession();
@@ -433,5 +469,28 @@ describe("a stalled session players and DMs see", () => {
     expect(await stuckRuns()).toEqual([]);
     // The held run keeps its wait, so it reads as on hold again.
     expect((await holds(held)).page).toBe("transcription_no_model");
+  });
+
+  // Players taking hours over Who's who: every clip is transcribed and the
+  // barrier holds the run, with no job, until the voices are named.
+  it("says a room recording waiting on Who's who has not stalled, however long it waits", async () => {
+    const room = await detectedRoom("room-names");
+    for (const n of [1, 2, 3]) await transcribeClip(room.sessionId, `turn-0000${n}`);
+    await quiet(room);
+    await loseJobs(room.runId);
+
+    expect((await getSessionDetail(room.sessionId))?.status).toBe("transcribing");
+    expect(await stalls(room)).toEqual(everywhere(false));
+    expect(await stuckRuns()).toEqual([]);
+  });
+
+  it("says a room recording with clips still to transcribe has stalled once quiet", async () => {
+    const room = await detectedRoom("room-clips");
+    await transcribeClip(room.sessionId, "turn-00001");
+    await quiet(room);
+    await loseJobs(room.runId);
+
+    expect(await stalls(room)).toEqual(everywhere(true));
+    expect(await stuckRuns()).toEqual([room.runId]);
   });
 });

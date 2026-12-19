@@ -2,6 +2,7 @@ import { inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import { RUN_JOB_QUEUES, SPEAKER_DETECTION_QUEUES, liveRunJobSql } from "./jobs.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import { barrierWaitingOnClipsSql, speakersPendingSql } from "./transcription.ts";
 
 // The one rule for when a session's active run has stopped, shared by the
 // admin failures page (session-problems.ts) and the pages players and DMs
@@ -44,12 +45,19 @@ export function runActivitySql(): SQL {
 //
 // A regeneration of a finished session leaves it done while its run works
 // (laterRunSessionStatus), so done counts too.
+//
+// A room recording whose clips are all transcribed but whose voices nobody
+// has named yet is quiet on purpose: the transcription barrier holds it, with
+// no job, until Who's who is saved (speakersPending). It is waiting on the
+// players, not stopped, however long they take.
 export function quietActiveRunSql(activityAt: SQL): SQL {
   const s = sessions;
   const r = processingRuns;
   return sql`${s.status} in ('detecting', 'transcribing', 'summarizing', 'done')
         and ${r.status} not in ('recording', 'done', 'failed')
-        and ${activityAt} < now() - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})`;
+        and ${activityAt} < now() - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
+        and not (${r.status} = 'transcribing' and ${speakersPendingSql()}
+          and not ${barrierWaitingOnClipsSql()})`;
 }
 
 // Whether a quiet run (quietActiveRunSql) in scope as processing_runs still
