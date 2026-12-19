@@ -14,5 +14,9 @@ process.on("unhandledRejection", (reason) => {
 await startJobQueue();
 await registerCommands();
 const { bot } = await startBot();
-await recoverSessions(bot);
+// recoverSessions handles each session's errors itself; this catch keeps any
+// it missed from exiting the process, which would restart into the same error.
+await recoverSessions(bot).catch((error: unknown) => {
+  console.error("[recovery] session recovery failed:", error);
+});
 startReminderScheduler(bot);

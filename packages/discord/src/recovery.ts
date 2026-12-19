@@ -1,8 +1,37 @@
-import type { Client, VoiceBasedChannel } from "discord.js";
-import { getRecoverableSessionsForGuild, type RecoverableSessionStatus } from "@rainbot/db";
+import { getVoiceConnection } from "@discordjs/voice";
+import type { Client, Guild, VoiceBasedChannel } from "discord.js";
+import {
+  failProcessingRun,
+  getRecoverableSessionsForGuild,
+  type RecoverableSession,
+  type RecoverableSessionStatus,
+} from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
 import { attachRecordingSession } from "./session.ts";
+import { getActiveSession } from "./recording.ts";
 import { removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
+
+// A session whose recovery throws is retried in the background with backoff,
+// so a database or storage outage at startup doesn't lose it and doesn't hold
+// up the other sessions. Once every retry has failed its run is marked failed,
+// so later startups don't hit the same error and crash-loop the bot for every
+// guild.
+const RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000];
+
+export interface RecoverSessionsOptions {
+  retryDelaysMs?: readonly number[];
+}
+
+export interface RecoveryResult {
+  // Settles once every background retry has finished. Never rejects.
+  retries: Promise<void>;
+}
+
+interface RecoveryState {
+  // Set once attaching to voice has failed: later attempts end the session
+  // instead of joining voice again.
+  endInsteadOfResume: boolean;
+}
 
 async function closeRecoveredSession(
   sessionId: string,
@@ -18,48 +47,150 @@ async function closeRecoveredSession(
   }
 }
 
-export async function recoverSessions(bot: Client): Promise<void> {
-  console.log("Recovering active sessions from Postgres.");
+async function recoverSession(
+  bot: Client,
+  guild: Guild,
+  session: RecoverableSession,
+  state: RecoveryState,
+): Promise<void> {
+  // saveUnsavedClips handles each clip's own errors; a clip that still can't
+  // be saved keeps its file and doesn't stop the session's recovery.
+  const segmentCount = await saveUnsavedClips(session.id, session.runId, session.sessionDir);
+  const close = () =>
+    closeRecoveredSession(session.id, session.runId, session.status, session.sessionDir);
 
-  for (const [guildId, guild] of bot.guilds.cache) {
-    for (const session of await getRecoverableSessionsForGuild(guildId)) {
-      const segmentCount = await saveUnsavedClips(session.id, session.runId, session.sessionDir);
+  if (session.status === "closing") {
+    console.log(`[recovery] completing shutdown for session ${session.id}`);
+    await close();
+    return;
+  }
+  if (state.endInsteadOfResume) {
+    console.log(`[recovery] ending session ${session.id} after it could not be resumed`);
+    await close();
+    return;
+  }
 
-      if (session.status === "closing") {
-        console.log(`[recovery] completing shutdown for session ${session.id}`);
-        await closeRecoveredSession(session.id, session.runId, session.status, session.sessionDir);
-        continue;
-      }
+  const channel = guild.channels.cache.get(session.channelId);
+  if (!channel?.isVoiceBased()) {
+    console.log(`[recovery] channel ${session.channelId} not found, ending session`);
+    await close();
+    return;
+  }
 
-      const channel = guild.channels.cache.get(session.channelId);
-      if (!channel?.isVoiceBased()) {
-        console.log(`[recovery] channel ${session.channelId} not found, ending session`);
-        await closeRecoveredSession(session.id, session.runId, session.status, session.sessionDir);
-        continue;
-      }
+  const voiceChannel = channel as VoiceBasedChannel;
+  const humanCount = [...voiceChannel.members.values()].filter((member) => !member.user.bot).length;
+  if (humanCount === 0) {
+    console.log(`[recovery] channel empty for session ${session.id}, ending session`);
+    await close();
+    return;
+  }
 
-      const voiceChannel = channel as VoiceBasedChannel;
-      const humanCount = [...voiceChannel.members.values()].filter(
-        (member) => !member.user.bot,
-      ).length;
-      if (humanCount === 0) {
-        console.log(`[recovery] channel empty for session ${session.id}, ending session`);
-        await closeRecoveredSession(session.id, session.runId, session.status, session.sessionDir);
-        continue;
-      }
+  console.log(`[recovery] resuming session ${session.id} in guild ${guild.id}`);
+  try {
+    attachRecordingSession(
+      bot,
+      voiceChannel,
+      guild.id,
+      session.channelId,
+      session.id,
+      session.runId,
+      session.sessionDir,
+      segmentCount,
+      session.startedAt,
+    );
+  } catch (error) {
+    console.error(`[recovery] could not resume session ${session.id}, ending it:`, error);
+    state.endInsteadOfResume = true;
+    // A session that got as far as registering itself owns its shutdown.
+    const attached = getActiveSession(guild.id);
+    if (attached) {
+      await attached.end();
+      return;
+    }
+    getVoiceConnection(guild.id)?.destroy();
+    await close();
+  }
+}
 
-      console.log(`[recovery] resuming session ${session.id} in guild ${guildId}`);
-      attachRecordingSession(
-        bot,
-        voiceChannel,
-        guildId,
-        session.channelId,
-        session.id,
-        session.runId,
-        session.sessionDir,
-        segmentCount,
-        session.startedAt,
-      );
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function logFailure(session: RecoverableSession, guildId: string, attempt: string, error: unknown) {
+  console.error(
+    `[recovery] attempt ${attempt} failed for session ${session.id} (run ${session.runId}, guild ${guildId}):`,
+    error,
+  );
+}
+
+// Never rejects. Runs after the first attempt failed.
+async function retrySession(
+  bot: Client,
+  guild: Guild,
+  session: RecoverableSession,
+  state: RecoveryState,
+  firstError: unknown,
+  retryDelaysMs: readonly number[],
+): Promise<void> {
+  const attempts = retryDelaysMs.length + 1;
+  let lastError = firstError;
+  for (const [index, delayMs] of retryDelaysMs.entries()) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    try {
+      await recoverSession(bot, guild, session, state);
+      console.log(`[recovery] recovered session ${session.id} on attempt ${index + 2}`);
+      return;
+    } catch (error) {
+      lastError = error;
+      logFailure(session, guild.id, `${index + 2}/${attempts}`, error);
     }
   }
+
+  try {
+    await failProcessingRun(
+      session.runId,
+      `Session could not be recovered after a restart: ${errorMessage(lastError)}`,
+    );
+    console.error(
+      `[recovery] gave up on session ${session.id} (run ${session.runId}) and marked it failed; ` +
+        `any clips not yet uploaded remain in ${session.sessionDir}`,
+    );
+  } catch (error) {
+    console.error(
+      `[recovery] could not mark session ${session.id} (run ${session.runId}) failed:`,
+      error,
+    );
+  }
+}
+
+// Never rejects, so one bad session or guild can't stop the bot from starting.
+// Each session gets one attempt before this resolves; sessions that fail are
+// retried in the background (see `retries`).
+export async function recoverSessions(
+  bot: Client,
+  { retryDelaysMs = RETRY_DELAYS_MS }: RecoverSessionsOptions = {},
+): Promise<RecoveryResult> {
+  console.log("Recovering active sessions from Postgres.");
+  const retries: Promise<void>[] = [];
+
+  for (const [guildId, guild] of bot.guilds.cache) {
+    let sessions: RecoverableSession[];
+    try {
+      sessions = await getRecoverableSessionsForGuild(guildId);
+    } catch (error) {
+      console.error(`[recovery] could not load sessions for guild ${guildId}:`, error);
+      continue;
+    }
+    for (const session of sessions) {
+      const state: RecoveryState = { endInsteadOfResume: false };
+      try {
+        await recoverSession(bot, guild, session, state);
+      } catch (error) {
+        logFailure(session, guildId, `1/${retryDelaysMs.length + 1}`, error);
+        retries.push(retrySession(bot, guild, session, state, error, retryDelaysMs));
+      }
+    }
+  }
+
+  return { retries: Promise.all(retries).then(() => undefined) };
 }
