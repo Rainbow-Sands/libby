@@ -94,7 +94,10 @@ Required vars: `DATABASE_URL`, `DISCORD_APPLICATION_ID`, `DISCORD_CLIENT_SECRET`
 
 AI providers and models are set under `/admin/ai`: providers
 (`providers/[id]`, `new` to add), default models per job, and per-campaign
-overrides (`campaigns/[campaignId]`). API keys are write-only: the browser
+overrides (`campaigns/[campaignId]`). The page also lists provider outages
+(`listAiOutages`), with the sessions each one holds per job from
+`listAiSettingsWaits`, put under the provider that job goes to now
+(`$lib/server/ai-outages`). API keys are write-only: the browser
 only ever sees whether one is saved and its last four characters. Ask Libby
 resolves its model per request with `resolveAiModel("chat", campaignId)` and
 builds it with `languageModel` from `@rainbot/worker/ai`.

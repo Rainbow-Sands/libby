@@ -3,7 +3,9 @@ import {
   AI_JOBS,
   getAiProviderConnection,
   listAiAssignments,
+  listAiOutages,
   listAiProviders,
+  listAiSettingsWaits,
   listCampaigns,
   recordAiProviderCheck,
   setAiAssignments,
@@ -12,14 +14,17 @@ import {
 import { listProviderModels } from "@rainbot/worker/ai";
 import { requireAdmin, requireAdminPage } from "$lib/server/admin";
 import { checkFailure, parseAssignments } from "$lib/server/ai-admin";
+import { describeAiOutages } from "$lib/server/ai-outages";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   await requireAdminPage(locals.user, url);
-  const [providers, assignments, campaigns] = await Promise.all([
+  const [providers, assignments, campaigns, outages, waits] = await Promise.all([
     listAiProviders(),
     listAiAssignments(),
     listCampaigns(),
+    listAiOutages(),
+    listAiSettingsWaits(),
   ]);
 
   const defaults = assignments.filter((assignment) => assignment.campaignId === null);
@@ -40,6 +45,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     defaults,
     overrides: [...overrides.values()],
     campaigns: campaigns.filter((campaign) => !overrides.has(campaign.id)),
+    outages: describeAiOutages(outages, assignments, waits),
   };
 };
 

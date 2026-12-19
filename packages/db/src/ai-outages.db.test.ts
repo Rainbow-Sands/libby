@@ -44,7 +44,13 @@ describe("a provider outage", () => {
       answeredAt: null,
     });
     expect(await listAiOutages()).toEqual([
-      expect.objectContaining({ providerId, providerName: "Home GPU", probes: 0 }),
+      expect.objectContaining({
+        providerId,
+        providerName: "Home GPU",
+        probes: 0,
+        probeStartedAt: null,
+        answeredAt: null,
+      }),
     ]);
   });
 
@@ -71,6 +77,9 @@ describe("a provider outage", () => {
     await claimAiOutageProbe(providerId, 0, at(30), at(90));
     await markAiOutageAnswered(providerId, at(31));
     expect((await getAiOutage(providerId))?.answeredAt).toEqual(at(31));
+    expect(await listAiOutages()).toEqual([
+      expect.objectContaining({ probeStartedAt: at(30), answeredAt: at(31) }),
+    ]);
 
     const again = await begin(40);
 

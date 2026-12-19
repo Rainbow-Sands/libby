@@ -107,11 +107,13 @@ export interface AiOutageSummary {
   startedAt: Date;
   probes: number;
   nextProbeAt: Date;
+  probeStartedAt: Date | null;
+  answeredAt: Date | null;
 }
 
-// Every provider Libby cannot reach right now, oldest outage first, for an
-// admin view beside listAiSettingsWaits (whose outage rows are the work held
-// by these).
+// Every provider Libby cannot reach right now, oldest outage first, for the
+// admin AI page beside listAiSettingsWaits (whose outage rows are the work
+// held by these).
 export async function listAiOutages(): Promise<AiOutageSummary[]> {
   return db
     .select({
@@ -122,6 +124,8 @@ export async function listAiOutages(): Promise<AiOutageSummary[]> {
       startedAt: aiOutages.startedAt,
       probes: aiOutages.probes,
       nextProbeAt: aiOutages.nextProbeAt,
+      probeStartedAt: aiOutages.probeStartedAt,
+      answeredAt: aiOutages.answeredAt,
     })
     .from(aiOutages)
     .innerJoin(aiProviders, eq(aiProviders.id, aiOutages.providerId))

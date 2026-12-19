@@ -34,6 +34,8 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     setSubscriptionStatus: vi.fn(async () => true),
     listAiProviders: vi.fn(async () => [provider]),
     listAiAssignments: vi.fn(async () => []),
+    listAiOutages: vi.fn(async () => []),
+    listAiSettingsWaits: vi.fn(async () => []),
     listCampaigns: vi.fn(async () => []),
     getAiProvider: vi.fn(async () => provider),
     getAiProviderConnection: vi.fn(async () => provider),
@@ -91,7 +93,13 @@ const gates: Gate[] = [
     request: () => formRequest({ userId: PLAYER, status: "active" }),
     writes: () => [vi.mocked(db.setSubscriptionStatus)],
   },
-  { name: "AI page", handler: ai.load, page: true },
+  {
+    name: "AI page",
+    handler: ai.load,
+    page: true,
+    // Outages and held sessions are read only once the visitor is an admin.
+    writes: () => [vi.mocked(db.listAiOutages), vi.mocked(db.listAiSettingsWaits)],
+  },
   {
     name: "AI: test a provider",
     handler: ai.actions.test,
