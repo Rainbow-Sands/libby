@@ -38,12 +38,6 @@ export function parseTimeOfDay(input: string): number | null {
   return hours * 60 + minutes;
 }
 
-export function formatTimeOfDay(minuteOfDay: number): string {
-  const hours = Math.floor(minuteOfDay / 60);
-  const minutes = minuteOfDay % 60;
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-}
-
 // Returns the canonical IANA name for a time zone, or null if it is unknown.
 export function normalizeTimeZone(input: string): string | null {
   const timeZone = input.trim();

@@ -152,7 +152,7 @@ export const actions: Actions = {
     if (!session.transcriptArtifact) {
       return fail(409, { message: "This session has no transcript to regenerate from." });
     }
-    if (["recording", "transcribing", "summarizing"].includes(session.status)) {
+    if (["recording", "closing", "transcribing", "summarizing"].includes(session.status)) {
       return fail(409, { message: "This session is already being processed." });
     }
 
@@ -184,7 +184,7 @@ export const actions: Actions = {
     if (!admin) {
       throw error(403, "Only administrators can regenerate session transcripts.");
     }
-    if (["recording", "transcribing", "summarizing"].includes(session.status)) {
+    if (["recording", "closing", "transcribing", "summarizing"].includes(session.status)) {
       return fail(409, { message: "This session is already being processed." });
     }
 

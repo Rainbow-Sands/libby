@@ -219,7 +219,6 @@ export {
 export {
   REMINDER_LEAD_MS,
   WEEKDAYS,
-  formatTimeOfDay,
   nextSessionAfter,
   normalizeTimeZone,
   parseTimeOfDay,
@@ -279,7 +278,6 @@ export {
   clearWorldPageAvatar,
   countSessionWorldChanges,
   getSessionWorldChanges,
-  getWorldAsOfSession,
   getWorldAvatar,
   getWorldBeforeSession,
   getWorldPage,

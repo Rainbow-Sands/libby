@@ -64,7 +64,9 @@
     };
   });
   // Regenerating waits until the session is no longer being processed.
-  let busy = $derived(["recording", "transcribing", "summarizing"].includes(data.session.status));
+  let busy = $derived(
+    ["recording", "closing", "transcribing", "summarizing"].includes(data.session.status),
+  );
   // Until the session is done there is no recap or world to show, so the
   // page is just the live transcript, without tabs.
   let inProgress = $derived(
@@ -290,7 +292,9 @@
     {#if form?.message}
       <p class="error" role="alert">{form.message}</p>
     {/if}
-    {#if page.url.searchParams.has("regenerating") || sessionStatus === "summarizing"}
+    <!-- A session that loads as summarizing takes the live branch above, so
+         only the transcript tab's stream can report it here. -->
+    {#if page.url.searchParams.has("regenerating") || streamedStatus === "summarizing"}
       <p class="muted">Regeneration is running. Refresh this page to see its progress.</p>
     {/if}
     {#if page.url.searchParams.has("regeneratingTranscript")}
