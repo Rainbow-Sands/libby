@@ -271,7 +271,14 @@ describe("getWorldUpdateAfterRegeneration", () => {
 
   it("says only a rebuild adds it once a later session has been applied", async () => {
     await failS2();
-    await recordWorldUpdate(campaignId, "s3", introduces("Ireena"), noRecap, []);
+    await recordWorldUpdate(
+      campaignId,
+      "s3",
+      introduces("Ireena"),
+      noRecap,
+      [],
+      await worldVersion(db, campaignId),
+    );
     await regenerateS2();
 
     expect(await getWorldUpdateAfterRegeneration("s2")).toBe("later-sessions");

@@ -66,20 +66,19 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     storedWorldChanges,
     worldChangeCount,
     spelling,
-  ] =
-    await Promise.all([
-      getSessionDetail(params.sessionId),
-      user ? getCampaignAccess(params.id, user.id) : null,
-      user ? getCampaignMeta(params.id) : null,
-      // Only the recap and record tabs link names to pages.
-      user && (recapTab || recordTab)
-        ? getWorldSummary(params.id, { throughSession: params.sessionId })
-        : [],
-      user && recapTab ? getSessionRecapLinks(params.sessionId) : [],
-      user && tab === "world" ? getSessionWorldChanges(params.sessionId) : null,
-      user ? countSessionWorldChanges(params.sessionId) : null,
-      user && (recordTab || tab === "world") ? listSpellingFixes(params.id) : [],
-    ]);
+  ] = await Promise.all([
+    getSessionDetail(params.sessionId),
+    user ? getCampaignAccess(params.id, user.id) : null,
+    user ? getCampaignMeta(params.id) : null,
+    // Only the recap and record tabs link names to pages.
+    user && (recapTab || recordTab)
+      ? getWorldSummary(params.id, { throughSession: params.sessionId })
+      : [],
+    user && recapTab ? getSessionRecapLinks(params.sessionId) : [],
+    user && tab === "world" ? getSessionWorldChanges(params.sessionId) : null,
+    user ? countSessionWorldChanges(params.sessionId) : null,
+    user && (recordTab || tab === "world") ? listSpellingFixes(params.id) : [],
+  ]);
   const worldChanges = storedWorldChanges && {
     ...storedWorldChanges,
     pages: storedWorldChanges.pages.map((change) => correctWorldChangeSpelling(change, spelling)),
