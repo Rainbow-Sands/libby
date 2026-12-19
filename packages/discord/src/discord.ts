@@ -7,6 +7,7 @@ import { removePlayer } from "./commands/remove-player.ts";
 import { reminder } from "./commands/reminder.ts";
 import { skipRecapper } from "./commands/skip-recapper.ts";
 import { DISCORD_TOKEN, DISCORD_APPLICATION_ID } from "./env.ts";
+import { logClientErrors, runAutocomplete, runCommand } from "./interaction-errors.ts";
 
 const commands = {
   start,
@@ -32,6 +33,7 @@ export const startBot = async () => {
   const bot = new Client({
     intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
   });
+  logClientErrors(bot);
 
   const ready = new Promise<void>((resolve) => {
     bot.once(Events.ClientReady, (c) => {
@@ -44,7 +46,7 @@ export const startBot = async () => {
     if (interaction.isAutocomplete()) {
       const command = commands[interaction.commandName as keyof typeof commands];
       if (command && "autocomplete" in command) {
-        await command.autocomplete(interaction);
+        await runAutocomplete(interaction, command.autocomplete);
       }
       return;
     }
@@ -55,7 +57,7 @@ export const startBot = async () => {
 
     if (interaction.commandName in commands) {
       const command = commands[interaction.commandName as keyof typeof commands];
-      await command.handler(interaction);
+      await runCommand(interaction, command.handler);
     }
   });
 
