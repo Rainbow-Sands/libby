@@ -1,4 +1,4 @@
-import { cleanContent, type Message } from "discord.js";
+import { cleanContent, MessageType, type Message } from "discord.js";
 import { getGuildChatCampaigns } from "@rainbot/db";
 import { answerCampaignQuestion } from "@rainbot/worker/chat";
 import { WEB_URL } from "../env.ts";
@@ -9,6 +9,7 @@ import {
   splitReply,
   stripBotMention,
   type ChainMessage,
+  type RepliedMessage,
 } from "./rules.ts";
 
 // How many earlier messages of a reply chain Libby reads.
@@ -16,7 +17,7 @@ const CHAIN_DEPTH = 10;
 // Discord shows "typing…" for about 10 seconds per call.
 const TYPING_INTERVAL_MS = 8000;
 
-// Answers a message that mentions Libby or replies to her, the way the web
+// Answers a message that mentions Libby or replies to one of her answers, the way the web
 // app's Ask Libby pane does: same model, prompt and campaign material, but
 // without proposing wiki fixes.
 export async function handleAskMessage(message: Message): Promise<void> {
@@ -27,9 +28,7 @@ export async function handleAskMessage(message: Message): Promise<void> {
       authorId: message.author.id,
       authorIsBot: message.author.bot || message.system || Boolean(message.webhookId),
       content: message.content,
-      repliedToAuthorId: message.reference?.messageId
-        ? (message.mentions.repliedUser?.id ?? null)
-        : null,
+      repliedTo: await repliedMessage(message, bot.id),
     },
     bot.id,
   );
@@ -102,6 +101,16 @@ export async function handleAskMessage(message: Message): Promise<void> {
   } finally {
     if (typing) clearInterval(typing);
   }
+}
+
+// The message this one replies to, when it is Libby's. Only then does it
+// matter whether it was one of her answers, so other replies cost no fetch.
+// Discord sends the replied-to message along, so the fetch is usually cached.
+async function repliedMessage(message: Message, botId: string): Promise<RepliedMessage | null> {
+  if (!message.reference?.messageId || message.mentions.repliedUser?.id !== botId) return null;
+  const parent = await message.fetchReference().catch(() => null);
+  if (!parent) return null;
+  return { authorId: parent.author.id, isReply: parent.type === MessageType.Reply };
 }
 
 // Replies never ping anyone but, for the first part, the asker.

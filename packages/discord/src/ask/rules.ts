@@ -6,8 +6,18 @@ export interface TriggerMessage {
   authorIsBot: boolean;
   // Raw content, with mentions still in <@id> form.
   content: string;
-  // Author of the message this one replies to with Discord's reply feature.
-  repliedToAuthorId: string | null;
+  // The message this one replies to with Discord's reply feature, if any.
+  repliedTo: RepliedMessage | null;
+}
+
+export interface RepliedMessage {
+  authorId: string;
+  // Whether that message is itself a Discord reply. Libby sends her Ask Libby
+  // answers, and nothing else, as replies: reminders, session links, voice
+  // notices and slash command responses are plain messages. So a bot message
+  // that is a reply is one of her answers, and that holds across restarts
+  // without keeping any record of them.
+  isReply: boolean;
 }
 
 export type AskTrigger = "mention" | "reply";
@@ -17,13 +27,14 @@ function mentionPattern(botId: string): RegExp {
 }
 
 // Libby answers only when someone means to talk to her: an explicit mention of
-// the bot user, or a reply to one of her messages. @everyone, @here, role
-// mentions and her name in plain text don't count, and bots (her included)
-// are never answered.
+// the bot user, or a reply to one of her Ask Libby answers. A reply to her
+// other messages ("can't make it" to a reminder, "thanks!" to a recap link)
+// isn't a question. @everyone, @here, role mentions and her name in plain text
+// don't count, and bots (her included) are never answered.
 export function askTrigger(message: TriggerMessage, botId: string): AskTrigger | null {
   if (message.authorIsBot || message.authorId === botId) return null;
   if (mentionPattern(botId).test(message.content)) return "mention";
-  if (message.repliedToAuthorId === botId) return "reply";
+  if (message.repliedTo?.authorId === botId && message.repliedTo.isReply) return "reply";
   return null;
 }
 

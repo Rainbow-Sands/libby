@@ -5,6 +5,7 @@ import {
   pickCampaign,
   splitReply,
   stripBotMention,
+  type RepliedMessage,
   type TriggerMessage,
 } from "./rules.ts";
 
@@ -12,12 +13,18 @@ const BOT = "111111111111111111";
 const ALICE = "222222222222222222";
 const OTHER_BOT = "333333333333333333";
 
+// One of Libby's Ask Libby answers: the only bot messages sent as replies.
+const ANSWER: RepliedMessage = { authorId: BOT, isReply: true };
+// Her other messages are plain ones: reminders, recap links and failure
+// notices, voice notices, /start and /stop announcements.
+const NOTICE: RepliedMessage = { authorId: BOT, isReply: false };
+
 function message(overrides: Partial<TriggerMessage>): TriggerMessage {
   return {
     authorId: ALICE,
     authorIsBot: false,
     content: "",
-    repliedToAuthorId: null,
+    repliedTo: null,
     ...overrides,
   };
 }
@@ -31,22 +38,35 @@ describe("askTrigger", () => {
     expect(askTrigger(message({ content: `hey <@!${BOT}>, what happened?` }), BOT)).toBe("mention");
   });
 
-  it("answers a reply to one of the bot's messages", () => {
-    expect(askTrigger(message({ content: "and then?", repliedToAuthorId: BOT }), BOT)).toBe(
-      "reply",
-    );
+  it("answers a reply to one of her Ask Libby answers", () => {
+    expect(askTrigger(message({ content: "and then?", repliedTo: ANSWER }), BOT)).toBe("reply");
   });
 
-  it("prefers the mention when a reply also mentions the bot", () => {
+  it("ignores replies to her messages that aren't answers", () => {
+    for (const content of ["can't make it", "thanks!", "what happened?", "welcome back"]) {
+      expect(askTrigger(message({ content, repliedTo: NOTICE }), BOT)).toBe(null);
+    }
+  });
+
+  it("answers a mention in a reply to one of her other messages", () => {
     expect(
-      askTrigger(message({ content: `<@${BOT}> and then?`, repliedToAuthorId: BOT }), BOT),
+      askTrigger(message({ content: `<@${BOT}> what happened?`, repliedTo: NOTICE }), BOT),
     ).toBe("mention");
   });
 
-  it("ignores a reply to someone else", () => {
-    expect(askTrigger(message({ content: "agreed", repliedToAuthorId: OTHER_BOT }), BOT)).toBe(
-      null,
+  it("prefers the mention when a reply also mentions the bot", () => {
+    expect(askTrigger(message({ content: `<@${BOT}> and then?`, repliedTo: ANSWER }), BOT)).toBe(
+      "mention",
     );
+  });
+
+  it("ignores a reply to someone else", () => {
+    expect(
+      askTrigger(
+        message({ content: "agreed", repliedTo: { authorId: OTHER_BOT, isReply: true } }),
+        BOT,
+      ),
+    ).toBe(null);
   });
 
   it("ignores ordinary messages, including ones that say her name", () => {
@@ -67,12 +87,12 @@ describe("askTrigger", () => {
   it("ignores other bots, even when they mention or reply to her", () => {
     const fromBot = { authorId: OTHER_BOT, authorIsBot: true };
     expect(askTrigger(message({ ...fromBot, content: `<@${BOT}> hi` }), BOT)).toBe(null);
-    expect(askTrigger(message({ ...fromBot, repliedToAuthorId: BOT }), BOT)).toBe(null);
+    expect(askTrigger(message({ ...fromBot, repliedTo: ANSWER }), BOT)).toBe(null);
   });
 
   it("ignores its own messages", () => {
     expect(
-      askTrigger(message({ authorId: BOT, content: `<@${BOT}>`, repliedToAuthorId: BOT }), BOT),
+      askTrigger(message({ authorId: BOT, content: `<@${BOT}>`, repliedTo: ANSWER }), BOT),
     ).toBe(null);
   });
 });
