@@ -144,7 +144,10 @@ describe.each(listFixtures())("fixture %s", (id) => {
           (event) => eventHour(event, hours) === hour,
         );
         expect(mine.length, `hour ${hour}`).toBeGreaterThanOrEqual(3);
-        expect(mine.filter((event) => event.top).length, `hour ${hour}`).toBeGreaterThan(0);
+        // Enough that one mention can't pass an hour (RECAP_HOUR_TARGET).
+        expect(mine.filter((event) => event.top).length, `hour ${hour}`).toBeGreaterThanOrEqual(4);
+        // The recap paragraph quotes nobody, so a quote can't be a top event.
+        expect(mine.filter((event) => event.top && event.kind === "quote")).toEqual([]);
       }
     },
   );

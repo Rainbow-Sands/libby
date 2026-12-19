@@ -913,7 +913,7 @@ dungeonmaster: Thorin, give me a Nature check.
 @0:38:36
 brannoc_player: Oh right, I still have mine.
 @0:38:38
-dungeonmaster (as a fisherman): A fisherman says, nobody goes there. Not since old Tamsin died, twenty years ago. They say her ghost still lights the lamp some nights. Lyra, give me a Stealth check.
+dungeonmaster (as a fisherman): A fisherman says, nobody goes there. Not since the old keeper died, twenty years ago. They say her ghost still lights the lamp some nights. Lyra, give me a Stealth check.
 @0:38:50
 lyra_player: Ooh, 7.
 @0:38:52
@@ -2289,7 +2289,7 @@ brannoc_player: Brannoc turns to Captain Rusk. What do you know about the Tideca
 @1:42:26
 dungeonmaster (as Sergeant Oda Pell): Captain Rusk considers that. You hear about lights out on the water, moving where no boat should be. You hand Rusk over to Sergeant Pell, who arrives with six guards. She looks at him and then at you and almost smiles. She says, well. That is a start.
 @1:43:14
-dungeonmaster: You take rooms at the Drowned Lantern. Marla gives you a discount since you put Rusk in a cell. Let us do a short rest and some shopping.
+dungeonmaster: You take rooms at the tavern. Marla gives you a discount since you put Rusk in a cell. Let us do a short rest and some shopping.
 @1:43:23
 brannoc_player: Brannoc turns to the shopkeeper, a cheerful gnome called Fenwick. Where can we find a boat if we need one?
 @1:43:30
@@ -2983,17 +2983,17 @@ dungeonmaster: 15 hits. Roll damage. Thorin, give me a Nature check. Brannoc, gi
 @2:24:01
 brannoc_player: 3.
 @2:24:02
-pip_player: Pip turns to Old Tamsin. What do you know about the Tidecallers?
+pip_player: Pip turns to the old woman. What do you know about the Tidecallers?
 @2:24:05
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Nothing comes to mind.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Nothing comes to mind.
 @2:24:16
-brannoc_player: Brannoc turns to Old Tamsin. How long has this been going on?
+brannoc_player: Brannoc turns to the old woman. How long has this been going on?
 @2:24:20
-dungeonmaster: Sure. Nothing in the room is magical except Pip's silver key, which glows faintly blue. Old Tamsin considers that. There is a long pause, and a nervous look toward the window before the answer comes.
+dungeonmaster: Sure. Nothing in the room is magical except Pip's silver key, which glows faintly blue. The old woman considers that. There is a long pause, and a nervous look toward the window before the answer comes.
 @2:24:35
-lyra_player: Lyra turns to Old Tamsin. What do you know about the Tidecallers?
+lyra_player: Lyra turns to the old woman. What do you know about the Tidecallers?
 @2:24:40
-dungeonmaster: Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Thorin, give me a Religion check.
+dungeonmaster: The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Thorin, give me a Religion check.
 @2:24:52
 thorin_player: Ooh, 22.
 @2:24:53
@@ -3009,21 +3009,21 @@ thorin_player: Ooh, 8.
 @2:25:10
 dungeonmaster: You look around but find nothing. Pip, give me a Religion check.
 @2:25:28
-pip_player: Ooh, 10. Pip turns to Old Tamsin. Where can we find a boat if we need one?
+pip_player: Ooh, 10. Pip turns to the old woman. Where can we find a boat if we need one?
 @2:25:34
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
 @2:25:42
-lyra_player: Lyra turns to Old Tamsin. Is there anything else you can tell us?
+lyra_player: Lyra turns to the old woman. Is there anything else you can tell us?
 @2:25:47
-dungeonmaster: Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Nothing comes to mind.
+dungeonmaster: The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Nothing comes to mind.
 @2:25:57
 brannoc_player: 13, plus my bonus, so 16.
 @2:26:01
-pip_player: Pip turns to Old Tamsin. Have you seen anything strange near the lighthouse?
+pip_player: Pip turns to the old woman. Have you seen anything strange near the lighthouse?
 @2:26:06
-thorin_player: Thorin turns to Old Tamsin. Who else should we talk to?
+thorin_player: Thorin turns to the old woman. Who else should we talk to?
 @2:26:09
-dungeonmaster: Old Tamsin considers that. There is a long pause, and a nervous look toward the window before the answer comes. Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. The smallest crab is badly hurt but still fighting.
+dungeonmaster: The old woman considers that. There is a long pause, and a nervous look toward the window before the answer comes. The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. The smallest crab is badly hurt but still fighting.
 @2:26:30
 thorin_player: Thorin moves up next to the second crab and attacks. 5.
 @2:26:33
@@ -3033,9 +3033,9 @@ lyra_player: Lyra attacks the second crab with my quarterstaff. 24 to hit. Four 
 @2:26:45
 dungeonmaster: That hits.
 @2:26:46
-lyra_player: 8, plus my bonus, so 11. Lyra turns to Old Tamsin. Who else should we talk to?
+lyra_player: 8, plus my bonus, so 11. Lyra turns to the old woman. Who else should we talk to?
 @2:26:54
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. The second crab staggers back, bleeding.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. The second crab staggers back, bleeding.
 @2:27:05
 pip_player: Wait, is it my bonus action too?
 @2:27:07
@@ -3045,15 +3045,15 @@ brannoc_player: Nope, that misses.
 @2:27:19
 pip_player: Do we trust this person? I feel like we should not trust this person.
 @2:27:23
-lyra_player: Lyra turns to Old Tamsin. What happened to the old lighthouse keeper?
+lyra_player: Lyra turns to the old woman. What happened to the old lighthouse keeper?
 @2:27:30
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Okay, top of round 2. Let me check the order. Lyra, you are up first this round.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Okay, top of round 2. Let me check the order. Lyra, you are up first this round.
 @2:27:45
 thorin_player: Thorin attacks the smallest crab with my battleaxe. 17 to hit.
 @2:27:49
-brannoc_player: Brannoc turns to Old Tamsin. Is there anything else you can tell us?
+brannoc_player: Brannoc turns to the old woman. Is there anything else you can tell us?
 @2:27:54
-dungeonmaster: Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. That hits.
+dungeonmaster: The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. That hits.
 @2:28:04
 thorin_player: That is 10.
 @2:28:05
@@ -3101,13 +3101,13 @@ dungeonmaster: Nothing comes to mind. Now the second crab attacks Pip. That is a
 @2:29:27
 pip_player: Ha, missed me.
 @2:29:28
-lyra_player: Lyra turns to Old Tamsin. Have you seen anything strange near the lighthouse?
+lyra_player: Lyra turns to the old woman. Have you seen anything strange near the lighthouse?
 @2:29:34
-dungeonmaster: Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Okay, top of round 3. Let me check the order. Lyra, you are up first this round.
+dungeonmaster: The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Okay, top of round 3. Let me check the order. Lyra, you are up first this round.
 @2:29:50
 lyra_player: Lyra attacks the big crab with my quarterstaff. 13 to hit.
 @2:29:55
-dungeonmaster (as a fisherman): A fisherman says, nobody goes there. Not since old Tamsin died, twenty years ago. They say her ghost still lights the lamp some nights. Thorin, give me an Investigation check.
+dungeonmaster (as a fisherman): A fisherman says, nobody goes there. Not since the old keeper died, twenty years ago. They say her ghost still lights the lamp some nights. Thorin, give me an Investigation check.
 @2:30:09
 thorin_player: 24.
 @2:30:10
@@ -3115,9 +3115,9 @@ pip_player: Fine, fine.
 @2:30:11
 dungeonmaster: Nothing seems out of place, but you feel the cold wind coming off the sea get stronger.
 @2:30:17
-lyra_player: Lyra turns to Old Tamsin. Have you seen anything strange near the lighthouse?
+lyra_player: Lyra turns to the old woman. Have you seen anything strange near the lighthouse?
 @2:30:22
-dungeonmaster: Old Tamsin considers that. You hear about lights out on the water, moving where no boat should be. Brannoc, give me an Insight check.
+dungeonmaster: The old woman considers that. You hear about lights out on the water, moving where no boat should be. Brannoc, give me an Insight check.
 @2:30:32
 brannoc_player: That is a 9.
 @2:30:34
@@ -3127,17 +3127,17 @@ thorin_player: Ooh, 2.
 @2:30:40
 dungeonmaster: You look around but find nothing.
 @2:30:42
-lyra_player: Lyra turns to Old Tamsin. Do the blue cords mean anything?
+lyra_player: Lyra turns to the old woman. Do the blue cords mean anything?
 @2:30:47
-dungeonmaster: Old Tamsin considers that. You are warned to stay away from the north pier after dark. That hits.
+dungeonmaster: The old woman considers that. You are warned to stay away from the north pier after dark. That hits.
 @2:30:55
 lyra_player: That is 9.
 @2:30:57
 dungeonmaster: You can see the big crab is starting to look rough.
 @2:31:01
-thorin_player: Thorin turns to Old Tamsin. How long has this been going on?
+thorin_player: Thorin turns to the old woman. How long has this been going on?
 @2:31:04
-dungeonmaster: Old Tamsin considers that. You hear about lights out on the water, moving where no boat should be.
+dungeonmaster: The old woman considers that. You hear about lights out on the water, moving where no boat should be.
 @2:31:11
 thorin_player: Can I still use my reaction this round?
 @2:31:13
@@ -3159,9 +3159,9 @@ dungeonmaster: Yes, that hits.
 @2:31:53
 pip_player: 4 damage.
 @2:31:55
-thorin_player: Thorin turns to Old Tamsin. Have you seen anything strange near the lighthouse?
+thorin_player: Thorin turns to the old woman. Have you seen anything strange near the lighthouse?
 @2:31:59
-dungeonmaster: Old Tamsin considers that. You are told that the bell has been heard more and more often, always at night. The smallest crab is badly hurt but still fighting.
+dungeonmaster: The old woman considers that. You are told that the bell has been heard more and more often, always at night. The smallest crab is badly hurt but still fighting.
 @2:32:10
 pip_player: Do I get an attack of opportunity? Real question, can halflings swim? Asking for a friend.
 @2:32:16
@@ -3183,9 +3183,9 @@ dungeonmaster: You take 5 damage. Okay, top of round 4. Initiative order is Pip,
 @2:33:11
 lyra_player: Can I flank the big crab? Then I attack with advantage. 13.
 @2:33:16
-pip_player: Pip turns to Old Tamsin. Who else should we talk to?
+pip_player: Pip turns to the old woman. Who else should we talk to?
 @2:33:21
-dungeonmaster: Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. That hits.
+dungeonmaster: The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. That hits.
 @2:33:31
 lyra_player: 5, plus my bonus, so 8.
 @2:33:35
@@ -3241,9 +3241,9 @@ lyra_player: I swing at the big crab. That is a 21.
 @2:35:15
 dungeonmaster: Yes, that hits.
 @2:35:17
-lyra_player: 10, plus my bonus, so 13. Lyra turns to Old Tamsin. Is there anything else you can tell us?
+lyra_player: 10, plus my bonus, so 13. Lyra turns to the old woman. Is there anything else you can tell us?
 @2:35:26
-dungeonmaster: Old Tamsin considers that. You are told that the bell has been heard more and more often, always at night. The big crab is badly hurt but still fighting.
+dungeonmaster: The old woman considers that. You are told that the bell has been heard more and more often, always at night. The big crab is badly hurt but still fighting.
 @2:35:36
 brannoc_player: I swing at the smallest crab. That is a 4.
 @2:35:40
@@ -3253,9 +3253,9 @@ pip_player: Can I flank the big crab? Then I attack with advantage. 23.
 @2:35:46
 dungeonmaster: Yes, that hits.
 @2:35:48
-pip_player: Pip turns to Old Tamsin. Who else should we talk to?
+pip_player: Pip turns to the old woman. Who else should we talk to?
 @2:36:00
-dungeonmaster: Old Tamsin considers that. You hear about lights out on the water, moving where no boat should be.
+dungeonmaster: The old woman considers that. You hear about lights out on the water, moving where no boat should be.
 @2:36:07
 pip_player: 14, plus my bonus, so 17.
 @2:36:17
@@ -3345,7 +3345,7 @@ lyra_player: Ooh, 5.
 @2:40:36
 dungeonmaster: You do not notice anything unusual. Brannoc, give me a Stealth check.
 @2:40:41
-pip_player: Pip turns to Old Tamsin. Is there anything else you can tell us?
+pip_player: Pip turns to the old woman. Is there anything else you can tell us?
 @2:40:45
 dungeonmaster: Pip, give me an Investigation check.
 @2:40:48
@@ -3353,21 +3353,21 @@ thorin_player: Ghosts cannot block an axe.
 @2:40:50
 pip_player: Ooh, 4.
 @2:40:51
-brannoc_player: Brannoc turns to Old Tamsin. What do you know about the Tidecallers?
+brannoc_player: Brannoc turns to the old woman. What do you know about the Tidecallers?
 @2:40:56
-dungeonmaster: Old Tamsin considers that. You are warned to stay away from the north pier after dark. Lyra, give me a Stealth check.
+dungeonmaster: The old woman considers that. You are warned to stay away from the north pier after dark. Lyra, give me a Stealth check.
 @2:41:04
 lyra_player: That is a 24.
 @2:41:08
 dungeonmaster: You find a few silver coins tucked in a crack. Fifteen silver.
 @2:41:13
-thorin_player: Thorin turns to Old Tamsin. Is there anything else you can tell us? Every hour we wait is another hour for those children.
+thorin_player: Thorin turns to the old woman. Is there anything else you can tell us? Every hour we wait is another hour for those children.
 @2:41:19
-dungeonmaster: Old Tamsin considers that. You are warned to stay away from the north pier after dark. You do not notice anything unusual. Old Tamsin considers that. You are told that the bell has been heard more and more often, always at night.
+dungeonmaster: The old woman considers that. You are warned to stay away from the north pier after dark. You do not notice anything unusual. The old woman considers that. You are told that the bell has been heard more and more often, always at night.
 @2:41:36
 brannoc_player: That is a 4.
 @2:41:38
-pip_player: Pip turns to Old Tamsin. Do the blue cords mean anything?
+pip_player: Pip turns to the old woman. Do the blue cords mean anything?
 @2:41:41
 dungeonmaster: Thorin, give me a Nature check. Let me know when you are ready to move on, take your time.
 @2:41:48
@@ -3381,23 +3381,23 @@ lyra_player: I wrote it down. Two hundred and thirty, after the potions.
 @2:42:05
 pip_player: A ghost. Great. Love that. Totally fine.
 @2:42:08
-dungeonmaster: Old Tamsin considers that. You are told that the bell has been heard more and more often, always at night. You are not sure. It is hard to tell in this light.
+dungeonmaster: The old woman considers that. You are told that the bell has been heard more and more often, always at night. You are not sure. It is hard to tell in this light.
 @2:42:20
-brannoc_player: Brannoc turns to Old Tamsin. Where can we find a boat if we need one?
+brannoc_player: Brannoc turns to the old woman. Where can we find a boat if we need one?
 @2:42:25
 dungeonmaster: Brannoc, give me a Stealth check.
 @2:42:27
 brannoc_player: Ooh, 10.
 @2:42:29
-dungeonmaster: You look around but find nothing. Old Tamsin considers that. You hear about lights out on the water, moving where no boat should be.
+dungeonmaster: You look around but find nothing. The old woman considers that. You hear about lights out on the water, moving where no boat should be.
 @2:42:38
-pip_player: Pip turns to Old Tamsin. What happened to the old lighthouse keeper?
+pip_player: Pip turns to the old woman. What happened to the old lighthouse keeper?
 @2:42:42
-brannoc_player: Brannoc turns to Old Tamsin. Is there anything else you can tell us?
+brannoc_player: Brannoc turns to the old woman. Is there anything else you can tell us?
 @2:42:47
 pip_player: Do we trust this person? I feel like we should not trust this person.
 @2:42:52
-dungeonmaster: Old Tamsin considers that. You are warned to stay away from the north pier after dark.
+dungeonmaster: The old woman considers that. You are warned to stay away from the north pier after dark.
 @2:42:58
 thorin_player: Every hour we wait is another hour for those children.
 @2:43:01
@@ -3405,7 +3405,7 @@ dungeonmaster: About twenty people, mostly fishermen and a few dockworkers. Nobo
 @2:43:11
 thorin_player: We do not trust anyone. That is the rule.
 @2:43:13
-dungeonmaster: Old Tamsin considers that. There is a long pause, and a nervous look toward the window before the answer comes. Lyra, give me an Investigation check.
+dungeonmaster: The old woman considers that. There is a long pause, and a nervous look toward the window before the answer comes. Lyra, give me an Investigation check.
 @2:43:25
 lyra_player: That is a 20.
 @2:43:26
@@ -3445,25 +3445,25 @@ brannoc_player: That is a 9.
 @2:44:33
 dungeonmaster: You do not notice anything unusual.
 @2:44:35
-lyra_player: Lyra turns to Old Tamsin. Who else should we talk to?
+lyra_player: Lyra turns to the old woman. Who else should we talk to?
 @2:44:40
-pip_player: Pip turns to Old Tamsin. Have you seen anything strange near the lighthouse?
+pip_player: Pip turns to the old woman. Have you seen anything strange near the lighthouse?
 @2:44:44
-lyra_player: Lyra turns to Old Tamsin. Who else should we talk to?
+lyra_player: Lyra turns to the old woman. Who else should we talk to?
 @2:44:49
-dungeonmaster: Old Tamsin considers that. You hear about lights out on the water, moving where no boat should be.
+dungeonmaster: The old woman considers that. You hear about lights out on the water, moving where no boat should be.
 @2:44:56
-lyra_player: Lyra turns to Old Tamsin. Where can we find a boat if we need one?
+lyra_player: Lyra turns to the old woman. Where can we find a boat if we need one?
 @2:45:01
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Old Tamsin considers that. You are told that the bell has been heard more and more often, always at night.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. The old woman considers that. You are told that the bell has been heard more and more often, always at night.
 @2:45:25
 thorin_player: How much gold do we have as a party right now?
 @2:45:28
 dungeonmaster: Thorin, give me a Nature check.
 @2:45:30
-lyra_player: Lyra turns to Old Tamsin. Who else should we talk to?
+lyra_player: Lyra turns to the old woman. Who else should we talk to?
 @2:45:35
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
 @2:45:45
 thorin_player: Ooh, 16.
 @2:45:46
@@ -3483,7 +3483,7 @@ dungeonmaster: Nothing seems out of place, but you feel the cold wind coming off
 @2:46:25
 pip_player: Fine, fine.
 @2:46:27
-lyra_player: Lyra turns to Old Tamsin. Who else should we talk to?
+lyra_player: Lyra turns to the old woman. Who else should we talk to?
 @2:46:31
 dungeonmaster: Thorin, give me a Religion check.
 @2:46:34
@@ -3491,7 +3491,7 @@ thorin_player: 3.
 @2:46:35
 dungeonmaster: You look around but find nothing.
 @2:46:37
-thorin_player: Thorin turns to Old Tamsin. What do you know about the Tidecallers?
+thorin_player: Thorin turns to the old woman. What do you know about the Tidecallers?
 @2:46:40
 dungeonmaster: Brannoc, give me an Insight check.
 @2:46:43
@@ -3501,11 +3501,11 @@ dungeonmaster: You look around but find nothing.
 @2:46:47
 thorin_player: Does the tavern serve anything other than fish?
 @2:46:51
-dungeonmaster: Old Tamsin considers that. There is a long pause, and a nervous look toward the window before the answer comes. Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Pip, give me an Arcana check.
+dungeonmaster: The old woman considers that. There is a long pause, and a nervous look toward the window before the answer comes. The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Pip, give me an Arcana check.
 @2:47:09
-pip_player: Pip turns to Old Tamsin. How long has this been going on?
+pip_player: Pip turns to the old woman. How long has this been going on?
 @2:47:13
-dungeonmaster: Old Tamsin considers that. There is a long pause, and a nervous look toward the window before the answer comes.
+dungeonmaster: The old woman considers that. There is a long pause, and a nervous look toward the window before the answer comes.
 @2:47:23
 pip_player: That is a 14.
 @2:47:24
@@ -3515,61 +3515,61 @@ lyra_player: Lyra writes everything down in her journal. I am keeping notes on e
 @2:47:39
 dungeonmaster: Brannoc, give me an Investigation check.
 @2:47:43
-brannoc_player: That is a 2. Brannoc turns to Old Tamsin. What do you know about the Tidecallers?
+brannoc_player: That is a 2. Brannoc turns to the old woman. What do you know about the Tidecallers?
 @2:47:50
-dungeonmaster: Old Tamsin considers that. You are warned to stay away from the north pier after dark. You do not notice anything unusual.
+dungeonmaster: The old woman considers that. You are warned to stay away from the north pier after dark. You do not notice anything unusual.
 @2:47:59
-pip_player: Pip turns to Old Tamsin. What do you know about the Tidecallers?
+pip_player: Pip turns to the old woman. What do you know about the Tidecallers?
 @2:48:02
 dungeonmaster: Thorin, give me a History check.
 @2:48:05
 thorin_player: 18.
 @2:48:06
-dungeonmaster: You remember a story about this place from your childhood. Sailors used to leave offerings to the sea here. Old Tamsin considers that. You hear about lights out on the water, moving where no boat should be.
+dungeonmaster: You remember a story about this place from your childhood. Sailors used to leave offerings to the sea here. The old woman considers that. You hear about lights out on the water, moving where no boat should be.
 @2:48:20
-brannoc_player: Brannoc turns to Old Tamsin. How long has this been going on?
+brannoc_player: Brannoc turns to the old woman. How long has this been going on?
 @2:48:24
 dungeonmaster: Thorin, give me a Nature check.
 @2:48:28
-thorin_player: Ooh, 10. Ghosts cannot block an axe. Thorin turns to Old Tamsin. Who else should we talk to?
+thorin_player: Ooh, 10. Ghosts cannot block an axe. Thorin turns to the old woman. Who else should we talk to?
 @2:48:34
-dungeonmaster: About twenty people, mostly fishermen and a few dockworkers. Nobody is looking at you directly, but everyone is listening. Old Tamsin considers that. You hear about lights out on the water, moving where no boat should be. Sure. Nothing in the room is magical except Pip's silver key, which glows faintly blue. You look around but find nothing.
+dungeonmaster: About twenty people, mostly fishermen and a few dockworkers. Nobody is looking at you directly, but everyone is listening. The old woman considers that. You hear about lights out on the water, moving where no boat should be. Sure. Nothing in the room is magical except Pip's silver key, which glows faintly blue. You look around but find nothing.
 @2:48:58
 thorin_player: Ghosts cannot block an axe.
 @2:49:00
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
 @2:49:08
-brannoc_player: Brannoc turns to Old Tamsin. Where can we find a boat if we need one?
+brannoc_player: Brannoc turns to the old woman. Where can we find a boat if we need one?
 @2:49:13
-pip_player: Pip turns to Old Tamsin. What do you know about the Tidecallers?
+pip_player: Pip turns to the old woman. What do you know about the Tidecallers?
 @2:49:17
-dungeonmaster: Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Old Tamsin considers that. There is a long pause, and a nervous look toward the window before the answer comes.
+dungeonmaster: The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. The old woman considers that. There is a long pause, and a nervous look toward the window before the answer comes.
 @2:49:34
 pip_player: Pip leans back in his chair and puts his feet on the table.
 @2:49:37
 dungeonmaster: Halflings can swim fine, Pip. Your friend will be okay.
 @2:49:42
-pip_player: Pip turns to Old Tamsin. Who else should we talk to?
+pip_player: Pip turns to the old woman. Who else should we talk to?
 @2:49:45
-dungeonmaster: Old Tamsin considers that. You are warned to stay away from the north pier after dark.
+dungeonmaster: The old woman considers that. You are warned to stay away from the north pier after dark.
 @2:49:51
-thorin_player: Thorin turns to Old Tamsin. Is there anything else you can tell us?
+thorin_player: Thorin turns to the old woman. Is there anything else you can tell us?
 @2:49:54
-dungeonmaster: Old Tamsin considers that. You are warned to stay away from the north pier after dark.
+dungeonmaster: The old woman considers that. You are warned to stay away from the north pier after dark.
 @2:50:01
 brannoc_player: That is a 20.
 @2:50:03
 dungeonmaster: Pip, give me a Survival check.
 @2:50:05
-pip_player: Ooh, 10. Pip turns to Old Tamsin. What do you know about the Tidecallers?
+pip_player: Ooh, 10. Pip turns to the old woman. What do you know about the Tidecallers?
 @2:50:10
-dungeonmaster: Old Tamsin considers that. You are told that the bell has been heard more and more often, always at night.
+dungeonmaster: The old woman considers that. You are told that the bell has been heard more and more often, always at night.
 @2:50:24
-lyra_player: Lyra turns to Old Tamsin. What happened to the old lighthouse keeper?
+lyra_player: Lyra turns to the old woman. What happened to the old lighthouse keeper?
 @2:50:30
 pip_player: Whose turn is it to bring snacks next week?
 @2:50:32
-dungeonmaster: Old Tamsin considers that. You are warned to stay away from the north pier after dark.
+dungeonmaster: The old woman considers that. You are warned to stay away from the north pier after dark.
 @2:50:39
 lyra_player: Lyra writes everything down in her journal. I am keeping notes on every name we hear.
 @2:50:45
@@ -3597,19 +3597,19 @@ thorin_player: 7.
 @2:51:38
 dungeonmaster: Nothing comes to mind.
 @2:51:40
-brannoc_player: Brannoc turns to Old Tamsin. Where can we find a boat if we need one?
+brannoc_player: Brannoc turns to the old woman. Where can we find a boat if we need one?
 @2:51:46
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
 @2:51:54
-brannoc_player: Brannoc turns to Old Tamsin. What happened to the old lighthouse keeper?
+brannoc_player: Brannoc turns to the old woman. What happened to the old lighthouse keeper?
 @2:52:00
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
 @2:52:08
 lyra_player: Rivers do not care about the moon, Thorin.
 @2:52:11
 brannoc_player: What about a ghost? Takes the drowned and gives them back?
 @2:52:15
-pip_player: Pip turns to Old Tamsin. Where can we find a boat if we need one?
+pip_player: Pip turns to the old woman. Where can we find a boat if we need one?
 @2:52:19
 dungeonmaster: Pip, give me an Investigation check. Pip, give me an Arcana check.
 @2:52:25
@@ -3619,7 +3619,7 @@ dungeonmaster: You remember a story about this place from your childhood. Sailor
 @2:52:43
 pip_player: Ooh, 18.
 @2:52:45
-dungeonmaster: You recognise the symbol. It is an old sign used by sea cults along the coast. Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Thorin, give me a History check. You are level four, Pip. Check your sheet.
+dungeonmaster: You recognise the symbol. It is an old sign used by sea cults along the coast. The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Thorin, give me a History check. You are level four, Pip. Check your sheet.
 @2:53:05
 thorin_player: That is a 9.
 @2:53:06
@@ -3647,13 +3647,13 @@ brannoc_player: Ooh, 15.
 @2:54:36
 dungeonmaster: You notice something others missed. The floorboards near the wall are newer than the rest.
 @2:54:43
-pip_player: How does she know about the silver key? Pip turns to Old Tamsin. Where can we find a boat if we need one?
+pip_player: How does she know about the silver key? Pip turns to the old woman. Where can we find a boat if we need one?
 @2:54:49
 dungeonmaster: Thorin, give me an Investigation check.
 @2:54:52
 thorin_player: 23.
 @2:54:53
-dungeonmaster: You recognise the symbol. It is an old sign used by sea cults along the coast. Old Tamsin considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Brannoc, give me a Perception check.
+dungeonmaster: You recognise the symbol. It is an old sign used by sea cults along the coast. The old woman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. Brannoc, give me a Perception check.
 @2:55:11
 pip_player: Did I level up last time or was that the time before?
 @2:55:14
@@ -3669,9 +3669,9 @@ thorin_player: Every hour we wait is another hour for those children.
 @2:55:31
 dungeonmaster: When you turn around to ask her, she is gone. The cottage is empty and cold, like no one has lived there for years.
 @2:55:39
-lyra_player: Lyra turns to Old Tamsin. Where can we find a boat if we need one?
+lyra_player: Lyra turns to the old woman. Where can we find a boat if we need one?
 @2:55:44
-dungeonmaster: Old Tamsin considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
+dungeonmaster: The old woman considers that. The reply is that things have been strange since the spring, when the catch suddenly got better.
 @2:55:52
 lyra_player: Actually, ghosts can definitely ignore an axe. That is kind of their whole thing. Hold on, my cat is on the keyboard. Sorry, give me one second.
 @2:56:05
@@ -3937,7 +3937,7 @@ dungeonmaster: The echoing cave considers that. You hear about lights out on the
 @3:09:31
 pip_player: Whose turn is it to bring snacks next week?
 @3:09:34
-dungeonmaster (as Marla Venn / a fisherman): Brannoc hauls Thorin up out of the water on the other side, coughing and spluttering. You are in the dark now. Lyra, do you have light? Marla says, it is a fishing village, dwarf. We have fish, or fish soup, or fish pie. A fisherman says, nobody goes there. Not since old Tamsin died, twenty years ago. They say her ghost still lights the lamp some nights.
+dungeonmaster (as Marla Venn / a fisherman): Brannoc hauls Thorin up out of the water on the other side, coughing and spluttering. You are in the dark now. Lyra, do you have light? Marla says, it is a fishing village, dwarf. We have fish, or fish soup, or fish pie. A fisherman says, nobody goes there. Not since the old keeper died, twenty years ago. They say her ghost still lights the lamp some nights.
 @3:09:59
 lyra_player: Lyra casts Light on her staff.
 @3:10:03
@@ -4257,7 +4257,7 @@ pip_player: Pip moves up next to High Tide Seraphine and attacks. 16.
 @3:25:25
 thorin_player: Thorin turns to High Tide Seraphine. Is there anything else you can tell us?
 @3:25:29
-dungeonmaster (as a fisherman): High Tide Seraphine considers that. You hear about lights out on the water, moving where no boat should be. A fisherman says, nobody goes there. Not since old Tamsin died, twenty years ago. They say her ghost still lights the lamp some nights. Yes, that hits. Thorin, give me a History check.
+dungeonmaster (as a fisherman): High Tide Seraphine considers that. You hear about lights out on the water, moving where no boat should be. A fisherman says, nobody goes there. Not since the old keeper died, twenty years ago. They say her ghost still lights the lamp some nights. Yes, that hits. Thorin, give me a History check.
 @3:25:51
 pip_player: Can I just say, I love this village. Very creepy. Five stars.
 @3:25:55
@@ -4303,7 +4303,7 @@ dungeonmaster: High Tide Seraphine considers that. You hear about lights out on 
 @3:27:25
 pip_player: I swing at High Tide Seraphine. That is a 19.
 @3:27:29
-dungeonmaster (as a fisherman): 19 hits. Roll damage. A fisherman says, nobody goes there. Not since old Tamsin died, twenty years ago. They say her ghost still lights the lamp some nights.
+dungeonmaster (as a fisherman): 19 hits. Roll damage. A fisherman says, nobody goes there. Not since the old keeper died, twenty years ago. They say her ghost still lights the lamp some nights.
 @3:27:42
 thorin_player: Every hour we wait is another hour for those children.
 @3:27:47

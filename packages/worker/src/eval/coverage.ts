@@ -4,13 +4,16 @@
 // in the middle"). Like the other checks it needs no model, so a saved run can
 // be re-scored.
 //
-// An event counts for the ledger when an entry in the section it belongs to
-// matches one of its patterns: an NPC or place in `entities`, an item in
-// `entities` or `loot`, an event, quest or death in `events` or `threads`, a
-// quote in `quotes` (by its words, as "Memorable quotes captured" matches
-// them). "Anywhere" counts a match in any ledger section. For the recap,
-// each hour's top events must match a sentence in any recap section (or, for
-// a quote, an epic moment's quote).
+// An event counts for the ledger only when an entry dated inside its hour
+// (give or take HOUR_MARGIN_SECONDS) in the section it belongs to matches one
+// of its patterns: an NPC or place in `entities` it introduces
+// (firstSeenThisSession), an item in `loot` or such an entity, an event,
+// quest or death in `events` or `threads`, a quote in `quotes` (by its words,
+// as "Memorable quotes captured" matches them). So an hour whose entries are
+// missing scores nothing, however often later entries or whole-session
+// entity notes mention its events. For the recap, each hour's top events must
+// match a sentence of the recap paragraph itself: the side sections (where we
+// left off, open threads, new faces…) list things whatever happened when.
 
 import { formatElapsed, parseElapsed } from "@rainbot/db";
 import { commonWords, QUOTE_MATCH_THRESHOLD, quoteTokens } from "../quotes.ts";
@@ -21,8 +24,13 @@ import type { CheckResult, PipelineOutput } from "./checks.ts";
 // of its top events into the recap.
 export const LEDGER_HOUR_TARGET = 0.8;
 export const RECAP_HOUR_TARGET = 0.5;
-// The middle hours fail when their share is more than this below the ends'.
+// The middle hours fail when their share is more than this below the ends',
+// and that gap is worth at least MIDDLE_MIN_SHORTFALL events, so one miss
+// among a few events is not "lost in the middle".
 export const MIDDLE_GAP_LIMIT = 0.2;
+export const MIDDLE_MIN_SHORTFALL = 2;
+// How far outside its hour a ledger entry's time may fall and still count.
+export const HOUR_MARGIN_SECONDS = 5 * 60;
 
 export type LedgerSection = "events" | "entities" | "quotes";
 
@@ -49,7 +57,6 @@ export interface EventCoverage {
   top: boolean;
   // Null when the stage it needs produced nothing.
   ledger: boolean | null;
-  ledgerAnywhere: boolean | null;
   recap: boolean | null;
 }
 
@@ -58,11 +65,10 @@ export interface HourCoverage {
   from: string;
   to: string;
   events: number;
-  // Events in their own ledger section, by section and in all.
+  // Events in their own ledger section, dated in the hour, by section and in all.
   sections: Record<LedgerSection, Tally>;
   ledger: Tally;
-  ledgerAnywhere: Tally;
-  // Top events in the recap.
+  // Top events in the recap paragraph.
   recap: Tally;
 }
 
@@ -115,40 +121,42 @@ function quoteHit(event: FixtureEvent, quotes: string[]): boolean {
   });
 }
 
-function ledgerTexts(output: PipelineOutput): Record<LedgerSection | "other", string[]> {
+export interface TimedText {
+  at: string;
+  text: string;
+}
+
+// The ledger's dated entries by section. Entities count only where the
+// session introduces them, since a returning one's `at` and note can be
+// about any part of the session.
+export function ledgerEntries(output: PipelineOutput): Record<LedgerSection, TimedText[]> {
   const ledger = output.ledger!;
   return {
     events: [
-      ...ledger.events.map((event) => event.summary),
-      ...ledger.threads.map((thread) => `${thread.title} — ${thread.note}`),
+      ...ledger.events.map((event) => ({ at: event.at, text: event.summary })),
+      ...ledger.threads.map((thread) => ({
+        at: thread.at,
+        text: `${thread.title} — ${thread.note}`,
+      })),
     ],
     entities: [
-      ...ledger.entities.map((entity) => `${entity.name} — ${entity.note}`),
-      ...ledger.loot.map((item) => `${item.item} — ${item.holder ?? ""} — ${item.note}`),
+      ...ledger.entities
+        .filter((entity) => entity.firstSeenThisSession)
+        .map((entity) => ({ at: entity.at, text: `${entity.name} — ${entity.note}` })),
+      ...ledger.loot.map((item) => ({
+        at: item.at,
+        text: `${item.item} — ${item.holder ?? ""} — ${item.note}`,
+      })),
     ],
-    quotes: ledger.quotes.map((quote) => quote.text),
-    other: [
-      ...ledger.quotes.map((quote) => `${quote.speaker} — ${quote.context}`),
-      ...ledger.rulings.map((ruling) => ruling.ruling),
-      ...ledger.uncertainties,
-      ledger.leftOff,
-    ],
+    quotes: ledger.quotes.map((quote) => ({ at: quote.at, text: quote.text })),
   };
 }
 
-function recapTexts(output: PipelineOutput): { texts: string[]; quotes: string[] } {
-  const recap = output.recap!;
+// The seconds an hour's entries may be dated in.
+export function hourWindow(hour: number, hours: number): { from: number; to: number } {
   return {
-    texts: [
-      recap.recap,
-      recap.leftOff,
-      ...recap.openThreads.map((thread) => `${thread.title} — ${thread.note}`),
-      ...recap.loot.map((item) => `${item.item} — ${item.holder ?? ""} — ${item.note}`),
-      ...recap.epicMoments.map((moment) => `${moment.description} — ${moment.speaker ?? ""}`),
-      ...recap.newFaces.map((face) => face.name),
-      ...recap.rulings.map((ruling) => ruling.ruling),
-    ],
-    quotes: recap.epicMoments.flatMap((moment) => (moment.quote ? [moment.quote] : [])),
+    from: (hour - 1) * 3600 - HOUR_MARGIN_SECONDS,
+    to: hour === hours ? Number.POSITIVE_INFINITY : hour * 3600 + HOUR_MARGIN_SECONDS,
   };
 }
 
@@ -157,31 +165,31 @@ export function eventCoverage(
   output: PipelineOutput,
   hours: number,
 ): EventCoverage {
+  const hour = eventHour(event, hours);
   let ledger: boolean | null = null;
-  let anywhere: boolean | null = null;
   if (output.ledger) {
-    const texts = ledgerTexts(output);
+    const window = hourWindow(hour, hours);
     const section = EVENT_SECTION[event.kind];
-    ledger =
-      section === "quotes" ? quoteHit(event, texts.quotes) : patternsHit(event, texts[section]);
-    anywhere =
-      ledger ||
-      quoteHit(event, texts.quotes) ||
-      patternsHit(event, [...texts.events, ...texts.entities, ...texts.other]);
+    const texts = ledgerEntries(output)
+      [section].filter((entry) => {
+        const seconds = parseElapsed(entry.at);
+        return seconds !== null && seconds >= window.from && seconds <= window.to;
+      })
+      .map((entry) => entry.text);
+    ledger = section === "quotes" ? quoteHit(event, texts) : patternsHit(event, texts);
   }
   let recap: boolean | null = null;
   if (output.recap) {
-    const { texts, quotes } = recapTexts(output);
-    recap = quoteHit(event, quotes) || patternsHit(event, texts);
+    const paragraph = output.recap.recap;
+    recap = event.quote ? quoteHit(event, [paragraph]) : patternsHit(event, [paragraph]);
   }
   return {
     id: event.id,
     kind: event.kind,
     description: event.description,
-    hour: eventHour(event, hours),
+    hour,
     top: event.top ?? false,
     ledger,
-    ledgerAnywhere: anywhere,
     recap,
   };
 }
@@ -198,12 +206,10 @@ export function coverageReport(
     const mine = covered.filter((event) => event.hour === hour);
     const sections = { events: tally(), entities: tally(), quotes: tally() };
     const ledger = tally();
-    const anywhere = tally();
     const recap = tally();
     for (const event of mine) {
       add(sections[EVENT_SECTION[event.kind]], event.ledger);
       add(ledger, event.ledger);
-      add(anywhere, event.ledgerAnywhere);
       if (event.top) add(recap, event.recap);
     }
     return {
@@ -213,7 +219,6 @@ export function coverageReport(
       events: mine.length,
       sections,
       ledger,
-      ledgerAnywhere: anywhere,
       recap,
     };
   });
@@ -244,6 +249,15 @@ export function middleVsEnds(
   };
 }
 
+// Whether the middle hours fell behind: more than MIDDLE_GAP_LIMIT below
+// the ends' share, and at least MIDDLE_MIN_SHORTFALL events short of it.
+export function middleLost(split: { ends: Tally; middle: Tally }): boolean {
+  if (!split.ends.of || !split.middle.of) return false;
+  const gap = share(split.ends)! - share(split.middle)!;
+  const shortfall = share(split.ends)! * split.middle.of - split.middle.hit;
+  return gap > MIDDLE_GAP_LIMIT && shortfall >= MIDDLE_MIN_SHORTFALL - 1e-9;
+}
+
 function result(
   id: string,
   label: string,
@@ -272,13 +286,17 @@ function gapCheck(
     return result(id, label, "skip", "—", ["Fewer than three hours with events"]);
   }
   const gap = share(split.ends)! - share(split.middle)!;
+  const shortfall = share(split.ends)! * split.middle.of - split.middle.hit;
+  const lost = middleLost(split);
   return result(
     id,
     label,
-    gap > MIDDLE_GAP_LIMIT ? "fail" : "pass",
+    lost ? "fail" : "pass",
     `middle ${percent(split.middle)}, ends ${percent(split.ends)}`,
-    gap > MIDDLE_GAP_LIMIT
-      ? [`The middle hours are ${Math.round(gap * 100)} points below the first and last`]
+    lost
+      ? [
+          `The middle hours are ${Math.round(gap * 100)} points below the first and last, ${Number(shortfall.toFixed(1))} events short`,
+        ]
       : [],
   );
 }
@@ -296,7 +314,7 @@ export function checkCoverage(
       .filter((event) => (!topOnly || event.top) && event[stage] === false)
       .map((event) => `hour ${event.hour} ${event.kind} ${event.id}: ${event.description}`);
   const ledgerLabel = "Key events in the ledger, every hour";
-  const recapLabel = "Top events in the recap, every hour";
+  const recapLabel = "Top events in the recap paragraph, every hour";
   const ledgerTotal = sum(report.hours.map((hour) => hour.ledger));
   const recapTotal = sum(report.hours.map((hour) => hour.recap));
   const everyHour = (pick: (hour: HourCoverage) => Tally, target: number) =>
@@ -361,14 +379,13 @@ export function renderCoverage(fixture: string, reports: CoverageReport[]): stri
         quotes: pool((hour) => hour.sections.quotes),
       },
       ledger: pool((hour) => hour.ledger),
-      ledgerAnywhere: pool((hour) => hour.ledgerAnywhere),
       recap: pool((hour) => hour.recap),
     };
   });
   const runs = reports.length;
   const rows = hours.map(
     (hour) =>
-      `| ${hour.hour} (${hour.from}–${hour.to}) | ${hour.events} | ${percent(hour.sections.events)} | ${percent(hour.sections.entities)} | ${percent(hour.sections.quotes)} | ${percent(hour.ledger)} | ${percent(hour.ledgerAnywhere)} | ${percent(hour.recap)} |`,
+      `| ${hour.hour} (${hour.from}–${hour.to}) | ${hour.events} | ${percent(hour.sections.events)} | ${percent(hour.sections.entities)} | ${percent(hour.sections.quotes)} | ${percent(hour.ledger)} | ${percent(hour.recap)} |`,
   );
   const summary = (name: string, pick: (hour: HourCoverage) => Tally) => {
     const split = middleVsEnds(hours, pick);
@@ -380,8 +397,8 @@ export function renderCoverage(fixture: string, reports: CoverageReport[]): stri
   return [
     `#### ${fixture}: key events by hour${runs > 1 ? `, pooled over ${runs} runs` : ""}`,
     "",
-    "| Hour | Key events | Ledger events & threads | Ledger entities & loot | Ledger quotes | Ledger, own section | Ledger, anywhere | Recap, top events |",
-    "|---|---|---|---|---|---|---|---|",
+    "| Hour | Key events | Ledger events & threads | Ledger new entities & loot | Ledger quotes | Ledger, all | Recap paragraph, top events |",
+    "|---|---|---|---|---|---|---|",
     ...rows,
     "",
     summary("Ledger", (hour) => hour.ledger),
