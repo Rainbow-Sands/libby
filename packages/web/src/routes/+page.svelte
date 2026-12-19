@@ -3,16 +3,9 @@
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
+  import LocalTime from "$lib/components/LocalTime.svelte";
 
   let { data }: { data: PageData } = $props();
-
-  function formatDate(d: Date | string): string {
-    return new Date(d).toLocaleDateString("en-CA", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  }
 </script>
 
 <svelte:head><title>Libby</title></svelte:head>
@@ -72,7 +65,7 @@
           </span>
           <span class="meta">
             {campaign.sessionCount}
-            {campaign.sessionCount === 1 ? "session" : "sessions"}{#if campaign.lastPlayedAt}&nbsp;· last played {formatDate(campaign.lastPlayedAt)}{/if}
+            {campaign.sessionCount === 1 ? "session" : "sessions"}{#if campaign.lastPlayedAt}&nbsp;· last played <LocalTime value={campaign.lastPlayedAt} format="date" />{/if}
           </span>
           {#if !campaign.linked && campaign.role !== "player"}
             <span class="unlinked">Not linked to Discord</span>

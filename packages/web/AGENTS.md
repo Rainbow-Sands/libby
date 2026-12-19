@@ -73,9 +73,20 @@ for workspace-wide conventions.
   sign-in.
 - `src/hooks.server.ts` — session cookie verification + theme injection.
 - `src/lib/server/` — `env.ts`, `session.ts` (HMAC cookie), `discord.ts` (OAuth).
-- `src/lib/dates.ts` — `formatDateTime`, how a page writes when something
-  happened ("Dec 19, 2026, 9:42 p.m."); world page history shows it in a
-  `<time datetime>` for each session revision and each Ask Libby edit.
+- Wall-clock times go through `src/lib/dates.ts` (`formatDate` with a
+  `DATE_FORMATS` preset: "Dec 19", "Dec 19, 2026", "Dec 19, 2026, 9:42 p.m."
+  and so on), in the reader's time zone. Render one with
+  `<LocalTime value format>` (`$lib/components/LocalTime.svelte`), which
+  writes a `<time datetime>`; `format` can also be a page's own function for
+  wording like "3 days ago" that falls back to a date. For a time inside a
+  string (a title, an attribute) pass `readerTimeZone()` from
+  `$lib/reader-time.svelte` to `formatDate` or `sessionTitle`. The server
+  can't know the reader's zone, so SSR and hydration render UTC in the same
+  format; the root layout's onMount flips `readerTimeZone()` to the browser's
+  zone and every time re-renders. Never call `toLocaleString` and friends on
+  a date in a page: it renders the server's zone. Elapsed offsets into a
+  session are not wall-clock times. The schedule page writes times in the
+  campaign's own schedule zone on purpose.
 - `src/lib/components/`, `src/app.css`, `src/app.html`.
 
 ## Checks
