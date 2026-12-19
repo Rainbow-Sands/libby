@@ -11,6 +11,7 @@ import {
   superviseVoiceConnection,
   VOICE_LOST_WARNING,
   VOICE_REJOINED_MESSAGE,
+  voiceLostNotice,
   type RecordingVoiceConnection,
 } from "./voice-connection.ts";
 
@@ -161,7 +162,9 @@ describe("superviseVoiceConnection", () => {
 
     expect(joins).toEqual(["channel-1", "channel-1", "channel-1"]);
     expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING);
-    expect(onLost).toHaveBeenCalledWith(expect.stringContaining("3 attempts"));
+    expect(onLost).toHaveBeenCalledWith(
+      "Libby lost the connection to the voice channel and couldn't rejoin after 3 attempts",
+    );
     // Supervision has stopped: a later disconnect does nothing.
     disconnect(connection);
     await sleep(100);
@@ -179,7 +182,7 @@ describe("superviseVoiceConnection", () => {
     disconnect(connection);
     await vi.waitFor(() => expect(onLost).toHaveBeenCalledTimes(1));
 
-    expect(onLost).toHaveBeenCalledWith(expect.stringContaining("disconnected from the voice"));
+    expect(onLost).toHaveBeenCalledWith("Someone disconnected Libby from the voice channel");
     expect(joins).toEqual([]);
     expect(notify).not.toHaveBeenCalled();
   });
@@ -207,6 +210,7 @@ describe("superviseVoiceConnection", () => {
 
     connection.destroy();
     expect(onLost).toHaveBeenCalledTimes(1);
+    expect(onLost).toHaveBeenCalledWith("Libby lost the connection to the voice channel");
   });
 
   it("stays quiet once stopped", async () => {
@@ -243,5 +247,17 @@ describe("superviseVoiceConnection", () => {
     connection.destroy();
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("voice status messages", () => {
+  it("speak as Libby and say what players can do", () => {
+    expect(VOICE_LOST_WARNING).toBe(
+      "⚠️ Libby lost the connection to the voice channel and is trying to rejoin. Nothing is being recorded until Libby is back.",
+    );
+    expect(VOICE_REJOINED_MESSAGE).toBe("Libby is back in the voice channel and recording again.");
+    expect(voiceLostNotice("Libby lost the connection to the voice channel")).toBe(
+      "⚠️ Libby lost the connection to the voice channel, so the recording has ended. Libby will still process what was recorded. Use `/start` to record again.",
+    );
   });
 });

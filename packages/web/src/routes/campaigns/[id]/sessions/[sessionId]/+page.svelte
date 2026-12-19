@@ -11,6 +11,7 @@
   import SessionLedger from "$lib/components/SessionLedger.svelte";
   import WorldChanges from "$lib/components/WorldChanges.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
+  import { partialTranscriptNote } from "$lib/transcript-gaps";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -90,17 +91,6 @@
       dateStyle: "long",
       timeStyle: "short",
     });
-  }
-
-  // "3 clips (about 2 minutes)": how much of the session the transcript lacks.
-  function describeGaps(gaps: NonNullable<PageData["transcriptGaps"]>): string {
-    const clips = `${gaps.clips} ${gaps.clips === 1 ? "clip" : "clips"}`;
-    if (gaps.unknownLength === gaps.clips) return clips;
-    const minutes = Math.round(gaps.seconds / 60);
-    const length = `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
-    // Some clips' lengths are unknown, so the known total is only a floor.
-    if (gaps.unknownLength > 0) return minutes < 1 ? clips : `${clips} (at least ${length})`;
-    return `${clips} (${minutes < 1 ? "under a minute" : `about ${length}`})`;
   }
 
   function confirmRegeneration(event: SubmitEvent) {
@@ -293,8 +283,7 @@
     {#if data.transcriptGaps}
       <p class="partial" role="note">
         <strong>Partial transcript.</strong>
-        {describeGaps(data.transcriptGaps)} could not be transcribed, so the transcript and recap may
-        miss what was said then.
+        {partialTranscriptNote(data.transcriptGaps)}
       </p>
     {/if}
 

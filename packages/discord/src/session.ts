@@ -19,6 +19,7 @@ import { OpusGapFiller } from "./gap-filler.ts";
 import {
   joinRecordingVoiceChannel,
   superviseVoiceConnection,
+  voiceLostNotice,
   type RecordingVoiceConnection,
 } from "./voice-connection.ts";
 import { describeDuration, watchVoiceChannel } from "./voice-channel-watch.ts";
@@ -430,9 +431,9 @@ export function attachRecordingSession(
   const stopSupervising = superviseVoiceConnection(connection, `${guildId}:${sessionId}`, {
     notify: postToSessionChannel,
     onLost: (reason) => {
-      postToSessionChannel(
-        `⚠️ ${reason}, so the recording has ended. What was recorded is being processed.`,
-      ).catch((err: unknown) => console.error("[session] could not post voice status:", err));
+      postToSessionChannel(voiceLostNotice(reason)).catch((err: unknown) =>
+        console.error("[session] could not post voice status:", err),
+      );
       endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));
     },
   });

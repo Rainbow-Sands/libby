@@ -89,9 +89,7 @@ describe("/stop", () => {
 
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(interaction.editReply).toHaveBeenCalledWith(
-      expect.stringMatching(
-        /^Libby stopped recording but couldn't save the session yet\. Run `\/stop` again/,
-      ),
+      "Libby stopped recording but couldn't save the session, and is looking into it. Run `/stop` again to retry; otherwise Libby will finish saving it the next time Libby restarts.",
     );
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
@@ -108,7 +106,7 @@ describe("/stop", () => {
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(interaction.followUp).toHaveBeenCalledWith({
       content:
-        "The previous recording is now saved. The recap will be posted here when it's ready.",
+        "Libby has saved the previous recording. The recap will be posted here when it's ready.",
     });
   });
 
@@ -125,7 +123,7 @@ describe("/stop", () => {
     await stop.handler(interaction as unknown as StopInteraction);
 
     expect(interaction.editReply).toHaveBeenCalledWith(
-      expect.stringMatching(/^Libby stopped recording but couldn't save the session yet/),
+      expect.stringMatching(/^Libby stopped recording but couldn't save the session, and is/),
     );
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
