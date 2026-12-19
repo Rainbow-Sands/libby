@@ -8,6 +8,11 @@
 
   const dm = $derived(data.campaign.members.find((m) => m.role === "dm"));
   const players = $derived(data.campaign.members.filter((m) => m.role !== "dm"));
+  const setupSteps = $derived([
+    { done: players.length > 0, key: "invite" },
+    { done: data.campaign.linked, key: "link" },
+    { done: data.campaign.sessions.length > 0, key: "record" },
+  ]);
   const tiles = $derived(
     [
       { label: "Characters", count: data.world.counts.character ?? 0, kind: "character" },
@@ -64,6 +69,36 @@
   <TaperedRule />
   {#if data.campaign.description}
     <p>{data.campaign.description}</p>
+  {/if}
+
+  {#if data.botInviteUrl}
+    <section class="get-started" aria-labelledby="get-started-heading">
+      <h2 id="get-started-heading">Get started</h2>
+      <ol>
+        {#each setupSteps as step (step.key)}
+          <li class:done={step.done}>
+            <span class="check" aria-hidden="true">{step.done ? "✓" : ""}</span>
+            <span>
+              {#if step.done}<span class="visually-hidden">Done: </span>{/if}
+              {#if step.key === "invite"}
+                <strong>Invite your players.</strong>
+                Share the join link from
+                <a href="/campaigns/{data.campaign.id}/members">Members and invites</a>.
+              {:else if step.key === "link"}
+                <strong>Link a Discord server.</strong>
+                Run <code>/link-campaign</code> in your server and pick {data.campaign.name}.
+                Libby isn't in the server yet?
+                <a href={data.botInviteUrl} target="_blank" rel="noopener">Add Libby to Discord</a>.
+              {:else}
+                <strong>Record a session.</strong>
+                Join a voice channel and run <code>/start</code>. Libby records until you run
+                <code>/stop</code> or everyone leaves, then writes the recap.
+              {/if}
+            </span>
+          </li>
+        {/each}
+      </ol>
+    </section>
   {/if}
 
   <div class="with-rail">
@@ -177,6 +212,57 @@
 </div>
 
 <style>
+  .get-started {
+    margin: 1.25rem 0 1.5rem;
+    padding: 1rem 1.25rem;
+    background: var(--surface-sunken);
+    border: 1px solid var(--edge);
+    border-left: 4px solid var(--accent);
+    border-radius: 6px;
+  }
+  .get-started h2 {
+    margin-top: 0;
+  }
+  .get-started ol {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .get-started li {
+    display: grid;
+    grid-template-columns: 1.6rem minmax(0, 1fr);
+    gap: 0.6rem;
+    align-items: start;
+  }
+  .get-started .check {
+    display: grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    margin-top: 0.1rem;
+    font-size: 0.9rem;
+    color: var(--surface);
+    border: 2px solid var(--field-edge);
+    border-radius: 50%;
+  }
+  .get-started li.done .check {
+    background: var(--ok);
+    border-color: var(--ok);
+  }
+  .get-started li.done strong {
+    text-decoration: line-through;
+    color: var(--ink-soft);
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .byline {
     margin: 0.2rem 0 0;
     color: var(--ink-soft);

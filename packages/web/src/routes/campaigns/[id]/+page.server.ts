@@ -7,6 +7,7 @@ import {
   type WorldPageKind,
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
+import { getBotInviteUrl } from "$lib/server/discord";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
@@ -41,13 +42,18 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     }),
   );
 
+  // Matches requireCampaignManager: the DM or an application admin.
+  const canManage =
+    access.isAdmin ||
+    campaign.members.some((member) => member.role === "dm" && member.id === locals.user?.id);
+
   return {
     campaign,
     canIngest: access.isMember,
-    // Matches requireCampaignManager: the DM or an application admin.
-    canManage:
-      access.isAdmin ||
-      campaign.members.some((member) => member.role === "dm" && member.id === locals.user?.id),
+    canManage,
+    // The DM's get-started steps, until the campaign is linked and recorded.
+    botInviteUrl:
+      canManage && (!campaign.linked || campaign.sessions.length === 0) ? getBotInviteUrl() : null,
     world: { total: world.length, counts, openQuests },
     characterPages,
   };
