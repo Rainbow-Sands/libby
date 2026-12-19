@@ -20,7 +20,10 @@ import {
   type WorldPageSummary,
   type WorldUpdate,
 } from "@rainbot/db";
+import { resolveInferenceLimits } from "../ai/limits.ts";
 import { languageModel } from "../ai/models.ts";
+import type { PromptLimits } from "../context-budget.ts";
+import { OutputTruncatedError } from "../errors.ts";
 import * as prompts from "../prompts.ts";
 import {
   createRecap,
@@ -28,6 +31,7 @@ import {
   createSessionLedger,
   createTitle,
   createWorldUpdate,
+  type CompletionOptions,
 } from "../record-pipeline.ts";
 import { completeObject, completeText } from "../summarization-inference.ts";
 import { stripCodeFence } from "../text.ts";
@@ -87,6 +91,8 @@ export interface CallStats {
   finishReason: string | null;
   inputTokens: number | null;
   outputTokens: number | null;
+  // The output limit the call was sent with, when it had one.
+  maxOutputTokens?: number | null;
   error: string | null;
 }
 
@@ -120,7 +126,10 @@ export async function runFixture(
   target: ResolvedAiModel,
   log: (message: string) => void = () => {},
   savePrompt?: (stage: string, system: string, prompt: string) => void,
+  // The model's limits, as the worker would resolve them when left out.
+  limits?: PromptLimits,
 ): Promise<FixtureRun> {
+  const promptLimits = limits ?? (await resolveInferenceLimits(target));
   const run: FixtureRun = {
     ledger: null,
     recap: null,
@@ -143,6 +152,7 @@ export async function runFixture(
       inputTokens?: number;
       outputTokens?: number;
     }>,
+    maxOutputTokens?: number,
   ): Promise<T> {
     log(`  → ${stage}…`);
     const start = performance.now();
@@ -155,12 +165,13 @@ export async function runFixture(
         finishReason: data.finishReason,
         inputTokens: data.inputTokens ?? null,
         outputTokens: data.outputTokens ?? null,
+        maxOutputTokens: maxOutputTokens ?? null,
         error: null,
       });
       log(
         `    ${seconds.toFixed(1)}s, ${data.inputTokens ?? "?"} in / ${data.outputTokens ?? "?"} out`,
       );
-      if (data.finishReason === "length") throw new Error(TRUNCATED);
+      if (data.finishReason === "length") throw new OutputTruncatedError(TRUNCATED);
       return data.value;
     } catch (error) {
       const message = errorMessage(error);
@@ -181,6 +192,9 @@ export async function runFixture(
           error: message,
         });
       }
+      // Kept as it is so the pipeline can tell a prompt or answer too large
+      // for the context, and try smaller parts as the worker does.
+      if (error instanceof OutputTruncatedError) throw error;
       throw new Error(`${stage}: ${message}`, { cause: error });
     }
   }
@@ -188,13 +202,27 @@ export async function runFixture(
   // The same calls tasks.ts makes, without its database lookups.
   const structured =
     (stage: string) =>
-    <T>(prompt: string, system: string, schema: FlexibleSchema<T>, name: string) => {
-      savePrompt?.(stage, system, prompt);
-      return timed(stage, async () => {
-        const data = await completeObject(target, prompt, system, schema, name);
-        if (name === "recap_links") proposedLinks = data.object;
-        return { ...data, value: data.object };
-      });
+    <T>(
+      prompt: string,
+      system: string,
+      schema: FlexibleSchema<T>,
+      name: string,
+      options: CompletionOptions = {},
+    ) => {
+      // A long session's ledger is one call per part: "ledger-part-2-of-5".
+      const call = options.label ? `${stage}-${options.label.replace(/\W+/g, "-")}` : stage;
+      savePrompt?.(call, system, prompt);
+      return timed(
+        call,
+        async () => {
+          const data = await completeObject(target, prompt, system, schema, name, {
+            maxOutputTokens: options.maxOutputTokens,
+          });
+          if (name === "recap_links") proposedLinks = data.object;
+          return { ...data, value: data.object };
+        },
+        options.maxOutputTokens,
+      );
     };
   const text = (stage: string) => (prompt: string, system: string) => {
     savePrompt?.(stage, system, prompt);
@@ -207,8 +235,8 @@ export async function runFixture(
   };
 
   try {
-    run.ledger = await createSessionLedger(material, structured("ledger"));
-    const recap = await createRecap(material, run.ledger, structured("recap"));
+    run.ledger = await createSessionLedger(material, structured("ledger"), promptLimits);
+    const recap = await createRecap(material, run.ledger, structured("recap"), promptLimits);
     run.recap = recap.sections;
     run.recapMarkdown = recap.markdown;
     run.title = await createTitle(recap.markdown, fixture.earlierTitles, text("title"));
@@ -221,6 +249,7 @@ export async function runFixture(
         recap: run.recap,
       },
       structured("world"),
+      promptLimits,
     );
     const after = worldAfterSession(material.world, run.worldUpdate, run.recap);
     const kept = await createRecapLinks(
@@ -319,6 +348,9 @@ export interface RunMeta {
   model: ReturnType<typeof modelSettings>;
   // Short hashes of the system prompts, so a prompt change shows in a diff.
   prompts: Record<string, string>;
+  // The context, output and thinking limits prompts were sized for, when the
+  // run recorded them.
+  limits?: PromptLimits;
   fixtures: { id: string; passed: number; failed: number; skipped: number; seconds: number }[];
 }
 

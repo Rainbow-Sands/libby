@@ -94,8 +94,9 @@ export async function completeObject<T>(
   system: string,
   schema: FlexibleSchema<T>,
   name: string,
-  abortSignal?: AbortSignal,
+  options: { abortSignal?: AbortSignal; maxOutputTokens?: number } = {},
 ): Promise<SummarizationObjectCompletion<T>> {
+  const { abortSignal, maxOutputTokens } = options;
   const selected = languageModel(target);
   const errors = streamErrors();
   const result = streamText({
@@ -106,6 +107,7 @@ export async function completeObject<T>(
         : system,
     prompt,
     abortSignal,
+    maxOutputTokens,
     maxRetries: 0,
     output: finalObjectOnly(Output.object({ schema, name })),
     providerOptions: selected.providerOptions,

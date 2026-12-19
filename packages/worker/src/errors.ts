@@ -68,6 +68,19 @@ function contextOverflowSizes({
   return "the request did not fit the model's context";
 }
 
+
+// The model's answer reached its output limit and was cut off. The recap
+// pipeline tries a long session's ledger again in smaller parts, and a world
+// update again asking for less; otherwise a cut-off answer is lost.
+export class OutputTruncatedError extends UnrecoverableTaskError {
+  constructor(
+    message = "Inference output reached the provider or model output limit and was truncated",
+  ) {
+    super(message);
+    this.name = "OutputTruncatedError";
+  }
+}
+
 // ffmpeg failing on a per-player track for a reason other than the file being
 // unreadable: finding the silences or cutting a clip, or a decode that was
 // killed or ran out of disk. This is about the attempt, not the file, and

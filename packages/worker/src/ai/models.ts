@@ -128,6 +128,90 @@ function providerOptions(target: ResolvedAiModel): ProviderOptions | undefined {
   }
 }
 
+// Tokens a model may spend thinking before it answers, which count against
+// its output limit and its context window. OpenAI-compatible servers get the
+// budget languageModel sends; Anthropic and OpenAI decide for themselves, so
+// this is a guess by effort, and nothing for a model asked not to think.
+export function reasoningTokens(target: ResolvedAiModel): number {
+  const effort = target.reasoningEffort;
+  if (target.provider.kind === "openai-compatible") {
+    const budget = effort ? THINKING_BUDGETS[effort] : DEFAULT_THINKING_BUDGETS[target.job];
+    // An unlimited budget can use anything; set aside the largest named one.
+    return budget < 0 ? THINKING_BUDGETS.xhigh : budget;
+  }
+  if (effort === "none") return 0;
+  if (!effort) return target.provider.kind === "openai" ? THINKING_BUDGETS.medium : 0;
+  return effort === "max" ? THINKING_BUDGETS.xhigh : THINKING_BUDGETS[effort];
+}
+
+export interface ModelLimits {
+  // The context window, prompt and answer together, or null when unknown.
+  contextTokens: number | null;
+  // The most the model writes in one answer, thinking included, or null when
+  // unknown (the provider's own default then applies).
+  maxOutputTokens: number | null;
+}
+
+// Context windows and output limits of the hosted models Libby is likely to
+// be pointed at, by model id prefix, most specific first. OpenAI-compatible
+// servers report theirs (discovery.ts). An unlisted model is unknown, and the
+// recap pipeline sizes its prompts for DEFAULT_CONTEXT_TOKENS.
+const KNOWN_LIMITS: { kind: AiProviderKind; pattern: RegExp; limits: ModelLimits }[] = [
+  {
+    kind: "anthropic",
+    pattern: /claude-(opus|sonnet|haiku|fable)-[5-9]|claude-(opus|sonnet)-4-[6-9]/,
+    limits: { contextTokens: 200_000, maxOutputTokens: 64_000 },
+  },
+  {
+    kind: "anthropic",
+    pattern: /claude-(sonnet-4|opus-4-5|haiku-4|3-7-sonnet)/,
+    limits: { contextTokens: 200_000, maxOutputTokens: 64_000 },
+  },
+  {
+    kind: "anthropic",
+    pattern: /claude-opus-4/,
+    limits: { contextTokens: 200_000, maxOutputTokens: 32_000 },
+  },
+  {
+    kind: "anthropic",
+    pattern: /claude-3/,
+    limits: { contextTokens: 200_000, maxOutputTokens: 8_192 },
+  },
+  // Anthropic refuses an unknown model's answer past 4,096 tokens unless
+  // asked for more, which cuts a ledger short; every Claude has 200k.
+  {
+    kind: "anthropic",
+    pattern: /claude/,
+    limits: { contextTokens: 200_000, maxOutputTokens: 32_000 },
+  },
+  {
+    kind: "openai",
+    pattern: /^gpt-4\.1/,
+    limits: { contextTokens: 1_000_000, maxOutputTokens: 32_768 },
+  },
+  {
+    kind: "openai",
+    pattern: /^gpt-4o/,
+    limits: { contextTokens: 128_000, maxOutputTokens: 16_384 },
+  },
+  {
+    kind: "openai",
+    pattern: /^gpt-5/,
+    limits: { contextTokens: 400_000, maxOutputTokens: 128_000 },
+  },
+  {
+    kind: "openai",
+    pattern: /^o[34]/,
+    limits: { contextTokens: 200_000, maxOutputTokens: 100_000 },
+  },
+];
+
+export function knownModelLimits(kind: AiProviderKind, model: string): ModelLimits | null {
+  return (
+    KNOWN_LIMITS.find((entry) => entry.kind === kind && entry.pattern.test(model))?.limits ?? null
+  );
+}
+
 export interface LanguageModelSettings {
   model: LanguageModel;
   providerOptions?: ProviderOptions;

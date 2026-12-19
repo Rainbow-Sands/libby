@@ -18,6 +18,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import type { FlexibleSchema } from "ai";
+import { resolveInferenceLimits } from "../ai/limits.ts";
+import { OutputTruncatedError } from "../errors.ts";
 import { TITLE_SYSTEM } from "../prompts.ts";
 import { normalizeTitle, stripCodeFence } from "../text.ts";
 import {
@@ -25,6 +27,7 @@ import {
   createSessionLedger,
   createWorldUpdate,
   titlePrompt,
+  type CompletionOptions,
   type SessionMaterial,
 } from "../record-pipeline.ts";
 import { resolveAiModel, type ResolvedAiModel } from "@rainbot/db";
@@ -52,6 +55,10 @@ if (!resolved) {
 }
 const target: ResolvedAiModel = resolved;
 console.log(`Using ${target.provider.name}/${target.model} (${target.source})`);
+const limits = await resolveInferenceLimits(target);
+console.log(
+  `Context ${limits.contextTokens ?? "unknown"}, output ${limits.maxOutputTokens ?? "unknown"}, thinking ${limits.reasoningTokens}`,
+);
 
 type Usage = Omit<SummarizationCompletion, "content" | "provider">;
 
@@ -67,9 +74,7 @@ async function stage<T>(
   const secs = (performance.now() - start) / 1000;
 
   if (data.finishReason === "length") {
-    throw new Error(
-      "Inference output reached the provider or model output limit and was truncated",
-    );
+    throw new OutputTruncatedError();
   }
 
   const stats = [`${secs.toFixed(1)}s`, data.model];
@@ -87,9 +92,17 @@ async function stage<T>(
 }
 
 function structured(label: string) {
-  return <T>(prompt: string, system: string, schema: FlexibleSchema<T>, name: string) =>
-    stage(label, prompt, async () => {
-      const data = await completeObject(target, prompt, system, schema, name);
+  return <T>(
+    prompt: string,
+    system: string,
+    schema: FlexibleSchema<T>,
+    name: string,
+    options: CompletionOptions = {},
+  ) =>
+    stage(options.label ? `${label} (${options.label})` : label, prompt, async () => {
+      const data = await completeObject(target, prompt, system, schema, name, {
+        maxOutputTokens: options.maxOutputTokens,
+      });
       return { ...data, result: data.object };
     });
 }
@@ -113,10 +126,10 @@ try {
 
   const overall = performance.now();
 
-  const ledger = await createSessionLedger(material, structured("Session ledger"));
+  const ledger = await createSessionLedger(material, structured("Session ledger"), limits);
   writeFileSync(`${base}.ledger.json`, JSON.stringify(ledger, null, 2), "utf8");
 
-  const recap = await createRecap(material, ledger, structured("Recap"));
+  const recap = await createRecap(material, ledger, structured("Recap"), limits);
   writeFileSync(`${base}.recap.json`, JSON.stringify(recap.sections, null, 2), "utf8");
   writeFileSync(`${base}.recap.md`, recap.markdown, "utf8");
 
@@ -129,6 +142,7 @@ try {
   const world = await createWorldUpdate(
     { world: [], corrections: [], cast: [], ledger, recap: recap.sections },
     structured("World update"),
+    limits,
   );
   writeFileSync(`${base}.world.json`, JSON.stringify(world, null, 2), "utf8");
 

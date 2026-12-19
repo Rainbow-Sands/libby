@@ -4,10 +4,13 @@ import { APICallError, NoObjectGeneratedError, TypeValidationError, type Flexibl
 import {
   AiConfigurationError,
   ContextOverflowError,
+  OutputTruncatedError,
   TranscriptionServerError,
   UnrecoverableTaskError,
 } from "./errors.ts";
 import { contextOverflow } from "./context-overflow.ts";
+import { resolveInferenceLimits } from "./ai/limits.ts";
+import type { PromptLimits } from "./context-budget.ts";
 import {
   aiServiceAnswered as outageAnswered,
   checkAiService,
@@ -29,6 +32,7 @@ import {
   createTitle,
   createWorldUpdate,
   unresolvedQuests,
+  type CompletionOptions,
   type SessionMaterial,
 } from "./record-pipeline.ts";
 import { completeObject, completeText } from "./summarization-inference.ts";
@@ -379,8 +383,19 @@ export async function transcribeSegment(
 // Structured completions bound to one campaign's recap model, in the shape
 // record-pipeline expects.
 function campaignCompleteObject(campaignId: string) {
-  return <T>(prompt: string, system: string, schema: FlexibleSchema<T>, name: string) =>
-    inferenceCompleteObject(campaignId, prompt, system, schema, name);
+  return <T>(
+    prompt: string,
+    system: string,
+    schema: FlexibleSchema<T>,
+    name: string,
+    options?: CompletionOptions,
+  ) => inferenceCompleteObject(campaignId, prompt, system, schema, name, options);
+}
+
+// The context window and output limit of the campaign's recap model, which
+// size the ledger's parts and every answer (context-budget.ts).
+async function recapsLimits(campaignId: string): Promise<PromptLimits> {
+  return resolveInferenceLimits(await aiModel("recaps", campaignId));
 }
 
 // ── Post-session pipeline ─────────────────────────────────────────────────────
@@ -442,7 +457,7 @@ async function inferenceComplete(
     console.log(
       `[inference] ${modelLabel(target)}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
     );
-    if (data.finishReason === "length") throw new UnrecoverableTaskError(TRUNCATED_MESSAGE);
+    if (data.finishReason === "length") throw new OutputTruncatedError(TRUNCATED_MESSAGE);
     const content = stripCodeFence(data.content.trim());
     if (!content) throw new Error("Summarization provider returned an empty response");
     return content;
@@ -474,19 +489,22 @@ async function inferenceCompleteObject<T>(
   system: string,
   schema: FlexibleSchema<T>,
   name: string,
+  options: CompletionOptions = {},
 ): Promise<T> {
   const { target, check } = await reachableRecapsModel(campaignId);
   try {
-    const data = await completeObject(target, prompt, system, schema, name);
+    const data = await completeObject(target, prompt, system, schema, name, {
+      maxOutputTokens: options.maxOutputTokens,
+    });
     await aiServiceAnswered(target, check);
     console.log(
-      `[inference] ${modelLabel(target)} ${name}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
+      `[inference] ${modelLabel(target)} ${name}${options.label ? ` (${options.label})` : ""}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens${options.maxOutputTokens ? ` of ${options.maxOutputTokens} allowed` : ""}`,
     );
     return data.object;
   } catch (error) {
     if (NoObjectGeneratedError.isInstance(error)) {
       await aiServiceAnswered(target, check);
-      if (error.finishReason === "length") throw new UnrecoverableTaskError(TRUNCATED_MESSAGE);
+      if (error.finishReason === "length") throw new OutputTruncatedError(TRUNCATED_MESSAGE);
       // The model answered but not in the requested shape. Retrying the same
       // prompt rarely fixes that and repeats a long, costly call.
       throw new UnrecoverableTaskError(schemaMismatchMessage(target, name, error));
@@ -545,7 +563,11 @@ export async function summarize(
   sessionId: string,
 ): Promise<SessionLedger> {
   const { material } = await sessionMaterial(transcript, campaignId, sessionId);
-  return createSessionLedger(material, campaignCompleteObject(campaignId));
+  return createSessionLedger(
+    material,
+    campaignCompleteObject(campaignId),
+    await recapsLimits(campaignId),
+  );
 }
 
 export async function generateTitle(
@@ -570,6 +592,7 @@ export async function recap(
     input.material,
     ledger,
     campaignCompleteObject(campaignId),
+    await recapsLimits(campaignId),
   );
   return {
     markdown,
@@ -592,6 +615,7 @@ export async function updateWorld(
   const update = await createWorldUpdate(
     { world, corrections, cast, ledger, recap: recapSections },
     campaignCompleteObject(campaignId),
+    await recapsLimits(campaignId),
   );
   return { update, cast };
 }

@@ -15,6 +15,8 @@
 //   --name      run folder name (default: date and model)
 //   --out       parent folder for runs (default: packages/worker/eval/runs)
 //   --save-prompts  also write each rendered prompt into the run folder
+//   --context-tokens N  size prompts for an N-token context window
+//   --chunk-tokens N    split the transcript for the ledger into N-token parts
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -32,6 +34,8 @@ import {
   type RunMeta,
 } from "./harness.ts";
 import { FIXTURES_DIR, listFixtures, loadFixture } from "./fixtures.ts";
+import { resolveInferenceLimits } from "../ai/limits.ts";
+import type { PromptLimits } from "../context-budget.ts";
 
 const RUNS_DIR = path.join(FIXTURES_DIR, "..", "runs");
 
@@ -48,6 +52,8 @@ const { values } = parseArgs({
     name: { type: "string" },
     out: { type: "string" },
     "save-prompts": { type: "boolean", default: false },
+    "context-tokens": { type: "string" },
+    "chunk-tokens": { type: "string" },
   },
 });
 
@@ -77,6 +83,25 @@ const target = evalTarget({
   model,
   reasoningEffort: effort as AiReasoningEffort | null,
 });
+
+// The limits the worker would use for this model, or forced ones, to see how
+// a long session is split for a small context.
+const resolved = await resolveInferenceLimits(target);
+const positiveOption = (name: string, value: string | undefined): number | null => {
+  if (value === undefined) return null;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) fail(`--${name} must be a positive whole number`);
+  return parsed;
+};
+const forcedContext = positiveOption("context-tokens", values["context-tokens"]);
+const limits: PromptLimits = {
+  ...resolved,
+  contextTokens: forcedContext ?? resolved.contextTokens,
+  maxOutputTokens: forcedContext
+    ? Math.min(resolved.maxOutputTokens ?? forcedContext, forcedContext)
+    : resolved.maxOutputTokens,
+  chunkTokens: positiveOption("chunk-tokens", values["chunk-tokens"]),
+};
 
 const available = listFixtures();
 const ids = values.fixtures ? values.fixtures.split(",").map((id) => id.trim()) : available;
@@ -116,11 +141,15 @@ const meta: RunMeta = {
   },
   model: modelSettings(target),
   prompts: promptHashes(),
+  limits,
   fixtures: [],
 };
 
 console.log(`Run ${name} → ${dir}`);
 console.log(`Model: ${kind} ${model}${baseUrl ? ` at ${baseUrl}` : ""}`);
+console.log(
+  `Limits: context ${limits.contextTokens ?? "unknown"}, output ${limits.maxOutputTokens ?? "unknown"}, thinking ${limits.reasoningTokens}${limits.chunkTokens ? `, ledger parts of ${limits.chunkTokens} tokens` : ""}`,
+);
 for (const id of ids) {
   const fixture = loadFixture(id);
   console.log(
@@ -136,7 +165,13 @@ for (const id of ids) {
         )
     : undefined;
   const started = Date.now();
-  const run = await runFixture(fixture, target, (message) => console.log(message), savePrompt);
+  const run = await runFixture(
+    fixture,
+    target,
+    (message) => console.log(message),
+    savePrompt,
+    limits,
+  );
   for (const error of run.errors) console.log(`  ✗ ${error}`);
   writeFixtureRun(fixtureDir, run);
   meta.fixtures.push({

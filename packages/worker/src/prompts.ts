@@ -31,7 +31,7 @@ ${SOURCE_GUIDE}
 - world_glossary: the campaign's known characters, places, factions, items and quests with their canonical spellings, when there are any.
 - earlier_session: notes from the previous session, when there is one, with the campaign's open and dormant quests. Use it for name spellings and for open threads.
 - ledger: a structured extraction of this session. Treat it as your checklist of facts.
-- transcript: the full session. Use it for tone, quotes and anything the ledger missed.
+- transcript_excerpts: short stretches of the transcript around the ledger's quotes and the end of the session, under the cast legend, with "[…]" where minutes are left out. Use them for tone, exact quotes and the cliffhanger. The ledger covers the whole session: what the excerpts leave out still happened.
 
 ## Sections
 - recap: 120 to 200 words in one to three short paragraphs of markdown, third person, past tense. Cover the main beats only, the way a narrator would remind the table before play. Use **bold** sparingly for key names. No headings, lists or title.
@@ -51,6 +51,7 @@ export const WORLD_UPDATE_SYSTEM = `You maintain the wiki of a tabletop RPG camp
 - cast: the player characters and who plays them.
 - ledger: a structured extraction of this session, with "h:mm:ss" times.
 - recap: this session's recap, including its numbered openThreads, newFaces and epicMoments.
+- output_budget, when present: how much shorter than usual this answer must be. Follow it, keeping every page that needs listing.
 
 ## Pages
 - One page per player character, NPC, place, faction, notable item and quest. "character" means a player character from the cast. Every other person or creature is "npc". Use "other" only when nothing else fits; a page listed as other that this session shows to be a person, place, faction or item takes that kind. Quests come from the ledger's threads: use the thread title as the quest name.

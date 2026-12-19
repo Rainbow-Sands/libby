@@ -91,3 +91,61 @@ export async function probeProvider(
     };
   }
 }
+
+interface ModelEntry {
+  id?: unknown;
+  context_length?: unknown;
+  context_window?: unknown;
+  max_model_len?: unknown;
+  meta?: { n_ctx?: unknown; llamaswap?: { n_ctx?: unknown } };
+  top_provider?: { context_length?: unknown; max_completion_tokens?: unknown };
+}
+
+function positive(...values: unknown[]): number | null {
+  for (const value of values) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return Math.floor(value);
+  }
+  return null;
+}
+
+// The context window and output limit an OpenAI-compatible server reports
+// for one model in its /models list: llama-swap's context_length and n_ctx,
+// vLLM's max_model_len, OpenRouter's context_length and top_provider. A plain
+// llama.cpp server only lists its training context (n_ctx_train), which says
+// nothing about the context it was started with, so its /props is read for
+// that. Null fields when the server doesn't say.
+export async function discoverModelLimits(
+  provider: Pick<AiProviderConnection, "kind" | "baseUrl" | "apiKey">,
+  model: string,
+): Promise<{ contextTokens: number | null; maxOutputTokens: number | null }> {
+  const baseURL = providerBaseUrl(provider);
+  const unknown = { contextTokens: null, maxOutputTokens: null };
+  if (!baseURL || provider.kind !== "openai-compatible") return unknown;
+  const init = { headers: headers(provider) };
+  const list = (await fetchPage(`${baseURL}/models`, init)) as { data?: ModelEntry[] };
+  const entry = Array.isArray(list.data) ? list.data.find((m) => m.id === model) : undefined;
+  const contextTokens = entry
+    ? positive(
+        entry.meta?.n_ctx,
+        entry.meta?.llamaswap?.n_ctx,
+        entry.max_model_len,
+        entry.top_provider?.context_length,
+        entry.context_length,
+        entry.context_window,
+      )
+    : null;
+  const maxOutputTokens = entry ? positive(entry.top_provider?.max_completion_tokens) : null;
+  if (contextTokens) return { contextTokens, maxOutputTokens };
+  try {
+    const props = (await fetchPage(`${baseURL.replace(/\/v1$/, "")}/props`, init)) as {
+      default_generation_settings?: { n_ctx?: unknown };
+      n_ctx?: unknown;
+    };
+    return {
+      contextTokens: positive(props.default_generation_settings?.n_ctx, props.n_ctx),
+      maxOutputTokens,
+    };
+  } catch {
+    return { contextTokens: null, maxOutputTokens };
+  }
+}

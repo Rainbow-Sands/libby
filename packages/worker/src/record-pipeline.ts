@@ -18,7 +18,22 @@ import {
   type WorldPageSummary,
   type WorldUpdate,
 } from "@rainbot/db";
-import type { FlexibleSchema } from "ai";
+import { NoObjectGeneratedError, type FlexibleSchema } from "ai";
+import { contextOverflow } from "./context-overflow.ts";
+import {
+  contextTokens,
+  estimateTokens,
+  ledgerWindowTokens,
+  maxOutputTokens,
+  RECAP_EXCERPT_MAX_TOKENS,
+  RECAP_OUTPUT_TOKENS,
+  SAFETY_TOKENS,
+  smallerLimits,
+  WORLD_OUTPUT_MAX_TOKENS,
+  type PromptLimits,
+} from "./context-budget.ts";
+import { ContextOverflowError, OutputTruncatedError } from "./errors.ts";
+import { mergeLedgers, partNotes } from "./ledger-merge.ts";
 import {
   RECAP_LINKS_SYSTEM,
   RECAP_SYSTEM,
@@ -27,13 +42,35 @@ import {
   WORLD_UPDATE_SYSTEM,
 } from "./prompts.ts";
 import { normalizeTitle } from "./text.ts";
+import { splitTranscript, transcriptExcerpts } from "./transcript-windows.ts";
+
+export interface CompletionOptions {
+  // The most the answer may use, thinking included. Left out, the provider's
+  // default applies.
+  maxOutputTokens?: number;
+  // Which call of a stage this is, such as "part 2 of 5", for logs.
+  label?: string;
+}
 
 export type CompleteObject = <T>(
   prompt: string,
   system: string,
   schema: FlexibleSchema<T>,
   name: string,
+  options?: CompletionOptions,
 ) => Promise<T>;
+
+// Limits for a model nothing is known about: prompts are sized for
+// DEFAULT_CONTEXT_TOKENS and answers are left to the provider.
+export const UNKNOWN_LIMITS: PromptLimits = {
+  contextTokens: null,
+  maxOutputTokens: null,
+  reasoningTokens: 0,
+};
+
+// The JSON schema an OpenAI-compatible request spells out in its system
+// prompt (schemaInstructions), estimated in tokens.
+const SCHEMA_TOKENS = { ledger: 1_300, recap: 900, world: 1_700 } as const;
 
 // A plain text completion: the model's answer with any code fence removed.
 export type CompleteText = (prompt: string, system: string) => Promise<string>;
@@ -192,35 +229,179 @@ function correctionsBlock(corrections: string[]): string[] {
     : [];
 }
 
+// A prompt that did not fit the context, or an answer cut off at its end:
+// smaller parts can fix either. Returns the context size the refusal named,
+// or null, and undefined for any other failure.
+function tooLarge(error: unknown): number | null | undefined {
+  // tasks.ts turns a refusal into ContextOverflowError; the eval harness
+  // passes the provider's own error.
+  if (error instanceof ContextOverflowError) return error.contextTokens;
+  const overflow = contextOverflow(error);
+  if (overflow) return overflow.contextTokens;
+  if (error instanceof OutputTruncatedError) return null;
+  if (NoObjectGeneratedError.isInstance(error) && error.finishReason === "length") return null;
+  return undefined;
+}
+
+// Runs a stage, and once more with smaller limits when it did not fit.
+async function fitContext<T>(
+  limits: PromptLimits,
+  run: (limits: PromptLimits, retry: boolean) => Promise<T>,
+): Promise<T> {
+  try {
+    return await run(limits, false);
+  } catch (error) {
+    const reported = tooLarge(error);
+    if (reported === undefined) throw error;
+    return run(smallerLimits(limits, reported), true);
+  }
+}
+
+// What earlier parts of a long session found, as passed to the next part.
+const PART_NOTES_TOKENS = 2_000;
+// Minutes each part repeats from the end of the one before.
+const OVERLAP_MINUTES = 3;
+
+function partIntro(index: number, count: number, start: string, from: string, end: string) {
+  const lines = [
+    `This transcript is part ${index + 1} of ${count} of one long session, from ${start} to ${end}. The other parts are read separately and their ledgers joined, so extract only what this part shows.`,
+  ];
+  if (index > 0) {
+    lines.push(
+      `Its minutes before ${from} repeat the end of the previous part so you can follow the scene; take events, quotes, loot and rulings only from ${from} on.`,
+      "earlier_in_session lists the names and threads earlier parts found. Use the same spellings and thread titles, and give each thread the status it has by the end of this part.",
+    );
+  }
+  lines.push("Set leftOff to where the party is at the end of this part.");
+  return lines.join(" ");
+}
+
+// The ledger is written in one call when the transcript fits the model's
+// context, and otherwise part by part (splitTranscript), each part told what
+// the earlier ones found, then joined (mergeLedgers). A prompt the provider
+// refuses as too long is tried once more in smaller parts.
 export async function createSessionLedger(
   material: SessionMaterial,
   completeObject: CompleteObject,
+  limits: PromptLimits = UNKNOWN_LIMITS,
 ): Promise<SessionLedger> {
-  const prompt = [
+  const context = [
     tagged("world_glossary", formatWorldGlossary(material.world)),
     ...correctionsBlock(material.corrections),
     tagged("earlier_session", formatPrevious(material.previous, material.quests)),
-    tagged("transcript", material.transcript),
-  ].join("\n\n");
-  return completeObject(prompt, SESSION_LEDGER_SYSTEM, sessionLedgerSchema, "session_ledger");
+  ];
+  const fixed =
+    estimateTokens(SESSION_LEDGER_SYSTEM) +
+    SCHEMA_TOKENS.ledger +
+    estimateTokens(context.join("\n\n"));
+
+  return fitContext(limits, async (attempt) => {
+    const parts = splitTranscript(
+      material.transcript,
+      ledgerWindowTokens(attempt, fixed + PART_NOTES_TOKENS),
+      OVERLAP_MINUTES,
+    );
+    if (parts.length === 1) {
+      const prompt = [...context, tagged("transcript", material.transcript)].join("\n\n");
+      return completeObject(prompt, SESSION_LEDGER_SYSTEM, sessionLedgerSchema, "session_ledger", {
+        maxOutputTokens: maxOutputTokens(attempt, fixed + estimateTokens(material.transcript)),
+      });
+    }
+
+    const ledgers: SessionLedger[] = [];
+    for (const [index, part] of parts.entries()) {
+      const prompt = [
+        ...context,
+        tagged("session_part", partIntro(index, parts.length, part.start, part.from, part.end)),
+        ...(ledgers.length
+          ? [tagged("earlier_in_session", partNotes(mergeLedgers(ledgers), PART_NOTES_TOKENS))]
+          : []),
+        tagged("transcript", part.text),
+      ].join("\n\n");
+      ledgers.push(
+        await completeObject(prompt, SESSION_LEDGER_SYSTEM, sessionLedgerSchema, "session_ledger", {
+          maxOutputTokens: maxOutputTokens(
+            attempt,
+            estimateTokens(SESSION_LEDGER_SYSTEM) + SCHEMA_TOKENS.ledger + estimateTokens(prompt),
+          ),
+          label: `part ${index + 1} of ${parts.length}`,
+        }),
+      );
+    }
+    return mergeLedgers(ledgers);
+  });
 }
 
+// The ledger as JSON in the fewest of these forms that fits `budget` tokens:
+// indented as before, then compact, then without the parts a writer reading
+// it needs least (other spellings, quote context, uncertainties, entity
+// notes). The last form when none fits.
+export function ledgerForPrompt(ledger: SessionLedger, budget: number): string {
+  const trimmed = {
+    ...ledger,
+    entities: ledger.entities.map(({ heardAs: _heardAs, ...entity }) => entity),
+    quotes: ledger.quotes.map(({ context: _context, ...quote }) => quote),
+    uncertainties: [],
+  };
+  const bare = {
+    ...trimmed,
+    entities: trimmed.entities.map(({ note: _note, ...entity }) => entity),
+  };
+  const forms = [
+    JSON.stringify(ledger, null, 2),
+    JSON.stringify(ledger),
+    JSON.stringify(trimmed),
+    JSON.stringify(bare),
+  ];
+  return forms.find((form) => estimateTokens(form) <= budget) ?? forms.at(-1)!;
+}
+
+// The recap reads the ledger rather than the whole transcript again, with
+// short stretches of the transcript around the ledger's quotes and the end of
+// the session, for tone, exact quotes and the cliffhanger.
 export async function createRecap(
   material: SessionMaterial,
   ledger: SessionLedger,
   completeObject: CompleteObject,
+  limits: PromptLimits = UNKNOWN_LIMITS,
 ): Promise<{ sections: RecapSections; markdown: string }> {
-  const prompt = [
+  const context = [
     tagged("world_glossary", formatWorldGlossary(material.world)),
     ...correctionsBlock(material.corrections),
     tagged("earlier_session", formatPrevious(material.previous, material.quests)),
-    tagged("ledger", JSON.stringify(ledger, null, 2)),
-    tagged("transcript", material.transcript),
-  ].join("\n\n");
-  const sections = normalizeRecap(
-    await completeObject(prompt, RECAP_SYSTEM, recapSectionsSchema, "session_recap"),
-  );
-  return { sections, markdown: renderRecapMarkdown(sections) };
+  ];
+  const fixed =
+    estimateTokens(RECAP_SYSTEM) + SCHEMA_TOKENS.recap + estimateTokens(context.join("\n\n"));
+  const times = [...ledger.quotes.map((quote) => quote.at), ledger.events.at(-1)?.at ?? null];
+
+  const sections = await fitContext(limits, (attempt) => {
+    const room =
+      contextTokens(attempt) -
+      fixed -
+      attempt.reasoningTokens -
+      RECAP_OUTPUT_TOKENS -
+      SAFETY_TOKENS;
+    // The ledger comes first, but leaves at least a quarter for excerpts.
+    const ledgerText = ledgerForPrompt(ledger, Math.floor(room * 0.75));
+    const excerpts = transcriptExcerpts(
+      material.transcript,
+      times,
+      Math.min(RECAP_EXCERPT_MAX_TOKENS, room - estimateTokens(ledgerText)),
+    );
+    const prompt = [
+      ...context,
+      tagged("ledger", ledgerText),
+      ...(excerpts ? [tagged("transcript_excerpts", excerpts)] : []),
+    ].join("\n\n");
+    return completeObject(prompt, RECAP_SYSTEM, recapSectionsSchema, "session_recap", {
+      maxOutputTokens: maxOutputTokens(
+        attempt,
+        estimateTokens(RECAP_SYSTEM) + SCHEMA_TOKENS.recap + estimateTokens(prompt),
+      ),
+    });
+  });
+  const normalized = normalizeRecap(sections);
+  return { sections: normalized, markdown: renderRecapMarkdown(normalized) };
 }
 
 // earlierTitles: the campaign's most recent earlier session titles, newest
@@ -252,9 +433,34 @@ export interface WorldMaterial {
   recap: RecapSections | null;
 }
 
+// About how many tokens one page of a world update's answer takes: a summary,
+// a few facts and the lists around them (about 1,600 characters each in the
+// eval runs).
+const WORLD_TOKENS_PER_PAGE = 450;
+
+// What a session touching `pages` pages should leave out to answer within
+// `tokens`, or null when it fits as it is.
+export function outputBudget(pages: number, tokens: number): string | null {
+  if (pages * WORLD_TOKENS_PER_PAGE <= tokens) return null;
+  const perPage = Math.max(0, Math.floor(tokens / Math.max(1, pages)));
+  const facts = Math.max(1, Math.floor((perPage - 200) / 60));
+  return [
+    `This session touched about ${pages} pages, more than the answer has room for in full. Keep the whole answer under about ${Math.max(1000, Math.floor(tokens * 0.8))} tokens:`,
+    `- at most ${facts} newFacts per page, the ones later sessions most need;`,
+    "- summaries of one or two sentences;",
+    "- related limited to the three closest pages;",
+    "- pages that merely appeared listed with no newFacts, no related and their existing summary unchanged.",
+  ].join("\n");
+}
+
+// The world update's answer is bounded (WORLD_OUTPUT_MAX_TOKENS, or what the
+// context has left), and a session that touched many pages is asked to keep
+// within it (outputBudget). An answer cut off, or a prompt refused as too
+// long, is tried once more asking for half as much, with a compact ledger.
 export async function createWorldUpdate(
   material: WorldMaterial,
   completeObject: CompleteObject,
+  limits: PromptLimits = UNKNOWN_LIMITS,
 ): Promise<WorldUpdate> {
   const cast = material.cast.length
     ? material.cast.map((member) => `- ${member.characterName}, played by ${member.username}`)
@@ -276,19 +482,49 @@ export async function createWorldUpdate(
         2,
       )
     : "No recap was written.";
-  const prompt = [
-    tagged("world", formatWorldPages(material.world)),
-    ...correctionsBlock(material.corrections),
-    tagged("cast", cast.join("\n")),
-    tagged("ledger", JSON.stringify(material.ledger, null, 2)),
-    tagged("recap", recap),
-  ].join("\n\n");
-  const update = await completeObject(
-    prompt,
-    WORLD_UPDATE_SYSTEM,
-    worldUpdateSchema,
-    "world_update",
-  );
+  const fixed = estimateTokens(WORLD_UPDATE_SYSTEM) + SCHEMA_TOKENS.world;
+  // Pages the answer will list, about WORLD_TOKENS_PER_PAGE each.
+  const pages = material.ledger.entities.length + material.ledger.threads.length;
+
+  const update = await fitContext(limits, (attempt, retry) => {
+    const head = [
+      tagged("world", formatWorldPages(material.world)),
+      ...correctionsBlock(material.corrections),
+      tagged("cast", cast.join("\n")),
+    ];
+    const recapText = tagged("recap", recap);
+    const room =
+      contextTokens(attempt) -
+      fixed -
+      estimateTokens(head.join("\n\n")) -
+      estimateTokens(recapText) -
+      attempt.reasoningTokens -
+      SAFETY_TOKENS;
+    // A ledger that leaves the answer less than half the room goes compact.
+    const ledger = retry
+      ? ledgerForPrompt(material.ledger, 0)
+      : ledgerForPrompt(material.ledger, Math.floor(room / 2));
+    const prompt = [...head, tagged("ledger", ledger), recapText].join("\n\n");
+    const promptTokens = fixed + estimateTokens(prompt);
+    const answer = Math.min(
+      WORLD_OUTPUT_MAX_TOKENS,
+      contextTokens(attempt) - promptTokens - attempt.reasoningTokens - SAFETY_TOKENS,
+      (attempt.maxOutputTokens ?? Number.POSITIVE_INFINITY) - attempt.reasoningTokens,
+    );
+    const budget = outputBudget(pages, retry ? Math.floor(answer / 2) : answer);
+    return completeObject(
+      budget ? `${prompt}\n\n${tagged("output_budget", budget)}` : prompt,
+      WORLD_UPDATE_SYSTEM,
+      worldUpdateSchema,
+      "world_update",
+      {
+        maxOutputTokens: Math.min(
+          WORLD_OUTPUT_MAX_TOKENS + attempt.reasoningTokens,
+          maxOutputTokens(attempt, promptTokens) ?? Number.POSITIVE_INFINITY,
+        ),
+      },
+    );
+  });
   return {
     ...update,
     pages: update.pages.map((page) => ({
