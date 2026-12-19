@@ -11,6 +11,7 @@ import {
   getFailedRegeneration,
   getCampaignMeta,
   getSessionDeletionPlan,
+  getRoomProgress,
   getSessionDetail,
   getSessionRecapLinks,
   getSessionWorldChanges,
@@ -124,6 +125,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       worldRetryNote: null,
       failedRegeneration: null,
       transcriptGaps: null,
+      roomProgress: null,
       preview,
     };
   }
@@ -150,6 +152,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     detailedRecord,
     worldAfterRegeneration,
     deletionPlan,
+    roomProgress,
   ] = await Promise.all([
     access.isAdmin && finished ? countFailedTranscriptions(session.id) : 0,
     // A failed world update can go back in the chain while nothing later
@@ -173,6 +176,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       ? getWorldUpdateAfterRegeneration(session.id)
       : null,
     canDelete ? getSessionDeletionPlan(params.id, session.id) : null,
+    getRoomProgress(session.id),
   ]);
 
   return {
@@ -203,6 +207,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         : null,
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
+    roomProgress,
     preview,
   };
 };

@@ -10,6 +10,14 @@ conventions.
   finish for 15 seconds, then hands the rest back to the queue without
   spending an attempt (`releaseActiveJobs`), so deploys never use up retries.
 - `session-worker.ts` — registers pg-boss handlers for segment and run jobs.
+- `detect-speakers.ts` — the `detect-speakers` job for a single-microphone
+  upload: ffmpeg converts it to 16 kHz WAV, the `services/diarize` sidecar
+  (`DIARIZATION_URL`) finds who spoke when, and the worker cuts one Opus clip
+  per turn (a speaker's back-to-back turns joined, at most 30 s, padded a
+  quarter second) into the audio bucket, copies three samples per voice to
+  the artifact bucket for Who's who, and registers the clips for the usual
+  transcription jobs. One job at a time; 3 attempts, then the run fails. The
+  queue is reconciled at startup like run jobs.
 - `pipeline.ts` — public recording/regeneration transitions used by Discord/web.
 - `tasks.ts` — whisper and inference calls.
 - `notify.ts` / `notification-messages.ts` — the Discord message posted to the

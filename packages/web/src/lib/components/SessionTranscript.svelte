@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import type { AiWaitReason, SessionRecap, SessionStatus } from "@rainbot/db";
+  import type { AiWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
   import { transcriptNote, type SessionStep } from "$lib/sessions";
   import { speakerHue } from "$lib/speakers";
   import { formatDate } from "$lib/dates";
@@ -31,6 +31,7 @@
     recap = null,
     voices = $bindable(0),
     onstatus,
+    onprogress,
     oncomplete,
   }: {
     campaignId: string;
@@ -49,6 +50,8 @@
     voices?: number;
     // The status, and why Libby is waiting for the AI settings, if it is.
     onstatus: (status: SessionStatus | null, waitingFor: AiWaitReason | null) => void;
+    // A single-microphone upload's steps (see getRoomProgress).
+    onprogress?: (progress: RoomProgress) => void;
     oncomplete: (status: SessionStatus | null) => void;
   } = $props();
 
@@ -588,6 +591,9 @@
         waitingFor?: AiWaitReason | null;
       };
       onstatus(update.status, update.waitingFor ?? null);
+    });
+    source.addEventListener("progress", (event) => {
+      onprogress?.(JSON.parse((event as MessageEvent<string>).data) as RoomProgress);
     });
     source.addEventListener("complete", (event) => {
       const update = JSON.parse((event as MessageEvent<string>).data) as {

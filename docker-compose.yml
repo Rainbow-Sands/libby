@@ -66,6 +66,7 @@ services:
       db-migrate:
         condition: service_completed_successfully
     environment:
+      DIARIZATION_URL: ${DIARIZATION_URL:-http://diarize:8000}
       DISCORD_TOKEN: ${DISCORD_TOKEN}
       WEB_URL: ${ORIGIN}
       SECRETS_KEY: ${SECRETS_KEY}
@@ -86,6 +87,17 @@ services:
     # the queue without spending an attempt; give it time before SIGKILL.
     init: true
     stop_grace_period: 30s
+    restart: unless-stopped
+
+  # Finds who is speaking in single-microphone uploads. The model is gated
+  # on Hugging Face: accept its terms once and pass a read token.
+  diarize:
+    image: ghcr.io/rainbow-sands/libby/diarize:main
+    environment:
+      HF_TOKEN: ${HF_TOKEN}
+      DIARIZATION_DEVICE: ${DIARIZATION_DEVICE:-cpu}
+    volumes:
+      - diarize-models:/models
     restart: unless-stopped
 
   web:
@@ -116,3 +128,4 @@ services:
 volumes:
   postgres_data:
   recordings:
+  diarize-models:

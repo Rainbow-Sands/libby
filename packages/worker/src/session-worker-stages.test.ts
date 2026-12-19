@@ -18,6 +18,8 @@ const JOB_QUEUES = vi.hoisted(() => ({
   backfillCampaignRecaps: "backfill-campaign-recaps",
   updateCampaignWorld: "update-campaign-world",
   linkCampaignRecaps: "link-campaign-recaps",
+  detectSpeakers: "detect-speakers",
+  detectSpeakersDead: "detect-speakers-dead",
 }));
 
 const db = vi.hoisted(() => ({
@@ -47,6 +49,7 @@ const db = vi.hoisted(() => ({
   stopJobQueue: vi.fn(),
   reconcilePendingJobs: vi.fn(),
   releaseActiveJobs: vi.fn(),
+  failSpeakerDetection: vi.fn(),
 }));
 const storage = vi.hoisted(() => ({
   uploadArtifact: vi.fn(),
@@ -760,6 +763,21 @@ describe("runSessionWorker", () => {
     expect(db.exhaustProcessingRun).toHaveBeenCalledWith(
       { runId: "run-1" },
       "Processing exhausted its retry limit",
+    );
+  });
+
+  it("fails speaker detection that ran out of retries", async () => {
+    await startWorker();
+    db.failSpeakerDetection.mockResolvedValue(undefined);
+
+    await handlers.get(JOB_QUEUES.detectSpeakersDead)!([
+      { id: "dead-3", data: { sessionId: "session-1", runId: "run-1" } },
+    ]);
+
+    expect(db.failSpeakerDetection).toHaveBeenCalledWith(
+      "session-1",
+      "run-1",
+      "Speaker detection exhausted its retry limit",
     );
   });
 

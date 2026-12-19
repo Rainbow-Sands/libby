@@ -23,6 +23,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `getCampaignAccess` resolves admin/member access in one database query.
 - `recording.ts` — recording lifecycle, clip registration, and crash recovery.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
+- `speakers.ts` — single-microphone ("room") uploads: the session and its
+  speaker-detection job, recording what detection found as ordinary clips,
+  Who's who names, remembered voices, and re-aggregating with new names.
+  `speaker-turns.ts` holds the pure parts (clip planning, samples, voice
+  matching, putting names on clips).
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
 - `session-deletion.ts` — `deleteSession`, the one way a session is deleted
   (campaign DM or admin, from the session page). A session in the world can
@@ -213,6 +218,17 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   despite background noise keeping an activation open long after someone
   stopped talking. Both formats drop individual sub-segments Whisper itself
   flags as noise — the pattern to extend for future formatting improvements.
+- `sessions.source` says where the audio came from: `discord` (the bot),
+  `tracks` (one uploaded file per player) or `room` (one uploaded recording
+  of the table). A room session starts `detecting`; detection writes
+  `session_speakers` (one row per voice, labelled `speaker:N` by talk time,
+  with its turns, sample clip ids and voice embedding) and registers one
+  clip per turn whose `user_id` is that label. Clips transcribe as usual, but
+  the barrier holds aggregation until `speakers_confirmed_at` is set; names
+  are applied when the transcript is aggregated (`applySpeakerAssignments`),
+  so a voice can be renamed later and the session re-aggregated without
+  transcribing again. A member's remembered voice is the mean embedding of
+  their confirmed speakers in the campaign's other sessions.
 - `campaign_members` has `role` (`dm` | `player`) and `characterName` (null for
   the DM). The cast legend and player management depend on these.
 - The world wiki: `world_pages` holds a page's stable identity (slug, kind,

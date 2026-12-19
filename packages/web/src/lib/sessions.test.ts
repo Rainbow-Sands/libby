@@ -111,6 +111,11 @@ describe("sessionProgressNote", () => {
     }
     expect(sessionProgressNote("summarizing")).not.toMatch(/minutes/);
   });
+
+  it("tells an uploaded table recording that its voices come first", () => {
+    expect(sessionProgressNote("detecting")).toMatch(/who is speaking/);
+    expect(sessionProgressNote("detecting")).toMatch(/name the voices/);
+  });
 });
 
 describe("recapEmptyText", () => {

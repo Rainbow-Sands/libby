@@ -10,6 +10,7 @@ import { formatDate } from "./dates.ts";
 // nothing retries it on its own. "closing" is the bot finishing the last clips.
 export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
   recording: "Recording",
+  detecting: "Finding voices",
   closing: "Wrapping up",
   transcribing: "Transcribing",
   summarizing: "Writing the recap",
@@ -17,10 +18,16 @@ export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
   failed: "Libby couldn't finish",
 };
 
-// The steps an ended session goes through before it is done.
-export type SessionStep = "closing" | "transcribing" | "summarizing";
+// The steps an ended session goes through before it is done. Only an uploaded
+// recording of the table is "detecting": Libby is finding who speaks.
+export type SessionStep = "detecting" | "closing" | "transcribing" | "summarizing";
 
-const SESSION_STEPS: readonly SessionStatus[] = ["closing", "transcribing", "summarizing"];
+const SESSION_STEPS: readonly SessionStatus[] = [
+  "detecting",
+  "closing",
+  "transcribing",
+  "summarizing",
+];
 
 // Where a session really is, from one place, for its status pill and banner.
 // A hold beats the step it holds up: a session waiting days on the AI settings
@@ -127,6 +134,12 @@ export function transcriptNote(
       listening: true,
     };
   }
+  if (phase === "processing" && step === "detecting") {
+    return {
+      text: "Libby adds the transcript here once she has worked out who is speaking.",
+      listening: false,
+    };
+  }
   if (phase === "processing" && (step === "closing" || step === "transcribing")) {
     return {
       text: hasLines
@@ -160,6 +173,8 @@ export function sessionProgressNote(status: SessionStatus): string {
   switch (status) {
     case "recording":
       return "The recap and world changes appear here once the session ends.";
+    case "detecting":
+      return "Libby is working out who is speaking in the recording. Then she transcribes it and asks you to name the voices.";
     case "closing":
     case "transcribing":
       return "The session has ended. The recap and world changes appear here once Libby finishes them.";

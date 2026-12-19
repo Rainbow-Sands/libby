@@ -15,12 +15,13 @@ generated session artifacts.
 | `@rainbot/worker`  | pg-boss worker — transcription, aggregation, inference, notification |
 | `@rainbot/db`      | Drizzle schema, pg-boss client, and durable processing state         |
 | `@rainbot/web`     | SvelteKit frontend                                                   |
+| `services/diarize` | Speaker detection for single-microphone uploads (Python, pyannote)   |
 
 ## Requirements
 
 - Node.js 24
 - pnpm
-- ffmpeg (for the Discord bot)
+- ffmpeg (for the Discord bot and the worker)
 - PostgreSQL
 - S3-compatible object storage
 - A transcription server with the OpenAI audio API (whisper.cpp, optionally behind llama-swap)
@@ -240,6 +241,8 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 | `S3_FORCE_PATH_STYLE`         | discord, worker, web | Set to `true` when the storage provider requires path-style requests                                      |
 | `S3_REGION`                   | discord, worker, web | Object-storage region                                                                                     |
 | `S3_SECRET_ACCESS_KEY`        | discord, worker, web | Optional static secret; must be set with the access key                                                   |
+| `DIARIZATION_URL`             | worker               | Speaker-detection service for single-microphone uploads, such as `http://diarize:8000`                    |
+| `HF_TOKEN`                    | diarize              | Hugging Face read token from an account that accepted the pyannote model's terms                          |
 | `TRANSCRIPTION_CONCURRENCY`   | worker               | Simultaneous activation transcriptions (default: `4`)                                                     |
 | `PROCESSING_CONCURRENCY`      | worker               | Sessions processed concurrently by one worker (default: `2`)                                              |
 | `PROCESSING_MAX_ATTEMPTS`     | worker               | Maximum attempts for a session processing step before failure (default: `13`)                             |
@@ -333,6 +336,22 @@ notice saying why:
 A session that fails says Libby couldn't finish it. Only admins can retry
 failed work, from the session page's manage menu; members get no retry
 button.
+
+## Single-microphone uploads
+
+Members can upload one recording of the whole table on **Upload a session**.
+The worker sends it to the `diarize` service (`services/diarize`), which runs
+pyannote's `speaker-diarization-community-1` to find who spoke when, then
+transcribes each turn with the transcription model. Members name each voice on
+the session's **Who's who** page before the recap is written.
+
+The model is gated on Hugging Face. Once, with the Hugging Face account whose
+token Libby will use, accept the terms at
+<https://huggingface.co/pyannote/speaker-diarization-community-1>, create a
+read token, and set it as `HF_TOKEN` for the `diarize` service. The model
+downloads into the `diarize-models` volume on the first upload. It runs on CPU
+by default; see `services/diarize/README.md` for a GPU build. The worker finds
+the service at `DIARIZATION_URL` (Compose defaults it to `http://diarize:8000`).
 
 ## Evaluating recaps
 
