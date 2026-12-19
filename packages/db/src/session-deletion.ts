@@ -341,6 +341,7 @@ async function rollBackWorldUpdate(
       const restored = await restoreWorldEditSnapshot(tx, edit, userId, {
         droppedSessionId: sessionId,
         keepRewrittenRecaps: true,
+        dropMovedSlugs: true,
       });
       if (restored) restoredRecaps = true;
     }

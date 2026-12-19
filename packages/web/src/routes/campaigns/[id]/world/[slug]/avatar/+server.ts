@@ -1,10 +1,13 @@
-import { error, json } from "@sveltejs/kit";
+import { error, json, redirect } from "@sveltejs/kit";
 import {
   clearWorldPageAvatar,
+  findWorldRedirect,
   getCampaignAccess,
   getWorldPageRef,
   setWorldPageAvatar,
 } from "@rainbot/db";
+import { redirectWorldPage } from "$lib/server/world";
+import { avatarHref } from "$lib/world";
 import { avatarObjectKey, bytesContentHash, getArtifactStorage } from "@rainbot/storage";
 import type { RequestEvent, RequestHandler } from "./$types";
 
@@ -32,21 +35,45 @@ function ascii(bytes: Uint8Array, start: number, end: number): string {
   return String.fromCharCode(...bytes.subarray(start, end));
 }
 
+// The page a member may see, or a redirect from an old slug of a page since
+// renamed or merged to the same address under its current slug.
+async function campaignPage(event: RequestEvent, userId: string) {
+  const { params, url, setHeaders } = event;
+  const [access, page] = await Promise.all([
+    getCampaignAccess(params.id, userId),
+    getWorldPageRef(params.id, params.slug),
+  ]);
+  if (!access.canAccess) throw error(403, "You cannot edit this campaign.");
+  if (page) return page;
+  const moved = await findWorldRedirect(params.id, params.slug);
+  if (moved && moved !== params.slug) {
+    redirectWorldPage(
+      setHeaders,
+      `/campaigns/${params.id}/world/${encodeURIComponent(moved)}/avatar${url.search}`,
+    );
+  }
+  throw error(404, "There is no such page in this world.");
+}
+
 // Every campaign member may change any page's avatar.
-async function editablePage({ params, locals, request, url }: RequestEvent) {
+async function editablePage(event: RequestEvent) {
+  const { locals, request, url } = event;
   if (!locals.user) throw error(401, "Please log in to change avatars.");
   const origin = request.headers.get("origin");
   if (origin && origin !== url.origin)
     throw error(403, "Libby only takes avatar changes made on this site.");
-
-  const [access, page] = await Promise.all([
-    getCampaignAccess(params.id, locals.user.id),
-    getWorldPageRef(params.id, params.slug),
-  ]);
-  if (!access.canAccess) throw error(403, "You cannot edit this campaign.");
-  if (!page) throw error(404, "There is no such page in this world.");
-  return { page, userId: locals.user.id };
+  return { page: await campaignPage(event, locals.user.id), userId: locals.user.id };
 }
+
+// The picture the page shows now.
+export const GET: RequestHandler = async (event) => {
+  if (!event.locals.user) throw error(401, "Please log in to see avatars.");
+  const page = await campaignPage(event, event.locals.user.id);
+  const href = avatarHref(event.params.id, page.avatarId);
+  if (!href) throw error(404, "This page has no avatar.");
+  event.setHeaders({ "cache-control": "no-store" });
+  throw redirect(302, href);
+};
 
 export const POST: RequestHandler = async (event) => {
   const { page, userId } = await editablePage(event);
