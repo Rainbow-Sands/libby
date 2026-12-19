@@ -406,8 +406,11 @@ describe("slowHoldsInARow", () => {
 // kept through ordinary failures) and the provider down or busy (its own
 // period, which any answer ends) for longer than the bound. An old hold
 // whose provider answered in between, so its period is fresh, keeps waiting.
+function ago(seconds: number): Date {
+  return new Date(Date.now() - seconds * 1000);
+}
+
 describe("heldTooLong", () => {
-  const ago = (seconds: number) => new Date(Date.now() - seconds * 1000);
   const old = () => ago(OUTAGE_MAX_HOLD_SECONDS + 60);
   const fresh = () => ago(60);
 
