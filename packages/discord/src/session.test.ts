@@ -1,0 +1,774 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { EndBehaviorType } from "@discordjs/voice";
+import type { Client, VoiceBasedChannel } from "discord.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CORRUPT_PACKET,
+  FakeClipEncoder,
+  FakeOpusDecoder,
+  FakeVoiceConnection,
+  settle,
+} from "./testing/fake-voice.ts";
+
+// Everything that happened, in order, across the fakes and the database.
+const events: string[] = [];
+
+const worker = vi.hoisted(() => ({
+  registerAudioSegment: vi.fn(),
+  completeAudioSegment: vi.fn(),
+  discardAudioSegment: vi.fn(),
+  beginSessionShutdown: vi.fn(),
+  finishSessionShutdown: vi.fn(),
+}));
+const db = vi.hoisted(() => ({ getProcessingRun: vi.fn() }));
+const clipFiles = vi.hoisted(() => ({
+  hasMeaningfulAudio: vi.fn(),
+  saveUnsavedClips: vi.fn(),
+  removeSavedClips: vi.fn(),
+}));
+const voice = vi.hoisted(() => ({
+  connections: [] as FakeVoiceConnection[],
+  supervisors: [] as {
+    notify: (message: string) => Promise<void> | void;
+    onLost: (reason: string) => void;
+    stop: ReturnType<typeof vi.fn>;
+  }[],
+  watches: [] as {
+    options: {
+      onEmpty: () => void;
+      onGraceStart?: (graceMs: number) => void;
+      onGraceCancel?: () => void;
+      graceMs?: number;
+    };
+    stop: ReturnType<typeof vi.fn>;
+    checkNow: ReturnType<typeof vi.fn>;
+  }[],
+  encoders: [] as FakeClipEncoder[],
+}));
+
+// Clip files are deleted synchronously, so a test sees the deletion as soon
+// as the promises around it have run.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await import("node:fs");
+  return {
+    ...(await importOriginal<typeof import("node:fs/promises")>()),
+    rm: vi.fn(async (target: string, options?: { force?: boolean; recursive?: boolean }) => {
+      fs.rmSync(target, options);
+    }),
+  };
+});
+vi.mock("@rainbot/worker", () => worker);
+vi.mock("@rainbot/db", () => db);
+vi.mock("./clip-files.ts", () => clipFiles);
+vi.mock("./env.ts", () => ({ EMPTY_CHANNEL_GRACE_MS: 120_000 }));
+vi.mock("prism-media", async () => {
+  const fakes = await import("./testing/fake-voice.ts");
+  return { default: { opus: { Decoder: fakes.FakeOpusDecoder } } };
+});
+vi.mock("./clip-encoder.ts", async (importOriginal) => {
+  const { FakeClipEncoder } = await import("./testing/fake-voice.ts");
+  return {
+    ...(await importOriginal<typeof import("./clip-encoder.ts")>()),
+    spawnClipEncoder: (outputPath: string) => {
+      const encoder = new FakeClipEncoder(outputPath);
+      encoder.onInputEnd = () => events.push("clip input ended");
+      voice.encoders.push(encoder);
+      return encoder;
+    },
+  };
+});
+vi.mock("./voice-connection.ts", async (importOriginal) => {
+  const { FakeVoiceConnection } = await import("./testing/fake-voice.ts");
+  return {
+    ...(await importOriginal<typeof import("./voice-connection.ts")>()),
+    joinRecordingVoiceChannel: () => {
+      const connection = new FakeVoiceConnection();
+      connection.onDestroy = () => events.push("left voice");
+      voice.connections.push(connection);
+      return connection;
+    },
+    superviseVoiceConnection: (
+      _connection: unknown,
+      _label: string,
+      handlers: { notify: (message: string) => Promise<void>; onLost: (reason: string) => void },
+    ) => {
+      const stop = vi.fn(() => events.push("stopped supervising"));
+      voice.supervisors.push({ ...handlers, stop });
+      return stop;
+    },
+  };
+});
+vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./voice-channel-watch.ts")>()),
+  watchVoiceChannel: (
+    _client: unknown,
+    _guildId: string,
+    channelId: string,
+    options: (typeof voice.watches)[number]["options"],
+  ) => {
+    const watch = {
+      options,
+      channelId,
+      stop: vi.fn(() => events.push("stopped watching")),
+      checkNow: vi.fn(),
+    };
+    voice.watches.push(watch);
+    return watch;
+  },
+}));
+
+const { attachRecordingSession } = await import("./session.ts");
+const { getActiveSession, getUnfinishedShutdown, setActiveSession, setUnfinishedShutdown } =
+  await import("./recording.ts");
+const { SessionShutdownIncompleteError } = await import("./session-end.ts");
+const { voiceLostNotice } = await import("./voice-connection.ts");
+
+const GUILD = "guild-1";
+const SESSION = "session-1";
+const RUN = "run-1";
+const SILENT_FRAME_BYTES = 960 * 2 * 2;
+
+let sessionDir: string;
+const sent: string[] = [];
+
+function packet(text: string): Buffer {
+  return Buffer.from(text);
+}
+
+function fakeClient() {
+  const channel = {
+    isSendable: () => true,
+    send: vi.fn(async ({ content }: { content: string }) => {
+      sent.push(content);
+    }),
+  };
+  return {
+    channel,
+    client: { channels: { fetch: vi.fn(async () => channel) } } as unknown as Client,
+  };
+}
+
+const members = new Map([
+  ["alice", { user: { bot: false, username: "alice_plays" } }],
+  ["music-bot", { user: { bot: true, username: "Groovy" } }],
+]);
+
+function attach(initialSegmentCount = 0) {
+  const { client, channel } = fakeClient();
+  const voiceChannel = {
+    guild: { voiceAdapterCreator: {}, members: { cache: members } },
+  } as unknown as VoiceBasedChannel;
+  attachRecordingSession(
+    client,
+    voiceChannel,
+    GUILD,
+    "voice-1",
+    SESSION,
+    RUN,
+    sessionDir,
+    initialSegmentCount,
+    new Date("2026-12-18T20:00:00Z"),
+  );
+  return {
+    connection: voice.connections.at(-1)!,
+    receiver: voice.connections.at(-1)!.receiver,
+    supervisor: voice.supervisors.at(-1)!,
+    watch: voice.watches.at(-1)!,
+    session: getActiveSession(GUILD)!,
+    channel,
+  };
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance"],
+  });
+  vi.setSystemTime(new Date("2026-12-18T21:00:00Z"));
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  events.length = 0;
+  sent.length = 0;
+  voice.connections.length = 0;
+  voice.supervisors.length = 0;
+  voice.watches.length = 0;
+  voice.encoders.length = 0;
+  FakeOpusDecoder.created = 0;
+  sessionDir = mkdtempSync(path.join(tmpdir(), "libby-session-test-"));
+
+  worker.registerAudioSegment.mockImplementation(async (_s, _r, ref: { userId: string }) => {
+    events.push(`registered ${ref.userId}`);
+  });
+  worker.completeAudioSegment.mockImplementation(async (_s, _r, _path, ref: { userId: string }) => {
+    events.push(`uploaded ${ref.userId}`);
+  });
+  worker.discardAudioSegment.mockImplementation(async () => {
+    events.push("discarded");
+  });
+  worker.beginSessionShutdown.mockImplementation(async () => {
+    events.push("began shutdown");
+  });
+  worker.finishSessionShutdown.mockImplementation(async () => {
+    events.push("finished shutdown");
+  });
+  clipFiles.hasMeaningfulAudio.mockReturnValue(true);
+  clipFiles.saveUnsavedClips.mockImplementation(async () => {
+    events.push("saved leftover clips");
+    return 0;
+  });
+  clipFiles.removeSavedClips.mockImplementation(async () => {
+    events.push("removed saved clips");
+  });
+  db.getProcessingRun.mockResolvedValue({ notificationChannelId: "text-1" });
+});
+
+afterEach(() => {
+  setActiveSession(GUILD, null);
+  setUnfinishedShutdown(GUILD, null);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  rmSync(sessionDir, { recursive: true, force: true });
+});
+
+describe("attachRecordingSession", () => {
+  it("registers the session and starts watching the channel and connection", () => {
+    const { session, watch } = attach(7);
+
+    expect(session.segmentCount).toBe(7);
+    expect(session.startedAt).toEqual(new Date("2026-12-18T20:00:00Z"));
+    expect(watch.options.graceMs).toBe(120_000);
+    expect(watch.checkNow).toHaveBeenCalledOnce();
+    expect(existsSync(path.join(sessionDir, "clips"))).toBe(true);
+  });
+});
+
+describe("an activation", () => {
+  it("records a speaker from the first packet and uploads the clip once they fall silent", async () => {
+    const { receiver, session } = attach(2);
+
+    receiver.speak("alice", packet("hello"), packet("there"));
+    await settle();
+
+    expect(receiver.history[0].options).toEqual({
+      end: { behavior: EndBehaviorType.AfterSilence, duration: 2000 },
+    });
+    expect(worker.registerAudioSegment).toHaveBeenCalledWith(
+      SESSION,
+      RUN,
+      expect.objectContaining({
+        userId: "alice",
+        username: "alice_plays",
+        timestamp: "2026-12-18T21:00:00.000Z",
+        audioFile: expect.stringMatching(/^clips\/[0-9a-f-]{36}\.ogg$/),
+      }),
+    );
+    expect(session.segmentCount).toBe(3);
+
+    vi.setSystemTime(new Date("2026-12-18T21:00:05Z"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    const [encoder] = voice.encoders;
+    expect(Buffer.concat(encoder.input).toString()).toBe("hellothere");
+    const ref = worker.registerAudioSegment.mock.calls[0][2];
+    expect(worker.completeAudioSegment).toHaveBeenCalledWith(
+      SESSION,
+      RUN,
+      path.join(sessionDir, ref.audioFile),
+      // The clip ended when its speaker stopped, before the closing silence.
+      { ...ref, endedAt: "2026-12-18T21:00:03.000Z" },
+    );
+    expect(events).toEqual(["registered alice", "clip input ended", "uploaded alice"]);
+  });
+
+  it("starts a new clip when the same speaker talks again after their clip ended", async () => {
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("one"));
+    receiver.speak("alice", packet("two"));
+    await settle();
+    expect(worker.registerAudioSegment).toHaveBeenCalledOnce();
+
+    receiver.fallSilent("alice");
+    await settle();
+    receiver.speak("alice", packet("three"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(worker.registerAudioSegment).toHaveBeenCalledTimes(2);
+    const [first, second] = worker.registerAudioSegment.mock.calls.map(([, , ref]) => ref);
+    expect(first.segmentId).not.toBe(second.segmentId);
+    expect(voice.encoders.map((e) => Buffer.concat(e.input).toString())).toEqual([
+      "onetwo",
+      "three",
+    ]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps one clip across a short pause, though the speaker starts speaking again", async () => {
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("so the dragon"));
+    await settle();
+    receiver.pause("alice");
+    receiver.speak("alice", packet(" ... wakes up"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(worker.registerAudioSegment).toHaveBeenCalledOnce();
+    expect(voice.encoders).toHaveLength(1);
+    expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("so the dragon ... wakes up");
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
+  it("never records a bot", async () => {
+    const { receiver } = attach();
+
+    receiver.speak("music-bot", packet("la la"));
+    await settle();
+
+    expect(receiver.history).toHaveLength(0);
+    expect(worker.registerAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("labels a speaker missing from the member cache by their id", async () => {
+    const { receiver } = attach();
+
+    receiver.speak("stranger", packet("hi"));
+    await settle();
+
+    expect(worker.registerAudioSegment.mock.calls[0][2]).toMatchObject({
+      userId: "stranger",
+      username: "stranger",
+    });
+  });
+
+  it("deletes the clip instead of uploading it when registering it failed", async () => {
+    worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("lost words"));
+    await settle();
+
+    // The session can't accept the clip, so it stops recording it at once.
+    const [encoder] = voice.encoders;
+    expect(encoder.inputEnded).toBe(true);
+    expect(existsSync(encoder.outputPath)).toBe(false);
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("discards a clip without meaningful audio", async () => {
+    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("."));
+    receiver.fallSilent("alice");
+    await settle();
+
+    const ref = worker.registerAudioSegment.mock.calls[0][2];
+    expect(worker.discardAudioSegment).toHaveBeenCalledWith(
+      SESSION,
+      RUN,
+      ref.segmentId,
+      "Audio clip did not contain meaningful data",
+    );
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("discards a clip whose encoder failed", async () => {
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("hello"));
+    await settle();
+    voice.encoders[0].outcome = "fail";
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(worker.discardAudioSegment).toHaveBeenCalledWith(
+      SESSION,
+      RUN,
+      expect.any(String),
+      "ffmpeg exited with 1",
+    );
+  });
+
+  it("deletes a failed clip that was never registered", async () => {
+    worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("hello"));
+    voice.encoders[0].outcome = "fail";
+    await settle();
+
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(false);
+  });
+
+  it("replaces a corrupt packet with silence and keeps recording", async () => {
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("before"));
+    await settle();
+    receiver.speak("alice", CORRUPT_PACKET);
+    await settle();
+    receiver.speak("alice", packet("after"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    const [encoder] = voice.encoders;
+    expect(encoder.input.map((chunk) => chunk.length)).toEqual([
+      "before".length,
+      SILENT_FRAME_BYTES,
+      "after".length,
+    ]);
+    expect(encoder.input[1].every((byte) => byte === 0)).toBe(true);
+    expect(FakeOpusDecoder.created).toBe(2);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
+  it("saves what was received when the receive stream fails", async () => {
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("partial"));
+    await settle();
+    receiver.fail("alice");
+    await settle();
+
+    expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("partial");
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ending a session", () => {
+  it("stops listening, finishes clips, closes the session, then leaves voice and frees the guild", async () => {
+    const { receiver, session, connection } = attach();
+    receiver.speak("alice", packet("mid-sentence"));
+    await settle();
+    events.length = 0;
+
+    await session.end();
+
+    expect(events).toEqual([
+      "stopped watching",
+      "stopped supervising",
+      "began shutdown",
+      // Speech in progress when /stop ran is kept.
+      "clip input ended",
+      "uploaded alice",
+      "left voice",
+      "saved leftover clips",
+      "finished shutdown",
+      "removed saved clips",
+    ]);
+    expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("mid-sentence");
+    expect(connection.destroyCount).toBe(1);
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
+    expect(receiver.speaking.listenerCount("start")).toBe(0);
+  });
+
+  it("keeps a clip that is still finalizing out of the leftover-clip sweep", async () => {
+    const skipped: string[][] = [];
+    clipFiles.saveUnsavedClips.mockImplementation(
+      async (_s, _r, _dir, options: { skip: Set<string> }) => {
+        skipped.push([...options.skip]);
+        return 0;
+      },
+    );
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("words"));
+    receiver.speak("bob", packet("more words"));
+    await settle();
+    const [alice, bob] = worker.registerAudioSegment.mock.calls.map(([, , ref]) => ref);
+    // Alice's encoder never exits, even when killed, so shutdown gives up on it.
+    voice.encoders[0].outcome = "hang";
+    voice.encoders[0].ignoresKill = true;
+
+    const ending = session.end();
+    await settle();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    await ending;
+
+    // Shutdown leaves her clip alone; bob's was saved before the sweep.
+    expect(skipped).toEqual([[alice.segmentId]]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledExactlyOnceWith(
+      SESSION,
+      RUN,
+      expect.any(String),
+      expect.objectContaining({ segmentId: bob.segmentId }),
+    );
+  });
+
+  it("waits for a clip's registration before closing the session", async () => {
+    const registration = deferred();
+    worker.registerAudioSegment.mockImplementation(() => registration.promise);
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+
+    const ending = session.end();
+    await settle();
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+
+    registration.resolve();
+    await ending;
+    expect(worker.beginSessionShutdown).toHaveBeenCalledOnce();
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
+  it("records nobody new once shutdown has begun", async () => {
+    const begin = deferred();
+    worker.beginSessionShutdown.mockImplementation(() => begin.promise);
+    const { receiver, session } = attach();
+    // A "start" already being dispatched when shutdown begins still runs.
+    const [onStart] = receiver.speaking.listeners("start") as ((userId: string) => void)[];
+
+    const ending = session.end();
+    receiver.speak("alice", packet("too late"));
+    onStart("alice");
+    begin.resolve();
+    await ending;
+
+    expect(worker.registerAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("aborts and discards a clip whose encoder is stuck, so the bot still leaves voice", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+    voice.encoders[0].outcome = "hang";
+
+    const ending = session.end();
+    await settle();
+    expect(events).not.toContain("left voice");
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+    await ending;
+
+    expect(voice.encoders[0].signalCode).toBe("SIGKILL");
+    expect(worker.discardAudioSegment).toHaveBeenCalledWith(
+      SESSION,
+      RUN,
+      expect.any(String),
+      "ffmpeg was killed by SIGKILL",
+    );
+    expect(events).toContain("left voice");
+  });
+
+  it("shares one shutdown between concurrent ends", async () => {
+    const { session, watch } = attach();
+
+    await Promise.all([session.end(), session.end(), watch.options.onEmpty()]);
+    await settle();
+
+    expect(worker.beginSessionShutdown).toHaveBeenCalledOnce();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+  });
+
+  it("leaves voice and keeps the shutdown for /stop to retry when the database is down", async () => {
+    worker.beginSessionShutdown.mockRejectedValue(new Error("database down"));
+    const { session, connection } = attach();
+
+    const ending = session.end();
+    const outcome = expect(ending).rejects.toBeInstanceOf(SessionShutdownIncompleteError);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await outcome;
+
+    expect(worker.beginSessionShutdown).toHaveBeenCalledTimes(5);
+    expect(connection.destroyCount).toBe(1);
+    expect(getActiveSession(GUILD)).toBeNull();
+    const retry = getUnfinishedShutdown(GUILD);
+    expect(retry).toBe(session.end);
+
+    // /stop retries once the database is back, and the retry is forgotten.
+    worker.beginSessionShutdown.mockResolvedValue(undefined);
+    await retry!();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    expect(connection.destroyCount).toBe(1);
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
+  });
+
+  it("does not destroy a connection that is already gone", async () => {
+    const { connection, supervisor } = attach();
+    connection.destroy();
+
+    supervisor.onLost("destroyed");
+    await settle();
+
+    expect(connection.destroyCount).toBe(1);
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    expect(getActiveSession(GUILD)).toBeNull();
+  });
+
+  it("ends the session and tells the channel when the voice connection is lost", async () => {
+    const { supervisor, channel } = attach();
+
+    supervisor.onLost("kicked");
+    await settle();
+
+    expect(channel.send).toHaveBeenCalledOnce();
+    expect(sent).toEqual([voiceLostNotice("kicked")]);
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+  });
+
+  it("posts the empty-channel notices to the session's channel", async () => {
+    const { watch } = attach();
+
+    watch.options.onGraceStart!(120_000);
+    watch.options.onGraceCancel!();
+    await settle();
+
+    expect(sent).toEqual([
+      "Everyone left the voice channel, so Libby will stop recording in 2 minutes unless someone rejoins.",
+      "Someone's back, so Libby is still recording.",
+    ]);
+  });
+
+  it("posts nothing when the session has no notification channel", async () => {
+    db.getProcessingRun.mockResolvedValue({ notificationChannelId: null });
+    const { watch, channel } = attach();
+
+    watch.options.onGraceStart!(120_000);
+    await settle();
+
+    expect(channel.send).not.toHaveBeenCalled();
+  });
+
+  it("ends the session when the channel stays empty", async () => {
+    const { watch } = attach();
+
+    watch.options.onEmpty();
+    await settle();
+
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    expect(getActiveSession(GUILD)).toBeNull();
+  });
+});
+
+describe("suspending a session for a process shutdown", () => {
+  it("saves the clips in progress and leaves voice without closing the session", async () => {
+    const { receiver, session, connection } = attach();
+    receiver.speak("alice", packet("mid-sentence"));
+    await settle();
+    events.length = 0;
+
+    await session.suspend();
+
+    expect(events).toEqual([
+      "stopped watching",
+      "stopped supervising",
+      "clip input ended",
+      "uploaded alice",
+      "left voice",
+    ]);
+    expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("mid-sentence");
+    expect(connection.destroyCount).toBe(1);
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    expect(clipFiles.removeSavedClips).not.toHaveBeenCalled();
+    // Recovery rejoins it after the restart; nothing waits for /stop.
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
+  });
+
+  it("records nobody new while suspending", async () => {
+    const upload = deferred();
+    worker.completeAudioSegment.mockImplementation(() => upload.promise);
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+    const [onStart] = receiver.speaking.listeners("start") as ((userId: string) => void)[];
+
+    const suspending = session.suspend();
+    receiver.speak("bob", packet("too late"));
+    onStart("bob");
+    upload.resolve();
+    await suspending;
+
+    expect(worker.registerAudioSegment).toHaveBeenCalledOnce();
+  });
+
+  it("returns the same suspension when called twice", async () => {
+    const { session } = attach();
+
+    const first = session.suspend();
+    const second = session.suspend();
+    expect(second).toBe(first);
+    await first;
+  });
+
+  it("leaves a stuck clip on disk for recovery instead of killing it", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+    voice.encoders[0].outcome = "hang";
+
+    const suspending = session.suspend();
+    await settle();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+    // No abort grace period, only the shortest timer before giving up on it.
+    await vi.advanceTimersByTimeAsync(1);
+    await suspending;
+
+    expect(voice.encoders[0].signalCode).toBeNull();
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(true);
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(events).toContain("left voice");
+  });
+
+  it("marks the session closing when /stop runs during the suspension, for recovery to finish", async () => {
+    const upload = deferred();
+    worker.completeAudioSegment.mockImplementation(() => upload.promise);
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+
+    const suspending = session.suspend();
+    const stopping = session.end();
+    await settle();
+    expect(worker.beginSessionShutdown).toHaveBeenCalledWith(SESSION, RUN);
+
+    let stopped = false;
+    void stopping.then(() => (stopped = true));
+    await settle();
+    // /stop waits for the clips the suspension is saving.
+    expect(stopped).toBe(false);
+    upload.resolve();
+    await Promise.all([suspending, stopping]);
+
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+  });
+
+  it("joins a shutdown that had already started instead of suspending", async () => {
+    const begin = deferred();
+    worker.beginSessionShutdown.mockImplementation(() => begin.promise);
+    const { session } = attach();
+
+    const ending = session.end();
+    const suspending = session.suspend().then(() => events.push("suspend settled"));
+    begin.resolve();
+    await Promise.all([ending, suspending]);
+
+    // The process exits only once the session is closed.
+    expect(events.slice(-2)).toEqual(["removed saved clips", "suspend settled"]);
+    expect(worker.beginSessionShutdown).toHaveBeenCalledOnce();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+  });
+});
