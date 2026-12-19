@@ -113,6 +113,9 @@ The answer comes from `answerCampaignQuestion` in `@rainbot/worker/chat`: the
 web pane's prompt, the "Ask Libby" model (campaign override or default) and
 its reading tools, without `proposeChanges`, since Discord can't show a fix for
 review. The reply chain (up to 10 earlier messages) is the conversation.
+Discord doesn't say where anyone is and a channel has many readers, so the
+prompt gives session times as Discord timestamps (`<t:seconds:f>`) for Libby
+to copy, which Discord shows in each reader's own zone.
 
 - The campaign is the guild's linked one; with several, the one whose
   `/reminder` channel is this channel (or the thread's parent), then the only

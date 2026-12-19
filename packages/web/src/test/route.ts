@@ -78,12 +78,17 @@ export function routeEvent<Handler extends (event: never) => unknown>(
     url?: string;
     request?: Request;
     cookies?: ReturnType<typeof fakeCookies>;
+    // The zone hooks.server.ts read from the tz cookie.
+    timeZone?: string | null;
   },
 ): Parameters<Handler>[0] {
   const url = new URL(event.url ?? "http://localhost/");
   return {
     params: event.params ?? {},
-    locals: { user: event.user ? { id: event.user, username: event.user } : null },
+    locals: {
+      user: event.user ? { id: event.user, username: event.user } : null,
+      timeZone: event.timeZone ?? null,
+    },
     url,
     request: event.request ?? new Request(url),
     cookies: event.cookies ?? fakeCookies(),

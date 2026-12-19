@@ -31,6 +31,32 @@ export interface ProposedWorldEdit extends WorldEditPreview {
   sessionNumbers: Record<string, number>;
 }
 
+// How Libby is told when sessions were played. On the web, in the asker's
+// own IANA time zone, which the web app takes from their browser. Discord
+// has no zone for anyone, and a channel has many readers, so there sessions
+// carry Discord timestamp markup (<t:seconds:f>), which Discord shows in each
+// reader's own zone.
+export type ChatTimes = { timeZone: string } | "discord";
+
+// When a session started, as Libby is given it.
+export function formatChatTime(date: Date, times: ChatTimes): string {
+  if (times === "discord") return `<t:${Math.floor(date.getTime() / 1000)}:f>`;
+  // "Dec 19, 2026, 9:42 p.m.", as the web app writes it, with plain spaces.
+  return new Intl.DateTimeFormat("en-CA", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: times.timeZone,
+  })
+    .format(date)
+    .replace(/\s/g, " ");
+}
+
+function timesNote(times: ChatTimes): string {
+  return times === "discord"
+    ? "Session start times are Discord timestamps such as <t:1797640920:f>. When you say when a session was played, copy its timestamp exactly as written, and never write a date or time any other way: Discord shows each reader the time in their own time zone."
+    : `Session start times are in the person's time zone, ${times.timeZone}. Give any date or time in that zone, as written here.`;
+}
+
 // Where the person is when they ask, so "this page" means something.
 export type ChatContext =
   | { kind: "campaign" }
@@ -96,8 +122,8 @@ function tagged(name: string, body: string): string {
   return `<${name}>\n${body.trim()}\n</${name}>`;
 }
 
-function formatSessionLine(session: WorldSession): string {
-  const date = session.startedAt.toISOString().slice(0, 10);
+function formatSessionLine(session: WorldSession, times: ChatTimes): string {
+  const date = formatChatTime(session.startedAt, times);
   return `- Session ${session.number} [${session.id}] ${date}: ${session.title ?? "Untitled"}`;
 }
 
@@ -142,6 +168,7 @@ export interface CampaignChatMaterial {
   sessions: WorldSession[];
   world: WorldPageSummary[];
   corrections: string[];
+  times: ChatTimes;
 }
 
 // The campaign-wide part of the prompt. It is the same for every question in a
@@ -156,7 +183,15 @@ export function buildCampaignSystem(
   const content = [
     campaignChatSystem(surface),
     tagged("campaign", `Name: ${material.campaignName}\n\nCast:\n${cast.join("\n")}`),
-    tagged("sessions", material.sessions.map(formatSessionLine).join("\n") || "No sessions yet."),
+    tagged(
+      "sessions",
+      material.sessions.length
+        ? [
+            timesNote(material.times),
+            ...material.sessions.map((session) => formatSessionLine(session, material.times)),
+          ].join("\n")
+        : "No sessions yet.",
+    ),
     tagged("world", material.world.map(formatIndexLine).join("\n") || "No pages yet."),
     ...(material.corrections.length
       ? [tagged("corrections", material.corrections.map((note) => `- ${note}`).join("\n"))]
@@ -211,6 +246,7 @@ export interface ChatToolSources {
   sessions: WorldSession[];
   loadSession: (sessionId: string) => Promise<SessionViewMaterial | null>;
   cast: CampaignCastMember[];
+  times: ChatTimes;
 }
 
 function findSession(sessions: WorldSession[], ref: string): WorldSession | undefined {
@@ -259,7 +295,7 @@ export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
         const material = found ? await sources.loadSession(found.id) : null;
         if (!found || !material) return `There is no session "${session}".`;
         return [
-          formatSessionLine(found),
+          formatSessionLine(found, sources.times),
           material.recap ?? "No recap yet.",
           material.recapSections
             ? `Recap fields, by id:\n${formatRecapFields(material.recapSections)}`

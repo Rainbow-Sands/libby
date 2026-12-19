@@ -156,11 +156,17 @@ const edit: WorldEdit = {
   changes: [{ op: "replaceInRecaps", find: "Brambel", replace: "Bramble" }],
 };
 
-async function ask(body: unknown, user: string | null = PLAYER, campaign = CAMPAIGN) {
+async function ask(
+  body: unknown,
+  user: string | null = PLAYER,
+  campaign = CAMPAIGN,
+  cookieTimeZone: string | null = null,
+) {
   return outcome(() =>
     POST(
       routeEvent(POST, {
         user,
+        timeZone: cookieTimeZone,
         params: { id: campaign },
         request: jsonRequest(body, `http://localhost/campaigns/${campaign}/chat`),
       }) as never,
@@ -198,6 +204,36 @@ beforeEach(() => {
   script.prompts = [];
   script.error = null;
   script.model = true;
+});
+
+// Session 1 started at midnight UTC on New Year's Day, which in St. John's
+// was still New Year's Eve.
+describe("POST /campaigns/[id]/chat: the asker's time zone", () => {
+  const system = () => JSON.stringify(script.prompts[0]);
+
+  it("gives Libby session times in the zone the pane sends", async () => {
+    await parts(
+      await ask({ messages: [question("When did we play?")], timeZone: "America/St_Johns" }),
+    );
+    expect(system()).toContain("Dec 31, 2025, 8:30 p.m.: Into the stacks");
+    expect(system()).toContain("America/St_Johns");
+    expect(system()).not.toContain("2026-01-01");
+  });
+
+  it("falls back to the tz cookie's zone", async () => {
+    await parts(
+      await ask({ messages: [question("When did we play?")] }, PLAYER, CAMPAIGN, "Asia/Tokyo"),
+    );
+    expect(system()).toContain("Jan 1, 2026, 9:00 a.m.: Into the stacks");
+  });
+
+  it("ignores a zone that isn't one, and uses UTC without any", async () => {
+    await parts(
+      await ask({ messages: [question("When did we play?")], timeZone: "Mars/Olympus_Mons" }),
+    );
+    expect(system()).toContain("Jan 1, 2026, 12:00 a.m.: Into the stacks");
+    expect(system()).toContain("in the person's time zone, UTC");
+  });
 });
 
 describe("POST /campaigns/[id]/chat: access", () => {

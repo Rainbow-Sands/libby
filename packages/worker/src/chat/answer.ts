@@ -42,6 +42,7 @@ export async function answerCampaignQuestion(options: {
         sessions: chat.sessions,
         loadSession: chat.loadSession,
         cast: chat.cast,
+        times: chat.times,
       }),
       stopWhen: CHAT_STOP,
       providerOptions: chat.model.providerOptions,

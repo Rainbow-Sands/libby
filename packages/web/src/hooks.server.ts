@@ -1,9 +1,12 @@
 import type { Handle } from "@sveltejs/kit";
 import { verifySession } from "$lib/server/session";
+import { parseTimeZone, TIME_ZONE_COOKIE } from "$lib/time-zone";
 
 export const handle: Handle = async ({ event, resolve }) => {
   const token = event.cookies.get("session");
   event.locals.user = token ? verifySession(token) : null;
+  // Set by the browser; anything but a real zone name is ignored.
+  event.locals.timeZone = parseTimeZone(event.cookies.get(TIME_ZONE_COOKIE));
 
   // Render the saved theme into the <html> tag so SSR produces the correct
   // theme with no flash. With no cookie, the attribute is omitted and the CSS

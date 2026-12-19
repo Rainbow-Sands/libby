@@ -4,6 +4,8 @@ declare global {
   namespace App {
     interface Locals {
       user: SessionUser | null;
+      // The reader's IANA time zone from the tz cookie, or null.
+      timeZone: string | null;
     }
   }
 }

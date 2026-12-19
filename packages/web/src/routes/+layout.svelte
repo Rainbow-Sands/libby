@@ -7,12 +7,17 @@
   import { askLibby } from "$lib/ask-libby.svelte";
   import ThemeToggle from "$lib/components/ThemeToggle.svelte";
   import { onMount } from "svelte";
-  import { useReaderTimeZone } from "$lib/reader-time.svelte";
+  import { setReaderTimeZone, useReaderTimeZone } from "$lib/reader-time.svelte";
   import "../app.css";
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
 
-  // Times render in UTC on the server; from here on they use the reader's zone.
+  // Times render in the zone from the reader's tz cookie, or in UTC without
+  // one, on the server and while hydrating; once mounted, in the browser's own
+  // zone, which goes back into the cookie for the next page. Only the first
+  // value matters: after that, the browser's zone wins.
+  // svelte-ignore state_referenced_locally
+  setReaderTimeZone(data.timeZone);
   onMount(useReaderTimeZone);
 
   // Ask Libby belongs to a campaign, so it appears on every page inside one.
