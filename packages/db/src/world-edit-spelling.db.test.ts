@@ -151,7 +151,12 @@ async function stored(campaignId: string): Promise<string> {
       .where(eq(sessions.id, SESSION)),
   ]);
   return JSON.stringify({
-    pages: revisions.map(({ content: c }) => ({ ...c, aliases: [], removed: undefined })),
+    pages: revisions.map(({ content: c }) => ({
+      ...c,
+      aliases: [],
+      removed: undefined,
+      retired: undefined,
+    })),
     moments,
     session,
   });
@@ -191,7 +196,13 @@ describe("a spelling fix", () => {
       .from(worldPageRevisions)
       .innerJoin(worldPages, eq(worldPages.id, worldPageRevisions.pageId))
       .where(eq(worldPages.slug, "marla-venn"));
-    expect(page.content).toMatchObject({ name: "Marla Venn", aliases: ["Marla Ven"] });
+    // The old spelling stays another name, and no later session may give it
+    // back to the page as its name.
+    expect(page.content).toMatchObject({
+      name: "Marla Venn",
+      aliases: ["Marla Ven"],
+      retired: ["Marla Ven"],
+    });
 
     expect(await listSpellingFixes(campaignId)).toEqual([
       { wrong: "Marla Ven", right: "Marla Venn" },
