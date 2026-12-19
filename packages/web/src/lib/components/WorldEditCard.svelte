@@ -76,6 +76,12 @@
     }
   }
 
+  // A renamed page moves to its new address once the edit is applied, and back
+  // when it's undone; the old one redirects either way.
+  function currentSlug(touched: ProposedWorldEdit["pages"][number]): string {
+    return card.kind === "applied" && touched.newSlug ? touched.newSlug : touched.slug;
+  }
+
   const PILLS = { new: "New page", edited: "Edit", removed: "Removed" } as const;
 </script>
 
@@ -193,13 +199,19 @@
           {#if page.change === "removed"}
             <span class="name">{page.name}</span>
           {:else}
-            <a class="name" href={worldPageHref(campaignId, page.slug)}>{page.name}</a>
+            <a class="name" href={worldPageHref(campaignId, currentSlug(page))}>{page.name}</a>
           {/if}
           <span class="kind">
             {KIND_LABELS[page.kind]}{#if page.change === "new" && session(page.fromSessionId)}
               · from {session(page.fromSessionId)}{/if}
           </span>
         </div>
+        {#if page.slugTaken && page.newSlug}
+          <p class="note">
+            /world/{page.slugTaken} already belongs to another page, so this one moves to
+            /world/{page.newSlug}. Its old address still leads here.
+          </p>
+        {/if}
         {#if page.change === "removed"}
           <p class="note">Folded into {page.mergedInto}. Its facts and names move there.</p>
         {:else if page.rows.length}

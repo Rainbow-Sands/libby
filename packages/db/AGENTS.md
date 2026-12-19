@@ -138,7 +138,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   old spelling, including holders, references and the titles of older
   block recaps, which it cannot change (`describeSpellingCorrection` words
   it for Libby and the card); without a `remember` note it keeps one
-  (`spellingNote`).
+  (`spellingNote`). A page renamed by a spelling fix or a rename moves to
+  the slug of its new name (`moveRenamedPages`, an "Address" row in the
+  preview): its old slug goes into `world_page_redirects`, and every
+  revision's related list follows. It never takes a slug another page has
+  or one redirecting to another page (it takes the next numbered one, and
+  the preview's `slugTaken` says so), but takes back an old slug of its own.
 - `spelling.ts` — whole-word, case-keeping spelling fixes (straight and
   curly apostrophes alike, unless the fix only changes the apostrophe; a
   hyphen between letters or a combining mark continues a word, and a
@@ -319,6 +324,12 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   that merged A into B and B into C moves A's rows straight to C
   (`finalMergeTarget`), and C's history still says A merged into B. World
   updates and edits take the same per-campaign advisory lock.
+  `world_page_redirects` holds the old slugs of pages merged away or renamed,
+  each leading to a page by id, so a chain of renames and merges always ends
+  at the page as it is now. Undoing a rename puts the old slug back and
+  leaves the new one redirecting to it (a session deletion's rollback
+  doesn't, so the world is exactly as it was). New pages never take a
+  redirect's slug.
   `world_corrections` holds the "Libby will remember" notes; ledger, recap and
   world update prompts include the active ones, so a rebuilt world follows
   them too. `listSpellingFixes` reads the spelling fixes of applied edits not

@@ -100,7 +100,12 @@ type Handler = (event: never) => unknown;
 function call(
   handler: Handler,
   user: string | null,
-  options: { url?: string; request?: () => Request; params?: Record<string, string> } = {},
+  options: {
+    url?: string;
+    request?: () => Request;
+    params?: Record<string, string>;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<Outcome> {
   return outcome(() =>
     handler(
@@ -109,6 +114,7 @@ function call(
         url: options.url ?? BASE,
         params: { id: CAMPAIGN, slug: "wren", avatarId: AVATAR_ID, ...options.params },
         request: options.request?.(),
+        headers: options.headers,
       }) as never,
     ),
   );
@@ -482,5 +488,80 @@ describe("world page history undo", () => {
     expect(
       (result as { value: { undoableEditId: string | null } }).value.undoableEditId,
     ).toBeNull();
+  });
+});
+
+// A page renamed or merged away keeps its old address working: the page and
+// its avatar endpoint send it on to the page's current slug, for members only.
+describe("an old page address", () => {
+  // marla-ven names no page now, and leads to marla-venn.
+  function renamed(lookup: "page" | "ref") {
+    if (lookup === "page") vi.mocked(db.getWorldPage).mockResolvedValueOnce(null);
+    else vi.mocked(db.getWorldPageRef).mockResolvedValueOnce(null);
+    vi.mocked(db.findWorldRedirect).mockResolvedValueOnce("marla-venn");
+  }
+
+  it("redirects the page permanently to its current slug, uncached, keeping the query", async () => {
+    renamed("page");
+    const headers: Record<string, string> = {};
+    const result = await call(worldPage.load, PLAYER, {
+      url: `${BASE}/world/marla-ven?asOf=s1`,
+      params: { slug: "marla-ven" },
+      headers,
+    });
+    expect(result).toEqual({
+      kind: "redirect",
+      status: 308,
+      location: `/campaigns/${CAMPAIGN}/world/marla-venn?asOf=s1`,
+    });
+    expect(headers["cache-control"]).toBe("no-store");
+  });
+
+  it("redirects the avatar endpoint to the same endpoint under the current slug", async () => {
+    renamed("ref");
+    const headers: Record<string, string> = {};
+    const result = await call(avatar.GET, PLAYER, {
+      url: `${BASE}/world/marla-ven/avatar`,
+      params: { slug: "marla-ven" },
+      headers,
+    });
+    expect(result).toEqual({
+      kind: "redirect",
+      status: 308,
+      location: `/campaigns/${CAMPAIGN}/world/marla-venn/avatar`,
+    });
+    expect(headers["cache-control"]).toBe("no-store");
+  });
+
+  it("sends an upload to the old address on to the page, keeping its method", async () => {
+    renamed("ref");
+    const result = await call(avatar.POST, PLAYER, {
+      params: { slug: "marla-ven" },
+      request: () => pngUpload(),
+    });
+    expect(result).toMatchObject({ kind: "redirect", status: 308 });
+    expect(db.setWorldPageAvatar).not.toHaveBeenCalled();
+  });
+
+  it("tells an outsider nothing about where the page went", async () => {
+    vi.mocked(db.getWorldPageRef).mockResolvedValueOnce(null);
+    expectRefused(await call(avatar.GET, OUTSIDER, { params: { slug: "marla-ven" } }), 403);
+    expect(db.findWorldRedirect).not.toHaveBeenCalled();
+  });
+});
+
+describe("a page's avatar endpoint", () => {
+  it("leads to the picture the page shows", async () => {
+    vi.mocked(db.getWorldPageRef).mockResolvedValueOnce({ id: "page-1", avatarId: AVATAR_ID });
+    expect(await call(avatar.GET, PLAYER)).toEqual({
+      kind: "redirect",
+      status: 302,
+      location: `/campaigns/${CAMPAIGN}/avatars/${AVATAR_ID}`,
+    });
+  });
+
+  it("is a 404 for a page without one", async () => {
+    vi.mocked(db.getWorldPageRef).mockResolvedValueOnce({ id: "page-1", avatarId: null });
+    expectRefused(await call(avatar.GET, PLAYER), 404);
   });
 });

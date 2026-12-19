@@ -129,6 +129,10 @@ export interface EditPage {
   removed: boolean;
   // For a removed page, the slug it was folded into.
   mergedInto: string | null;
+  // The address a renamed page moves to; its old slug then redirects there.
+  newSlug?: string;
+  // The address the new name would have had, when another page has it.
+  slugTaken?: string;
 }
 
 // Another page's revision that links to a page an edit removes.
@@ -196,6 +200,9 @@ export interface EditWorld {
   names?: { slug: string; name: string }[];
   // Every slug in the campaign, so a new page never reuses one.
   slugs: Set<string>;
+  // The old slugs that redirect to a page, so a page renamed back to an old
+  // name takes its old address again instead of a numbered one.
+  redirects?: { slug: string; pageId: string }[];
   // Session ids in play order.
   sessionOrder: string[];
   links: EditLink[];
@@ -702,6 +709,8 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
     }
   });
 
+  moveRenamedPages(world, pages, slugs);
+
   // What still has an old spelling once every change is in: a later change in
   // the same edit can write it again, and old block recaps cannot change.
   for (const correction of spelling) {
@@ -717,6 +726,35 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
     spelling,
     errors,
   };
+}
+
+// Gives every page the edit renamed the address of its new name, so the
+// corrected address works and the old one redirects to it. An address another
+// page has, or that redirects to another page, is never taken: the page gets
+// the next free numbered one, as a new page would. An old address of the same
+// page is taken back, as when a rename is reversed.
+function moveRenamedPages(world: EditWorld, pages: EditPage[], slugs: Set<string>) {
+  const before = new Map(world.pages.map((candidate) => [candidate.slug, latest(candidate).name]));
+  for (const target of pages) {
+    if (target.removed || target.id === null) continue;
+    const was = before.get(target.slug);
+    const name = latest(target).name;
+    if (was === undefined || nameKey(was) === nameKey(name)) continue;
+    const base = slugify(name);
+    if (base === target.slug) continue;
+    const own = new Set(
+      (world.redirects ?? [])
+        .filter((redirect) => redirect.pageId === target.id)
+        .map((redirect) => redirect.slug),
+    );
+    const free = (slug: string) => slug === target.slug || own.has(slug) || !slugs.has(slug);
+    let slug = base;
+    for (let n = 2; !free(slug); n++) slug = `${base}-${n}`;
+    if (slug === target.slug) continue;
+    slugs.add(slug);
+    target.newSlug = slug;
+    if (slug !== base) target.slugTaken = base;
+  }
 }
 
 // Corrects a spelling on every page, through each page's whole history: its
@@ -863,6 +901,10 @@ export interface WorldEditPagePreview {
   // The first session whose version of the page changes.
   fromSessionId: string | null;
   rows: WorldEditRow[];
+  // The address a renamed page moves to, and the one its new name would have
+  // had when another page has that; see moveRenamedPages.
+  newSlug?: string;
+  slugTaken?: string;
 }
 
 // The recap text one group of changes replaces: one session's fixes, or one
@@ -889,6 +931,9 @@ export interface WorldEditPreview {
   relinked: string[];
   fromSessionId: string | null;
 }
+
+// A page's address within its campaign, as the card shows it.
+const worldPath = (slug: string) => `/world/${slug}`;
 
 function listDiff(label: string, before: string[], after: string[]): WorldEditRow | null {
   const removed = before.filter((value) => !after.includes(value));
@@ -971,6 +1016,7 @@ export function previewWorldEdit(
       valueDiff("Status", was.status, now.status),
       valueDiff("Holder", was.holder, now.holder),
       valueDiff("Summary", was.summary, now.summary),
+      after.newSlug ? valueDiff("Address", worldPath(after.slug), worldPath(after.newSlug)) : null,
     ].filter((row): row is WorldEditRow => row !== null);
     if (!rows.length && !changedFrom) continue;
     pages.push({
@@ -981,6 +1027,8 @@ export function previewWorldEdit(
       mergedInto: null,
       fromSessionId: changedFrom,
       rows,
+      ...(after.newSlug ? { newSlug: after.newSlug } : {}),
+      ...(after.slugTaken ? { slugTaken: after.slugTaken } : {}),
     });
   }
 

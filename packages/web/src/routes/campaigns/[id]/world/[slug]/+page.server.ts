@@ -8,11 +8,11 @@ import {
   getWorldSummary,
   listWorldSessions,
 } from "@rainbot/db";
-import { toWorldLinkPages } from "$lib/server/world";
+import { redirectWorldPage, toWorldLinkPages } from "$lib/server/world";
 import { loginHref } from "$lib/login";
 import type { PageServerLoad } from "./$types";
 
-export const load: PageServerLoad = async ({ params, locals, url }) => {
+export const load: PageServerLoad = async ({ params, locals, url, setHeaders }) => {
   if (!locals.user) throw redirect(303, loginHref(url));
 
   const [access, campaign, worldSessions, undoableEditId] = await Promise.all([
@@ -35,11 +35,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     getWorldPage(params.id, params.slug, asOf, worldLoad),
   ]);
   if (!detail) {
-    // A page merged into another leads to the one that kept its facts. Not a
-    // permanent redirect, since undoing the merge brings the page back.
+    // A page merged away or renamed leads to the page as it is now.
     const moved = await findWorldRedirect(params.id, params.slug);
     if (moved && moved !== params.slug) {
-      throw redirect(307, `/campaigns/${params.id}/world/${moved}${url.search}`);
+      redirectWorldPage(setHeaders, `/campaigns/${params.id}/world/${moved}${url.search}`);
     }
     throw error(404, "There is no such page in this world.");
   }

@@ -80,6 +80,8 @@ export function routeEvent<Handler extends (event: never) => unknown>(
     cookies?: ReturnType<typeof fakeCookies>;
     // The zone hooks.server.ts read from the tz cookie.
     timeZone?: string | null;
+    // Collects what the handler passes to setHeaders.
+    headers?: Record<string, string>;
   },
 ): Parameters<Handler>[0] {
   const url = new URL(event.url ?? "http://localhost/");
@@ -92,5 +94,6 @@ export function routeEvent<Handler extends (event: never) => unknown>(
     url,
     request: event.request ?? new Request(url),
     cookies: event.cookies ?? fakeCookies(),
+    setHeaders: (headers: Record<string, string>) => Object.assign(event.headers ?? {}, headers),
   } as unknown as Parameters<Handler>[0];
 }

@@ -1302,8 +1302,19 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
   };
 }
 
-// Slugs of pages merged away, which new pages never take so old links keep
-// leading to the page that kept the facts.
+// Old slugs of pages merged away or renamed, and the page each leads to now.
+export function worldRedirects(
+  campaignId: string,
+  queryable: Queryable = db,
+): Promise<{ slug: string; pageId: string }[]> {
+  return queryable
+    .select({ slug: worldPageRedirects.slug, pageId: worldPageRedirects.pageId })
+    .from(worldPageRedirects)
+    .where(eq(worldPageRedirects.campaignId, campaignId));
+}
+
+// Slugs of pages merged away or renamed, which new pages never take so old
+// links keep leading to the page they meant.
 export async function worldRedirectSlugs(
   campaignId: string,
   queryable: Queryable = db,
@@ -1315,7 +1326,8 @@ export async function worldRedirectSlugs(
   return rows.map((row) => row.slug);
 }
 
-// The current slug of the page a merged page's slug now leads to.
+// The current slug of the page an old slug, of a page merged away or renamed,
+// now leads to.
 export async function findWorldRedirect(campaignId: string, slug: string): Promise<string | null> {
   const [row] = await db
     .select({ slug: worldPages.slug })

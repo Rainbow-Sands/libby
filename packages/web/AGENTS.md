@@ -257,7 +257,11 @@ write access to that bucket.
 
 - `/campaigns/[id]/world` lists pages by kind (quests as a board);
   `/campaigns/[id]/world/[slug]?asOf=<sessionId>` shows a page as it stood
-  after that session.
+  after that session. An old slug of a page renamed or merged away (`findWorldRedirect`)
+  answers 308 with `cache-control: no-store` to the current slug, for the
+  page and its `avatar` endpoint alike (`redirectWorldPage`): never cached,
+  since undo turns the redirect around. `world/[slug]/avatar` answers GET
+  with the picture the page shows.
 - Session recaps link only the phrases the linking model stored for them
   (`getSessionRecapLinks`, `recapFieldLinker`); an unlinked recap shows no
   links. Page summaries and facts use strict name matching (`linkPageNames`).

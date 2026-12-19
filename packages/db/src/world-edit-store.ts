@@ -52,7 +52,7 @@ import {
   WORLD_EDIT_PROPOSAL_TTL_SECONDS,
 } from "./world-edits.ts";
 import type { WorldMoment, WorldPageContent, WorldPageKind } from "./world.ts";
-import { getWorldSummary, lockWorld, worldRedirectSlugs, worldVersion } from "./world-store.ts";
+import { getWorldSummary, lockWorld, worldRedirects, worldVersion } from "./world-store.ts";
 
 type Queryable = typeof db | DatabaseTransaction;
 
@@ -81,6 +81,13 @@ export interface WorldEditSnapshot {
   // before, and the ones it added. Missing from edits saved before redirects.
   redirects?: { id: string; pageId: string }[];
   createdRedirectIds?: string[];
+  // Pages a rename moved to a new slug, and the redirects to the same page it
+  // removed because the page took that slug back. Undo puts the old slug back
+  // and leaves the new one redirecting there, since links to it may exist by
+  // then (a session deletion's rollback doesn't). Missing from edits saved
+  // before renames moved pages.
+  slugs?: { pageId: string; from: string; to: string }[];
+  removedRedirects?: { id: string; slug: string; pageId: string }[];
   // Recaps the edit fixed, as they were, and the md5 of what it wrote, so undo
   // can tell when a recap was regenerated since. Missing from edits saved
   // before recaps could be fixed.
@@ -153,14 +160,14 @@ async function loadEditWorld(
   const spelling = edit.changes.flatMap((change) =>
     change.op === "correctSpelling" && change.wrong.trim() ? [spellingLike(change.wrong)] : [],
   );
-  const [summary, order, redirectSlugs, spellingPages] = await Promise.all([
+  const [summary, order, redirects, spellingPages] = await Promise.all([
     getWorldSummary(campaignId, {}, queryable),
     queryable
       .select({ id: sessions.id })
       .from(sessions)
       .where(eq(sessions.campaignId, campaignId))
       .orderBy(asc(sessions.startedAt)),
-    worldRedirectSlugs(campaignId, queryable),
+    worldRedirects(campaignId, queryable),
     spelling.length
       ? queryable
           .select({ id: worldPages.id })
@@ -289,7 +296,11 @@ async function loadEditWorld(
   return {
     world: {
       pages: pages.filter((page) => page.revisions.length > 0),
-      slugs: new Set([...summary.map((page) => page.slug), ...redirectSlugs]),
+      slugs: new Set([
+        ...summary.map((page) => page.slug),
+        ...redirects.map((redirect) => redirect.slug),
+      ]),
+      redirects,
       sessionOrder: order.map((row) => row.id),
       links,
       recaps: recaps.flatMap((row) =>
@@ -572,6 +583,12 @@ async function applyWorldEditIn(
     [...planned.links].map(([revisionId, related]) => ({ revisionId, related })),
   );
 
+  const moved = await moveRenamedPageSlugs(tx, campaignId, planned, {
+    touchedPageIds: [...existingIds, ...created.map((page) => ids.get(page.slug)!)],
+    relinked: new Set(planned.links.keys()),
+  });
+  createdRedirectIds.push(...moved.createdRedirectIds);
+
   // A spelling fix rewrites recaps the same way every time, so their links
   // can follow it; read them before the text they match changes.
   // Locked first, so a linking run that commits meanwhile is either seen
@@ -650,11 +667,15 @@ async function applyWorldEditIn(
     recapLinks,
     redirects,
     createdRedirectIds,
+    ...(moved.slugs.length ? { slugs: moved.slugs, removedRedirects: moved.removedRedirects } : {}),
     recaps: recapSnapshots,
     carriedRecapLinks,
-    links: world.links
-      .filter((link) => planned.links.has(link.revisionId))
-      .map((link) => ({ revisionId: link.revisionId, related: link.related })),
+    links: [
+      ...world.links
+        .filter((link) => planned.links.has(link.revisionId))
+        .map((link) => ({ revisionId: link.revisionId, related: link.related })),
+      ...moved.links,
+    ],
     createdPageIds: created.map((page) => ids.get(page.slug)!),
     worldUpdatedAt: await latestWorldUpdate(tx, campaignId),
   };
@@ -681,6 +702,97 @@ async function applyWorldEditIn(
     });
   }
   return { editId: saved.id, preview };
+}
+
+// Moves each page the edit renamed to its new slug (see moveRenamedPages): the
+// old slug redirects to the page, a redirect the page takes its slug back from
+// goes, and every revision that links the old slug links the new one. The
+// related lists it changes outside the pages the edit rewrites are returned
+// as they were, for undo; relinked names those already kept by a merge.
+async function moveRenamedPageSlugs(
+  tx: DatabaseTransaction,
+  campaignId: string,
+  planned: { pages: EditPage[] },
+  { touchedPageIds, relinked }: { touchedPageIds: string[]; relinked: Set<string> },
+): Promise<{
+  slugs: NonNullable<WorldEditSnapshot["slugs"]>;
+  removedRedirects: NonNullable<WorldEditSnapshot["removedRedirects"]>;
+  createdRedirectIds: string[];
+  links: { revisionId: string; related: string[] }[];
+}> {
+  const slugs = planned.pages.flatMap((page) =>
+    page.id !== null && !page.removed && page.newSlug
+      ? [{ pageId: page.id, from: page.slug, to: page.newSlug }]
+      : [],
+  );
+  if (!slugs.length) return { slugs, removedRedirects: [], createdRedirectIds: [], links: [] };
+
+  const removed = await tx
+    .delete(worldPageRedirects)
+    .where(
+      and(
+        eq(worldPageRedirects.campaignId, campaignId),
+        or(
+          ...slugs.map((move) =>
+            and(eq(worldPageRedirects.pageId, move.pageId), eq(worldPageRedirects.slug, move.to)),
+          ),
+        ),
+      ),
+    )
+    .returning({
+      id: worldPageRedirects.id,
+      slug: worldPageRedirects.slug,
+      pageId: worldPageRedirects.pageId,
+    });
+  const pageValues = sql.join(
+    slugs.map((move) => sql`(${move.pageId}::uuid, ${move.to})`),
+    sql`, `,
+  );
+  await tx.execute(sql`
+    update ${worldPages} as p set slug = v.slug
+    from (values ${pageValues}) as v(id, slug)
+    where p.id = v.id`);
+  const added = await tx
+    .insert(worldPageRedirects)
+    .values(slugs.map((move) => ({ campaignId, slug: move.from, pageId: move.pageId })))
+    .onConflictDoNothing()
+    .returning({ id: worldPageRedirects.id });
+
+  const fromSlugs = sql`array[${sql.join(
+    slugs.map((move) => sql`${move.from}`),
+    sql`, `,
+  )}]::text[]`;
+  const linking = await tx
+    .select({
+      revisionId: worldPageRevisions.id,
+      pageId: worldPageRevisions.pageId,
+      related: sql<string[]>`${worldPageRevisions.content}->'related'`,
+    })
+    .from(worldPageRevisions)
+    .innerJoin(worldPages, eq(worldPageRevisions.pageId, worldPages.id))
+    .where(
+      and(
+        eq(worldPages.campaignId, campaignId),
+        sql`${worldPageRevisions.content}->'related' ?| ${fromSlugs}`,
+      ),
+    );
+  const renames = new Map(slugs.map((move) => [move.from, move.to]));
+  await setRelated(
+    tx,
+    linking.map((link) => ({
+      revisionId: link.revisionId,
+      related: [...new Set(link.related.map((slug) => renames.get(slug) ?? slug))],
+    })),
+  );
+  const touched = new Set(touchedPageIds);
+  return {
+    slugs,
+    removedRedirects: removed,
+    createdRedirectIds: added.map((redirect) => redirect.id),
+    links: linking
+      .filter((link) => !touched.has(link.pageId) && !relinked.has(link.revisionId))
+      .map((link) => ({ revisionId: link.revisionId, related: link.related })),
+  };
 }
 
 // A fixed recap has new text, so its links to the world are worked out again.
@@ -841,6 +953,10 @@ export interface RestoreOptions {
   // Leave a recap rewritten since the edit as it now reads, rather than
   // refusing: the rewrite already dropped the fix.
   keepRewrittenRecaps?: boolean;
+  // Put renamed pages back at their old slugs without leaving the new ones
+  // redirecting there, for a rollback that must leave the world exactly as
+  // it was.
+  dropMovedSlugs?: boolean;
 }
 
 // Puts back every row an edit touched, as its snapshot holds them, and marks
@@ -943,6 +1059,24 @@ export async function restoreWorldEditSnapshot(
       .delete(worldPageRedirects)
       .where(inArray(worldPageRedirects.id, snapshot.createdRedirectIds));
   }
+  // A page a rename moved is back at its old slug (with the page row above),
+  // and the slug it moved to now leads back there.
+  const restoredRedirects = [
+    ...(snapshot.removedRedirects ?? []),
+    ...(options.dropMovedSlugs ? [] : (snapshot.slugs ?? [])).map((move) => ({
+      slug: move.to,
+      pageId: move.pageId,
+    })),
+  ];
+  if (restoredRedirects.length) {
+    const [campaign] = snapshot.pages;
+    await tx
+      .insert(worldPageRedirects)
+      .values(
+        restoredRedirects.map((redirect) => ({ ...redirect, campaignId: campaign.campaignId })),
+      )
+      .onConflictDoNothing();
+  }
   if (snapshot.redirects?.length) {
     const values = sql.join(
       snapshot.redirects.map((redirect) => sql`(${redirect.id}::uuid, ${redirect.pageId}::uuid)`),
@@ -1011,18 +1145,24 @@ export interface WorldPageHistory {
   revisions: { sessionId: string; content: WorldPageContent }[];
 }
 
-// One page's every revision, found by slug or by any of its current names.
+// One page's every revision, found by slug, by any of its current names, or
+// by an old slug from before it was renamed or merged.
 export async function getWorldPageHistory(
   campaignId: string,
   ref: string,
 ): Promise<WorldPageHistory | null> {
-  const summary = await getWorldSummary(campaignId);
+  const [summary, redirects] = await Promise.all([
+    getWorldSummary(campaignId),
+    worldRedirects(campaignId),
+  ]);
   const key = nameKey(ref);
+  const movedTo = redirects.find((redirect) => redirect.slug === ref)?.pageId;
   const page =
     summary.find((candidate) => candidate.slug === ref) ??
     summary.find((candidate) =>
       [candidate.content.name, ...candidate.content.aliases].some((name) => nameKey(name) === key),
-    );
+    ) ??
+    summary.find((candidate) => candidate.id === movedTo);
   if (!page) return null;
   const revisions = await db
     .select({ sessionId: worldPageRevisions.sessionId, content: worldPageRevisions.content })
