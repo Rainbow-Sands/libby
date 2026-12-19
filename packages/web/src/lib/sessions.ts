@@ -277,13 +277,13 @@ export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): 
     // or one slower to answer than its timeout: both wait under these
     // reasons, so the words fit either.
     case "transcription_busy":
-      return "Libby's transcription service is busy or answering slowly right now. She'll keep at it and pick this back up as soon as it can.";
+      return "Libby's transcription service is busy or answering slowly right now. She'll keep trying for a while and pick this back up as soon as it answers.";
     case "diarization_busy":
-      return "Libby's speaker detection service is busy or answering slowly right now. She'll keep at it and pick this back up as soon as it can.";
+      return "Libby's speaker detection service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.";
     case "recaps_busy":
       return status === "done"
-        ? "Libby's AI service is busy or answering slowly right now. She'll keep at it and add this session to the world as soon as it can."
-        : "Libby's AI service is busy or answering slowly right now. She'll keep at it and pick this back up as soon as it can.";
+        ? "Libby's AI service is busy or answering slowly right now. She'll keep trying and add this session to the world as soon as it answers."
+        : "Libby's AI service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.";
   }
 }
 
@@ -408,7 +408,7 @@ export function sessionWaitSummary(reason: AiWaitReason, status: SessionStatus):
       return "Libby is waiting on the busy or slow transcription service";
     case "recaps_busy":
       return status === "done"
-        ? "Libby is waiting on its busy or slow AI service before adding this to the world"
-        : "Libby is waiting on its busy or slow AI service";
+        ? "Libby is waiting on her busy or slow AI service before adding this to the world"
+        : "Libby is waiting on her busy or slow AI service";
   }
 }

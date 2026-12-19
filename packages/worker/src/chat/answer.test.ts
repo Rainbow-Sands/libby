@@ -1,7 +1,56 @@
 import { APICallError, RetryError } from "ai";
-import { describe, expect, it } from "vitest";
-import { chatErrorMessage } from "./answer.ts";
+import { describe, expect, it, vi } from "vitest";
+import { answerCampaignQuestion, chatErrorMessage } from "./answer.ts";
 import { CHAT_REPLIES, chatReplyForError } from "./replies.ts";
+
+// The Discord path's model: a mock whose every call fails with `chat.error`.
+const chat = vi.hoisted(() => ({ calls: 0, error: null as Error | null }));
+
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@rainbot/db")>()),
+  getCampaignAccess: vi.fn(async () => ({ canAccess: true })),
+}));
+
+vi.mock("./load.ts", async () => {
+  const { MockLanguageModelV4 } = await import("ai/test");
+  return {
+    loadCampaignChat: vi.fn(async () => ({
+      ok: true,
+      chat: {
+        model: {
+          model: new MockLanguageModelV4({
+            doGenerate: async () => {
+              chat.calls++;
+              throw chat.error;
+            },
+          }),
+          providerOptions: undefined,
+          temperature: undefined,
+        },
+        system: [],
+        campaignName: "The Stacks",
+        cast: [],
+        sessions: [],
+        times: "discord",
+        loadSession: async () => null,
+      },
+    })),
+  };
+});
+
+function headersTimeout(): APICallError {
+  return new APICallError({
+    message: "Cannot connect to API: Headers Timeout Error",
+    url: "https://example.test/v1/messages",
+    requestBodyValues: {},
+    cause: new TypeError("fetch failed", {
+      cause: Object.assign(new Error("Headers Timeout Error"), {
+        code: "UND_ERR_HEADERS_TIMEOUT",
+      }),
+    }),
+    isRetryable: true,
+  });
+}
 
 function apiError(statusCode: number): APICallError {
   return new APICallError({
@@ -28,17 +77,7 @@ describe("chatErrorMessage", () => {
   });
 
   it("says her AI service is too slow when the model outlasts the chat timeout", () => {
-    const timedOut = new APICallError({
-      message: "Cannot connect to API: Headers Timeout Error",
-      url: "https://example.test/v1/messages",
-      requestBodyValues: {},
-      cause: new TypeError("fetch failed", {
-        cause: Object.assign(new Error("Headers Timeout Error"), {
-          code: "UND_ERR_HEADERS_TIMEOUT",
-        }),
-      }),
-      isRetryable: true,
-    });
+    const timedOut = headersTimeout();
     expect(chatErrorMessage(timedOut)).toBe(CHAT_REPLIES.slow);
     expect(CHAT_REPLIES.slow).toMatch(/too slowly/);
     expect(CHAT_REPLIES.slow).toMatch(/try again/i);
@@ -47,6 +86,23 @@ describe("chatErrorMessage", () => {
   it("gives a short general reply otherwise", () => {
     expect(chatErrorMessage(apiError(500))).toMatch(/couldn't reach my model/);
     expect(chatErrorMessage(new Error("socket hang up"))).toMatch(/couldn't reach my model/);
+  });
+});
+
+describe("answerCampaignQuestion", () => {
+  it("doesn't try a slow model again on Discord, and says it was too slow", async () => {
+    // The AI SDK retries a retryable failure twice by default, each waiting
+    // out the chat timeout again.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    chat.calls = 0;
+    chat.error = headersTimeout();
+    const answer = await answerCampaignQuestion({
+      campaignId: "campaign-1",
+      userId: "user-1",
+      messages: [{ role: "user", content: "Who is Bramble?" }],
+    });
+    expect(answer).toEqual({ ok: false, message: CHAT_REPLIES.slow });
+    expect(chat.calls).toBe(1);
   });
 });
 
