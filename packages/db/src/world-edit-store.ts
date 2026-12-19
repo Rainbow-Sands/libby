@@ -215,6 +215,18 @@ export async function previewCampaignWorldEdit(
   return previewWorldEdit(world, edit, planWorldEdit(world, edit.changes));
 }
 
+// Past the TTL a proposal can no longer be applied, by the database's clock,
+// the same one that stamped it.
+const worldEditProposalExpired = sql<boolean>`${worldEditProposals.createdAt} <= now() - make_interval(secs => ${WORLD_EDIT_PROPOSAL_TTL_SECONDS})`;
+
+// Deletes every proposal past the TTL, applied or not: an applied edit keeps
+// its own record in world_edits, and an expired one can never be applied.
+// Run whenever a proposal is made, so the table only ever holds about a day
+// of proposals and the scan stays small without an index on created_at.
+export function purgeExpiredWorldEditProposals(q: Queryable) {
+  return q.delete(worldEditProposals).where(worldEditProposalExpired);
+}
+
 // Previews a change set Libby proposed and, when it fits the world, holds it
 // for the person it was proposed to. Applying it later sends only the id back,
 // so nothing the browser sends can become an edit or a standing correction.
@@ -225,6 +237,7 @@ export async function proposeWorldEdit(
 ): Promise<{ proposalId: string | null; preview: WorldEditPreview }> {
   const preview = await previewCampaignWorldEdit(campaignId, edit);
   if (preview.errors.length) return { proposalId: null, preview };
+  await purgeExpiredWorldEditProposals(db);
   const [held] = await db
     .insert(worldEditProposals)
     .values({ campaignId, userId, edit })
@@ -248,7 +261,7 @@ export async function applyWorldEditProposal(
         userId: worldEditProposals.userId,
         edit: worldEditProposals.edit,
         applied: sql<boolean>`${worldEditProposals.appliedAt} is not null`,
-        expired: sql<boolean>`${worldEditProposals.createdAt} <= now() - make_interval(secs => ${WORLD_EDIT_PROPOSAL_TTL_SECONDS})`,
+        expired: worldEditProposalExpired,
       })
       .from(worldEditProposals)
       .where(
