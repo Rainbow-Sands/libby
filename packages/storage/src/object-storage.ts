@@ -5,6 +5,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   CreateBucketCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
   HeadBucketCommand,
   S3Client,
@@ -242,6 +243,25 @@ export class ObjectStorage {
     );
     if (!response.Body) throw new Error(`Object has no body: ${objectKey}`);
     return new Uint8Array(await response.Body.transformToByteArray());
+  }
+
+  // Removes objects in batches of up to 1,000 (the S3 limit per request).
+  // Keys that do not exist count as removed. Returns the keys S3 refused.
+  async deleteObjects(objectKeys: readonly string[], bucket = this.#bucket): Promise<string[]> {
+    const refused: string[] = [];
+    for (let start = 0; start < objectKeys.length; start += 1000) {
+      const batch = objectKeys.slice(start, start + 1000);
+      const response = await this.#client.send(
+        new DeleteObjectsCommand({
+          Bucket: bucket,
+          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+        }),
+      );
+      for (const failure of response.Errors ?? []) {
+        if (failure.Key && failure.Code !== "NoSuchKey") refused.push(failure.Key);
+      }
+    }
+    return refused;
   }
 
   async downloadText(objectKey: string, bucket = this.#bucket): Promise<string> {

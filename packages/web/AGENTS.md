@@ -54,6 +54,10 @@ for workspace-wide conventions.
   `$lib/sessions`); the hold clears itself, so there is nothing to click.
   Retrying failed clips and regenerating are in the manage menu, for site
   admins only (`canRegenerate`, and each action checks `isAdmin`).
+- The session page's ⋯ menu offers the campaign's DM and admins "Delete
+  session…": a dialog confirms (or says why Libby can't), and the `delete`
+  action checks `requireCampaignManager` itself, then removes the rows and the
+  stored audio and artifacts (`$lib/server/session-deletion`).
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
   `loginHref(url)` (`$lib/login`), which is Libby's login page

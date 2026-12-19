@@ -24,6 +24,13 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `recording.ts` — recording lifecycle, clip registration, and crash recovery.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
+- `session-deletion.ts` — `deleteSession`, the one way a session is deleted
+  (campaign DM or admin, from the session page). Only a finished or failed
+  session that no world page, moment, recap link or undoable edit cites can
+  go; world pages are built on each session in turn, so a session in the
+  world stays. Runs, artifacts and segments go by cascade; it returns their
+  object keys for the caller to remove from storage. Session numbers are
+  positions, so later sessions renumber themselves.
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
   queues the run's single Discord failure notice when /start asked for one.
   Only a recording run posts one; a later run that fails stays quiet.

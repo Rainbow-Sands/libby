@@ -4,6 +4,7 @@
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import { avatarHref, worldPageHref } from "$lib/world";
   import { SESSION_STATUS_LABELS, sessionTitle } from "$lib/sessions";
+  import { page } from "$app/state";
 
   let { data }: { data: PageData } = $props();
 
@@ -115,6 +116,11 @@
           >
         {/if}
       </div>
+      {#if page.url.searchParams.has("deleted")}
+        <p class="notice" role="status">
+          Libby deleted that session and its recording. Later sessions have each moved up one number.
+        </p>
+      {/if}
       {#if sessions.length === 0}
         <p class="empty">No sessions recorded yet.</p>
       {:else}
@@ -315,6 +321,13 @@
     text-decoration: none;
     background: var(--surface-sunken);
     border-color: var(--edge);
+  }
+  .notice {
+    margin: 0 0 0.9rem;
+    padding: 0.6rem 0.9rem;
+    color: var(--ink);
+    background: var(--ok-soft);
+    border-radius: 8px;
   }
   .number {
     font-family: var(--font-display);

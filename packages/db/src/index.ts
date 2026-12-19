@@ -330,6 +330,14 @@ export {
   type WorldStep,
 } from "./world-store.ts";
 export {
+  SessionDeletionError,
+  deleteSession,
+  getSessionDeletionRefusal,
+  sessionDeletionRefusal,
+  type DeletedSessionObjects,
+  type SessionDeletionState,
+} from "./session-deletion.ts";
+export {
   WorldEditError,
   applyWorldEditProposal,
   getWorldPageHistory,
