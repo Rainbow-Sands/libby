@@ -9,7 +9,7 @@ import { listSessionProblems } from "./session-problems.ts";
 import { waitSpeakerDetection } from "./speakers.ts";
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
-import { LATE_CLIP_MESSAGE, markSegmentReady } from "./recording.ts";
+import { markSegmentReady } from "./recording.ts";
 
 // The stuck-run retries against a real Postgres (`pnpm test:db`), since they
 // hinge on row locks, timestamps and pg-boss's own job table.
@@ -573,7 +573,8 @@ describe("stuck run retries (Postgres)", () => {
     expect(clip).toEqual({
       audio: "ready",
       transcription: "failed",
-      error: LATE_CLIP_MESSAGE,
+      error:
+        "This clip reached Libby after the transcript was made. Libby saved its audio, so it isn't lost.",
     });
     const orphans = await row<{ count: number }>(
       sql`select count(*)::int as count from orphaned_objects`,

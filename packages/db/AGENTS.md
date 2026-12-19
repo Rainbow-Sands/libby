@@ -36,7 +36,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   seen), and otherwise is kept under its own run, with its audio `ready`,
   transcription `failed` and `updated_at` untouched (so a stuck run's clock
   doesn't restart)
-  (`LATE_CLIP_MESSAGE`), a gap "Transcribe failed clips" picks up. Only a
+  (`LATE_CLIP_MESSAGE`), a gap an admin's "Transcribe N failed clips" picks up. Only a
   discarded clip, one of another run, or one whose row is gone is
   `refused`; its object is listed in `orphaned_objects` (once) and the
   recorder deletes its copies. A clip already `ready` is `saved`, never

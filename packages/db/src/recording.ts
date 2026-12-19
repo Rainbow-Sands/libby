@@ -186,9 +186,10 @@ export async function registerRecordingSegment(
 export type SegmentReadyResult = "queued" | "saved" | "refused";
 
 // Kept on a clip whose audio came after its session's transcript was made.
-// "Transcribe failed clips" on the session page picks it up.
+// DMs see it; "Transcribe N failed clips" (admins, on the session page)
+// picks the clip up.
 export const LATE_CLIP_MESSAGE =
-  "Libby saved this clip after the transcript was made. Transcribe failed clips to add it.";
+  "This clip reached Libby after the transcript was made. Libby saved its audio, so it isn't lost.";
 
 // Saves a finished clip's audio. A clip the recorder still holds after its
 // session closed (the bot came back after "Stop and process what was saved",
