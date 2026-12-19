@@ -5,6 +5,7 @@ import {
   hasRecordedSession,
   recapEmptyText,
   sessionProgressNote,
+  sessionState,
   sessionWaitNotice,
 } from "./sessions.ts";
 
@@ -98,5 +99,89 @@ describe("recapEmptyText", () => {
   it("never promises a recap to a finished session", () => {
     expect(recapEmptyText("done")).toBe("This session has no recap.");
     expect(recapEmptyText("transcribing")).toBe("Libby hasn't written the recap yet.");
+  });
+});
+
+describe("sessionState", () => {
+  const steps = ["closing", "transcribing", "summarizing"] as const;
+
+  it("follows the session through recording, processing and done", () => {
+    expect(sessionState({ status: "recording", waitingFor: null })).toEqual({
+      phase: "recording",
+      label: "Recording",
+      note: "The recap and world changes appear here once the session ends.",
+      holdNotice: null,
+    });
+    for (const status of steps) {
+      const state = sessionState({ status, waitingFor: null });
+      expect(state.phase).toBe("processing");
+      expect(state.label).toBe(SESSION_STATUS_LABELS[status]);
+      expect(state.note).toBe(sessionProgressNote(status));
+    }
+    expect(sessionState({ status: "done", waitingFor: null })).toMatchObject({
+      phase: "done",
+      holdNotice: null,
+    });
+  });
+
+  it("says On hold instead of the step a hold stops, and why in its note", () => {
+    for (const status of steps) {
+      for (const reason of AI_WAIT_REASONS) {
+        const state = sessionState({ status, waitingFor: reason });
+        expect(state).toEqual({
+          phase: "on_hold",
+          label: "On hold",
+          note: sessionWaitNotice(reason, status),
+          holdNotice: null,
+        });
+      }
+    }
+  });
+
+  it("promises no time and no session end while on hold", () => {
+    for (const status of steps) {
+      for (const reason of AI_WAIT_REASONS) {
+        const { label, note } = sessionState({ status, waitingFor: reason });
+        expect(`${label} ${note}`).not.toMatch(/minute|hour|once the session ends|writing .* now/i);
+        expect(label).not.toBe(SESSION_STATUS_LABELS[status]);
+      }
+    }
+  });
+
+  it("keeps recording while its clips wait, and shows the hold beside it", () => {
+    const state = sessionState({ status: "recording", waitingFor: "transcription_unreachable" });
+    expect(state.phase).toBe("recording");
+    expect(state.label).toBe("Recording");
+    expect(state.holdNotice).toBe(sessionWaitNotice("transcription_unreachable", "recording"));
+  });
+
+  it("keeps a finished session done while its world update waits", () => {
+    const state = sessionState({ status: "done", waitingFor: "recaps_no_model" });
+    expect(state.phase).toBe("done");
+    expect(state.holdNotice).toContain("add this session to the world");
+  });
+
+  it("shows a failed session as failed, never on hold", () => {
+    for (const waitingFor of [null, ...AI_WAIT_REASONS]) {
+      expect(sessionState({ status: "failed", waitingFor })).toEqual({
+        phase: "failed",
+        label: "Libby couldn't finish",
+        note: sessionProgressNote("failed"),
+        holdNotice: null,
+      });
+    }
+  });
+
+  it("takes an active run's step over a finished session's status", () => {
+    expect(sessionState({ status: "done", step: "summarizing", waitingFor: null })).toMatchObject({
+      phase: "processing",
+      label: "Writing the recap",
+    });
+    expect(
+      sessionState({ status: "done", step: "summarizing", waitingFor: "recaps_unreachable" }),
+    ).toMatchObject({
+      phase: "on_hold",
+      note: sessionWaitNotice("recaps_unreachable", "summarizing"),
+    });
   });
 });

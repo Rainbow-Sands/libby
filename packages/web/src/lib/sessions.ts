@@ -11,6 +11,68 @@ export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
   failed: "Libby couldn't finish",
 };
 
+// The steps an ended session goes through before it is done.
+export type SessionStep = "closing" | "transcribing" | "summarizing";
+
+const SESSION_STEPS: readonly SessionStatus[] = ["closing", "transcribing", "summarizing"];
+
+// Where a session really is, from one place, for its status pill and banner.
+// A hold beats the step it holds up: a session waiting days on the AI settings
+// or an outage is "On hold", not "Transcribing".
+export type SessionPhase = "recording" | "processing" | "on_hold" | "failed" | "done";
+
+export interface SessionState {
+  phase: SessionPhase;
+  // The pill's words.
+  label: string;
+  // The line beside it: what happens next.
+  note: string;
+  // A hold that doesn't stop the session's phase, shown on its own: a
+  // recording session whose clips wait on transcription, or a finished session
+  // whose world update waits. Null when there is none or the note says it.
+  holdNotice: string | null;
+}
+
+// `step` is the step an active processing run is on. Today a session's status
+// names it, so it defaults to that; a finished session with a run of its own
+// can pass the run's step instead.
+export function sessionState(input: {
+  status: SessionStatus;
+  waitingFor: AiWaitReason | null;
+  step?: SessionStep | null;
+}): SessionState {
+  const { status, waitingFor } = input;
+  if (status === "failed") {
+    // Nothing waits on a failed session; Libby stopped.
+    return state("failed", status, null);
+  }
+  const step = input.step ?? (SESSION_STEPS.includes(status) ? (status as SessionStep) : null);
+  if (step && waitingFor) {
+    return {
+      phase: "on_hold",
+      label: "On hold",
+      note: sessionWaitNotice(waitingFor, step),
+      holdNotice: null,
+    };
+  }
+  if (step) return state("processing", step, null);
+  const hold = waitingFor ? sessionWaitNotice(waitingFor, status) : null;
+  return state(status === "recording" ? "recording" : "done", status, hold);
+}
+
+function state(
+  phase: SessionPhase,
+  status: SessionStatus,
+  holdNotice: string | null,
+): SessionState {
+  return {
+    phase,
+    label: SESSION_STATUS_LABELS[status],
+    note: sessionProgressNote(status),
+    holdNotice,
+  };
+}
+
 // Whether a campaign has recorded a session, for the DM's Get started
 // checklist. A session still recording or being written up counts: the DM has
 // done the step, and asking them to run /start again would mislead. A failed
