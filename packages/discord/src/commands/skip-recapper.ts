@@ -88,6 +88,16 @@ export const skipRecapper = {
       return;
     }
 
+    if (result.status === "session-over") {
+      await interaction.reply(
+        privately(
+          "The last session is over, so there is no recap duty to skip. " +
+            "The next recapper is picked when the next session reminder goes out.",
+        ),
+      );
+      return;
+    }
+
     const skipped = `<@${result.skippedUserId}>`;
     if (!result.recapUserId) {
       await interaction.reply({

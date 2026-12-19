@@ -5,6 +5,7 @@ import {
   getCampaignDetail,
   getCampaignReminder,
   getRecapRotation,
+  isRecapAssignmentCurrent,
   nextSessionAfter,
   normalizeTimeZone,
   parseTimeOfDay,
@@ -59,9 +60,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         }
       : null;
 
-  // The member on recap duty, once the reminder for a session has gone out.
+  // The member on recap duty, once the reminder for a session has gone out
+  // and until that session is over.
   const recapper =
-    reminder?.recapUserId && reminder.recapSessionAt
+    reminder?.recapUserId && reminder.recapSessionAt && isRecapAssignmentCurrent(reminder)
       ? {
           userId: reminder.recapUserId,
           username:
@@ -99,6 +101,12 @@ export const actions: Actions = {
     if (result.status === "no-recapper") {
       return fail(400, {
         message: "Nobody is on recap duty yet. A recapper is picked when the reminder goes out.",
+      });
+    }
+    if (result.status === "session-over") {
+      return fail(400, {
+        message:
+          "That session is over, so there is no recap duty to skip. The next recapper is picked when the next reminder goes out.",
       });
     }
     return { skipped: true };
