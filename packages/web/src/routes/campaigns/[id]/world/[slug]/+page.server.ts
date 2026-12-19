@@ -3,6 +3,7 @@ import {
   findWorldRedirect,
   getCampaignAccess,
   getCampaignDetail,
+  getUndoableWorldEditId,
   getWorldPage,
   getWorldSummary,
   listWorldSessions,
@@ -14,10 +15,13 @@ import type { PageServerLoad } from "./$types";
 export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) throw redirect(303, loginHref(url));
 
-  const [access, campaign, worldSessions] = await Promise.all([
+  const [access, campaign, worldSessions, undoableEditId] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),
     getCampaignDetail(params.id),
     listWorldSessions(params.id),
+    // Any member may undo, as from the Ask Libby card: the history offers it
+    // on the one edit that can still be undone.
+    getUndoableWorldEditId(params.id),
   ]);
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
   if (!campaign) throw error(404, "Campaign not found.");
@@ -49,6 +53,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     asOf: asOf?.id ?? null,
     sessions: worldSessions.map(({ id, title, number }) => ({ id, title, number })),
     player: player?.username ?? null,
+    undoableEditId,
     world: {
       campaignId: campaign.id,
       asOf: asOf?.id ?? null,

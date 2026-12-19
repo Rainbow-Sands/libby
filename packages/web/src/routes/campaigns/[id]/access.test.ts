@@ -36,6 +36,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     lastMentioned: vi.fn(async () => new Map()),
     getWorldPage: vi.fn(async () => ({ ...page, memberUserId: null })),
     findWorldRedirect: vi.fn(async () => null),
+    getUndoableWorldEditId: vi.fn(async () => "edit-1"),
     getWorldPageRef: vi.fn(async () => page),
     setWorldPageAvatar: vi.fn(async () => "avatar-1"),
     clearWorldPageAvatar: vi.fn(async () => {}),
@@ -462,5 +463,24 @@ describe("avatar image", () => {
   it("is a 404 for an id that isn't a uuid, before any lookup", async () => {
     expectRefused(await call(avatars.GET, PLAYER, { params: { avatarId: "../secret" } }), 404);
     expect(db.getWorldAvatar).not.toHaveBeenCalled();
+  });
+});
+
+describe("world page history undo", () => {
+  it.each([DM, PLAYER, ADMIN])("offers %s the campaign's undoable edit", async (user) => {
+    const result = await call(worldPage.load, user);
+    expect(result.kind).toBe("ok");
+    expect((result as { value: { undoableEditId: string | null } }).value.undoableEditId).toBe(
+      "edit-1",
+    );
+    expect(db.getUndoableWorldEditId).toHaveBeenCalledWith(CAMPAIGN);
+  });
+
+  it("offers none when no edit can be undone", async () => {
+    vi.mocked(db.getUndoableWorldEditId).mockResolvedValueOnce(null);
+    const result = await call(worldPage.load, PLAYER);
+    expect(
+      (result as { value: { undoableEditId: string | null } }).value.undoableEditId,
+    ).toBeNull();
   });
 });

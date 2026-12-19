@@ -251,6 +251,12 @@ write access to that bucket.
   can ask for, apply and undo edits, including `remember` notes (capped at
   200 characters): asking Libby is the only way to edit the world, so this is
   by design.
+- A world page's history offers Undo on the "Edit" line of the campaign's
+  one edit that can still be undone (`getUndoableWorldEditId`: the newest
+  edit that still stands, while no world update has written since). It posts
+  to the same `world/edits/[editId]/undo` endpoint as the card, so the
+  restore, the checks and who may undo (any member) are the same, and it
+  outlives the chat card.
 - Avatars are cropped and resized in the browser (`AvatarUploader`), posted
   raw to `/campaigns/[id]/world/[slug]/avatar`, checked by magic bytes, and
   stored under a content-hash key. Any campaign member can change them.

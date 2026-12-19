@@ -1,6 +1,7 @@
 import {
   and,
   asc,
+  desc,
   eq,
   inArray,
   isNotNull,
@@ -104,7 +105,7 @@ export interface WorldEditSnapshot {
 }
 
 // The newest time a world update was applied; see worldVersion.
-function latestWorldUpdate(tx: DatabaseTransaction, campaignId: string): Promise<string | null> {
+function latestWorldUpdate(tx: Queryable, campaignId: string): Promise<string | null> {
   return worldVersion(tx, campaignId);
 }
 
@@ -132,10 +133,7 @@ function anyLike(column: SQLWrapper, patterns: string[]) {
 // The newest time on any of the campaign's world update rows, pending ones
 // included: what edits saved before worldVersion recorded as worldUpdatedAt.
 // If it still matches, no update has written since such an edit either.
-async function latestWorldUpdateRow(
-  tx: DatabaseTransaction,
-  campaignId: string,
-): Promise<string | null> {
+async function latestWorldUpdateRow(tx: Queryable, campaignId: string): Promise<string | null> {
   const [row] = await tx
     .select({ at: sql<string | null>`max(${worldUpdates.updatedAt})::text` })
     .from(worldUpdates)
@@ -728,8 +726,13 @@ export async function undoWorldEdit(
         )
         .limit(1),
     ]);
-    const stamped = edit.snapshot.worldUpdatedAt;
-    if ((stamped !== worldUpdatedAt && stamped !== worldUpdateRowAt) || newerEdit.length) {
+    const undoable = worldEditUndoable({
+      stamped: edit.snapshot.worldUpdatedAt,
+      worldUpdatedAt,
+      worldUpdateRowAt,
+      newerEdit: newerEdit.length > 0,
+    });
+    if (!undoable) {
       throw new WorldEditError(
         "The world has changed since this was applied, so it can't be undone. Ask Libby for a new fix instead.",
       );
@@ -738,6 +741,52 @@ export async function undoWorldEdit(
     return restoreWorldEditSnapshot(tx, edit, userId);
   });
   if (restoredRecaps) await relinkRecaps(campaignId);
+}
+
+// Whether nothing has written to the world since an edit, so it can be undone:
+// no world update since it was applied (stamped is the update time it saw,
+// matched against either column, as older edits recorded the row's time), and
+// no newer edit that still stands. The one rule for undo, whether from the
+// Ask Libby card or a page's history.
+export function worldEditUndoable(state: {
+  stamped: string | null;
+  worldUpdatedAt: string | null;
+  worldUpdateRowAt: string | null;
+  newerEdit: boolean;
+}): boolean {
+  return (
+    !state.newerEdit &&
+    (state.stamped === state.worldUpdatedAt || state.stamped === state.worldUpdateRowAt)
+  );
+}
+
+// The campaign's one edit that can be undone right now, or null: only the
+// newest edit that still stands can be, and only while no world update has
+// written since. Page history offers Undo on it; undoWorldEdit checks again
+// under the world lock, and also refuses when a recap it fixed was rewritten.
+export async function getUndoableWorldEditId(campaignId: string): Promise<string | null> {
+  const [[newest], worldUpdatedAt, worldUpdateRowAt] = await Promise.all([
+    db
+      .select({
+        id: worldEdits.id,
+        stamped: sql<string | null>`${worldEdits.snapshot}->>'worldUpdatedAt'`,
+      })
+      .from(worldEdits)
+      .where(and(eq(worldEdits.campaignId, campaignId), isNull(worldEdits.undoneAt)))
+      .orderBy(desc(worldEdits.createdAt))
+      .limit(1),
+    latestWorldUpdate(db, campaignId),
+    latestWorldUpdateRow(db, campaignId),
+  ]);
+  if (!newest) return null;
+  return worldEditUndoable({
+    stamped: newest.stamped,
+    worldUpdatedAt,
+    worldUpdateRowAt,
+    newerEdit: false,
+  })
+    ? newest.id
+    : null;
 }
 
 // Marks an edit undone by the database's clock, like the edit itself and the
