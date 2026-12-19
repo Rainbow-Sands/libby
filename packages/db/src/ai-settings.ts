@@ -143,16 +143,18 @@ export async function updateAiProvider(id: string, input: AiProviderInput): Prom
 
 // Records the result of a connection test. A successful test replaces the
 // discovered model list; enabled models are left as the admin chose them.
+// `checkedAt` is when the test ran, which defaults to now.
 export async function recordAiProviderCheck(
   id: string,
   result: { models: string[] } | { error: string },
+  checkedAt: Date = new Date(),
 ): Promise<void> {
   await db
     .update(aiProviders)
     .set(
       "models" in result
-        ? { checkedAt: new Date(), checkError: null, discoveredModels: result.models }
-        : { checkedAt: new Date(), checkError: result.error },
+        ? { checkedAt, checkError: null, discoveredModels: result.models }
+        : { checkedAt, checkError: result.error },
     )
     .where(eq(aiProviders.id, id));
 }
