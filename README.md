@@ -220,19 +220,24 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 
 ### Core and authentication
 
-| Variable                                            | Used by                          | Description                                                                       |
-| --------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------- |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | postgres, Docker Compose         | Creates PostgreSQL and constructs container `DATABASE_URL` values                 |
-| `DATABASE_URL`                                      | db-migrate, discord, worker, web | PostgreSQL connection string                                                      |
-| `DISCORD_TOKEN`                                     | discord, worker                  | Bot token; worker uses it to post completed-session links                         |
-| `DISCORD_APPLICATION_ID`                            | discord, web                     | Discord application ID for commands and OAuth                                     |
-| `DISCORD_CLIENT_SECRET`                             | web                              | Discord OAuth client secret                                                       |
-| `SESSION_SECRET`                                    | web                              | Secret used to sign login sessions                                                |
-| `SECRETS_KEY`                                       | discord, worker, web             | Encrypts AI provider API keys saved on the admin page (`openssl rand -base64 32`) |
-| `ADMIN_DISCORD_IDS`                                 | web                              | Optional comma-separated Discord user IDs made admins when they sign in           |
-| `ORIGIN`                                            | web, Docker Compose              | Public web origin; Compose also passes it to discord and worker as `WEB_URL`      |
-| `WEB_URL`                                           | discord, worker                  | Public web origin used in Discord links; required when running locally            |
-| `BODY_SIZE_LIMIT`                                   | web                              | Maximum manual-upload request size; Compose defaults it to `10G`                  |
+| Variable                                            | Used by                          | Description                                                                                      |
+| --------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | postgres, Docker Compose         | Creates PostgreSQL and constructs container `DATABASE_URL` values                                |
+| `DATABASE_URL`                                      | db-migrate, discord, worker, web | PostgreSQL connection string                                                                     |
+| `DISCORD_TOKEN`                                     | discord, worker                  | Bot token; worker uses it to post completed-session links                                        |
+| `DISCORD_APPLICATION_ID`                            | discord, web                     | Discord application ID for commands and OAuth                                                    |
+| `DISCORD_CLIENT_SECRET`                             | web                              | Discord OAuth client secret                                                                      |
+| `SESSION_SECRET`                                    | web                              | Secret used to sign login sessions                                                               |
+| `SECRETS_KEY`                                       | discord, worker, web             | Encrypts AI provider API keys saved on the admin page (`openssl rand -base64 32`)                |
+| `ADMIN_DISCORD_IDS`                                 | web                              | Optional comma-separated Discord user IDs made admins when they sign in                          |
+| `ORIGIN`                                            | web, Docker Compose              | Public web origin; Compose also passes it to discord and worker as `WEB_URL`                     |
+| `WEB_URL`                                           | discord, worker                  | Public web origin used in Discord links; required when running locally                           |
+| `BODY_SIZE_LIMIT`                                   | web                              | Maximum manual-upload request size; Compose defaults it to `10G`                                 |
+| `REQUEST_TIMEOUT`                                   | web                              | Seconds a whole request (an upload) may take to arrive, 1 to `604800`; defaults to `10800` (3 h) |
+
+A client sending a body slowly can hold a web connection open for up to
+`REQUEST_TIMEOUT`, on any route. Lower it if nobody uploads sessions, or put a
+reverse proxy with its own body timeouts in front of the web service.
 
 ### Audio and processing
 

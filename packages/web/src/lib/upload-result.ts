@@ -1,0 +1,29 @@
+import type { ActionResult } from "@sveltejs/kit";
+
+// What an upload sent with XMLHttpRequest (for its progress bar) to a form
+// action came to. The action answers in SvelteKit's action JSON, because the
+// request says `x-sveltekit-action`; `result` is that answer deserialized, or
+// null when the server answered with something else, such as a proxy's page.
+export type UploadOutcome =
+  | { kind: "redirect"; location: string }
+  | { kind: "error"; message: string };
+
+export const UPLOAD_TOO_LARGE =
+  "These recordings are more than Libby can take in one upload. Try fewer or smaller files.";
+export const UPLOAD_FAILED = "The upload failed. Try again.";
+export const UPLOAD_INTERRUPTED =
+  "The upload was interrupted. Check your connection and try again.";
+
+export function uploadOutcome(status: number, result: ActionResult | null): UploadOutcome {
+  if (status === 413) return { kind: "error", message: UPLOAD_TOO_LARGE };
+  if (result?.type === "redirect") return { kind: "redirect", location: result.location };
+  if (result?.type === "failure") {
+    const message = (result.data as { message?: unknown } | undefined)?.message;
+    return { kind: "error", message: typeof message === "string" ? message : UPLOAD_FAILED };
+  }
+  if (result?.type === "error") {
+    const message = (result.error as { message?: unknown } | undefined)?.message;
+    return { kind: "error", message: typeof message === "string" ? message : UPLOAD_FAILED };
+  }
+  return { kind: "error", message: UPLOAD_FAILED };
+}

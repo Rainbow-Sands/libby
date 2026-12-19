@@ -1,5 +1,9 @@
 <script lang="ts">
+  import { deserialize } from "$app/forms";
+  import type { ActionResult } from "@sveltejs/kit";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
+  import UploadProgress from "$lib/components/UploadProgress.svelte";
+  import { UPLOAD_FAILED, UPLOAD_INTERRUPTED, uploadOutcome } from "$lib/upload-result";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -77,15 +81,59 @@
         return;
       }
       progress = null;
-      uploadError = request.response?.message ?? "The upload failed. Try again.";
+      uploadError = request.response?.message ?? UPLOAD_FAILED;
     });
     request.addEventListener("error", () => {
       progress = null;
-      uploadError = "The upload was interrupted. Check your connection and try again.";
+      uploadError = UPLOAD_INTERRUPTED;
     });
     progress = 0;
     uploadError = null;
     request.send(file);
+  }
+
+  // The per-player form goes to its action the same way, for the same
+  // progress bar. `x-sveltekit-action` makes the action answer in JSON
+  // (redirect or failure) instead of a page.
+  function uploadTracks(event: SubmitEvent) {
+    event.preventDefault();
+    if (progress !== null) return;
+    const formElement = event.currentTarget as HTMLFormElement;
+    const request = new XMLHttpRequest();
+    request.open("POST", formElement.action);
+    request.setRequestHeader("accept", "application/json");
+    request.setRequestHeader("x-sveltekit-action", "true");
+    request.upload.addEventListener("progress", (progressEvent) => {
+      if (progressEvent.lengthComputable) progress = progressEvent.loaded / progressEvent.total;
+    });
+    request.addEventListener("load", () => {
+      let result: ActionResult | null = null;
+      try {
+        result = deserialize(request.responseText);
+      } catch {
+        // Not the action's answer; uploadOutcome falls back.
+      }
+      const outcome = uploadOutcome(request.status, result);
+      if (outcome.kind === "redirect") {
+        window.location.assign(outcome.location);
+        return;
+      }
+      progress = null;
+      uploadError = outcome.message;
+    });
+    request.addEventListener("error", () => {
+      progress = null;
+      uploadError = UPLOAD_INTERRUPTED;
+    });
+    progress = 0;
+    uploadError = null;
+    request.send(new FormData(formElement));
+  }
+
+  // An error belongs to the form it came from.
+  function chooseMode(next: "room" | "tracks") {
+    if (next !== mode) uploadError = null;
+    mode = next;
   }
 
   function addRecording() {
@@ -113,10 +161,20 @@
 <div class="panel">
   <h1>Upload a session</h1>
   <div class="seg" role="group" aria-label="Recording type">
-    <button type="button" aria-pressed={mode === "room"} onclick={() => (mode = "room")}
+    <!-- Both forms share the upload's progress, so the mode stays put while
+         an upload runs. -->
+    <button
+      type="button"
+      aria-pressed={mode === "room"}
+      disabled={progress !== null}
+      onclick={() => chooseMode("room")}
       >One recording of the table</button
     >
-    <button type="button" aria-pressed={mode === "tracks"} onclick={() => (mode = "tracks")}
+    <button
+      type="button"
+      aria-pressed={mode === "tracks"}
+      disabled={progress !== null}
+      onclick={() => chooseMode("tracks")}
       >A file per player</button
     >
   </div>
@@ -175,12 +233,7 @@
       <p class="form-error" role="alert">{uploadError}</p>
     {/if}
     {#if progress !== null}
-      <div class="progress" role="progressbar" aria-label="Upload progress" aria-valuenow={Math.round(progress * 100)} aria-valuemin="0" aria-valuemax="100">
-        <i style={`width: ${progress * 100}%`}></i>
-      </div>
-      <p class="muted" role="status">
-        {progress < 1 ? `Uploading · ${Math.round(progress * 100)}%` : "Saving the recording…"}
-      </p>
+      <UploadProgress {progress} saving="Saving the recording…" />
     {/if}
     <button type="submit" class="btn" disabled={!recording || progress !== null}
       >Upload and transcribe</button
@@ -193,11 +246,11 @@
     order.
   </p>
 
-  {#if form?.message}
-    <p class="error" role="alert">{form.message}</p>
+  {#if uploadError ?? form?.message}
+    <p class="error" role="alert">{uploadError ?? form?.message}</p>
   {/if}
 
-  <form method="POST" enctype="multipart/form-data">
+  <form method="POST" enctype="multipart/form-data" onsubmit={uploadTracks}>
     <!-- First, so the action has the date before any recording arrives. -->
     <input type="hidden" name="playedAt" value={playedAtIso} />
     <div class="details tracks-details">
@@ -229,9 +282,16 @@
       {/each}
     </div>
 
+    {#if progress !== null}
+      <div class="uploading">
+        <UploadProgress {progress} saving="Saving the recordings…" />
+      </div>
+    {/if}
     <div class="actions">
-      <button type="button" class="secondary" onclick={addRecording}>Add another recording</button>
-      <button type="submit">Start ingestion</button>
+      <button type="button" class="secondary" onclick={addRecording} disabled={progress !== null}
+        >Add another recording</button
+      >
+      <button type="submit" disabled={progress !== null}>Start ingestion</button>
     </div>
   </form>
   {/if}
@@ -303,20 +363,10 @@
   .room .btn {
     justify-self: start;
   }
-  .progress {
-    height: 0.5rem;
-    background: var(--surface-sunken);
-    border: 1px solid var(--edge);
-    border-radius: 999px;
-    overflow: hidden;
-  }
-  .progress i {
-    display: block;
-    height: 100%;
-    background: var(--gold);
-  }
-  .progress + p {
-    margin: -0.5rem 0 0;
+  .uploading {
+    display: grid;
+    gap: 1rem;
+    margin-top: 1rem;
   }
   .recordings {
     display: grid;
@@ -353,6 +403,10 @@
     cursor: pointer;
     font: inherit;
     padding: 0.5rem 0.8rem;
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
   }
   .secondary, .remove {
     background: var(--surface-sunken);

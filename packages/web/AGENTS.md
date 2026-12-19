@@ -157,10 +157,13 @@ for workspace-wide conventions.
   bucket, with the date played and a hint of how many people talk. "A file
   per player" is the multipart Craig form, with the same date played (sent
   first, as an ISO time from the browser's zone, and required before any
-  recording is kept). Its action reads the form a part at a time
-  (`multipartParts` in `$lib/server/audio-upload`, never
-  `request.formData()`, which would hold the whole upload in memory) and
-  streams each file to the audio bucket as it arrives.
+  recording is kept), posted to its action with XHR and
+  `x-sveltekit-action` for the same progress bar (`UploadProgress.svelte`;
+  `uploadOutcome` in `$lib/upload-result` reads the action's JSON answer).
+  Its action reads the form a part at a time (`multipartParts` in
+  `$lib/server/audio-upload`, never `request.formData()`, which would hold
+  the whole upload in memory) and streams each file to the audio bucket as
+  it arrives.
 - `campaigns/[id]/sessions/[sessionId]/speakers` — Who's who for a room
   upload: each detected voice with its talk time, samples (served from the
   artifact bucket by `speakers/[segmentId]`, only for sample clips) and a
@@ -218,6 +221,12 @@ fully self-contained. Consequences that are load-bearing:
   the runner to copying only `build/` — SSR will 500 with `ERR_MODULE_NOT_FOUND`
   on the first server-rendered page (client-side nav hides it because the client
   bundle inlines the dep).
+- The image runs `server.js`, not `build/index.js`: it starts adapter-node's
+  server and sets Node's `requestTimeout` from `REQUEST_TIMEOUT`
+  (`request-timeout.js`, three hours by default). Node's own five minutes
+  cut off session uploads with a 408, and adapter-node has no setting for it.
+  `requestTimeoutMs` takes plain digits from 1 to a week and stops the server
+  at startup on anything else, so the limit is raised, never turned off.
 
 ## Server env
 
