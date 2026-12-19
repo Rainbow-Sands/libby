@@ -237,19 +237,34 @@ async function processCurrentStage(run: ProcessingRunData): Promise<void> {
       }
       return;
     case "done":
-      if (run.notificationStatus === "pending" && run.notificationChannelId) {
-        try {
-          await postSessionLink({
-            channelId: run.notificationChannelId,
-            campaignId: run.campaignId,
-            sessionId: run.sessionId,
-          });
-          await markNotificationComplete(run.id);
-        } catch (error) {
-          await markNotificationFailed(run.id, errorMessage(asError(error)));
-        }
-      }
+      await notifyChannel(run, "ready");
       return;
+  }
+}
+
+// Tells the /start channel how processing ended, once. A run only reaches
+// "done" or "failed" after its last retry, and neither ever changes again.
+async function notifyChannel(run: ProcessingRunData, outcome: "ready" | "failed"): Promise<void> {
+  if (run.notificationStatus !== "pending" || !run.notificationChannelId) return;
+  try {
+    await postSessionLink(
+      {
+        channelId: run.notificationChannelId,
+        campaignId: run.campaignId,
+        sessionId: run.sessionId,
+      },
+      outcome,
+    );
+    await markNotificationComplete(run.id);
+  } catch (error) {
+    const message = errorMessage(asError(error));
+    if (outcome === "failed") {
+      // Keep the error that failed the run; that is what the session page shows.
+      console.error(`[worker] could not post the failure notice for run ${run.id}:`, message);
+      await markNotificationFailed(run.id, null);
+    } else {
+      await markNotificationFailed(run.id, message);
+    }
   }
 }
 
@@ -257,7 +272,13 @@ async function processRun(payload: AdvanceProcessingRunJob): Promise<void> {
   try {
     while (true) {
       const run = await getProcessingRun(payload.runId);
-      if (!run || run.status === "failed") return;
+      if (!run) return;
+      if (run.status === "failed") {
+        // failRun queues one job to post this; any other job that sees the
+        // run failed would post the same nonce, which Discord drops.
+        await notifyChannel(run, "failed");
+        return;
+      }
       if (run.status === "transcribing") {
         await claimAggregationIfReady(run.id);
         return;
