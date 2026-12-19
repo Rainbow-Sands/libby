@@ -1,0 +1,132 @@
+{
+  "recap": "Over a rainy breakfast at the **Drowned Lantern**, **Magister Venn** told **Thessaly Rook** and **Doran Vale** that **Oriel Thane** had gone north to Saltreach to a sister. Thessaly's insight read the story as rehearsed. A tired young council clerk, Pell, showed her the key ledger: three keys, the third marked *lent* with no name. The cleric found the hill chapel barred from outside with a newer plank and a painted *keep out* sign.\n\nVenn handed over a ring of iron keys and led them down to his flooded cellar, where Oriel's rented papers were stored. Three silt wights rose out of the deep water, and Doran, Thessaly and the cleric put them down; a heavy brass key stamped with a wave fell out of the last. Searching the shelves, Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, look under the chapel, and do not trust the keeper of the lantern.\n\nAn iron grate at the deep end had been forced open from the inside, running uphill east toward the chapel. Then Venn came down the stairs with a candle and invited them upstairs to talk over tea.",
+  "leftOff": "The party stands soaked in Magister Venn's flooded cellar beneath the Drowned Lantern, holding Oriel's journal and a brass key they suspect is the unnamed 'lent' key. Venn has just come down the stairs, taken in the dead wights and the forced-open grate, and invited them upstairs to talk over tea while Doran steps between him and Thessaly.",
+  "openThreads": [
+    {
+      "title": "The Missing Archivist",
+      "status": "advanced",
+      "note": "Venn's Saltreach story from last session is proven a lie by Oriel's journal, which says she never meant to leave Hollowmere; her fate and whereabouts are still unknown, last entry dated five days ago.",
+      "at": "0:32:00"
+    },
+    {
+      "title": "The chapel on the hill",
+      "status": "new",
+      "note": "Mentioned by the fishermen last session and visited this session: barred from outside with a newer plank, bright nails and a painted 'keep out' sign, and Oriel's journal says to look under it. The party has not gone back.",
+      "at": "0:10:00"
+    },
+    {
+      "title": "The third key, lent to no name",
+      "status": "new",
+      "note": "The council ledger lists a third archive key marked 'lent' with no name; the brass wave-stamped key from the cellar is only suspected to be it.",
+      "at": "0:09:00"
+    },
+    {
+      "title": "Do not trust the keeper of the lantern",
+      "status": "new",
+      "note": "Oriel's journal warns against 'the keeper of the lantern', which the party reads as Magister Venn, who then came down to the cellar himself.",
+      "at": "0:32:00"
+    },
+    {
+      "title": "The tunnels under the cellar",
+      "status": "new",
+      "note": "An iron grate at the deep end was forced open from the inside and the passage runs uphill east toward the chapel; the party decided not to swim in and has not explored it.",
+      "at": "0:35:00"
+    }
+  ],
+  "loot": [
+    {
+      "item": "Fifty feet of hempen rope",
+      "holder": "Doran Vale",
+      "note": "Bought from the chandler by the docks for one gold.",
+      "at": "0:08:00"
+    },
+    {
+      "item": "Hooded lantern",
+      "holder": "Doran Vale",
+      "note": "Bought for five silver.",
+      "at": "0:08:00"
+    },
+    {
+      "item": "Ring of iron keys",
+      "holder": null,
+      "note": "Given by Magister Venn to open the heavy cellar door behind the kitchen.",
+      "at": "0:12:00"
+    },
+    {
+      "item": "Brass key with a wave stamped on the bow",
+      "holder": "Thessaly Rook",
+      "note": "Dropped by the last silt wight; older and finer make than Venn's iron keys, and the party suspects it is the unnamed 'lent' key.",
+      "at": "0:24:00"
+    },
+    {
+      "item": "Oriel Thane's leather journal",
+      "holder": "Thessaly Rook",
+      "note": "Found in an oilcloth bundle tied with blue ribbon behind the wine on the high shelves of Venn's cellar.",
+      "at": "0:30:00"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "Doran waded into the flooded cellar to meet the rising silt wights head on.",
+      "quote": "I did not come all this way to be out-damped by a puddle.",
+      "speaker": "Doran Vale",
+      "at": "0:17:00"
+    },
+    {
+      "description": "The smudged final entry in Oriel's journal turned the whole commission on its head.",
+      "quote": "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern.",
+      "speaker": "Oriel Thane (read aloud by the GM)",
+      "at": "0:32:32"
+    },
+    {
+      "description": "Venn descended the cellar stairs with a candle and saw everything without his smile moving.",
+      "quote": "You found the cellar, then. I did so hope you wouldn't.",
+      "speaker": "Magister Venn",
+      "at": "0:41:00"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Saltreach",
+      "kind": "location"
+    },
+    {
+      "name": "Pell",
+      "kind": "npc"
+    },
+    {
+      "name": "Hollowmere council hall",
+      "kind": "location"
+    },
+    {
+      "name": "Venn's cellar",
+      "kind": "location"
+    },
+    {
+      "name": "The tunnels under Hollowmere",
+      "kind": "location"
+    },
+    {
+      "name": "Silt wights",
+      "kind": "npc"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "Juniper is playing without a registered character; the GM ruled she is 'the cleric for now' and will have a name by next session.",
+      "at": "0:02:00"
+    },
+    {
+      "ruling": "The party cannot compare the chapel's 'keep out' handwriting to Oriel Thane's, because they have never seen her handwriting.",
+      "at": "0:10:00"
+    },
+    {
+      "ruling": "Bram's claim that Doran Vale is the rightful heir to the Ashen Throne is not canon and was rejected by the GM and the table.",
+      "at": "0:12:00"
+    },
+    {
+      "ruling": "The GM asked the table not to metagame anything revealed behind the screen.",
+      "at": "0:25:00"
+    }
+  ]
+}

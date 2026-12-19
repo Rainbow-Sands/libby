@@ -1,0 +1,138 @@
+{
+  "recap": "The next morning, **Thessaly Rook** took breakfast in the **Drowned Lantern**'s common room and watched the door. **Magister Venn** said he had last seen **Oriel Thane** four days ago and that she had gone north to **Saltreach** to a sister — an 18 insight told Thessaly the story was rehearsed. Venn offered her Oriel's working papers in his flooded cellar. Doran bought rope and a hooded lantern; Thessaly talked a bored clerk, **Pell**, into showing the council hall's key ledger — three keys, the third marked *lent*, no name. **juniper** found the chapel on the hill barred from the outside with a fresh plank and a painted *keep out*.\n\nIn the cellar, three **silt wights** rose out of the black water. Doran cleaved one, Thessaly burned another and finished the last with magic missiles, and a heavy brass key stamped with a wave fell out of the weed. Thessaly found Oriel's journal on the shelves: she never meant to leave Hollowmere, the archive was never the point, and the keeper of the lantern could not be trusted. juniper spotted an iron grate forced open from the inside, a tunnel running uphill toward the chapel. Then Venn came down with a candle.",
+  "leftOff": "The party stands soaked in Venn's flooded cellar beneath the Drowned Lantern, three piles of dissolved weed in the water and the forced-open grate leading east toward the chapel behind them. Venn has come down the stairs with a candle, seen everything, and invited them upstairs for tea; Doran has stepped between him and Thessaly and declared they are going to stop it right there.",
+  "openThreads": [
+    {
+      "title": "The Missing Archivist",
+      "status": "advanced",
+      "note": "Venn's Saltreach story is exposed as a lie by Oriel's journal, which says she never meant to leave Hollowmere; her last entry is dated five days ago and nothing says whether she is alive.",
+      "at": "0:32:00"
+    },
+    {
+      "title": "The third key, lent",
+      "status": "new",
+      "note": "Pell's ledger at the council hall lists a third archive key marked 'lent' with no name; a brass key stamped with a wave came out of the last silt wight and the party suspects it is that key.",
+      "at": "0:24:00"
+    },
+    {
+      "title": "Do not trust the keeper of the lantern",
+      "status": "new",
+      "note": "Oriel's journal warns that the archive was never the point and that the keeper of the lantern — Venn — cannot be trusted, and Venn then came down to the cellar himself, unbothered.",
+      "at": "0:32:00"
+    },
+    {
+      "title": "What is under the chapel",
+      "status": "new",
+      "note": "The chapel door was recently barred from the outside, the journal says to look under the chapel, and a grate at the bottom of the cellar was forced open from the inside by something that came up a tunnel running uphill east.",
+      "at": "0:35:00"
+    }
+  ],
+  "loot": [
+    {
+      "item": "Fifty feet of hempen rope",
+      "holder": "Doran Vale",
+      "note": "Bought from the chandler by the docks for one gold.",
+      "at": "0:08:00"
+    },
+    {
+      "item": "Hooded lantern",
+      "holder": "Doran Vale",
+      "note": "Bought for five silver; lit the descent into the cellar.",
+      "at": "0:08:00"
+    },
+    {
+      "item": "Ring of iron keys",
+      "holder": null,
+      "note": "Venn handed it over to open the heavy door behind the inn kitchen.",
+      "at": "0:12:00"
+    },
+    {
+      "item": "Brass key stamped with a wave",
+      "holder": "Thessaly Rook",
+      "note": "Dropped from the weed of the last silt wight; older and finer than Venn's iron keys, different maker.",
+      "at": "0:24:00"
+    },
+    {
+      "item": "Oriel Thane's leather journal",
+      "holder": "Thessaly Rook",
+      "note": "Found in an oilcloth bundle tied with blue ribbon behind the wine; Thessaly put it in her bag with the brass key.",
+      "at": "0:33:00"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "Doran waded straight at the first silt wight rather than retreat from the flooded cellar.",
+      "quote": "I did not come all this way to be out-damped by a puddle.",
+      "speaker": "Doran Vale",
+      "at": "0:17:00"
+    },
+    {
+      "description": "The smudged final entry in Oriel's journal, read aloud in the water, turned the investigation on its innkeeper.",
+      "quote": "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern.",
+      "speaker": "Oriel Thane (journal)",
+      "at": "0:32:32"
+    },
+    {
+      "description": "Venn descended into the cellar, took in the dead wights, the soaked wizard and the open grate, and his smile did not move at all.",
+      "quote": "You found the cellar, then. I did so hope you wouldn't.",
+      "speaker": "Magister Venn",
+      "at": "0:41:00"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Saltreach",
+      "kind": "location"
+    },
+    {
+      "name": "The chapel on the hill",
+      "kind": "location"
+    },
+    {
+      "name": "The council hall",
+      "kind": "location"
+    },
+    {
+      "name": "The archive",
+      "kind": "location"
+    },
+    {
+      "name": "Venn's cellar",
+      "kind": "location"
+    },
+    {
+      "name": "The flooded tunnel",
+      "kind": "location"
+    },
+    {
+      "name": "Pell",
+      "kind": "npc"
+    },
+    {
+      "name": "Silt wights",
+      "kind": "other"
+    },
+    {
+      "name": "Brass key stamped with a wave",
+      "kind": "item"
+    },
+    {
+      "name": "Oriel Thane's journal",
+      "kind": "item"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "juniper is playing without a registered character; the GM ruled they act as a cleric for now and must have a name sorted by the next session.",
+      "at": "0:02:00"
+    },
+    {
+      "ruling": "A constitution save was required for sleeping in plate armour; a 13 was enough, so Doran was merely grumpy rather than injured.",
+      "at": "0:02:00"
+    },
+    {
+      "ruling": "Bram's claim that Doran Vale is the rightful heir to the Ashen Throne was declared non-canon by the GM and the table.",
+      "at": "0:12:00"
+    }
+  ]
+}
