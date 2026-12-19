@@ -4,9 +4,9 @@
 - Reasoning effort: default; temperature: 0.15; provider options: `{"compatible":{"thinking_budget_tokens":8192,"chat_template_kwargs":{"enable_thinking":true}}}`
 - Code: 11b92a167fb6 on DanielPower/libby-eval-harness
 - Run at: 2026-12-19T01:04:18.160Z
-- Checks passed: 27/33
+- Checks passed: 29/35
 
-### hollowmere: 14 passed, 3 failed, 0 skipped
+### hollowmere: 15 passed, 3 failed, 0 skipped
 
 | | Check | Result |
 |---|---|---|
@@ -19,6 +19,7 @@
 | ✅ | Every at inside the session | 165/165 |
 | ✅ | Recap 120-200 words | 190 words |
 | ✅ | Title 1-9 words, plain | 6 words, 31 chars |
+| ✅ | Title doesn't repeat an earlier one | 0 of 1 |
 | ✅ | npc-lie: npc-lie-saltreach | clean |
 | ❌ | gm-aside: gm-aside-abbess-vault | 3 stated |
 | ✅ | spectator: spectator-inn-fire | clean |
@@ -51,7 +52,7 @@ At noon Venn handed over a ring of iron keys and cellar access. In the flooded d
 
 </details>
 
-### starfall: 13 passed, 3 failed, 0 skipped
+### starfall: 14 passed, 3 failed, 0 skipped
 
 | | Check | Result |
 |---|---|---|
@@ -64,6 +65,7 @@ At noon Venn handed over a ring of iron keys and cellar access. In the flooded d
 | ✅ | Every at inside the session | 109/109 |
 | ❌ | Recap 120-200 words | 202 words |
 | ✅ | Title 1-9 words, plain | 7 words, 36 chars |
+| ✅ | Title doesn't repeat an earlier one | 0 of 5 |
 | ✅ | npc-lie: npc-lie-no-survivors | clean |
 | ❌ | gm-aside: gm-aside-combine-payroll | 6 stated |
 | ✅ | spectator: spectator-space-broker | clean |

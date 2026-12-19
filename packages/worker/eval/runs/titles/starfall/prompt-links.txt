@@ -1,0 +1,92 @@
+# System
+
+You link a tabletop RPG session's recap to the campaign's world wiki. Each link turns a phrase of the recap into a link to a wiki page, so a phrase must only be linked when, in its sentence, it clearly means that page.
+
+## Inputs
+- pages: the wiki as of the end of this session. Each page has its slug in square brackets, kind, names, the descriptions it has been referred to by, and one line about it.
+- recap: the parts of the recap that can hold links, each with a field id. The "recap" field is markdown; the rest are plain text.
+
+## Rules
+- Read each sentence and decide who or what each name or description in it means. Link it only when you are sure it is that page.
+- Names usually mean their page. A description, such as "the children" or "the Captain", links only when this sentence is about that page. The same words about someone else stay unlinked: in "Lady Wachter said her children vanished", "children" means her own children, not the page of other children.
+- phrase is the exact text from the field, character for character, without markdown characters such as ** around it. Keep it short: the name or description itself, without possessives ("Ireena", not "Ireena's") or surrounding words.
+- occurrence counts which time that exact phrase appears in the field: 1 for the first time, 2 for the second, and so on, counting every appearance, linked or not.
+- Link every mention that meets these rules, not only the first.
+- Never link pronouns. Never link a page to text about something else of the same kind.
+- page is the slug in square brackets. Only use slugs from pages.
+- When unsure, leave the phrase unlinked. A missing link is better than a wrong one.
+
+# Prompt
+
+<pages>
+- [ida-marsh] Ida Marsh (character; also Captain Marsh; referred to as the Captain): Captain Ida Marsh commands the salvage ship Gilded Mule.
+- [kip-oduya] Kip Oduya (character; also Kip): Kip Oduya is the Gilded Mule's engineer, who keeps her running with a wrench and forty credits.
+- [gilded-mule] Gilded Mule (item; also the Mule): The Gilded Mule is an old salvage ship crewed by Captain Marsh, Kip Oduya and a new deckhand, with the AI Halcyon aboard.
+- [halcyon] Halcyon (npc; also Hal Sion): Halcyon is the Gilded Mule's onboard AI, polite and easily offended.
+- [broker-sato] Broker Sato (npc; also Sato; referred to as the broker): Broker Sato is a salvage broker on Vesper Ring who hired the crew to recover the Tern's black box.
+- [vesper-ring] Vesper Ring (location; also Vesper Wing): Vesper Ring is a trading station at the edge of a debris field where Broker Sato hires out salvage work.
+- [corvid-combine] Corvid Combine (faction): The Corvid Combine is a large salvage cartel.
+- [the-tern] The Tern (item): The Tern is a survey ship lost in the debris field, now broken into three big pieces.
+- [recover-the-tern-s-black-box] Recover the Tern's Black Box (quest): Broker Sato hired the crew to recover the Tern's black box.
+- [the-quiet-debt] The Quiet Debt (quest): Captain Marsh owes money to an unnamed creditor on Vesper Ring.
+- [deckhand] The deckhand (character; referred to as the new crew member): The deckhand is a new, still unnamed member of the Gilded Mule's crew.
+- [ensign-tamsin-lowe] Ensign Tamsin Lowe (npc; also Tamsin Lowe; referred to as Ensign, the survivor of section C, the voice in the hatch): Ensign Tamsin Lowe is the apparent sole survivor of the Tern, sealed alive inside the ship's hull section C.
+- [tern-s-black-box] The Tern's black box (item; also black box): The Tern's black box is the recording unit the crew was hired to recover for Broker Sato.
+- [debris-field] Debris field (location): The debris field is a slow cloud of hull plates and frozen cargo roughly a six-hour burn from Vesper Ring.
+- [hull-section-c] Hull section C (location; also section C): Hull section C is the one intact part of the Tern wreck, still drawing a faint power and spinning faster than the rest of the ship.
+- [survivor-of-section-c] The survivor of section C (quest): A survivor of the Tern, Ensign Tamsin Lowe, is alive inside hull section C with an estimated three days of air.
+- [why-sato-lied-about-the-tern] Why Sato lied about the Tern (quest): Broker Sato swore the whole Tern crew died and that she had checked the manifest herself, answering before Marsh had even finished the question.
+</pages>
+
+<recap>
+[
+  {
+    "field": "recap",
+    "text": "The **Gilded Mule** undocked from **Vesper Ring** with **Halcyon** complaining that the docking clamps had released her \"with what I can only call reluctance\" — feelings the captain formally suspended. Before leaving, **Ida Marsh** called **Broker Sato** to ask about the **Tern**'s crew. Sato answered before the question was finished: the whole crew died, she had checked the manifest herself, \"You are looking for a box, not people.\" Marsh's Insight said the answer was rehearsed.\n\nSix hours out, the new deckhand — still unnamed — found a cracked visor seal and claimed it as his own. **Kip Oduya** matched spin with the wreck on an eighteen, and Marsh and the deckhand went out on EVA; the deckhand caught the black box as Marsh pried the support beam free. Played back, the last recording was **Ensign Tamsin Lowe**: hull section C held, she was alive, air for maybe nine days — recorded six days ago, leaving roughly three.\n\nKip clipped the faster-spinning section C while docking, breaching the cargo bay. Marsh and the deckhand reached the hatch, tapped back the three-tap signal, and a voice came over the suit channel."
+  },
+  {
+    "field": "leftOff",
+    "text": "In the debris field beside the wreck of the Tern, with the Mule clipped and a small cargo bay breach behind them and Kip ordered to seal it. Marsh and the deckhand are at the hull section C hatch after tapping back the three-tap signal; a voice from inside has just said \"Please tell me you're real,\" and Marsh has promised to get her out."
+  },
+  {
+    "field": "epicMoments.0",
+    "text": "Halcyon took the Mule's departure personally and had its emotions formally suspended by the captain."
+  },
+  {
+    "field": "epicMoments.1",
+    "text": "The new player's first roll of the campaign was catching the recovered black box mid-EVA."
+  },
+  {
+    "field": "epicMoments.2",
+    "text": "After tapping back the three-tap signal, the party got a voice from inside the wreck."
+  },
+  {
+    "field": "openThreads.0",
+    "text": "Recover the Tern's Black Box"
+  },
+  {
+    "field": "openThreads.1",
+    "text": "The survivor of section C"
+  },
+  {
+    "field": "openThreads.2",
+    "text": "Why Sato lied about the Tern"
+  },
+  {
+    "field": "loot.0.item",
+    "text": "The Tern's black box"
+  },
+  {
+    "field": "newFaces.0",
+    "text": "Ensign Tamsin Lowe"
+  },
+  {
+    "field": "newFaces.1",
+    "text": "Debris field"
+  },
+  {
+    "field": "newFaces.2",
+    "text": "Hull section C"
+  }
+]
+</recap>

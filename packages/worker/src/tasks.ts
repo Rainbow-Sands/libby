@@ -32,6 +32,7 @@ import {
   formatTranscriptForInference,
   getCampaignCast,
   getPreviousSessionNotes,
+  listEarlierSessionTitles,
   getWorldBeforeSession,
   lastMentioned,
   listWorldCorrections,
@@ -512,8 +513,15 @@ export async function summarize(
   return createSessionLedger(material, campaignCompleteObject(campaignId));
 }
 
-export async function generateTitle(campaignId: string, recapText: string): Promise<string> {
-  return createTitle(recapText, (prompt, system) => inferenceComplete(campaignId, prompt, system));
+export async function generateTitle(
+  campaignId: string,
+  sessionId: string,
+  recapText: string,
+): Promise<string> {
+  const earlierTitles = await listEarlierSessionTitles(sessionId);
+  return createTitle(recapText, earlierTitles, (prompt, system) =>
+    inferenceComplete(campaignId, prompt, system),
+  );
 }
 
 export async function recap(

@@ -95,6 +95,9 @@ export interface FixtureFile {
   guests: FixtureGuest[];
   corrections: string[];
   previous: { title: string | null; startedAt: string; recapSections: RecapSections } | null;
+  // The campaign's earlier session titles, newest first, as tasks.ts's
+  // generateTitle reads them: the previous session's first.
+  earlierTitles: string[];
   world: FixturePage[];
   expectations: {
     quotes: FixtureQuote[];

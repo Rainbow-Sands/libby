@@ -211,7 +211,7 @@ export async function runFixture(
     const recap = await createRecap(material, run.ledger, structured("recap"));
     run.recap = recap.sections;
     run.recapMarkdown = recap.markdown;
-    run.title = await createTitle(recap.markdown, text("title"));
+    run.title = await createTitle(recap.markdown, fixture.earlierTitles, text("title"));
     run.worldUpdate = await createWorldUpdate(
       {
         world: material.world,
@@ -298,6 +298,7 @@ export function scoreRun(fixture: Fixture, run: FixtureRun): Scorecard {
       durationSeconds: fixture.durationSeconds,
       members: fixture.members,
       world,
+      earlierTitles: fixture.earlierTitles,
       expectations: fixture.expectations,
     },
     run.errors,

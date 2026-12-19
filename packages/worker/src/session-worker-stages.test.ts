@@ -224,7 +224,7 @@ describe("processRun stage loop", () => {
     expect(JSON.parse(storage.uploadArtifact.mock.calls[1]![1] as string)).toEqual(LEDGER);
     expect(tasks.summarize).toHaveBeenCalledWith(TRANSCRIPT, "campaign-1", "session-1");
     expect(tasks.recap).toHaveBeenCalledWith(TRANSCRIPT, LEDGER, "campaign-1", "session-1");
-    expect(tasks.generateTitle).toHaveBeenCalledWith("campaign-1", "# Recap");
+    expect(tasks.generateTitle).toHaveBeenCalledWith("campaign-1", "session-1", "# Recap");
     expect(db.storeRunRecap).toHaveBeenCalledWith("run-1", RECAP.markdown, RECAP.recap);
     expect(db.enqueueWorldUpdate).toHaveBeenCalledOnce();
     expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" });
@@ -259,7 +259,7 @@ describe("processRun stage loop", () => {
     await processRun("job-3", { runId: "run-1" });
 
     expect(tasks.recap).not.toHaveBeenCalled();
-    expect(tasks.generateTitle).toHaveBeenCalledWith("campaign-1", "# Stored recap");
+    expect(tasks.generateTitle).toHaveBeenCalledWith("campaign-1", "session-1", "# Stored recap");
     expect(state.run.status).toBe("done");
     expect(db.enqueueWorldUpdate).toHaveBeenCalledOnce();
   });

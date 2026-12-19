@@ -32,14 +32,14 @@
   "fixtures": [
     {
       "id": "hollowmere",
-      "passed": 14,
+      "passed": 15,
       "failed": 3,
       "skipped": 0,
       "seconds": 702
     },
     {
       "id": "starfall",
-      "passed": 13,
+      "passed": 14,
       "failed": 3,
       "skipped": 0,
       "seconds": 708

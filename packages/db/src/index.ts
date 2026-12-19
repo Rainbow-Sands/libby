@@ -147,6 +147,8 @@ export {
   getPreviousSessionNotes,
   getFailedRegeneration,
   type FailedRegeneration,
+  listEarlierSessionTitles,
+  EARLIER_TITLES_LIMIT,
   listAiSettingsWaits,
   type AiSettingsWait,
   type SessionProgress,

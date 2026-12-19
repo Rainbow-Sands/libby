@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { formatElapsed, parseTranscript } from "@rainbot/db";
+import { EARLIER_TITLES_LIMIT, formatElapsed, parseTranscript } from "@rainbot/db";
 import { findQuote, sameName } from "./checks.ts";
 import {
   fixtureCast,
@@ -14,6 +14,12 @@ import {
 
 describe.each(listFixtures())("fixture %s", (id) => {
   const fixture = loadFixture(id);
+
+  test("earlier titles start with the previous session's and are at most five", () => {
+    expect(fixture.earlierTitles.length).toBeLessThanOrEqual(EARLIER_TITLES_LIMIT);
+    if (fixture.previous?.title) expect(fixture.earlierTitles[0]).toBe(fixture.previous.title);
+    expect(new Set(fixture.earlierTitles).size).toBe(fixture.earlierTitles.length);
+  });
 
   test("transcript.json is up to date with script.txt", () => {
     const stored = JSON.parse(readFileSync(path.join(fixtureDir(id), "transcript.json"), "utf8"));

@@ -1,0 +1,172 @@
+# System
+
+You link a tabletop RPG session's recap to the campaign's world wiki. Each link turns a phrase of the recap into a link to a wiki page, so a phrase must only be linked when, in its sentence, it clearly means that page.
+
+## Inputs
+- pages: the wiki as of the end of this session. Each page has its slug in square brackets, kind, names, the descriptions it has been referred to by, and one line about it.
+- recap: the parts of the recap that can hold links, each with a field id. The "recap" field is markdown; the rest are plain text.
+
+## Rules
+- Read each sentence and decide who or what each name or description in it means. Link it only when you are sure it is that page.
+- Names usually mean their page. A description, such as "the children" or "the Captain", links only when this sentence is about that page. The same words about someone else stay unlinked: in "Lady Wachter said her children vanished", "children" means her own children, not the page of other children.
+- phrase is the exact text from the field, character for character, without markdown characters such as ** around it. Keep it short: the name or description itself, without possessives ("Ireena", not "Ireena's") or surrounding words.
+- occurrence counts which time that exact phrase appears in the field: 1 for the first time, 2 for the second, and so on, counting every appearance, linked or not.
+- Link every mention that meets these rules, not only the first.
+- Never link pronouns. Never link a page to text about something else of the same kind.
+- page is the slug in square brackets. Only use slugs from pages.
+- When unsure, leave the phrase unlinked. A missing link is better than a wrong one.
+
+# Prompt
+
+<pages>
+- [thessaly-rook] Thessaly Rook (character): Thessaly Rook is an elven wizard travelling with Doran Vale.
+- [doran-vale] Doran Vale (character): Doran Vale is a human fighter in heavy plate, travelling with Thessaly Rook.
+- [magister-venn] Magister Venn (npc; also Magister Fen; referred to as the innkeeper, the keeper of the lantern): Magister Venn is the innkeeper of the Drowned Lantern in Hollowmere, a retired academy scholar in spectacles who hired the party to find Oriel Thane.
+- [oriel-thane] Oriel Thane (npc; also Oriel Thain; referred to as the archivist): Oriel Thane is Hollowmere's town archivist, missing for several days.
+- [hollowmere] Hollowmere (location): Hollowmere is a fishing town on a flooded lake, often covered in fog, whose lower town flooded some years ago.
+- [the-drowned-lantern] The Drowned Lantern (location): The Drowned Lantern is Hollowmere's inn, run by Magister Venn, where the party has free rooms.
+- [the-missing-archivist] The Missing Archivist (quest): Magister Venn hired the party to find Oriel Thane, Hollowmere's missing archivist, for twenty gold.
+- [cleric] The cleric (character; referred to as Juniper's cleric): The cleric is the party's newest member, still unnamed and without a settled deity.
+- [pell] Pell (npc): Pell is a tired young clerk at Hollowmere's council hall, in the post only since spring.
+- [chandler] The chandler (npc): The chandler runs a shop by Hollowmere's docks selling rope and lanterns.
+- [silt-wights] Silt wights (npc): Silt wights are grey, swollen creatures wrapped in river weed, with pale little lights for eyes, that leak lake water instead of blood.
+- [saltreach] Saltreach (location): Saltreach is a town to the north of Hollowmere.
+- [council-hall] The council hall (location): The council hall is Hollowmere's town hall, housing the town council and, beneath it, the locked archive.
+- [archive] The archive (location): The archive is Hollowmere's locked town archive, beneath the council hall.
+- [venn-s-cellar] Venn's cellar (location; also cellar): Venn's cellar is the flooded storage space beneath the Drowned Lantern, which Oriel Thane rented for her working papers.
+- [tunnels-under-hollowmere] The tunnels under Hollowmere (location): The tunnels under Hollowmere are dark flooded passages reached through a grate under the water in Venn's cellar.
+- [town-council] The town council (faction): The town council governs Hollowmere and holds one of the three keys to the archive beneath the council hall.
+- [brass-key] The brass key (item; also Brass key stamped with a wave): The brass key is a heavy, old key stamped with a little wave on the bow, finer than Venn's iron keys and from a different maker.
+- [oriel-thane-s-journal] Oriel Thane's journal (item; also journal): Oriel Thane's journal is a small swollen leather book she hid in an oilcloth bundle behind wine crates in Venn's cellar.
+- [ring-of-iron-keys] The ring of iron keys (item): The ring of iron keys is Magister Venn's set of keys to the heavy door behind the Drowned Lantern's kitchen that leads down to the cellar.
+- [hill-chapel] The hill chapel (location; also chapel on the hill): The hill chapel above Hollowmere has been mostly boarded up since the flood; locals leave candles at its door but do not go in.
+- [do-not-trust-the-keeper-of-the-lantern] Do not trust the keeper of the lantern (quest): Oriel Thane's journal warns whoever finds it not to trust 'the keeper of the lantern', a phrase the party reads as Magister Venn.
+- [look-under-the-chapel] Look under the chapel (quest): Oriel Thane's journal says the archive was never the point and tells whoever finds it to look under the chapel.
+- [third-key-lent-to-no-name] The third key, lent to no name (quest): The council hall's ledger lists a third archive key marked 'lent' with no name after it, and the clerk Pell cannot say who it went to.
+- [what-came-up-through-the-grate] What came up through the grate (quest): An iron grate under the water in Venn's cellar was forced open from the inside, and the silt wights rose from that end.
+</pages>
+
+<recap>
+[
+  {
+    "field": "recap",
+    "text": "In the rain the next morning **Thessaly Rook** and the cleric broke fast at the **Drowned Lantern**; **Doran Vale** came down stiff from sleeping in his plate. **Magister Venn** said **Oriel Thane** had gone north to **Saltreach** to a sister; Thessaly's insight read the story as rehearsed, while Doran, rolling a six, thought him a lovely man. At the council hall a bored clerk named **Pell** showed them the ledger: three archive keys, the third marked *lent*, unnamed. The cleric found the hill chapel recently barred from outside, with a painted *keep out* sign.\n\nVenn handed over iron keys to the cellar Oriel had rented. The stairs went down too far, into black water, where three silt wights rose. Doran cleaved one, Thessaly burned another and finished the last with magic missiles; a heavy brass key stamped with a wave fell from the weed. Behind the wine crates Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, look under the chapel, and do not trust the keeper of the lantern. A grate by the deep end had been forced open from inside, running east toward the chapel. Then Venn came down the stairs with a candle."
+  },
+  {
+    "field": "leftOff",
+    "text": "The party stands soaked in the flooded cellar beneath the Drowned Lantern, with three dead silt wights dissolving into weed, the brass key and Oriel's journal in Thessaly's bag, and the forced-open grate leading to the tunnels below. Magister Venn has just come down the stairs with a candle, said \"You found the cellar, then. I did so hope you wouldn't,\" and invited them upstairs for tea — and Doran has stepped between him and Thessaly."
+  },
+  {
+    "field": "epicMoments.0",
+    "text": "Doran waded into the flooded cellar to meet the first silt wight rather than let it come to them."
+  },
+  {
+    "field": "epicMoments.1",
+    "text": "The last page of Oriel's journal turned the search around and named the party's patron as the problem."
+  },
+  {
+    "field": "epicMoments.2",
+    "text": "Venn descended the cellar stairs with a candle, took in the weed, the soaked wizard and the open grate, and dropped the friendly innkeeper act."
+  },
+  {
+    "field": "openThreads.0",
+    "text": "The Missing Archivist"
+  },
+  {
+    "field": "openThreads.1",
+    "text": "Do not trust the keeper of the lantern"
+  },
+  {
+    "field": "openThreads.2",
+    "text": "Look under the chapel"
+  },
+  {
+    "field": "openThreads.3",
+    "text": "The third key, lent to no name"
+  },
+  {
+    "field": "openThreads.4",
+    "text": "What came up through the grate"
+  },
+  {
+    "field": "loot.0.item",
+    "text": "Fifty feet of hempen rope"
+  },
+  {
+    "field": "loot.0.holder",
+    "text": "Doran Vale"
+  },
+  {
+    "field": "loot.1.item",
+    "text": "Hooded lantern"
+  },
+  {
+    "field": "loot.1.holder",
+    "text": "Doran Vale"
+  },
+  {
+    "field": "loot.2.item",
+    "text": "Ring of iron keys"
+  },
+  {
+    "field": "loot.3.item",
+    "text": "Brass key stamped with a wave"
+  },
+  {
+    "field": "loot.3.holder",
+    "text": "Thessaly Rook"
+  },
+  {
+    "field": "loot.4.item",
+    "text": "Oriel Thane's leather journal"
+  },
+  {
+    "field": "loot.4.holder",
+    "text": "Thessaly Rook"
+  },
+  {
+    "field": "newFaces.0",
+    "text": "Pell"
+  },
+  {
+    "field": "newFaces.1",
+    "text": "The chandler"
+  },
+  {
+    "field": "newFaces.2",
+    "text": "Silt wights"
+  },
+  {
+    "field": "newFaces.3",
+    "text": "Saltreach"
+  },
+  {
+    "field": "newFaces.4",
+    "text": "The council hall"
+  },
+  {
+    "field": "newFaces.5",
+    "text": "The archive"
+  },
+  {
+    "field": "newFaces.6",
+    "text": "Venn's cellar"
+  },
+  {
+    "field": "newFaces.7",
+    "text": "The tunnels under Hollowmere"
+  },
+  {
+    "field": "newFaces.8",
+    "text": "The town council"
+  },
+  {
+    "field": "newFaces.9",
+    "text": "The brass key"
+  },
+  {
+    "field": "newFaces.10",
+    "text": "Oriel Thane's journal"
+  }
+]
+</recap>

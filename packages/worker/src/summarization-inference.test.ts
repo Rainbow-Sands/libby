@@ -4,6 +4,7 @@ import {
   createRecap,
   createRecapLinks,
   createSessionLedger,
+  createTitle,
   createWorldUpdate,
   type CompleteObject,
 } from "./record-pipeline.ts";
@@ -11,6 +12,7 @@ import {
   RECAP_LINKS_SYSTEM,
   RECAP_SYSTEM,
   SESSION_LEDGER_SYSTEM,
+  TITLE_SYSTEM,
   WORLD_UPDATE_SYSTEM,
 } from "./prompts.ts";
 
@@ -311,4 +313,41 @@ test("recap links keep only phrases really in the recap, for pages that exist, i
     { field: "recap", phrase: "The children", occurrence: 1, slug: "theodore-and-myrtle" },
     { field: "leftOff", phrase: "Theodore", occurrence: 1, slug: "theodore-and-myrtle" },
   ]);
+});
+
+test("the title call lists the campaign's earlier titles before the recap and cleans the answer", async () => {
+  const calls: { prompt: string; system: string }[] = [];
+  const title = await createTitle(
+    "The party found the journal.",
+    ["The Lantern in the Fog", "Arrival"],
+    async (prompt, system) => {
+      calls.push({ prompt, system });
+      return '"The Archive Was Never the Point"';
+    },
+  );
+  expect(title).toBe("The Archive Was Never the Point");
+  expect(calls).toEqual([
+    {
+      system: TITLE_SYSTEM,
+      prompt: [
+        "<earlier_titles>\n- The Lantern in the Fog\n- Arrival\n</earlier_titles>",
+        "<recap>\nThe party found the journal.\n</recap>",
+      ].join("\n\n"),
+    },
+  ]);
+});
+
+test("a campaign's first title has no earlier titles block", async () => {
+  let sent = "";
+  await createTitle("The party arrived.", [], async (prompt) => {
+    sent = prompt;
+    return "Arrival";
+  });
+  expect(sent).toBe("<recap>\nThe party arrived.\n</recap>");
+});
+
+test("the title prompt is system-agnostic and forbids repeating earlier titles", () => {
+  expect(TITLE_SYSTEM).not.toMatch(/\bD&?D\b|DnD|Dungeons/i);
+  expect(TITLE_SYSTEM).toContain("tabletop RPG");
+  expect(TITLE_SYSTEM).toContain("Don't reuse or closely echo any of the earlier titles");
 });

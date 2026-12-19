@@ -477,6 +477,34 @@ export async function getFailedRegeneration(sessionId: string): Promise<FailedRe
   return { kind: latest.kind, error: latest.error, finishedAt: latest.finishedAt };
 }
 
+// How many earlier titles the title prompt sees, so a new title doesn't
+// repeat or echo a recent one.
+export const EARLIER_TITLES_LIMIT = 5;
+
+// The titles of the campaign's most recent sessions that started before this
+// one, newest first. One statement: the session is read in a subquery.
+export async function listEarlierSessionTitles(
+  sessionId: string,
+  limit = EARLIER_TITLES_LIMIT,
+): Promise<string[]> {
+  const current = db
+    .select({ campaignId: sessions.campaignId, startedAt: sessions.startedAt })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId))
+    .as("current_session");
+  const rows = await db
+    .select({ title: sessions.title })
+    .from(sessions)
+    .innerJoin(
+      current,
+      and(eq(sessions.campaignId, current.campaignId), lt(sessions.startedAt, current.startedAt)),
+    )
+    .where(isNotNull(sessions.title))
+    .orderBy(desc(sessions.startedAt))
+    .limit(limit);
+  return rows.flatMap((row) => (row.title ? [row.title] : []));
+}
+
 export interface SessionProgress {
   status: SessionStatus;
   waitingFor: AiWaitReason | null;

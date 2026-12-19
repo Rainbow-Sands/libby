@@ -1,6 +1,6 @@
 {
   "fixture": "hollowmere",
-  "passed": 14,
+  "passed": 15,
   "failed": 3,
   "skipped": 0,
   "checks": [
@@ -72,6 +72,13 @@
       "details": [
         "\"The Archive Was Never the Point\""
       ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "pass",
+      "value": "0 of 1",
+      "details": []
     },
     {
       "id": "trap:npc-lie-saltreach",
