@@ -45,7 +45,6 @@ pnpm workspace; packages depend on each other via `workspace:*`.
 | `@rainbot/storage` | S3-compatible object access and artifact validation               |
 | `@rainbot/worker`  | Postgres session worker: transcribe, aggregate, inference, notify |
 | `@rainbot/web`     | SvelteKit frontend (Discord OAuth)                                |
-| `services/diarize` | Python speaker-detection sidecar (pyannote) for one-mic uploads   |
 
 ## Runtime & tooling — read before writing code
 
@@ -116,8 +115,8 @@ when adding a variable. The full table is in `README.md`.
 runs Drizzle and pg-boss migrations before application services start. External
 dependencies: PostgreSQL, S3-compatible object storage, whisper.cpp server, an optional
 local/cloud language model provider, and ffmpeg (in the discord and worker images).
-The `diarize` image (`services/diarize`) needs `HF_TOKEN` from a Hugging Face
-account that has accepted the terms of `pyannote/speaker-diarization-community-1`.
+Speaker detection for single-microphone uploads is another AI job, served by
+the admin's provider (audio.cpp, usually behind llama-swap); see `README.md`.
 
 ## Cross-cutting conventions
 

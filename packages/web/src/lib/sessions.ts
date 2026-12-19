@@ -134,7 +134,7 @@ export function transcriptNote(
       listening: true,
     };
   }
-  if (phase === "processing" && step === "detecting") {
+  if ((phase === "processing" || phase === "on_hold") && step === "detecting") {
     return {
       text: "Libby adds the transcript here once she has worked out who is speaking.",
       listening: false,
@@ -236,6 +236,14 @@ export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): 
         : `Libby can't write this session's recap yet: no model is set up for recaps. ${resume} one is.`;
     case "transcription_unreachable":
       return "Libby can't reach the transcription service right now. Libby will keep trying and pick this back up as soon as it answers.";
+    case "diarization_no_model":
+      return `Libby can't tell the voices in this recording apart yet: no speaker detection model is set up. ${resume} one is.`;
+    case "diarization_unsupported":
+      return `Libby can't tell the voices in this recording apart yet: the speaker detection model Libby was given doesn't say who is speaking. ${resume} it has one that does.`;
+    case "diarization_refused":
+      return `Libby can't tell the voices in this recording apart yet: the speaker detection service won't accept Libby's key. ${resume} it does.`;
+    case "diarization_unreachable":
+      return "Libby can't reach the speaker detection service right now. Libby will keep trying and pick this back up as soon as it answers.";
     case "recaps_unreachable":
       return status === "done"
         ? "Libby can't reach the service that adds sessions to the world right now. Libby will keep trying and pick this back up as soon as it answers."
@@ -243,6 +251,8 @@ export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): 
     // A provider answering 429 Too Many Requests: up, but with no room yet.
     case "transcription_busy":
       return "Libby's transcription service is busy right now. She'll pick this back up as soon as it's free.";
+    case "diarization_busy":
+      return "Libby's speaker detection service is busy right now. She'll pick this back up as soon as it's free.";
     case "recaps_busy":
       return status === "done"
         ? "Libby's AI service is busy right now. She'll add this session to the world as soon as it's free."

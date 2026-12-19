@@ -457,6 +457,7 @@ export {
   createRoomRecordingSession,
   completeSpeakerDetection,
   failSpeakerDetection,
+  waitSpeakerDetection,
   getCampaignVoices,
   getRoomProgress,
   getSessionSpeakers,

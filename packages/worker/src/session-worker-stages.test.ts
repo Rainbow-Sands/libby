@@ -3,7 +3,11 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProcessingRunData } from "@rainbot/db";
-import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
+import {
+  AiConfigurationError,
+  AiServiceUnavailableError,
+  UnrecoverableTaskError,
+} from "./errors.ts";
 
 // An in-memory processing run: the db fakes below move it through its stages
 // the way the conditional transitions in @rainbot/db do, so processRun's loop
@@ -50,7 +54,10 @@ const db = vi.hoisted(() => ({
   reconcilePendingJobs: vi.fn(),
   releaseActiveJobs: vi.fn(),
   failSpeakerDetection: vi.fn(),
+  waitSpeakerDetection: vi.fn(),
+  getSpeakerDetectionTarget: vi.fn(),
 }));
+const speakers = vi.hoisted(() => ({ detectSpeakers: vi.fn() }));
 const storage = vi.hoisted(() => ({
   uploadArtifact: vi.fn(),
   downloadFile: vi.fn(),
@@ -67,7 +74,11 @@ const tasks = vi.hoisted(() => ({
 }));
 const notify = vi.hoisted(() => ({ postSessionLink: vi.fn(), sessionLinkPosted: vi.fn() }));
 
-vi.mock("@rainbot/db", () => ({ JOB_QUEUES, ...db }));
+vi.mock("@rainbot/db", () => ({
+  JOB_QUEUES,
+  isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
+  ...db,
+}));
 vi.mock("@rainbot/storage", () => ({
   ArtifactIntegrityError: class ArtifactIntegrityError extends Error {},
   artifactContentHash: (body: string) => `hash-${body.length}`,
@@ -80,10 +91,17 @@ vi.mock("@rainbot/storage", () => ({
 }));
 vi.mock("./tasks.ts", () => tasks);
 vi.mock("./notify.ts", () => notify);
+vi.mock("./detect-speakers.ts", () => speakers);
 
 const { ArtifactIntegrityError } = await import("@rainbot/storage");
-const { MODEL_WAIT_SECONDS, PROVIDER_WAIT_SECONDS, processRun, runSessionWorker, transcribeOne } =
-  await import("./session-worker.ts");
+const {
+  MODEL_WAIT_SECONDS,
+  PROVIDER_WAIT_SECONDS,
+  detectSpeakersOne,
+  processRun,
+  runSessionWorker,
+  transcribeOne,
+} = await import("./session-worker.ts");
 
 const TRANSCRIPT = { version: 1, segments: [{ text: "We enter the Mirrorways." }] };
 const LEDGER = { events: ["entered"] };
@@ -821,5 +839,95 @@ describe("runSessionWorker", () => {
     ]);
 
     expect(state.run.status).toBe("done");
+  });
+});
+
+describe("speaker detection", () => {
+  const job = { sessionId: "session-1", runId: "run-1" };
+  const target = {
+    providerId: "p1",
+    baseUrl: "http://audio.test/v1",
+    provider: "llama-swap",
+    model: "nemotron-3-diar",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.waitSpeakerDetection.mockResolvedValue("began");
+  });
+
+  it("waits for a model without spending attempts", async () => {
+    speakers.detectSpeakers.mockRejectedValue(
+      new AiConfigurationError("diarization_no_model", "No model is set for Speaker detection."),
+    );
+    await detectSpeakersOne("job-1", job);
+    expect(db.waitSpeakerDetection).toHaveBeenCalledWith(
+      job,
+      "job-1",
+      "diarization_no_model",
+      "No model is set for Speaker detection.",
+      MODEL_WAIT_SECONDS,
+    );
+    expect(db.failSpeakerDetection).not.toHaveBeenCalled();
+
+    speakers.detectSpeakers.mockRejectedValue(
+      new AiConfigurationError("diarization_unsupported", "No speakers in the answer", {
+        provider: "llama-swap",
+        model: "whisper",
+      }),
+    );
+    await detectSpeakersOne("job-2", job);
+    expect(db.waitSpeakerDetection).toHaveBeenLastCalledWith(
+      job,
+      "job-2",
+      "diarization_unsupported",
+      "No speakers in the answer",
+      PROVIDER_WAIT_SECONDS,
+    );
+  });
+
+  it("holds through an outage, then fails once held too long", async () => {
+    db.getSpeakerDetectionTarget.mockResolvedValue({ waitingSince: new Date() });
+    speakers.detectSpeakers.mockRejectedValue(
+      new AiServiceUnavailableError("diarization_unreachable", "connection refused", target, {
+        delaySeconds: 45,
+        outageSince: new Date(),
+      }),
+    );
+    await detectSpeakersOne("job-1", job);
+    expect(db.waitSpeakerDetection).toHaveBeenCalledWith(
+      job,
+      "job-1",
+      "diarization_unreachable",
+      "connection refused",
+      45,
+    );
+
+    const longAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    db.getSpeakerDetectionTarget.mockResolvedValue({ waitingSince: longAgo });
+    speakers.detectSpeakers.mockRejectedValue(
+      new AiServiceUnavailableError("diarization_unreachable", "connection refused", target, {
+        delaySeconds: 600,
+        outageSince: longAgo,
+      }),
+    );
+    await detectSpeakersOne("job-2", job);
+    expect(db.failSpeakerDetection).toHaveBeenCalledWith(
+      "session-1",
+      "run-1",
+      expect.stringContaining("stopped waiting"),
+    );
+  });
+
+  it("fails at once on what retrying can't fix, and retries the rest", async () => {
+    speakers.detectSpeakers.mockRejectedValue(new UnrecoverableTaskError("ffmpeg failed"));
+    await detectSpeakersOne("job-1", job);
+    expect(db.failSpeakerDetection).toHaveBeenCalledWith("session-1", "run-1", "ffmpeg failed");
+
+    speakers.detectSpeakers.mockRejectedValue(new Error("500 from the server"));
+    await expect(detectSpeakersOne("job-2", job)).rejects.toThrow("500 from the server");
+    expect(db.waitSpeakerDetection).not.toHaveBeenCalled();
   });
 });

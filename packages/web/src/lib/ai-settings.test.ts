@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modelFitsJob, modelKind } from "./ai-settings.ts";
+import { modelFitsJob, modelKind, providerFitsJob } from "./ai-settings.ts";
 
 describe("modelKind", () => {
   it.each([
@@ -62,5 +62,36 @@ describe("modelFitsJob", () => {
   it("wants speech-to-text models for transcription", () => {
     expect(modelFitsJob("whisper-large-v3", "transcription")).toBe(true);
     expect(modelFitsJob("qwen4-35b-a3b", "transcription")).toBe(false);
+  });
+});
+
+describe("audio jobs", () => {
+  it.each([
+    ["nemotron-3-diar", "diarization"],
+    ["nemotron-3-diarization-q8_0", "diarization"],
+    ["diar_streaming_sortformer_4spk-v2", "diarization"],
+    ["gpt-4o-transcribe-diarize", "diarization"],
+    ["pyannote-diarization", "diarization"],
+    ["redimnet2-plus", "speaker-embedding"],
+    ["wespeaker-resnet34", "speaker-embedding"],
+    ["ecapa-tdnn", "speaker-embedding"],
+    ["qwen3-embedding-4b", "embedding"],
+  ])("%s is %s", (model, kind) => {
+    expect(modelKind(model)).toBe(kind);
+  });
+
+  it("wants a diarization model for speaker detection and a speaker model for voice memory", () => {
+    expect(modelFitsJob("nemotron-3-diar", "diarization")).toBe(true);
+    expect(modelFitsJob("whisper-v3-turbo", "diarization")).toBe(false);
+    expect(modelFitsJob("redimnet2-plus", "speaker_embedding")).toBe(true);
+    expect(modelFitsJob("qwen3-embedding-4b", "speaker_embedding")).toBe(false);
+    expect(modelFitsJob("nemotron-3-diar", "transcription")).toBe(false);
+  });
+
+  it("keeps Anthropic off audio, and voice memory on audio.cpp-style servers", () => {
+    expect(providerFitsJob("anthropic", "diarization")).toBe(false);
+    expect(providerFitsJob("openai-compatible", "diarization")).toBe(true);
+    expect(providerFitsJob("openai", "speaker_embedding")).toBe(false);
+    expect(providerFitsJob("openai-compatible", "speaker_embedding")).toBe(true);
   });
 });

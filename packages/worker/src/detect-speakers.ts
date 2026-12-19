@@ -1,8 +1,5 @@
 import { execFile } from "node:child_process";
-import { createReadStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
-import http from "node:http";
-import https from "node:https";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -16,7 +13,6 @@ import {
   type DetectSpeakersJob,
   type DetectedClip,
   type DetectedSpeaker,
-  type DetectedTurn,
   type PlannedClip,
 } from "@rainbot/db";
 import {
@@ -25,68 +21,21 @@ import {
   getAudioStorage,
   speakerSampleObjectKey,
 } from "@rainbot/storage";
+import { diarizationModel, requestDiarization } from "./diarization.ts";
 import { UnrecoverableTaskError } from "./errors.ts";
+import {
+  embedVoice,
+  speakerEmbeddingModel,
+  voiceMemoryBudget,
+  type SpeakerEmbeddingTarget,
+} from "./speaker-embedding.ts";
 
 const run = promisify(execFile);
 const CUT_CONCURRENCY = 4;
 const CLIP_PADDING = 0.25;
-
-interface DiarizationResult {
-  duration: number;
-  speakers: { label: string; embedding: number[] | null }[];
-  turns: DetectedTurn[];
-}
-
-function diarizationUrl(): string {
-  const url = process.env.DIARIZATION_URL;
-  if (!url) throw new UnrecoverableTaskError("DIARIZATION_URL is not configured");
-  return url.replace(/\/+$/, "");
-}
-
-// Long recordings take a long time to diarize, longer than fetch waits for
-// response headers, so the request goes through node:http with no timeout.
-async function diarize(
-  wavPath: string,
-  expectedSpeakers: number | null,
-  signal?: AbortSignal,
-): Promise<DiarizationResult> {
-  const url = new URL(`${diarizationUrl()}/diarize`);
-  if (expectedSpeakers) {
-    // A player may stay quiet, or someone may pass through the room.
-    url.searchParams.set("min_speakers", String(Math.max(1, expectedSpeakers - 1)));
-    url.searchParams.set("max_speakers", String(expectedSpeakers + 2));
-  }
-  const { size } = await stat(wavPath);
-  const client = url.protocol === "https:" ? https : http;
-
-  const body = await new Promise<string>((resolve, reject) => {
-    const request = client.request(
-      url,
-      {
-        method: "POST",
-        headers: { "Content-Type": "audio/wav", "Content-Length": size },
-        signal,
-      },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on("data", (chunk: Buffer) => chunks.push(chunk));
-        response.on("error", reject);
-        response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
-          const status = response.statusCode ?? 0;
-          if (status >= 200 && status < 300) resolve(text);
-          else if (status >= 400 && status < 500) {
-            reject(new UnrecoverableTaskError(`Speaker detection refused the audio: ${text}`));
-          } else reject(new Error(`Speaker detection failed with ${status}: ${text}`));
-        });
-      },
-    );
-    request.setTimeout(0);
-    request.on("error", reject);
-    createReadStream(wavPath).on("error", reject).pipe(request);
-  });
-  return JSON.parse(body) as DiarizationResult;
-}
+// How much of a voice its embedding hears: its longest turns, up to this many
+// seconds (audio.cpp's speaker encoders take at most 30).
+const VOICE_SECONDS = 20;
 
 async function ffmpeg(args: string[]): Promise<void> {
   try {
@@ -116,6 +65,58 @@ interface NamedClip extends PlannedClip {
   segmentId: string;
 }
 
+// Each voice's embedding, for voice memory, from its longest turns joined
+// into one WAV. Without a speaker embedding model there are none, and a voice
+// that can't be embedded has none; Who's who then leaves it to be named.
+async function embedVoices(
+  wav: string,
+  directory: string,
+  voices: { speaker: string; clips: PlannedClip[] }[],
+  target: SpeakerEmbeddingTarget | null,
+  signal?: AbortSignal,
+): Promise<Map<string, number[] | null>> {
+  const embeddings = new Map<string, number[] | null>();
+  if (!target) return embeddings;
+  // One budget for the whole session, so a busy provider costs it minutes at most.
+  const budget = voiceMemoryBudget();
+  for (const [index, voice] of voices.entries()) {
+    const picked: PlannedClip[] = [];
+    let seconds = 0;
+    for (const clip of voice.clips.toSorted((a, b) => b.end - b.start - (a.end - a.start))) {
+      if (seconds >= VOICE_SECONDS) break;
+      const end = Math.min(clip.end, clip.start + VOICE_SECONDS - seconds);
+      picked.push({ ...clip, end });
+      seconds += end - clip.start;
+    }
+    if (seconds < 1) continue;
+    const file = path.join(directory, `voice-${index + 1}.wav`);
+    const trims = picked
+      .map(
+        (clip, n) => `[0:a]atrim=start=${clip.start}:end=${clip.end},asetpts=PTS-STARTPTS[a${n}]`,
+      )
+      .join(";");
+    const inputs = picked.map((_, n) => `[a${n}]`).join("");
+    await ffmpeg([
+      "-i",
+      wav,
+      "-filter_complex",
+      `${trims};${inputs}concat=n=${picked.length}:v=0:a=1[out]`,
+      "-map",
+      "[out]",
+      "-ac",
+      "1",
+      "-ar",
+      "16000",
+      "-c:a",
+      "pcm_s16le",
+      file,
+    ]);
+    embeddings.set(voice.speaker, await embedVoice(file, target, signal, budget));
+    await rm(file);
+  }
+  return embeddings;
+}
+
 // Finds who spoke when in a room recording, cuts the recording into one clip
 // per turn and hands the clips to the usual transcription jobs. Every upload
 // is keyed by the clip's position, so a retry overwrites its own clips and the
@@ -123,6 +124,9 @@ interface NamedClip extends PlannedClip {
 export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSignal): Promise<void> {
   const target = await getSpeakerDetectionTarget(job.sessionId, job.runId);
   if (!target) return;
+  // Before downloading anything, so a session waiting for the settings or an
+  // outage costs a query each time it looks.
+  const model = await diarizationModel(target.campaignId);
 
   const directory = await mkdtemp(path.join(tmpdir(), "rainbot-room-"));
   try {
@@ -136,13 +140,13 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     await rm(original);
 
     const started = Date.now();
-    const result = await diarize(wav, target.expectedSpeakers, signal);
+    const turns = await requestDiarization(wav, model, signal);
     console.log(
-      `[speakers] session ${target.sessionId}: ${result.speakers.length} speakers, ` +
-        `${result.turns.length} turns in ${Math.round((Date.now() - started) / 1000)}s`,
+      `[speakers] session ${target.sessionId}: ${new Set(turns.map((t) => t.speaker)).size} speakers, ` +
+        `${turns.length} turns in ${Math.round((Date.now() - started) / 1000)}s`,
     );
 
-    const clips: NamedClip[] = planClips(result.turns).map((clip, index) => ({
+    const clips: NamedClip[] = planClips(turns).map((clip, index) => ({
       ...clip,
       segmentId: `turn-${String(index + 1).padStart(5, "0")}`,
     }));
@@ -154,7 +158,13 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
       talk.set(clip.speaker, (talk.get(clip.speaker) ?? 0) + clip.end - clip.start);
     }
     const ranked = [...talk.entries()].toSorted((a, b) => b[1] - a[1]);
-    const embeddings = new Map(result.speakers.map((s) => [s.label, s.embedding]));
+    const embeddings = await embedVoices(
+      wav,
+      directory,
+      ranked.map(([speaker]) => ({ speaker, clips: clips.filter((c) => c.speaker === speaker) })),
+      await speakerEmbeddingModel(target.campaignId),
+      signal,
+    );
     const labels = new Map(ranked.map(([speaker], index) => [speaker, speakerLabel(index + 1)]));
 
     const speakers: DetectedSpeaker[] = ranked.map(([speaker, seconds], index) => {

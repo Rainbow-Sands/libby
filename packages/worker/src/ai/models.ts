@@ -88,6 +88,8 @@ const DEFAULT_THINKING_BUDGETS: Record<AiJob, number> = {
   recaps: 8192,
   chat: 2048,
   transcription: 0,
+  diarization: 0,
+  speaker_embedding: 0,
 };
 
 function providerOptions(target: ResolvedAiModel): ProviderOptions | undefined {
@@ -124,8 +126,12 @@ export interface LanguageModelSettings {
 }
 
 export function languageModel(target: ResolvedAiModel): LanguageModelSettings {
-  if (target.job === "transcription") {
-    throw new Error("Transcription models are not language models");
+  if (
+    target.job === "transcription" ||
+    target.job === "diarization" ||
+    target.job === "speaker_embedding"
+  ) {
+    throw new Error("Audio models are not language models");
   }
   return {
     model: modelFactory(target.provider)(target.model),
@@ -143,6 +149,30 @@ export function transcriptionEndpoint(provider: AiProviderConnection): string {
     throw new Error(`Provider ${provider.name} can't transcribe audio`);
   }
   return `${baseURL}/audio/transcriptions`;
+}
+
+// Where speaker detection sends a recording: the OpenAI audio transcription
+// route, which audio.cpp's server answers with speaker turns for a
+// diarization model, and which llama-swap routes by the form's model field.
+export function diarizationEndpoint(provider: AiProviderConnection): string {
+  const baseURL = providerBaseUrl(provider);
+  if (provider.kind === "anthropic" || !baseURL) {
+    throw new Error(`Provider ${provider.name} can't find speakers in audio`);
+  }
+  return `${baseURL}/audio/transcriptions`;
+}
+
+// Where a voice goes to become a speaker embedding: audio.cpp's generic task
+// route. Served directly it is <base URL>/tasks/run; llama-swap serves it
+// under /audioapi beside its /v1, so both are tried, in that order.
+export function speakerEmbeddingEndpoints(provider: AiProviderConnection): string[] {
+  const baseURL = providerBaseUrl(provider);
+  if (provider.kind !== "openai-compatible" || !baseURL) return [];
+  const direct = `${baseURL}/tasks/run`;
+  const url = new URL(baseURL);
+  const prefix = url.pathname.replace(/\/v1$/, "");
+  if (prefix === url.pathname) return [direct];
+  return [direct, `${url.origin}${prefix}/audioapi/v1/tasks/run`];
 }
 
 // A short label for logs and errors, such as "Home GPU/qwen3.6-35b-a3b".

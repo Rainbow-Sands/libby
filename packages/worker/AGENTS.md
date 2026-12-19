@@ -11,13 +11,24 @@ conventions.
   spending an attempt (`releaseActiveJobs`), so deploys never use up retries.
 - `session-worker.ts` — registers pg-boss handlers for segment and run jobs.
 - `detect-speakers.ts` — the `detect-speakers` job for a single-microphone
-  upload: ffmpeg converts it to 16 kHz WAV, the `services/diarize` sidecar
-  (`DIARIZATION_URL`) finds who spoke when, and the worker cuts one Opus clip
-  per turn (a speaker's back-to-back turns joined, at most 30 s, padded a
+  upload: ffmpeg converts it to 16 kHz WAV, the campaign's "diarization"
+  model finds who spoke when (`diarization.ts`), and the worker cuts one Opus
+  clip per turn (a speaker's back-to-back turns joined, at most 30 s, padded a
   quarter second) into the audio bucket, copies three samples per voice to
   the artifact bucket for Who's who, and registers the clips for the usual
-  transcription jobs. One job at a time; 3 attempts, then the run fails. The
-  queue is reconciled at startup like run jobs.
+  transcription jobs. With a "speaker*embedding" model it also embeds each
+  voice from its longest turns (`speaker-embedding.ts`) for voice memory; a
+  voice it can't embed is named by hand. One job at a time; 3 attempts, then
+  the run fails. AI settings problems and outages hold it like a run stage
+  (`waitSpeakerDetection`, waiting as `diarization*\*`). The queue is
+  reconciled at startup like run jobs.
+- `diarization.ts` — posts the WAV to `<base URL>/audio/transcriptions` with
+  `stream=true` (audio.cpp's diarization stream; OpenAI's `diarized_json`
+  fields ride along) and reads the turns with `parseDiarization`, which
+  takes audio.cpp's `speaker_turns` (samples) and OpenAI-style `segments`
+  (seconds). A new server shape is one more case there. Failures are
+  classified like transcription's; an answer without speakers waits as
+  `diarization_unsupported`.
 - `pipeline.ts` — public recording/regeneration transitions used by Discord/web.
 - `tasks.ts` — whisper and inference calls.
 - `notify.ts` / `notification-messages.ts` — the Discord message posted to the

@@ -15,7 +15,6 @@ generated session artifacts.
 | `@rainbot/worker`  | pg-boss worker — transcription, aggregation, inference, notification |
 | `@rainbot/db`      | Drizzle schema, pg-boss client, and durable processing state         |
 | `@rainbot/web`     | SvelteKit frontend                                                   |
-| `services/diarize` | Speaker detection for single-microphone uploads (Python, pyannote)   |
 
 ## Requirements
 
@@ -241,8 +240,6 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 | `S3_FORCE_PATH_STYLE`         | discord, worker, web | Set to `true` when the storage provider requires path-style requests                                      |
 | `S3_REGION`                   | discord, worker, web | Object-storage region                                                                                     |
 | `S3_SECRET_ACCESS_KEY`        | discord, worker, web | Optional static secret; must be set with the access key                                                   |
-| `DIARIZATION_URL`             | worker               | Speaker-detection service for single-microphone uploads, such as `http://diarize:8000`                    |
-| `HF_TOKEN`                    | diarize              | Hugging Face read token from an account that accepted the pyannote model's terms                          |
 | `TRANSCRIPTION_CONCURRENCY`   | worker               | Simultaneous activation transcriptions (default: `4`)                                                     |
 | `PROCESSING_CONCURRENCY`      | worker               | Sessions processed concurrently by one worker (default: `2`)                                              |
 | `PROCESSING_MAX_ATTEMPTS`     | worker               | Maximum attempts for a session processing step before failure (default: `13`)                             |
@@ -340,18 +337,31 @@ button.
 ## Single-microphone uploads
 
 Members can upload one recording of the whole table on **Upload a session**.
-The worker sends it to the `diarize` service (`services/diarize`), which runs
-pyannote's `speaker-diarization-community-1` to find who spoke when, then
-transcribes each turn with the transcription model. Members name each voice on
-the session's **Who's who** page before the recap is written.
+The worker converts it to 16 kHz mono WAV and sends it to the **Speaker
+detection** model picked under Admin › AI providers, which says who spoke
+when. Each turn is then transcribed with the transcription model, and members
+name each voice on the session's **Who's who** page before the recap is
+written. Everything runs on your own servers; no third-party account is
+needed.
 
-The model is gated on Hugging Face. Once, with the Hugging Face account whose
-token Libby will use, accept the terms at
-<https://huggingface.co/pyannote/speaker-diarization-community-1>, create a
-read token, and set it as `HF_TOKEN` for the `diarize` service. The model
-downloads into the `diarize-models` volume on the first upload. It runs on CPU
-by default; see `services/diarize/README.md` for a GPU build. The worker finds
-the service at `DIARIZATION_URL` (Compose defaults it to `http://diarize:8000`).
+Speaker detection posts the WAV to the provider's
+`<base URL>/audio/transcriptions` with `stream=true`. That is how
+[audio.cpp](https://github.com/0xShug0/audio.cpp)'s `audiocpp_server` serves a
+diarization model, and llama-swap routes it by model name like Whisper. The
+reader also takes OpenAI's `diarized_json` segments. A tested setup is
+`audio-cpp/Nemotron-3-Diarization-GGUF` (NVIDIA Sortformer, up to eight
+speakers, OpenMDW licence) as an audio.cpp model with `"task": "diar"`. Until a
+model is picked, uploads wait with an "On hold" notice and carry on once one
+is.
+
+**Voice memory** is optional. Pick a **Voice memory** model and Libby embeds
+each detected voice, so Who's who suggests the member whose voice it matched
+in the campaign's earlier sessions. It uses audio.cpp's speaker task on
+`/v1/tasks/run` (llama-swap serves it at `/audioapi/v1/tasks/run`; both are
+tried). ReDimNet2+ (`suprim/redimnet2-plus-onnx`, Apache-2.0, ungated) works
+well: convert it with audio.cpp's `tools/gguf/speaker_encoders_convert.py
+redimnet` and serve it with `"task": "spk"`. Without it, voices are matched
+by hand.
 
 ## Evaluating recaps
 

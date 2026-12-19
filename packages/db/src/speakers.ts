@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "./client.ts";
+import type { AiWaitReason } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
+import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
 import {
   campaignMembers,
   processingRuns,
@@ -11,6 +13,7 @@ import {
 } from "./schema.ts";
 import { meanEmbedding } from "./speaker-turns.ts";
 import { failRun } from "./run-failure.ts";
+import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSessionStatus } from "./run-session-status.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
@@ -58,6 +61,10 @@ export interface SpeakerDetectionTarget {
   startedAt: Date;
   recordingObjectKey: string;
   expectedSpeakers: number | null;
+  // What the run is waiting for, and since when, while it waits for the AI
+  // settings or a provider outage.
+  waitingFor: AiWaitReason | null;
+  waitingSince: Date | null;
 }
 
 // The recording to detect speakers in, while the run is still waiting for it.
@@ -71,6 +78,8 @@ export async function getSpeakerDetectionTarget(
       startedAt: sessions.startedAt,
       recordingObjectKey: sessions.recordingObjectKey,
       expectedSpeakers: sessions.expectedSpeakers,
+      waitingFor: processingRuns.waitingFor,
+      waitingSince: processingRuns.waitingSince,
     })
     .from(sessions)
     .innerJoin(processingRuns, eq(processingRuns.id, sessions.activeRunId))
@@ -169,7 +178,14 @@ export async function completeSpeakerDetection(
 
     await tx
       .update(processingRuns)
-      .set({ status: "transcribing", updatedAt: new Date() })
+      // Detection got past anything it was waiting for.
+      .set({
+        status: "transcribing",
+        waitingFor: null,
+        waitingSince: null,
+        error: null,
+        updatedAt: new Date(),
+      })
       .where(eq(processingRuns.id, runId));
     await tx
       .update(sessions)
@@ -183,6 +199,27 @@ export async function completeSpeakerDetection(
     await advanceTranscriptionBarrier(tx, runId);
     return true;
   });
+}
+
+// Holds speaker detection that needs the AI settings fixed, or a provider
+// that is down, and tries it again after delaySeconds without spending the
+// job's attempts. Nothing is queued once detection is over.
+export async function waitSpeakerDetection(
+  job: { sessionId: string; runId: string },
+  jobId: string,
+  reason: AiWaitReason,
+  message: string,
+  delaySeconds: number,
+): Promise<"began" | "continued" | null> {
+  const wait = await markProcessingRunWaiting(db, job.runId, reason, message, "detecting");
+  if (!wait) return null;
+  const boss = await startJobQueue();
+  await boss.send(
+    JOB_QUEUES.detectSpeakers,
+    { sessionId: job.sessionId, runId: job.runId },
+    { id: waitingSpeakerDetectionJobId(jobId), startAfter: delaySeconds },
+  );
+  return wait;
 }
 
 export async function failSpeakerDetection(

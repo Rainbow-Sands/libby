@@ -1,5 +1,5 @@
 {
-  "id": "032bf4e2-22cd-4973-b7b0-684aeec091af",
+  "id": "08addd87-c8af-4321-bd67-c0642e5160f5",
   "prevId": "ab7ab1ac-17b9-42bd-906a-feb49ed63f79",
   "version": "7",
   "dialect": "postgresql",
@@ -323,7 +323,7 @@
       "checkConstraints": {
         "ai_model_assignments_job_check": {
           "name": "ai_model_assignments_job_check",
-          "value": "\"ai_model_assignments\".\"job\" in ('recaps', 'chat', 'transcription')"
+          "value": "\"ai_model_assignments\".\"job\" in ('recaps', 'chat', 'transcription', 'diarization', 'speaker_embedding')"
         },
         "ai_model_assignments_effort_check": {
           "name": "ai_model_assignments_effort_check",
@@ -1193,7 +1193,7 @@
         },
         "processing_runs_waiting_for_check": {
           "name": "processing_runs_waiting_for_check",
-          "value": "\"processing_runs\".\"waiting_for\" in ('transcription_no_model', 'transcription_unsupported', 'transcription_refused', 'recaps_no_model', 'transcription_unreachable', 'recaps_unreachable', 'transcription_busy', 'recaps_busy')"
+          "value": "\"processing_runs\".\"waiting_for\" in ('transcription_no_model', 'transcription_unsupported', 'transcription_refused', 'recaps_no_model', 'diarization_no_model', 'diarization_unsupported', 'diarization_refused', 'transcription_unreachable', 'recaps_unreachable', 'diarization_unreachable', 'transcription_busy', 'recaps_busy', 'diarization_busy')"
         },
         "processing_runs_notification_status_check": {
           "name": "processing_runs_notification_status_check",
@@ -3265,7 +3265,7 @@
         },
         "world_updates_waiting_for_check": {
           "name": "world_updates_waiting_for_check",
-          "value": "\"world_updates\".\"waiting_for\" in ('transcription_no_model', 'transcription_unsupported', 'transcription_refused', 'recaps_no_model', 'transcription_unreachable', 'recaps_unreachable', 'transcription_busy', 'recaps_busy')"
+          "value": "\"world_updates\".\"waiting_for\" in ('transcription_no_model', 'transcription_unsupported', 'transcription_refused', 'recaps_no_model', 'diarization_no_model', 'diarization_unsupported', 'diarization_refused', 'transcription_unreachable', 'recaps_unreachable', 'diarization_unreachable', 'transcription_busy', 'recaps_busy', 'diarization_busy')"
         }
       },
       "isRLSEnabled": false

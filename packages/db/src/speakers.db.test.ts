@@ -23,6 +23,7 @@ import {
   getSpeakerDetectionTarget,
   saveSpeakerAssignments,
   startSpeakerReaggregation,
+  waitSpeakerDetection,
   type DetectedClip,
   type DetectedSpeaker,
 } from "./speakers.ts";
@@ -264,6 +265,36 @@ describe("room recordings", () => {
       ]),
     );
     expect(objects).toHaveLength(6);
+  });
+
+  it("wait for the AI settings without spending attempts, and stop waiting once detected", async () => {
+    const room = await uploadRoom();
+    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
+      "began",
+    );
+    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
+      "continued",
+    );
+    expect(await run(room.runId)).toMatchObject({
+      status: "detecting",
+      waitingFor: "diarization_no_model",
+    });
+    // One delayed check, however often the same job is redelivered.
+    const queued = await jobs(JOB_QUEUES.detectSpeakers);
+    expect(queued).toHaveLength(2);
+    expect(queued.filter((job) => job.id !== room.runId)).toHaveLength(1);
+
+    await detected(room);
+    expect(await run(room.runId)).toMatchObject({
+      status: "transcribing",
+      waitingFor: null,
+      waitingSince: null,
+    });
+    // A stale job finds detection over and leaves the run alone.
+    expect(
+      await waitSpeakerDetection(room, "job-2", "diarization_unreachable", "Down", 30),
+    ).toBeNull();
+    expect((await run(room.runId)).waitingFor).toBeNull();
   });
 
   it("get a fresh detection job on restart when none is live", async () => {
