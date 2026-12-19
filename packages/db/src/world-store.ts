@@ -92,13 +92,13 @@ export interface WorldPageSnapshot extends WorldPageState {
   revisionSessionId: string;
 }
 
+// Bounds name a session rather than a time: started_at keeps microseconds,
+// but a Date read back from it keeps only milliseconds, so a bound taken from
+// a session's own Date would leave that session out.
 export interface WorldBound {
-  // Only sessions that started before this time.
-  before?: Date;
-  // Only sessions that started at or before this time.
-  through?: Date;
-  // Only sessions that started at or before this session, for callers that
-  // have not read the session yet.
+  // Only sessions that started before this session.
+  beforeSession?: string;
+  // Only sessions that started at or before this session.
   throughSession?: string;
 }
 
@@ -110,17 +110,17 @@ export interface WorldPageSummary extends Omit<WorldPageSnapshot, "content"> {
   content: WorldPageHeader;
 }
 
+function sessionStartedAt(sessionId: string) {
+  return sql`(select bound_session.started_at from ${sessions} bound_session where bound_session.id = ${sessionId})`;
+}
+
 function worldBoundConditions(campaignId: string, bound: WorldBound) {
   const conditions = [eq(worldPages.campaignId, campaignId)];
-  if (bound.before) conditions.push(lt(sessions.startedAt, bound.before));
-  if (bound.through) conditions.push(lte(sessions.startedAt, bound.through));
+  if (bound.beforeSession) {
+    conditions.push(lt(sessions.startedAt, sessionStartedAt(bound.beforeSession)));
+  }
   if (bound.throughSession) {
-    conditions.push(
-      lte(
-        sessions.startedAt,
-        sql`(select bound_session.started_at from ${sessions} bound_session where bound_session.id = ${bound.throughSession})`,
-      ),
-    );
+    conditions.push(lte(sessions.startedAt, sessionStartedAt(bound.throughSession)));
   }
   return conditions;
 }
@@ -179,22 +179,12 @@ export async function getWorldState(
   return rows.toSorted((a, b) => a.content.name.localeCompare(b.content.name));
 }
 
-async function sessionStart(sessionId: string): Promise<Date | null> {
-  const [row] = await db
-    .select({ startedAt: sessions.startedAt })
-    .from(sessions)
-    .where(eq(sessions.id, sessionId))
-    .limit(1);
-  return row?.startedAt ?? null;
-}
-
 // The world as the given session left it.
 export async function getWorldAsOfSession(
   campaignId: string,
   sessionId: string,
 ): Promise<WorldPageSnapshot[]> {
-  const startedAt = await sessionStart(sessionId);
-  return startedAt ? getWorldState(campaignId, { through: startedAt }) : [];
+  return getWorldState(campaignId, { throughSession: sessionId });
 }
 
 // The world as it stood when the given session began, for prompts. Later
@@ -203,8 +193,7 @@ export async function getWorldBeforeSession(
   campaignId: string,
   sessionId: string,
 ): Promise<WorldPageSnapshot[]> {
-  const startedAt = await sessionStart(sessionId);
-  return startedAt ? getWorldState(campaignId, { before: startedAt }) : [];
+  return getWorldState(campaignId, { beforeSession: sessionId });
 }
 
 export type WorldStep =
@@ -587,18 +576,21 @@ function utcTimestamp(value: string): Date {
   return new Date(`${value}+0000`);
 }
 
-// A page as it stood at the bound, the start of the session it is viewed as
-// of, or as it stands now without one. `world` is the campaign's world at the
-// same bound, for callers that already loaded it or started loading it.
+// A page as it stood after the session it is viewed as of, or as it stands
+// now without one. `world` is the campaign's world as of the same session, for
+// callers that already loaded it or started loading it.
 export async function getWorldPage(
   campaignId: string,
   slug: string,
-  bound: Date | null,
+  asOf: { id: string; startedAt: Date } | null,
   knownWorld?: WorldPageSummary[] | Promise<WorldPageSummary[]>,
 ): Promise<WorldPageDetail | null> {
   const thisPage = and(eq(worldPages.campaignId, campaignId), eq(worldPages.slug, slug));
   const boundConditions = [thisPage];
-  if (bound) boundConditions.push(lte(sessions.startedAt, bound));
+  if (asOf) boundConditions.push(lte(sessions.startedAt, sessionStartedAt(asOf.id)));
+  // Dates read back from started_at all keep milliseconds only, so they
+  // compare with one another in memory.
+  const bound = asOf?.startedAt ?? null;
   // Sessions whose recap the linking model found mentioning this page, from
   // links still matching the recap as it reads now.
   const readMentions = () =>
@@ -754,7 +746,7 @@ export async function getWorldPage(
       .innerJoin(sessions, eq(worldPageMoments.sessionId, sessions.id))
       .where(and(...boundConditions))
       .orderBy(desc(sessions.startedAt), asc(worldPageMoments.position)),
-    knownWorld ?? getWorldSummary(campaignId, bound ? { through: bound } : {}),
+    knownWorld ?? getWorldSummary(campaignId, asOf ? { throughSession: asOf.id } : {}),
     readMentions(),
     readEdits(),
   ]);

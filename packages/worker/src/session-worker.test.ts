@@ -563,7 +563,6 @@ describe("linkCampaignRecapsStep", () => {
     db.nextRecapLinkStep.mockResolvedValue({
       kind: "next",
       sessionId: "session-1",
-      startedAt: new Date(0),
       recapHash: "hash",
       recapSections: {},
     });

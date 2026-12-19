@@ -78,7 +78,7 @@ export async function loadCampaignChat(options: {
   const sessions = asOf
     ? allSessions.filter((session) => session.number <= asOf.number)
     : allSessions;
-  const world = await getWorldSummary(campaignId, asOf ? { through: asOf.startedAt } : {});
+  const world = await getWorldSummary(campaignId, asOf ? { throughSession: asOf.id } : {});
   const sessionsById = new Map(sessions.map((session) => [session.id, session]));
 
   // Sessions processed with a ledger carry it and the full transcript; older
