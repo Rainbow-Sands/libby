@@ -1,8 +1,14 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { FIXTURES_DIR } from "./fixtures.ts";
-import { modelDifferences, readRunMeta, scoreRunOutputs } from "./harness.ts";
+import { FIXTURES_DIR, fixtureWorld, loadFixture } from "./fixtures.ts";
+import {
+  modelDifferences,
+  readFixtureRun,
+  readRunMeta,
+  scoreRunOutputs,
+  worldAfterSession,
+} from "./harness.ts";
 
 const BASELINE = path.join(FIXTURES_DIR, "..", "runs", "baseline");
 
@@ -37,4 +43,20 @@ test("modelDifferences lists settings that make two runs incomparable", () => {
     "reasoningEffort: null → high",
     `providerOptions: ${JSON.stringify(model.providerOptions)} → null`,
   ]);
+});
+
+test("a misheard name on an established page becomes an alias, not a rename", () => {
+  // The baseline model named Magister Venn correctly. Replay its world update
+  // as if it had used the misheard spelling, with the correction the right
+  // way round (Fen was heard, Venn is meant).
+  const fixture = loadFixture("hollowmere");
+  const run = readFixtureRun(path.join(BASELINE, "hollowmere"));
+  const update = structuredClone(run.worldUpdate!);
+  const venn = update.pages.find((page) => page.page === "magister-venn")!;
+  venn.name = "Magister Fen";
+  const after = worldAfterSession(fixtureWorld(fixture), update, run.recap!);
+  expect(after.renames).toEqual([]);
+  const page = after.pages.find((candidate) => candidate.slug === "magister-venn")!;
+  expect(page.content.name).toBe("Magister Venn");
+  expect(page.content.aliases).toContain("Magister Fen");
 });

@@ -318,6 +318,7 @@ test("names and facts a person removed stay out of later sessions", () => {
           supersededFacts: [],
           holder: null,
           holderGone: false,
+          nameRevealed: false,
           related: [],
           summary: "",
           openThreads: [],
@@ -911,4 +912,75 @@ test("sessions stay in session order even when a later one wrote first", () => {
     [editEntry("e1", "2026-12-09T12:00:00Z")],
   );
   expect(order(items)).toEqual(["e1:applied", "s1", "s2"]);
+});
+
+function sessionAfterFix(now: WorldPageContent) {
+  return planWorldUpdate(
+    [{ id: "p2", slug: "magister-fen", kind: "npc", content: now }],
+    {
+      pages: [
+        {
+          page: "magister-fen",
+          name: "Magister Fen",
+          kind: "npc",
+          aliases: [],
+          references: [],
+          status: null,
+          questStatus: null,
+          newFacts: [{ text: "Hid in the chapel.", at: null }],
+          supersededFacts: [],
+          holder: null,
+          holderGone: false,
+          nameRevealed: false,
+          related: [],
+          summary: "",
+          openThreads: [],
+          newFaces: [],
+        },
+      ],
+      epicMoments: [],
+      possibleDuplicates: [],
+      // The model claims the person's spelling was the mishearing.
+      nameCorrections: [{ heard: "Magister Venn", canonical: "Magister Fen" }],
+    },
+    "s6",
+    { epicMoments: [], openThreads: [], newFaces: [] },
+  );
+}
+
+test("a person's spelling fix or rename wins over a later session's rename back", () => {
+  const fen: EditPage = {
+    ...wine,
+    id: "p2",
+    slug: "magister-fen",
+    kind: "npc",
+    revisions: [{ sessionId: "s1", content: content({ name: "Magister Fen" }) }],
+  };
+  for (const change of [
+    { op: "correctSpelling", wrong: "Fen", right: "Venn" },
+    { op: "rename", page: "magister-fen", name: "Magister Venn", keepOldName: true },
+  ] as const) {
+    const planned = planWorldEdit({ ...world, pages: [fen] }, [change]);
+    expect(planned.errors).toEqual([]);
+    const now = planned.pages[0].revisions[0].content;
+    expect(now).toMatchObject({
+      name: "Magister Venn",
+      aliases: ["Magister Fen"],
+      retired: ["Magister Fen"],
+    });
+    const plan = sessionAfterFix(now);
+    expect(plan.pages[0].content.name).toBe("Magister Venn");
+    // Nor does the page suggest undoing the person's fix.
+    expect(plan.report.proposedRenames).toEqual([]);
+  }
+
+  // Renaming it back by hand forgets the retired name.
+  const back = planWorldEdit({ ...world, pages: [fen] }, [
+    { op: "rename", page: "magister-fen", name: "Magister Venn", keepOldName: true },
+    { op: "rename", page: "Magister Venn", name: "Magister Fen", keepOldName: true },
+  ]);
+  expect(back.pages[0].revisions[0].content).toMatchObject({
+    name: "Magister Fen",
+    retired: ["Magister Venn"],
+  });
 });

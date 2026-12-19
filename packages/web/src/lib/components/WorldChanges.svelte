@@ -13,7 +13,9 @@
     adminNote = null,
     failureShown = false,
   }: {
-    changes: SessionWorldChanges;
+    // Proposed renames are the report's, less those the world no longer needs
+    // (openProposedRenames).
+    changes: SessionWorldChanges & { proposedRenames?: { page: string; from: string; to: string }[] };
     campaignId: string;
     sessionId: string;
     // A failed session never reaches its world update, so "yet" would be untrue.
@@ -30,6 +32,7 @@
   const updated = $derived(changes.pages.length - created);
   const duplicates = $derived(changes.report?.possibleDuplicates ?? []);
   const corrections = $derived(changes.report?.nameCorrections ?? []);
+  const proposedRenames = $derived(changes.proposedRenames ?? []);
 
   function elapsedSeconds(at: string | null): number | null {
     const match = at ? /^(\d+):([0-5]\d):([0-5]\d)$/.exec(at) : null;
@@ -126,6 +129,22 @@
         </ul>
       </li>
     {/each}
+
+    {#if proposedRenames.length}
+      <li class="change">
+        <div class="head"><span class="pill">Names</span><b>Names I kept</b></div>
+        <p class="note">
+          This session called {proposedRenames.length === 1 ? "a page" : "some pages"} by another
+          name. I kept the name each page already had and saved the new one as another name for it.
+          Ask me to rename a page if the new name is right.
+        </p>
+        <p class="note">
+          {#each proposedRenames as rename, index (rename.page)}{#if index > 0}{" · "}{/if}<a
+              href={worldPageHref(campaignId, rename.page, sessionId)}>{rename.from}</a
+            > → “{rename.to}”{/each}
+        </p>
+      </li>
+    {/if}
 
     {#if corrections.length}
       <li class="change">

@@ -30,6 +30,7 @@ function entry(overrides: Partial<WorldUpdate["pages"][number]>): WorldUpdate["p
     supersededFacts: [],
     holder: null,
     holderGone: false,
+    nameRevealed: false,
     related: [],
     summary: "",
     openThreads: [],
@@ -62,6 +63,13 @@ const venn: WorldPageState = {
     holder: null,
     related: [],
   },
+};
+
+const abbess: WorldPageState = {
+  ...venn,
+  id: "p2",
+  slug: "glass-abbess",
+  content: { ...venn.content, name: "The Glass Abbess", aliases: [], facts: [] },
 };
 
 const noRecap: WorldRecap = { epicMoments: [], openThreads: [], newFaces: [] };
@@ -127,7 +135,31 @@ test("resolves loose references through names and aliases instead of duplicating
   expect(plan.pages.map((page) => page.slug)).toEqual(["magister-venn"]);
 });
 
-test("renames on a corrected spelling and keeps the old name as an alias", () => {
+test("keeps an established name when a session spells it differently", () => {
+  // Whisper heard "Magister Fen"; the model named the existing page with it.
+  const plan = planWorldUpdate(
+    [venn],
+    {
+      ...empty,
+      pages: [
+        entry({
+          page: "magister-venn",
+          name: "Magister Fen",
+          newFacts: [{ text: "Is older than he looks.", at: null }],
+        }),
+      ],
+    },
+    "s5",
+    noRecap,
+  );
+  expect(plan.pages[0].content.name).toBe("Magister Venn");
+  expect(plan.pages[0].content.aliases).toEqual(["Magistra Ven", "Magister Fen"]);
+  expect(plan.report.proposedRenames).toEqual([
+    { page: "magister-venn", from: "Magister Venn", to: "Magister Fen" },
+  ]);
+});
+
+test("renames when the session corrects the old spelling and keeps it as an alias", () => {
   const plan = planWorldUpdate(
     [venn],
     {
@@ -139,12 +171,178 @@ test("renames on a corrected spelling and keeps the old name as an alias", () =>
           newFacts: [{ text: "Is older than he looks.", at: null }],
         }),
       ],
+      nameCorrections: [{ heard: "magister venn", canonical: "Magister Venn the Elder" }],
     },
     "s5",
     noRecap,
   );
   expect(plan.pages[0].content.name).toBe("Magister Venn the Elder");
   expect(plan.pages[0].content.aliases).toEqual(["Magister Venn", "Magistra Ven"]);
+  expect(plan.report.proposedRenames).toEqual([]);
+});
+
+test("a correction of another name does not rename an established page", () => {
+  const plan = planWorldUpdate(
+    [venn],
+    {
+      ...empty,
+      pages: [entry({ page: "magister-venn", name: "Magister Fen" })],
+      // The correction runs the wrong way: the page's name is the right one.
+      nameCorrections: [{ heard: "Magister Fen", canonical: "Magister Venn" }],
+    },
+    "s5",
+    noRecap,
+  );
+  expect(plan.pages[0].content.name).toBe("Magister Venn");
+  expect(plan.pages[0].content.aliases).toContain("Magister Fen");
+});
+
+test("never proposes another page's name as a rename", () => {
+  const plan = planWorldUpdate(
+    [venn, abbess],
+    {
+      ...empty,
+      pages: [
+        entry({
+          page: "magister-venn",
+          name: "The Glass Abbess",
+          newFacts: [{ text: "Wore a veil.", at: null }],
+        }),
+      ],
+    },
+    "s5",
+    noRecap,
+  );
+  const page = plan.pages.find((planned) => planned.slug === "magister-venn");
+  expect(page?.content.name).toBe("Magister Venn");
+  expect(page?.content.aliases).toEqual(["Magistra Ven"]);
+  expect(plan.report.proposedRenames).toEqual([]);
+});
+
+test("a correction onto another page's name renames neither", () => {
+  const plan = planWorldUpdate(
+    [venn, abbess],
+    {
+      ...empty,
+      pages: [
+        entry({
+          page: "magister-venn",
+          name: "The Glass Abbess",
+          newFacts: [{ text: "Wore a veil.", at: null }],
+        }),
+      ],
+      nameCorrections: [{ heard: "Magister Venn", canonical: "The Glass Abbess" }],
+    },
+    "s5",
+    noRecap,
+  );
+  const page = plan.pages.find((planned) => planned.slug === "magister-venn");
+  expect(page?.content.name).toBe("Magister Venn");
+  expect(page?.content.aliases).toEqual(["Magistra Ven"]);
+});
+
+test("never proposes a name the page already has, or one a person rejected", () => {
+  const corrected: WorldPageState = {
+    ...venn,
+    content: {
+      ...venn.content,
+      aliases: ["Magistra Ven", "Magister Fen"],
+      references: ["the Magister"],
+      retired: ["Magister Fen"],
+      removed: { names: ["Old Venn"], facts: [] },
+    },
+  };
+  for (const name of ["Magistra Ven", "Magister Fen", "The Magister", "Old Venn"]) {
+    const plan = planWorldUpdate(
+      [corrected],
+      {
+        ...empty,
+        pages: [
+          entry({
+            page: "magister-venn",
+            name,
+            newFacts: [{ text: "Is older than he looks.", at: null }],
+          }),
+        ],
+      },
+      "s5",
+      noRecap,
+    );
+    expect(plan.pages[0].content.name).toBe("Magister Venn");
+    expect(plan.pages[0].content.aliases).toEqual(["Magistra Ven", "Magister Fen"]);
+    expect(plan.pages[0].content.references).toEqual(["the Magister"]);
+    expect(plan.report.proposedRenames).toEqual([]);
+  }
+});
+
+test("a name two pages share is neither added nor proposed", () => {
+  const red = (id: string, slug: string, name: string): WorldPageState => ({
+    ...venn,
+    id,
+    slug,
+    content: { ...venn.content, name, aliases: ["Red"], facts: [] },
+  });
+  const plan = planWorldUpdate(
+    [venn, red("p3", "red-hand", "The Red Hand"), red("p4", "red-tide", "The Red Tide")],
+    {
+      ...empty,
+      pages: [
+        entry({
+          page: "magister-venn",
+          name: "Red",
+          newFacts: [{ text: "Is older than he looks.", at: null }],
+        }),
+      ],
+    },
+    "s5",
+    noRecap,
+  );
+  const page = plan.pages.find((planned) => planned.slug === "magister-venn");
+  expect(page?.content.aliases).toEqual(["Magistra Ven"]);
+  expect(plan.report.proposedRenames).toEqual([]);
+});
+
+test("a revealed name renames the page it was hidden behind", () => {
+  const stranger: WorldPageState = {
+    id: "p5",
+    slug: "stranger",
+    kind: "other",
+    content: { ...venn.content, name: "Stranger", aliases: [], status: null, facts: [] },
+  };
+  const reveal = (overrides: Partial<WorldUpdate["pages"][number]>) =>
+    planWorldUpdate(
+      [stranger, abbess],
+      {
+        ...empty,
+        pages: [
+          entry({
+            page: "stranger",
+            name: "Marla Venn",
+            kind: "npc",
+            nameRevealed: true,
+            newFacts: [{ text: "Gave her name at last.", at: null }],
+            ...overrides,
+          }),
+        ],
+      },
+      "s5",
+      noRecap,
+    ).pages.find((planned) => planned.slug === "stranger")!;
+
+  expect(reveal({})).toMatchObject({
+    kind: "npc",
+    content: { name: "Marla Venn", aliases: ["Stranger"] },
+  });
+  // A reveal never takes another page's name, nor one a person replaced.
+  expect(reveal({ name: "The Glass Abbess" }).content.name).toBe("Stranger");
+  const renamedByHand = planWorldUpdate(
+    [{ ...stranger, content: { ...stranger.content, retired: ["Marla Venn"] } }],
+    { ...empty, pages: [entry({ page: "stranger", name: "Marla Venn", nameRevealed: true })] },
+    "s5",
+    noRecap,
+  );
+  expect(renamedByHand.pages[0].content.name).toBe("Stranger");
+  expect(renamedByHand.report.proposedRenames).toEqual([]);
 });
 
 test("a page that only appeared writes no revision", () => {
@@ -196,9 +394,9 @@ test("creates new pages with unique slugs and links related pages and moments", 
     },
   );
 
-  const abbess = plan.pages.find((page) => page.slug === "glass-abbess");
-  expect(abbess).toMatchObject({ created: true, kind: "npc" });
-  expect(abbess?.content.related).toEqual(["magister-venn"]);
+  const created = plan.pages.find((page) => page.slug === "glass-abbess");
+  expect(created).toMatchObject({ created: true, kind: "npc" });
+  expect(created?.content.related).toEqual(["magister-venn"]);
   // The second entry's name collides with Venn's key, but a place is never a
   // person, so it gets its own page.
   expect(plan.pages.map((page) => page.slug).toSorted()).toEqual([

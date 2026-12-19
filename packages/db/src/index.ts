@@ -468,6 +468,7 @@ export {
   correctSpellings,
   correctWorldChangeSpelling,
   correctWorldReportSpelling,
+  openProposedRenames,
   countSpelling,
   type SpellingFix,
 } from "./spelling.ts";

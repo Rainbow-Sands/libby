@@ -1,0 +1,48 @@
+{
+  "name": "stable-names",
+  "createdAt": "2026-12-19T05:13:47.066Z",
+  "git": {
+    "commit": "365d3999cb3ceb3e76f9fbf8677230e024c7d0ca",
+    "branch": "DanielPower/libby-stable-names",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": 0.15,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 8192,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompts": {
+    "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
+    "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
+    "RECAP_SYSTEM": "d32b4a9b64c4",
+    "SESSION_LEDGER_SYSTEM": "ad4aa65f9954",
+    "TITLE_SYSTEM": "6bd5a3c9d617",
+    "WORLD_UPDATE_SYSTEM": "4ac206bcbcf5"
+  },
+  "fixtures": [
+    {
+      "id": "hollowmere",
+      "passed": 12,
+      "failed": 5,
+      "skipped": 0,
+      "seconds": 2331
+    },
+    {
+      "id": "starfall",
+      "passed": 11,
+      "failed": 5,
+      "skipped": 0,
+      "seconds": 2782
+    }
+  ]
+}

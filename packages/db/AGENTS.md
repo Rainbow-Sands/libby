@@ -325,8 +325,16 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   are shown but never linked or used to match a session's pages. A name two
   pages share matches neither. The page "as of session N" is its newest revision from a session
   that started at or before N. `world_updates` records each session's update
-  and its report (possible duplicates, name corrections); sessions are applied
-  oldest first. `world_page_moments` copies recap epic moments onto the pages
+  and its report (possible duplicates, name corrections, and renames it
+  proposed but did not apply); sessions are applied oldest first. An
+  established page keeps its name unless the session reveals its real name
+  (`nameRevealed`) or its nameCorrections lists the current name as misheard;
+  otherwise the new name becomes an alias and a proposed rename, which the
+  session page shows only while the world still needs it
+  (`openProposedRenames`). A session never gives a page a name another page
+  answers to, one a person took off it (`removed.names`), or one a person
+  renamed or respelled it away from (`retired`, kept by `rename` and
+  `correctSpelling`). `world_page_moments` copies recap epic moments onto the pages
   of those who feature in them. `world_page_avatars` keeps every uploaded
   avatar; removing one only clears `world_pages.avatar_id`.
   `world_updates.changes` keeps what each update changed per page, so the

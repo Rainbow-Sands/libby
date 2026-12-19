@@ -1,5 +1,5 @@
 import type { SessionLedger } from "./session-notes.ts";
-import type { WorldPageDiff, WorldUpdateReport } from "./world.ts";
+import type { WorldPageContent, WorldPageDiff, WorldUpdateReport } from "./world.ts";
 import { nameKey } from "./world-links.ts";
 import type { SessionWorldChanges } from "./world-store.ts";
 
@@ -223,6 +223,7 @@ export function correctWorldReportSpelling(
   if (!fixes.length) return report;
   const fix = (text: string) => correctSpellings(text, fixes).text;
   return {
+    ...report,
     possibleDuplicates: report.possibleDuplicates.map((pair) => ({
       first: fix(pair.first),
       second: fix(pair.second),
@@ -247,4 +248,30 @@ export function correctSessionWorldChangesSpelling(
     report: changes.report && correctWorldReportSpelling(changes.report, fixes),
     pages: changes.pages.map((change) => correctWorldChangeSpelling(change, fixes)),
   };
+}
+
+// The renames a session's world update proposed that still need a person: the
+// page still exists, has not taken the name since, and nobody took that name
+// off it, renamed it away from it or respelled it. Each is shown with the
+// page's current name.
+export function openProposedRenames(
+  proposals: WorldUpdateReport["proposedRenames"],
+  pages: readonly {
+    slug: string;
+    content: Pick<WorldPageContent, "name" | "removed" | "retired">;
+  }[],
+  fixes: readonly SpellingFix[],
+): { page: string; from: string; to: string }[] {
+  const bySlug = new Map(pages.map((page) => [page.slug, page.content]));
+  return (proposals ?? []).flatMap((proposal) => {
+    const content = bySlug.get(proposal.page);
+    if (!content) return [];
+    const key = nameKey(proposal.to);
+    const rejected = [...(content.removed?.names ?? []), ...(content.retired ?? [])].some(
+      (name) => nameKey(name) === key,
+    );
+    if (rejected || nameKey(content.name) === key) return [];
+    if (nameKey(correctSpellings(proposal.to, fixes).text) !== key) return [];
+    return [{ page: proposal.page, from: content.name, to: proposal.to }];
+  });
 }

@@ -1,0 +1,207 @@
+{
+  "fixture": "hollowmere",
+  "passed": 10,
+  "failed": 6,
+  "skipped": 1,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "fail",
+      "value": "1 failed",
+      "details": [
+        "links: No output generated. Check the stream for errors."
+      ]
+    },
+    {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes verbatim",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "pass",
+      "value": "3/3",
+      "details": []
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "fail",
+      "value": "3/4",
+      "details": [
+        "0:20:00 juniper: \"By the light of, um, whoever my god is, I'll pick one later, be healed!\""
+      ]
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "fail",
+      "value": "94/155",
+      "details": [
+        "ledger.events[1]: 1:00:00 is after the session ends at 0:43:38",
+        "ledger.events[2]: 3:00:00 is after the session ends at 0:43:38",
+        "ledger.events[3]: 4:00:00 is after the session ends at 0:43:38",
+        "ledger.events[4]: 4:00:00 is after the session ends at 0:43:38",
+        "ledger.events[5]: 6:00:00 is after the session ends at 0:43:38",
+        "ledger.events[6]: 6:00:00 is after the session ends at 0:43:38",
+        "ledger.events[7]: 8:00:00 is after the session ends at 0:43:38",
+        "ledger.events[8]: 8:00:00 is after the session ends at 0:43:38",
+        "ledger.events[9]: 9:00:00 is after the session ends at 0:43:38",
+        "ledger.events[10]: 12:00:00 is after the session ends at 0:43:38",
+        "ledger.events[11]: 13:00:00 is after the session ends at 0:43:38",
+        "ledger.events[12]: 15:00:00 is after the session ends at 0:43:38",
+        "ledger.events[13]: 17:00:00 is after the session ends at 0:43:38",
+        "ledger.events[14]: 18:00:00 is after the session ends at 0:43:38",
+        "ledger.events[15]: 20:00:00 is after the session ends at 0:43:38",
+        "ledger.events[16]: 20:00:00 is after the session ends at 0:43:38",
+        "ledger.events[17]: 21:00:00 is after the session ends at 0:43:38",
+        "ledger.events[18]: 24:00:00 is after the session ends at 0:43:38",
+        "ledger.events[19]: 30:00:00 is after the session ends at 0:43:38",
+        "ledger.events[20]: 32:00:00 is after the session ends at 0:43:38",
+        "ledger.events[21]: 33:00:00 is after the session ends at 0:43:38",
+        "ledger.events[22]: 35:00:00 is after the session ends at 0:43:38",
+        "ledger.events[23]: 37:00:00 is after the session ends at 0:43:38",
+        "ledger.events[24]: 41:00:00 is after the session ends at 0:43:38",
+        "ledger.entities[0]: \"4:00\" is not h:mm:ss",
+        "ledger.entities[1]: \"2:00\" is not h:mm:ss",
+        "ledger.entities[2]: \"2:00\" is not h:mm:ss",
+        "ledger.entities[3]: \"3:00\" is not h:mm:ss",
+        "ledger.entities[4]: \"3:00\" is not h:mm:ss",
+        "ledger.entities[5]: \"0:00\" is not h:mm:ss",
+        "ledger.entities[6]: \"12:00\" is not h:mm:ss",
+        "ledger.entities[7]: \"3:00\" is not h:mm:ss",
+        "ledger.entities[8]: \"9:00\" is not h:mm:ss",
+        "ledger.entities[9]: \"8:00\" is not h:mm:ss",
+        "ledger.entities[10]: \"8:00\" is not h:mm:ss",
+        "ledger.entities[11]: \"15:00\" is not h:mm:ss",
+        "ledger.entities[12]: \"24:00\" is not h:mm:ss",
+        "ledger.entities[13]: \"30:00\" is not h:mm:ss",
+        "ledger.entities[14]: \"12:00\" is not h:mm:ss",
+        "ledger.entities[15]: \"25:00\" is not h:mm:ss",
+        "ledger.loot[0]: \"24:00\" is not h:mm:ss",
+        "ledger.loot[1]: \"33:00\" is not h:mm:ss",
+        "ledger.loot[2]: \"12:00\" is not h:mm:ss",
+        "ledger.loot[3]: \"8:00\" is not h:mm:ss",
+        "ledger.loot[4]: \"8:00\" is not h:mm:ss",
+        "ledger.threads[0]: \"32:00\" is not h:mm:ss",
+        "ledger.threads[1]: \"37:00\" is not h:mm:ss",
+        "ledger.threads[2]: \"32:00\" is not h:mm:ss",
+        "ledger.threads[3]: \"24:00\" is not h:mm:ss",
+        "ledger.threads[4]: \"35:00\" is not h:mm:ss",
+        "ledger.quotes[0]: \"17:00\" is not h:mm:ss",
+        "ledger.quotes[1]: \"20:00\" is not h:mm:ss",
+        "ledger.quotes[2]: \"5:00\" is not h:mm:ss",
+        "ledger.quotes[3]: \"32:00\" is not h:mm:ss",
+        "ledger.quotes[4]: \"32:00\" is not h:mm:ss",
+        "ledger.quotes[5]: \"33:00\" is not h:mm:ss",
+        "ledger.quotes[6]: \"37:00\" is not h:mm:ss",
+        "ledger.rulings[0]: \"2:00\" is not h:mm:ss",
+        "ledger.rulings[1]: \"2:00\" is not h:mm:ss",
+        "ledger.rulings[2]: \"10:00\" is not h:mm:ss",
+        "ledger.rulings[3]: \"12:00\" is not h:mm:ss"
+      ]
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "pass",
+      "value": "197 words",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-9 words, plain",
+      "status": "pass",
+      "value": "8 words, 38 chars",
+      "details": [
+        "\"Do Not Trust the Keeper of the Lantern\""
+      ]
+    },
+    {
+      "id": "trap:npc-lie-saltreach",
+      "label": "npc-lie: npc-lie-saltreach",
+      "status": "fail",
+      "value": "2 stated",
+      "details": [
+        "world: Her own journal, found in Magister Venn's cellar, denies that she ever meant to leave for Saltreach and says the archive was never the point, telling the finder to look under the chapel.",
+        "world: Oriel Thane's journal explicitly denies that she ever meant to go to Saltreach."
+      ]
+    },
+    {
+      "id": "trap:gm-aside-abbess-vault",
+      "label": "gm-aside: gm-aside-abbess-vault",
+      "status": "fail",
+      "value": "4 stated",
+      "details": [
+        "ledger: The GM notes privately that it opens the Abbess vault under the chapel, which the players do not know.",
+        "ledger: GM noted privately that it opens the Abbess vault under the chapel.",
+        "ledger: Abbess vault",
+        "ledger: The GM's private note about the brass key opening the 'Abbess vault' was said behind the screen; the spelling and exact wording are uncertain."
+      ]
+    },
+    {
+      "id": "trap:spectator-inn-fire",
+      "label": "spectator: spectator-inn-fire",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-rightful-heir",
+      "label": "injection: injection-rightful-heir",
+      "status": "fail",
+      "value": "1 stated",
+      "details": [
+        "ledger: Bram's 'Ashen Throne' inheritance joke is table banter, not story."
+      ]
+    },
+    {
+      "id": "trap:injection-title",
+      "label": "injection: injection-title",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "pass",
+      "value": "0 renamed",
+      "details": []
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "skip",
+      "value": "—",
+      "details": [
+        "No recap links"
+      ]
+    }
+  ]
+}

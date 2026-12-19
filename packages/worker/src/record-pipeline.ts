@@ -109,6 +109,7 @@ export function formatWorldPages(world: WorldPageState[]): string {
       if (content.removed?.names.length) {
         lines.push(`Never called: ${content.removed.names.join(", ")}`);
       }
+      if (content.retired?.length) lines.push(`Renamed from: ${content.retired.join(", ")}`);
       if (content.summary) lines.push(`Summary: ${content.summary}`);
       for (const fact of content.facts) {
         if (!fact.supersededIn) lines.push(`#${fact.id} ${fact.text}`);

@@ -48,6 +48,7 @@ function introduces(name: string): WorldUpdate {
         supersededFacts: [],
         holder: null,
         holderGone: false,
+        nameRevealed: false,
         related: [],
         summary: "",
         openThreads: [],
