@@ -33,6 +33,9 @@ conventions.
   transcripts, and `campaignChatTools` adds `proposeChanges` for the web pane.
   `answerCampaignQuestion` answers a conversation for Discord and turns
   provider failures into short replies. Free of worker env like `ai/`.
+  Libby's failure replies (`CHAT_REPLIES`) live in `chat/replies.ts`, also
+  exported as `@rainbot/worker/chat/replies`: it imports nothing, so the web
+  app's browser code shares them with the Discord bot.
 - `scripts/evaluate-inference.ts` — standalone ledger/recap/title pipeline harness.
 - `eval/` (code in `src/eval/`) — fixture sessions, a database-free runner and
   automatic checks for the ledger, recap, title, world update and recap links.

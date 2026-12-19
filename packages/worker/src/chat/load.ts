@@ -26,9 +26,6 @@ import {
   type SessionViewMaterial,
 } from "./campaign-chat.ts";
 
-export const NO_CHAT_MODEL_MESSAGE =
-  "Libby can't answer questions yet: no AI model is set up for Ask Libby.";
-
 export interface CampaignChat {
   model: LanguageModelSettings;
   system: SystemModelMessage[];

@@ -10,6 +10,7 @@
   import { askLibby, saveWidth, PANE_MIN } from "$lib/ask-libby.svelte";
   import type { ProposedWorldEdit } from "$lib/world-edit";
   import type { WorldPageKind } from "@rainbot/db";
+  import { chatReplyForError } from "@rainbot/worker/chat/replies";
 
   // One conversation per campaign, kept while the person moves between its
   // pages. Each question is sent with the page they are on, so "this page"
@@ -219,7 +220,7 @@
       <div class="message assistant"><p class="thinking">Libby searches the mirrorways…</p></div>
     {/if}
     {#if chat.error}
-      <p class="error">Something went wrong. Please try again.</p>
+      <p class="error" role="alert">{chatReplyForError(chat.error)}</p>
     {/if}
   </div>
 

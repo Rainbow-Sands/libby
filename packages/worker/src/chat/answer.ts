@@ -2,24 +2,9 @@ import { getCampaignAccess } from "@rainbot/db";
 import { APICallError, RetryError, generateText, type ModelMessage } from "ai";
 import { CHAT_STOP, campaignReadTools } from "./campaign-chat.ts";
 import { loadCampaignChat } from "./load.ts";
+import { CHAT_REPLIES } from "./replies.ts";
 
 export type CampaignAnswer = { ok: true; text: string } | { ok: false; message: string };
-
-// Libby's replies when she can't answer, in her own voice: these go straight
-// to the person who asked, in Discord.
-export const CHAT_REPLIES = {
-  forbidden: "I keep this campaign's records for its members only.",
-  noCampaign: "I can't find that campaign's shelf in the Mirrorways anymore.",
-  noModel:
-    "My mirrors are quiet: no AI model is set up for Ask Libby yet, so I can't answer questions. Once one is chosen under Admin › AI providers, ask me again.",
-  empty: "I searched the stacks but came back empty-handed. Try asking another way.",
-  rateLimited:
-    "So many questions at once that my mirrors have fogged over. Give me a minute and ask again.",
-  refused:
-    "My model provider turned me away, most likely over its API key, so I can't answer right now. Once the key under Admin › AI providers is sorted, ask me again.",
-  unreachable:
-    "I couldn't reach my model through the mirrors just now. Try again in a little while.",
-} as const;
 
 // Answers a conversation about a campaign outside the web app, where wiki
 // fixes can't be shown for review: the same prompt, model and reading tools as

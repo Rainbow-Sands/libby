@@ -1,6 +1,8 @@
 import { error, json } from "@sveltejs/kit";
 import { getCampaignAccess } from "@rainbot/db";
 import {
+  APICallError,
+  RetryError,
   convertToModelMessages,
   createUIMessageStreamResponse,
   streamText,
@@ -8,13 +10,27 @@ import {
   type UIMessage,
 } from "ai";
 import {
+  CHAT_REPLIES,
   CHAT_STOP,
-  NO_CHAT_MODEL_MESSAGE,
   campaignChatTools,
+  chatErrorMessage,
   loadCampaignChat,
   parseChatContext,
+  type ChatReplyCode,
 } from "@rainbot/worker/chat";
 import type { RequestHandler } from "./$types";
+
+// A failure before the answer starts: Libby's reply and its code, which the
+// chat pane shows. Never the underlying error.
+function failure(code: ChatReplyCode, status: number): Response {
+  return json({ code, message: CHAT_REPLIES[code] }, { status });
+}
+
+const LOAD_FAILURES = {
+  forbidden: ["forbidden", 403],
+  "no-campaign": ["noCampaign", 404],
+  "no-model": ["noModel", 503],
+} as const satisfies Record<string, readonly [ChatReplyCode, number]>;
 
 export const POST: RequestHandler = async ({ params, locals, request }) => {
   if (!locals.user) throw error(401, "You must be logged in.");
@@ -35,9 +51,8 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     canAccess: getCampaignAccess(params.id, userId).then((access) => access.canAccess),
   });
   if (!loaded.ok) {
-    if (loaded.reason === "forbidden") throw error(403, "You cannot view this campaign.");
-    if (loaded.reason === "no-campaign") throw error(404, "Campaign not found.");
-    throw error(503, NO_CHAT_MODEL_MESSAGE);
+    const [code, status] = LOAD_FAILURES[loaded.reason];
+    return failure(code, status);
   }
   const { chat } = loaded;
 
@@ -48,6 +63,9 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     loadSession: chat.loadSession,
     cast: chat.cast,
   });
+  // Errors from the model call, as opposed to a tool's: those reach the pane
+  // as one of Libby's replies.
+  const failed = new WeakSet<object>();
   const result = streamText({
     model: chat.model.model,
     system: chat.system,
@@ -56,9 +74,26 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     stopWhen: CHAT_STOP,
     providerOptions: chat.model.providerOptions,
     temperature: chat.model.temperature,
+    // The model call itself failed. The provider's error can carry the whole
+    // request, so only its message goes to the log.
+    onError: ({ error: cause }) => {
+      if (typeof cause === "object" && cause !== null) failed.add(cause);
+      const logged =
+        APICallError.isInstance(cause) || RetryError.isInstance(cause) ? cause.message : cause;
+      console.error(`[chat] Ask Libby failed for campaign ${params.id}:`, logged);
+    },
   });
 
   return createUIMessageStreamResponse({
-    stream: toUIMessageStream({ stream: result.stream, sendReasoning: true }),
+    stream: toUIMessageStream({
+      stream: result.stream,
+      sendReasoning: true,
+      // Never an error's own text, which can carry the request or a key: a
+      // failed model call gets Libby's reply, a failed tool a plain line.
+      onError: (cause) =>
+        typeof cause === "object" && cause !== null && failed.has(cause)
+          ? chatErrorMessage(cause)
+          : "An error occurred.",
+    }),
   });
 };
