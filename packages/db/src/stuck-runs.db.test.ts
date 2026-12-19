@@ -6,7 +6,7 @@ import type { AiWaitReason } from "./domain.ts";
 import { JOB_QUEUES, startJobQueue } from "./jobs.ts";
 import { waitProcessingRun } from "./processing-runs.ts";
 import { listSessionProblems } from "./session-problems.ts";
-import { waitSpeakerDetection } from "./speakers.ts";
+import { saveSpeakerAssignments, waitSpeakerDetection } from "./speakers.ts";
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
 import { finishClosingSession, markSegmentReady } from "./recording.ts";
@@ -1036,5 +1036,60 @@ describe("session and run lock order (Postgres)", () => {
     // Both see the session no longer recording.
     expect(await beat).toBe(false);
     expect(await registration).toMatch(/no longer accepting/);
+  });
+
+  it("J: confirming speakers takes a run that changed before the session again", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "transcribing",
+      runStatus: "transcribing",
+      startedHoursAgo: 5,
+      updatedHoursAgo: 3,
+    });
+    const nextRunId = randomUUID();
+    await db.execute(sql`insert into processing_runs (id, session_id, kind, status)
+      values (${nextRunId}, ${sessionId}, 'retranscription', 'transcribing')`);
+    // A writer holding the next run, which then updates the session.
+    const nextGo = gate();
+    const nextLocked = gate();
+    const nextWriter = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${nextRunId} for update`);
+      nextLocked.open();
+      await nextGo.opened;
+      await tx.execute(
+        sql`update sessions set title = 'Into the Mirrorways' where id = ${sessionId}`,
+      );
+    });
+    await nextLocked.opened;
+    // Something holding the run the confirm reads first.
+    const firstGo = gate();
+    const firstLocked = gate();
+    const firstHolder = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for update`);
+      firstLocked.open();
+      await firstGo.opened;
+    });
+    await firstLocked.opened;
+    // The session moving to the next run while the confirm waits.
+    const moveGo = gate();
+    const moveLocked = gate();
+    const move = db.transaction(async (tx) => {
+      await tx.execute(
+        sql`update sessions set active_run_id = ${nextRunId} where id = ${sessionId}`,
+      );
+      moveLocked.open();
+      await moveGo.opened;
+    });
+    await moveLocked.opened;
+    const confirm = saveSpeakerAssignments(sessionId, [], true);
+    await pause(200);
+    firstGo.open();
+    await firstHolder;
+    await pause(200);
+    moveGo.open();
+    await move;
+    await pause(300);
+    nextGo.open();
+    const results = await Promise.allSettled([nextWriter, confirm]);
+    expect(outcomes(results)).toEqual(["ok", "ok"]);
   });
 });

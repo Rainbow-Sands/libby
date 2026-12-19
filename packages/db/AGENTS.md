@@ -400,19 +400,24 @@ and run lock order", pins each pairing that once did):
 
 - **Holding a run:** lock the run `FOR UPDATE` first, in a statement of its
   own, then touch the session with nothing stronger than `FOR NO KEY UPDATE`
-  (a plain `UPDATE` that leaves the key alone is that). `failRun` (and the
-  transcription barrier, which locks the run before calling it),
+  (a plain `UPDATE` that leaves the key alone is that). Anything that
+  reaches `failRun` or the transcription barrier without taking a session
+  lock first complies, since both lock the run before the session; for
+  example `markSegmentAudioFailed`, `completeSegmentTranscription`,
+  `failSegmentTranscription`, `failSpeakerDetection`,
+  `claimAggregationIfReady`, `failProcessingRun`,
   `storeAggregatedTranscript`, `completeProcessingRun`,
-  `finishClosingSession`, `completeSpeakerDetection`,
-  `completeTrackSplit`, `exhaustTrackSplit`, `reconcilePendingJobs`,
-  `restartStuckRun` (the run alone, then its query with
-  `{ of: processingRuns }`), `stopLostRecording` (the run, then the session
-  `FOR NO KEY UPDATE`, which still holds off the bot's heartbeat and clip
-  registration) and `saveSpeakerAssignments` (the active run it read, then
-  the session `FOR NO KEY UPDATE`, reading again if the active run changed)
-  all do.
-- **Starting a run** (`startFailedTranscriptionRetry`,
-  `startTranscriptRegeneration`, `startInferenceRegeneration`,
+  `finishClosingSession`, `completeSpeakerDetection`, `completeTrackSplit`,
+  `exhaustTrackSplit` and `reconcilePendingJobs`. `restartStuckRun` locks
+  the run alone, then runs its query with `{ of: processingRuns }`.
+  `stopLostRecording` locks the run, then the session `FOR NO KEY UPDATE`,
+  which still holds off the bot's heartbeat and clip registration.
+  `saveSpeakerAssignments` locks the active run it read, then the session
+  `FOR NO KEY UPDATE`, each try in a savepoint: when the active run changed,
+  rolling the savepoint back releases its locks before it tries again with
+  the new run.
+- **Starting a run** (for example `startFailedTranscriptionRetry`,
+  `startTranscriptRegeneration`, `startInferenceRegeneration` and
   `startSpeakerReaggregation`): lock the session `FOR UPDATE` first, and lock
   no existing run after it (the barrier on the run it just inserted is
   fine: nothing else can see that run yet). `deleteSession` locks the
