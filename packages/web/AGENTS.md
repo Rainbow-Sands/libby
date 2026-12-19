@@ -324,9 +324,11 @@ Paddle.js and opens it. On `checkout.completed` the page goes to
 webhook does the same, and whichever is second changes nothing. "Manage
 subscription" is a link to `/account/billing-portal`, which redirects to a
 fresh Paddle customer portal session, so `form-action` stays `'self'`.
-`kit.csp` allows Paddle.js (`script-src` cdn.paddle.com; `style-src` its CDN
-stylesheet and one inline style hash; `frame-src` buy.paddle.com and
-sandbox-buy.paddle.com). Prices show before tax with `TAX_NOTE`. Pages:
+Only while billing is configured, `hooks.server.ts` adds Paddle.js's sources
+to each page's policy (`allowPaddle` in `$lib/server/csp`: `script-src`
+cdn.paddle.com; `style-src` its CDN stylesheet and one inline style hash;
+`frame-src` buy.paddle.com and sandbox-buy.paddle.com); without Paddle the
+policy names no third-party origin but Google Fonts. Prices show before tax with `TAX_NOTE`. Pages:
 `/run-a-game`, `/account`, `/campaigns/[id]/sponsor`, the admin Members page
 (give months, free access, audit trail) and `POST /billing/webhook`.
 `CampaignStanding.svelte` shows the trial or pause on the campaign page.
@@ -420,8 +422,8 @@ sandbox-buy.paddle.com). Prices show before tax with `TAX_NOTE`. Pages:
   to `{@html}` directly.
 - Every page is sent a Content-Security-Policy from `kit.csp` in
   `svelte.config.js` (nonce mode for SSR pages). Scripts, fetches and SSE are
-  same-origin only; the only external origins are Google Fonts and Paddle.js
-  (see Billing). Adding a new
+  same-origin only; the only external origins are Google Fonts and, while
+  billing is configured, Paddle.js (see Billing). Adding a new
   external origin, inline `<script>`, or `eval` needs a matching directive
   change. `hooks.client.ts` sets zod to `jitless` so it does not probe
   `new Function()` (which the policy refuses).
