@@ -89,8 +89,12 @@ for workspace-wide conventions.
   panel, so the two never show together. With the panel showing, the recap,
   transcript and World changes tabs don't repeat that Libby couldn't finish.
   A finished session whose world update gave up says so in its World changes
-  tab (`WORLD_UPDATE_FAILED_TEXT`), promising nothing: only a recap rewrite
-  or a site admin running it again puts it back. "Libby couldn't reach its AI service" as a failure
+  tab (`WORLD_UPDATE_FAILED_TEXT`), and the world index and the campaign
+  page's World card say the same (`emptyWorldNote`): Libby is aware of it and
+  looking into it (`/admin/failures` lists it for site admins), and the
+  session's recap and transcript are safe. It promises no time and offers the
+  DM no retry: only a recap rewrite or a site admin's Run again (in the
+  session menu or on `/admin/failures`, the same label in both) puts it back. "Libby couldn't reach its AI service" as a failure
   reason now only fits runs that failed before outage holds, or dropped
   connections that used up their retries; work held through an outage or for
   a busy provider past `AI_OUTAGE_MAX_HOLD_HOURS` fails with its own reason.

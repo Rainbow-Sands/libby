@@ -625,7 +625,10 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
         campaignName: campaigns.name,
         reason: processingRuns.waitingFor,
         detail: processingRuns.error,
-        since: processingRuns.waitingSince,
+        since:
+          sql<Date | null>`coalesce(${processingRuns.waitingReasonSince}, ${processingRuns.waitingSince})`.mapWith(
+            processingRuns.waitingSince,
+          ),
       })
       .from(processingRuns)
       .innerJoin(sessions, eq(sessions.activeRunId, processingRuns.id))
@@ -642,7 +645,10 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
         campaignName: campaigns.name,
         reason: worldUpdates.waitingFor,
         detail: worldUpdates.error,
-        since: worldUpdates.waitingSince,
+        since:
+          sql<Date | null>`coalesce(${worldUpdates.waitingReasonSince}, ${worldUpdates.waitingSince})`.mapWith(
+            worldUpdates.waitingSince,
+          ),
       })
       .from(worldUpdates)
       .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))

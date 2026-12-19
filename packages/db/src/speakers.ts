@@ -183,6 +183,7 @@ export async function completeSpeakerDetection(
         status: "transcribing",
         waitingFor: null,
         waitingSince: null,
+        waitingReasonSince: null,
         error: null,
         updatedAt: new Date(),
       })

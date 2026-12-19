@@ -195,10 +195,13 @@ export function sessionProgressNote(status: SessionStatus): string {
 // its own, so it says so rather than promising one. When the session page's
 // failure panel already says Libby couldn't finish, the tab doesn't repeat it.
 // The World changes tab for a finished session whose world update gave up,
-// unless a recap rewrite is about to put it back (failedWorldNote). Only that
-// or a site admin's retry puts it back in the chain, so it promises nothing.
+// unless a recap rewrite is about to put it back (failedWorldNote). Like a
+// failed session (FAILURE_NEXT), it says Libby is aware of it and looking into
+// it, which /admin/failures backs: it lists the failed update for site
+// admins, with Run again. It promises no time and says the recap and
+// transcript are safe, since a world update never touches them.
 export const WORLD_UPDATE_FAILED_TEXT =
-  "Libby couldn't add this session to the world, so it hasn't changed the world.";
+  "Libby couldn't add this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.";
 
 export function recapEmptyText(status: SessionStatus, failureShown = false): string {
   switch (status) {
@@ -277,13 +280,13 @@ export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): 
     // or one slower to answer than its timeout: both wait under these
     // reasons, so the words fit either.
     case "transcription_busy":
-      return "Libby's transcription service is busy or answering slowly right now. She'll keep trying for a while and pick this back up as soon as it answers.";
+      return "Libby's transcription service is busy or answering slowly right now. Libby will keep trying for a while and pick this back up as soon as it answers.";
     case "diarization_busy":
-      return "Libby's speaker detection service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.";
+      return "Libby's speaker detection service is busy or answering slowly right now. Libby will keep trying and pick this back up as soon as it answers.";
     case "recaps_busy":
       return status === "done"
-        ? "Libby's AI service is busy or answering slowly right now. She'll keep trying and add this session to the world as soon as it answers."
-        : "Libby's AI service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.";
+        ? "Libby's AI service is busy or answering slowly right now. Libby will keep trying and add this session to the world as soon as it answers."
+        : "Libby's AI service is busy or answering slowly right now. Libby will keep trying and pick this back up as soon as it answers.";
   }
 }
 
@@ -350,7 +353,7 @@ export function worldRetryBlockedMessage(
         ? "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed."
         : "Libby will add this session to the world once the regeneration finishes.";
     }
-    return "Libby is regenerating this session. If the world update is still failed once that finishes, run it again from the session menu.";
+    return "Libby is regenerating this session. If the world update is still failed once that finishes, use Run again in the session menu.";
   }
   if (session.status === "failed") {
     return "Libby couldn't finish this session, so it can't add it to the world.";

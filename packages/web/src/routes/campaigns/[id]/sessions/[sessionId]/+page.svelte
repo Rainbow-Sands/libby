@@ -322,7 +322,10 @@
             {/if}
             {#if data.canRetryWorldUpdate}
               <form method="POST" action="?/retryWorldUpdate">
-                <button type="submit" disabled={busy}>Run world update again</button>
+                <!-- "Run again", as on the admin failures page; the hint says what runs. -->
+                <button type="submit" disabled={busy} aria-label="Run again: world update"
+                  >Run again<span class="hint">World update</span></button
+                >
               </form>
             {/if}
             {#if data.canRegenerate && data.failedTranscriptions > 0}
@@ -834,6 +837,11 @@
   .menu button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
+  }
+  .menu button .hint {
+    display: block;
+    font-size: 0.82rem;
+    color: var(--ink-soft);
   }
   .menu button.danger {
     color: var(--accent-bright);

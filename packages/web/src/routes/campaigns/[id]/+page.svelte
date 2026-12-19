@@ -2,6 +2,7 @@
   import type { PageData } from "./$types";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
+  import WorldEmptyNote from "$lib/components/WorldEmptyNote.svelte";
   import { avatarHref, worldPageHref } from "$lib/world";
   import { sessionState, sessionTitle, sessionWaitSummary } from "$lib/sessions";
   import { page } from "$app/state";
@@ -190,11 +191,10 @@
             <a href="/campaigns/{data.campaign.id}/world">Explore →</a>
           {/if}
         </div>
-        {#if data.world.total === 0}
-          <p class="empty">
-            The world wiki fills in from the session recaps. Its first pages appear after the next
-            session finishes.
-          </p>
+        {#if data.world.empty}
+          <div class="world-empty">
+            <WorldEmptyNote note={data.world.empty} campaignId={data.campaign.id} />
+          </div>
         {:else}
           <div class="world">
             {#each tiles as tile (tile.label)}
@@ -412,6 +412,14 @@
     font-size: 0.95rem;
   }
   .box .empty {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+  .world-empty {
+    display: grid;
+    gap: 0.5rem;
+  }
+  .world-empty :global(.empty) {
     margin: 0;
     font-size: 0.95rem;
   }

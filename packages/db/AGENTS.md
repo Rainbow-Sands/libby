@@ -73,7 +73,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   hold's give-up clock: an ordinary failure ends the wait's reason
   (`interruptProcessingRunWait`, `recordProcessingRunError`) but keeps it,
   and only getting past the hold (`clearProcessingRunWait`) or the run ending
-  clears it.
+  clears it. It also stays put when the reason changes, so work moving
+  between reasons (a 503 during a model swap, then 429s) still gives up.
+  `waiting_reason_since` (on both tables) restarts with each new reason and
+  is cleared with the reason; `listAiSettingsWaits` gives it as `since`
+  (falling back to `waiting_since` for holds from before it), for the
+  failures page's "waiting since".
 - `ai-outages.ts` — providers Libby cannot reach (`ai_outages`, one row per
   provider and job, since each job asks a different endpoint): records an
   outage once, claims probes one worker at a time, ends it, and lists them

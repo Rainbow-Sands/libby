@@ -1,7 +1,11 @@
 import type { AiWaitReason, WorldProgress } from "@rainbot/db";
 
-// A piece of the world index's empty-state text: words, or a link to a session.
-export type EmptyWorldPart = string | { sessionId: string; label: string; tab?: "world" };
+// A piece of the world index's empty-state text: words, a link to a session,
+// or a link to another page (the admin failures page).
+export type EmptyWorldPart =
+  | string
+  | { sessionId: string; label: string; tab?: "world" }
+  | { href: string; label: string };
 
 export interface EmptyWorldNote {
   // One paragraph each, for everyone in the campaign.
@@ -11,15 +15,17 @@ export interface EmptyWorldNote {
 }
 
 const FILLS_IN = "The world fills in as sessions are recapped.";
+const AWARE = "Libby is aware of this and looking into it.";
 
-// What the world index says while it has no pages, true to where the world
-// chain is (getWorldProgress): writing its first session, held, failed, or
-// waiting for a session to be recapped. A failed update doesn't stop the
-// chain, so Libby says later sessions still add pages. Like the World changes
-// tab's WORLD_UPDATE_FAILED_TEXT, a failed update promises nothing and never
-// says anyone is looking into it: only a recap rewrite or a site admin's
-// Retry world update (in the session menu) puts it back, so only admins hear
-// about the retry. That constant speaks of "this session", so the index keeps
+// What the world index and the campaign page's World card say while the world
+// has no pages, true to where the world chain is (getWorldProgress): writing
+// its first session, held, failed, or waiting for a session to be recapped. A
+// failed update doesn't stop the chain, so Libby says later sessions still
+// add pages. Like the World changes tab's WORLD_UPDATE_FAILED_TEXT, a failed
+// update says Libby is aware of it and looking into it (site admins see it on
+// /admin/failures) and that the session's recap and transcript are safe. Only
+// site admins hear about the retry: Run again, in the session menu or on the
+// failures page. That constant speaks of "this session", so the index keeps
 // its own sentence naming the session.
 export function emptyWorldNote(input: {
   progress: WorldProgress;
@@ -47,13 +53,17 @@ export function emptyWorldNote(input: {
   }
   if (failed.length) {
     const names = joinParts(failed.map((update) => session(update.sessionId, "world")));
+    const safe =
+      failed.length === 1
+        ? "Its recap and transcript are safe."
+        : "Their recaps and transcripts are safe.";
     lines.push(
       writing
-        ? ["Libby couldn't add ", ...names, " to the world."]
+        ? ["Libby couldn't add ", ...names, ` to the world. ${AWARE} ${safe}`]
         : [
             "Libby couldn't add ",
             ...names,
-            " to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
+            ` to the world, so it has no pages yet. ${AWARE} ${safe} Sessions recapped from here on will still add their pages.`,
           ],
     );
   }
@@ -71,17 +81,15 @@ export function emptyWorldNote(input: {
   const retryable = failed.filter((update) => update.retry === "available");
   const adminLine: EmptyWorldPart[] | null =
     isAdmin && retryable.length
-      ? retryable.length === 1
-        ? [
-            "You can try again with Retry world update in ",
-            session(retryable[0]!.sessionId),
-            "'s menu.",
-          ]
-        : [
-            "You can try again with Retry world update in the menu of ",
-            ...joinParts(retryable.map((update) => session(update.sessionId))),
-            ".",
-          ]
+      ? [
+          "You can use Run again in ",
+          ...(retryable.length === 1
+            ? [session(retryable[0]!.sessionId), "'s menu"]
+            : ["the menu of ", ...joinParts(retryable.map((update) => session(update.sessionId)))]),
+          " or on the ",
+          { href: "/admin/failures", label: "failures page" },
+          ".",
+        ]
       : null;
   return { lines, adminLine };
 }
@@ -114,20 +122,20 @@ function heldLine(session: EmptyWorldPart, reason: AiWaitReason): EmptyWorldPart
     case "recaps_no_model":
       return [
         ...lead,
-        ": no model is set up for recaps. She'll pick it back up as soon as one is.",
+        ": no model is set up for recaps. Libby will pick it back up as soon as one is.",
       ];
     case "recaps_unreachable":
       return [
         ...lead,
-        ": she can't reach the service that adds sessions to the world right now. She'll keep trying and pick this back up as soon as it answers.",
+        ": she can't reach the service that adds sessions to the world right now. Libby will keep trying and pick this back up as soon as it answers.",
       ];
     case "recaps_busy":
       return [
         ...lead,
-        ": her AI service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.",
+        ": her AI service is busy or answering slowly right now. Libby will keep trying and pick this back up as soon as it answers.",
       ];
     default:
-      return [...lead, ". She'll pick it back up by herself."];
+      return [...lead, ". Libby will pick it back up."];
   }
 }
 
