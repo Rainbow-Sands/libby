@@ -33,7 +33,7 @@ import {
   restoreRecapLinks,
   type RecapLinkSnapshot,
 } from "./recap-link-store.ts";
-import { correctSpellings, type SpellingFix } from "./spelling.ts";
+import { correctSpellings } from "./spelling.ts";
 import { nameKey } from "./world-links.ts";
 import {
   bindWorldEditSessions,
@@ -576,6 +576,22 @@ async function applyWorldEditIn(
 
   // A spelling fix rewrites recaps the same way every time, so their links
   // can follow it; read them before the text they match changes.
+  // Locked first, so a linking run that commits meanwhile is either seen
+  // here or waits for the edit, and never has its links overwritten by
+  // links read before it.
+  if (planned.recaps.length) {
+    await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(
+        inArray(
+          sessions.id,
+          planned.recaps.map((recap) => recap.sessionId),
+        ),
+      )
+      .orderBy(asc(sessions.id))
+      .for("update");
+  }
   const linksBefore = planned.spelling.length
     ? await currentRecapLinks(
         tx,
@@ -901,32 +917,7 @@ export async function listWorldCorrections(campaignId: string): Promise<string[]
   return rows.map((row) => row.note);
 }
 
-// The spelling fixes of every applied edit not undone, oldest first. Stored
-// session ledgers and world change records are never rewritten, so readers
-// apply these when they show them.
-export async function listSpellingFixes(
-  campaignId: string,
-  queryable: Queryable = db,
-): Promise<SpellingFix[]> {
-  const rows = await queryable
-    .select({ changes: worldEdits.changes })
-    .from(worldEdits)
-    .where(
-      and(
-        eq(worldEdits.campaignId, campaignId),
-        isNull(worldEdits.undoneAt),
-        sql`${worldEdits.changes} @> '[{"op":"correctSpelling"}]'::jsonb`,
-      ),
-    )
-    .orderBy(asc(worldEdits.createdAt));
-  return rows.flatMap((row) =>
-    row.changes.flatMap((change) =>
-      change.op === "correctSpelling" && change.wrong.trim() && change.right.trim()
-        ? [{ wrong: change.wrong.trim(), right: change.right.trim() }]
-        : [],
-    ),
-  );
-}
+export { listSpellingFixes } from "./spelling-fixes.ts";
 
 export interface WorldPageHistory {
   slug: string;

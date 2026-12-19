@@ -119,6 +119,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`correctSessionWorldChangesSpelling`: each page's change and the update's
   report, whose name corrections keep what was heard and drop out once a fix
   makes the name the same as it).
+- `spelling-fixes.ts` — `listSpellingFixes`, the spelling fixes of applied
+  edits not undone, oldest first.
 - `world-edit-store.ts` — holds Libby's proposals (`world_edit_proposals`, purged a day
   after they are made, applied or not, each time a new one is held),
   applies a held proposal by id in one transaction with a snapshot for undo, undoes it while nothing newer has
@@ -258,11 +260,16 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   page kept, and undo moves them back. A spelling fix carries a recap's links
   over at once (`carryRecapLinks`: each phrase respelled, its occurrence
   counted again, its page kept) when it is the only thing that changed the
-  recap, and undo puts the old links back. A linking run that finishes after
-  its recap changed keeps the links that still hold in the current text and
-  whose page still exists (`rebaseRecapLinks`), as a `rebased` run the next
-  step links again, unless the current text already has links of its own; a
-  late failure is not recorded.
+  recap, and undo puts the old links back. The edit locks those sessions
+  before reading their links, so a linking run committing meanwhile is never
+  overwritten. A linking run that finishes after its recap changed is moved
+  onto the current text: carried exactly when the campaign's spelling fixes
+  turn the text it linked into the current one, and otherwise keeping only
+  the links whose phrase the field still holds as often as it did
+  (`rebaseRecapLinks`), as a `rebased` run the next step links again. Links
+  to pages that no longer exist are dropped, links the current text already
+  has are kept, and a late failure is not recorded. Links shown under a
+  failed run are carried too, as `rebased`.
 - `world_edits` records each applied hand edit with a snapshot of every row
   it touched. Undo restores the snapshot and is refused once a world update
   or a later edit has written. `world_edits.pages` keeps what the edit did to

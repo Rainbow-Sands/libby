@@ -353,15 +353,26 @@ export function carryRecapLinks<T extends RecapLink>(
 }
 
 // The links worked out for an older text of a recap that still hold in the
-// text it has now: the field is still there and still has the phrase as many
-// times as the link counts.
+// text it has now: the field is still there and holds the phrase as many
+// times as it did, so the occurrence a link counts is the same mention as
+// far as the text can tell. A phrase that now appears more or less often may
+// mean someone else at that occurrence, so its links are dropped.
 export function rebaseRecapLinks<T extends RecapLink>(
-  sections: RecapSections,
+  before: RecapSections,
+  now: RecapSections,
   links: readonly T[],
 ): T[] {
-  const fields = new Map(recapLinkFields(sections).map((entry) => [entry.field, entry.text]));
+  const oldFields = new Map(recapLinkFields(before).map((entry) => [entry.field, entry.text]));
+  const newFields = new Map(recapLinkFields(now).map((entry) => [entry.field, entry.text]));
   return links.filter((link) => {
-    const text = fields.get(link.field);
-    return text !== undefined && recapLinkIndex(text, link.phrase, link.occurrence) >= 0;
+    const old = oldFields.get(link.field);
+    const text = newFields.get(link.field);
+    if (old === undefined || text === undefined) return false;
+    const count = phraseIndexes(text, link.phrase).length;
+    return (
+      link.occurrence >= 1 &&
+      link.occurrence <= count &&
+      count === phraseIndexes(old, link.phrase).length
+    );
   });
 }

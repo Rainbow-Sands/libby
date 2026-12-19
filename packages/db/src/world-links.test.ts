@@ -61,10 +61,11 @@ describe("carryRecapLinks", () => {
 });
 
 describe("rebaseRecapLinks", () => {
-  it("keeps links whose field still has the phrase as often as they count", () => {
-    const sections = recap("Rusk met Rusk's brother.", "At the docks.");
+  it("keeps links whose field still has the phrase as often as it did", () => {
+    const before = recap("Rusk met Rusk's brother at dawn.", "At the docks.");
+    const now = recap("At dawn, Rusk met Rusk's brother.", "Still at the docks.");
     expect(
-      rebaseRecapLinks(sections, [
+      rebaseRecapLinks(before, now, [
         link("Rusk"),
         link("Rusk", 2),
         link("Rusk", 3),
@@ -72,5 +73,11 @@ describe("rebaseRecapLinks", () => {
         link("docks", 1, "openThreads.0"),
       ]),
     ).toEqual([link("Rusk"), link("Rusk", 2), link("docks", 1, "leftOff")]);
+  });
+
+  it("drops links to a phrase that now appears more or less often", () => {
+    const before = recap("Rusk met the Widow.");
+    const now = recap("Rusk met Rusk's brother and the Widow.");
+    expect(rebaseRecapLinks(before, now, [link("Rusk"), link("Widow")])).toEqual([link("Widow")]);
   });
 });

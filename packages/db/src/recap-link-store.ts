@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
+import { listSpellingFixes } from "./spelling-fixes.ts";
+import { correctSpellings } from "./spelling.ts";
 import {
   sessions,
   worldPages,
@@ -74,16 +76,20 @@ export interface StoredRecapLink extends RecapLink {
 }
 
 // Replaces a session's links. When the recap changed while it was being
-// linked, the links that still hold in the text it has now are kept, marked
-// rebased so the next step links the new text, unless the new text already
-// has links of its own (a spelling fix carries them over). Returns what it did.
+// linked, the links are moved onto the text it has now: exactly, when the
+// campaign's spelling fixes turn the text that was linked into the text it
+// has (a correction landed meanwhile), and otherwise by keeping the links
+// that still hold, marked rebased so the next step links the new text. Either
+// way the new text keeps any links of its own (a correction carries them
+// over), and links to pages that no longer exist are dropped. Returns what it
+// did.
 export async function recordRecapLinks(
   campaignId: string,
   sessionId: string,
   recapHash: string,
   sections: RecapSections,
   links: StoredRecapLink[],
-): Promise<"linked" | "rebased" | "kept"> {
+): Promise<"linked" | "carried" | "rebased" | "kept"> {
   return db.transaction(async (tx) => {
     const [session] = await tx
       .select({
@@ -97,14 +103,21 @@ export async function recordRecapLinks(
       .for("update", { of: sessions });
     if (!session?.recapSections) return "kept";
     if (session.hash === recapHash) {
-      await replaceRecapLinks(tx, sessionId, sections, links);
+      await replaceRecapLinks(tx, [{ sessionId, sections, links }]);
       await upsertRun(tx, { sessionId, campaignId, recapHash, status: "done", error: null });
       return "linked";
     }
     if (session.runHash === session.hash) return "kept";
 
     const now = session.recapSections.sections;
-    const candidates = rebaseRecapLinks(now, links);
+    const fixes = await listSpellingFixes(campaignId, tx);
+    const carried = carryRecapLinks(
+      sections,
+      now,
+      links,
+      (text) => correctSpellings(text, fixes).text,
+    );
+    const candidates = carried ?? rebaseRecapLinks(sections, now, links);
     const pageIds = [...new Set(candidates.map((link) => link.pageId))];
     const pages = pageIds.length
       ? await tx
@@ -113,30 +126,38 @@ export async function recordRecapLinks(
           .where(and(eq(worldPages.campaignId, campaignId), inArray(worldPages.id, pageIds)))
       : [];
     const existing = new Set(pages.map((page) => page.id));
-    const rebased = candidates.filter((link) => existing.has(link.pageId));
-    await replaceRecapLinks(tx, sessionId, now, rebased);
+    const kept = candidates.filter((link) => existing.has(link.pageId));
+    await replaceRecapLinks(tx, [{ sessionId, sections: now, links: kept }]);
     await upsertRun(tx, {
       sessionId,
       campaignId,
       recapHash: session.hash,
-      status: "rebased",
+      status: carried ? "done" : "rebased",
       error: null,
     });
-    return "rebased";
+    return carried ? "carried" : "rebased";
   });
 }
 
+// Replaces the links of each session with one delete and one insert.
 async function replaceRecapLinks(
   tx: Pick<typeof db, "insert" | "delete">,
-  sessionId: string,
-  sections: RecapSections,
-  links: (StoredRecapLink & { id?: string })[],
+  recaps: {
+    sessionId: string;
+    sections: RecapSections;
+    links: (StoredRecapLink & { id?: string })[];
+  }[],
 ): Promise<void> {
-  const sentences = recapLinkSentences(sections, links);
-  await tx.delete(worldRecapLinks).where(eq(worldRecapLinks.sessionId, sessionId));
-  if (!links.length) return;
-  await tx.insert(worldRecapLinks).values(
-    links.map((link, position) => ({
+  if (!recaps.length) return;
+  await tx.delete(worldRecapLinks).where(
+    inArray(
+      worldRecapLinks.sessionId,
+      recaps.map((recap) => recap.sessionId),
+    ),
+  );
+  const rows = recaps.flatMap(({ sessionId, sections, links }) => {
+    const sentences = recapLinkSentences(sections, links);
+    return links.map((link, position) => ({
       ...(link.id ? { id: link.id } : {}),
       sessionId,
       pageId: link.pageId,
@@ -145,8 +166,9 @@ async function replaceRecapLinks(
       occurrence: link.occurrence,
       position,
       sentence: sentences[position],
-    })),
-  );
+    }));
+  });
+  if (rows.length) await tx.insert(worldRecapLinks).values(rows);
 }
 
 // Records that a recap failed to link, only while it still reads as it did:
@@ -187,8 +209,8 @@ export interface RecapLinkSnapshot {
 
 type LinkQueryable = typeof db | DatabaseTransaction;
 
-// The links of each session that match its recap as it reads now (left out
-// when it has none, or only failed to link).
+// The links of each session that match its recap as it reads now, as the
+// readers show them (left out when it was never linked).
 export async function currentRecapLinks(
   tx: LinkQueryable,
   sessionIds: string[],
@@ -210,13 +232,7 @@ export async function currentRecapLinks(
     .from(sessions)
     .innerJoin(worldRecapLinkRuns, eq(worldRecapLinkRuns.sessionId, sessions.id))
     .leftJoin(worldRecapLinks, eq(worldRecapLinks.sessionId, sessions.id))
-    .where(
-      and(
-        inArray(sessions.id, sessionIds),
-        eq(worldRecapLinkRuns.recapHash, currentHash),
-        inArray(worldRecapLinkRuns.status, ["done", "rebased"]),
-      ),
-    )
+    .where(and(inArray(sessions.id, sessionIds), eq(worldRecapLinkRuns.recapHash, currentHash)))
     .orderBy(asc(worldRecapLinks.position));
   const snapshots = new Map<string, RecapLinkSnapshot>();
   for (const { sessionId, recapHash, status, ...link } of rows) {
@@ -243,6 +259,7 @@ export async function carryRecapLinksOver(
   correct: (text: string) => string,
 ): Promise<RecapLinkSnapshot[]> {
   const carried: RecapLinkSnapshot[] = [];
+  const replaced: Parameters<typeof replaceRecapLinks>[1] = [];
   const runs: (typeof worldRecapLinkRuns.$inferInsert)[] = [];
   for (const recap of recaps) {
     const links = carryRecapLinks(
@@ -254,16 +271,19 @@ export async function carryRecapLinksOver(
       correct,
     );
     if (!links) continue;
-    await replaceRecapLinks(tx, recap.links.sessionId, recap.after, links);
+    replaced.push({ sessionId: recap.links.sessionId, sections: recap.after, links });
     carried.push(recap.links);
     runs.push({
       sessionId: recap.links.sessionId,
       campaignId,
       recapHash: recap.writtenHash,
-      status: recap.links.status,
+      // Links shown under a failed run are kept, and the model gets another
+      // go at the corrected text.
+      status: recap.links.status === "failed" ? "rebased" : recap.links.status,
       error: null,
     });
   }
+  await replaceRecapLinks(tx, replaced);
   if (runs.length) {
     await tx
       .insert(worldRecapLinkRuns)
