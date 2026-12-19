@@ -33,9 +33,14 @@ for workspace-wide conventions.
   completes it moves to `?tab=transcript`.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
-  `loginHref(url)` (`$lib/login`), which is `/auth/login?returnTo=<path>`; the
-  callback returns there (same-site paths only). Login links built in the
-  browser pass `page.url`, so `#at-…` anchors survive sign-in.
+  `loginHref(url)` (`$lib/login`), which is Libby's login page
+  `/auth/login?returnTo=<path>`, never straight to Discord: the redirect can
+  end a form submission, and `form-action 'self'` blocks one that ends at
+  discord.com. Its button, and the "Log in" links people click, use
+  `discordLoginHref`, which is `/auth/discord?returnTo=<path>` and redirects
+  to Discord. The callback returns to that path (same-site paths only). Login
+  links built in the browser pass `page.url`, so `#at-…` anchors survive
+  sign-in.
 - `src/hooks.server.ts` — session cookie verification + theme injection.
 - `src/lib/server/` — `env.ts`, `session.ts` (HMAC cookie), `discord.ts` (OAuth).
 - `src/lib/components/`, `src/app.css`, `src/app.html`.
@@ -129,7 +134,9 @@ write access to that bucket.
   untrusted: its inputs include transcripts and member edits. Render it only
   through `$lib/markdown` (`renderMarkdown`, or `safeMarked` in
   `linked-markdown.ts`), which shows raw HTML as text and drops unsafe link
-  and image URLs. Never pass `marked` output to `{@html}` directly.
+  and image URLs. Images load only from https or the site itself (what
+  `img-src` allows); others show their alt text. Never pass `marked` output
+  to `{@html}` directly.
 - Every page is sent a Content-Security-Policy from `kit.csp` in
   `svelte.config.js` (nonce mode for SSR pages). Scripts, fetches and SSE are
   same-origin only; the only external origins are Google Fonts. Adding a new

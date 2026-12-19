@@ -86,6 +86,18 @@ export function safeUrl(raw: string): string | null {
   return /[:&%\\]/.test(schemePart) ? null : url;
 }
 
+// An image may load only from https or the site itself: the page's
+// Content-Security-Policy (img-src 'self' https: blob:) blocks the rest, which
+// would show as a broken image. safeUrl still allows http: and mailto: for
+// links, so images with those are dropped here and show their alt text.
+// http: is not upgraded to https: because that would fetch a URL nobody
+// wrote, from a host that may serve something else there or nothing at all.
+function imageUrl(raw: string): string | null {
+  const url = safeUrl(raw);
+  if (url === null || /^(?!https:)[a-z][a-z0-9+.-]*:/i.test(url)) return null;
+  return url;
+}
+
 export const safeMarked = new Marked({
   renderer: {
     html({ text }: Tokens.HTML | Tokens.Tag) {
@@ -100,7 +112,7 @@ export const safeMarked = new Marked({
     },
     image({ href, title, text, tokens }: Tokens.Image) {
       const alt = tokens ? this.parser.parseInline(tokens, this.parser.textRenderer) : text;
-      const url = safeUrl(href);
+      const url = imageUrl(href);
       if (url === null) return escapeHtml(alt);
       const titleAttribute = title ? ` title="${escapeHtml(title)}"` : "";
       return `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}"${titleAttribute}>`;

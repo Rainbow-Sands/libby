@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { loginHref } from "$lib/login";
+  import { discordLoginHref } from "$lib/login";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
 
   const status = $derived(page.status);
@@ -39,7 +39,7 @@
   {/if}
   <p class="actions">
     {#if !signedIn && (status === 401 || status === 403)}
-      <a class="btn" href={loginHref(page.url, { withHash: true })}>Log in with Discord</a>
+      <a class="btn" href={discordLoginHref(page.url, { withHash: true })}>Log in with Discord</a>
     {/if}
     {#if campaignId}
       <a class="btn" href="/campaigns/{campaignId}">Back to the campaign</a>
