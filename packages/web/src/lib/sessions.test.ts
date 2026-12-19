@@ -4,6 +4,7 @@ import {
   SESSION_STATUS_LABELS,
   STALLED_SUMMARY,
   findHint,
+  roomStepRow,
   failedRegenerationNote,
   hasRecordedSession,
   recapEmptyText,
@@ -687,5 +688,49 @@ describe("the transcript find bar's hint", () => {
     expect(findHint({ live: false, stalled: false, timeline: false })).toBe(
       "Searches the whole session.",
     );
+  });
+});
+
+describe("a room recording's steps panel", () => {
+  it("shows the step Libby is on as in progress", () => {
+    expect(roomStepRow("detecting", false)).toEqual({
+      stopped: false,
+      marker: "◐",
+      text: "Finding who is speaking",
+      bar: null,
+    });
+    expect(roomStepRow("transcribing", false, { transcribed: 3, turns: 12 })).toEqual({
+      stopped: false,
+      marker: "◐",
+      text: "Transcribing · 3 of 12 turns",
+      bar: 0.25,
+    });
+    expect(roomStepRow("summarizing", false)).toEqual({
+      stopped: false,
+      marker: "◐",
+      text: "Writing the recap and world updates",
+      bar: null,
+    });
+  });
+
+  it("shows a stalled session's step as stopped partway, with no ◐ and no bar", () => {
+    expect(roomStepRow("detecting", true)).toEqual({
+      stopped: true,
+      marker: "‖",
+      text: "Stopped partway · Finding who is speaking",
+      bar: null,
+    });
+    expect(roomStepRow("transcribing", true, { transcribed: 1204, turns: 1890 })).toEqual({
+      stopped: true,
+      marker: "‖",
+      text: "Stopped partway · Transcribing, 1,204 of 1,890 turns",
+      bar: null,
+    });
+    expect(roomStepRow("summarizing", true)).toEqual({
+      stopped: true,
+      marker: "‖",
+      text: "Stopped partway · Writing the recap and world updates",
+      bar: null,
+    });
   });
 });

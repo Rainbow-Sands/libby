@@ -14,6 +14,7 @@ import { beginClosingSession, finishClosingSession } from "./recording.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { listSessionProblems } from "./session-problems.ts";
+import { restartStuckRun } from "./stuck-runs.ts";
 import { createRoomRecordingSession, waitSpeakerDetection } from "./speakers.ts";
 import { LostHoldMemo, lostHolds, runsWithoutLiveJob } from "./stuck-run-check.ts";
 import {
@@ -408,5 +409,29 @@ describe("a stalled session players and DMs see", () => {
     const memo = new LostHoldMemo();
     const [a, b] = await Promise.all([memo.lost([held.runId]), memo.lost([held.runId])]);
     expect([a, b]).toEqual([new Set(), new Set()]);
+  });
+
+  // An admin's "Restart this step" touches the run, so players see the step
+  // again at once, without waiting on the shared memo's minute.
+  it("clears right after the run is restarted, held or not", async () => {
+    const plain = await closedSession();
+    await quiet(plain);
+    await loseJobs(plain.runId, { forget: false });
+    const held = await quietHeldSession();
+    await loseJobs(held.runId, { forget: false });
+    // The pages asked before the restart, so the memo holds the lost answer.
+    expect(await stalls(plain)).toEqual(everywhere(true));
+    expect(await stalls(held)).toEqual(everywhere(true));
+
+    for (const problem of await listSessionProblems()) {
+      expect(await restartStuckRun(problem.runId, problem.at.getTime())).toMatchObject({
+        kind: "restarted",
+      });
+    }
+    expect(await stalls(plain)).toEqual(everywhere(false));
+    expect(await stalls(held)).toEqual(everywhere(false));
+    expect(await stuckRuns()).toEqual([]);
+    // The held run keeps its wait, so it reads as on hold again.
+    expect((await holds(held)).page).toBe("transcription_no_model");
   });
 });

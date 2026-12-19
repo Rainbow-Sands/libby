@@ -480,3 +480,38 @@ export function findHint(input: { live: boolean; stalled: boolean; timeline: boo
     ? "Searches the whole session. Matches also show on the timeline."
     : "Searches the whole session.";
 }
+
+// The row of a room recording's steps panel for the step it is on. While
+// Libby works it is "now" (◐, and a bar for transcribing). Once the session
+// has stalled the step is stopped: no ◐ and no bar, since nothing is moving,
+// and the words say Libby stopped partway (the banner above says she is
+// looking into it). Finished steps are shown as they are elsewhere.
+export function roomStepRow(
+  step: "detecting" | "transcribing" | "summarizing",
+  stalled: boolean,
+  counts: { transcribed: number; turns: number } = { transcribed: 0, turns: 0 },
+): { stopped: boolean; marker: string; text: string; bar: number | null } {
+  const doing = {
+    detecting: "Finding who is speaking",
+    transcribing: "Transcribing",
+    summarizing: "Writing the recap and world updates",
+  }[step];
+  const turns =
+    step === "transcribing"
+      ? `${counts.transcribed.toLocaleString()} of ${counts.turns.toLocaleString()} turns`
+      : null;
+  if (stalled) {
+    return {
+      stopped: true,
+      marker: "‖",
+      text: `Stopped partway · ${doing}${turns ? `, ${turns}` : ""}`,
+      bar: null,
+    };
+  }
+  return {
+    stopped: false,
+    marker: "◐",
+    text: turns ? `${doing} · ${turns}` : doing,
+    bar: step === "transcribing" ? counts.transcribed / Math.max(1, counts.turns) : null,
+  };
+}

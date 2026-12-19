@@ -7,6 +7,7 @@
     failedRegenerationNote,
     recapEmptyText,
     regenerationBanner,
+    roomStepRow,
     sessionState,
     sessionTitle,
   } from "$lib/sessions";
@@ -440,10 +441,13 @@
     {@const detecting = roomProgress.status === "detecting"}
     {@const transcribing = !detecting && roomProgress.transcribed < roomProgress.turns}
     {@const writing = sessionStatus === "summarizing"}
+    <!-- The step Libby is on; stopped once the session has stalled. -->
+    {@const stopped = progress.phase === "stalled"}
     <div class="room-steps" aria-label="Progress">
       <div class="done"><span class="k">✓</span>Uploaded</div>
       {#if detecting}
-        <div class="now"><span class="k">◐</span>Finding who is speaking</div>
+        {@const row = roomStepRow("detecting", stopped)}
+        <div class={row.stopped ? "stopped" : "now"}><span class="k">{row.marker}</span>{row.text}</div>
       {:else}
         <div class="done">
           <span class="k">✓</span>Found {roomProgress.speakers}
@@ -451,13 +455,12 @@
         </div>
       {/if}
       {#if transcribing}
-        <div class="now">
-          <span class="k">◐</span><span class="grow"
-            >Transcribing · {roomProgress.transcribed.toLocaleString()} of {roomProgress.turns.toLocaleString()}
-            turns<span class="bar"
-              ><i style={`width: ${(roomProgress.transcribed / Math.max(1, roomProgress.turns)) * 100}%`}
-              ></i></span
-            ></span
+        {@const row = roomStepRow("transcribing", stopped, roomProgress)}
+        <div class={row.stopped ? "stopped" : "now"}>
+          <span class="k">{row.marker}</span><span class="grow"
+            >{row.text}{#if row.bar !== null}<span class="bar"
+                ><i style={`width: ${row.bar * 100}%`}></i></span
+              >{/if}</span
           >
         </div>
       {:else if !detecting}
@@ -486,7 +489,8 @@
             : "No recap or world changes"}
         </div>
       {:else if writing}
-        <div class="now"><span class="k">◐</span>Writing the recap and world updates</div>
+        {@const row = roomStepRow("summarizing", stopped)}
+        <div class={row.stopped ? "stopped" : "now"}><span class="k">{row.marker}</span>{row.text}</div>
       {:else}
         <div class="todo">
           <span class="k">○</span>Recap and world updates{roomProgress.speakersConfirmed
@@ -922,6 +926,10 @@
     color: var(--ok);
   }
   .room-steps .now {
+    color: var(--warn);
+  }
+  /* Libby stopped partway: amber like the Stalled banner, but still. */
+  .room-steps .stopped {
     color: var(--warn);
   }
   .room-steps .todo {
