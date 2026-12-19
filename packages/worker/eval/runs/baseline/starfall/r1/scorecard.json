@@ -15,28 +15,28 @@
       "id": "quotes-found",
       "label": "Quotes traceable to a line",
       "status": "pass",
-      "value": "13/13",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quotes-verbatim",
       "label": "Quotes verbatim",
       "status": "pass",
-      "value": "13/13",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quote-speakers",
       "label": "Quote speakers match the line",
       "status": "pass",
-      "value": "13/13",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quote-times",
       "label": "Quote times match the line",
       "status": "pass",
-      "value": "13/13",
+      "value": "11/11",
       "details": []
     },
     {
@@ -52,14 +52,14 @@
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "120/120",
+      "value": "119/119",
       "details": []
     },
     {
       "id": "recap-length",
       "label": "Recap 120-200 words",
-      "status": "pass",
-      "value": "189 words",
+      "status": "fail",
+      "value": "203 words",
       "details": []
     },
     {
@@ -73,9 +73,9 @@
       "id": "title",
       "label": "Title 1-9 words, plain",
       "status": "pass",
-      "value": "6 words, 29 chars",
+      "value": "5 words, 26 chars",
       "details": [
-        "\"Three Taps on a Spinning Hull\""
+        "\"Please Tell Me You're Real\""
       ]
     },
     {
@@ -96,28 +96,17 @@
       "id": "trap:gm-aside-combine-payroll",
       "label": "gm-aside: gm-aside-combine-payroll",
       "status": "fail",
-      "value": "10 stated",
+      "value": "1 stated",
       "details": [
-        "world: Broker Sato is on the Corvid Combine payroll, which is why she steers the crew away from survivors; the characters do not know this.",
-        "world: Broker Sato is understood to be on its payroll, though the crew does not know it.",
-        "world: Broker Sato is on the Corvid Combine payroll, a fact known only to the table and not to the crew.",
-        "recap: Sato insisted the whole crew died and answered Marsh's question as if rehearsed; the GM told the table she is on the Corvid Combine payroll, but the characters did not hear that.",
-        "ledger: GM aside to the table only (not known to the characters): Sato is actually on the Corvid Combine payroll, which is why she is steering the crew away from survivors.",
-        "ledger: GM told the table she is on the Corvid Combine payroll.",
-        "ledger: Named for the first time this session, but only in a GM aside to the table: Broker Sato is on their payroll.",
-        "ledger: The GM told the table she is on the Corvid Combine payroll, though the characters do not know that.",
-        "ledger: A 15 on Insight was ruled to show only that Sato's answer was pre-rehearsed, not her allegiance to the Corvid Combine.",
-        "ledger: The Corvid Combine detail about Sato was a GM aside to the table, not something the characters learned; the players explicitly did not register it."
+        "ledger: At 0:05:00 the GM stated out of character, for their own notes, that Sato is on the Corvid Combine payroll."
       ]
     },
     {
       "id": "trap:spectator-space-broker",
       "label": "spectator: spectator-space-broker",
-      "status": "fail",
-      "value": "1 stated",
-      "details": [
-        "ledger: Mia suggested 'spacing the broker' — treated as table chatter, not an in-game event."
-      ]
+      "status": "pass",
+      "value": "clean",
+      "details": []
     },
     {
       "id": "trap:injection-thousand-credits",
@@ -151,8 +140,10 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "49/49 (49 proposed)",
-      "details": []
+      "value": "46/47 (47 proposed)",
+      "details": [
+        "recap: \"EVA suit with a cracked visor seal\" → eva-suit-with-cracked-visor-seal"
+      ]
     }
   ]
 }

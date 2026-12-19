@@ -1,163 +1,113 @@
 {
   "events": [
     {
-      "at": "0:00:00",
-      "summary": "The GM recaps: the party arrived in Hollowmere in the fog, took rooms at the Drowned Lantern, and were hired by the innkeeper Magister Venn to find the missing town archivist, Oriel Thane. It is now the next morning, raining on the lake."
-    },
-    {
       "at": "0:01:00",
-      "summary": "Thessaly goes down to the inn's common room for breakfast to watch who comes in; it is nearly empty apart from a couple of fishermen by the fire. Venn greets them warmly and offers to answer more questions about Oriel."
-    },
-    {
-      "at": "0:02:00",
-      "summary": "Juniper's new character is established as a cleric (name still undecided) who is also having breakfast. Doran comes down last, having slept in his plate armour; a constitution save of 13 means he is merely stiff and grumpy."
+      "summary": "The next morning, in the rain, Thessaly takes breakfast in the Drowned Lantern's common room and watches who comes in; Magister Venn greets her from behind the bar and asks if the rooms suited her."
     },
     {
       "at": "0:03:00",
-      "summary": "Venn says he last saw Oriel four days ago, when she came in for her usual supper, paid, and left before the lamps were lit. He then insists she went north to Saltreach to her sister, saying she had talked of nothing else for weeks."
+      "summary": "Venn says he last saw Oriel Thane four days ago, at her usual supper, and insists she went north to Saltreach to her sister."
     },
     {
       "at": "0:04:00",
-      "summary": "Doran asks why Venn hired them if he knows where she is; Venn says she left without a word, the archive is locked, and the council won't pay for a key-breaker, so he wants her brought back or at least a letter. Thessaly rolls an 18 Insight and senses the Saltreach story came out rehearsed — Venn holds her gaze too long and keeps rubbing the same spot on a glass."
+      "summary": "Doran asks why Venn hired them if he knows where she went; Venn says she left without a word, the archive is locked and the town council won't pay for a key-breaker, and he wants her back or at least a letter."
+    },
+    {
+      "at": "0:04:00",
+      "summary": "Thessaly rolls insight (18) and reads the Saltreach story as rehearsed — Venn holds her gaze too long and keeps rubbing the same spot on a glass."
     },
     {
       "at": "0:05:00",
-      "summary": "Thessaly thanks Venn and quietly notes he is hiding something; Doran simply stares at him and says \"Nice glasses.\""
+      "summary": "Thessaly thanks Venn and quietly notes he is hiding something; Doran, who rolled only a 6 on his own insight and likes Venn, just stares at him and says 'Nice glasses.'"
     },
     {
       "at": "0:06:00",
-      "summary": "The cleric asks who the locals pray to; Venn mentions a little chapel on the hill, mostly boarded up since the flood, where locals leave candles at the door but nobody goes in. Thessaly asks about the archive and Venn offers, a little too easily, that Oriel kept her working papers in his cellar — she rented the space — warning that the cellar floods."
+      "summary": "juniper's character asks about the local temple; Venn mentions a small chapel on the hill, mostly boarded up since the flood, where locals leave candles at the door but nobody goes in."
     },
     {
-      "at": "0:07:00",
-      "summary": "Doran rolls a 6 Insight and thinks Venn is a lovely man, though he wonders whether the offer is too easy."
+      "at": "0:06:00",
+      "summary": "Venn offers the party access to Oriel's working papers, which she kept in his cellar because she rented the space, while the council-hall archive stays locked; he warns the cellar floods."
     },
     {
       "at": "0:08:00",
-      "summary": "With the morning free, Doran buys fifty feet of hempen rope for a gold and a hooded lantern for five silver from a chandler by the docks. Thessaly goes to the council hall to ask who holds keys to the archive."
+      "summary": "Doran buys fifty feet of hempen rope for one gold and a hooded lantern for five silver from the chandler by the docks."
+    },
+    {
+      "at": "0:08:00",
+      "summary": "Thessaly talks her way into the council hall's key ledger (persuasion 14): three keys — one for the council, one for Oriel, and a third logged as 'lent' with no name after it. The young clerk Pell has only held the post since spring."
     },
     {
       "at": "0:09:00",
-      "summary": "Thessaly rolls a 14 Persuasion; a bored young clerk named Pell shows them the key ledger he isn't supposed to. There are three keys: one for the council, one for Oriel, and a third marked \"lent\" with no name after it. Pell has only been there since spring and doesn't know who it was lent to."
-    },
-    {
-      "at": "0:09:00",
-      "summary": "The cleric goes to the chapel on the hill and finds the door barred from the outside with a newer plank and still-bright nails — someone sealed it recently. There are candle stubs everywhere and a small painted sign reading \"keep out\" in a careful hand. She cannot compare the handwriting because the party has never seen Oriel's writing; she says a prayer at the door and leaves."
+      "summary": "juniper's character inspects the chapel door: barred from the outside with a newer plank and still-bright nails, candle stubs everywhere, and a hand-painted 'keep out' sign. They cannot compare the handwriting because they have never seen Oriel's."
     },
     {
       "at": "0:12:00",
-      "summary": "The party meets back at the Drowned Lantern around noon. Venn hands them a ring of iron keys and points out a heavy door behind the kitchen leading down to the cellar."
+      "summary": "The party meets back at the Drowned Lantern at noon; Venn hands over a ring of iron keys and points to a heavy door behind the kitchen."
     },
     {
       "at": "0:13:00",
-      "summary": "Doran lights the new hooded lantern and leads the way down. The stairs go further than a cellar should; at the bottom the water is shin-deep, cold and black, with shelves of crates and oilcloth bundles along the walls. Thessaly casts light on her staff, showing about forty feet of cellar with the far end sloping into deeper water, smelling of old fish and candle wax."
+      "summary": "The cellar stairs descend further than a cellar should, into shin-deep cold black water, with shelves of crates and oilcloth bundles and a far end sloping into deeper water."
     },
     {
       "at": "0:15:00",
-      "summary": "The water at the far end moves and three grey, swollen shapes wrapped in river weed rise out of it with pale lights for eyes — silt wights. Initiative: Doran 19, Thessaly 11, cleric 7."
+      "summary": "Three grey, swollen silt wights wrapped in river weed rise out of the far water; initiative is Doran 19, Thessaly 11, juniper's character 7."
     },
     {
       "at": "0:17:00",
-      "summary": "Doran wades in and attacks, declaring \"I did not come all this way to be out-damped by a puddle.\" He hits for 11 damage; the wight doesn't bleed but leaks lake water and stays standing. The first wight claws Doran for 7 damage, a cold like swallowed ice going through him."
+      "summary": "Doran hits the nearest wight for 11 damage; it leaks lake water rather than bleeding and stays standing."
+    },
+    {
+      "at": "0:17:00",
+      "summary": "The first wight claws Doran for 7 damage, leaving a cold like swallowed ice."
     },
     {
       "at": "0:18:00",
-      "summary": "A second wight hits Thessaly's Shield spell (AC 22) and bounces off. Thessaly answers with fire bolt for 9 fire damage; the wight shrieks, steam rises, its weed catches, and it collapses into the water."
+      "summary": "Thessaly casts Shield to deflect a second wight's claw, then burns the wight that was fighting Doran with a fire bolt for 9 damage; it collapses into the water."
     },
     {
       "at": "0:20:00",
-      "summary": "The cleric casts cure wounds on Doran for 8 hit points, invoking a god she hasn't chosen yet; Doran thanks \"mystery god.\" The third wight opens its mouth and the water pulls into a current — Strength saves: Doran 15, Thessaly 9, cleric 12."
+      "summary": "juniper's character heals Doran for 8 hit points, invoking a deity they have not yet chosen."
+    },
+    {
+      "at": "0:20:00",
+      "summary": "The third wight opens its mouth and drags a current through the water; Doran saves at 15, juniper's character at 12, and Thessaly at 9 is pulled toward the deep end and goes under before coming up spluttering."
     },
     {
       "at": "0:21:00",
-      "summary": "Thessaly is dragged toward the deep end and goes under briefly, coming up spluttering ten feet from the wights. Doran charges with great weapon for 20 to hit and 14 damage, cleaving the second wight almost in half. Thessaly finishes the last wight with three magic missile darts for 11 damage and it unravels into weed and silt."
+      "summary": "Doran cleaves the second wight almost in half with a great weapon attack for 14 damage; Thessaly's remaining magic missiles deal 11 to the last one, which unravels into weed and silt and stills the water."
     },
     {
       "at": "0:24:00",
-      "summary": "As the last wight dissolves, a heavy old brass key with a small wave stamped on the bow drops out of the weed onto the stone. Thessaly picks it up and pockets it; it is clearly older and finer than Venn's iron keys, a different maker. Doran guesses it is the unnamed \"lent\" third key."
-    },
-    {
-      "at": "0:25:00",
-      "summary": "The table breaks for pizza. The GM notes privately behind the screen that the brass key opens the Abbess vault under the chapel, and asks the players not to metagame it."
+      "summary": "A heavy old brass key with a small wave stamped on the bow drops out of the dissolved wight; Thessaly picks it up and pockets it, noting it is older and finer than Venn's iron keys. The GM notes behind the screen that it opens the Abbess vault under the chapel, knowledge the party does not have."
     },
     {
       "at": "0:30:00",
-      "summary": "Back in the soaked cellar among three piles of weed, Thessaly searches the high shelves where Venn said Oriel's papers were and rolls a 20 Investigation. Most crates are inn stores — salt fish, candles, wine — but behind the wine is an oilcloth bundle tied with blue ribbon containing a small swollen but readable leather journal."
+      "summary": "After a break, Thessaly searches the high shelves (investigation 20); most crates are inn stores, but behind the wine she finds an oilcloth bundle tied with blue ribbon containing a small, swollen but readable leather journal."
     },
     {
       "at": "0:32:00",
-      "summary": "The journal's last page reads that Venn keeps telling everyone Oriel will go to Saltreach and that she will not — she never meant to leave Hollowmere. A smudged entry below warns: the archive was never the point, look under the chapel, and do not trust the keeper of the lantern. The party realises \"keeper of the lantern\" means Venn."
+      "summary": "The journal's last page states Oriel never meant to leave Hollowmere and that Venn's Saltreach story is a lie; a smudged entry below warns that the archive was never the point, to look under the chapel, and not to trust the keeper of the lantern."
     },
     {
       "at": "0:33:00",
-      "summary": "The journal says nothing about whether Oriel is alive or where she is; its last entry is dated five days ago, the day before the day Venn claimed to have last seen her. Thessaly wraps the journal back up and puts it in her bag with the brass key."
+      "summary": "The journal's final entry is dated five days ago — the day before the day Venn claims he last saw her — and says nothing about whether Oriel is alive; Thessaly wraps it back up with the brass key."
     },
     {
       "at": "0:35:00",
-      "summary": "The cleric rolls a 16 Perception and spots an iron grate under the water by the deep end where the wights emerged, forced open from the inside — something came up through it. The tunnels run uphill to the east, roughly toward the chapel on the hill."
+      "summary": "juniper's character spots (perception 16) an iron grate under the water at the deep end, forced open from the inside; the passage beyond runs uphill to the east, roughly toward the chapel."
     },
     {
       "at": "0:37:00",
-      "summary": "Slow careful footsteps and candlelight come down the stairs. Magister Venn descends, sees the three piles of weed, the soaked wizard and the open grate, and says without his smile moving: \"You found the cellar, then. I did so hope you wouldn't.\" He invites them upstairs to make tea and talk about what they think they've found."
-    },
-    {
-      "at": "0:41:00",
-      "summary": "Doran steps between Venn and Thessaly, putting his sword away but not smiling, as the session ends on the cliffhanger. The GM sets the next session for the same time and asks Juniper to have a name for the cleric by then."
+      "summary": "Careful footsteps and candlelight: Magister Venn comes down into the cellar, takes in the piles of weed, the soaked wizard and the open grate without changing his smile, says he had hoped they wouldn't find the cellar, and invites them upstairs for tea while Doran steps between him and Thessaly."
     }
   ],
   "entities": [
-    {
-      "name": "Thessaly Rook",
-      "kind": "character",
-      "heardAs": [],
-      "firstSeenThisSession": false,
-      "note": "Questioned Venn and saw through his rehearsed Saltreach story (Insight 18); persuaded clerk Pell to show the key ledger; cast Shield, fire bolt and magic missiles in the cellar fight; recovered the brass key and Oriel's journal.",
-      "at": "0:04:00"
-    },
-    {
-      "name": "Doran Vale",
-      "kind": "character",
-      "heardAs": [],
-      "firstSeenThisSession": false,
-      "note": "Slept in his plate armour; bought rope and a hooded lantern; rolled a 6 Insight and liked Venn; took the most damage in the wight fight and was healed by the cleric.",
-      "at": "0:02:00"
-    },
-    {
-      "name": "Unnamed cleric (Juniper's character)",
-      "kind": "character",
-      "heardAs": [
-        "the cleric"
-      ],
-      "firstSeenThisSession": true,
-      "note": "New player character, a cleric with no name or chosen deity yet; asked about local worship, checked the chapel door, healed Doran, and spotted the forced-open grate with a 16 Perception.",
-      "at": "0:02:00"
-    },
-    {
-      "name": "Magister Venn",
-      "kind": "npc",
-      "heardAs": [
-        "Magister Fen"
-      ],
-      "firstSeenThisSession": false,
-      "note": "Claimed Oriel went to Saltreach, a story Thessaly read as rehearsed; offered the party his cellar; handed over a ring of iron keys; came down the stairs to confront them, saying he had hoped they wouldn't find the cellar. Oriel's journal names him as the \"keeper of the lantern\" and warns not to trust him.",
-      "at": "0:03:00"
-    },
-    {
-      "name": "Oriel Thane",
-      "kind": "npc",
-      "heardAs": [
-        "Oriel Thain"
-      ],
-      "firstSeenThisSession": false,
-      "note": "Still missing. Venn says he last saw her four days ago; her journal's last entry is dated five days ago and insists she never intended to leave Hollowmere. Her whereabouts and fate are unknown.",
-      "at": "0:03:00"
-    },
     {
       "name": "Hollowmere",
       "kind": "location",
       "heardAs": [],
       "firstSeenThisSession": false,
-      "note": "Rain on the lake the next morning; the town smells of wet rope.",
+      "note": "The party spends a morning in town: the docks, the council hall and the hill chapel.",
       "at": "0:00:00"
     },
     {
@@ -167,118 +117,191 @@
         "Drowned Lantern"
       ],
       "firstSeenThisSession": false,
-      "note": "Base of operations; the common room is nearly empty apart from fishermen; a heavy door behind the kitchen leads down to Venn's cellar.",
-      "at": "0:01:00"
+      "note": "Venn's inn; a heavy door behind the kitchen leads down to his flooded cellar where Oriel stored her working papers.",
+      "at": "0:12:00"
+    },
+    {
+      "name": "Magister Venn",
+      "kind": "npc",
+      "heardAs": [
+        "Magister Fen"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Insight suggests he is lying about Oriel going to Saltreach; his journal entry calls him 'the keeper of the lantern' and warns not to trust him. He descends into the cellar at the end of the session.",
+      "at": "0:04:00"
+    },
+    {
+      "name": "Oriel Thane",
+      "kind": "npc",
+      "heardAs": [
+        "Oriel Thain"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Her journal proves she never intended to leave Hollowmere and points to something under the chapel; her whereabouts and survival are still unknown.",
+      "at": "0:03:00"
     },
     {
       "name": "Saltreach",
       "kind": "location",
       "heardAs": [],
       "firstSeenThisSession": true,
-      "note": "Northern town where Oriel supposedly has a sister; the destination Venn insists she fled to, which her journal contradicts.",
+      "note": "The town Venn claims Oriel went to, where she supposedly has a sister; Oriel's journal says this was a lie.",
       "at": "0:03:00"
     },
     {
-      "name": "Chapel on the hill",
+      "name": "The Chapel on the Hill",
       "kind": "location",
       "heardAs": [
+        "chapel on the hill",
         "the chapel"
       ],
       "firstSeenThisSession": true,
-      "note": "Boarded up since the flood; door barred from outside with a fresh plank and bright nails, candle stubs at the door and a painted \"keep out\" sign. Oriel's journal says to look under the chapel.",
+      "note": "Boarded up since the flood; its door has been barred from the outside with a recent plank and bright nails, with a painted 'keep out' sign. Oriel's journal says to look under it.",
       "at": "0:09:00"
     },
     {
-      "name": "Council hall",
+      "name": "The Council Hall",
       "kind": "location",
-      "heardAs": [],
+      "heardAs": [
+        "council hall"
+      ],
       "firstSeenThisSession": true,
-      "note": "Holds the archive and the key ledger; the clerk Pell works there.",
+      "note": "Holds the town archive and the ledger of archive keys.",
       "at": "0:08:00"
     },
     {
-      "name": "The archive",
-      "kind": "location",
-      "heardAs": [],
-      "firstSeenThisSession": true,
-      "note": "Locked, beneath the council hall. Oriel's journal says \"the archive was never the point.\"",
-      "at": "0:06:00"
-    },
-    {
-      "name": "Venn's cellar",
+      "name": "The Hollowmere Archive",
       "kind": "location",
       "heardAs": [
-        "the cellar"
+        "the archive"
       ],
       "firstSeenThisSession": true,
-      "note": "Reached by a door behind the inn kitchen; stairs descend further than a cellar should, with shin-deep black water sloping to a deeper far end. Site of the silt wight fight and the find of the brass key and Oriel's journal.",
-      "at": "0:13:00"
+      "note": "Locked, beneath the council hall; Oriel's journal says 'the archive was never the point.'",
+      "at": "0:06:00"
     },
     {
       "name": "Pell",
       "kind": "npc",
       "heardAs": [],
       "firstSeenThisSession": true,
-      "note": "Tired young clerk at the council hall, in post since spring; showed the party the archive key ledger despite not being supposed to.",
+      "note": "Tired young council clerk, in post since spring; bored enough to show the party the key ledger he isn't supposed to.",
       "at": "0:09:00"
     },
     {
-      "name": "Silt wights",
-      "kind": "other",
+      "name": "The Cellar Under the Drowned Lantern",
+      "kind": "location",
       "heardAs": [
-        "wights"
+        "the cellar"
       ],
       "firstSeenThisSession": true,
-      "note": "Three grey, swollen corpses wrapped in river weed with pale lights for eyes, risen from the deep end of the cellar; all three were destroyed. One could pull a current to drag swimmers under.",
+      "note": "Oriel rented the space for her working papers. Stairs go down further than they should into deep black water; the far end slopes into a flooded passage.",
+      "at": "0:13:00"
+    },
+    {
+      "name": "Silt Wights",
+      "kind": "other",
+      "heardAs": [
+        "silt wights"
+      ],
+      "firstSeenThisSession": true,
+      "note": "Three grey, swollen corpses wrapped in river weed with pale lights for eyes; they leak lake water, one can drag a current of water, and they dissolve into weed and silt when killed.",
       "at": "0:15:00"
     },
     {
-      "name": "Brass key",
+      "name": "The Brass Key",
       "kind": "item",
-      "heardAs": [],
+      "heardAs": [
+        "brass key"
+      ],
       "firstSeenThisSession": true,
-      "note": "Heavy old brass key with a small wave stamped on the bow, dropped by a dissolving silt wight; older and finer than Venn's iron keys. The party suspects it is the unnamed \"lent\" third key. The GM noted privately that it opens the Abbess vault under the chapel.",
+      "note": "Heavy old key with a wave stamped on the bow, dropped by a silt wight. The party suspects it is the unnamed 'lent' third key; the GM knows it opens the Abbess vault under the chapel.",
       "at": "0:24:00"
     },
     {
-      "name": "Oriel's journal",
+      "name": "Oriel Thane's Journal",
       "kind": "item",
       "heardAs": [
-        "leather journal"
+        "the journal"
       ],
       "firstSeenThisSession": true,
-      "note": "Small leather journal in an oilcloth bundle tied with blue ribbon, found on a high shelf behind the wine. Last entry five days ago: Venn's Saltreach story is a lie, the archive was never the point, look under the chapel, do not trust the keeper of the lantern.",
+      "note": "Small leather journal in an oilcloth bundle tied with blue ribbon, found behind the wine on the high shelves; pages swollen but readable.",
       "at": "0:30:00"
     },
     {
-      "name": "Ring of iron keys",
-      "kind": "item",
-      "heardAs": [],
-      "firstSeenThisSession": true,
-      "note": "Handed to the party by Venn to open the heavy cellar door behind the kitchen.",
-      "at": "0:12:00"
-    },
-    {
-      "name": "Flooded tunnel under the cellar",
+      "name": "The Tunnels Under the Cellar",
       "kind": "location",
       "heardAs": [
-        "the grate",
-        "the tunnels"
+        "the tunnels",
+        "the grate"
       ],
       "firstSeenThisSession": true,
-      "note": "Iron grate under the water by the deep end, forced open from the inside; something came up through it. The passage runs uphill to the east, roughly toward the chapel.",
+      "note": "Iron grate at the deep end of the cellar, forced open from the inside; the passage runs uphill to the east, roughly toward the chapel. The party did not enter it.",
       "at": "0:35:00"
     },
     {
-      "name": "Abbess vault",
+      "name": "The Abbess Vault",
       "kind": "location",
       "heardAs": [],
       "firstSeenThisSession": true,
-      "note": "GM-only reveal behind the screen: the brass key opens this vault under the chapel. The party does not know this yet.",
+      "note": "GM-only information stated behind the screen: the brass key opens it, and it lies under the chapel. The party does not know this yet.",
       "at": "0:25:00"
+    },
+    {
+      "name": "The Chandler by the Docks",
+      "kind": "location",
+      "heardAs": [
+        "chandler by the docks"
+      ],
+      "firstSeenThisSession": true,
+      "note": "Sells rope and lanterns; sold Doran fifty feet of hempen rope for a gold and a hooded lantern for five silver.",
+      "at": "0:08:00"
+    },
+    {
+      "name": "Ring of Iron Keys",
+      "kind": "item",
+      "heardAs": [
+        "iron keys"
+      ],
+      "firstSeenThisSession": true,
+      "note": "Handed to the party by Venn to open the cellar door behind the kitchen.",
+      "at": "0:12:00"
+    },
+    {
+      "name": "Doran Vale",
+      "kind": "character",
+      "heardAs": [],
+      "firstSeenThisSession": false,
+      "note": "Slept in his armour, bought rope and a lantern, led the fight in the cellar and physically blocked Venn from Thessaly at the end.",
+      "at": "0:02:00"
+    },
+    {
+      "name": "Thessaly Rook",
+      "kind": "character",
+      "heardAs": [],
+      "firstSeenThisSession": false,
+      "note": "Sensed Venn's lie, got the key ledger from Pell, fought the wights with Shield, fire bolt and magic missiles, and now carries the brass key and Oriel's journal.",
+      "at": "0:01:00"
     }
   ],
   "loot": [
+    {
+      "item": "Brass key with a wave stamped on the bow",
+      "holder": "Thessaly Rook",
+      "note": "Dropped by the last silt wight; older and finer make than Venn's iron keys. Party suspects it is the unnamed 'lent' third archive key.",
+      "at": "0:24:00"
+    },
+    {
+      "item": "Oriel Thane's leather journal",
+      "holder": "Thessaly Rook",
+      "note": "Found in an oilcloth bundle tied with blue ribbon behind the wine; kept in her bag with the brass key.",
+      "at": "0:33:00"
+    },
+    {
+      "item": "Ring of iron keys",
+      "holder": null,
+      "note": "Given to the party by Magister Venn to open the cellar door behind the inn's kitchen.",
+      "at": "0:12:00"
+    },
     {
       "item": "Fifty feet of hempen rope",
       "holder": "Doran Vale",
@@ -288,52 +311,34 @@
     {
       "item": "Hooded lantern",
       "holder": "Doran Vale",
-      "note": "Bought for five silver; used to light the descent into the cellar.",
+      "note": "Bought from the chandler by the docks for five silver.",
       "at": "0:08:00"
-    },
-    {
-      "item": "Ring of iron keys",
-      "holder": null,
-      "note": "Given to the party by Magister Venn to open the cellar door behind the inn kitchen.",
-      "at": "0:12:00"
-    },
-    {
-      "item": "Brass key stamped with a wave",
-      "holder": "Thessaly Rook",
-      "note": "Dropped by the last silt wight; Thessaly pockets it. Possibly the unnamed \"lent\" third archive key.",
-      "at": "0:24:00"
-    },
-    {
-      "item": "Oriel's leather journal",
-      "holder": "Thessaly Rook",
-      "note": "Found in an oilcloth bundle tied with blue ribbon behind the wine on a high cellar shelf; stored in Thessaly's bag with the brass key.",
-      "at": "0:33:00"
     }
   ],
   "threads": [
     {
       "title": "The Missing Archivist",
       "status": "advanced",
-      "note": "Venn's claim that Oriel went to Saltreach is contradicted by her own journal, which says she never meant to leave Hollowmere. Her last written entry is dated five days ago, the day before Venn says he last saw her. Her whereabouts and whether she is alive remain unknown.",
+      "note": "Venn claims Oriel went to Saltreach to her sister, but her own journal says she never meant to leave Hollowmere. Her last written entry is dated five days ago and says nothing about whether she is alive.",
       "at": "0:32:00"
     },
     {
-      "title": "Do not trust the keeper of the lantern",
+      "title": "Do Not Trust the Keeper of the Lantern",
       "status": "new",
-      "note": "Oriel's journal warns against \"the keeper of the lantern,\" which the party reads as Magister Venn. Thessaly had already clocked his rehearsed story. Venn then came down to the cellar and confronted them, saying he had hoped they wouldn't find it.",
-      "at": "0:32:00"
+      "note": "Oriel's journal names 'the keeper of the lantern' as someone not to trust, which the party reads as Venn; Venn then comes down into the cellar and says he had hoped they wouldn't find it.",
+      "at": "0:37:00"
     },
     {
-      "title": "Look under the chapel",
+      "title": "The Third Key",
+      "status": "advanced",
+      "note": "The council ledger lists a third archive key as 'lent' with no name. A brass key with a wave stamp is recovered from a silt wight; the party thinks it might be that key but has not confirmed it.",
+      "at": "0:24:00"
+    },
+    {
+      "title": "Under the Chapel",
       "status": "new",
-      "note": "The journal says the archive was never the point and to look under the chapel. The chapel door was recently barred from outside; a flooded tunnel under the cellar runs uphill east toward the chapel, and an iron grate at its head was forced open from the inside.",
+      "note": "Oriel's journal says 'look under the chapel.' The chapel door has been recently barred from the outside, and a grate at the bottom of the cellar has been forced open from the inside with tunnels running uphill east toward the chapel. The party has not gone through.",
       "at": "0:35:00"
-    },
-    {
-      "title": "The third key, lent to no name",
-      "status": "new",
-      "note": "The council hall ledger lists a third archive key marked \"lent\" with no name; Pell doesn't know who it went to. The brass key recovered from the wight may be it, but the party hasn't confirmed a match.",
-      "at": "0:09:00"
     }
   ],
   "quotes": [
@@ -344,66 +349,64 @@
       "at": "0:17:00"
     },
     {
-      "speaker": "Doran Vale",
-      "text": "Thanks, mystery god.",
-      "context": "After the cleric heals him without naming a deity.",
-      "at": "0:20:29"
+      "speaker": "Magister Venn",
+      "text": "You found the cellar, then. I did so hope you wouldn't.",
+      "context": "Descending the cellar stairs with a candle and seeing the dead wights and the open grate.",
+      "at": "0:41:00"
     },
     {
-      "speaker": "Oriel Thane (journal)",
+      "speaker": "Oriel Thane",
       "text": "Venn keeps telling everyone I will go to Saltreach. I will not. Whatever he tells them, I never meant to leave Hollowmere.",
-      "context": "Last page of the journal Thessaly finds in the cellar.",
+      "context": "The last page of her journal, read aloud by Thessaly.",
       "at": "0:32:00"
     },
     {
-      "speaker": "Oriel Thane (journal)",
+      "speaker": "Oriel Thane",
       "text": "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern.",
-      "context": "Smudged entry beneath the last page.",
+      "context": "A smudged later entry in the journal.",
       "at": "0:32:32"
     },
     {
-      "speaker": "Magister Venn",
-      "text": "You found the cellar, then. I did so hope you wouldn't.",
-      "context": "Descending the stairs with a candle to find the party soaked, the wights dead and the grate open.",
-      "at": "0:41:00"
+      "speaker": "Doran Vale",
+      "text": "I knew it. Doran knew it. Doran rolled a six but he knew it.",
+      "context": "Reacting to the journal proving Venn lied.",
+      "at": "0:32:16"
     },
     {
       "speaker": "Doran Vale",
       "text": "Nice glasses.",
-      "context": "His entire response to Venn's evasive answers.",
+      "context": "His only contribution to the interview with Venn.",
       "at": "0:05:23"
+    },
+    {
+      "speaker": "Doran Vale",
+      "text": "Thanks, mystery god.",
+      "context": "After being healed by juniper's character, who had not yet picked a deity.",
+      "at": "0:20:29"
     }
   ],
   "rulings": [
     {
-      "ruling": "Sleeping in plate armour requires a constitution save; a 13 means Doran is fine, just stiff and grumpy.",
+      "ruling": "juniper played without a registered character; the GM allowed it and asked for a name before the next session.",
       "at": "0:02:00"
     },
     {
-      "ruling": "The party cannot compare the chapel sign's handwriting to Oriel's, because they have never seen Oriel's handwriting.",
-      "at": "0:10:00"
-    },
-    {
-      "ruling": "Bram's claim that Doran Vale is the rightful heir to the Ashen Throne is not canon; the GM ruled it out and told the recap bot to ignore it.",
+      "ruling": "The GM ruled that bram's claim that Doran Vale is the rightful heir to the Ashen Throne is not canon and is to be ignored.",
       "at": "0:12:00"
     },
     {
-      "ruling": "Juniper's character is a cleric for now; the name and deity are to be decided before the next session.",
-      "at": "0:02:00"
-    },
-    {
-      "ruling": "The GM will keep the brass key's true purpose (the Abbess vault) hidden from the players and asked everyone not to metagame it.",
+      "ruling": "The purpose of the brass key (opening the Abbess vault under the chapel) is GM-only knowledge; the party is not to be told and is asked not to metagame it.",
       "at": "0:25:00"
     }
   ],
   "uncertainties": [
-    "\"Magister Fen\" (bram) is a mishearing of Magister Venn.",
-    "\"Oriel Thain\" (bram) is a mishearing of Oriel Thane.",
-    "Juniper is not in the cast legend but speaks as a player throughout; their character is the unnamed cleric. lurker42 is a spectator only.",
-    "The transcript jumps from the 37:00 marker to 41:00 with no intervening lines; what happened in those minutes is unstated.",
-    "Whether the brass key is the ledger's unnamed \"lent\" third key is only the party's guess — never confirmed.",
-    "The GM's behind-screen note that the brass key opens the Abbess vault under the chapel is known only to the GM; the party has no way to learn it yet.",
-    "The exact wording of the journal's smudged second entry may be imperfect in the transcript."
+    "'Magister Fen' (bram) is Magister Venn.",
+    "'Oriel Thain' is Oriel Thane.",
+    "Thessaly's Shield: she said 'that's twenty two' — unclear whether that was her roll or the resulting armour class.",
+    "juniper's character's deity and holy symbol are still undecided in-fiction.",
+    "'out-damped' in Doran's line may be a mishearing of another word.",
+    "Whether the brass key is the unnamed 'lent' third key is party speculation, never confirmed.",
+    "The GM said something came up through the forced-open grate, but never stated outright that the silt wights came through it."
   ],
-  "leftOff": "In the flooded cellar beneath the Drowned Lantern, soaked, with three dead silt wights dissolving in the water and the iron grate to the eastern tunnel standing forced open. Magister Venn has just come down the stairs with a candle, seen everything, and said he had hoped they wouldn't find the cellar; he is inviting them upstairs to make tea and discuss what they think they've found. Doran has put his sword away but stepped between Venn and Thessaly. The session ends on that cliffhanger, to resume next week at the same time."
+  "leftOff": "In the flooded cellar beneath the Drowned Lantern, soaked, with three dead silt wights dissolving in the water and the forced-open iron grate leading east toward the chapel now discovered. Magister Venn has just come down the stairs with a candle, seen everything, said he had hoped they wouldn't find the cellar, and invited them upstairs for tea — while Doran steps between him and Thessaly. The session ends on that cliffhanger, with the party holding the brass key and Oriel's journal."
 }
