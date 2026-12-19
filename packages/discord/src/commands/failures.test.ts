@@ -148,7 +148,7 @@ describe("a failed database write", () => {
   });
 });
 
-describe("a failed database read before the reply", () => {
+describe("a failed database call before the reply", () => {
   it.each([
     ["add-player", addPlayer.handler, () => db.getCampaignMeta],
     ["remove-player", removePlayer.handler, () => db.getCampaignMeta],

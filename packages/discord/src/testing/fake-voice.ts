@@ -13,10 +13,15 @@ export interface FakeSubscription {
 }
 
 // The receiver of a voice connection. Like the real one, it emits "start" on
-// a user's first packet before that packet reaches subscribers, keeps one
-// subscription per user, and drops it when its stream closes.
+// a user's first packet after a pause, before that packet reaches subscribers,
+// keeps one subscription per user, and drops it when its stream closes.
+// Discord's speaking state ends after 100ms without packets, well before a
+// clip's 2s of silence, so "start" fires again for a speaker who is still
+// subscribed: see pause().
 export class FakeVoiceReceiver {
   readonly speaking = new EventEmitter();
+  // Users the receiver currently counts as speaking.
+  private readonly speakingUsers = new Set<string>();
   readonly subscriptions = new Map<string, FakeSubscription>();
   // Every subscription ever made, oldest first.
   readonly history: FakeSubscription[] = [];
@@ -37,18 +42,29 @@ export class FakeVoiceReceiver {
   // Delivers packets from a user. Whether anyone records them is up to the
   // "start" listeners, as with Discord.
   speak(userId: string, ...packets: Buffer[]): void {
-    if (!this.subscriptions.has(userId)) this.speaking.emit("start", userId);
+    if (!this.speakingUsers.has(userId)) {
+      this.speakingUsers.add(userId);
+      this.speaking.emit("start", userId);
+    }
     const stream = this.subscriptions.get(userId)?.stream;
     for (const packet of packets) stream?.push(packet);
   }
 
+  // A short pause (over 100ms, under the 2s that ends a clip): the speaking
+  // state ends, but the user's stream stays open.
+  pause(userId: string): void {
+    if (this.speakingUsers.delete(userId)) this.speaking.emit("end", userId);
+  }
+
   // Ends the user's stream the way the AfterSilence end behavior does.
   fallSilent(userId: string): void {
+    this.pause(userId);
     this.subscriptions.get(userId)?.stream.push(null);
   }
 
   // Fails the user's stream, as a receiver-level error does.
   fail(userId: string, error = new Error("receive failed")): void {
+    this.pause(userId);
     this.subscriptions.get(userId)?.stream.destroy(error);
   }
 }
@@ -72,7 +88,7 @@ export class FakeVoiceConnection {
 }
 
 // What the encoder does once its input ends: exit cleanly, exit with an
-// error, or never exit (a stuck ffmpeg).
+// error, or never exit (a stuck ffmpeg). The output file is written either way.
 export type EncoderOutcome = "exit" | "fail" | "hang";
 
 // Stands in for the ffmpeg child process from spawnClipEncoder. Everything
@@ -84,6 +100,8 @@ export class FakeClipEncoder extends EventEmitter {
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   inputEnded = false;
+  // A process stuck in the kernel doesn't even exit on SIGKILL.
+  ignoresKill = false;
   readonly stdin: Writable;
   onInputEnd: () => void = () => {};
 
@@ -98,14 +116,15 @@ export class FakeClipEncoder extends EventEmitter {
     this.stdin.on("finish", () => {
       this.inputEnded = true;
       this.onInputEnd();
-      if (this.outcome === "hang") return;
       writeFileSync(this.outputPath, Buffer.concat(this.input));
+      if (this.outcome === "hang") return;
       this.exit(this.outcome === "exit" ? 0 : 1, null);
     });
   }
 
   kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
     if (this.exitCode !== null || this.signalCode !== null) return false;
+    if (this.ignoresKill) return true;
     this.exit(null, signal);
     return true;
   }

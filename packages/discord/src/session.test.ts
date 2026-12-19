@@ -123,6 +123,7 @@ const { attachRecordingSession } = await import("./session.ts");
 const { getActiveSession, getUnfinishedShutdown, setActiveSession, setUnfinishedShutdown } =
   await import("./recording.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
+const { voiceLostNotice } = await import("./voice-connection.ts");
 
 const GUILD = "guild-1";
 const SESSION = "session-1";
@@ -316,6 +317,22 @@ describe("an activation", () => {
     expect(worker.completeAudioSegment).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps one clip across a short pause, though the speaker starts speaking again", async () => {
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("so the dragon"));
+    await settle();
+    receiver.pause("alice");
+    receiver.speak("alice", packet(" ... wakes up"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(worker.registerAudioSegment).toHaveBeenCalledOnce();
+    expect(voice.encoders).toHaveLength(1);
+    expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("so the dragon ... wakes up");
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
   it("never records a bot", async () => {
     const { receiver } = attach();
 
@@ -463,25 +480,39 @@ describe("ending a session", () => {
     expect(receiver.speaking.listenerCount("start")).toBe(0);
   });
 
-  it("keeps clips in progress out of the leftover-clip sweep", async () => {
-    const upload = deferred();
-    worker.completeAudioSegment.mockImplementation(() => upload.promise);
+  it("keeps a clip that is still finalizing out of the leftover-clip sweep", async () => {
+    const skipped: string[][] = [];
+    clipFiles.saveUnsavedClips.mockImplementation(
+      async (_s, _r, _dir, options: { skip: Set<string> }) => {
+        skipped.push([...options.skip]);
+        return 0;
+      },
+    );
     const { receiver, session } = attach();
     receiver.speak("alice", packet("words"));
+    receiver.speak("bob", packet("more words"));
     await settle();
-    const ref = worker.registerAudioSegment.mock.calls[0][2];
+    const [alice, bob] = worker.registerAudioSegment.mock.calls.map(([, , ref]) => ref);
+    // Alice's encoder never exits, even when killed, so shutdown gives up on it.
+    voice.encoders[0].outcome = "hang";
+    voice.encoders[0].ignoresKill = true;
 
     const ending = session.end();
     await settle();
-    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
-    upload.resolve();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
     await ending;
 
-    expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith(SESSION, RUN, sessionDir, {
-      skip: expect.any(Set),
-    });
-    // The upload finished first, so nothing is skipped any more.
-    expect(clipFiles.saveUnsavedClips.mock.calls[0][3].skip.has(ref.segmentId)).toBe(false);
+    // Shutdown leaves her clip alone; bob's was saved before the sweep.
+    expect(skipped).toEqual([[alice.segmentId]]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledExactlyOnceWith(
+      SESSION,
+      RUN,
+      expect.any(String),
+      expect.objectContaining({ segmentId: bob.segmentId }),
+    );
   });
 
   it("waits for a clip's registration before closing the session", async () => {
@@ -505,9 +536,12 @@ describe("ending a session", () => {
     const begin = deferred();
     worker.beginSessionShutdown.mockImplementation(() => begin.promise);
     const { receiver, session } = attach();
+    // A "start" already being dispatched when shutdown begins still runs.
+    const [onStart] = receiver.speaking.listeners("start") as ((userId: string) => void)[];
 
     const ending = session.end();
     receiver.speak("alice", packet("too late"));
+    onStart("alice");
     begin.resolve();
     await ending;
 
@@ -572,7 +606,7 @@ describe("ending a session", () => {
   });
 
   it("does not destroy a connection that is already gone", async () => {
-    const { session, connection, supervisor } = attach();
+    const { connection, supervisor } = attach();
     connection.destroy();
 
     supervisor.onLost("destroyed");
@@ -581,7 +615,6 @@ describe("ending a session", () => {
     expect(connection.destroyCount).toBe(1);
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect(getActiveSession(GUILD)).toBeNull();
-    void session;
   });
 
   it("ends the session and tells the channel when the voice connection is lost", async () => {
@@ -591,7 +624,7 @@ describe("ending a session", () => {
     await settle();
 
     expect(channel.send).toHaveBeenCalledOnce();
-    expect(sent[0]).toMatch(/Libby/);
+    expect(sent).toEqual([voiceLostNotice("kicked")]);
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
   });
 
@@ -660,9 +693,11 @@ describe("suspending a session for a process shutdown", () => {
     const { receiver, session } = attach();
     receiver.speak("alice", packet("words"));
     await settle();
+    const [onStart] = receiver.speaking.listeners("start") as ((userId: string) => void)[];
 
     const suspending = session.suspend();
     receiver.speak("bob", packet("too late"));
+    onStart("bob");
     upload.resolve();
     await suspending;
 
@@ -693,6 +728,7 @@ describe("suspending a session for a process shutdown", () => {
     await suspending;
 
     expect(voice.encoders[0].signalCode).toBeNull();
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(true);
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
     expect(events).toContain("left voice");
   });
