@@ -221,12 +221,12 @@ export function attachRecordingSession(
       await Promise.allSettled(registrations);
       await beginSessionShutdown(sessionId, runId);
       await finishActiveActivations(activeActivations.values());
-      // An upload retries for longer than the finalize deadline, and closing
-      // the session while one is in progress would leave its clip behind.
-      await Promise.allSettled(uploads);
 
       connection.destroy();
       setActiveSession(guildId, null);
+      // An upload retries for longer than the finalize deadline, and closing
+      // the session while one is in progress would leave its clip behind.
+      await Promise.allSettled(uploads);
       try {
         // Give clips whose upload failed during the session another chance
         // before the session closes on them.
