@@ -84,7 +84,9 @@ export function countSpelling(text: string, fix: SpellingFix): number {
 
 // The ledger as a reader sees it, with the campaign's spelling fixes applied.
 // A ledger is an immutable stored artifact, so fixes are applied when it is
-// read. An entity whose name changes keeps the old spelling as heard-as.
+// read. An entity whose name changes keeps the old spelling as heard-as, and
+// the possible mishearings stay as written, since they are about what was
+// heard.
 export function correctLedgerSpelling(
   ledger: SessionLedger,
   fixes: readonly SpellingFix[],
@@ -120,7 +122,7 @@ export function correctLedgerSpelling(
       context: fix(quote.context),
     })),
     rulings: ledger.rulings.map((ruling) => ({ ...ruling, ruling: fix(ruling.ruling) })),
-    uncertainties: ledger.uncertainties.map(fix),
+    uncertainties: ledger.uncertainties,
     leftOff: fix(ledger.leftOff),
   };
 }

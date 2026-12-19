@@ -72,8 +72,12 @@ test("a ledger reads with the corrected spellings, keeping the old one as heard-
     leftOff: "Leaving Holomere.",
   };
   const fixed = correctLedgerSpelling(ledger, [marla, village]);
-  // Only an entity's heard-as keeps the old spelling.
-  expect(JSON.stringify({ ...fixed, entities: [] })).not.toMatch(/Marla Ven\b|Holomere/);
+  // Only an entity's heard-as and the possible mishearings keep the old
+  // spelling.
+  expect(fixed.uncertainties).toEqual(["Holomere may be misheard."]);
+  expect(JSON.stringify({ ...fixed, entities: [], uncertainties: [] })).not.toMatch(
+    /Marla Ven\b|Holomere/,
+  );
   expect(fixed.entities[0]).toMatchObject({
     name: "Marla Venn",
     heardAs: ["Marla", "Marla Ven"],
