@@ -1,4 +1,4 @@
-import { InteractionContextType, PermissionFlagsBits } from "discord.js";
+import { InteractionContextType } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@rainbot/db", () => ({}));
@@ -14,27 +14,20 @@ const { removePlayer } = await import("./remove-player.ts");
 const { reminder } = await import("./reminder.ts");
 const { skipRecapper } = await import("./skip-recapper.ts");
 
-const everyone = [start, stop, skipRecapper];
-const dmOnly = [linkCampaign, addPlayer, removePlayer, reminder];
+// Every command is visible to every member. The DM-only ones refuse anyone
+// else in their handler (see guard.ts and link-campaign.ts), so a DM doesn't
+// need Manage Server to see them.
+const commands = [start, stop, skipRecapper, linkCampaign, addPlayer, removePlayer, reminder];
 
 describe("command registration", () => {
-  it.each([...everyone, ...dmOnly].map((c) => [c.data.name, c]))(
+  it.each(commands.map((c) => [c.data.name, c]))(
     "/%s is only offered in servers",
     (_name, command) => {
       expect(command.data.toJSON().contexts).toEqual([InteractionContextType.Guild]);
     },
   );
 
-  it.each(dmOnly.map((c) => [c.data.name, c]))(
-    "/%s defaults to members who can manage the server",
-    (_name, command) => {
-      expect(command.data.toJSON().default_member_permissions).toBe(
-        PermissionFlagsBits.ManageGuild.toString(),
-      );
-    },
-  );
-
-  it.each(everyone.map((c) => [c.data.name, c]))(
+  it.each(commands.map((c) => [c.data.name, c]))(
     "/%s is available to every member",
     (_name, command) => {
       expect(command.data.toJSON().default_member_permissions).toBeUndefined();

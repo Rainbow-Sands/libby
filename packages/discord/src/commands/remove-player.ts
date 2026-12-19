@@ -1,6 +1,5 @@
 import {
   InteractionContextType,
-  PermissionFlagsBits,
   SlashCommandBuilder,
   type AutocompleteInteraction,
   type ChatInputCommandInteraction,
@@ -41,9 +40,6 @@ export const removePlayer = {
     .setName("remove-player")
     .setDescription("Remove a player from a campaign")
     .setContexts(InteractionContextType.Guild)
-    // Hidden from members without Manage Server; admins can change who sees it
-    // under Server Settings → Integrations.
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((option) =>
       option
         .setName("campaign")
@@ -76,7 +72,7 @@ export const removePlayer = {
     // A typed mention (<@123>) works as well as a picked suggestion.
     const playerId = /^<@!?(\d+)>$/.exec(player)?.[1] ?? player;
 
-    const meta = await requireDmOfCampaign(interaction, campaignId);
+    const meta = await requireDmOfCampaign(interaction, campaignId, "remove players");
     if (!meta) return;
 
     let removed: boolean;

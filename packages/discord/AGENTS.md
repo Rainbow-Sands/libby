@@ -47,11 +47,12 @@ pointing at `/link-campaign`; Discord still runs the command if it's picked, so
 handlers answer that value (and any typed text that isn't a UUID) without a
 database lookup. `/remove-player` suggests the picked campaign's players.
 
-Every command sets `setContexts(InteractionContextType.Guild)`. The DM-only
-commands (`/add-player`, `/remove-player`, `/link-campaign`, `/reminder`)
-default to `ManageGuild`; a server admin can grant them to a DM who doesn't
-manage the server under Server Settings → Integrations. Keep a new command in
-`commands/registration.test.ts`.
+Every command sets `setContexts(InteractionContextType.Guild)` and none sets
+default member permissions: a DM usually doesn't manage the server, so the
+DM-only commands (`/add-player`, `/remove-player`, `/link-campaign`,
+`/reminder`) are visible to everyone and refuse other members in the handler
+with a private reply ("Only the DM of <campaign> can add players."). Keep a new
+command in `commands/registration.test.ts`.
 
 ## Session reminders
 

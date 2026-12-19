@@ -1,7 +1,5 @@
 import {
   InteractionContextType,
-  MessageFlags,
-  PermissionFlagsBits,
   SlashCommandBuilder,
   type AutocompleteInteraction,
   type ChatInputCommandInteraction,
@@ -18,9 +16,6 @@ export const linkCampaign = {
     .setName("link-campaign")
     .setDescription("Link a campaign you run in the Libby web app to this server")
     .setContexts(InteractionContextType.Guild)
-    // Hidden from members without Manage Server; admins can change who sees it
-    // under Server Settings → Integrations.
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((option) =>
       option
         .setName("campaign")
@@ -57,13 +52,16 @@ export const linkCampaign = {
     const linkable = await getUnlinkedCampaignsForDm(interaction.user.id);
     const campaign = linkable.find((c) => c.id === campaignId);
     if (!campaign) {
-      await interaction.reply({
-        content:
+      // Only a campaign's DM may link it, so a player who runs this has nothing
+      // to pick. Autocomplete only offers the caller's own unlinked campaigns.
+      await interaction.reply(
+        privately(
           linkable.length === 0
-            ? `You have no campaigns waiting to be linked. Create one at ${WEB_URL}, then run this again.`
-            : "Pick one of your campaigns from the list.",
-        flags: MessageFlags.Ephemeral,
-      });
+            ? "Only a campaign's DM can link it, and you have no campaigns waiting to be linked. " +
+                `To run your own, create one at ${WEB_URL}, then run this again.`
+            : "You can only link a campaign you run that isn't linked yet. Pick one from the list.",
+        ),
+      );
       return;
     }
 
@@ -80,13 +78,13 @@ export const linkCampaign = {
     }
 
     if (result !== "linked") {
-      await interaction.reply({
-        content:
+      await interaction.reply(
+        privately(
           result === "already-linked"
             ? "That campaign is already linked to a server."
-            : "Only the campaign's DM can link it.",
-        flags: MessageFlags.Ephemeral,
-      });
+            : "Only the campaign's DM can link it to a server.",
+        ),
+      );
       return;
     }
 

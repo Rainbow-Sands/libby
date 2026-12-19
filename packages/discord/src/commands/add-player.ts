@@ -1,6 +1,5 @@
 import {
   InteractionContextType,
-  PermissionFlagsBits,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
 } from "discord.js";
@@ -14,9 +13,6 @@ export const addPlayer = {
     .setName("add-player")
     .setDescription("Add a player and their character to a campaign")
     .setContexts(InteractionContextType.Guild)
-    // Hidden from members without Manage Server; admins can change who sees it
-    // under Server Settings → Integrations.
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((option) =>
       option
         .setName("campaign")
@@ -44,7 +40,7 @@ export const addPlayer = {
     const player = interaction.options.getUser("player", true);
     const characterName = interaction.options.getString("character", true);
 
-    const meta = await requireDmOfCampaign(interaction, campaignId);
+    const meta = await requireDmOfCampaign(interaction, campaignId, "add players");
     if (!meta) return;
 
     if (player.id === meta.dmId) {
