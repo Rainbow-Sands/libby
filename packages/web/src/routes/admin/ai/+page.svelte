@@ -28,6 +28,33 @@
     return `checked ${new Date(value).toLocaleDateString("en-CA", { month: "short", day: "numeric" })}`;
   }
 
+  function ago(value: Date): string {
+    const minutes = Math.floor((Date.now() - new Date(value).getTime()) / 60_000);
+    if (minutes < 1) return "under a minute";
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    const rest = minutes % 60;
+    return [days && `${days} d`, hours && `${hours} h`, !days && rest && `${rest} min`]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function clock(value: Date): string {
+    return new Date(value).toLocaleString("en-CA", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function until(value: Date): string {
+    const seconds = Math.ceil((new Date(value).getTime() - Date.now()) / 1000);
+    if (seconds <= 0) return "Due now";
+    if (seconds < 60) return `In ${seconds} s`;
+    return `In ${Math.ceil(seconds / 60)} min`;
+  }
+
   function overrideFor(jobs: { job: AiJob; providerName: string; model: string }[], job: AiJob) {
     return jobs.find((assignment) => assignment.job === job);
   }
@@ -39,6 +66,13 @@
 
 <Breadcrumbs items={[{ label: "Admin", href: "/admin" }, { label: "AI providers" }]} />
 <AdminTabs current="ai" />
+
+{#each data.outages as outage (outage.providerId)}
+  <p class="notice" role="status">
+    <strong>Libby can't reach {outage.providerName}.</strong>
+    <a href="#outages">See the outage</a>
+  </p>
+{/each}
 
 {#each missing as job (job)}
   <p class="notice" role="status">
@@ -90,7 +124,10 @@
                 {:else}<span class="muted">None</span>{/if}
               </td>
               <td>
-                {#if provider.checkError}
+                {#if data.outages.some((outage) => outage.providerId === provider.id)}
+                  <span class="status warn">Unreachable</span>
+                  <div class="sub"><a href="#outages">See the outage</a></div>
+                {:else if provider.checkError}
                   <span class="status warn">Not reached</span>
                   <div class="sub" title={provider.checkError}>{provider.checkError}</div>
                 {:else if provider.checkedAt}
@@ -127,6 +164,69 @@
     </div>
   {:else}
     <p class="empty">No providers yet. Add one to start picking models.</p>
+  {/if}
+</section>
+
+<section class="panel outages" id="outages" aria-labelledby="outages-heading">
+  <h2 id="outages-heading">Outages</h2>
+  {#if data.outages.length}
+    <p class="muted">
+      Libby can't reach these providers. Work that uses them is held, not failed, until a check
+      gets an answer or the hold runs out.
+    </p>
+    {#each data.outages as outage (outage.providerId)}
+      <article class="outage">
+        <h3>
+          <span class="status warn">Unreachable</span>
+          <a href="/admin/ai/providers/{outage.providerId}">{outage.providerName}</a>
+          {#if outage.baseUrl}<code>{outage.baseUrl}</code>{/if}
+        </h3>
+        <dl>
+          <dt>Since</dt>
+          <dd>
+            <time datetime={new Date(outage.startedAt).toISOString()}
+              >{clock(outage.startedAt)}</time
+            >
+            <span class="muted">({ago(outage.startedAt)})</span>
+          </dd>
+          <dt>Next check</dt>
+          <dd>
+            {#if outage.nextCheck.kind === "answered"}
+              A check got an answer. Held work is trying again.
+            {:else if outage.nextCheck.kind === "at"}
+              {until(outage.nextCheck.at)}
+              <span class="muted">
+                ({clock(outage.nextCheck.at)}, {outage.probes}
+                {outage.probes === 1 ? "check" : "checks"} so far)
+              </span>
+            {:else}
+              When work next needs it
+            {/if}
+          </dd>
+          <dt>Held</dt>
+          <dd>
+            {#if outage.held.length}
+              <ul>
+                {#each outage.held as entry (entry.job)}
+                  <li>
+                    {AI_JOB_LABELS[entry.job].name}:
+                    {#if entry.sessions}
+                      {entry.sessions} {entry.sessions === 1 ? "session" : "sessions"}
+                    {:else}<span class="muted">nothing waiting</span>{/if}
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <span class="muted">Nothing. No transcription or recaps use this provider.</span>
+            {/if}
+          </dd>
+          <dt>Last error</dt>
+          <dd class="error">{outage.error}</dd>
+        </dl>
+      </article>
+    {/each}
+  {:else}
+    <p class="muted" role="status">No outages right now.</p>
   {/if}
 </section>
 
@@ -354,6 +454,61 @@
     flex-wrap: wrap;
     gap: 0.5rem;
     align-items: center;
+  }
+  .outages > p {
+    margin: 0.25rem 0 0;
+  }
+  .outage {
+    margin-top: 1rem;
+    padding: 0.75rem 1rem;
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-left: 3px solid var(--warn);
+    border-radius: 4px;
+  }
+  .outage h3 {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.6rem;
+    align-items: baseline;
+    margin: 0;
+    font-size: 1rem;
+  }
+  .outage h3 code {
+    color: var(--ink-soft);
+    overflow-wrap: anywhere;
+  }
+  .outage dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.35rem 1rem;
+    margin: 0.75rem 0 0;
+  }
+  .outage dt {
+    color: var(--ink-soft);
+  }
+  .outage dd {
+    margin: 0;
+    min-width: 0;
+  }
+  .outage ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .outage .error {
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 30rem) {
+    .outage dl {
+      grid-template-columns: 1fr;
+      gap: 0.1rem;
+    }
+    .outage dd + dt {
+      margin-top: 0.5rem;
+    }
   }
   .visually-hidden {
     position: absolute;

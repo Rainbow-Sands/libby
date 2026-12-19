@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import type { AiAssignment, AiOutageSummary, AiSettingsWait } from "@rainbot/db";
+import { describeAiOutages } from "./ai-outages.ts";
+
+const GPU = "11111111-1111-4111-8111-111111111111";
+const CLOUD = "22222222-2222-4222-8222-222222222222";
+const HARBOUR = "33333333-3333-4333-8333-333333333333";
+const MARSH = "44444444-4444-4444-8444-444444444444";
+const startedAt = new Date("2026-12-18T20:00:00Z");
+const nextProbeAt = new Date("2026-12-18T20:08:00Z");
+
+function outage(providerId: string, fields: Partial<AiOutageSummary> = {}): AiOutageSummary {
+  return {
+    providerId,
+    providerName: providerId === GPU ? "Home GPU" : "Cloud",
+    baseUrl: "http://gpu.local/v1",
+    error: "connect ECONNREFUSED",
+    startedAt,
+    probes: 3,
+    nextProbeAt,
+    probeStartedAt: null,
+    answeredAt: null,
+    ...fields,
+  };
+}
+
+function assign(job: AiAssignment["job"], providerId: string, campaignId: string | null = null) {
+  return {
+    campaignId,
+    campaignName: null,
+    job,
+    providerId,
+    providerName: "",
+    providerKind: "openai-compatible",
+    model: "m",
+    reasoningEffort: null,
+    updatedAt: startedAt,
+  } satisfies AiAssignment;
+}
+
+function wait(reason: AiSettingsWait["reason"], campaignId = HARBOUR): AiSettingsWait {
+  return {
+    stage: "run",
+    sessionId: crypto.randomUUID(),
+    sessionTitle: null,
+    campaignId,
+    campaignName: "",
+    reason,
+    cause: reason.endsWith("_unreachable") ? "outage" : "settings",
+    detail: null,
+    since: startedAt,
+  };
+}
+
+describe("describeAiOutages", () => {
+  it("counts the sessions each job holds and says when held work checks next", () => {
+    const [view] = describeAiOutages(
+      [outage(GPU)],
+      [assign("transcription", GPU), assign("recaps", GPU), assign("chat", GPU)],
+      [
+        wait("transcription_unreachable"),
+        wait("transcription_unreachable", MARSH),
+        wait("recaps_no_model"),
+      ],
+    );
+
+    expect(view).toMatchObject({
+      providerName: "Home GPU",
+      startedAt,
+      nextCheck: { kind: "at", at: nextProbeAt },
+      held: [
+        { job: "transcription", sessions: 2 },
+        { job: "recaps", sessions: 0 },
+      ],
+    });
+  });
+
+  it("puts a held session under the provider its campaign's job goes to", () => {
+    const views = describeAiOutages(
+      [outage(GPU), outage(CLOUD)],
+      [assign("recaps", GPU), assign("recaps", CLOUD, MARSH)],
+      [wait("recaps_unreachable"), wait("recaps_unreachable", MARSH)],
+    );
+
+    expect(views.map((view) => view.held)).toEqual([
+      [{ job: "recaps", sessions: 1 }],
+      [{ job: "recaps", sessions: 1 }],
+    ]);
+  });
+
+  it("has no timed check while nothing is held, since only held work probes", () => {
+    const [view] = describeAiOutages([outage(GPU)], [assign("transcription", GPU)], []);
+
+    expect(view?.nextCheck).toEqual({ kind: "on-demand" });
+  });
+
+  it("says when a check got an answer and held work is trying again", () => {
+    const [view] = describeAiOutages(
+      [outage(GPU, { answeredAt: nextProbeAt })],
+      [assign("transcription", GPU)],
+      [wait("transcription_unreachable")],
+    );
+
+    expect(view?.nextCheck).toEqual({ kind: "answered" });
+  });
+
+  it("holds nothing for a provider only Ask Libby uses", () => {
+    const [view] = describeAiOutages([outage(GPU)], [assign("chat", GPU)], []);
+
+    expect(view?.held).toEqual([]);
+  });
+});
