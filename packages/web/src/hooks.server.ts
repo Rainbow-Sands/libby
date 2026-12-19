@@ -1,4 +1,6 @@
 import type { Handle } from "@sveltejs/kit";
+import { allowPaddle } from "$lib/server/csp";
+import { BILLING_CONFIG } from "$lib/server/env";
 import { verifySession } from "$lib/server/session";
 import { parseTimeZone, TIME_ZONE_COOKIE } from "$lib/time-zone";
 
@@ -14,7 +16,9 @@ export const handle: Handle = async ({ event, resolve }) => {
   const theme = event.cookies.get("theme");
   const themeAttr = theme === "dark" || theme === "light" ? ` data-theme="${theme}"` : "";
 
-  return resolve(event, {
+  const response = await resolve(event, {
     transformPageChunk: ({ html }) => html.replace("%theme%", themeAttr),
   });
+  // Paddle.js may load and frame its checkout only where billing is set up.
+  return BILLING_CONFIG ? allowPaddle(response) : response;
 };

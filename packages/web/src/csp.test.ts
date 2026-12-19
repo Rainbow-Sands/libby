@@ -9,9 +9,11 @@ describe("content security policy", () => {
     expect(csp?.mode).toBe("auto");
   });
 
-  it("runs only same-origin scripts and Paddle.js", () => {
+  // Paddle's sources are added per response only while billing is set up
+  // ($lib/server/csp, hooks.server.ts).
+  it("runs only same-origin scripts", () => {
     expect(directives["default-src"]).toEqual(["self"]);
-    expect(directives["script-src"]).toEqual(["self", "https://cdn.paddle.com"]);
+    expect(directives["script-src"]).toEqual(["self"]);
     expect(directives["object-src"]).toEqual(["none"]);
     expect(directives["base-uri"]).toEqual(["self"]);
   });
@@ -30,21 +32,12 @@ describe("content security policy", () => {
     expect(directives["form-action"]).toEqual(["self"]);
   });
 
-  it("frames only Paddle's checkout", () => {
-    expect(directives["frame-src"]).toEqual([
-      "https://buy.paddle.com",
-      "https://sandbox-buy.paddle.com",
-    ]);
+  it("names no third-party frame source", () => {
+    expect(directives["frame-src"]).toBeUndefined();
   });
 
   it("allows only the external origins the app loads", () => {
-    expect(directives["style-src"]).toEqual([
-      "self",
-      "https://fonts.googleapis.com",
-      "https://cdn.paddle.com",
-      "https://sandbox-cdn.paddle.com",
-      expect.stringMatching(/^sha256-/),
-    ]);
+    expect(directives["style-src"]).toEqual(["self", "https://fonts.googleapis.com"]);
     expect(directives["font-src"]).toEqual(["self", "https://fonts.gstatic.com"]);
     expect(directives["img-src"]).toEqual(["self", "https:", "blob:"]);
   });

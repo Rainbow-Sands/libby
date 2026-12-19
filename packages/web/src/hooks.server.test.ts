@@ -2,7 +2,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SESSION_MAX_AGE_SECONDS, signSessionToken } from "$lib/server/session-token";
 import { fakeCookies } from "./test/route.ts";
 
-vi.mock("$lib/server/env", () => ({ SESSION_SECRET: "hook-test-secret" }));
+const billing = vi.hoisted(() => ({ configured: false }));
+
+vi.mock("$lib/server/env", () => ({
+  SESSION_SECRET: "hook-test-secret",
+  get BILLING_CONFIG() {
+    return billing.configured ? { environment: "sandbox" } : null;
+  },
+}));
+
+// The policy SvelteKit builds from kit.csp in svelte.config.js, abridged.
+const KIT_POLICY =
+  "default-src 'self'; script-src 'self' 'nonce-abc'; style-src 'self' https://fonts.googleapis.com 'nonce-abc'; frame-ancestors 'none'";
 
 const { handle } = await import("./hooks.server.ts");
 
@@ -11,18 +22,24 @@ const user = { id: "user-1", username: "Wren" };
 async function run(cookieValues: Record<string, string>) {
   const event = { cookies: fakeCookies(cookieValues), locals: {} as App.Locals };
   let html = "";
-  await handle({
+  const response = await handle({
     event,
     resolve: async (_event: unknown, options?: { transformPageChunk?: Function }) => {
       html = await options!.transformPageChunk!({ html: "<html%theme%>", done: true });
-      return new Response(html);
+      return new Response(html, { headers: { "content-security-policy": KIT_POLICY } });
     },
   } as never);
-  return { user: event.locals.user, timeZone: event.locals.timeZone, html };
+  return {
+    user: event.locals.user,
+    timeZone: event.locals.timeZone,
+    html,
+    csp: response.headers.get("content-security-policy"),
+  };
 }
 
 afterEach(() => {
   vi.useRealTimers();
+  billing.configured = false;
 });
 
 describe("handle", () => {
@@ -71,5 +88,22 @@ describe("handle", () => {
     for (const tz of ["Mars/Olympus_Mons", "+05:00", "<script>", ""]) {
       expect((await run({ tz })).timeZone).toBeNull();
     }
+  });
+
+  it("sends the policy as built when billing isn't set up", async () => {
+    const { csp } = await run({});
+    expect(csp).toBe(KIT_POLICY);
+    expect(csp).not.toContain("paddle");
+  });
+
+  it("lets Paddle.js load and frame its checkout when billing is set up", async () => {
+    billing.configured = true;
+    const { csp } = await run({});
+    expect(csp).toContain("script-src 'self' 'nonce-abc' https://cdn.paddle.com;");
+    expect(csp).toMatch(
+      /style-src 'self' https:\/\/fonts\.googleapis\.com 'nonce-abc' https:\/\/cdn\.paddle\.com https:\/\/sandbox-cdn\.paddle\.com 'sha256-[^']+';/,
+    );
+    expect(csp).toContain("frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com");
+    expect(csp).toContain("frame-ancestors 'none'");
   });
 });
