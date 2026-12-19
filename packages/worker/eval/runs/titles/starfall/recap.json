@@ -1,0 +1,84 @@
+{
+  "recap": "The **Gilded Mule** undocked from **Vesper Ring** with **Halcyon** complaining that the docking clamps had released her \"with what I can only call reluctance\" — feelings the captain formally suspended. Before leaving, **Ida Marsh** called **Broker Sato** to ask about the **Tern**'s crew. Sato answered before the question was finished: the whole crew died, she had checked the manifest herself, \"You are looking for a box, not people.\" Marsh's Insight said the answer was rehearsed.\n\nSix hours out, the new deckhand — still unnamed — found a cracked visor seal and claimed it as his own. **Kip Oduya** matched spin with the wreck on an eighteen, and Marsh and the deckhand went out on EVA; the deckhand caught the black box as Marsh pried the support beam free. Played back, the last recording was **Ensign Tamsin Lowe**: hull section C held, she was alive, air for maybe nine days — recorded six days ago, leaving roughly three.\n\nKip clipped the faster-spinning section C while docking, breaching the cargo bay. Marsh and the deckhand reached the hatch, tapped back the three-tap signal, and a voice came over the suit channel.",
+  "leftOff": "In the debris field beside the wreck of the Tern, with the Mule clipped and a small cargo bay breach behind them and Kip ordered to seal it. Marsh and the deckhand are at the hull section C hatch after tapping back the three-tap signal; a voice from inside has just said \"Please tell me you're real,\" and Marsh has promised to get her out.",
+  "openThreads": [
+    {
+      "title": "Recover the Tern's Black Box",
+      "status": "advanced",
+      "note": "The box from last session's Sato contract was pried out of the Tern's aft section and played, but it has not been delivered to her and its contents contradict her story.",
+      "at": "0:13:00"
+    },
+    {
+      "title": "The survivor of section C",
+      "status": "new",
+      "note": "Ensign Tamsin Lowe appears alive in Tern hull section C with roughly three days of air; the party is at her hatch and the Mule has a fresh cargo bay breach.",
+      "at": "0:21:00"
+    },
+    {
+      "title": "Why Sato lied about the Tern",
+      "status": "new",
+      "note": "Sato insisted the whole crew died and had checked the manifest herself, yet a survivor is alive; Marsh's Insight suggested a rehearsed answer.",
+      "at": "0:04:00"
+    }
+  ],
+  "loot": [
+    {
+      "item": "The Tern's black box",
+      "holder": null,
+      "note": "Pried free from under a support beam in the Tern's aft section; the deckhand caught it as it floated free and it was taken back aboard the Mule.",
+      "at": "0:13:00"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "Halcyon took the Mule's departure personally and had its emotions formally suspended by the captain.",
+      "quote": "Captain, the docking clamps have released us with what I can only call reluctance. I find this hurtful.",
+      "speaker": "Halcyon",
+      "at": "0:01:00"
+    },
+    {
+      "description": "The new player's first roll of the campaign was catching the recovered black box mid-EVA.",
+      "quote": "I caught it! First session and I caught the box!",
+      "speaker": "the deckhand",
+      "at": "0:13:00"
+    },
+    {
+      "description": "After tapping back the three-tap signal, the party got a voice from inside the wreck.",
+      "quote": "Please tell me you're real.",
+      "speaker": "Ensign Tamsin Lowe",
+      "at": "0:21:00"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Ensign Tamsin Lowe",
+      "kind": "npc"
+    },
+    {
+      "name": "Debris field",
+      "kind": "location"
+    },
+    {
+      "name": "Hull section C",
+      "kind": "location"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "Marsh got advantage on the athletics check to pry the support beam because two people were helping.",
+      "at": "0:13:00"
+    },
+    {
+      "ruling": "Docking with the faster-spinning section C was ruled at disadvantage on piloting; Kip rolled 9 and 14 and the GM took the lower result.",
+      "at": "0:18:00"
+    },
+    {
+      "ruling": "Kip has forty credits and a wrench; an out-of-character attempt to write in a thousand credits was rejected.",
+      "at": "0:07:00"
+    },
+    {
+      "ruling": "Reed may run an unnamed deckhand until he settles on a character name.",
+      "at": "0:00:00"
+    }
+  ]
+}
