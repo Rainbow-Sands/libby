@@ -8,6 +8,7 @@ const store = vi.hoisted(() => ({
   deleted: [] as string[],
   refusal: null as null | { message: string; status: 404 | 409 },
   rolledBack: false,
+  confirmed: [] as string[],
 }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
@@ -23,14 +24,17 @@ vi.mock("@rainbot/db", async (importOriginal) => {
   };
 });
 vi.mock("$lib/server/session-deletion", () => ({
-  deleteSessionAndObjects: vi.fn(async (_campaignId: string, sessionId: string) => {
-    if (store.refusal) {
-      const { SessionDeletionError } = await import("@rainbot/db");
-      throw new SessionDeletionError(store.refusal.message, store.refusal.status);
-    }
-    store.deleted.push(sessionId);
-    return { rolledBack: store.rolledBack };
-  }),
+  deleteSessionAndObjects: vi.fn(
+    async (_campaignId: string, sessionId: string, _userId: string, confirmed: string[]) => {
+      store.confirmed = confirmed;
+      if (store.refusal) {
+        const { SessionDeletionError } = await import("@rainbot/db");
+        throw new SessionDeletionError(store.refusal.message, store.refusal.status);
+      }
+      store.deleted.push(sessionId);
+      return { rolledBack: store.rolledBack };
+    },
+  ),
 }));
 vi.mock("$lib/server/world", () => ({ toWorldLinkPages: vi.fn() }));
 vi.mock("@rainbot/worker", () => ({}));
@@ -41,9 +45,14 @@ const { actions } = await import("./+page.server.ts");
 const CAMPAIGN = "11111111-1111-4111-8111-111111111111";
 const SESSION = "session-2";
 
-async function remove(userId: string | null, confirm: string | null = "delete") {
+async function remove(
+  userId: string | null,
+  confirm: string | null = "delete",
+  edits: string[] = [],
+) {
   const body = new FormData();
   if (confirm !== null) body.set("confirm", confirm);
+  for (const edit of edits) body.append("edit", edit);
   try {
     const result = await actions.delete({
       params: { id: CAMPAIGN, sessionId: SESSION },
@@ -70,6 +79,13 @@ describe("deleting a session", () => {
     const response = await remove("dm");
     expect(response).toMatchObject({ status: 303, location: `/campaigns/${CAMPAIGN}?deleted=1` });
     expect(store.deleted).toEqual([SESSION]);
+  });
+
+  it("passes on the Ask Libby changes the dialog listed", async () => {
+    await remove("dm", "delete", ["edit-1", "edit-2"]);
+    expect(store.confirmed).toEqual(["edit-1", "edit-2"]);
+    await remove("dm");
+    expect(store.confirmed).toEqual([]);
   });
 
   it("tells the campaign page when the world was rolled back", async () => {

@@ -10,6 +10,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   sql,
 } from "drizzle-orm";
 import type { SessionArtifactRef } from "./artifacts.ts";
@@ -200,6 +201,9 @@ export type WorldStep =
       startedAt: Date;
       ledgerArtifact: SessionArtifactRef;
       recapSections: RecapSections | null;
+      // The world version (see worldVersion) read before anything else, to
+      // hand back to recordWorldUpdate.
+      worldVersion: string | null;
     }
   // The session predates session ledgers; a recap backfill gives it one and
   // then resumes the world.
@@ -241,11 +245,14 @@ function eligibleForWorld(campaignId: string) {
 // update an admin retries (retryWorldUpdate) is eligible again only while no
 // later session has been applied.
 export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
-  const [active] = await db
-    .select({ id: sessions.id })
-    .from(sessions)
-    .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.activeRunId)))
-    .limit(1);
+  const [[active], version] = await Promise.all([
+    db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.activeRunId)))
+      .limit(1),
+    worldVersion(db, campaignId),
+  ]);
   if (active) return { kind: "waiting", sessionId: active.id };
 
   const [candidate] = await db
@@ -290,6 +297,7 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
         sha256: ledger.sha256,
       },
       recapSections: candidate.recapSections?.sections ?? null,
+      worldVersion: version,
     };
   }
   const hasTranscript = artifacts.some((artifact) => artifact.kind === "transcript");
@@ -314,7 +322,7 @@ export async function markWorldUpdateSkipped(campaignId: string, sessionId: stri
     .values({ sessionId, campaignId, status: "skipped" })
     .onConflictDoUpdate({
       target: worldUpdates.sessionId,
-      set: { status: "skipped", updatedAt: new Date() },
+      set: { status: "skipped", updatedAt: sql`clock_timestamp()` },
       setWhere: eq(worldUpdates.status, "pending"),
     });
 }
@@ -347,7 +355,7 @@ export async function recordWorldUpdateFailure(
         error: message,
         waitingFor: null,
         waitingSince: null,
-        updatedAt: new Date(),
+        updatedAt: sql`clock_timestamp()`,
       },
       setWhere: eq(worldUpdates.status, "pending"),
     })
@@ -552,7 +560,7 @@ export async function waitWorldUpdate(
         error: message,
         waitingFor: reason,
         waitingSince: sql`coalesce(${worldUpdates.waitingSince}, ${sql.param(now, worldUpdates.waitingSince)})`,
-        updatedAt: now,
+        updatedAt: sql`clock_timestamp()`,
       },
       setWhere: eq(worldUpdates.status, "pending"),
     })
@@ -566,33 +574,62 @@ function characterOwner(name: string, cast: CampaignCastMember[]): string | null
   return cast.find((member) => nameKey(member.characterName) === key)?.userId ?? null;
 }
 
-// Applies one session's world update. The plan is recomputed from the world
-// read inside this transaction, so a redelivered job writes the same result
-// once and a settled session is never applied twice. Returns false, writing
-// nothing, when the session is already settled or an earlier one must go first.
+// The newest time a campaign's world update settled (done, skipped or
+// failed), as Postgres prints it. Updates settle one at a time, oldest session
+// first, so it only moves back when a deleted session takes its update out of
+// the world. Pending rows are left out: they write nothing, and a failed
+// attempt or a wait restamps them.
+export async function worldVersion(
+  queryable: typeof db | DatabaseTransaction,
+  campaignId: string,
+): Promise<string | null> {
+  const [row] = await queryable
+    .select({ at: sql<string | null>`max(${worldUpdates.updatedAt})::text` })
+    .from(worldUpdates)
+    .where(and(eq(worldUpdates.campaignId, campaignId), ne(worldUpdates.status, "pending")));
+  return row?.at ?? null;
+}
+
+// recorded: written. settled: the session was already settled, nothing
+// written. earlier: an earlier session became eligible while this one was
+// written (an admin retried its failed update), so it goes first and this one
+// is read again on top of it; nothing written. stale: the session is gone, or the world was taken back since
+// basedOn was read, so the update was computed from a world that no longer
+// exists; nothing written, and the step should start again.
+export type WorldUpdateOutcome = "recorded" | "settled" | "earlier" | "stale";
+
+// Applies one session's world update, computed from the world as it stood at
+// basedOn (the worldVersion nextWorldStep read). The plan is recomputed from
+// the world read inside this transaction, so a redelivered job writes the same
+// result once and a settled session is never applied twice.
 export async function recordWorldUpdate(
   campaignId: string,
   sessionId: string,
   update: WorldUpdate,
   recap: WorldRecap,
   cast: CampaignCastMember[],
-): Promise<boolean> {
+  basedOn: string | null,
+): Promise<WorldUpdateOutcome> {
   return db.transaction(async (tx) => {
     await lockWorld(tx, campaignId);
-    await tx
-      .insert(worldUpdates)
-      .values({ sessionId, campaignId, status: "pending" })
-      .onConflictDoNothing();
-    if (await settledWorldUpdate(tx, sessionId)) return false;
-    // An earlier session became eligible while this one's update was being
-    // written (an admin retried its failed update): it goes first, and this
-    // session is read again on top of it.
+    // Deleting a session takes the same lock, so neither can change under us.
+    const [session] = await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId));
+    if (!session) return "stale";
+    if (await settledWorldUpdate(tx, sessionId)) return "settled";
+    if ((await worldVersion(tx, campaignId)) !== basedOn) return "stale";
     const [earlier] = await tx
       .select({ id: sessions.id })
       .from(sessions)
       .where(and(eligibleForWorld(campaignId), lt(sessions.startedAt, sessionStartedAt(sessionId))))
       .limit(1);
-    if (earlier) return false;
+    if (earlier) return "earlier";
+    await tx
+      .insert(worldUpdates)
+      .values({ sessionId, campaignId, status: "pending" })
+      .onConflictDoNothing();
 
     const existing = await getWorldState(campaignId, {}, tx);
     const pageIds = new Map(existing.map((page) => [page.slug, page.id]));
@@ -662,7 +699,7 @@ export async function recordWorldUpdate(
     if (rewrittenIds.length) {
       await tx
         .update(worldPages)
-        .set({ updatedAt: new Date() })
+        .set({ updatedAt: sql`clock_timestamp()` })
         .where(inArray(worldPages.id, rewrittenIds));
     }
 
@@ -714,7 +751,7 @@ export async function recordWorldUpdate(
         updatedAt: utcClockTimestamp(),
       })
       .where(eq(worldUpdates.sessionId, sessionId));
-    return true;
+    return "recorded";
   });
 }
 

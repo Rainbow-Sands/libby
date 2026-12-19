@@ -61,6 +61,7 @@ import {
   getAudioStorage,
   loadSessionLedgerArtifact,
   loadTranscriptArtifact,
+  sweepOrphanedObjects,
 } from "@rainbot/storage";
 import {
   AiConfigurationError,
@@ -528,15 +529,26 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
       try {
         const ledger = await loadSessionLedgerArtifact(step.ledgerArtifact);
         const { update, cast } = await updateWorld(payload.campaignId, ledger, step.recapSections);
-        const applied = await recordWorldUpdate(
+        const outcome = await recordWorldUpdate(
           payload.campaignId,
           step.sessionId,
           update,
           step.recapSections ?? { epicMoments: [], openThreads: [], newFaces: [] },
           cast,
+          step.worldVersion,
         );
+        if (outcome === "stale") {
+          // A session was deleted and its update taken back out of the world
+          // while this one was written from it: start again from the world as
+          // it is now, spending no attempt.
+          console.log(
+            `[world] campaign ${payload.campaignId}: the world changed under ${step.sessionId}; starting it again`,
+          );
+          await enqueueWorldUpdate(payload);
+          return;
+        }
         console.log(
-          applied
+          outcome === "recorded"
             ? `[world] campaign ${payload.campaignId}: applied ${step.sessionId} (${update.pages.length} pages)`
             : `[world] campaign ${payload.campaignId}: did not apply ${step.sessionId}; ` +
                 "it was already settled or an earlier session goes first",
@@ -689,6 +701,24 @@ export const SHUTDOWN_DRAIN_MS = 15_000;
 // How long it then waits for pg-boss to settle handlers that just finished.
 export const SHUTDOWN_SETTLE_MS = 2_000;
 
+// How often the worker removes stored objects whose rows were deleted (see
+// orphaned_objects), besides once at start.
+const ORPHAN_SWEEP_MS = 60 * 60 * 1000;
+
+// Removes stored objects left behind when the web app could not remove a
+// deleted session's audio, transcripts or avatars itself (a crash or a storage
+// outage after the rows were gone). Never throws: the next sweep tries again.
+export async function sweepOrphans(sweep?: typeof sweepOrphanedObjects): Promise<void> {
+  try {
+    const { removed, left } = await (sweep ?? sweepOrphanedObjects)();
+    if (removed || left) {
+      console.log(`[worker] removed ${removed} orphaned objects; ${left} left for the next sweep`);
+    }
+  } catch (error) {
+    console.error("[worker] could not sweep orphaned objects:", error);
+  }
+}
+
 export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   const boss = await startJobQueue({ worker: true });
   const active = new ActiveJobs();
@@ -760,7 +790,11 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
 
   await reconcilePendingJobs();
   console.log("[worker] pg-boss workers started");
+  void sweepOrphans();
+  const orphanSweep = setInterval(() => void sweepOrphans(), ORPHAN_SWEEP_MS);
+  orphanSweep.unref();
   await abortPromise(signal);
+  clearInterval(orphanSweep);
   await drainAndStop({
     queues: Object.values(JOB_QUEUES),
     active,

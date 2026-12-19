@@ -271,6 +271,19 @@ export const processingRuns = pgTable(
   ],
 );
 
+// Stored objects whose rows are gone: a deleted session's audio, transcripts
+// and ledgers, and the avatars of world pages it created. Written in the same
+// transaction that deletes the rows, so a crash before the objects are removed
+// leaves them listed here; the web app removes them right away and the worker
+// sweeps whatever is left. bucket is null for the audio bucket.
+export const orphanedObjects = pgTable("orphaned_objects", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: varchar("kind", { length: 20 }).$type<"audio" | "artifact">().notNull(),
+  bucket: text("bucket"),
+  objectKey: text("object_key").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 // The object body lives in private S3-compatible storage. Rows retain immutable
 // provenance and integrity metadata; isCurrent identifies the version published
 // for a session.

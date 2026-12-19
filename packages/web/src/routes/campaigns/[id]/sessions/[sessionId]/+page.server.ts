@@ -355,7 +355,15 @@ export const actions: Actions = {
 
     let deleted: { rolledBack: boolean };
     try {
-      deleted = await deleteSessionAndObjects(params.id, params.sessionId, locals.user.id);
+      // The Ask Libby changes the dialog listed; if they no longer match what
+      // deleting would undo, nothing is deleted and the dialog shows the new list.
+      const confirmedEditIds = formData.getAll("edit").map(String);
+      deleted = await deleteSessionAndObjects(
+        params.id,
+        params.sessionId,
+        locals.user.id,
+        confirmedEditIds,
+      );
     } catch (err) {
       if (err instanceof SessionDeletionError) {
         if (err.status === 404) throw error(404, "Session not found.");

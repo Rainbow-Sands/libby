@@ -23,13 +23,13 @@ import {
   worldPageRevisions,
   worldPages,
   worldRecapLinks,
-  worldUpdates,
 } from "./schema.ts";
 import { enqueueRecapLinks } from "./jobs.ts";
 import { renderRecapMarkdown, type SessionRecap } from "./session-notes.ts";
 import type { SpellingFix } from "./spelling.ts";
 import { nameKey } from "./world-links.ts";
 import {
+  bindWorldEditSessions,
   planWorldEdit,
   previewWorldEdit,
   type EditLink,
@@ -44,7 +44,7 @@ import {
   WORLD_EDIT_PROPOSAL_TTL_SECONDS,
 } from "./world-edits.ts";
 import type { WorldMoment, WorldPageContent, WorldPageKind } from "./world.ts";
-import { getWorldSummary, lockWorld, worldRedirectSlugs } from "./world-store.ts";
+import { getWorldSummary, lockWorld, worldRedirectSlugs, worldVersion } from "./world-store.ts";
 
 type Queryable = typeof db | DatabaseTransaction;
 
@@ -86,20 +86,14 @@ export interface WorldEditSnapshot {
     writtenHash: string;
   }[];
   createdPageIds: string[];
-  // The campaign's newest world update time when the edit was applied, read
-  // from the same column it is compared with so clocks never mix.
+  // The campaign's newest settled world update time when the edit was
+  // applied, read from the same column it is compared with so clocks never mix.
   worldUpdatedAt: string | null;
 }
 
-async function latestWorldUpdate(
-  tx: DatabaseTransaction,
-  campaignId: string,
-): Promise<string | null> {
-  const [row] = await tx
-    .select({ at: sql<string | null>`max(${worldUpdates.updatedAt})::text` })
-    .from(worldUpdates)
-    .where(eq(worldUpdates.campaignId, campaignId));
-  return row?.at ?? null;
+// The newest time a world update settled; see worldVersion.
+function latestWorldUpdate(tx: DatabaseTransaction, campaignId: string): Promise<string | null> {
+  return worldVersion(tx, campaignId);
 }
 
 // An ILIKE pattern that finds every text a spelling fix could match, and
@@ -343,12 +337,13 @@ export async function proposeWorldEdit(
   userId: string,
   edit: WorldEdit,
 ): Promise<{ proposalId: string | null; preview: WorldEditPreview }> {
-  const preview = await previewCampaignWorldEdit(campaignId, edit);
+  const { world } = await loadEditWorld(campaignId, edit, db);
+  const preview = previewWorldEdit(world, edit, planWorldEdit(world, edit.changes));
   if (preview.errors.length) return { proposalId: null, preview };
   await purgeExpiredWorldEditProposals(db);
   const [held] = await db
     .insert(worldEditProposals)
-    .values({ campaignId, userId, edit })
+    .values({ campaignId, userId, edit: bindWorldEditSessions(world, edit) })
     .returning({ id: worldEditProposals.id });
   return { proposalId: held.id, preview };
 }
@@ -685,29 +680,52 @@ export function markWorldEditUndone(tx: Queryable, editId: string, userId: strin
     .where(eq(worldEdits.id, editId));
 }
 
+export interface RestoreOptions {
+  // A session being deleted: its recap is not checked or put back.
+  droppedSessionId?: string;
+  // Leave a recap rewritten since the edit as it now reads, rather than
+  // refusing: the rewrite already dropped the fix.
+  keepRewrittenRecaps?: boolean;
+}
+
 // Puts back every row an edit touched, as its snapshot holds them, and marks
 // the edit undone by userId. The caller holds the world lock and has checked
 // that nothing newer depends on the edit. Refuses, writing nothing more, when a
-// recap the edit fixed has been rewritten since. Returns whether it restored
-// any recap, so the caller can have recaps linked again after commit.
+// recap the edit fixed has been rewritten since (unless told to keep it).
+// Returns whether it restored any recap, so the caller can have recaps linked
+// again after commit.
 export async function restoreWorldEditSnapshot(
   tx: DatabaseTransaction,
   edit: { id: string; snapshot: WorldEditSnapshot },
   userId: string,
+  options: RestoreOptions = {},
 ): Promise<boolean> {
   const snapshot = edit.snapshot;
-  for (const recap of snapshot.recaps ?? []) {
-    const [current] = await tx
-      .select({ hash: sql<string | null>`md5(${sessions.recapSections}::text)` })
-      .from(sessions)
-      .where(eq(sessions.id, recap.sessionId));
-    if (current?.hash !== recap.writtenHash) {
-      throw new WorldEditError(
-        "A recap this fixed has been rewritten since, so it can't be undone. Ask Libby for a new fix instead.",
-      );
-    }
+  const fixed = (snapshot.recaps ?? []).filter(
+    (recap) => recap.sessionId !== options.droppedSessionId,
+  );
+  const current = fixed.length
+    ? await tx
+        .select({
+          id: sessions.id,
+          hash: sql<string | null>`md5(${sessions.recapSections}::text)`,
+        })
+        .from(sessions)
+        .where(
+          inArray(
+            sessions.id,
+            fixed.map((recap) => recap.sessionId),
+          ),
+        )
+    : [];
+  const hashes = new Map(current.map((row) => [row.id, row.hash]));
+  const unchanged = fixed.filter((recap) => hashes.get(recap.sessionId) === recap.writtenHash);
+  if (unchanged.length < fixed.length && !options.keepRewrittenRecaps) {
+    throw new WorldEditError(
+      "A recap this fixed has been rewritten since, so it can't be undone. Ask Libby for a new fix instead.",
+    );
   }
-  for (const recap of snapshot.recaps ?? []) {
+  for (const recap of unchanged) {
     await tx
       .update(sessions)
       .set({
@@ -737,7 +755,13 @@ export async function restoreWorldEditSnapshot(
         set: {
           slug: sql`excluded.slug`,
           kind: sql`excluded.kind`,
-          avatarId: sql`excluded.avatar_id`,
+          // An avatar uploaded since the edit stays; otherwise the page gets
+          // back the one it had (a merge may have given it the merged page's).
+          avatarId: sql`case when exists (
+            select 1 from ${worldPageAvatars} a
+            where a.id = ${worldPages.avatarId}
+              and a.created_at > (select e.created_at from ${worldEdits} e where e.id = ${edit.id})
+          ) then ${worldPages.avatarId} else excluded.avatar_id end`,
           memberUserId: sql`excluded.member_user_id`,
           createdInSessionId: sql`excluded.created_in_session_id`,
           updatedAt: new Date(),
@@ -799,7 +823,7 @@ export async function restoreWorldEditSnapshot(
     .update(worldCorrections)
     .set({ retiredAt: new Date() })
     .where(eq(worldCorrections.editId, edit.id));
-  return Boolean(snapshot.recaps?.length);
+  return unchanged.length > 0;
 }
 
 // The standing notes recaps and world updates follow, oldest first.

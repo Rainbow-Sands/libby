@@ -53,6 +53,7 @@ const storage = vi.hoisted(() => ({
   downloadFile: vi.fn(),
   loadTranscriptArtifact: vi.fn(),
   loadSessionLedgerArtifact: vi.fn(),
+  sweepOrphanedObjects: vi.fn(),
 }));
 const tasks = vi.hoisted(() => ({
   summarize: vi.fn(),
@@ -72,6 +73,7 @@ vi.mock("@rainbot/storage", () => ({
   getAudioStorage: () => ({ downloadFile: storage.downloadFile }),
   loadTranscriptArtifact: storage.loadTranscriptArtifact,
   loadSessionLedgerArtifact: storage.loadSessionLedgerArtifact,
+  sweepOrphanedObjects: storage.sweepOrphanedObjects,
 }));
 vi.mock("./tasks.ts", () => tasks);
 vi.mock("./notify.ts", () => notify);
@@ -719,6 +721,8 @@ describe("runSessionWorker", () => {
     expect(JOB_QUEUES).toEqual(actual.JOB_QUEUES);
     expect([...handlers.keys()].toSorted()).toEqual(Object.values(actual.JOB_QUEUES).toSorted());
     expect(db.reconcilePendingJobs).toHaveBeenCalledOnce();
+    // Objects a deleted session left in storage are swept at start.
+    expect(storage.sweepOrphanedObjects).toHaveBeenCalledOnce();
     // Nothing was running, so nothing is released, and pg-boss stops without
     // its graceful wait, which would fail running jobs and spend an attempt.
     expect(db.releaseActiveJobs).not.toHaveBeenCalled();

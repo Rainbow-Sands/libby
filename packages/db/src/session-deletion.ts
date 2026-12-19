@@ -2,10 +2,10 @@ import { sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { SessionStatus, WorldUpdateStatus } from "./domain.ts";
 import { JOB_QUEUES } from "./jobs.ts";
+import type { OrphanedObject } from "./orphaned-objects.ts";
 import {
   relinkRecaps,
   restoreWorldEditSnapshot,
-  WorldEditError,
   type WorldEditSnapshot,
 } from "./world-edit-store.ts";
 import { lockWorld } from "./world-store.ts";
@@ -48,7 +48,9 @@ export interface SessionDeletionFacts {
   worldJobPending: boolean;
   // Ask Libby changes applied after this session's world update, newest first.
   editsAfter: SessionDeletionEdit[];
-  // Other changes that could still be undone and name this session.
+  // Other changes that could still be undone and name this session anywhere
+  // but in the recaps they fixed. (A fixed recap of this session just goes
+  // with it: deleting drops it from those changes' undo.)
   otherEditsCiting: number;
 }
 
@@ -60,6 +62,10 @@ export interface SessionDeletionPlan {
     pagesCreated: number;
     pagesRevised: number;
     edits: SessionDeletionEdit[];
+    // The session's world update was written before Libby kept the rewritten
+    // pages' kind and player (world_updates.pages_before), so those stay as
+    // they are now; their facts and names still go back.
+    kindsKept: boolean;
   } | null;
 }
 
@@ -101,8 +107,10 @@ export function sessionDeletionRefusal(
       "Libby is still writing this session into the world. Delete it once that's finished.",
     );
   }
-  // A finished session may be the one a queued update is about to write.
-  if (facts.worldJobPending && facts.status === "done") {
+  // A finished session the world hasn't settled may be the one a queued or
+  // running update is about to write. Updates for later sessions don't stop
+  // it: recordWorldUpdate refuses one read from the world before the delete.
+  if (facts.worldJobPending && facts.status === "done" && !facts.worldUpdate) {
     return new SessionDeletionError(
       "Libby is writing to this campaign's world right now. Try again in a few minutes.",
     );
@@ -133,6 +141,7 @@ function deletionPlan(
             pagesCreated: facts.pagesCreated,
             pagesRevised: facts.pagesRevised,
             edits: facts.editsAfter,
+            kindsKept: facts.pagesRevised > 0 && !facts.worldUpdate?.pagesBefore,
           }
         : null,
   };
@@ -173,7 +182,7 @@ async function readDeletionFacts(
       u as (select status, updated_at, pages_before from world_updates where session_id = ${sessionId}),
       after_edits as (
         select e.id, e.summary, e.created_at, coalesce(usr.username, 'someone') as applied_by,
-          strpos(e.snapshot::text, ${sessionId}) > 0 as cites
+          strpos((e.snapshot - 'recaps')::text, ${sessionId}) > 0 as cites
         from world_edits e
         join s on e.campaign_id = s.campaign_id
         join u on u.status <> 'pending'
@@ -232,7 +241,7 @@ async function readDeletionFacts(
       (select count(*)::int from world_edits e
         where e.campaign_id = s.campaign_id and e.undone_at is null
           and e.id not in (select id from after_edits)
-          and strpos(e.snapshot::text, s.id) > 0) as other_edits_citing
+          and strpos((e.snapshot - 'recaps')::text, s.id) > 0) as other_edits_citing
     from s
     left join u on true
   `);
@@ -276,27 +285,31 @@ export async function getSessionDeletionPlan(
   return deletionPlan(await readDeletionFacts(db, sessionId, false), campaignId);
 }
 
-export interface DeletedSessionObjects {
+export interface DeletedSession {
   // Whether the session was taken back out of the world first.
   rolledBack: boolean;
-  // Activation audio keys, in the audio bucket.
-  audioObjectKeys: string[];
-  // Transcript, ledger and detailed-record objects, and the avatars of pages
-  // the session created, with the bucket each was written to.
-  artifactObjects: { bucket: string; objectKey: string }[];
+  // Its stored audio, transcripts and ledgers, and the avatars of pages it
+  // created, now listed in orphaned_objects for removal.
+  objects: OrphanedObject[];
+}
+
+function sameEdits(planned: SessionDeletionEdit[], confirmed: readonly string[]): boolean {
+  const ids = new Set(confirmed);
+  return planned.length === ids.size && planned.every((edit) => ids.has(edit.id));
 }
 
 // Takes the session back out of the world, as it stood before its world
 // update: first the Ask Libby changes applied since, newest first, from their
 // own snapshots, then everything the update wrote. The caller holds the world
-// lock and has checked that no later session built on it. Returns the avatar
-// objects of the pages it removed and whether any recap was restored.
+// lock and has checked that no later session built on it. Lists the avatars of
+// the pages it removed in orphaned_objects, returning them, and says whether
+// any recap was restored.
 async function rollBackWorldUpdate(
   tx: DatabaseTransaction,
   sessionId: string,
   facts: SessionDeletionFacts,
   userId: string,
-): Promise<{ avatars: { bucket: string; objectKey: string }[]; restoredRecaps: boolean }> {
+): Promise<{ avatars: OrphanedObject[]; restoredRecaps: boolean }> {
   let restoredRecaps = false;
   if (facts.editsAfter.length) {
     const ids = facts.editsAfter.map((edit) => edit.id);
@@ -308,18 +321,20 @@ async function rollBackWorldUpdate(
       )})
       order by created_at desc
     `);
+    // This session's recap goes with it, and a recap rewritten since a change
+    // fixed it no longer holds the fix, so neither is put back. Undoing alone
+    // refuses the second; here refusing would leave no way to delete.
     for (const edit of edits) {
-      try {
-        if (await restoreWorldEditSnapshot(tx, edit, userId)) restoredRecaps = true;
-      } catch (error) {
-        if (!(error instanceof WorldEditError)) throw error;
-        throw new SessionDeletionError(
-          "A recap that an Ask Libby change fixed has been rewritten since, so Libby can't undo the changes made after this session. Nothing was deleted.",
-        );
-      }
+      const restored = await restoreWorldEditSnapshot(tx, edit, userId, {
+        droppedSessionId: sessionId,
+        keepRewrittenRecaps: true,
+      });
+      if (restored) restoredRecaps = true;
     }
   }
 
+  // Updates written before pages_before was kept leave kinds and players as
+  // they are (kindsKept in the plan says so).
   const pagesBefore = facts.worldUpdate?.pagesBefore ?? [];
   if (pagesBefore.length) {
     const values = sql.join(
@@ -339,7 +354,7 @@ async function rollBackWorldUpdate(
   // Data-modifying CTEs run on one snapshot, so each reads the pages the
   // session created before any of them is gone; foreign keys are checked at
   // the end of the statement, once every dependent row is deleted.
-  const avatars = await tx.execute<{ bucket: string; objectKey: string }>(sql`
+  const avatars = await tx.execute<OrphanedObject>(sql`
     with
       created as (select id from world_pages where created_in_session_id = ${sessionId}),
       moments as (
@@ -360,67 +375,76 @@ async function rollBackWorldUpdate(
         returning bucket, object_key
       ),
       pages as (delete from world_pages where id in (select id from created))
-    select bucket, object_key as "objectKey" from avatars
+    insert into orphaned_objects (kind, bucket, object_key)
+    select 'artifact', bucket, object_key from avatars
+    returning id, kind, bucket, object_key as "objectKey"
   `);
   return { avatars: [...avatars], restoredRecaps };
 }
 
 // Deletes a finished or failed session and every row that belongs to it, in one
 // transaction under the campaign's world lock. A session in the world is first
-// rolled back out of it (see rollBackWorldUpdate). Processing runs, artifacts
-// and segments go by cascade. Returns the object keys so the caller can remove
-// the stored audio, artifacts and avatars once the rows are gone.
+// rolled back out of it (see rollBackWorldUpdate). confirmedEditIds are the Ask
+// Libby changes the person was shown would be undone; if that list no longer
+// matches, nothing is deleted. Processing runs, artifacts and segments go by
+// cascade, and their stored objects are listed in orphaned_objects in the same
+// transaction, so the caller (or the worker's sweep) can remove them.
 export async function deleteSession(
   campaignId: string,
   sessionId: string,
   userId: string,
-): Promise<DeletedSessionObjects> {
-  const { objects, restoredRecaps } = await db.transaction(async (tx) => {
+  confirmedEditIds: readonly string[],
+): Promise<DeletedSession> {
+  const { deleted, restoredRecaps } = await db.transaction(async (tx) => {
     await lockWorld(tx, campaignId);
     const facts = await readDeletionFacts(tx, sessionId, true);
     const refusal = sessionDeletionRefusal(facts, campaignId);
     if (refusal) throw refusal;
+    const rolledBack = inWorld(facts!);
+    if (!sameEdits(rolledBack ? facts!.editsAfter : [], confirmedEditIds)) {
+      throw new SessionDeletionError(
+        "Someone changed the world while you were deciding, so deleting this session would undo something different now. Libby has updated the list; look it over and delete again.",
+      );
+    }
 
-    const rollback = inWorld(facts!)
+    const rollback = rolledBack
       ? await rollBackWorldUpdate(tx, sessionId, facts!, userId)
       : { avatars: [], restoredRecaps: false };
 
     // The selects read the statement's starting snapshot, so they still see
-    // the segments and artifacts the session's cascade removes.
-    const rows = await tx.execute<{
-      kind: "audio" | "artifact";
-      bucket: string | null;
-      key: string;
-    }>(sql`
+    // the segments and artifacts the session's cascade removes. Changes that
+    // fixed this session's recap stop offering to put it back.
+    const objects = await tx.execute<OrphanedObject>(sql`
       with
-        audio as (
+        stored as (
           select 'audio' as kind, null::text as bucket, audio_object_key as key
           from session_segments where session_id = ${sessionId}
-        ),
-        artifact as (
-          select 'artifact' as kind, bucket, object_key as key
+          union all
+          select 'artifact', bucket, object_key
           from session_artifacts where session_id = ${sessionId}
+        ),
+        edits as (
+          update world_edits e
+          set snapshot = jsonb_set(e.snapshot, '{recaps}', coalesce(
+            (select jsonb_agg(r) from jsonb_array_elements(e.snapshot->'recaps') r
+              where r->>'sessionId' <> ${sessionId}),
+            '[]'::jsonb))
+          where e.campaign_id = ${campaignId}
+            and e.snapshot->'recaps' @> ${JSON.stringify([{ sessionId }])}::jsonb
         ),
         link_runs as (delete from world_recap_link_runs where session_id = ${sessionId}),
         updates as (delete from world_updates where session_id = ${sessionId}),
         removed as (delete from sessions where id = ${sessionId} and campaign_id = ${campaignId})
-      select * from audio union all select * from artifact
+      insert into orphaned_objects (kind, bucket, object_key)
+      select kind, bucket, key from stored
+      returning id, kind, bucket, object_key as "objectKey"
     `);
     return {
-      objects: {
-        rolledBack: inWorld(facts!),
-        audioObjectKeys: rows.filter((row) => row.kind === "audio").map((row) => row.key),
-        artifactObjects: [
-          ...rows
-            .filter((row) => row.kind === "artifact")
-            .map((row) => ({ bucket: row.bucket!, objectKey: row.key })),
-          ...rollback.avatars,
-        ],
-      },
+      deleted: { rolledBack, objects: [...objects, ...rollback.avatars] },
       restoredRecaps: rollback.restoredRecaps,
     };
   });
   // An undone change put a recap back, so its links follow the restored text.
   if (restoredRecaps) await relinkRecaps(campaignId);
-  return objects;
+  return deleted;
 }

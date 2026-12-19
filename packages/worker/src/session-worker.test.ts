@@ -66,6 +66,7 @@ const {
   processRun,
   transcribeOne,
   WORLD_UPDATE_ATTEMPTS,
+  sweepOrphans,
   updateCampaignWorldStep,
   worldUpdateRetrySeconds,
 } = await import("./session-worker.ts");
@@ -476,6 +477,32 @@ describe("transcribeOne", () => {
 });
 
 describe("updateCampaignWorldStep", () => {
+  it("starts again, spending no attempt, when the world was taken back under the update", async () => {
+    db.nextWorldStep.mockResolvedValue({
+      kind: "next",
+      sessionId: "session-2",
+      ledgerArtifact: {},
+      recapSections: null,
+      worldVersion: "2026-12-01 10:00:00.123456",
+    });
+    tasks.updateWorld.mockResolvedValue({ update: { pages: [] }, cast: [] });
+    db.recordWorldUpdate.mockResolvedValue("stale");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1" });
+
+    expect(db.recordWorldUpdate).toHaveBeenCalledWith(
+      "campaign-1",
+      "session-2",
+      { pages: [] },
+      { epicMoments: [], openThreads: [], newFaces: [] },
+      [],
+      "2026-12-01 10:00:00.123456",
+    );
+    expect(db.recordWorldUpdateFailure).not.toHaveBeenCalled();
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" });
+  });
+
   it("holds the world update while no model is set, without spending attempts", async () => {
     db.nextWorldStep.mockResolvedValue({
       kind: "next",
@@ -651,5 +678,15 @@ describe("linkCampaignRecapsStep", () => {
 
     expect(db.enqueueRecapLinks).toHaveBeenCalledWith({ campaignId: "campaign-3" }, 30);
     expect(db.recordRecapLinkFailure).not.toHaveBeenCalled();
+  });
+});
+
+describe("sweepOrphans", () => {
+  it("never throws, so a storage outage only waits for the next sweep", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(sweepOrphans(async () => Promise.reject(new Error("down")))).resolves.toBe(
+      undefined,
+    );
+    expect(errors).toHaveBeenCalled();
   });
 });

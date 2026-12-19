@@ -308,6 +308,8 @@ export {
   moveAliasesToReferences,
   nextWorldStep,
   recordWorldUpdate,
+  worldVersion,
+  type WorldUpdateOutcome,
   recordWorldUpdateFailure,
   retryWorldUpdate,
   waitWorldUpdate,
@@ -335,11 +337,16 @@ export {
   deleteSession,
   getSessionDeletionPlan,
   sessionDeletionRefusal,
-  type DeletedSessionObjects,
+  type DeletedSession,
   type SessionDeletionEdit,
   type SessionDeletionFacts,
   type SessionDeletionPlan,
 } from "./session-deletion.ts";
+export {
+  forgetOrphanedObjects,
+  listOrphanedObjects,
+  type OrphanedObject,
+} from "./orphaned-objects.ts";
 export {
   WorldEditError,
   applyWorldEditProposal,

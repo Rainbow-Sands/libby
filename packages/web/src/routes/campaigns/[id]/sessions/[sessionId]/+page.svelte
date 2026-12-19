@@ -11,6 +11,8 @@
     sessionTitle,
   } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
+  import { enhance } from "$app/forms";
+  import type { SubmitFunction } from "@sveltejs/kit";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import SessionRecap from "$lib/components/SessionRecap.svelte";
@@ -214,8 +216,33 @@
   }
   function openDeleteDialog() {
     manageOpen = false;
+    deleteError = null;
     deleteDialog?.showModal();
   }
+
+  let deleting = $state(false);
+  let deleteError = $state<string | null>(null);
+
+  // One delete at a time. A refusal stays in the dialog, and the plan is read
+  // again, since it usually means the world changed while the dialog was open.
+  const submitDelete: SubmitFunction = () => {
+    deleting = true;
+    deleteError = null;
+    return async ({ result, update }) => {
+      if (result.type === "failure") {
+        deleteError =
+          typeof result.data?.message === "string"
+            ? result.data.message
+            : "Libby couldn't delete this session. Try again.";
+        await invalidateAll();
+        deleting = false;
+        return;
+      }
+      await update();
+      // A redirect leaves the page; anything else lets the person try again.
+      if (result.type !== "redirect") deleting = false;
+    };
+  };
 
   function onTranscriptComplete(status: SessionStatus | null) {
     streamedStatus = status;
@@ -368,6 +395,13 @@
                 {/each}
               </ul>
             {/if}
+            {#if deletion.rollback.kindsKept}
+              <p>
+                Libby wrote this session into the world before it kept track of page kinds, so any
+                page it moved from "other" to a person, place or thing keeps its new kind. Ask
+                Libby to change it back if that's wrong.
+              </p>
+            {/if}
           </div>
         {/if}
         {#if data.sequence?.next}
@@ -376,12 +410,20 @@
             Session {data.sequence.number}.
           </p>
         {/if}
-        <form method="POST" action="?/delete" class="dialog-actions">
+        {#if deleteError}
+          <p class="error" role="alert">{deleteError}</p>
+        {/if}
+        <form method="POST" action="?/delete" class="dialog-actions" use:enhance={submitDelete}>
           <input type="hidden" name="confirm" value="delete">
+          {#each deletion?.rollback?.edits ?? [] as edit (edit.id)}
+            <input type="hidden" name="edit" value={edit.id}>
+          {/each}
           <button type="button" class="btn quiet" onclick={() => deleteDialog?.close()}
             >Keep session</button
           >
-          <button type="submit" class="btn">Delete session</button>
+          <button type="submit" class="btn" disabled={deleting}>
+            {deleting ? "Deleting…" : "Delete session"}
+          </button>
         </form>
       {/if}
     </dialog>
