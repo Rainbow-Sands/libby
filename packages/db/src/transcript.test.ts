@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  castLegendLines,
+  characterCast,
   formatTranscriptForInference,
   pageTranscriptLines,
   parseTranscript,
@@ -466,12 +468,152 @@ describe("formatTranscriptForInference", () => {
     });
 
     const result = formatTranscriptForInference(transcriptOf(segment), [
+      { userId: "user-a", username: "Alice", role: "player", characterName: "Thorin" },
+    ]);
+
+    expect(result).toContain("Cast — who is at the table:");
+    expect(result).toContain("- Alice plays Thorin");
+    expect(result.indexOf("Cast —")).toBeLessThan(result.indexOf("Alice: hello"));
+  });
+
+  it("names the GM, players without a character and guests in the legend", () => {
+    const line = (segmentId: string, userId: string, username: string) =>
+      makeSegment({
+        segmentId,
+        userId,
+        username,
+        whisper: { segments: [{ start: 0, text: `${username} talks`, no_speech_prob: 0.1 }] },
+      });
+
+    const result = formatTranscriptForInference(
+      transcriptOf(
+        line("a", "u-guest", "lurker"),
+        line("b", "u-gm", "moss"),
+        line("c", "u-kat", "kat"),
+      ),
+      [
+        { userId: "u-kat", username: "kat", role: "player", characterName: "Thessaly" },
+        { userId: "u-gm", username: "moss", role: "dm", characterName: null },
+        { userId: "u-jun", username: "juniper", role: "player", characterName: null },
+      ],
+    );
+
+    expect(result).toContain(
+      [
+        "Cast — who is at the table:",
+        "- moss is the game master (GM)",
+        "- kat plays Thessaly",
+        "- juniper (player, character not set)",
+        "- lurker (guest, not playing)",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps the characters-only legend for a cast without roles", () => {
+    const segment = makeSegment({
+      userId: "user-g",
+      username: "Gm",
+      whisper: { segments: [{ start: 0, text: "hello", no_speech_prob: 0.1 }] },
+    });
+
+    const result = formatTranscriptForInference(transcriptOf(segment), [
       { userId: "user-a", username: "Alice", characterName: "Thorin" },
     ]);
 
-    expect(result).toContain("Cast — the players and the characters they play:");
-    expect(result).toContain("- Alice plays Thorin");
-    expect(result.indexOf("Cast —")).toBeLessThan(result.indexOf("Alice: hello"));
+    expect(result).toContain(
+      "Cast — the players and the characters they play:\n- Alice plays Thorin\n",
+    );
+    expect(result).not.toContain("guest");
+  });
+
+  it("leaves the legend out when the campaign has no members", () => {
+    const segment = makeSegment({
+      userId: "user-a",
+      username: "Alice",
+      whisper: { segments: [{ start: 0, text: "hello", no_speech_prob: 0.1 }] },
+    });
+
+    expect(formatTranscriptForInference(transcriptOf(segment), [])).not.toContain("Cast —");
+  });
+});
+
+describe("castLegendLines", () => {
+  const table = [
+    { userId: "u-gm", username: "moss", role: "dm" as const, characterName: null },
+    { userId: "u-kat", username: "kat", role: "player" as const, characterName: "Thessaly" },
+  ];
+
+  it("labels members by the name their lines carry and lists each guest once", () => {
+    expect(
+      castLegendLines(table, [
+        { userId: "u-kat", name: "Kat (mobile)" },
+        { userId: "u-pip", name: "pip" },
+        { userId: "u-pip", name: "pip" },
+      ]),
+    ).toEqual([
+      "- moss is the game master (GM)",
+      "- Kat (mobile) plays Thessaly",
+      "- pip (guest, not playing)",
+    ]);
+  });
+
+  it("lists a former player who was heard, with their character, and never as a guest", () => {
+    expect(
+      castLegendLines(
+        [
+          ...table,
+          { userId: "u-old", username: "oldkat", role: "former", characterName: "Ilse" },
+          { userId: "u-gone", username: "gone", role: "former", characterName: null },
+          { userId: "u-quiet", username: "quiet", role: "former", characterName: "Mute" },
+        ],
+        [
+          { userId: "u-old", name: "oldkat" },
+          { userId: "u-gone", name: "gone" },
+        ],
+      ),
+    ).toEqual([
+      "- moss is the game master (GM)",
+      "- kat plays Thessaly",
+      "- oldkat (former player, played Ilse)",
+      "- gone (former player)",
+    ]);
+  });
+
+  it("calls the DM the game master even with a character name", () => {
+    expect(
+      castLegendLines([
+        { userId: "u-gm", username: "moss", role: "dm", characterName: "Narrator" },
+      ]),
+    ).toEqual(["- moss is the game master (GM)"]);
+  });
+
+  it("is empty without members", () => {
+    expect(castLegendLines([], [{ userId: "u-pip", name: "pip" }])).toEqual([]);
+  });
+});
+
+describe("characterCast", () => {
+  it("keeps only players with a character", () => {
+    expect(
+      characterCast([
+        { userId: "u-gm", username: "moss", role: "dm", characterName: null },
+        { userId: "u-kat", username: "kat", role: "player", characterName: "Thessaly" },
+        { userId: "u-jun", username: "juniper", role: "player", characterName: null },
+      ]),
+    ).toEqual([{ userId: "u-kat", username: "kat", characterName: "Thessaly" }]);
+  });
+
+  it("counts former players' characters only when asked", () => {
+    const table = [
+      { userId: "u-kat", username: "kat", role: "player" as const, characterName: "Thessaly" },
+      { userId: "u-old", username: "oldkat", role: "former" as const, characterName: "Ilse" },
+    ];
+
+    expect(characterCast(table).map((member) => member.userId)).toEqual(["u-kat"]);
+    expect(characterCast(table, { former: true }).map((member) => member.userId)).toEqual([
+      "u-kat",
+      "u-old",
+    ]);
   });
 });
 

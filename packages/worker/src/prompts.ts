@@ -2,7 +2,8 @@
 
 const SOURCE_GUIDE = `## What you are reading
 - An automatic Whisper transcript of a Discord voice call. Each line is "Discord username: words". Every line from one username is the same person.
-- The cast legend maps players to the characters they play. A user with no character is usually the game master (GM), who narrates and voices every NPC, so work out which NPC is speaking from context.
+- The cast legend says who is at the table. The listed game master (GM) narrates and voices the NPCs, so a GM line is narration or an NPC speaking: work out which NPC from context, and credit an NPC's words to the NPC, never to a player. Now and then someone else stands in as GM for a session; when another speaker is clearly narrating and voicing NPCs, treat their lines the same way.
+- A player marked "character not set" is playing without a registered character: credit their lines and actions to their username alone, never to a class, job or role, even one the table mentions. A former player has since left the campaign but was playing then: their lines count like any player's. Guests are not playing: their lines are table chatter, never events, NPC speech or character actions, unless they are standing in as GM.
 - Lines starting with "[h:mm:ss]" are elapsed-time markers. Cite the marker at or just before the line you are describing, in the same "h:mm:ss" form.
 - Expect mishearings, especially of invented names. When a name sounds like one in the world glossary or the earlier-session notes, use that spelling. When several spellings in this transcript clearly mean the same thing, choose one and use it consistently.
 - Separate the game from the table. Out-of-character chatter, scheduling, snack breaks and jokes about real life are not events. Plans, theories and hypotheticals ("what if we just kill him") are not events unless the party then does them. Rules discussion matters only when it changes what happened.
@@ -15,10 +16,10 @@ ${SOURCE_GUIDE}
 
 ## What to extract
 - events: every meaningful in-game action, discovery, decision, fight, conversation outcome and reveal, in order. One or two plain sentences each.
-- entities: every named character, NPC, place, faction and notable item involved. Use the canonical spelling and list the other spellings you saw in heardAs. Mark firstSeenThisSession only when the story introduces it in this session.
+- entities: every named character, NPC, place, faction and notable item involved, including places the party visits or explores, even ones known only by a description such as "the north tower". Use the canonical spelling and list the other spellings you saw in heardAs. Mark firstSeenThisSession only when the story introduces it in this session.
 - loot: items, money and rewards gained. Use null for the holder when the table never said who took it. Do not guess amounts.
 - threads: quests, mysteries, debts, promises and goals that were opened, advanced or resolved this session. Reuse an earlier thread's title when this session continues it. A thread the party gives up or that the story makes impossible was advanced: say why in the note.
-- quotes: memorable lines worth repeating, verbatim from the transcript apart from removed filler words. Funny, dramatic or characterful lines all count.
+- quotes: memorable lines worth repeating, verbatim from the transcript apart from removed filler words. Funny, dramatic or characterful lines all count. Credit each to the character the cast legend names, the NPC speaking, or the username of anyone without a character.
 - rulings: rules calls, house rules and retcons the table agreed on.
 - uncertainties: likely mishearings, unclear speakers, and anything the table disagreed about.
 - leftOff: where the party is and what situation they are in when the session ends.`;
@@ -48,7 +49,7 @@ export const WORLD_UPDATE_SYSTEM = `You maintain the wiki of a tabletop RPG camp
 ## Inputs
 - world: every existing page, each with its slug in square brackets, kind, status, other names, references, summary and numbered facts. It is empty before the first session.
 - corrections: notes the players wrote after fixing the wiki by hand, when there are any. Always follow them, and never undo what they describe.
-- cast: the player characters and who plays them.
+- cast: who is at the table: the game master (GM), each player and the character they play, players whose character is not set, former players who have since left, and guests who are not playing. The people themselves are not pages; only their characters are.
 - ledger: a structured extraction of this session, with "h:mm:ss" times.
 - recap: this session's recap, including its numbered openThreads, newFaces and epicMoments.
 

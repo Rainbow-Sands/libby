@@ -509,7 +509,15 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   transcribing again. A member's remembered voice is the mean embedding of
   their confirmed speakers in the campaign's other sessions.
 - `campaign_members` has `role` (`dm` | `player`) and `characterName` (null for
-  the DM). The cast legend and player management depend on these.
+  the DM). The cast legend and player management depend on these. The
+  ledger, recap and world update prompts get every member
+  (`getCampaignTable`) and render the same legend with `castLegendLines`:
+  the DM as the game master, players with their character or "character not
+  set", former players (removal deletes the membership, so these are people
+  who played a character in a recapped session, from the recaps' table stats)
+  when they were heard, and anyone else heard in the session as a guest. `getCampaignCast`
+  (players with a character) still serves the bot, the transcript display
+  and Ask Libby.
 - The world wiki: `world_pages` holds a page's stable identity (slug, kind,
   avatar, the player whose character it is). Its content lives in immutable
   `world_page_revisions`, one per page per session that changed it, holding

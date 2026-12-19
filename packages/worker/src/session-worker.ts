@@ -668,7 +668,12 @@ export async function updateCampaignWorldStep(
     case "next":
       try {
         const ledger = await loadSessionLedgerArtifact(step.ledgerArtifact);
-        const { update, cast } = await updateWorld(payload.campaignId, ledger, step.recapSections);
+        const { update, cast } = await updateWorld(
+          payload.campaignId,
+          ledger,
+          step.recapSections,
+          step.speakers,
+        );
         const outcome = await recordWorldUpdate(
           payload.campaignId,
           step.sessionId,

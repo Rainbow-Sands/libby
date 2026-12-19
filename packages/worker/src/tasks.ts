@@ -22,7 +22,7 @@ import { classifyTranscriptionFailure } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM } from "./prompts.ts";
 import { stripCodeFence } from "./text.ts";
-import { quoteSource, quoteTable } from "./quotes.ts";
+import { quoteSource } from "./quotes.ts";
 import {
   createRecap,
   createRecapLinks,
@@ -39,8 +39,7 @@ import {
   resolveAiModel,
   transcriptionTimeoutSeconds,
   formatTranscriptForInference,
-  getCampaignCast,
-  getCampaignMeta,
+  getCampaignTable,
   getPreviousSessionNotes,
   listEarlierSessionTitles,
   getWorldBeforeSession,
@@ -54,7 +53,9 @@ import {
   type AiJob,
   type ResolvedAiModel,
   type SegmentForTranscription,
+  characterCast,
   type CampaignCastMember,
+  type TableSpeaker,
   type RecapLink,
   type RecapSections,
   type SessionLedger,
@@ -507,9 +508,8 @@ async function sessionMaterial(
   campaignId: string,
   sessionId: string,
 ): Promise<SessionInferenceInput> {
-  const [cast, meta, previous, world, corrections, sessions, mentioned] = await Promise.all([
-    getCampaignCast(campaignId),
-    getCampaignMeta(campaignId),
+  const [table, previous, world, corrections, sessions, mentioned] = await Promise.all([
+    getCampaignTable(campaignId),
     getPreviousSessionNotes(sessionId),
     getWorldBeforeSession(campaignId, sessionId),
     listWorldCorrections(campaignId),
@@ -532,15 +532,16 @@ async function sessionMaterial(
   );
   return {
     material: {
-      transcript: formatTranscriptForInference(transcript, cast),
+      transcript: formatTranscriptForInference(transcript, table),
       previous,
       world,
       corrections,
       quests,
-      // Once getCampaignTable lands, pass its table here instead.
-      quoteSource: quoteSource(transcript, quoteTable(cast, meta?.dmId ?? null)),
+      quoteSource: quoteSource(transcript, table),
     },
-    cast,
+    // For the recap's table stats, which are also where a later regeneration
+    // finds the character of someone who has since left.
+    cast: characterCast(table, { former: true }),
   };
 }
 
@@ -588,17 +589,18 @@ export async function updateWorld(
   campaignId: string,
   ledger: SessionLedger,
   recapSections: RecapSections | null,
+  speakers: TableSpeaker[],
 ): Promise<{ update: WorldUpdate; cast: CampaignCastMember[] }> {
-  const [cast, world, corrections] = await Promise.all([
-    getCampaignCast(campaignId),
+  const [table, world, corrections] = await Promise.all([
+    getCampaignTable(campaignId),
     getWorldState(campaignId),
     listWorldCorrections(campaignId),
   ]);
   const update = await createWorldUpdate(
-    { world, corrections, cast, ledger, recap: recapSections },
+    { world, corrections, table, speakers, ledger, recap: recapSections },
     campaignCompleteObject(campaignId),
   );
-  return { update, cast };
+  return { update, cast: characterCast(table) };
 }
 
 // Links a recap against the world as its session left it, so later pages and

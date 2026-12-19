@@ -129,7 +129,7 @@ try {
   writeFileSync(`${base}.title.txt`, title, "utf8");
 
   const world = await createWorldUpdate(
-    { world: [], corrections: [], cast: [], ledger, recap: recap.sections },
+    { world: [], corrections: [], table: [], speakers: [], ledger, recap: recap.sections },
     structured("World update"),
   );
   writeFileSync(`${base}.world.json`, JSON.stringify(world, null, 2), "utf8");

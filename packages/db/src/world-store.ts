@@ -40,6 +40,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import type { RecapSections } from "./session-notes.ts";
+import type { TableSpeaker } from "./transcript.ts";
 import {
   worldPageEditEntries,
   worldPageTimeline,
@@ -208,6 +209,9 @@ export type WorldStep =
       // The world version (see worldVersion) read before anything else, to
       // hand back to recordWorldUpdate.
       worldVersion: string | null;
+      // Who was heard in the session, from the recap's table stats, so the
+      // world update can tell guests from members.
+      speakers: TableSpeaker[];
     }
   // The session predates session ledgers; a recap backfill gives it one and
   // then resumes the world.
@@ -310,6 +314,10 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       },
       recapSections: candidate.recapSections?.sections ?? null,
       worldVersion: version,
+      speakers: (candidate.recapSections?.stats.speakers ?? []).map(({ userId, name }) => ({
+        userId,
+        name,
+      })),
     };
   }
   return { kind: kind === "needs-recap" ? kind : "skip", sessionId: candidate.id };
