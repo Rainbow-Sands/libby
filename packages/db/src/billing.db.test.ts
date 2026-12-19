@@ -85,6 +85,11 @@ describe("with billing off", () => {
       trial: { limit: 0, remaining: 0 },
     });
     expect((await getDmAccount(DM))?.trial).toMatchObject({ limit: 0 });
+
+    // Deleting a session doesn't count either, should billing be turned on.
+    await deleteSession(campaignId, `billing-${sessionCount}`, DM, []);
+    process.env.PADDLE_PRICE_ID = "pri_test";
+    expect((await getDmAccount(DM))?.trial).toMatchObject({ used: 4 });
   });
 
   it("keeps running a campaign whose DM's access ended", async () => {

@@ -108,11 +108,16 @@
 <div class="panel">
   <h1>Members</h1>
   <p class="muted">
-    Everyone who has signed in or been added by the bot. Running games (creating campaigns,
-    recording, uploads, Ask Libby) takes a subscription, credit, free access or admin{#if data.trialLimit > 0},
-    or one of the {data.trialLimit} free trial sessions{/if}. Players join through invites free.
-    Months you give stack on top of what a DM has paid for{#if data.billingEnabled}, and Libby moves
-    their next charge to match{/if}. Admins set up AI, retry sessions and see every campaign;
+    Everyone who has signed in or been added by the bot.
+    {#if data.billingEnabled}
+      Running games (creating campaigns, recording, uploads, Ask Libby) takes a subscription, credit,
+      free access or admin{#if data.trialLimit > 0}, or one of the {data.trialLimit} free trial
+        sessions{/if}. Players join through invites free. Months you give stack on top of what a DM
+      has paid for, and Libby moves their next charge to match.
+    {:else}
+      Billing is off, so only admins and members you give free access can open campaigns, and no
+      campaign is ever paused. Players join through invites free.
+    {/if} Admins set up AI, retry sessions and see every campaign;
     signing in makes the members listed in <code>ADMIN_DISCORD_IDS</code> admins, and you can remove
     admin here.
   </p>

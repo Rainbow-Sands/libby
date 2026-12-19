@@ -10,6 +10,7 @@ import {
 } from "./world-edit-store.ts";
 import { lockWorld } from "./world-store.ts";
 import type { WorldPageBefore } from "./world.ts";
+import { dmBillingEnabled } from "./users.ts";
 
 export class SessionDeletionError extends Error {
   readonly status: 404 | 409;
@@ -460,9 +461,10 @@ export async function deleteSession(
         updates as (delete from world_updates where session_id = ${sessionId}),
         -- A deleted session keeps its trial slot used (a failed one never
         -- used one): the campaign's DM is charged it once the row is gone.
+        -- With billing off there is no trial, so nothing is counted.
         trial as (
           update users set dm_trial_sessions_deleted = dm_trial_sessions_deleted + 1
-          where id in (
+          where ${dmBillingEnabled()} and id in (
             select user_id from campaign_members
             where campaign_id = ${campaignId} and role = 'dm'
           )

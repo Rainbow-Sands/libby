@@ -87,17 +87,18 @@ export const start = {
       await interaction.editReply(NO_CAMPAIGN_REPLY);
       return;
     }
-    const [guildCampaigns, dmState] = await Promise.all([
-      getCampaignsForGuild(guildId),
-      getCampaignDmState(campaignId),
-    ]);
+    const guildCampaigns = await getCampaignsForGuild(guildId);
     const campaign = guildCampaigns.find((c) => c.id === campaignId);
     if (!campaign) {
       await interaction.editReply("That campaign does not exist in this server.");
       return;
     }
     // Still private: the deferred reply is ephemeral until announce() below.
-    const control = await checkRecordingControl(interaction.user.id, campaignId, "start");
+    // Only for a campaign of this server: a typed value may be anything.
+    const [control, dmState] = await Promise.all([
+      checkRecordingControl(interaction.user.id, campaignId, "start"),
+      getCampaignDmState(campaignId),
+    ]);
     if (!control.allowed) {
       await interaction.editReply(control.reply);
       return;
