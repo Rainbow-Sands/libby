@@ -63,6 +63,7 @@ import type { SessionRecap } from "./session-notes.ts";
 import type { TranscriptSegment } from "./transcript.ts";
 import type { WorldEditSnapshot } from "./world-edit-store.ts";
 import type { WorldEdit, WorldEditChange, WorldEditPageRecord } from "./world-edits.ts";
+import type { AskLibbyMessage } from "./ask-libby-conversations.ts";
 import type { MentionSentence } from "./world-links.ts";
 import {
   WORLD_PAGE_KINDS,
@@ -686,6 +687,25 @@ export const discordAskAnswers = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("discord_ask_answers_created_idx").on(t.createdAt)],
+);
+
+// Each person's Ask Libby conversation in a campaign, so it is still there
+// after a reload or on another device. `messages` holds the AI SDK's UI
+// messages as the web pane shows them, capped by capAskLibbyConversation.
+// Starting a new conversation deletes the row.
+export const askLibbyConversations = pgTable(
+  "ask_libby_conversations",
+  {
+    campaignId: uuid("campaign_id")
+      .references(() => campaigns.id)
+      .notNull(),
+    userId: varchar("user_id", { length: 20 })
+      .references(() => users.id)
+      .notNull(),
+    messages: jsonb("messages").$type<AskLibbyMessage[]>().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.userId] })],
 );
 
 // Short notes from applied edits that every later recap and world update reads,

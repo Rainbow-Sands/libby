@@ -281,6 +281,13 @@ write access to that bucket.
   Each request carries the page the person is on, so "this page" resolves,
   and the browser's time zone (falling back to the `tz` cookie, then UTC),
   so the session dates and times in Libby's prompt are the asker's own.
+  The conversation is saved per person and campaign (`ask_libby_conversations`,
+  newest 40 messages / 512 KB): the chat route saves the question before
+  streaming and the whole exchange when the answer ends; the pane fetches it
+  (`GET campaigns/[id]/chat`) the first time it opens, with where each
+  restored proposal stands, so an applied card shows Applied/Undo and a
+  cancelled or expired one is closed. "Start a new conversation" sends
+  `DELETE`. Cancelling a card deletes its held proposal.
   The prompt, tools and campaign loading live in `@rainbot/worker/chat`,
   shared with the Discord bot; the route checks access and streams.
   Failures reach the pane only as Libby's own replies (`CHAT_REPLIES`): the

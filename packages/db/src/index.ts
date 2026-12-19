@@ -399,8 +399,23 @@ export {
   type OrphanedObject,
 } from "./orphaned-objects.ts";
 export {
+  ASK_LIBBY_MAX_BYTES,
+  ASK_LIBBY_MAX_MESSAGES,
+  askLibbyProposalIds,
+  capAskLibbyConversation,
+  clearAskLibbyConversation,
+  getAskLibbyConversation,
+  getAskLibbyProposalStatuses,
+  saveAskLibbyConversation,
+  withAskLibbyProposalStatuses,
+  type AskLibbyConversation,
+  type AskLibbyMessage,
+  type AskLibbyProposalStatus,
+} from "./ask-libby-conversations.ts";
+export {
   WorldEditError,
   applyWorldEditProposal,
+  cancelWorldEditProposal,
   getUndoableWorldEditId,
   getWorldPageHistory,
   listSpellingFixes,

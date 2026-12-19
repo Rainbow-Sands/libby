@@ -113,6 +113,18 @@ vi.mock("@rainbot/db", async (importOriginal) => {
       proposalId: "77777777-7777-4777-8777-777777777777",
       preview,
     })),
+    getAskLibbyConversation: vi.fn(async () => ({
+      messages: [{ id: "m0", role: "user", parts: [{ type: "text", text: "Earlier" }] }],
+      proposals: {
+        "77777777-7777-4777-8777-777777777777": { state: "applied", editId: "e1", undone: false },
+      },
+      updatedAt: new Date(),
+    })),
+    saveAskLibbyConversation: vi.fn(async () => {}),
+    getAskLibbyProposalStatuses: vi.fn(async (_campaign: string, _user: string, ids: string[]) =>
+      Object.fromEntries(ids.map((id) => [id, { state: "applied", editId: "e1", undone: false }])),
+    ),
+    clearAskLibbyConversation: vi.fn(async () => {}),
     // Writes the chat must never make: applying is the person's choice.
     applyWorldEditProposal: vi.fn(),
     undoWorldEdit: vi.fn(),
@@ -125,7 +137,7 @@ vi.mock("@rainbot/storage", () => ({
   loadTranscriptArtifact: vi.fn(async () => null),
 }));
 
-const { POST } = await import("./+server.ts");
+const { DELETE, GET, POST } = await import("./+server.ts");
 const db = await import("@rainbot/db");
 const { languageModel } = await import("@rainbot/worker/ai");
 
@@ -496,5 +508,112 @@ describe("POST /campaigns/[id]/chat: errors", () => {
     expect(failed?.errorText).toBe("An error occurred.");
     expect(JSON.stringify(streamed)).not.toContain("database is down");
     expect(db.applyWorldEditProposal).not.toHaveBeenCalled();
+  });
+});
+
+async function call(handler: typeof GET | typeof DELETE, user: string | null, campaign = CAMPAIGN) {
+  return outcome(() => handler(routeEvent(handler, { user, params: { id: campaign } }) as never));
+}
+
+describe("GET /campaigns/[id]/chat: the saved conversation", () => {
+  it.each([DM, PLAYER, ADMIN])(
+    "returns %s's own conversation with its proposal states",
+    async (user) => {
+      const result = await call(GET, user);
+      expect(result.kind).toBe("ok");
+      const body = await (result as { value: Response }).value.json();
+      expect(body).toEqual({
+        messages: [{ id: "m0", role: "user", parts: [{ type: "text", text: "Earlier" }] }],
+        proposals: { [PROPOSAL]: { state: "applied", editId: "e1", undone: false } },
+      });
+      expect(db.getAskLibbyConversation).toHaveBeenCalledWith(CAMPAIGN, user);
+    },
+  );
+
+  it("needs a login", async () => {
+    expect(await call(GET, null)).toMatchObject({ kind: "error", status: 401 });
+  });
+
+  it.each([OUTSIDER, REMOVED])("refuses %s", async (user) => {
+    expect(await call(GET, user)).toMatchObject({ kind: "error", status: 403 });
+    expect(db.getAskLibbyConversation).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE /campaigns/[id]/chat: starting a new conversation", () => {
+  it("clears only the person's own conversation", async () => {
+    const result = await call(DELETE, PLAYER);
+    expect((result as { value: Response }).value.status).toBe(204);
+    expect(db.clearAskLibbyConversation).toHaveBeenCalledExactlyOnceWith(CAMPAIGN, PLAYER);
+  });
+
+  it("needs a login", async () => {
+    expect(await call(DELETE, null)).toMatchObject({ kind: "error", status: 401 });
+    expect(db.clearAskLibbyConversation).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /campaigns/[id]/chat: keeping the conversation", () => {
+  it("saves the question first, then the whole exchange once Libby has answered", async () => {
+    script.steps = [answer("The door was sealed with wax.")];
+    const asked = question("What sealed the door?");
+    const result = await ask({ messages: [asked] });
+    expect(db.saveAskLibbyConversation).toHaveBeenCalledWith(CAMPAIGN, PLAYER, [asked]);
+    await parts(result);
+
+    const saved = vi.mocked(db.saveAskLibbyConversation).mock.calls.at(-1)!;
+    expect(saved[0]).toBe(CAMPAIGN);
+    expect(saved[1]).toBe(PLAYER);
+    const messages = saved[2] as { id: string; role: string; parts: Record<string, any>[] }[];
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toEqual(asked);
+    expect(messages[1]!.role).toBe("assistant");
+    expect(messages[1]!.id).toEqual(expect.any(String));
+    expect(messages[1]!.id).not.toBe("");
+    expect(messages[1]!.parts.find((part) => part.type === "text")?.text).toBe(
+      "The door was sealed with wax.",
+    );
+  });
+
+  it("saves a proposal card with its held id, so a reload can show where it stands", async () => {
+    script.steps = [callTool("proposeChanges", edit), answer("That would fix the spelling.")];
+    await parts(await ask({ messages: [question("It's Bramble, not Brambel")] }));
+    const messages = vi.mocked(db.saveAskLibbyConversation).mock.calls.at(-1)![2] as {
+      parts: Record<string, any>[];
+    }[];
+    const card = messages[1]!.parts.find((part) => part.type === "tool-proposeChanges");
+    expect(card).toMatchObject({ state: "output-available", output: { proposalId: PROPOSAL } });
+  });
+
+  it("tells Libby an earlier proposal was applied since she made it", async () => {
+    const earlier = {
+      id: "m0",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-proposeChanges",
+          toolCallId: "old-call",
+          state: "output-available",
+          input: edit,
+          output: { ...preview, proposalId: PROPOSAL, sessionNumbers: {} },
+        },
+      ],
+    };
+    script.steps = [answer("You applied it.")];
+    await parts(
+      await ask({ messages: [question("Fix it"), earlier, question("Did I apply it?")] }),
+    );
+    expect(db.getAskLibbyProposalStatuses).toHaveBeenCalledWith(CAMPAIGN, PLAYER, [PROPOSAL]);
+    const prompt = JSON.stringify(script.prompts[0]);
+    expect(prompt).toContain("The person applied this proposal");
+    expect(prompt).not.toContain("not applied yet");
+    // What is saved is the conversation as the browser shows it.
+    const saved = vi.mocked(db.saveAskLibbyConversation).mock.calls[0]![2] as any[];
+    expect(saved[1].parts[0].output.status).toBeUndefined();
+  });
+
+  it.each([OUTSIDER, REMOVED])("saves nothing for %s", async (user) => {
+    await ask({ messages: [question("Tell me everything")] }, user);
+    expect(db.saveAskLibbyConversation).not.toHaveBeenCalled();
   });
 });

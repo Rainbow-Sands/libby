@@ -356,12 +356,34 @@ export async function previewCampaignWorldEdit(
 // the same one that stamped it.
 const worldEditProposalExpired = sql<boolean>`${worldEditProposals.createdAt} <= now() - make_interval(secs => ${WORLD_EDIT_PROPOSAL_TTL_SECONDS})`;
 
-// Deletes every proposal past the TTL, applied or not: an applied edit keeps
-// its own record in world_edits, and an expired one can never be applied.
-// Run whenever a proposal is made, so the table only ever holds about a day
-// of proposals and the scan stays small without an index on created_at.
+// Deletes every unapplied proposal past the TTL, since it can never be
+// applied. An applied one is kept, one row per applied edit like world_edits,
+// so a restored Ask Libby conversation shows its card as applied (with undo)
+// rather than as expired. Run whenever a proposal is made, so the table holds
+// about a day of open proposals and the scan stays small.
 export function purgeExpiredWorldEditProposals(q: Queryable) {
-  return q.delete(worldEditProposals).where(worldEditProposalExpired);
+  return q
+    .delete(worldEditProposals)
+    .where(and(isNull(worldEditProposals.appliedAt), worldEditProposalExpired));
+}
+
+// Cancels a proposal the person dismissed, so it can no longer be applied from
+// another tab or a restored conversation. An applied proposal is left alone.
+export async function cancelWorldEditProposal(
+  campaignId: string,
+  userId: string,
+  proposalId: string,
+): Promise<void> {
+  await db
+    .delete(worldEditProposals)
+    .where(
+      and(
+        eq(worldEditProposals.id, proposalId),
+        eq(worldEditProposals.campaignId, campaignId),
+        eq(worldEditProposals.userId, userId),
+        isNull(worldEditProposals.appliedAt),
+      ),
+    );
 }
 
 // Previews a change set Libby proposed and, when it fits the world, holds it

@@ -12,10 +12,10 @@ import { WORLD_EDIT_PROPOSAL_TTL_SECONDS } from "./world-edits.ts";
 
 const mock = drizzle.mock({ schema });
 
-test("expired proposals are purged after a day, applied or not, by the database clock", () => {
+test("unapplied proposals are purged after a day by the database clock; applied ones stay", () => {
   const { sql, params } = purgeExpiredWorldEditProposals(mock).toSQL();
   expect(sql).toBe(
-    'delete from "world_edit_proposals" where "world_edit_proposals"."created_at" <= now() - make_interval(secs => $1)',
+    'delete from "world_edit_proposals" where ("world_edit_proposals"."applied_at" is null and "world_edit_proposals"."created_at" <= now() - make_interval(secs => $1))',
   );
   expect(params).toEqual([24 * 60 * 60]);
   expect(WORLD_EDIT_PROPOSAL_TTL_SECONDS).toBe(24 * 60 * 60);

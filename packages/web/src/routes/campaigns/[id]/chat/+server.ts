@@ -1,10 +1,19 @@
 import { error, json } from "@sveltejs/kit";
-import { getCampaignAccess } from "@rainbot/db";
+import {
+  askLibbyProposalIds,
+  clearAskLibbyConversation,
+  getAskLibbyConversation,
+  getAskLibbyProposalStatuses,
+  getCampaignAccess,
+  saveAskLibbyConversation,
+  withAskLibbyProposalStatuses,
+} from "@rainbot/db";
 import {
   APICallError,
   RetryError,
   convertToModelMessages,
   createUIMessageStreamResponse,
+  generateId,
   streamText,
   toUIMessageStream,
   type UIMessage,
@@ -22,6 +31,23 @@ import {
 import { parseTimeZone } from "$lib/time-zone";
 import type { RequestHandler } from "./$types";
 
+// The person's conversation in this campaign, as they left it, with where each
+// of its proposal cards stands now.
+export const GET: RequestHandler = async ({ params, locals }) => {
+  if (!locals.user) throw error(401, "You must be logged in.");
+  const access = await getCampaignAccess(params.id, locals.user.id);
+  if (!access.canAccess) throw error(403, "You cannot view this campaign.");
+  const { messages, proposals } = await getAskLibbyConversation(params.id, locals.user.id);
+  return json({ messages, proposals });
+};
+
+// Starts a new conversation. Anyone signed in may clear their own, even after
+// leaving the campaign.
+export const DELETE: RequestHandler = async ({ params, locals }) => {
+  if (!locals.user) throw error(401, "You must be logged in.");
+  await clearAskLibbyConversation(params.id, locals.user.id);
+  return new Response(null, { status: 204 });
+};
 // A failure before the answer starts: Libby's reply and its code, which the
 // chat pane shows. Never the underlying error.
 function failure(code: ChatReplyCode, status: number): Response {
@@ -69,13 +95,22 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     cast: chat.cast,
     times: chat.times,
   });
+  // Earlier proposal cards carry where they stand now, so Libby knows which
+  // ones the person applied, undid or let go since she made them.
+  const statuses = await getAskLibbyProposalStatuses(
+    params.id,
+    userId,
+    askLibbyProposalIds(body.messages),
+  );
   // Errors from the model call, as opposed to a tool's: those reach the pane
   // as one of Libby's replies.
   const failed = new WeakSet<object>();
   const result = streamText({
     model: chat.model.model,
     system: chat.system,
-    messages: await convertToModelMessages(body.messages, { tools }),
+    messages: await convertToModelMessages(withAskLibbyProposalStatuses(body.messages, statuses), {
+      tools,
+    }),
     tools,
     stopWhen: CHAT_STOP,
     maxRetries: CHAT_MAX_RETRIES,
@@ -91,10 +126,16 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     },
   });
 
+  // The question is kept before Libby answers, so it survives a reload even if
+  // the answer fails; the whole exchange is kept once the answer ends.
+  await saveAskLibbyConversation(params.id, userId, body.messages);
   return createUIMessageStreamResponse({
     stream: toUIMessageStream({
       stream: result.stream,
       sendReasoning: true,
+      originalMessages: body.messages,
+      generateMessageId: generateId,
+      onEnd: ({ messages }) => saveAskLibbyConversation(params.id, userId, messages),
       // Never an error's own text, which can carry the request or a key: a
       // failed model call gets Libby's reply, a failed tool a plain line.
       onError: (cause) =>

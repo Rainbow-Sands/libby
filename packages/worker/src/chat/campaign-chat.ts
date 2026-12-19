@@ -6,6 +6,7 @@ import {
   proposeWorldEdit,
   summaryLine,
   worldEditSchema,
+  type AskLibbyProposalStatus,
   type CampaignCastMember,
   type RecapSections,
   type SessionLedger,
@@ -29,6 +30,28 @@ export type ChatSurface = "web" | "discord";
 export interface ProposedWorldEdit extends WorldEditPreview {
   proposalId: string | null;
   sessionNumbers: Record<string, number>;
+  // Where the proposal stands now, added by the web route to earlier cards in
+  // the conversation so the model knows what the person did with them.
+  status?: AskLibbyProposalStatus;
+}
+
+// What the model is told a proposeChanges call did.
+export function proposalModelOutput(output: ProposedWorldEdit): string {
+  if (output.errors.length) return `Problems, nothing was shown: ${output.errors.join(" ")}`;
+  const affected = `${output.pages.length} pages and ${new Set(output.recaps.flatMap((group) => group.sessionIds)).size} recaps`;
+  switch (output.status?.state) {
+    case "applied":
+      return output.status.undone
+        ? `The person applied this proposal and later undid it, so none of it stands now.`
+        : `The person applied this proposal: ${affected} were changed.`;
+    case "closed":
+      return `The person did not apply this proposal; it was cancelled or expired, so nothing changed.`;
+    default:
+      return [
+        `Shown to the person for review, not applied yet: ${affected} affected.`,
+        ...output.spelling.map((correction) => describeSpellingCorrection(correction, false)),
+      ].join("\n");
+  }
 }
 
 // How Libby is told when sessions were played. On the web, in the asker's
@@ -354,15 +377,7 @@ export function campaignChatTools(sources: ChatToolSources) {
           ),
         };
       },
-      toModelOutput: ({ output }) => ({
-        type: "text",
-        value: output.errors.length
-          ? `Problems, nothing was shown: ${output.errors.join(" ")}`
-          : [
-              `Shown to the person for review, not applied yet: ${output.pages.length} pages and ${new Set(output.recaps.flatMap((group) => group.sessionIds)).size} recaps affected.`,
-              ...output.spelling.map((correction) => describeSpellingCorrection(correction, false)),
-            ].join("\n"),
-      }),
+      toModelOutput: ({ output }) => ({ type: "text", value: proposalModelOutput(output) }),
     }),
   };
 }
