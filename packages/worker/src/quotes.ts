@@ -108,9 +108,10 @@ export interface QuoteMatch<Line extends MatchableLine = MatchableLine> {
 
 // The line a quote came from: the best in-order word overlap with one line,
 // or with up to three consecutive lines by the same speaker, when at least
-// QUOTE_MATCH_THRESHOLD of the quote's words are there. Among equally good
-// matches, `near` (the time the model cited) prefers the closest line, so a
-// short line said twice goes to the one the model meant.
+// QUOTE_MATCH_THRESHOLD of the quote's words are there. Ties go to the
+// tightest match, so a window that merely contains the line loses to the line
+// itself; among matches still tied, `near` (the time the model cited) prefers
+// the closest, so a short line said twice goes to the one the model meant.
 export function findQuote<Line extends MatchableLine>(
   quote: string,
   lines: Line[],
@@ -134,13 +135,11 @@ export function findQuote<Line extends MatchableLine>(
         !current ||
         share > current.ratio ||
         (share === current.ratio && distance < current.distance) ||
+        (share === current.ratio && distance === current.distance && said.length < current.size) ||
         (share === current.ratio &&
           distance === current.distance &&
-          away(line) < away(current.line)) ||
-        (share === current.ratio &&
-          distance === current.distance &&
-          away(line) === away(current.line) &&
-          said.length < current.size)
+          said.length === current.size &&
+          away(line) < away(current.line))
       ) {
         best = {
           line,

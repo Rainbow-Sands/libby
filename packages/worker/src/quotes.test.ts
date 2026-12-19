@@ -83,6 +83,19 @@ describe("findQuote", () => {
     expect(findQuote("She went to the coast to see her sister", source.lines)).toBeNull();
   });
 
+  test("credits the quoted line, not a run of lines that contains it", () => {
+    const gm = quoteSource(
+      transcript([
+        [0, "u-rowan", "rowan", "Footsteps on the stairs."],
+        [60, "u-rowan", "rowan", "A candle comes down the steps."],
+        [120, "u-rowan", "rowan", "You found the cellar, then."],
+      ]),
+      cast,
+      "u-rowan",
+    );
+    expect(findQuote("You found the cellar, then.", gm.lines, 0)?.line.seconds).toBe(120);
+  });
+
   test("prefers the line nearest the cited time among equal matches", () => {
     expect(findQuote("Run!", source.lines)?.line.seconds).toBe(125);
     expect(findQuote("Run!", source.lines, 360)?.line.seconds).toBe(395);
