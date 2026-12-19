@@ -10,6 +10,7 @@
     sessionId,
     sessionFailed = false,
     worldStalled = false,
+    worldStallShown = false,
     failedNote = WORLD_UPDATE_FAILED_TEXT,
     adminNote = null,
     failureShown = false,
@@ -24,6 +25,9 @@
     // The pending update stopped, as /admin/failures lists it stuck: nothing
     // picks it back up until it is restarted, so it isn't "still updating".
     worldStalled?: boolean;
+    // The session page's banner already says the world update stalled
+    // (WORLD_STALLED_NOTE), so the tab doesn't repeat it.
+    worldStallShown?: boolean;
     // What a failed update's note says (failedWorldNote in $lib/sessions).
     failedNote?: string;
     // For admins only: what happens to a failed update (worldRetryBlockedMessage).
@@ -63,6 +67,8 @@
     <p class="empty">Libby couldn't finish this session, so it hasn't changed the world.</p>
   {:else if changes.status === null}
     <p class="empty">The world has not been updated from this session yet.</p>
+  {:else if changes.status === "pending" && worldStalled && worldStallShown}
+    <p class="empty">Libby hasn't added this session to the world yet.</p>
   {:else if changes.status === "pending" && worldStalled}
     <p class="empty">{WORLD_STALLED_NOTE}</p>
   {:else if changes.status === "pending"}

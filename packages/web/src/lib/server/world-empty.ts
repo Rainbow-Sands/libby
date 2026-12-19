@@ -118,10 +118,16 @@ function blockedLine(
 
 // The first session's world update stopped, as /admin/failures lists it
 // stuck (getWorldProgress' stalled): nothing picks it back up until it is
-// restarted, so like a stalled session it says Libby is aware of it and
-// looking into it, and promises no time.
+// restarted, so like a failed update it says Libby is aware of it and
+// looking into it and that the session's recap and transcript are safe, and
+// promises no time. The chain writes one session at a time, so only one
+// session is ever stalled here.
 function stalledLine(session: EmptyWorldPart): EmptyWorldPart[] {
-  return ["Libby stopped partway through writing the first pages from ", session, `. ${AWARE}`];
+  return [
+    "Libby stopped partway through writing the first pages from ",
+    session,
+    `. ${AWARE} Its recap and transcript are safe.`,
+  ];
 }
 
 // The first session is held until the AI settings are fixed or its provider

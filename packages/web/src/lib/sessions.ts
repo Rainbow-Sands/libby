@@ -57,11 +57,15 @@ export const STALLED_SUMMARY = "Libby is looking into it";
 // What a finished session says when its world update has stalled: the
 // failures page lists it stuck (no world job is left to pick it back up), so
 // like a stalled run it says Libby is aware of it and looking into it, and
-// never that she picks it back up. The session page's banner and its World
-// changes tab say WORLD_STALLED_NOTE, and the campaign list
-// WORLD_STALLED_SUMMARY under the title.
-export const WORLD_STALLED_NOTE = `Libby stopped partway through updating the campaign's world. ${STALLED_NEXT}`;
-export const WORLD_STALLED_SUMMARY = "Libby stopped updating the world and is looking into it";
+// never that she picks it back up. Only the world update stopped, so the
+// label names it and the note says the recap and transcript are safe, as
+// WORLD_UPDATE_FAILED_TEXT does. The session page's banner says
+// WORLD_STALLED_LABEL and WORLD_STALLED_NOTE (its World changes tab doesn't
+// repeat it), and the campaign list WORLD_STALLED_SUMMARY under the title.
+export const WORLD_STALLED_LABEL = "World update stalled";
+export const WORLD_STALLED_NOTE = `Libby stopped partway through adding this session to the world. ${STALLED_NEXT} This session's recap and transcript are safe.`;
+export const WORLD_STALLED_SUMMARY =
+  "Libby stopped adding this to the world and is looking into it";
 
 export interface SessionState {
   phase: SessionPhase;

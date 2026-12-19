@@ -163,7 +163,7 @@ describe("emptyWorldNote", () => {
       writing: { sessionId: "s1", waitingFor: null, stalled: true, blockedBy: null },
     }).lines;
     expect(line).toBe(
-      "Libby stopped partway through writing the first pages from [Session 1](s1). Libby is aware of this and looking into it.",
+      "Libby stopped partway through writing the first pages from [Session 1](s1). Libby is aware of this and looking into it. Its recap and transcript are safe.",
     );
     expect(line).not.toMatch(/pick (it|this) back up|now\.|minute|hour/i);
   });

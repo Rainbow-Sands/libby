@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   SESSION_STATUS_LABELS,
   STALLED_SUMMARY,
+  WORLD_STALLED_LABEL,
   WORLD_STALLED_NOTE,
   WORLD_STALLED_SUMMARY,
   findHint,
@@ -269,11 +270,14 @@ describe("sessionState", () => {
         note: sessionProgressNote("done"),
         holdNotice: null,
         worldStallNotice:
-          "Libby stopped partway through updating the campaign's world. Libby is aware of this and looking into it.",
+          "Libby stopped partway through adding this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.",
       });
     }
     expect(WORLD_STALLED_NOTE).not.toMatch(/pick (it|this) back up/i);
-    expect(WORLD_STALLED_SUMMARY).not.toMatch(/pick (it|this) back up/i);
+    expect(WORLD_STALLED_SUMMARY).toBe(
+      "Libby stopped adding this to the world and is looking into it",
+    );
+    expect(WORLD_STALLED_LABEL).toBe("World update stalled");
   });
 
   it("leaves a run's step, hold and stall to the run, not its world update", () => {

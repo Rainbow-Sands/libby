@@ -10,6 +10,7 @@
     roomStepRow,
     sessionState,
     sessionTitle,
+    WORLD_STALLED_LABEL,
   } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
   import { enhance } from "$app/forms";
@@ -654,7 +655,7 @@
       <!-- Its world update stopped, as /admin/failures lists it: Stalled, in
         the On hold amber with a still dot, like a stalled run. -->
       <div class="live-banner regenerating held" role="status">
-        <span class="live-state"><span class="live-dot" aria-hidden="true"></span>Stalled</span>
+        <span class="live-state"><span class="live-dot" aria-hidden="true"></span>{WORLD_STALLED_LABEL}</span>
         <span class="live-note">{progress.worldStallNotice}</span>
       </div>
     {/if}
@@ -731,6 +732,7 @@
           sessionId={data.session.id}
           sessionFailed={sessionStatus === "failed"}
           {worldStalled}
+          worldStallShown={!regeneration && Boolean(progress.worldStallNotice)}
           failedNote={data.failedWorldNote}
           adminNote={data.worldRetryNote}
           failureShown={Boolean(data.failure)}
