@@ -1,6 +1,7 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
   canFinishWithGaps,
+  canManageCampaign,
   correctLedgerSpelling,
   correctSpellings,
   correctWorldChangeSpelling,
@@ -136,7 +137,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   // in its transcript, and admins can retry those whose audio was saved.
   const finished = session.status === "done" || session.status === "failed";
   // The campaign's DM and application admins can delete a session; players cannot.
-  const canDelete = access.isAdmin || (meta?.dmId != null && meta.dmId === user?.id);
+  const canDelete =
+    meta != null &&
+    user != null &&
+    canManageCampaign(meta, { id: user.id, isAdmin: access.isAdmin });
   const [
     failedTranscriptions,
     worldUpdateRetry,

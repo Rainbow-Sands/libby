@@ -33,7 +33,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (revisions, pages it created with their avatars, moments, recap links) and
   puts the rewritten pages' kind, player and timestamp back from
   `world_updates.pages_before` (updates from before it was kept leave kinds as
-  they are; the plan's `kindsKept` says so). Changes that fixed the session's
+  they are, and the plan's `kindsKept` and `playersKept` say so). Changes that fixed the session's
   recap drop it from their snapshots. The caller passes the edit ids the
   dialog listed, and nothing is deleted if they no longer match. Its stored
   objects are listed in `orphaned_objects` in the same transaction. It waits
@@ -43,8 +43,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   confirmation dialog the same answer. Session numbers are positions, so later
   sessions renumber themselves.
 - `orphaned-objects.ts` — stored objects whose rows were deleted
-  (`orphaned_objects`), listed and forgotten here; `@rainbot/storage`'s
-  `removeOrphanedObjects`/`sweepOrphanedObjects` remove them.
+  (`orphaned_objects`), listed, forgotten and put off here; `@rainbot/storage`'s
+  `removeOrphanedObjects`/`sweepOrphanedObjects` remove them. An object storage
+  refuses waits an hour, doubling to a week (`attempts`, `next_try_at` in UTC),
+  so refused objects never hold up newer ones.
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
   queues the run's single Discord failure notice when /start asked for one.
   Only a recording run posts one; a later run that fails stays quiet.

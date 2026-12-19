@@ -15,6 +15,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
   return {
     SessionDeletionError: actual.SessionDeletionError,
+    canManageCampaign: actual.canManageCampaign,
     getCampaignMeta: vi.fn(async () => ({ guildId: null, name: "The Drowned Coast", dmId: "dm" })),
     getCampaignAccess: vi.fn(async (_campaignId: string, userId: string) => {
       const isAdmin = userId === "admin";
