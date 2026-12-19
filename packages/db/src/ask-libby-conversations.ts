@@ -140,21 +140,78 @@ export function capAskLibbyConversation(messages: unknown[]): AskLibbyMessage[] 
 }
 
 // The stored conversation with what a tab sends. The tab's messages win, and
-// stored ones it does not have are kept after the stored message before
-// them: an answer saved when another tab, or this one before a reload, went
-// away, or an exchange made in another tab. So no tab's save loses another's.
+// stored ones it does not have are kept: an answer saved when another tab, or
+// this one before a reload, went away, or an exchange made in another tab. So
+// no tab's save loses another's. Each answer stays with its own question: the
+// two are merged as exchanges (a question and the answers after it), an
+// exchange the tab lacks goes after the stored exchange before it, and an
+// answer the tab lacks goes after the stored answer before it in its exchange.
+// So a question saved after a reload never comes between an earlier question
+// and the stopped answer to it that is saved later.
 export function mergeAskLibbyConversation(
   stored: AskLibbyMessage[],
   incoming: AskLibbyMessage[],
 ): AskLibbyMessage[] {
+  const sent = new Set(incoming.map((message) => message.id));
+  return mergeInOrder(
+    exchangesOf(stored),
+    exchangesOf(incoming),
+    (exchange) => exchange.key,
+    (kept, extra) => ({
+      key: kept.key,
+      question: kept.question,
+      answers: mergeInOrder(
+        extra.answers,
+        kept.answers,
+        (answer) => answer.id,
+        (answer) => answer,
+        sent,
+      ),
+    }),
+  ).flatMap((exchange) =>
+    exchange.question ? [exchange.question, ...exchange.answers] : exchange.answers,
+  );
+}
+
+interface Exchange {
+  // The question's id, or "" for answers before any question.
+  key: string;
+  question: AskLibbyMessage | null;
+  answers: AskLibbyMessage[];
+}
+
+function exchangesOf(messages: AskLibbyMessage[]): Exchange[] {
+  const exchanges: Exchange[] = [];
+  for (const message of messages) {
+    if (message.role === "user") {
+      exchanges.push({ key: message.id, question: message, answers: [] });
+    } else {
+      if (exchanges.length === 0) exchanges.push({ key: "", question: null, answers: [] });
+      exchanges.at(-1)!.answers.push(message);
+    }
+  }
+  return exchanges;
+}
+
+// The tab's items in its order, each joined with the stored item of the same
+// key, and stored items it lacks after the stored item before them. Items
+// whose key is in `elsewhere` are already kept in another place.
+function mergeInOrder<Item>(
+  stored: Item[],
+  incoming: Item[],
+  keyOf: (item: Item) => string,
+  join: (kept: Item, extra: Item) => Item,
+  elsewhere: Set<string> = new Set(),
+): Item[] {
   const merged = [...incoming];
   let after = -1;
-  for (const message of stored) {
-    const at = merged.findIndex((kept) => kept.id === message.id);
+  for (const item of stored) {
+    const at = merged.findIndex((kept) => keyOf(kept) === keyOf(item));
     if (at !== -1) {
+      merged[at] = join(merged[at]!, item);
       after = at;
-    } else {
-      merged.splice(after + 1, 0, message);
+    } else if (!elsewhere.has(keyOf(item))) {
+      merged.splice(after + 1, 0, item);
       after += 1;
     }
   }
@@ -311,7 +368,8 @@ export function isAskLibbyConversationId(value: unknown): value is string {
 // stored (mergeAskLibbyConversation) and capped, and returns what was kept.
 // Returns null, saving nothing, when the stored conversation is another one
 // (the person started a new conversation since this tab's began, here or in
-// another tab), or when they can no longer open the campaign. The membership
+// another tab, or another tab's first question started one just before this
+// tab's), or when they can no longer open the campaign. The membership
 // row is locked first, so a removal in progress either waits for this save
 // and then deletes it, or has already happened; the conversation row is
 // locked so two saves merge one after the other.
@@ -355,14 +413,19 @@ export async function saveAskLibbyConversation(
         messages.filter(isMessage),
       ),
     );
-    await tx
+    // The id is checked again here: when no row was stored yet, another
+    // tab's first save may have made one since (it had picked another id),
+    // and that is another conversation, so nothing is saved over it.
+    const written = await tx
       .insert(askLibbyConversations)
       .values({ campaignId, userId, conversationId, messages: kept })
       .onConflictDoUpdate({
         target: [askLibbyConversations.campaignId, askLibbyConversations.userId],
         set: { messages: kept, updatedAt: sql`now()` },
-      });
-    return kept;
+        setWhere: sql`${askLibbyConversations.conversationId} = excluded.conversation_id`,
+      })
+      .returning({ conversationId: askLibbyConversations.conversationId });
+    return written.length ? kept : null;
   });
 }
 
