@@ -6,6 +6,10 @@ import {
 
 export type RecordingVoiceConnection = ReturnType<typeof joinVoiceChannel>;
 
+// joinVoiceChannel returns the guild's existing connection if one was never
+// destroyed, so replace this module's listener rather than stacking another.
+const errorListeners = new WeakMap<RecordingVoiceConnection, (error: Error) => void>();
+
 /**
  * Joins a voice channel for a recording session.
  *
@@ -18,8 +22,12 @@ export function joinRecordingVoiceChannel(
   sessionId: string,
 ): RecordingVoiceConnection {
   const connection = joinVoiceChannel(options);
-  connection.on("error", (error) => {
+  const previous = errorListeners.get(connection);
+  if (previous) connection.off("error", previous);
+  const listener = (error: Error) => {
     console.error(`[session] voice connection error — ${options.guildId}:${sessionId}:`, error);
-  });
+  };
+  errorListeners.set(connection, listener);
+  connection.on("error", listener);
   return connection;
 }

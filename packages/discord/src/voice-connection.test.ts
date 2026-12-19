@@ -41,4 +41,20 @@ describe("joinRecordingVoiceChannel", () => {
     expect(() => connection.emit("error", error)).not.toThrow();
     expect(log).toHaveBeenCalledWith(expect.stringContaining(`${guildId}:session-1`), error);
   });
+
+  it("replaces its listener when the guild's connection is reused", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const options = { channelId: "channel-1", guildId, adapterCreator: fakeAdapterCreator };
+    const first = joinRecordingVoiceChannel(options, "session-1");
+    const second = joinRecordingVoiceChannel(options, "session-2");
+    expect(second).toBe(first);
+    expect(second.listenerCount("error")).toBe(1);
+
+    second.emit("error", new Error("simulated networking error"));
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(`${guildId}:session-2`),
+      expect.any(Error),
+    );
+  });
 });
