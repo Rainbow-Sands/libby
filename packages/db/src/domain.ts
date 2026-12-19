@@ -119,7 +119,9 @@ export function isAiBusyWait(reason: AiWaitReason | null): reason is AiBusyWaitR
   return (AI_BUSY_WAIT_REASONS as readonly string[]).includes(reason ?? "");
 }
 
-export const RECAP_LINK_STATUSES = ["done", "failed"] as const;
+// "rebased": links worked out for an older text that still hold in the
+// current one, shown until the current text is linked.
+export const RECAP_LINK_STATUSES = ["done", "failed", "rebased"] as const;
 export type RecapLinkStatus = ValueOf<typeof RECAP_LINK_STATUSES>;
 
 // A provider is where Libby sends AI requests. "openai-compatible" covers any

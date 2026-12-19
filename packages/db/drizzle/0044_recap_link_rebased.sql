@@ -1,0 +1,2 @@
+ALTER TABLE "world_recap_link_runs" DROP CONSTRAINT "world_recap_link_runs_status_check";--> statement-breakpoint
+ALTER TABLE "world_recap_link_runs" ADD CONSTRAINT "world_recap_link_runs_status_check" CHECK ("world_recap_link_runs"."status" in ('done', 'failed', 'rebased'));
