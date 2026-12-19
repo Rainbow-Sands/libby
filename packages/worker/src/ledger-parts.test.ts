@@ -15,7 +15,9 @@ import {
   createRecap,
   createSessionLedger,
   createWorldUpdate,
+  mergeWorldUpdates,
   outputBudget,
+  worldBatches,
   type CompleteObject,
   type CompletionOptions,
 } from "./record-pipeline.ts";
@@ -281,6 +283,27 @@ test("a recap that has little room gets a compact ledger", async () => {
   expect(estimateTokens(prompts[0])).toBeLessThan(16_000);
 });
 
+function worldPage(name: string): WorldUpdate["pages"][number] {
+  return {
+    page: null,
+    name,
+    nameRevealed: false,
+    kind: "npc",
+    aliases: [],
+    references: [],
+    status: null,
+    questStatus: null,
+    newFacts: [],
+    supersededFacts: [],
+    holder: null,
+    holderGone: false,
+    related: [],
+    openThreads: [],
+    newFaces: [],
+    summary: "",
+  };
+}
+
 const WORLD_UPDATE: WorldUpdate = {
   pages: [],
   possibleDuplicates: [],
@@ -288,7 +311,7 @@ const WORLD_UPDATE: WorldUpdate = {
   epicMoments: [],
 };
 
-test("a world update over many pages is asked to keep within its output bound", async () => {
+test("a world update over more pages than one answer holds is written in batches", async () => {
   const calls: { prompt: string; options?: CompletionOptions }[] = [];
   const complete: CompleteObject = async <T>(
     prompt: string,
@@ -298,17 +321,31 @@ test("a world update over many pages is asked to keep within its output bound", 
     options?: CompletionOptions,
   ) => {
     calls.push({ prompt, options });
-    return WORLD_UPDATE as T;
+    const names = /- names: (.*)/.exec(prompt)?.[1]?.split("; ") ?? [];
+    return {
+      ...WORLD_UPDATE,
+      pages: names.map((name) => worldPage(name)),
+    } as T;
   };
   const many = partLedger(`<transcript>${transcript(80)}`);
-  await createWorldUpdate(
+  const update = await createWorldUpdate(
     { world: [], corrections: [], cast: [], ledger: many, recap: null },
     complete,
     { ...LIMITS, reasoningTokens: 8_192 },
   );
-  expect(calls).toHaveLength(1);
-  expect(calls[0].options?.maxOutputTokens).toBe(WORLD_OUTPUT_MAX_TOKENS + 8_192);
-  expect(calls[0].prompt).toContain("<output_budget>\nThis session touched about 81 pages");
+  expect(calls.length).toBeGreaterThan(1);
+  expect(calls.map((call) => call.options?.label)).toEqual(
+    calls.map((_, i) => `batch ${i + 1} of ${calls.length}`),
+  );
+  for (const call of calls) {
+    expect(call.options?.maxOutputTokens).toBe(WORLD_OUTPUT_MAX_TOKENS + 8_192);
+    expect(call.prompt).toContain("<batch>");
+  }
+  expect(calls[0].prompt).toContain("Report epicMoments in this call.");
+  expect(calls[1].prompt).toContain("Leave epicMoments empty");
+  expect(calls.at(-1)!.prompt).toContain("- quests from the ledger's threads: The Road");
+  // Every entity is some batch's, once.
+  expect(update.pages.map((page) => page.name)).toEqual(many.entities.map((e) => e.name));
 
   calls.length = 0;
   const few = partLedger(`<transcript>${transcript(5)}`);
@@ -317,10 +354,12 @@ test("a world update over many pages is asked to keep within its output bound", 
     complete,
     LIMITS,
   );
+  expect(calls).toHaveLength(1);
+  expect(calls[0].prompt).not.toContain("<batch>");
   expect(calls[0].prompt).not.toContain("<output_budget>");
 });
 
-test("a world update cut off is tried once more asking for half as much", async () => {
+test("a world update cut off is tried once more in smaller batches", async () => {
   const calls: { prompt: string; options?: CompletionOptions }[] = [];
   const complete: CompleteObject = async <T>(
     prompt: string,
@@ -333,17 +372,72 @@ test("a world update cut off is tried once more asking for half as much", async 
     if (calls.length === 1) throw new OutputTruncatedError();
     return WORLD_UPDATE as T;
   };
-  const ledger = partLedger(`<transcript>${transcript(30)}`);
+  const ledger = partLedger(`<transcript>${transcript(25)}`);
   await createWorldUpdate({ world: [], corrections: [], cast: [], ledger, recap: null }, complete, {
     contextTokens: 32_768,
     maxOutputTokens: null,
     reasoningTokens: 0,
   });
-  expect(calls).toHaveLength(2);
-  // The retry sends the ledger compact and asks for a shorter answer.
-  expect(calls[0].prompt).toContain('\n  "events"');
-  expect(calls[1].prompt).not.toContain('\n  "events"');
-  expect(calls[1].prompt).toContain("<output_budget>");
+  expect(calls[0].options?.label).toBeUndefined();
+  const labels = calls.slice(1).map((call) => call.options?.label);
+  expect(labels.length).toBeGreaterThan(1);
+  expect(labels).toEqual(labels.map((_, i) => `batch ${i + 1} of ${labels.length}`));
+});
+
+test("batched answers join: a page listed twice is kept once and indexes stay with their first page", () => {
+  const merged = mergeWorldUpdates([
+    {
+      pages: [
+        { ...worldPage("Venn"), openThreads: [0], newFacts: [{ text: "Lied.", at: "0:04:00" }] },
+      ],
+      possibleDuplicates: [{ first: "Venn", second: "Fen", reason: "Sounds alike." }],
+      nameCorrections: [{ heard: "Fen", canonical: "Venn" }],
+      epicMoments: [{ moment: 0, pages: ["Venn"] }],
+    },
+    {
+      pages: [
+        {
+          ...worldPage("venn"),
+          openThreads: [0],
+          aliases: ["Fen"],
+          newFacts: [{ text: "Hid.", at: "0:40:00" }],
+        },
+        { ...worldPage("Pell"), openThreads: [0, 1] },
+      ],
+      possibleDuplicates: [],
+      nameCorrections: [{ heard: "fen", canonical: "Venn" }],
+      epicMoments: [],
+    },
+  ]);
+  expect(merged.pages.map((page) => page.name)).toEqual(["Venn", "Pell"]);
+  expect(merged.pages[0].newFacts.map((fact) => fact.text)).toEqual(["Lied.", "Hid."]);
+  expect(merged.pages[0].aliases).toEqual(["Fen"]);
+  expect(merged.pages[0].openThreads).toEqual([0]);
+  expect(merged.pages[1].openThreads).toEqual([1]);
+  expect(merged.nameCorrections).toHaveLength(1);
+  expect(merged.epicMoments).toEqual([{ moment: 0, pages: ["Venn"] }]);
+});
+
+test("recap threads no ledger thread continues go to the last batch", () => {
+  const ledger = partLedger(`<transcript>${transcript(10)}`);
+  const recap = {
+    recap: "",
+    leftOff: "",
+    openThreads: [
+      { title: "The Road", status: "advanced", note: "", at: null },
+      { title: "An Old Debt", status: "open", note: "", at: null },
+    ],
+    loot: [],
+    epicMoments: [],
+    newFaces: [],
+    rulings: [],
+  } as RecapSections;
+  const batches = worldBatches(ledger, recap, 4);
+  expect(batches).toHaveLength(3);
+  expect(batches.flatMap((batch) => batch.names)).toEqual(ledger.entities.map((e) => e.name));
+  expect(batches.at(-1)!.quests).toEqual(["The Road"]);
+  expect(batches.at(-1)!.openThreads).toEqual([1]);
+  expect(batches[0].openThreads).toEqual([]);
 });
 
 test("outputBudget asks for fewer facts the less room there is", () => {

@@ -52,6 +52,7 @@ export const WORLD_UPDATE_SYSTEM = `You maintain the wiki of a tabletop RPG camp
 - ledger: a structured extraction of this session, with "h:mm:ss" times.
 - recap: this session's recap, including its numbered openThreads, newFaces and epicMoments.
 - output_budget, when present: how much shorter than usual this answer must be. Follow it, keeping every page that needs listing.
+- batch, when present: the pages this call covers when a long session's update is written in several calls. List only those, and follow its notes on indexes and epicMoments.
 
 ## Pages
 - One page per player character, NPC, place, faction, notable item and quest. "character" means a player character from the cast. Every other person or creature is "npc". Use "other" only when nothing else fits; a page listed as other that this session shows to be a person, place, faction or item takes that kind. Quests come from the ledger's threads: use the thread title as the quest name.

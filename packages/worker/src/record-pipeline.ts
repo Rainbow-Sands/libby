@@ -33,7 +33,8 @@ import {
   type PromptLimits,
 } from "./context-budget.ts";
 import { ContextOverflowError, OutputTruncatedError } from "./errors.ts";
-import { mergeLedgers, partNotes } from "./ledger-merge.ts";
+import { ledgerForPrompt } from "./ledger-digest.ts";
+import { matchKey, mergeLedgers, partNotes } from "./ledger-merge.ts";
 import {
   RECAP_LINKS_SYSTEM,
   RECAP_SYSTEM,
@@ -272,7 +273,10 @@ function partIntro(index: number, count: number, start: string, from: string, en
       "earlier_in_session lists the names and threads earlier parts found. Use the same spellings and thread titles, and give each thread the status it has by the end of this part.",
     );
   }
-  lines.push("Set leftOff to where the party is at the end of this part.");
+  lines.push(
+    `Keep quotes to the best of this part, at most ${Math.max(3, Math.ceil(30 / count))}, and uncertainties to at most 3 that matter.`,
+    "Set leftOff to where the party is at the end of this part.",
+  );
   return lines.join(" ");
 }
 
@@ -332,30 +336,6 @@ export async function createSessionLedger(
   });
 }
 
-// The ledger as JSON in the fewest of these forms that fits `budget` tokens:
-// indented as before, then compact, then without the parts a writer reading
-// it needs least (other spellings, quote context, uncertainties, entity
-// notes). The last form when none fits.
-export function ledgerForPrompt(ledger: SessionLedger, budget: number): string {
-  const trimmed = {
-    ...ledger,
-    entities: ledger.entities.map(({ heardAs: _heardAs, ...entity }) => entity),
-    quotes: ledger.quotes.map(({ context: _context, ...quote }) => quote),
-    uncertainties: [],
-  };
-  const bare = {
-    ...trimmed,
-    entities: trimmed.entities.map(({ note: _note, ...entity }) => entity),
-  };
-  const forms = [
-    JSON.stringify(ledger, null, 2),
-    JSON.stringify(ledger),
-    JSON.stringify(trimmed),
-    JSON.stringify(bare),
-  ];
-  return forms.find((form) => estimateTokens(form) <= budget) ?? forms.at(-1)!;
-}
-
 // The recap reads the ledger rather than the whole transcript again, with
 // short stretches of the transcript around the ledger's quotes and the end of
 // the session, for tone, exact quotes and the cliffhanger.
@@ -381,8 +361,9 @@ export async function createRecap(
       attempt.reasoningTokens -
       RECAP_OUTPUT_TOKENS -
       SAFETY_TOKENS;
-    // The ledger comes first, but leaves at least a quarter for excerpts.
-    const ledgerText = ledgerForPrompt(ledger, Math.floor(room * 0.75));
+    // The ledger comes first: excerpts get what it leaves, if anything, beyond
+    // a small share.
+    const ledgerText = ledgerForPrompt(ledger, room - Math.min(2_000, Math.floor(room / 5)));
     const excerpts = transcriptExcerpts(
       material.transcript,
       times,
@@ -438,6 +419,9 @@ export interface WorldMaterial {
 // eval runs).
 const WORLD_TOKENS_PER_PAGE = 450;
 
+// Room for a batch's list of pages in the prompt.
+const BATCH_NOTE_TOKENS = 600;
+
 // What a session touching `pages` pages should leave out to answer within
 // `tokens`, or null when it fits as it is.
 export function outputBudget(pages: number, tokens: number): string | null {
@@ -453,10 +437,125 @@ export function outputBudget(pages: number, tokens: number): string | null {
   ].join("\n");
 }
 
+// One call of a world update written in batches: which of the ledger's names
+// and threads it lists pages for.
+interface WorldBatch {
+  names: string[];
+  quests: string[];
+  // Recap open threads no ledger thread continues (quests carried forward),
+  // by index; the last batch lists their pages.
+  openThreads: number[];
+}
+
+// Splits the pages a session touched into batches of at most `size`: the
+// ledger's entities first, then its threads as quests, with the recap's
+// carried-forward threads in the last batch.
+export function worldBatches(
+  ledger: SessionLedger,
+  recap: RecapSections | null,
+  size: number,
+): WorldBatch[] {
+  const titles = new Set(ledger.threads.map((thread) => matchKey(thread.title)));
+  const carried = (recap?.openThreads ?? []).flatMap((thread, index) =>
+    titles.has(matchKey(thread.title)) ? [] : [index],
+  );
+  const items = [
+    ...ledger.entities.map((entity) => ({ name: entity.name, quest: false })),
+    ...ledger.threads.map((thread) => ({ name: thread.title, quest: true })),
+  ];
+  const count = Math.max(1, Math.ceil((items.length + carried.length) / size));
+  const per = Math.ceil(items.length / count);
+  return Array.from({ length: count }, (_, i) => {
+    const slice = items.slice(i * per, (i + 1) * per);
+    return {
+      names: slice.filter((item) => !item.quest).map((item) => item.name),
+      quests: slice.filter((item) => item.quest).map((item) => item.name),
+      openThreads: i === count - 1 ? carried : [],
+    };
+  });
+}
+
+function batchNote(batch: WorldBatch, index: number, count: number, recap: RecapSections | null) {
+  const lines = [
+    `This session touched more pages than one answer can hold, so the update is written in ${count} calls. This is call ${index + 1}. List pages only for these, and anything else as usual for them alone:`,
+    ...(batch.names.length ? [`- names: ${batch.names.join("; ")}`] : []),
+    ...(batch.quests.length
+      ? [`- quests from the ledger's threads: ${batch.quests.join("; ")}`]
+      : []),
+    ...(batch.openThreads.length
+      ? [
+          `- quests for the recap's open threads ${batch.openThreads
+            .map((i) => `#${i} (${recap?.openThreads[i]?.title ?? ""})`)
+            .join(", ")}`,
+        ]
+      : []),
+    "Put a recap openThreads or newFaces index only on a page listed in this call. Report possibleDuplicates and nameCorrections only for these pages.",
+    index === 0
+      ? "Report epicMoments in this call."
+      : "Leave epicMoments empty: the first call reports them.",
+  ];
+  return lines.join("\n");
+}
+
+function union<T>(a: T[], b: T[]): T[] {
+  return [...new Set([...a, ...b])];
+}
+
+// Joins the answers of a batched world update. A page two calls both listed
+// is kept once, its lists joined; an openThreads or newFaces index stays on
+// the first page that claimed it.
+export function mergeWorldUpdates(updates: WorldUpdate[]): WorldUpdate {
+  if (updates.length === 1) return updates[0];
+  const pages: WorldUpdate["pages"] = [];
+  const byKey = new Map<string, WorldUpdate["pages"][number]>();
+  for (const page of updates.flatMap((update) => update.pages)) {
+    const key = page.page ?? `new:${matchKey(page.name)}`;
+    const found = byKey.get(key) ?? byKey.get(`new:${matchKey(page.name)}`);
+    if (!found) {
+      const copy = { ...page };
+      byKey.set(key, copy);
+      byKey.set(`new:${matchKey(page.name)}`, copy);
+      pages.push(copy);
+      continue;
+    }
+    found.aliases = union(found.aliases, page.aliases);
+    found.references = union(found.references, page.references);
+    found.newFacts = [...found.newFacts, ...page.newFacts];
+    found.supersededFacts = union(found.supersededFacts, page.supersededFacts);
+    found.related = union(found.related, page.related);
+    found.openThreads = union(found.openThreads, page.openThreads);
+    found.newFaces = union(found.newFaces, page.newFaces);
+  }
+  const claimed = { openThreads: new Set<number>(), newFaces: new Set<number>() };
+  for (const page of pages) {
+    for (const field of ["openThreads", "newFaces"] as const) {
+      page[field] = page[field].filter((index) => !claimed[field].has(index));
+      for (const index of page[field]) claimed[field].add(index);
+    }
+  }
+  const corrections = new Map<string, WorldUpdate["nameCorrections"][number]>();
+  for (const correction of updates.flatMap((update) => update.nameCorrections)) {
+    corrections.set(matchKey(correction.heard), correction);
+  }
+  const moments = new Map<number, string[]>();
+  for (const moment of updates.flatMap((update) => update.epicMoments)) {
+    moments.set(moment.moment, union(moments.get(moment.moment) ?? [], moment.pages));
+  }
+  return {
+    pages,
+    possibleDuplicates: updates.flatMap((update) => update.possibleDuplicates),
+    nameCorrections: [...corrections.values()],
+    epicMoments: [...moments].map(([moment, names]) => ({ moment, pages: names })),
+  };
+}
+
 // The world update's answer is bounded (WORLD_OUTPUT_MAX_TOKENS, or what the
-// context has left), and a session that touched many pages is asked to keep
-// within it (outputBudget). An answer cut off, or a prompt refused as too
-// long, is tried once more asking for half as much, with a compact ledger.
+// context has left). When the pages a session touched need more than that,
+// they are split into batches, one call each (worldBatches), each listing the
+// pages of its batch, and the answers joined (mergeWorldUpdates); a batch
+// still short of room is asked to keep within it (outputBudget). An answer cut
+// off, or a prompt refused as too long, is tried once more with smaller
+// batches and a shorter ledger.
 export async function createWorldUpdate(
   material: WorldMaterial,
   completeObject: CompleteObject,
@@ -482,48 +581,70 @@ export async function createWorldUpdate(
         2,
       )
     : "No recap was written.";
-  const fixed = estimateTokens(WORLD_UPDATE_SYSTEM) + SCHEMA_TOKENS.world;
-  // Pages the answer will list, about WORLD_TOKENS_PER_PAGE each.
-  const pages = material.ledger.entities.length + material.ledger.threads.length;
+  const fixed = estimateTokens(WORLD_UPDATE_SYSTEM) + SCHEMA_TOKENS.world + BATCH_NOTE_TOKENS;
+  const pages =
+    material.ledger.entities.length +
+    material.ledger.threads.length +
+    (material.recap?.openThreads.length ?? 0) / 2;
 
-  const update = await fitContext(limits, (attempt, retry) => {
+  const update = await fitContext(limits, async (attempt, retry) => {
     const head = [
       tagged("world", formatWorldPages(material.world)),
       ...correctionsBlock(material.corrections),
       tagged("cast", cast.join("\n")),
     ];
     const recapText = tagged("recap", recap);
-    const room =
+    const left =
       contextTokens(attempt) -
       fixed -
       estimateTokens(head.join("\n\n")) -
       estimateTokens(recapText) -
       attempt.reasoningTokens -
       SAFETY_TOKENS;
-    // A ledger that leaves the answer less than half the room goes compact.
-    const ledger = retry
-      ? ledgerForPrompt(material.ledger, 0)
-      : ledgerForPrompt(material.ledger, Math.floor(room / 2));
-    const prompt = [...head, tagged("ledger", ledger), recapText].join("\n\n");
-    const promptTokens = fixed + estimateTokens(prompt);
+    // The ledger may take half of what is left (a third on a retry); the
+    // answer gets the rest, up to its bound.
+    const ledgerBudget = Math.floor(left / (retry ? 3 : 2));
+    const ledger = ledgerForPrompt(material.ledger, ledgerBudget, { spellings: true });
     const answer = Math.min(
       WORLD_OUTPUT_MAX_TOKENS,
-      contextTokens(attempt) - promptTokens - attempt.reasoningTokens - SAFETY_TOKENS,
+      left - estimateTokens(ledger),
       (attempt.maxOutputTokens ?? Number.POSITIVE_INFINITY) - attempt.reasoningTokens,
     );
-    const budget = outputBudget(pages, retry ? Math.floor(answer / 2) : answer);
-    return completeObject(
-      budget ? `${prompt}\n\n${tagged("output_budget", budget)}` : prompt,
-      WORLD_UPDATE_SYSTEM,
-      worldUpdateSchema,
-      "world_update",
-      {
+    const target = retry ? Math.floor(answer / 2) : answer;
+    const prompt = [...head, tagged("ledger", ledger), recapText].join("\n\n");
+    const call = (text: string, label?: string) =>
+      completeObject(text, WORLD_UPDATE_SYSTEM, worldUpdateSchema, "world_update", {
         maxOutputTokens: Math.min(
           WORLD_OUTPUT_MAX_TOKENS + attempt.reasoningTokens,
-          maxOutputTokens(attempt, promptTokens) ?? Number.POSITIVE_INFINITY,
+          maxOutputTokens(attempt, fixed + estimateTokens(text)) ?? Number.POSITIVE_INFINITY,
         ),
-      },
-    );
+        label,
+      });
+
+    // The answer holds the pages it must at WORLD_TOKENS_PER_PAGE, with a
+    // fifth to spare; more than that is written in batches.
+    const perCall = Math.max(4, Math.floor((target * 0.8) / WORLD_TOKENS_PER_PAGE));
+    if (pages <= perCall || material.ledger.entities.length + material.ledger.threads.length <= 4) {
+      const budget = outputBudget(Math.ceil(pages), target);
+      return call(budget ? `${prompt}\n\n${tagged("output_budget", budget)}` : prompt);
+    }
+    const batches = worldBatches(material.ledger, material.recap, perCall);
+    const answers: WorldUpdate[] = [];
+    for (const [index, batch] of batches.entries()) {
+      // Each batch reads its own pages' notes whole.
+      const focused = ledgerForPrompt(material.ledger, ledgerBudget, {
+        spellings: true,
+        focus: new Set([...batch.names, ...batch.quests]),
+      });
+      const batchPrompt = [...head, tagged("ledger", focused), recapText].join("\n\n");
+      answers.push(
+        await call(
+          `${batchPrompt}\n\n${tagged("batch", batchNote(batch, index, batches.length, material.recap))}`,
+          `batch ${index + 1} of ${batches.length}`,
+        ),
+      );
+    }
+    return mergeWorldUpdates(answers);
   });
   return {
     ...update,
