@@ -184,7 +184,7 @@
     padding: 0.45rem 0.6rem;
     background: var(--surface);
     color: var(--ink);
-    border: 1px solid var(--edge);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
   }
   code {

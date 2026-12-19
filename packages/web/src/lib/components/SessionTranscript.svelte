@@ -1119,12 +1119,12 @@
     box-sizing: border-box;
     padding: 0 0.3rem 0 0.75rem;
     background: var(--surface);
-    border: 1px solid var(--edge);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
   }
   .find-box:focus-within {
-    border-color: var(--gold);
-    outline: 2px solid color-mix(in srgb, var(--gold) 35%, transparent);
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
   }
   .find-icon {
     flex: 0 0 auto;
@@ -1480,7 +1480,7 @@
     background: var(--accent-bright);
   }
   .jump button:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
   .jump svg {

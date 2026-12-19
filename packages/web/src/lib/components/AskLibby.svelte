@@ -400,12 +400,12 @@
     font-size: 1rem;
     color: var(--ink);
     background: var(--surface-sunken);
-    border: 1px solid var(--edge);
+    border: 1px solid var(--field-edge);
     border-radius: 6px;
   }
-  input:focus {
-    outline: none;
-    border-color: var(--gold);
+  input:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
   }
   .send {
     padding: 0.5rem 1.1rem;
@@ -421,7 +421,7 @@
     cursor: not-allowed;
   }
   button:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
 </style>
