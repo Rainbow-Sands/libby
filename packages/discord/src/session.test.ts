@@ -841,6 +841,21 @@ describe("the recording heartbeat", () => {
     expect(getActiveSession(GUILD)).not.toBeNull();
   });
 
+  it("gives up a beat that never settles, so the next ones are still sent", async () => {
+    db.recordRecordingHeartbeat.mockImplementationOnce(() => new Promise<boolean>(() => {}));
+    attach();
+    await settle();
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(1);
+
+    // The hung beat is given up after 30 seconds; the next minute beats.
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(4);
+    expect(getActiveSession(GUILD)).not.toBeNull();
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+  });
+
   it("ends its side when the session was stopped elsewhere, keeping the clip in progress", async () => {
     const { receiver, connection } = attach();
     await settle();

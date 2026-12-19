@@ -1,6 +1,6 @@
 import { building, dev } from "$app/environment";
 import { env } from "$env/dynamic/private";
-import { aiRequestTimeoutSeconds, parseAdminDiscordIds } from "@rainbot/db";
+import { aiRequestTimeoutSeconds, parseAdminDiscordIds, recordingStallMs } from "@rainbot/db";
 import { devLoginAllowed } from "./dev-login";
 import { paddleConfigFromEnv } from "./billing/config.ts";
 
@@ -27,6 +27,11 @@ export const ADMIN_DISCORD_IDS = parseAdminDiscordIds(env.ADMIN_DISCORD_IDS);
 // Optional: how long Ask Libby waits for the model (see @rainbot/db's
 // ai-timeouts.ts). Read here so a bad value stops the app at startup.
 export const AI_CHAT_TIMEOUT_SECONDS = aiRequestTimeoutSeconds("chat");
+// Optional: how long a recording may go with no clip and no bot heartbeat
+// before it reads as Stalled (@rainbot/db's stuck-run-check.ts, which reads it
+// again per query). Read here so a bad value stops the app at startup rather
+// than failing every page that lists sessions.
+export const RECORDING_STALL_MS = recordingStallMs();
 // Dev sign-in at /auth/dev: never in a production build (`dev` is false
 // there), and in development only with NODE_ENV=development and
 // LIBBY_DEV_LOGIN=1. See ./dev-login.ts.
