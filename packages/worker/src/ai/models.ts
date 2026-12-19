@@ -2,14 +2,16 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { SharedV4ProviderOptions as ProviderOptions } from "@ai-sdk/provider";
-import type {
-  AiJob,
-  AiProviderConnection,
-  AiProviderKind,
-  AiReasoningEffort,
-  ResolvedAiModel,
+import {
+  aiRequestTimeoutSeconds,
+  type AiJob,
+  type AiProviderConnection,
+  type AiProviderKind,
+  type AiReasoningEffort,
+  type ResolvedAiModel,
 } from "@rainbot/db";
 import type { LanguageModel } from "ai";
+import { aiFetch } from "./http.ts";
 
 // Builds AI SDK models from the providers and models admins configure. Every
 // provider kind maps onto one AI SDK provider package; "openai-compatible"
@@ -31,17 +33,23 @@ export function providerBaseUrl(provider: Pick<AiProviderConnection, "kind" | "b
 
 type ModelFactory = (model: string) => LanguageModel;
 
-// One SDK provider per saved provider version, so a changed key or address
-// takes effect on the next request without restarting.
+// One SDK provider per saved provider version and timeout, so a changed key
+// or address takes effect on the next request without restarting. Ask Libby
+// waits less than background work for a slow answer (aiRequestTimeoutSeconds).
 const factories = new Map<string, ModelFactory>();
 
-function modelFactory(provider: AiProviderConnection): ModelFactory {
-  const key = `${provider.id}:${provider.updatedAt.getTime()}`;
+function modelFactory(provider: AiProviderConnection, job: AiJob): ModelFactory {
+  const version = `${provider.id}:${provider.updatedAt.getTime()}:`;
+  const kind = job === "chat" ? "chat" : "background";
+  const key = `${version}${kind}:${aiRequestTimeoutSeconds(kind)}`;
   const cached = factories.get(key);
   if (cached) return cached;
+  const fetch = aiFetch(kind);
 
   for (const existing of factories.keys()) {
-    if (existing.startsWith(`${provider.id}:`)) factories.delete(existing);
+    if (existing.startsWith(`${provider.id}:`) && !existing.startsWith(version)) {
+      factories.delete(existing);
+    }
   }
 
   const apiKey = provider.apiKey ?? undefined;
@@ -49,10 +57,10 @@ function modelFactory(provider: AiProviderConnection): ModelFactory {
   let factory: ModelFactory;
   switch (provider.kind) {
     case "anthropic":
-      factory = createAnthropic({ apiKey, baseURL });
+      factory = createAnthropic({ apiKey, baseURL, fetch });
       break;
     case "openai":
-      factory = createOpenAI({ apiKey, baseURL });
+      factory = createOpenAI({ apiKey, baseURL, fetch });
       break;
     case "openai-compatible": {
       if (!baseURL) throw new Error(`Provider ${provider.name} has no base URL`);
@@ -60,6 +68,7 @@ function modelFactory(provider: AiProviderConnection): ModelFactory {
         name: COMPATIBLE,
         baseURL,
         apiKey,
+        fetch,
         includeUsage: true,
         // Sends the JSON schema as response_format. llama.cpp, vLLM, and
         // llama-swap all accept json_schema; without this the SDK drops it.
@@ -134,7 +143,7 @@ export function languageModel(target: ResolvedAiModel): LanguageModelSettings {
     throw new Error("Audio models are not language models");
   }
   return {
-    model: modelFactory(target.provider)(target.model),
+    model: modelFactory(target.provider, target.job)(target.model),
     providerOptions: providerOptions(target),
     // Local models wander at their default temperature; recaps stay factual.
     temperature:

@@ -17,6 +17,7 @@ const models = vi.hoisted(() => ({
 
 vi.mock("@rainbot/db", () => ({
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
+  aiRequestTimeoutSeconds: () => 1800,
   resolveAiModel: async (): Promise<ResolvedAiModel | null> =>
     models.configured ? (models.target ?? model) : null,
   getAiOutage: async () => null,
@@ -215,4 +216,20 @@ test("a missing model is a configuration problem, so the clip waits", async () =
   const failure = await transcriptionModel("campaign-1").catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(AiConfigurationError);
   expect(failure).toMatchObject({ reason: "transcription_no_model", provider: null });
+});
+
+test("a transcription server slower than the timeout holds the clip as slow", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("Headers Timeout Error"), {
+          code: "UND_ERR_HEADERS_TIMEOUT",
+        }),
+      });
+    }),
+  );
+  const failure = await transcribeSegment(audioPath, ref, target).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+  expect(failure).toMatchObject({ reason: "transcription_busy", slow: true, delaySeconds: 60 });
 });

@@ -74,7 +74,7 @@ import {
   UnrecoverableTaskError,
 } from "./errors.ts";
 import { ActiveJobs, drainAndStop } from "./job-shutdown.ts";
-import { heldTooLong, holdForOutage, outageGaveUpMessage } from "./outage.ts";
+import { heldTooLong, holdForOutage, outageGaveUpMessage, slowHold } from "./outage.ts";
 import { postSessionLink, sessionLinkPosted } from "./notify.ts";
 import {
   generateTitle,
@@ -198,7 +198,7 @@ export async function transcribeOne(
     );
     if (segment.runWaiting) await clearProcessingRunWait(segment.runId);
   } catch (error) {
-    const failure = asError(error);
+    const { failure, slowHolds } = slowHold(asError(error), payload.slowHolds);
     if (failure instanceof AiServiceUnavailableError) {
       // The provider is down: hold the clip until a probe finds it answering,
       // spending none of its attempts. The outage itself is logged once.
@@ -221,6 +221,7 @@ export async function transcribeOne(
         failure.reason,
         failure.message,
         hold.delaySeconds,
+        slowHolds,
       );
       return;
     }
@@ -394,6 +395,9 @@ export async function processRun(jobId: string, payload: AdvanceProcessingRunJob
   let sessionId: string | null = null;
   let waitingFor: AiWaitReason | null = null;
   let waitingSince: Date | null = null;
+  // Slow holds count one stage's: a stage that completes here starts the
+  // next one's count again.
+  let slowHoldsSoFar = payload.slowHolds;
   try {
     while (true) {
       const run = await getProcessingRun(payload.runId);
@@ -412,12 +416,13 @@ export async function processRun(jobId: string, payload: AdvanceProcessingRunJob
         return;
       }
       await processCurrentStage(run, payload);
+      slowHoldsSoFar = undefined;
       // The stage got past what the run was waiting for.
       if (run.waitingFor) await clearProcessingRunWait(run.id);
       if (run.status === "done") return;
     }
   } catch (error) {
-    const failure = asError(error);
+    const { failure, slowHolds } = slowHold(asError(error), slowHoldsSoFar);
     if (failure instanceof UnrecoverableTaskError || failure instanceof ArtifactIntegrityError) {
       await failProcessingRun(payload.runId, errorMessage(failure));
       return;
@@ -436,6 +441,7 @@ export async function processRun(jobId: string, payload: AdvanceProcessingRunJob
         failure.reason,
         failure.message,
         hold.delaySeconds,
+        slowHolds,
       );
       return;
     }
@@ -511,7 +517,10 @@ export function worldUpdateRetrySeconds(attempts: number): number {
 // One step of a campaign's world: apply the oldest finished session the world
 // has not seen, then continue with the next. A live session finishing, or a
 // recap backfill completing, starts the chain.
-export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): Promise<void> {
+export async function updateCampaignWorldStep(job: UpdateCampaignWorldJob): Promise<void> {
+  // The next job in the chain, which carries no slow holds unless this one
+  // ends in one.
+  const payload: UpdateCampaignWorldJob = { campaignId: job.campaignId };
   const step = await nextWorldStep(payload.campaignId);
   switch (step.kind) {
     case "finished":
@@ -561,7 +570,7 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
                 "it was already settled or an earlier session goes first",
         );
       } catch (error) {
-        const failure = asError(error);
+        const { failure, slowHolds } = slowHold(asError(error), job.slowHolds);
         if (failure instanceof AiServiceUnavailableError) {
           // The provider is down: hold the world here, spending no attempts,
           // until it answers or the hold runs past its upper bound.
@@ -579,7 +588,7 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
             await enqueueWorldUpdate(payload);
             return;
           }
-          await enqueueWorldUpdate(payload, hold.delaySeconds);
+          await enqueueWorldUpdate({ ...payload, slowHolds }, hold.delaySeconds);
           return;
         }
         if (failure instanceof AiConfigurationError) {
@@ -613,7 +622,7 @@ export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): 
           failure,
         );
         await enqueueWorldUpdate(
-          payload,
+          counted.status === "pending" ? { ...payload, slowHolds } : payload,
           counted.status === "pending" ? worldUpdateRetrySeconds(counted.attempts) : 0,
         );
         return;
@@ -655,13 +664,14 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
     );
     linkWaitsLogged.delete(payload.campaignId);
   } catch (error) {
-    const failure = asError(error);
+    const { failure, slowHolds } = slowHold(asError(error), payload.slowHolds);
     if (failure instanceof AiConfigurationError) {
       // Linking waits like the other stages: for an admin to pick a recaps
       // model, or for the provider to answer, spending no attempts. Links
       // keep no wait state, so the settings wait is logged once per campaign
       // per process; outages are logged by holdForOutage.
       let delaySeconds: number;
+      const next: LinkCampaignRecapsJob = { campaignId: payload.campaignId, slowHolds };
       if (failure instanceof AiServiceUnavailableError) {
         const hold = await holdForOutage(failure);
         // Links keep no wait of their own, so the outage's age bounds them.
@@ -669,7 +679,7 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
           const message = outageGaveUpMessage(failure);
           await recordRecapLinkFailure(payload.campaignId, step.sessionId, step.recapHash, message);
           console.error(`[links] session ${step.sessionId} failed: ${message}`);
-          await enqueueRecapLinks(payload);
+          await enqueueRecapLinks({ campaignId: payload.campaignId });
           return;
         }
         delaySeconds = hold.delaySeconds;
@@ -680,7 +690,7 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
           logAiWait(`recap links for campaign ${payload.campaignId}`, failure);
         }
       }
-      await enqueueRecapLinks(payload, delaySeconds);
+      await enqueueRecapLinks(next, delaySeconds);
       return;
     }
     if (!(failure instanceof UnrecoverableTaskError)) throw failure;
@@ -692,7 +702,7 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
     );
     console.error(`[links] session ${step.sessionId} failed:`, failure);
   }
-  await enqueueRecapLinks(payload);
+  await enqueueRecapLinks({ campaignId: payload.campaignId });
 }
 
 function abortPromise(signal: AbortSignal): Promise<void> {
@@ -703,6 +713,7 @@ function abortPromise(signal: AbortSignal): Promise<void> {
 }
 
 export const SPEAKER_DETECTION_EXHAUSTED = "Speaker detection exhausted its retry limit";
+export const SPEAKER_DETECTION_SLOW_HOLD_LIMIT = 2;
 
 // Finds a room recording's speakers. A failure retrying cannot fix fails the
 // run at once. Missing or wrong AI settings, and an unreachable provider,
@@ -717,7 +728,13 @@ export async function detectSpeakersOne(
   try {
     await detectSpeakers(job, signal);
   } catch (error) {
-    const failure = asError(error);
+    // A recording slower than the timeout is sent again only twice in a row:
+    // each try can take hours.
+    const { failure, slowHolds } = slowHold(
+      asError(error),
+      job.slowHolds,
+      SPEAKER_DETECTION_SLOW_HOLD_LIMIT,
+    );
     if (failure instanceof UnrecoverableTaskError) {
       console.error(`[speakers] session ${job.sessionId} failed:`, failure);
       await failSpeakerDetection(job.sessionId, job.runId, failure.message);
@@ -730,12 +747,18 @@ export async function detectSpeakersOne(
         await failSpeakerDetection(job.sessionId, job.runId, outageGaveUpMessage(failure));
         return;
       }
-      await waitSpeakerDetection(job, jobId, failure.reason, failure.message, hold.delaySeconds);
+      await waitSpeakerDetection(
+        { ...job, slowHolds },
+        jobId,
+        failure.reason,
+        failure.message,
+        hold.delaySeconds,
+      );
       return;
     }
     if (failure instanceof AiConfigurationError) {
       const wait = await waitSpeakerDetection(
-        job,
+        { sessionId: job.sessionId, runId: job.runId },
         jobId,
         failure.reason,
         failure.message,

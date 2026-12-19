@@ -73,7 +73,7 @@ const {
   updateCampaignWorldStep,
   worldUpdateRetrySeconds,
 } = await import("./session-worker.ts");
-const { OUTAGE_MAX_HOLD_SECONDS } = await import("./outage.ts");
+const { OUTAGE_MAX_HOLD_SECONDS, SLOW_HOLD_LIMIT } = await import("./outage.ts");
 
 const DAY = 24 * 60 * 60 * 1000;
 const OUTAGE_TARGET = {
@@ -97,6 +97,19 @@ function heldBehind(outageSince: Date) {
     {
       delaySeconds: 600,
       outageSince,
+    },
+  );
+}
+
+// A request the provider took longer than the timeout to answer.
+function slow(reason: "transcription_busy" | "recaps_busy" = "recaps_busy") {
+  return new AiServiceUnavailableError(
+    reason,
+    "Home GPU/gemma3 was slow to answer",
+    OUTAGE_TARGET,
+    {
+      slow: true,
+      delaySeconds: 60,
     },
   );
 }
@@ -200,6 +213,7 @@ describe("processRun", () => {
       "recaps_unreachable",
       "connect ECONNREFUSED",
       30,
+      undefined,
     );
     expect(db.recordProcessingRunError).not.toHaveBeenCalled();
     // The outage is logged once, by whoever records it, not per run.
@@ -241,9 +255,72 @@ describe("processRun", () => {
       "recaps_unreachable",
       "connect ECONNREFUSED",
       600,
+      undefined,
     );
     expect(db.failProcessingRun).not.toHaveBeenCalled();
     expect(db.beginAiOutage).not.toHaveBeenCalled();
+  });
+
+  it("holds the run for a slow provider, spending no retry and recording no outage", async () => {
+    tasks.summarize.mockRejectedValue(slow());
+
+    await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+
+    expect(db.waitProcessingRun).toHaveBeenCalledWith(
+      "run-1",
+      "job-1",
+      "recaps_busy",
+      "Home GPU/gemma3 was slow to answer",
+      60,
+      1,
+    );
+    expect(db.recordProcessingRunError).not.toHaveBeenCalled();
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(db.beginAiOutage).not.toHaveBeenCalled();
+  });
+
+  it("counts the slow holds in a row in the run's next job", async () => {
+    tasks.summarize.mockRejectedValue(slow());
+
+    await processRun("job-1", { runId: "run-1", slowHolds: 2 });
+
+    expect(db.waitProcessingRun).toHaveBeenCalledWith(
+      "run-1",
+      "job-1",
+      "recaps_busy",
+      "Home GPU/gemma3 was slow to answer",
+      60,
+      3,
+    );
+  });
+
+  it("spends an attempt once the run has been held for a slow provider too often", async () => {
+    tasks.summarize.mockRejectedValue(slow());
+
+    await expect(
+      processRun("job-1", { runId: "run-1", slowHolds: SLOW_HOLD_LIMIT }),
+    ).rejects.toThrow(`slow to answer (${SLOW_HOLD_LIMIT + 1} times in a row)`);
+
+    expect(db.waitProcessingRun).not.toHaveBeenCalled();
+    expect(db.recordProcessingRunError).toHaveBeenCalledWith(
+      "run-1",
+      expect.stringContaining("slow to answer"),
+    );
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("a run waiting a week for its settings is not failed by its first slow answer", async () => {
+    db.getProcessingRun.mockResolvedValue({
+      ...(await db.getProcessingRun()),
+      waitingFor: "recaps_no_model",
+      waitingSince: new Date(Date.now() - 8 * DAY),
+    });
+    tasks.summarize.mockRejectedValue(slow());
+
+    await processRun("job-1", { runId: "run-1" });
+
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(db.waitProcessingRun).toHaveBeenCalled();
   });
 
   it("fails the run at once on an unrecoverable error", async () => {
@@ -444,8 +521,28 @@ describe("transcribeOne", () => {
       "transcription_unreachable",
       "connect ECONNREFUSED",
       30,
+      undefined,
     );
     expect(db.failSegmentTranscription).not.toHaveBeenCalled();
+  });
+
+  it("holds the clip for a slow transcription server, spending no attempt", async () => {
+    tasks.transcribeSegment.mockRejectedValue(slow("transcription_busy"));
+
+    await transcribeOne("job-1", job);
+
+    expect(db.waitSegmentTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      "transcription_busy",
+      "Home GPU/gemma3 was slow to answer",
+      60,
+      1,
+    );
+    expect(db.failSegmentTranscription).not.toHaveBeenCalled();
+    expect(db.beginAiOutage).not.toHaveBeenCalled();
   });
 
   it("gives up on a clip held through a week-long outage", async () => {
@@ -629,6 +726,56 @@ describe("updateCampaignWorldStep outages", () => {
     expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" }, 30);
   });
 
+  it("holds the world update for a slow provider, spending no attempt", async () => {
+    tasks.updateWorld.mockRejectedValue(slow());
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1" });
+
+    expect(db.waitWorldUpdate).toHaveBeenCalledWith(
+      "campaign-1",
+      "session-1",
+      "recaps_busy",
+      "Home GPU/gemma3 was slow to answer",
+    );
+    expect(db.recordWorldUpdateFailure).not.toHaveBeenCalled();
+    expect(db.beginAiOutage).not.toHaveBeenCalled();
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith(
+      { campaignId: "campaign-1", slowHolds: 1 },
+      60,
+    );
+  });
+
+  it("spends an attempt once the update has been held for a slow provider too often", async () => {
+    tasks.updateWorld.mockRejectedValue(slow());
+    db.recordWorldUpdateFailure.mockResolvedValue({ status: "pending", attempts: 1 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1", slowHolds: SLOW_HOLD_LIMIT });
+
+    expect(db.waitWorldUpdate).not.toHaveBeenCalled();
+    expect(db.recordWorldUpdateFailure).toHaveBeenCalledWith(
+      "campaign-1",
+      "session-1",
+      expect.stringContaining("times in a row"),
+      13,
+    );
+    // Still counted, so the next slow answer spends an attempt too.
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith(
+      { campaignId: "campaign-1", slowHolds: SLOW_HOLD_LIMIT },
+      10,
+    );
+  });
+
+  it("drops the slow count once an update goes through", async () => {
+    tasks.updateWorld.mockResolvedValue({ update: { pages: [] }, cast: [] });
+    db.recordWorldUpdate.mockResolvedValue("recorded");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await updateCampaignWorldStep({ campaignId: "campaign-1", slowHolds: 3 });
+
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" });
+  });
+
   it("fails the update once it has been held a week, and moves on", async () => {
     const weekAgo = new Date(Date.now() - OUTAGE_MAX_HOLD_SECONDS * 1000 - 1000);
     db.waitWorldUpdate.mockResolvedValue({ began: false, since: weekAgo });
@@ -681,6 +828,45 @@ describe("linkCampaignRecapsStep", () => {
 
     expect(db.enqueueRecapLinks).toHaveBeenCalledWith({ campaignId: "campaign-3" }, 30);
     expect(db.recordRecapLinkFailure).not.toHaveBeenCalled();
+  });
+
+  it("holds for a slow provider, counting the holds in a row", async () => {
+    tasks.linkRecap.mockRejectedValue(slow());
+
+    await linkCampaignRecapsStep({ campaignId: "campaign-4" });
+    await linkCampaignRecapsStep({ campaignId: "campaign-4", slowHolds: 1 });
+
+    expect(db.enqueueRecapLinks).toHaveBeenNthCalledWith(
+      1,
+      { campaignId: "campaign-4", slowHolds: 1 },
+      60,
+    );
+    expect(db.enqueueRecapLinks).toHaveBeenNthCalledWith(
+      2,
+      { campaignId: "campaign-4", slowHolds: 2 },
+      60,
+    );
+    expect(db.recordRecapLinkFailure).not.toHaveBeenCalled();
+    expect(db.beginAiOutage).not.toHaveBeenCalled();
+  });
+
+  it("leaves a recap held for a slow provider too often to pg-boss's retries", async () => {
+    tasks.linkRecap.mockRejectedValue(slow());
+
+    await expect(
+      linkCampaignRecapsStep({ campaignId: "campaign-4", slowHolds: SLOW_HOLD_LIMIT }),
+    ).rejects.toThrow("times in a row");
+
+    expect(db.enqueueRecapLinks).not.toHaveBeenCalled();
+  });
+
+  it("drops the slow count once a recap is linked", async () => {
+    tasks.linkRecap.mockResolvedValue({ links: [], pageIds: new Map() });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await linkCampaignRecapsStep({ campaignId: "campaign-4", slowHolds: 3 });
+
+    expect(db.enqueueRecapLinks).toHaveBeenCalledWith({ campaignId: "campaign-4" });
   });
 });
 

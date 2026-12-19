@@ -388,12 +388,13 @@ export async function waitProcessingRun(
   reason: AiWaitReason,
   message: string,
   delaySeconds: number,
+  slowHolds?: number,
 ): Promise<void> {
   if (!(await markProcessingRunWaiting(db, runId, reason, message))) return;
   const boss = await startJobQueue();
   await boss.send(
     JOB_QUEUES.advanceProcessingRun,
-    { runId },
+    { runId, ...(slowHolds ? { slowHolds } : {}) },
     { id: waitingRunJobId(jobId), startAfter: delaySeconds },
   );
 }

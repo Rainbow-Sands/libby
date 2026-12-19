@@ -1,0 +1,62 @@
+// How long Libby waits on one AI request before calling it slow: for the
+// response headers, and then between pieces of the body. Node's fetch gives
+// up after 5 minutes of either, which a local model can take just to load or
+// to read a long prompt before it writes a word. Background work (clips, run
+// stages, world updates, recap links, and any later job that calls a model
+// server) waits AI_REQUEST_TIMEOUT_SECONDS; Ask Libby, which someone is
+// watching, waits AI_CHAT_TIMEOUT_SECONDS. Speaker detection, which sends a
+// whole recording and hears nothing back until the server has been through
+// all of it (on a CPU, perhaps hours), waits AI_DIARIZATION_TIMEOUT_SECONDS.
+// Unset means the default. Each service that makes such requests reads its
+// variable in its env module, so a bad value stops it at startup.
+
+export const DEFAULT_AI_REQUEST_TIMEOUT_SECONDS = 30 * 60;
+export const DEFAULT_AI_CHAT_TIMEOUT_SECONDS = 5 * 60;
+export const DEFAULT_AI_DIARIZATION_TIMEOUT_SECONDS = 4 * 60 * 60;
+
+export type AiTimeoutKind = "background" | "chat" | "diarization";
+
+// How long pg-boss lets a job that calls a model run before it expires it and
+// hands it to another worker: a day, the most pg-boss allows. A worker that
+// dies is noticed sooner, by the job's missed heartbeats.
+export const AI_JOB_EXPIRY_SECONDS = 24 * 60 * 60;
+
+// The longest timeouts whose calls still fit in AI_JOB_EXPIRY_SECONDS, so a
+// call in progress is never expired under its job: a run step makes three
+// calls (ledger, recap, title), each of which may wait the timeout for its
+// headers and again for a gap in its answer, with room to spare; speaker
+// detection makes one long call.
+export const MAX_AI_REQUEST_TIMEOUT_SECONDS = AI_JOB_EXPIRY_SECONDS / 8;
+export const MAX_AI_DIARIZATION_TIMEOUT_SECONDS = AI_JOB_EXPIRY_SECONDS / 3;
+
+function seconds(name: string, fallback: number, max = Infinity): number {
+  const value = process.env[name]?.trim();
+  if (!value) return fallback;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`${name} must be a positive number of seconds`);
+  }
+  if (parsed > max) {
+    throw new Error(`${name} can be at most ${max} seconds, so its jobs never expire under it`);
+  }
+  return parsed;
+}
+
+export function aiRequestTimeoutSeconds(kind: AiTimeoutKind = "background"): number {
+  switch (kind) {
+    case "chat":
+      return seconds("AI_CHAT_TIMEOUT_SECONDS", DEFAULT_AI_CHAT_TIMEOUT_SECONDS);
+    case "diarization":
+      return seconds(
+        "AI_DIARIZATION_TIMEOUT_SECONDS",
+        DEFAULT_AI_DIARIZATION_TIMEOUT_SECONDS,
+        MAX_AI_DIARIZATION_TIMEOUT_SECONDS,
+      );
+    case "background":
+      return seconds(
+        "AI_REQUEST_TIMEOUT_SECONDS",
+        DEFAULT_AI_REQUEST_TIMEOUT_SECONDS,
+        MAX_AI_REQUEST_TIMEOUT_SECONDS,
+      );
+  }
+}

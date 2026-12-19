@@ -6,10 +6,15 @@ import { AiServiceUnavailableError, UnrecoverableTaskError } from "./errors.ts";
 
 // Recap inference against a real local HTTP server, so the AI SDK's own error
 // handling is what gets classified.
-const models = vi.hoisted(() => ({ baseUrl: "", busy: null as AiBusy | null }));
+const models = vi.hoisted(() => ({
+  baseUrl: "",
+  busy: null as AiBusy | null,
+  timeoutSeconds: 1800,
+}));
 
 vi.mock("@rainbot/db", () => ({
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
+  aiRequestTimeoutSeconds: () => models.timeoutSeconds,
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
     job: "recaps",
     provider: {
@@ -44,9 +49,40 @@ let status = 503;
 let headers: Record<string, string> = {};
 let body: string | null = null;
 let serverUrl = "";
+// A slow model server: milliseconds before the response headers, and the
+// streamed answer, which pauses for `stall` milliseconds after its first chunk.
+let slow: { headersAfter: number; stall: number } | null = null;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function chunk(delta: Record<string, string>, finish: string | null = null): string {
+  const data = {
+    id: "c1",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "qwen",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  };
+  return `data: ${JSON.stringify(data)}\n\n`;
+}
+
+async function answerSlowly(response: http.ServerResponse, timing: NonNullable<typeof slow>) {
+  await sleep(timing.headersAfter);
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  response.write(chunk({ role: "assistant", content: "The Mirror" }));
+  await sleep(timing.stall);
+  if (response.destroyed) return;
+  response.write(chunk({ content: " Road" }));
+  response.write(chunk({}, "stop"));
+  response.end("data: [DONE]\n\n");
+}
 
 beforeAll(async () => {
   server = http.createServer((_request, response) => {
+    if (slow) {
+      void answerSlowly(response, slow);
+      return;
+    }
     response.writeHead(status, { "content-type": "application/json", ...headers });
     response.end(body ?? JSON.stringify({ error: { message: `status ${status}` } }));
   });
@@ -58,8 +94,10 @@ afterAll(() => server.close());
 
 beforeEach(() => {
   models.busy = null;
+  models.timeoutSeconds = 1800;
   headers = {};
   body = null;
+  slow = null;
 });
 
 async function title(): Promise<unknown> {
@@ -147,4 +185,54 @@ test("the provider's own error reaches the classifier, not the SDK's generic one
   const failure = await title();
   expect(failure).toBeInstanceOf(UnrecoverableTaskError);
   expect((failure as Error).message).toContain("(400)");
+});
+
+// AI_REQUEST_TIMEOUT_SECONDS reaches the provider's requests: an answer slower
+// than undici's own timeouts would allow goes through when the configured
+// timeout is longer, and one slower than the configured timeout is a slow
+// provider, held without spending an attempt. undici checks its timeouts
+// about every half second, hence the margins.
+test("a model that answers within the configured timeout gets its answer through", async () => {
+  models.baseUrl = serverUrl;
+  models.timeoutSeconds = 2;
+  slow = { headersAfter: 400, stall: 400 };
+  await expect(generateTitle("campaign-1", "A recap.")).resolves.toBe("The Mirror Road");
+});
+
+test("no headers within the configured timeout holds the work as slow", async () => {
+  models.baseUrl = serverUrl;
+  models.timeoutSeconds = 0.5;
+  slow = { headersAfter: 2500, stall: 0 };
+  const failure = await title();
+  expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+  expect(failure).toMatchObject({
+    reason: "recaps_busy",
+    slow: true,
+    delaySeconds: 60,
+    providerId: "p1",
+  });
+  expect((failure as Error).message).toContain("Home GPU/qwen was slow to answer");
+  // A slow provider is not a busy one: nothing is recorded for other work.
+  expect(models.busy).toBeNull();
+});
+
+test("a stream that stalls after its headers still ends a busy period", async () => {
+  models.baseUrl = serverUrl;
+  status = 429;
+  await title();
+  expect(models.busy).not.toBeNull();
+  models.timeoutSeconds = 0.5;
+  slow = { headersAfter: 0, stall: 2500 };
+  const failure = await title();
+  expect(failure).toMatchObject({ slow: true });
+  expect(models.busy).toBeNull();
+});
+
+test("a stream that stalls longer than the configured timeout holds the work as slow", async () => {
+  models.baseUrl = serverUrl;
+  models.timeoutSeconds = 0.5;
+  slow = { headersAfter: 0, stall: 2500 };
+  const failure = await title();
+  expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+  expect(failure).toMatchObject({ reason: "recaps_busy", slow: true });
 });

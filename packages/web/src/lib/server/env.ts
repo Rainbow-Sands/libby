@@ -1,6 +1,6 @@
 import { building, dev } from "$app/environment";
 import { env } from "$env/dynamic/private";
-import { parseAdminDiscordIds } from "@rainbot/db";
+import { aiRequestTimeoutSeconds, parseAdminDiscordIds } from "@rainbot/db";
 import { devLoginAllowed } from "./dev-login";
 
 function get(name: string, fallback?: string): string {
@@ -23,6 +23,9 @@ export const S3_REGION = get("S3_REGION");
 export const SECRETS_KEY = get("SECRETS_KEY");
 // Discord user IDs made admins when they sign in. Optional; it only grants admin.
 export const ADMIN_DISCORD_IDS = parseAdminDiscordIds(env.ADMIN_DISCORD_IDS);
+// Optional: how long Ask Libby waits for the model (see @rainbot/db's
+// ai-timeouts.ts). Read here so a bad value stops the app at startup.
+export const AI_CHAT_TIMEOUT_SECONDS = aiRequestTimeoutSeconds("chat");
 // Dev sign-in at /auth/dev: never in a production build (`dev` is false
 // there), and in development only with NODE_ENV=development and
 // LIBBY_DEV_LOGIN=1. See ./dev-login.ts.
