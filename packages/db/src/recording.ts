@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import {
   RECOVERABLE_SESSION_STATUSES,
@@ -158,7 +158,20 @@ export async function markSegmentReady(
           eq(sessionSegments.sessionId, sessionId),
           eq(sessionSegments.segmentId, segmentId),
           eq(sessionSegments.transcriptionRunId, runId),
-          eq(sessionSegments.audioStatus, "recording"),
+          or(
+            eq(sessionSegments.audioStatus, "recording"),
+            // A clip whose upload failed earlier can still be saved from the
+            // recorder's local copy, but only before its session has closed.
+            and(
+              eq(sessionSegments.audioStatus, "failed"),
+              sql`exists (
+                select 1 from ${sessions}
+                where ${sessions.id} = ${sessionId}
+                  and ${sessions.activeRunId} = ${runId}
+                  and ${sessions.status} in ('recording', 'closing')
+              )`,
+            ),
+          ),
         ),
       )
       .returning({ segmentId: sessionSegments.segmentId });
@@ -192,6 +205,8 @@ export async function markSegmentAudioFailed(
         eq(sessionSegments.sessionId, sessionId),
         eq(sessionSegments.segmentId, segmentId),
         eq(sessionSegments.transcriptionRunId, runId),
+        // Never undo a clip that was already saved or discarded.
+        inArray(sessionSegments.audioStatus, ["recording", "failed"]),
       ),
     );
 }
@@ -290,7 +305,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
     .where(
       and(
         eq(sessionSegments.sessionId, sessionId),
-        inArray(sessionSegments.audioStatus, ["recording", "ready"]),
+        inArray(sessionSegments.audioStatus, ["recording", "ready", "failed"]),
       ),
     );
   return rows.map((row) => ({
@@ -302,4 +317,15 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
     audioStatus: row.audioStatus,
     runId: row.runId,
   }));
+}
+
+// Every clip's audio status, so the recorder can tell which local clip files
+// are safe to delete.
+export async function getSegmentAudioStatuses(
+  sessionId: string,
+): Promise<{ segmentId: string; audioStatus: AudioStatus }[]> {
+  return db
+    .select({ segmentId: sessionSegments.segmentId, audioStatus: sessionSegments.audioStatus })
+    .from(sessionSegments)
+    .where(eq(sessionSegments.sessionId, sessionId));
 }

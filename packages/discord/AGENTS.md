@@ -85,3 +85,10 @@ On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. Segment IDs must remain globally unique so a restarted bot
 cannot overwrite clips from the previous process.
+
+A clip's local file is the only copy of its audio until its segment is `ready`.
+Uploads retry with backoff for about a minute; a clip that still fails keeps
+its file, and both shutdown and recovery retry such clips
+(`clip-files.ts: saveUnsavedClips`) before closing the session. Cleanup only
+deletes clips whose segment is `ready` or `discarded`, and keeps the session
+directory while any `recording` or `failed` clip remains.

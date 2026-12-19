@@ -35,24 +35,28 @@ function audioMimeType(filename: string): string {
   }
 }
 
-async function uploadWithRetry(
-  objectKey: string,
-  localPath: string,
-  contentType: string,
-): Promise<void> {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+// A storage or database blip during a clip upload should not cost the clip.
+// Retries back off for about a minute in all before the clip is marked failed;
+// its local file is kept so shutdown or recovery can try again.
+export const CLIP_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+
+export interface ClipRetryOptions {
+  retryDelaysMs?: readonly number[];
+}
+
+async function withRetry<T>(
+  operation: () => Promise<T>,
+  retryDelaysMs: readonly number[],
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
     try {
-      await getAudioStorage().uploadFile(objectKey, localPath, contentType);
-      return;
+      return await operation();
     } catch (error) {
-      lastError = error;
-      if (attempt < 3) {
-        await new Promise((resolve) => setTimeout(resolve, 1_000 * 2 ** (attempt - 1)));
-      }
+      const delay = retryDelaysMs[attempt];
+      if (delay === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
-  throw lastError;
 }
 
 export async function startRecordingSession(input: CreateRecordingSessionInput): Promise<string> {
@@ -78,18 +82,28 @@ export async function completeAudioSegment(
   runId: string,
   localPath: string,
   ref: SegmentRef,
+  { retryDelaysMs = CLIP_RETRY_DELAYS_MS }: ClipRetryOptions = {},
 ): Promise<void> {
   const objectKey = audioObjectKey(sessionId, ref.segmentId, ref.audioFile);
+  const contentType = audioMimeType(ref.audioFile);
 
   try {
-    await uploadWithRetry(objectKey, localPath, audioMimeType(ref.audioFile));
-    await markSegmentReady(sessionId, runId, ref.segmentId);
-    await unlink(localPath).catch(() => undefined);
+    await withRetry(
+      () => getAudioStorage().uploadFile(objectKey, localPath, contentType),
+      retryDelaysMs,
+    );
+    await withRetry(() => markSegmentReady(sessionId, runId, ref.segmentId), retryDelaysMs);
   } catch (error) {
+    // The local file is kept: it is the only copy until an upload succeeds.
     const message = error instanceof Error ? error.stack || error.message : String(error);
-    await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message);
+    await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message).catch(
+      (markError: unknown) => {
+        console.error(`[pipeline] could not mark segment ${ref.segmentId} failed:`, markError);
+      },
+    );
     throw error;
   }
+  await unlink(localPath).catch(() => undefined);
 }
 
 export async function discardAudioSegment(

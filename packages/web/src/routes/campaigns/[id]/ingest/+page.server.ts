@@ -113,7 +113,17 @@ export const actions: Actions = {
       await beginSessionShutdown(sessionId, runId);
       const results = await Promise.allSettled(
         segments.map((segment) =>
-          completeAudioSegment(sessionId, runId, path.join(sessionDir, segment.audioFile), segment),
+          // The uploaded files are deleted either way, so a short retry
+          // budget keeps the request from hanging through a storage outage.
+          completeAudioSegment(
+            sessionId,
+            runId,
+            path.join(sessionDir, segment.audioFile),
+            segment,
+            {
+              retryDelaysMs: [1_000, 2_000],
+            },
+          ),
         ),
       );
       await finishSessionShutdown(sessionId, runId);
