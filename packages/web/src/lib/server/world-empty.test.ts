@@ -1,5 +1,6 @@
 import type { WorldProgress } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
+import { FAILURE_NEXT } from "./session-failure.ts";
 import { emptyWorldNote, type EmptyWorldPart } from "./world-empty.ts";
 
 const numbers = new Map([
@@ -134,12 +135,13 @@ describe("emptyWorldNote", () => {
     ).toContain("busy right now");
   });
 
-  it("says a failed session didn't make it in, without promising another session fixes it or that anyone was told", () => {
+  it("says a failed session didn't make it in, in the same words as every failure, without promising another session fixes it", () => {
     const { lines, admin } = note({ failed: [{ sessionId: "s1", retry: "available" }] });
     expect(lines).toEqual([
-      "Libby couldn't add [Session 1](s1?tab=world) to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
+      "Libby couldn't add [Session 1](s1?tab=world) to the world, so it has no pages yet. Libby is aware of this and looking into it. Sessions recapped from here on will still add theirs.",
     ]);
-    expect(lines.join(" ")).not.toMatch(/next session|looking into|notified|told/);
+    expect(lines.join(" ")).not.toMatch(/next session|notified/);
+    expect(lines[0]).toContain(FAILURE_NEXT);
     expect(admin).toBeNull();
   });
 
@@ -159,7 +161,7 @@ describe("emptyWorldNote", () => {
       ),
     ).toEqual({
       lines: [
-        "Libby couldn't add [Session 1](s1?tab=world) and [Session 2](s2?tab=world) to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
+        "Libby couldn't add [Session 1](s1?tab=world) and [Session 2](s2?tab=world) to the world, so it has no pages yet. Libby is aware of this and looking into it. Sessions recapped from here on will still add theirs.",
       ],
       admin:
         "You can try again with Retry world update in the menu of [Session 1](s1) and [Session 2](s2).",
@@ -180,7 +182,7 @@ describe("emptyWorldNote", () => {
       }).lines,
     ).toEqual([
       "Libby is writing the first pages from [Session 2](s2) now.",
-      "Libby couldn't add [Session 1](s1?tab=world) to the world.",
+      "Libby couldn't add [Session 1](s1?tab=world) to the world. Libby is aware of this and looking into it.",
     ]);
   });
 });

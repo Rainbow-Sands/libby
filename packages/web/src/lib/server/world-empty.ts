@@ -1,4 +1,5 @@
 import type { AiWaitReason, WorldProgress } from "@rainbot/db";
+import { FAILURE_NEXT } from "./session-failure.ts";
 
 // A piece of the world index's empty-state text: words, or a link to a session.
 export type EmptyWorldPart = string | { sessionId: string; label: string; tab?: "world" };
@@ -15,8 +16,8 @@ const FILLS_IN = "The world fills in as sessions are recapped.";
 // What the world index says while it has no pages, true to where the world
 // chain is (getWorldProgress): writing its first session, held, failed, or
 // waiting for a session to be recapped. A failed update doesn't stop the
-// chain, so Libby says later sessions still add pages, and never that anyone
-// was told. Only a site admin can retry one (Retry world update, in the
+// chain, so Libby says later sessions still add pages, and the failure says
+// FAILURE_NEXT like every other failure. Only a site admin can retry one (Retry world update, in the
 // session menu), so only they hear about it.
 export function emptyWorldNote(input: {
   progress: WorldProgress;
@@ -46,11 +47,11 @@ export function emptyWorldNote(input: {
     const names = joinParts(failed.map((update) => session(update.sessionId, "world")));
     lines.push(
       writing
-        ? ["Libby couldn't add ", ...names, " to the world."]
+        ? ["Libby couldn't add ", ...names, ` to the world. ${FAILURE_NEXT}`]
         : [
             "Libby couldn't add ",
             ...names,
-            " to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
+            ` to the world, so it has no pages yet. ${FAILURE_NEXT} Sessions recapped from here on will still add theirs.`,
           ],
     );
   }

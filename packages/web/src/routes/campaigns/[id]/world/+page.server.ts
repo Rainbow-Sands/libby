@@ -11,7 +11,7 @@ import {
   summaryLine,
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
-import { emptyWorldNote } from "$lib/world-empty";
+import { emptyWorldNote } from "$lib/server/world-empty";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {

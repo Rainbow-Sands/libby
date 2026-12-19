@@ -5,7 +5,7 @@
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import { KIND_LABELS, KIND_PLURALS, avatarHref, worldPageHref } from "$lib/world";
-  import type { EmptyWorldPart } from "$lib/world-empty";
+  import type { EmptyWorldPart } from "$lib/server/world-empty";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
