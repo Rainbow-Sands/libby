@@ -49,24 +49,33 @@ function retryLimit(name: string, fallbackAttempts: number): number {
   return attempts - 1;
 }
 
+// pg-boss waits retryDelay * 2^n to twice that before retry n (counting from
+// zero), capped at retryDelayMax. Both queues back off to five minutes between
+// retries so a provider outage, a cold model reload or a missing model has
+// about half an hour to clear before the work fails.
+
 // The transcription server may unload its model when idle, and reloading it can
-// take minutes. Back off up to two minutes per retry so the first activations
-// after a cold start outlast the reload (about 6.5 minutes across 8 attempts).
-const TRANSCRIPTION_QUEUE_OPTIONS = {
-  retryLimit: retryLimit("TRANSCRIPTION_MAX_ATTEMPTS", 8),
+// take minutes. Twelve attempts span 30 to 35 minutes, so a longer outage fails
+// the clip only after the server has had time to come back.
+export const TRANSCRIPTION_QUEUE_OPTIONS = {
+  retryLimit: retryLimit("TRANSCRIPTION_MAX_ATTEMPTS", 12),
   retryDelay: 5,
   retryBackoff: true,
-  retryDelayMax: 120,
+  retryDelayMax: 300,
   expireInSeconds: 24 * 60 * 60,
   heartbeatSeconds: 60,
   deadLetter: JOB_QUEUES.transcribeSegmentDead,
   notify: true,
 } as const satisfies QueueDefinition;
 
-const PROCESSING_QUEUE_OPTIONS = {
-  retryLimit: retryLimit("PROCESSING_MAX_ATTEMPTS", 3),
+// A run's retries restart its current stage, never earlier ones. Thirteen
+// attempts span 35 to 40 minutes, so a language model outage of that long
+// leaves the run where it was instead of failing it.
+export const PROCESSING_QUEUE_OPTIONS = {
+  retryLimit: retryLimit("PROCESSING_MAX_ATTEMPTS", 13),
   retryDelay: 5,
   retryBackoff: true,
+  retryDelayMax: 300,
   expireInSeconds: 24 * 60 * 60,
   heartbeatSeconds: 60,
   deadLetter: JOB_QUEUES.advanceProcessingRunDead,

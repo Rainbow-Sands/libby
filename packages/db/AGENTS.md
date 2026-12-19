@@ -100,7 +100,10 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   session ledgers (JSON typed as `SessionLedger`). Sessions processed before
   the ledger keep their markdown `detailed_record` artifacts, which chat still
   reads. `is_current` is switched atomically when a processing run
-  publishes, so failed regeneration leaves old results intact. Recap/title stay
+  publishes, so failed regeneration leaves old results intact. The one
+  exception is a session's first transcript, which is published when it is
+  aggregated: nothing older can be replaced, and a run that then fails in
+  inference can regenerate its recap from it without transcribing again. Recap/title stay
   on `sessions` for fast listings and previews: `recap_sections` holds the
   structured `SessionRecap` and `recap` its markdown rendering (or a free-form
   recap from before recaps were sectioned).

@@ -3,6 +3,7 @@ import {
   evaluateTranscriptionBarrier,
   failureNoticeJobId,
   summarizeTranscriptGaps,
+  waitingRunJobId,
   type SegmentProcessingState,
 } from "./processing-state.ts";
 
@@ -119,5 +120,18 @@ describe("transcript gap summary", () => {
       ]),
     ).toEqual({ clips: 2, seconds: 10, unknownLength: 1 });
     expect(summarizeTranscriptGaps([])).toEqual({ clips: 0, seconds: 0, unknownLength: 0 });
+  });
+});
+
+describe("waiting run job id", () => {
+  it("is one fixed uuid per job, distinct from the job and its failure notice", () => {
+    const jobId = "6f1c2a7e-3b0d-4c8e-9a51-2d7f0b8e4c13";
+    const id = waitingRunJobId(jobId);
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(waitingRunJobId(jobId)).toBe(id);
+    expect(id).not.toBe(jobId);
+    expect(id).not.toBe(failureNoticeJobId(jobId));
+    // Each check queues the next under a new id, so the chain keeps going.
+    expect(waitingRunJobId(id)).not.toBe(id);
   });
 });

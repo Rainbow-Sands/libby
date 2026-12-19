@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, notInArray, or } from "drizzle-orm";
+import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import type { SessionArtifactRef, SessionArtifactWrite } from "./artifacts.ts";
 import { db } from "./client.ts";
 import type { NotificationStatus, ProcessingRunKind, ProcessingRunStatus } from "./domain.ts";
@@ -11,6 +11,7 @@ import {
   startJobQueue,
   type TranscribeSegmentJob,
 } from "./jobs.ts";
+import { waitingRunJobId } from "./processing-state.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { failRun } from "./run-failure.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
@@ -103,13 +104,33 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
   };
 }
 
+// A session's first transcript is published as soon as it is aggregated,
+// because nothing older can be replaced: if the run then fails in inference,
+// the session page still shows the transcript and "Regenerate recap" can start
+// from it instead of transcribing every clip again. A session that already has
+// a published transcript keeps it until this run completes, so a failed
+// re-transcription leaves the old results intact.
 export async function storeAggregatedTranscript(
   runId: string,
   artifact: SessionArtifactWrite,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
+    const publishedTranscript = tx
+      .select({ id: sessionArtifacts.id })
+      .from(sessionArtifacts)
+      .where(
+        and(
+          eq(sessionArtifacts.sessionId, processingRuns.sessionId),
+          eq(sessionArtifacts.kind, "transcript"),
+          eq(sessionArtifacts.isCurrent, true),
+        ),
+      );
     const [run] = await tx
-      .select({ sessionId: processingRuns.sessionId, status: processingRuns.status })
+      .select({
+        sessionId: processingRuns.sessionId,
+        status: processingRuns.status,
+        hasPublishedTranscript: sql<boolean>`exists (${publishedTranscript})`,
+      })
       .from(processingRuns)
       .where(eq(processingRuns.id, runId))
       .for("update");
@@ -121,6 +142,7 @@ export async function storeAggregatedTranscript(
         sessionId: run.sessionId,
         generatedByRunId: runId,
         kind: "transcript",
+        isCurrent: !run.hasPublishedTranscript,
         ...artifact,
       })
       .onConflictDoUpdate({
@@ -286,13 +308,34 @@ export async function failProcessingRun(runId: string, message: string): Promise
 
 // Keeps the latest retryable error on a run that is still going, so a run that
 // later runs out of retries can say what went wrong.
-export async function recordProcessingRunError(runId: string, message: string): Promise<void> {
-  await db
+// Returns false when the run has already finished.
+export async function recordProcessingRunError(runId: string, message: string): Promise<boolean> {
+  const rows = await db
     .update(processingRuns)
     .set({ error: message, updatedAt: new Date() })
-    .where(
-      and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])),
-    );
+    .where(and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])))
+    .returning({ id: processingRuns.id });
+  return rows.length > 0;
+}
+
+// Leaves a run at its stage when it cannot go on yet (no model is set for its
+// job) and checks it again after a delay, instead of spending the job's
+// retries. The message is kept as the run's error, so the session page can say
+// what it is waiting for. A run that finished meanwhile stops waiting. The next job's id is derived from this one, so a
+// redelivered job does not start a second chain of checks.
+export async function waitProcessingRun(
+  runId: string,
+  jobId: string,
+  message: string,
+  delaySeconds: number,
+): Promise<void> {
+  if (!(await recordProcessingRunError(runId, message))) return;
+  const boss = await startJobQueue();
+  await boss.send(
+    JOB_QUEUES.advanceProcessingRun,
+    { runId },
+    { id: waitingRunJobId(jobId), startAfter: delaySeconds },
+  );
 }
 
 // Fails a run whose job used up its retries, keeping the last recorded error.

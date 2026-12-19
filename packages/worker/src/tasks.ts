@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
-import { UnrecoverableTaskError } from "./errors.ts";
+import { ModelNotConfiguredError, UnrecoverableTaskError } from "./errors.ts";
 import { isRetryableTranscriptionStatus } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM, TITLE_SYSTEM } from "./prompts.ts";
@@ -54,13 +54,13 @@ const JOB_LABELS: Record<AiJob, string> = {
   transcription: "Transcription",
 };
 
-// The model an admin picked for this job and campaign. Not having one is
-// retried like an outage, so picking one on the admin page lets queued work
-// continue.
+// The model an admin picked for this job and campaign. Without one, a
+// processing run waits at its stage (see processRun) and other work is retried
+// like an outage, so picking one on the admin page lets queued work continue.
 async function aiModel(job: AiJob, campaignId: string): Promise<ResolvedAiModel> {
   const target = await resolveAiModel(job, campaignId);
   if (!target) {
-    throw new Error(
+    throw new ModelNotConfiguredError(
       `No model is set for ${JOB_LABELS[job]}. An admin can pick one under Admin › AI providers.`,
     );
   }

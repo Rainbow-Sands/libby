@@ -69,11 +69,10 @@ export function summarizeTranscriptGaps(clips: TranscriptGapClip[]): TranscriptG
   return { clips: clips.length, seconds: Math.round(seconds), unknownLength };
 }
 
-// The job that tells Discord a run failed gets an id derived from the run, so
-// the failure can only ever queue one notice however often it is retried.
-export function failureNoticeJobId(runId: string): string {
-  const hex = createHash("sha256").update(`processing-run-failure:${runId}`).digest("hex");
-  // Format as an RFC 4122 UUID (version 5 style) because pg-boss ids are uuids.
+// pg-boss ids are uuids, so a job id derived from a stable seed is a sha256
+// formatted as an RFC 4122 UUID (version 5 style).
+function derivedJobId(seed: string): string {
+  const hex = createHash("sha256").update(seed).digest("hex");
   const variant = ((Number.parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
   return [
     hex.slice(0, 8),
@@ -82,4 +81,16 @@ export function failureNoticeJobId(runId: string): string {
     `${variant}${hex.slice(17, 20)}`,
     hex.slice(20, 32),
   ].join("-");
+}
+
+// The job that tells Discord a run failed gets an id derived from the run, so
+// the failure can only ever queue one notice however often it is retried.
+export function failureNoticeJobId(runId: string): string {
+  return derivedJobId(`processing-run-failure:${runId}`);
+}
+
+// The job that checks a waiting run again gets an id derived from the job that
+// put it to wait, so a redelivered job never starts a second chain of checks.
+export function waitingRunJobId(jobId: string): string {
+  return derivedJobId(`processing-run-wait:${jobId}`);
 }

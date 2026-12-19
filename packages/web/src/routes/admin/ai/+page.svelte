@@ -14,9 +14,9 @@
   );
 
   const MISSING_EFFECT: Record<AiJob, string> = {
-    recaps: "Recaps and world updates fail until you pick one; regenerate them from the session page afterwards.",
+    recaps: "Libby holds recaps until you pick one, then carries on; world updates fail until then.",
     chat: "Ask Libby can't answer until you pick one.",
-    transcription: "Voice clips fail to transcribe until you pick one; retry them from the session page afterwards.",
+    transcription: "Libby waits about half an hour for one, then gives up on those voice clips; retry them from the session page afterwards.",
   };
 
   function checked(value: Date | null): string {

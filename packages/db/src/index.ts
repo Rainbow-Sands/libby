@@ -177,6 +177,7 @@ export {
   markNotificationFailed,
   reconcilePendingJobs,
   recordProcessingRunError,
+  waitProcessingRun,
   exhaustProcessingRun,
   startInferenceRegeneration,
   storeAggregatedTranscript,
