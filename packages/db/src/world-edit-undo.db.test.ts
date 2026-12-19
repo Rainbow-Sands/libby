@@ -56,6 +56,7 @@ async function recordSession(sessionId: string, ...names: string[]) {
       supersededFacts: [],
       holder: null,
       holderGone: false,
+      nameRevealed: false,
       related: [],
       openThreads: [],
       newFaces: [],
