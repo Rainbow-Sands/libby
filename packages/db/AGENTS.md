@@ -69,7 +69,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   do runs started while a recap link or the failure notice is still queued.
 - `run-waiting.ts` — marks and clears a run's wait for the AI settings
   (`processing_runs.waiting_for`, also on `world_updates`); see the worker's
-  AGENTS.md for when work waits instead of retrying.
+  AGENTS.md for when work waits instead of retrying. `waiting_since` is the
+  hold's give-up clock: an ordinary failure ends the wait's reason
+  (`interruptProcessingRunWait`, `recordProcessingRunError`) but keeps it,
+  and only getting past the hold (`clearProcessingRunWait`) or the run ending
+  clears it.
 - `ai-outages.ts` — providers Libby cannot reach (`ai_outages`, one row per
   provider and job, since each job asks a different endpoint): records an
   outage once, claims probes one worker at a time, ends it, and lists them

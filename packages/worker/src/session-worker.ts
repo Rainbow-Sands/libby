@@ -260,8 +260,8 @@ export async function transcribeOne(
     // stops saying so (a busy hold would otherwise stay on every page while
     // the clips use up their attempts), keeping the hold's time.
     if (segment.runWaiting) {
-      await interruptProcessingRunWait(segment.runId, errorMessage(failure)).catch((error) =>
-        console.error(`[worker] could not end the wait of run ${segment.runId}:`, error),
+      await interruptProcessingRunWait(segment.runId, errorMessage(failure)).catch((waitError) =>
+        console.error(`[worker] could not end the wait of run ${segment.runId}:`, waitError),
       );
     }
     if (failure instanceof UnrecoverableTaskError) {
@@ -814,8 +814,8 @@ export async function detectSpeakersOne(
     }
     // Not held: pg-boss retries it, spending an attempt. A run that was held
     // stops saying so, keeping the hold's time.
-    await interruptProcessingRunWait(job.runId, errorMessage(failure)).catch((error) =>
-      console.error(`[speakers] could not end the wait of run ${job.runId}:`, error),
+    await interruptProcessingRunWait(job.runId, errorMessage(failure)).catch((waitError) =>
+      console.error(`[speakers] could not end the wait of run ${job.runId}:`, waitError),
     );
     throw failure;
   }
