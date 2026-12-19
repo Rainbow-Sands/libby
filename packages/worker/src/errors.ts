@@ -1,4 +1,4 @@
-import type { AiOutageWaitReason, AiWaitReason } from "@rainbot/db";
+import type { AiProviderWaitReason, AiWaitReason } from "@rainbot/db";
 
 export class UnrecoverableTaskError extends Error {
   constructor(message: string) {
@@ -38,7 +38,9 @@ export class AiConfigurationError extends Error {
 // schedule only spends attempts, so the work is held (see outage.ts) until a
 // probe finds the provider answering again. `delaySeconds` is set when the
 // outage was already known and says when to look again; `outageSince` is when
-// the outage began, for the upper bound on holding work.
+// the outage began, for the upper bound on holding work. A provider that keeps
+// answering 429 is held the same way, with a busy reason (see busy.ts), and
+// `outageSince` is when it became busy.
 export class AiServiceUnavailableError extends AiConfigurationError {
   readonly providerId: string;
   readonly baseUrl: string;
@@ -46,7 +48,7 @@ export class AiServiceUnavailableError extends AiConfigurationError {
   readonly outageSince: Date | null;
 
   constructor(
-    reason: AiOutageWaitReason,
+    reason: AiProviderWaitReason,
     message: string,
     target: { providerId: string; baseUrl: string; provider: string; model: string },
     options?: ErrorOptions & { delaySeconds?: number; outageSince?: Date },

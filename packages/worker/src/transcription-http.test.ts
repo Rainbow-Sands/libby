@@ -1,8 +1,12 @@
 import { expect, test } from "vitest";
 import { classifyTranscriptionFailure } from "./transcription-http.ts";
 
-test.each([408, 409, 425, 429])("%i is retried", (status) => {
+test.each([408, 409, 425])("%i is retried", (status) => {
   expect(classifyTranscriptionFailure(status)).toBe("retry");
+});
+
+test("429 means the server is busy", () => {
+  expect(classifyTranscriptionFailure(429)).toBe("busy");
 });
 
 test.each([400, 413, 415, 422])("%i is unrecoverable", (status) => {

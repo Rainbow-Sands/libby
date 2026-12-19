@@ -706,6 +706,32 @@ export const aiOutages = pgTable("ai_outages", {
   answeredAt: timestamp("answered_at"),
 });
 
+// A provider that answered 429 Too Many Requests, such as a local server at
+// its concurrency limit. One 429 is only a strike (strikes, last_rejected_at);
+// a second in a row, or one with Retry-After, makes the provider busy
+// (held_since): work that needs it is held (waiting_for is a busy reason)
+// until busy_until; then one request is let through, and the next may go at
+// release_at if it has not been answered, with held jobs woken in turn up to
+// queued_until. Any other answer to a request sent since the provider became
+// busy deletes the row. The worker's busy.ts owns these rules; every change
+// goes through updateAiBusy, one at a time.
+export const aiBusyProviders = pgTable("ai_busy_providers", {
+  providerId: uuid("provider_id")
+    .primaryKey()
+    .references(() => aiProviders.id, { onDelete: "cascade" }),
+  baseUrl: text("base_url").notNull(),
+  error: text("error").notNull(),
+  strikes: integer("strikes").notNull(),
+  // How many times the hold was set or extended after it had run out, for
+  // the backoff.
+  holds: integer("holds").default(0).notNull(),
+  lastRejectedAt: timestamp("last_rejected_at").notNull(),
+  heldSince: timestamp("held_since"),
+  busyUntil: timestamp("busy_until"),
+  releaseAt: timestamp("release_at"),
+  queuedUntil: timestamp("queued_until"),
+});
+
 // The model each job uses. campaignId null is the default for every campaign;
 // a campaign row overrides that one job for that campaign.
 export const aiModelAssignments = pgTable(

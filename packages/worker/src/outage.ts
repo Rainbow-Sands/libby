@@ -3,6 +3,7 @@ import {
   claimAiOutageProbe,
   endAiOutage,
   getAiOutage,
+  isAiBusyWait,
   markAiOutageAnswered,
   type AiOutageWaitReason,
   type ResolvedAiModel,
@@ -27,7 +28,8 @@ import { AiServiceUnavailableError } from "./errors.ts";
 //   waiting for the next probe, keeping the outage's start and backoff, so a
 //   gateway that answers probes but not requests cannot reset either.
 // - Work held longer than OUTAGE_MAX_HOLD_SECONDS, through an outage at least
-//   that old, fails as it would have without the hold.
+//   that old, fails as it would have without the hold. The same bound applies
+//   to work held for a busy provider (busy.ts), counted from when it became busy.
 
 export const FIRST_PROBE_SECONDS = 30;
 export const MAX_PROBE_SECONDS = 600;
@@ -192,7 +194,8 @@ export function heldTooLong(waitingSince: Date | null, outageSince: Date): boole
 }
 
 export function outageGaveUpMessage(failure: AiServiceUnavailableError): string {
-  return `Libby couldn't reach provider "${failure.provider}" for ${formatDuration(
-    OUTAGE_MAX_HOLD_SECONDS * 1000,
-  )} and stopped waiting: ${failure.message}`;
+  const bound = formatDuration(OUTAGE_MAX_HOLD_SECONDS * 1000);
+  return isAiBusyWait(failure.reason)
+    ? `Libby's provider "${failure.provider}" was too busy to take this for ${bound}, so she stopped waiting: ${failure.message}`
+    : `Libby couldn't reach provider "${failure.provider}" for ${bound} and stopped waiting: ${failure.message}`;
 }

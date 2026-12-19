@@ -753,6 +753,43 @@ describe("waiting out a provider outage", () => {
   });
 });
 
+describe("waiting for a busy provider", () => {
+  it("holds a run and a world update for a provider answering 429, listed as busy", async () => {
+    const held = await aggregatingSession();
+    await storeAggregatedTranscript(held.runId, artifactWrite("transcript"));
+    const done = await aggregatingSession();
+    await finishRun(done.runId, "done");
+
+    await waitProcessingRun(
+      held.runId,
+      "job-1-id",
+      "recaps_busy",
+      "Home GPU/qwen is busy (429)",
+      15,
+    );
+    const world = await waitWorldUpdate(
+      done.campaignId,
+      done.sessionId,
+      "recaps_busy",
+      "Home GPU/qwen is busy (429)",
+    );
+
+    expect(await run(held.runId)).toMatchObject({
+      status: "summarizing",
+      waitingFor: "recaps_busy",
+      waitingSince: expect.any(Date),
+    });
+    expect(world).toEqual({ began: true, since: expect.any(Date) });
+    expect(await getSessionProgress(held.sessionId)).toMatchObject({ waitingFor: "recaps_busy" });
+    const waits = await listAiSettingsWaits();
+    expect(waits.map((wait) => [wait.stage, wait.reason, wait.cause]).toSorted()).toEqual([
+      ["run", "recaps_busy", "busy"],
+      ["world", "recaps_busy", "busy"],
+    ]);
+    expect(waits[0]!.detail).toBe("Home GPU/qwen is busy (429)");
+  });
+});
+
 describe("reconcilePendingJobs", () => {
   it("re-queues lost transcription jobs and gives a clip without one a job", async () => {
     const recording = await startRecording();

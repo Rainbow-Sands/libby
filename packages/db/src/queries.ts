@@ -2,6 +2,7 @@ import { and, desc, eq, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import {
+  isAiBusyWait,
   isAiOutageWait,
   type AiWaitReason,
   type CampaignMemberRole,
@@ -480,15 +481,17 @@ export interface AiSettingsWait {
   campaignName: string;
   reason: AiWaitReason;
   // "settings" waits for an admin to fix the AI settings; "outage" waits for
-  // a provider Libby cannot reach to answer again (see listAiOutages).
-  cause: "settings" | "outage";
+  // a provider Libby cannot reach to answer again (see listAiOutages); "busy"
+  // waits for a provider that keeps answering 429 Too Many Requests to have
+  // room again (see listAiBusy).
+  cause: "settings" | "outage" | "busy";
   // The provider's details, for admins: which provider and model said what.
   detail: string | null;
   since: Date | null;
 }
 
-// Every session Libby is holding, for the AI settings or a provider outage,
-// oldest wait first, for an admin failures view.
+// Every session Libby is holding, for the AI settings, a provider outage or a
+// busy provider, oldest wait first, for an admin failures view.
 export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
   const [runs, world] = await Promise.all([
     db
@@ -524,6 +527,16 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
     ...runs.map((row) => ({ ...row, stage: "run" as const, reason: row.reason! })),
     ...world.map((row) => ({ ...row, stage: "world" as const, reason: row.reason! })),
   ]
-    .map((row) => ({ ...row, cause: isAiOutageWait(row.reason) ? "outage" : "settings" }) as const)
+    .map(
+      (row) =>
+        ({
+          ...row,
+          cause: isAiOutageWait(row.reason)
+            ? "outage"
+            : isAiBusyWait(row.reason)
+              ? "busy"
+              : "settings",
+        }) as const,
+    )
     .toSorted((a, b) => (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0));
 }

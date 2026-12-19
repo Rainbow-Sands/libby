@@ -203,9 +203,9 @@ export function sessionTitle(
 }
 
 // Why Libby has paused a session, for the session page: until the AI settings
-// are fixed, or until a service Libby can't reach answers again. Libby carries
-// on by itself either way, so each says so. A finished session can only be
-// waiting on its world update.
+// are fixed, until a service Libby can't reach answers again, or until a busy
+// one has room. Libby carries on by itself either way, so each says so. A
+// finished session can only be waiting on its world update.
 export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): string {
   const resume = "Libby will pick it back up as soon as";
   switch (reason) {
@@ -225,6 +225,13 @@ export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): 
       return status === "done"
         ? "Libby can't reach the service that adds sessions to the world right now. Libby will keep trying and pick this back up as soon as it answers."
         : "Libby can't reach the service that writes recaps right now. Libby will keep trying and pick this back up as soon as it answers.";
+    // A provider answering 429 Too Many Requests: up, but with no room yet.
+    case "transcription_busy":
+      return "Libby's transcription service is busy right now. She'll pick this back up as soon as it's free.";
+    case "recaps_busy":
+      return status === "done"
+        ? "Libby's AI service is busy right now. She'll add this session to the world as soon as it's free."
+        : "Libby's AI service is busy right now. She'll pick this back up as soon as it's free.";
   }
 }
 

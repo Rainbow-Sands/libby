@@ -69,7 +69,9 @@ export type WorldUpdateStatus = ValueOf<typeof WORLD_UPDATE_STATUSES>;
 // admin fixes the AI settings: no model is set for its job, the transcription
 // model cannot transcribe audio (or does not exist), or the transcription
 // provider refuses Libby's key. The unreachable reasons wait out an outage of
-// the provider (see ai_outages). Either way the work continues by itself.
+// the provider (see ai_outages). The busy reasons wait out a provider that
+// keeps answering 429 Too Many Requests (see ai_busy_providers). Either way
+// the work continues by itself.
 export const AI_SETTINGS_WAIT_REASONS = [
   "transcription_no_model",
   "transcription_unsupported",
@@ -77,12 +79,24 @@ export const AI_SETTINGS_WAIT_REASONS = [
   "recaps_no_model",
 ] as const;
 export const AI_OUTAGE_WAIT_REASONS = ["transcription_unreachable", "recaps_unreachable"] as const;
-export const AI_WAIT_REASONS = [...AI_SETTINGS_WAIT_REASONS, ...AI_OUTAGE_WAIT_REASONS] as const;
+export const AI_BUSY_WAIT_REASONS = ["transcription_busy", "recaps_busy"] as const;
+export const AI_WAIT_REASONS = [
+  ...AI_SETTINGS_WAIT_REASONS,
+  ...AI_OUTAGE_WAIT_REASONS,
+  ...AI_BUSY_WAIT_REASONS,
+] as const;
 export type AiWaitReason = ValueOf<typeof AI_WAIT_REASONS>;
 export type AiOutageWaitReason = ValueOf<typeof AI_OUTAGE_WAIT_REASONS>;
+export type AiBusyWaitReason = ValueOf<typeof AI_BUSY_WAIT_REASONS>;
+// Work held for its provider rather than for the settings: unreachable or busy.
+export type AiProviderWaitReason = AiOutageWaitReason | AiBusyWaitReason;
 
 export function isAiOutageWait(reason: AiWaitReason | null): reason is AiOutageWaitReason {
   return (AI_OUTAGE_WAIT_REASONS as readonly string[]).includes(reason ?? "");
+}
+
+export function isAiBusyWait(reason: AiWaitReason | null): reason is AiBusyWaitReason {
+  return (AI_BUSY_WAIT_REASONS as readonly string[]).includes(reason ?? "");
 }
 
 export const RECAP_LINK_STATUSES = ["done", "failed"] as const;

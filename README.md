@@ -321,6 +321,14 @@ notice saying why:
   (default 7 days) through an outage at least that old then fails as it would
   have without the hold: a clip becomes a gap in the transcript, a session in
   processing fails, and a world update is marked failed so the world moves on.
+- **A busy provider**: one that answers 429 Too Many Requests twice in a row
+  with nothing answered in between, or once with `Retry-After`, such as a
+  local server at its concurrency limit. A lone 429 is an ordinary retry.
+  Clips, recap stages, world updates and recap links wait without spending
+  retries, for as long as `Retry-After` says or from 15 seconds up to 3
+  minutes. Then one request tries; once the server takes it, the held work
+  comes back 5 seconds apart, so the server is not met by the whole queue at
+  once. The same `AI_OUTAGE_MAX_HOLD_HOURS` bound applies.
 
 A session that fails says Libby couldn't finish it. Only admins can retry
 failed work, from the session page's manage menu; members get no retry
