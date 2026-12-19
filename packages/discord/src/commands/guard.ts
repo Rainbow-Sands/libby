@@ -1,5 +1,6 @@
 import type { ChatInputCommandInteraction } from "discord.js";
 import { getCampaignMeta } from "@rainbot/db";
+import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, isCampaignId } from "./autocomplete.ts";
 import { privately } from "./replies.ts";
 
 // Validates that the interaction targets a campaign in this guild that the
@@ -10,7 +11,11 @@ export async function requireDmOfCampaign(
   campaignId: string,
   action = "manage players",
 ): Promise<{ guildId: string | null; dmId: string | null } | null> {
-  const meta = await getCampaignMeta(campaignId);
+  if (campaignId === NO_CAMPAIGN_VALUE) {
+    await interaction.reply(privately(NO_CAMPAIGN_REPLY));
+    return null;
+  }
+  const meta = isCampaignId(campaignId) ? await getCampaignMeta(campaignId) : null;
   if (!meta || meta.guildId !== interaction.guildId) {
     await interaction.reply(privately("That campaign does not exist in this server."));
     return null;

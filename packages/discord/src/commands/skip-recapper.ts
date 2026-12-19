@@ -1,17 +1,28 @@
-import { MessageFlags, SlashCommandBuilder, type ChatInputCommandInteraction } from "discord.js";
+import {
+  InteractionContextType,
+  MessageFlags,
+  SlashCommandBuilder,
+  type ChatInputCommandInteraction,
+} from "discord.js";
 import {
   getCampaignAccess,
   getCampaignMeta,
   getCampaignRemindersForChannel,
   skipCampaignRecapper,
 } from "@rainbot/db";
-import { campaignAutocomplete } from "./autocomplete.ts";
+import {
+  NO_CAMPAIGN_REPLY,
+  NO_CAMPAIGN_VALUE,
+  campaignAutocomplete,
+  isCampaignId,
+} from "./autocomplete.ts";
 import { privately } from "./replies.ts";
 
 export const skipRecapper = {
   data: new SlashCommandBuilder()
     .setName("skip-recapper")
     .setDescription("Skip this session's recapper; whoever recapped least recently takes over")
+    .setContexts(InteractionContextType.Guild)
     .addStringOption((option) =>
       option
         .setName("campaign")
@@ -41,7 +52,11 @@ export const skipRecapper = {
       campaignId = reminders[0].campaignId;
     }
 
-    const meta = await getCampaignMeta(campaignId);
+    if (campaignId === NO_CAMPAIGN_VALUE) {
+      await interaction.reply(privately(NO_CAMPAIGN_REPLY));
+      return;
+    }
+    const meta = isCampaignId(campaignId) ? await getCampaignMeta(campaignId) : null;
     if (!meta || meta.guildId !== interaction.guildId) {
       await interaction.reply(privately("That campaign does not exist in this server."));
       return;

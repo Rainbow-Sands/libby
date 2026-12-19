@@ -1,4 +1,9 @@
-import { SlashCommandBuilder, type ChatInputCommandInteraction } from "discord.js";
+import {
+  InteractionContextType,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+  type ChatInputCommandInteraction,
+} from "discord.js";
 import { addCampaignMember } from "@rainbot/db";
 import { campaignAutocomplete } from "./autocomplete.ts";
 import { requireDmOfCampaign } from "./guard.ts";
@@ -8,6 +13,10 @@ export const addPlayer = {
   data: new SlashCommandBuilder()
     .setName("add-player")
     .setDescription("Add a player and their character to a campaign")
+    .setContexts(InteractionContextType.Guild)
+    // Hidden from members without Manage Server; admins can change who sees it
+    // under Server Settings → Integrations.
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((option) =>
       option
         .setName("campaign")

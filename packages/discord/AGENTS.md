@@ -41,7 +41,17 @@ visibility, so `/start` and `/stop` defer ephemerally and post success with
 `announce()` (a public follow-up that replaces the private reply).
 
 Campaign selection uses the shared `commands/autocomplete.ts` helper; DM-only
-management commands use `commands/guard.ts` (`requireDmOfCampaign`).
+management commands use `commands/guard.ts` (`requireDmOfCampaign`). When no
+campaign matches, autocomplete offers one hint choice (`NO_CAMPAIGN_VALUE`)
+pointing at `/link-campaign`; Discord still runs the command if it's picked, so
+handlers answer that value (and any typed text that isn't a UUID) without a
+database lookup. `/remove-player` suggests the picked campaign's players.
+
+Every command sets `setContexts(InteractionContextType.Guild)`. The DM-only
+commands (`/add-player`, `/remove-player`, `/link-campaign`, `/reminder`)
+default to `ManageGuild`; a server admin can grant them to a DM who doesn't
+manage the server under Server Settings → Integrations. Keep a new command in
+`commands/registration.test.ts`.
 
 ## Session reminders
 

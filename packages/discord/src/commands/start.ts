@@ -1,4 +1,5 @@
 import {
+  InteractionContextType,
   MessageFlags,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
@@ -12,7 +13,7 @@ import {
 } from "@rainbot/worker";
 import { getActiveSession } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
-import { campaignAutocomplete } from "./autocomplete.ts";
+import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, campaignAutocomplete } from "./autocomplete.ts";
 import { announce, privately } from "./replies.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -37,6 +38,7 @@ export const start = {
   data: new SlashCommandBuilder()
     .setName("start")
     .setDescription("Join your voice channel and start recording")
+    .setContexts(InteractionContextType.Guild)
     .addStringOption((option) =>
       option
         .setName("campaign")
@@ -72,6 +74,10 @@ export const start = {
     }
 
     const campaignId = interaction.options.getString("campaign", true);
+    if (campaignId === NO_CAMPAIGN_VALUE) {
+      await interaction.editReply(NO_CAMPAIGN_REPLY);
+      return;
+    }
     const guildCampaigns = await getCampaignsForGuild(guildId);
     if (!guildCampaigns.some((c) => c.id === campaignId)) {
       await interaction.editReply("That campaign does not exist in this server.");
