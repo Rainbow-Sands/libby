@@ -1,5 +1,5 @@
 import { asc, inArray, lte, sql } from "drizzle-orm";
-import { db } from "./client.ts";
+import { db, type DatabaseTransaction } from "./client.ts";
 import { orphanedObjects } from "./schema.ts";
 
 // A stored object whose rows were deleted, waiting to be removed from storage.
@@ -48,4 +48,21 @@ export async function deferOrphanedObjects(ids: readonly string[]): Promise<void
       nextTryAt: sql`${utcNow} + least(interval '1 hour' * power(2, ${orphanedObjects.attempts}), interval '7 days')`,
     })
     .where(inArray(orphanedObjects.id, [...ids]));
+}
+
+// Lists an audio object for removal, once: a key already waiting is left as
+// it is. Takes the caller's transaction when there is one.
+export async function listOrphanedAudioObject(
+  objectKey: string,
+  tx: DatabaseTransaction | typeof db = db,
+): Promise<void> {
+  await tx.execute(sql`
+    insert into ${orphanedObjects} (kind, object_key)
+    select 'audio', ${objectKey}
+    where not exists (
+      select 1 from ${orphanedObjects}
+      where ${orphanedObjects.kind} = 'audio' and ${orphanedObjects.bucket} is null
+        and ${orphanedObjects.objectKey} = ${objectKey}
+    )
+  `);
 }

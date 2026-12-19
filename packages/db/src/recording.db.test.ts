@@ -245,6 +245,36 @@ describe("a clip whose upload failed", () => {
     });
   });
 
+  it("never deadlocks with a writer that holds the run and then updates the session", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "slow");
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("late", 1));
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "late", "S3 down");
+    await closeSession(recording.sessionId, recording.runId);
+
+    // As failRun, storeAggregatedTranscript and completeProcessingRun do:
+    // the run FOR UPDATE, then a plain update of the session.
+    let proceed!: () => void;
+    const go = new Promise<void>((resolve) => (proceed = resolve));
+    let locked!: () => void;
+    const runLocked = new Promise<void>((resolve) => (locked = resolve));
+    const writer = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${recording.runId} for update`);
+      locked();
+      await go;
+      await tx.execute(
+        sql`update sessions set title = 'Into the Mirrorways' where id = ${recording.sessionId}`,
+      );
+    });
+    await runLocked;
+    const late = markSegmentReady(recording.sessionId, recording.runId, "late");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    proceed();
+
+    await expect(writer).resolves.toBeUndefined();
+    expect(await late).toBe("queued");
+  });
+
   it("joins a later run that is transcribing the session", async () => {
     const recording = await startRecording();
     await recordClip(recording, "garbled");

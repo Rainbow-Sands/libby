@@ -1,7 +1,12 @@
 import { statSync } from "node:fs";
 import { readdir, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
-import { getAudioSegmentsForRecovery, getSegmentAudioStatuses } from "@rainbot/db";
+import {
+  getAudioSegmentsForRecovery,
+  getSegmentAudioStatuses,
+  LOST_CLIP_MESSAGE,
+  markSegmentAudioFailed,
+} from "@rainbot/db";
 import { completeAudioSegment, discardAudioSegment } from "@rainbot/worker";
 
 // An Ogg Opus file with only its mandatory header pages (OpusHead/OpusTags)
@@ -30,8 +35,9 @@ export interface SaveClipsOptions {
 // discarded unless its upload already failed, which keeps that failure on
 // record. runId null saves every run's clips, for a session that has closed
 // (markSegmentReady still saves a late clip, or refuses it for good and the
-// upload and file are deleted); it discards no clip, but deletes files too
-// short to hold audio. Returns the number of the session's clips.
+// upload and file are deleted); it discards no clip, but a clip left
+// `recording` with no usable audio becomes a gap, and files too short to
+// hold audio are deleted. Returns the number of the session's clips.
 export async function saveUnsavedClips(
   sessionId: string,
   runId: string | null,
@@ -72,8 +78,18 @@ export async function saveUnsavedClips(
           "Recording was interrupted before a usable clip was written",
         );
       } else if (runId === null) {
-        // A closed session's file too short to hold audio would only keep
-        // its directory forever.
+        // A closed session's clip still `recording` (left by a run that
+        // failed) with no usable audio would hold a later run's barrier
+        // forever: it becomes a gap. Its file, too short to hold audio,
+        // would only keep the directory forever.
+        if (segment.audioStatus === "recording") {
+          await markSegmentAudioFailed(
+            sessionId,
+            segmentRunId,
+            segment.segmentId,
+            LOST_CLIP_MESSAGE,
+          );
+        }
         await rm(audioPath, { force: true });
       }
     } catch (error) {

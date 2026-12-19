@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   getAudioSegmentsForRecovery: vi.fn(),
   getSegmentAudioStatuses: vi.fn(),
+  markSegmentAudioFailed: vi.fn(),
+  LOST_CLIP_MESSAGE: "Libby lost this clip's audio before it was saved",
 }));
 const worker = vi.hoisted(() => ({
   completeAudioSegment: vi.fn(),
@@ -110,8 +112,14 @@ describe("saveUnsavedClips", () => {
       ["run-1", lost],
       ["run-0", path.join(sessionDir, "clips", "retried.ogg")],
     ]);
-    // Its audio may be on another recorder's disk; it is not this one's to discard.
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    // With no usable audio here, the clip left recording becomes a gap.
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledExactlyOnceWith(
+      "session-1",
+      "run-1",
+      "no-file",
+      expect.any(String),
+    );
   });
 
   it("deletes a closed session's files too short to hold audio, so its directory can go", async () => {
@@ -128,6 +136,14 @@ describe("saveUnsavedClips", () => {
     expect(existsSync(sessionDir)).toBe(false);
     expect(worker.completeAudioSegment).not.toHaveBeenCalled();
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    // Left recording by a failed run, it becomes a gap so a later run's
+    // barrier doesn't wait on it forever.
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledExactlyOnceWith(
+      "session-1",
+      "run-1",
+      "empty",
+      "Libby lost this clip's audio before it was saved",
+    );
   });
 
   it("leaves nothing behind for a clip refused for good", async () => {

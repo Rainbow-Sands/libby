@@ -9,6 +9,7 @@ import {
 } from "./domain.ts";
 import { handledSessionProblems, processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
+import { listOrphanedAudioObject } from "./orphaned-objects.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
 export interface AudioSegmentRef {
@@ -185,6 +186,9 @@ export async function registerRecordingSegment(
 //   the recorder deletes its copies.
 export type SegmentReadyResult = "queued" | "saved" | "refused";
 
+// Kept on a clip whose audio was never saved (a gap).
+export const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
+
 // Kept on a clip whose audio came after its session's transcript was made.
 // DMs see it; "Transcribe N failed clips" (admins, on the session page)
 // picks the clip up.
@@ -208,15 +212,20 @@ export async function markSegmentReady(
   const jobId = randomUUID();
   return db.transaction(async (tx): Promise<SegmentReadyResult> => {
     // Locks the session, then the clip, then the active run. The session's
-    // share lock waits for anything changing its active run or status (a
-    // retry starting, stopLostRecording, closing, restartStuckRun), so the
-    // run read below stays the session's until this commits. Clip then run
-    // is the order markSegmentAudioFailed and the barrier lock them in.
+    // key share lock waits for whatever starts or stops a run under an
+    // explicit FOR UPDATE (a retry or regeneration starting,
+    // stopLostRecording, restartStuckRun), so a run starting meanwhile is
+    // seen. It is a key share lock, not a share lock, so it never blocks the
+    // plain session updates of writers that hold the run FOR UPDATE first
+    // (failRun, storeAggregatedTranscript, completeProcessingRun), which
+    // would deadlock against this transaction waiting for that run. The
+    // run's share lock orders the rest. Clip then run is the order
+    // markSegmentAudioFailed and the barrier lock them in.
     const [owner] = await tx
       .select({ activeRunId: sessions.activeRunId })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
-      .for("share");
+      .for("key share");
     const [segment] = await tx
       .select({
         audioStatus: sessionSegments.audioStatus,
@@ -234,16 +243,7 @@ export async function markSegmentReady(
       segment.runId !== runId ||
       (segment.audioStatus !== "recording" && segment.audioStatus !== "failed")
     ) {
-      if (segment) {
-        await tx.execute(sql`
-          insert into orphaned_objects (kind, object_key)
-          select 'audio', ${segment.objectKey}
-          where not exists (
-            select 1 from orphaned_objects
-            where kind = 'audio' and bucket is null and object_key = ${segment.objectKey}
-          )
-        `);
-      }
+      if (segment) await listOrphanedAudioObject(segment.objectKey, tx);
       return "refused";
     }
 

@@ -227,6 +227,7 @@ export {
   markSegmentAudioFailed,
   markSegmentReady,
   LATE_CLIP_MESSAGE,
+  LOST_CLIP_MESSAGE,
   registerRecordingSegment,
   type AudioSegmentRef,
   type SegmentReadyResult,
@@ -445,6 +446,7 @@ export {
 export {
   deferOrphanedObjects,
   forgetOrphanedObjects,
+  listOrphanedAudioObject,
   listOrphanedObjects,
   type OrphanedObject,
 } from "./orphaned-objects.ts";

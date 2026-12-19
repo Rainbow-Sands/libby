@@ -35,6 +35,7 @@ import {
 } from "./session-problems.ts";
 import { runActivitySql, stalledRecordingSql } from "./stuck-run-check.ts";
 import { waitingTracks } from "./tracks.ts";
+import { LOST_CLIP_MESSAGE } from "./recording.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lostWorldJobs } from "./world-stall-check.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
@@ -62,8 +63,6 @@ const PROCESSING_STATUSES: ProcessingRunStatus[] = [
   "recapping",
   "titling",
 ];
-
-const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
 
 // Queues a stuck run's current step again. `lastProgressMs` is the "last
 // progress" time the failures page showed (the run's or its clips' newest
@@ -99,6 +98,14 @@ export async function restartStuckRun(
 ): Promise<StuckRunRestart> {
   await startJobQueue();
   return db.transaction(async (tx): Promise<StuckRunRestart> => {
+    // The session first, then the run: markSegmentReady locks the session
+    // before the clips and the run, so taking the run first could deadlock
+    // with a late clip.
+    await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.activeRunId, runId))
+      .for("update");
     const [run] = await tx
       .select({
         sessionId: processingRuns.sessionId,

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   markSegmentReady: vi.fn(),
   markSegmentAudioFailed: vi.fn(),
+  listOrphanedAudioObject: vi.fn(),
   retryWorldUpdate: vi.fn(),
 }));
 const storage = vi.hoisted(() => ({ uploadFile: vi.fn(), deleteObjects: vi.fn() }));
@@ -43,6 +44,7 @@ beforeEach(async () => {
   db.markSegmentReady.mockResolvedValue("queued");
   storage.deleteObjects.mockResolvedValue([]);
   db.markSegmentAudioFailed.mockResolvedValue(undefined);
+  db.listOrphanedAudioObject.mockResolvedValue(undefined);
   storage.uploadFile.mockResolvedValue(undefined);
   dir = await mkdtemp(path.join(tmpdir(), "pipeline-test-"));
   clipPath = path.join(dir, "seg-1.ogg");
@@ -99,6 +101,7 @@ describe("completeAudioSegment", () => {
     );
 
     expect(storage.deleteObjects).toHaveBeenCalledExactlyOnceWith(["audio/session-1/seg-1.ogg"]);
+    expect(db.listOrphanedAudioObject).not.toHaveBeenCalled();
     expect(existsSync(clipPath)).toBe(false);
     expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
   });
@@ -114,6 +117,17 @@ describe("completeAudioSegment", () => {
       "refused",
     );
     expect(existsSync(clipPath)).toBe(false);
+    expect(db.listOrphanedAudioObject).toHaveBeenCalledExactlyOnceWith("audio/session-1/seg-1.ogg");
+  });
+
+  it("lists a refused upload storage kept, for the orphan sweep", async () => {
+    db.markSegmentReady.mockResolvedValue("refused");
+    storage.deleteObjects.mockResolvedValue(["audio/session-1/seg-1.ogg"]);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    await completeAudioSegment("session-1", "run-1", clipPath, ref);
+
+    expect(db.listOrphanedAudioObject).toHaveBeenCalledExactlyOnceWith("audio/session-1/seg-1.ogg");
   });
 
   it("keeps the local file when storage stays down", async () => {

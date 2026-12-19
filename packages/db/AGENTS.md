@@ -31,15 +31,19 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   session closed (the bot back after "Stop and process what was saved", or
   an upload retried later): it joins the transcription while the session's
   active run (the recording run or a later retry) is still transcribing,
-  under that run's share lock so the barrier counts it (it locks the
-  session, then the clip, then the run, so a retry starting meanwhile is
-  seen), and otherwise is kept under its own run, with its audio `ready`,
+  under that run's share lock so the barrier counts it (it takes a key
+  share lock on the session, then the clip, then the run, so a retry
+  starting meanwhile under FOR UPDATE is seen, while writers that hold the
+  run and then update the session, such as `failRun`, never deadlock with
+  it; `restartStuckRun` locks the session before the run for the same
+  reason), and otherwise is kept under its own run, with its audio `ready`,
   transcription `failed` and `updated_at` untouched (so a stuck run's clock
   doesn't restart)
   (`LATE_CLIP_MESSAGE`), a gap an admin's "Transcribe N failed clips" picks up. Only a
   discarded clip, one of another run, or one whose row is gone is
-  `refused`; its object is listed in `orphaned_objects` (once) and the
-  recorder deletes its copies. A clip already `ready` is `saved`, never
+  `refused`; its object is listed in `orphaned_objects` once
+  (`listOrphanedAudioObject`; for a row that is gone, by the worker when
+  storage won't delete the upload) and the recorder deletes its copies. A clip already `ready` is `saved`, never
   refused, so a retried call never deletes accepted audio.
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.

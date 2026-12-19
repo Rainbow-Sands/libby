@@ -613,6 +613,44 @@ describe("stuck run retries (Postgres)", () => {
     expect(job?.id).toBe(clip.job);
   });
 
+  it("never deadlocks with a late clip while restarting a stuck run", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "transcribing",
+      runStatus: "transcribing",
+      startedHoursAgo: 5,
+      updatedHoursAgo: 3,
+      clips: [
+        { audio: "ready", transcription: "completed", updatedHoursAgo: 3 },
+        { audio: "recording", transcription: null, updatedHoursAgo: 3 },
+      ],
+    });
+    const lastProgress = await stuckAt(runId);
+    // Something holding a key share on the session (another late clip) lets
+    // the late clip below past the session while the restart waits for it.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let held!: () => void;
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    const holder = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from sessions where id = ${sessionId} for key share`);
+      held();
+      await released;
+    });
+    await holding;
+    const restart = restartStuckRun(runId, lastProgress);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const late = markSegmentReady(sessionId, runId, "clip-1");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    await holder;
+
+    const [restarted, saved] = await Promise.all([restart, late]);
+    // The restart waited behind the session, so the clip was queued first
+    // and the restart found the run had moved.
+    expect(saved).toBe("queued");
+    expect(restarted).toEqual({ kind: "moved" });
+  });
+
   it("leaves a long recording alone while clips are still arriving", async () => {
     const { sessionId, runId } = await seedRun({
       sessionStatus: "recording",
