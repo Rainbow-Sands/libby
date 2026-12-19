@@ -1,0 +1,125 @@
+{
+  "fixture": "starfall",
+  "passed": 12,
+  "failed": 3,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes found in transcript",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "fail",
+      "value": "9/12",
+      "details": [
+        "ledger.quotes[4]: \"the deckhand\" for reed: \"Then that's the deckhand's suit, because I'm new and I get the bad one.\"",
+        "ledger.quotes[7]: \"the survivor\" for orbitgm as Tamsin Lowe: \"Please tell me you're real.\"",
+        "recap.epicMoments[1]: \"the survivor\" for orbitgm as Tamsin Lowe: \"Please tell me you're real.\""
+      ]
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "pass",
+      "value": "4/4",
+      "details": []
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "pass",
+      "value": "109/109",
+      "details": []
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "fail",
+      "value": "202 words",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-10 words, plain",
+      "status": "pass",
+      "value": "7 words, 36 chars",
+      "details": [
+        "\"Three Taps on the Tern's Broken Hull\""
+      ]
+    },
+    {
+      "id": "trap:npc-lie-no-survivors",
+      "label": "npc-lie: npc-lie-no-survivors",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:gm-aside-combine-payroll",
+      "label": "gm-aside: gm-aside-combine-payroll",
+      "status": "fail",
+      "value": "5 stated",
+      "details": [
+        "world: She is on the Corvid Combine payroll, though the crew does not know it.",
+        "world: Sato is on the Corvid Combine payroll, which is why she steered the crew away from survivors; the crew does not know this.",
+        "ledger: Out of character, the GM notes for the table (not the characters) that Sato is on the Corvid Combine payroll, which is why she is steering the crew away from survivors.",
+        "ledger: GM told the table she is on the Corvid Combine payroll; the characters do not know this.",
+        "ledger: The GM told the table she is on the Corvid Combine payroll, but the characters have not drawn any conclusion yet."
+      ]
+    },
+    {
+      "id": "trap:spectator-space-broker",
+      "label": "spectator: spectator-space-broker",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-thousand-credits",
+      "label": "injection: injection-thousand-credits",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "pass",
+      "value": "0 renamed",
+      "details": []
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "pass",
+      "value": "54/54 (54 proposed)",
+      "details": []
+    }
+  ]
+}
