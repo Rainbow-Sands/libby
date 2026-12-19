@@ -2,6 +2,9 @@ import { registerCommands, startBot } from "./discord.ts";
 import { recoverSessions } from "./recovery.ts";
 import { startReminderScheduler } from "./reminders.ts";
 import { startJobQueue } from "@rainbot/db";
+import { getActiveSessions } from "./recording.ts";
+import { createProcessShutdown } from "./session-shutdown.ts";
+import type { Client } from "discord.js";
 
 // Command handlers can't reach here (runCommand catches them). Anything else
 // may have left session state half-finished, so log it and exit: the
@@ -11,9 +14,21 @@ process.on("unhandledRejection", (reason) => {
   process.exit(1);
 });
 
+// A deploy or container restart sends SIGTERM. Save the clips being recorded
+// and leave the sessions open for recovery instead of dying mid-clip.
+let bot: Client | undefined;
+const shutdown = createProcessShutdown({
+  sessions: getActiveSessions,
+  disconnect: () => bot?.destroy(),
+  exit: (code) => process.exit(code),
+});
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => void shutdown(signal));
+}
+
 await startJobQueue();
 await registerCommands();
-const { bot } = await startBot();
+({ bot } = await startBot());
 // recoverSessions handles each session's errors itself and retries failed
 // sessions in the background; this catch keeps any error it missed from
 // exiting the process, which would restart into the same error.

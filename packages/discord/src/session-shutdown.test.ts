@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { finishActiveActivations } from "./session-shutdown.ts";
+import { createProcessShutdown, finishActiveActivations } from "./session-shutdown.ts";
 
 function deferred() {
   let resolve: () => void;
@@ -136,5 +136,161 @@ describe("finishActiveActivations deadline", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     await flushing;
     expect(finished).toBe(true);
+  });
+});
+
+describe("createProcessShutdown", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("suspends every session, then disconnects, then exits cleanly", async () => {
+    const order: string[] = [];
+    const first = deferred();
+    const second = deferred();
+    const exit = vi.fn((code: number) => order.push(`exit ${code}`));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const active = [
+      { suspend: () => (order.push("suspend 1"), first.promise) },
+      { suspend: () => (order.push("suspend 2"), second.promise) },
+    ];
+    const shutdown = createProcessShutdown({
+      sessions: () => active,
+      disconnect: () => {
+        order.push("disconnect");
+      },
+      exit,
+    });
+
+    const done = shutdown("SIGTERM");
+    // Both sessions save their clips in parallel.
+    expect(order).toEqual(["suspend 1", "suspend 2"]);
+    first.resolve();
+    await Promise.resolve();
+    expect(exit).not.toHaveBeenCalled();
+
+    second.resolve();
+    await done;
+    expect(order).toEqual(["suspend 1", "suspend 2", "disconnect", "exit 0"]);
+  });
+
+  it("exits after the deadline when clips are still saving", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const exit = vi.fn();
+    const disconnect = vi.fn();
+
+    const stuck = [{ suspend: () => new Promise<void>(() => {}) }];
+    const shutdown = createProcessShutdown({
+      sessions: () => stuck,
+      disconnect,
+      exit,
+      timeoutMs: 1_000,
+    });
+
+    const done = shutdown("SIGTERM");
+    await vi.advanceTimersByTimeAsync(999);
+    expect(exit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it("a failing session or disconnect does not stop the exit", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const exit = vi.fn();
+    const healthy = vi.fn(async () => {});
+
+    const active = [
+      {
+        suspend: () => {
+          throw new Error("broken session");
+        },
+      },
+      { suspend: healthy },
+    ];
+    const shutdown = createProcessShutdown({
+      sessions: () => active,
+      disconnect: async () => {
+        throw new Error("gateway gone");
+      },
+      exit,
+    });
+
+    await shutdown("SIGINT");
+    expect(healthy).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledWith(0);
+  });
+
+  it("a second signal exits immediately", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const exit = vi.fn();
+    const suspend = vi.fn(() => new Promise<void>(() => {}));
+    const active = [{ suspend }];
+
+    let clock = 0;
+    const shutdown = createProcessShutdown({
+      sessions: () => active,
+      disconnect: () => {},
+      exit,
+      now: () => clock,
+    });
+
+    void shutdown("SIGTERM");
+    clock = 5_000;
+    await shutdown("SIGTERM");
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(suspend).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a repeat that arrives with the first signal (node --watch forwarding Ctrl-C)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const exit = vi.fn();
+    const saving = deferred();
+    let clock = 0;
+    const active = [{ suspend: () => saving.promise }];
+    const shutdown = createProcessShutdown({
+      sessions: () => active,
+      disconnect: () => {},
+      exit,
+      now: () => clock,
+    });
+
+    const done = shutdown("SIGINT");
+    clock = 200;
+    await shutdown("SIGTERM");
+    expect(exit).not.toHaveBeenCalled();
+
+    saving.resolve();
+    await done;
+    expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it("suspends a session attached while shutdown is saving clips", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const exit = vi.fn();
+    const saving = deferred();
+    const late = vi.fn(async () => {});
+    const first = { suspend: vi.fn(() => saving.promise) };
+    const active = [first];
+    const shutdown = createProcessShutdown({
+      sessions: () => active,
+      disconnect: () => {},
+      exit,
+    });
+
+    const done = shutdown("SIGTERM");
+    active.push({ suspend: late });
+    saving.resolve();
+    await done;
+    expect(first.suspend).toHaveBeenCalledOnce();
+    expect(late).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledWith(0);
   });
 });

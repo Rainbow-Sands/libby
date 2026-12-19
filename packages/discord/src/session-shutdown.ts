@@ -51,3 +51,89 @@ export async function finishActiveActivations(
     }),
   );
 }
+
+export interface SuspendableSession {
+  suspend: () => Promise<void>;
+}
+
+export interface ProcessShutdownOptions {
+  // The sessions recording when the signal arrives.
+  sessions: () => Iterable<SuspendableSession>;
+  // Disconnects from Discord once the sessions are suspended.
+  disconnect: () => Promise<void> | void;
+  exit: (code: number) => void;
+  // How long to wait for clips to be finalized and uploaded. Keep it below
+  // the container's stop grace period (docker-compose.yml: 60s), after which
+  // the process is killed.
+  timeoutMs?: number;
+  disconnectTimeoutMs?: number;
+  now?: () => number;
+}
+
+async function suspend(session: SuspendableSession): Promise<void> {
+  try {
+    await session.suspend();
+  } catch (error) {
+    console.error("[shutdown] could not suspend session:", error);
+  }
+}
+
+export const SHUTDOWN_TIMEOUT_MS = 45_000;
+export const DISCONNECT_TIMEOUT_MS = 5_000;
+// `node --watch` forwards Ctrl-C to the bot, which also gets the terminal's
+// own SIGINT: a repeat this soon is the same request, not an impatient one.
+export const REPEAT_SIGNAL_MS = 1_000;
+
+// Handles SIGTERM/SIGINT (a deploy, `docker stop`, Ctrl-C). Each recording
+// session stops taking new clips and saves the ones in progress, but stays
+// open: startup recovery rejoins its voice channel, so a deploy doesn't end
+// the players' session. Sessions attached while this runs (a /start, a
+// recovery retry) are suspended too. Whatever isn't saved within the deadline
+// keeps its local file, which recovery uploads after the restart. Another
+// signal a while later exits at once.
+export function createProcessShutdown({
+  sessions,
+  disconnect,
+  exit,
+  timeoutMs = SHUTDOWN_TIMEOUT_MS,
+  disconnectTimeoutMs = DISCONNECT_TIMEOUT_MS,
+  now = Date.now,
+}: ProcessShutdownOptions): (signal: string) => Promise<void> {
+  let startedAt: number | null = null;
+  return async (signal) => {
+    if (startedAt !== null) {
+      if (now() - startedAt < REPEAT_SIGNAL_MS) return;
+      console.error(`[shutdown] received ${signal} again, exiting now`);
+      exit(1);
+      return;
+    }
+    startedAt = now();
+    console.log(`[shutdown] received ${signal}, saving active clips before exiting`);
+
+    // Every session stops taking new clips right away, before any waiting.
+    // Then sessions that appeared meanwhile get the same, until none are new.
+    const suspended = new Set<SuspendableSession>();
+    const suspendNew = async (): Promise<void> => {
+      const fresh = [...sessions()].filter((session) => !suspended.has(session));
+      if (fresh.length === 0) return;
+      for (const session of fresh) suspended.add(session);
+      await Promise.all(fresh.map(suspend));
+      await suspendNew();
+    };
+    const suspending = suspendNew();
+    if (!(await settlesWithin(suspending, timeoutMs))) {
+      console.error(
+        `[shutdown] clips still saving after ${timeoutMs}ms; recovery saves them after the restart`,
+      );
+    }
+
+    const disconnecting = Promise.resolve().then(() => disconnect());
+    if (!(await settlesWithin(disconnecting, disconnectTimeoutMs))) {
+      console.error(`[shutdown] Discord disconnect did not finish, exiting anyway`);
+    }
+    await disconnecting.catch((error: unknown) =>
+      console.error("[shutdown] could not disconnect from Discord:", error),
+    );
+    exit(0);
+  };
+}

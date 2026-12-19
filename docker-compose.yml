@@ -46,6 +46,15 @@ services:
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE}
       S3_REGION: ${S3_REGION}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      # Clips stay here until they are uploaded; the volume keeps them across
+      # a container recreate so recovery can save them.
+      RECORDINGS_DIR: /var/lib/rainbot/recordings
+    volumes:
+      - recordings:/var/lib/rainbot/recordings
+    # SIGTERM reaches node, which saves the clips in progress (up to 45s) and
+    # leaves sessions for recovery to resume; give it time before SIGKILL.
+    init: true
+    stop_grace_period: 60s
     restart: unless-stopped
 
   worker:
@@ -98,3 +107,4 @@ services:
 
 volumes:
   postgres_data:
+  recordings:

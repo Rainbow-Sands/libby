@@ -16,8 +16,8 @@ import { attachRecordingSession } from "../session.ts";
 import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, campaignAutocomplete } from "./autocomplete.ts";
 import { announce, privately } from "./replies.ts";
 import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "path";
+import path from "node:path";
+import { recordingsDir } from "../recordings-dir.ts";
 
 async function closeUnattachedSession(
   sessionId: string,
@@ -98,7 +98,7 @@ export const start = {
 
     const channelId = voiceChannel.id;
     const sessionId = Date.now().toString();
-    const sessionDir = path.join(tmpdir(), "rainbot", guildId, sessionId);
+    const sessionDir = path.join(recordingsDir(), guildId, sessionId);
 
     const runId = await startRecordingSession({
       id: sessionId,

@@ -113,6 +113,16 @@ skipped rather than sent late. Claiming also assigns recap duty, and
 
 ## State & recovery
 
+On SIGTERM/SIGINT (`index.ts` → `createProcessShutdown` in
+`session-shutdown.ts`) each session's `suspend()` stops taking new clips,
+finalizes and uploads the ones in progress (without the abort that discards a
+clip), and leaves voice, but does **not** close the session: recovery rejoins
+it after the restart, so a deploy doesn't end the players' session. Clips are
+written under `RECORDINGS_DIR` (`recordings-dir.ts`), a volume in Compose, so
+one not saved before the exit is uploaded by recovery. Sessions attached during
+the shutdown are suspended too, and a `/stop` during it marks the session
+closing so recovery finishes it instead of resuming it.
+
 On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. Recovery never throws: a session whose
