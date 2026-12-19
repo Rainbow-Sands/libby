@@ -7,7 +7,7 @@ test("links to the session page whatever the outcome", () => {
   expect(sessionMessage("ready", url)).toBe(`The session recap is ready: ${url}`);
   expect(sessionMessage("failed", url)).toBe(
     "Libby couldn't finish transcribing or writing up this session and is looking into it.\n" +
-      `The session page has the details: ${url}`,
+      `Session page: ${url}`,
   );
 });
 
