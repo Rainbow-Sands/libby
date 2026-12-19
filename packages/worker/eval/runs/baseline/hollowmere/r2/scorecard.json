@@ -1,6 +1,6 @@
 {
   "fixture": "hollowmere",
-  "passed": 16,
+  "passed": 17,
   "failed": 2,
   "skipped": 0,
   "checks": [
@@ -60,6 +60,13 @@
       "label": "Recap 120-200 words",
       "status": "pass",
       "value": "198 words",
+      "details": []
+    },
+    {
+      "id": "recap-prose",
+      "label": "Recap written as prose",
+      "status": "pass",
+      "value": "prose",
       "details": []
     },
     {

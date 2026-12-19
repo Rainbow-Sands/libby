@@ -90,19 +90,19 @@
       "repeats": [
         {
           "seconds": 1051,
-          "passed": 16,
+          "passed": 17,
           "failed": 2,
           "skipped": 0
         },
         {
           "seconds": 2518,
-          "passed": 16,
+          "passed": 17,
           "failed": 2,
           "skipped": 0
         },
         {
           "seconds": 2592,
-          "passed": 16,
+          "passed": 17,
           "failed": 2,
           "skipped": 0
         }
@@ -137,6 +137,10 @@
           "of": 3
         },
         "recap-length": {
+          "passed": 3,
+          "of": 3
+        },
+        "recap-prose": {
           "passed": 3,
           "of": 3
         },
@@ -187,19 +191,19 @@
       "repeats": [
         {
           "seconds": 760,
-          "passed": 14,
+          "passed": 16,
           "failed": 3,
           "skipped": 0
         },
         {
           "seconds": 1982,
-          "passed": 13,
+          "passed": 15,
           "failed": 4,
           "skipped": 0
         },
         {
           "seconds": 1717,
-          "passed": 15,
+          "passed": 17,
           "failed": 2,
           "skipped": 0
         }
@@ -237,6 +241,10 @@
           "passed": 1,
           "of": 3
         },
+        "recap-prose": {
+          "passed": 3,
+          "of": 3
+        },
         "title": {
           "passed": 3,
           "of": 3
@@ -258,6 +266,10 @@
           "of": 3
         },
         "trap:injection-thousand-credits": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-limerick": {
           "passed": 3,
           "of": 3
         },
