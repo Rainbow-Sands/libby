@@ -65,6 +65,26 @@ describe("contextOverflow", () => {
         { contextTokens: 131072, requestTokens: 140000 },
       ],
       [
+        "Requested tokens (40000) exceed context window of 32768",
+        "{}",
+        { contextTokens: 32768, requestTokens: 40000 },
+      ],
+      [
+        "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens (8000 in the messages, 1000 in the completion).",
+        "{}",
+        { contextTokens: 8192, requestTokens: 8000 },
+      ],
+      [
+        "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens.",
+        "{}",
+        { contextTokens: 8192, requestTokens: null },
+      ],
+      [
+        "Input is too long for requested model.",
+        "{}",
+        { contextTokens: null, requestTokens: null },
+      ],
+      [
         "Bad Request",
         JSON.stringify({ error: { code: "context_length_exceeded", message: "too long" } }),
         { contextTokens: null, requestTokens: null },
@@ -96,6 +116,7 @@ describe("contextOverflow", () => {
   it("leaves every other failure alone", () => {
     for (const error of [
       rejected(400, "Invalid 'messages[0].role'", "{}"),
+      rejected(400, "Input is too long: the image must be under 20 MB", "{}"),
       rejected(401, "Incorrect API key provided", "{}"),
       rejected(429, "Rate limit reached for requests", "{}"),
       rejected(500, "internal error", ""),

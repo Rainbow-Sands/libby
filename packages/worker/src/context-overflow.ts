@@ -28,14 +28,15 @@ export interface ContextOverflow {
 //   maximum context length"
 // - LM Studio: "greater than the context length", "context the overflows"
 // - Bedrock: "Input is too long for requested model"
+// - llama-cpp-python: "Requested tokens (N) exceed context window of M"
 const OVERFLOW_PATTERNS = [
   /exceed_context_size_error/i,
-  /exceeds? the (available )?context (size|window|length)/i,
+  /exceeds? (the )?(available )?context (size|window|length)/i,
   /context_length_exceeded/i,
   /maximum context length/i,
   /prompt is too long/i,
   /input token count.*exceeds the maximum/i,
-  /input is too long/i,
+  /input is too long for requested model/i,
   /greater than the context length/i,
   /context the overflows/i,
   /context (size|window|length) (has been )?exceeded/i,
@@ -98,6 +99,7 @@ export function contextOverflow(error: unknown): ContextOverflow | null {
       firstMatch(text, [
         /"?n_ctx"?\s*[:=]\s*(\d+)/,
         /maximum context length is (\d+)/i,
+        /exceed context window of (\d+)/i,
         /tokens > (\d+) maximum/i,
         /maximum number of tokens allowed \((\d+)\)/i,
         /model with (\d+) maximum context length/i,
@@ -107,7 +109,11 @@ export function contextOverflow(error: unknown): ContextOverflow | null {
       firstMatch(text, [
         /"?n_prompt_tokens"?\s*[:=]\s*(\d+)/,
         /resulted in (\d+) tokens/i,
-        /you requested (\d+) tokens/i,
+        // vLLM and OpenAI's "you requested N tokens" counts the completion
+        // budget too, which would overstate the session: only the prompt's
+        // own count is taken.
+        /(\d+) in the messages/i,
+        /requested tokens \((\d+)\)/i,
         /prompt is too long: (\d+) tokens/i,
         /input token count \((\d+)\)/i,
         /prompt contains (\d+) tokens/i,
