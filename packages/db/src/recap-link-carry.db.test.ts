@@ -146,12 +146,12 @@ describe("recap links and a spelling fix", () => {
     const applied = await correct(campaignId);
 
     expect(await phrases()).toEqual([
-      ["recap", "Marla Venn", 1, "marla-ven"],
-      ["recap", "Hollowmere", 1, "holomere"],
-      ["recap", "Marla Venn", 2, "marla-ven"],
+      ["recap", "Marla Venn", 1, "marla-venn"],
+      ["recap", "Hollowmere", 1, "hollowmere"],
+      ["recap", "Marla Venn", 2, "marla-venn"],
       ["recap", "Captain Rusk", 1, "captain-rusk"],
-      ["leftOff", "Hollowmere", 1, "holomere"],
-      ["newFaces.0", "Marla Venn", 1, "marla-ven"],
+      ["leftOff", "Hollowmere", 1, "hollowmere"],
+      ["newFaces.0", "Marla Venn", 1, "marla-venn"],
     ]);
     // The mention sentences read the new spelling too.
     const sentences = await db.execute<{ sentence: unknown }>(
@@ -184,11 +184,11 @@ describe("recap links and a spelling fix", () => {
     );
 
     expect(await phrases()).toEqual([
-      ["recap", "Marla Venn", 1, "marla-ven"],
-      ["recap", "Hollowmere", 1, "holomere"],
-      ["recap", "Marla Venn", 2, "marla-ven"],
-      ["leftOff", "Hollowmere", 1, "holomere"],
-      ["newFaces.0", "Marla Venn", 1, "marla-ven"],
+      ["recap", "Marla Venn", 1, "marla-venn"],
+      ["recap", "Hollowmere", 1, "hollowmere"],
+      ["recap", "Marla Venn", 2, "marla-venn"],
+      ["leftOff", "Hollowmere", 1, "hollowmere"],
+      ["newFaces.0", "Marla Venn", 1, "marla-venn"],
     ]);
     expect(outcome).toBe("carried");
     // The links are exact, so the model has nothing left to do.
@@ -275,12 +275,12 @@ describe("recap links and a spelling fix", () => {
     await applying;
 
     expect(await phrases()).toEqual([
-      ["recap", "Marla Venn", 1, "marla-ven"],
-      ["recap", "Hollowmere", 1, "holomere"],
-      ["recap", "Marla Venn", 2, "marla-ven"],
+      ["recap", "Marla Venn", 1, "marla-venn"],
+      ["recap", "Hollowmere", 1, "hollowmere"],
+      ["recap", "Marla Venn", 2, "marla-venn"],
       ["recap", "Captain Rusk", 1, "captain-rusk"],
-      ["leftOff", "Hollowmere", 1, "holomere"],
-      ["newFaces.0", "Marla Venn", 1, "marla-ven"],
+      ["leftOff", "Hollowmere", 1, "hollowmere"],
+      ["newFaces.0", "Marla Venn", 1, "marla-venn"],
     ]);
   });
 
