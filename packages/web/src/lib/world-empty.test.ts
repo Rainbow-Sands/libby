@@ -57,20 +57,81 @@ describe("emptyWorldNote", () => {
 
   it("says Libby is writing the first pages now", () => {
     expect(
-      note({ writing: { sessionId: "s1", waitingFor: null }, unfinishedSessionId: "s2" }).lines,
+      note({
+        writing: { sessionId: "s1", waitingFor: null, blockedBy: null },
+        unfinishedSessionId: "s2",
+      }).lines,
     ).toEqual(["Libby is writing the first pages from [Session 1](s1) now."]);
   });
 
+  it("says Libby is writing the first pages only when nothing holds up the chain", () => {
+    expect(
+      note({ writing: { sessionId: "s1", waitingFor: null, blockedBy: null } }).lines[0],
+    ).toContain("now.");
+    const blocked = note({
+      writing: {
+        sessionId: "s1",
+        waitingFor: null,
+        blockedBy: { sessionId: "s2", reason: "active-run" },
+      },
+    }).lines;
+    expect(blocked.join(" ")).not.toContain("now.");
+  });
+
+  it("waits for a later session being recorded or recapped, which holds up the whole chain", () => {
+    expect(
+      note({
+        writing: {
+          sessionId: "s1",
+          waitingFor: null,
+          blockedBy: { sessionId: "s2", reason: "active-run" },
+        },
+        unfinishedSessionId: "s2",
+      }).lines,
+    ).toEqual([
+      "Libby will write the first pages from [Session 1](s1) once [Session 2](s2) is recapped.",
+    ]);
+  });
+
+  it("waits for the first session's own recap rewrite", () => {
+    expect(
+      note({
+        writing: {
+          sessionId: "s1",
+          waitingFor: null,
+          blockedBy: { sessionId: "s1", reason: "active-run" },
+        },
+      }).lines,
+    ).toEqual([
+      "Libby will write the first pages from [Session 1](s1) once she finishes its recap.",
+    ]);
+  });
+
+  it("waits for a session from before ledgers to be recapped", () => {
+    expect(
+      note({
+        writing: {
+          sessionId: "s1",
+          waitingFor: "recaps_no_model",
+          blockedBy: { sessionId: "s1", reason: "needs-recap" },
+        },
+      }).lines,
+    ).toEqual(["Libby will write the first pages from [Session 1](s1) once it is recapped."]);
+  });
+
   it("says why the first pages are on hold and that Libby carries on by herself", () => {
-    expect(note({ writing: { sessionId: "s1", waitingFor: "recaps_no_model" } }).lines).toEqual([
-      "Libby can't write the first pages from [Session 1](s1) yet: no model is set up for recaps. Libby will pick it back up as soon as one is.",
+    expect(
+      note({ writing: { sessionId: "s1", waitingFor: "recaps_no_model", blockedBy: null } }).lines,
+    ).toEqual([
+      "Libby can't write the first pages from [Session 1](s1) yet: no model is set up for recaps. She'll pick it back up as soon as one is.",
     ]);
     expect(
-      note({ writing: { sessionId: "s1", waitingFor: "recaps_unreachable" } }).lines[0],
+      note({ writing: { sessionId: "s1", waitingFor: "recaps_unreachable", blockedBy: null } })
+        .lines[0],
     ).toContain("can't reach the service that adds sessions to the world");
-    expect(note({ writing: { sessionId: "s1", waitingFor: "recaps_busy" } }).lines[0]).toContain(
-      "busy right now",
-    );
+    expect(
+      note({ writing: { sessionId: "s1", waitingFor: "recaps_busy", blockedBy: null } }).lines[0],
+    ).toContain("busy right now");
   });
 
   it("says a failed session didn't make it in, without promising another session fixes it or that anyone was told", () => {
@@ -114,7 +175,7 @@ describe("emptyWorldNote", () => {
   it("names a failed session beside the one being written", () => {
     expect(
       note({
-        writing: { sessionId: "s2", waitingFor: null },
+        writing: { sessionId: "s2", waitingFor: null, blockedBy: null },
         failed: [{ sessionId: "s1", retry: "available" }],
       }).lines,
     ).toEqual([

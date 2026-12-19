@@ -35,9 +35,11 @@ export function emptyWorldNote(input: {
   const { writing, failed } = progress;
   if (writing) {
     lines.push(
-      writing.waitingFor
-        ? heldLine(session(writing.sessionId), writing.waitingFor)
-        : ["Libby is writing the first pages from ", session(writing.sessionId), " now."],
+      writing.blockedBy
+        ? blockedLine(session(writing.sessionId), writing.sessionId, writing.blockedBy, session)
+        : writing.waitingFor
+          ? heldLine(session(writing.sessionId), writing.waitingFor)
+          : ["Libby is writing the first pages from ", session(writing.sessionId), " now."],
     );
   }
   if (failed.length) {
@@ -81,6 +83,24 @@ export function emptyWorldNote(input: {
   return { lines, adminLine };
 }
 
+// The chain writes nothing while a session has a run in progress, and stops
+// at a session from before ledgers until a recap backfill gives it one
+// (getWorldProgress's blockedBy, following nextWorldStep).
+function blockedLine(
+  first: EmptyWorldPart,
+  firstId: string,
+  blockedBy: NonNullable<NonNullable<WorldProgress["writing"]>["blockedBy"]>,
+  session: (sessionId: string) => EmptyWorldPart,
+): EmptyWorldPart[] {
+  const lead = ["Libby will write the first pages from ", first];
+  if (blockedBy.sessionId !== firstId) {
+    return [...lead, " once ", session(blockedBy.sessionId), " is recapped."];
+  }
+  return blockedBy.reason === "active-run"
+    ? [...lead, " once she finishes its recap."]
+    : [...lead, " once it is recapped."];
+}
+
 // The first session is held until the AI settings are fixed or its provider
 // answers; Libby carries on by herself either way (see sessionWaitNotice).
 function heldLine(session: EmptyWorldPart, reason: AiWaitReason): EmptyWorldPart[] {
@@ -89,20 +109,20 @@ function heldLine(session: EmptyWorldPart, reason: AiWaitReason): EmptyWorldPart
     case "recaps_no_model":
       return [
         ...lead,
-        ": no model is set up for recaps. Libby will pick it back up as soon as one is.",
+        ": no model is set up for recaps. She'll pick it back up as soon as one is.",
       ];
     case "recaps_unreachable":
       return [
         ...lead,
-        ": Libby can't reach the service that adds sessions to the world right now. Libby will keep trying and pick this back up as soon as it answers.",
+        ": she can't reach the service that adds sessions to the world right now. She'll keep trying and pick this back up as soon as it answers.",
       ];
     case "recaps_busy":
       return [
         ...lead,
-        ": Libby's AI service is busy right now. Libby will pick this back up as soon as it's free.",
+        ": her AI service is busy right now. She'll pick this back up as soon as it's free.",
       ];
     default:
-      return [...lead, ". Libby will pick it back up by herself."];
+      return [...lead, ". She'll pick it back up by herself."];
   }
 }
 

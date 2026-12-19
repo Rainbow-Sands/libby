@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { createRecordingSession } from "./recording.ts";
-import { sessions, worldUpdates } from "./schema.ts";
+import { sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
 import type { RecapSections } from "./session-notes.ts";
 import type { WorldUpdate } from "./world.ts";
 import {
@@ -330,7 +330,7 @@ describe("recordWorldUpdate after a retry", () => {
 describe("getWorldProgress", () => {
   it("names the next session the world writes, oldest first", async () => {
     expect(await getWorldProgress(campaignId)).toEqual({
-      writing: { sessionId: "s2", waitingFor: null },
+      writing: { sessionId: "s2", waitingFor: null, blockedBy: null },
       failed: [],
       unfinishedSessionId: null,
     });
@@ -342,6 +342,7 @@ describe("getWorldProgress", () => {
     expect((await getWorldProgress(campaignId)).writing).toEqual({
       sessionId: "s2",
       waitingFor: "recaps_no_model",
+      blockedBy: null,
     });
   });
 
@@ -349,7 +350,7 @@ describe("getWorldProgress", () => {
     await failS2();
 
     expect(await getWorldProgress(campaignId)).toEqual({
-      writing: { sessionId: "s3", waitingFor: null },
+      writing: { sessionId: "s3", waitingFor: null, blockedBy: null },
       failed: [{ sessionId: "s2", retry: "available" }],
       unfinishedSessionId: null,
     });
@@ -369,6 +370,48 @@ describe("getWorldProgress", () => {
       writing: null,
       failed: [],
       unfinishedSessionId: "s4",
+    });
+  });
+
+  it("waits, as nextWorldStep does, while any session of the campaign has a run in progress", async () => {
+    await createRecordingSession({
+      id: "s4",
+      campaignId,
+      channelId: "channel-1",
+      sessionDir: "/s4",
+    });
+
+    expect(await nextWorldStep(campaignId)).toEqual({ kind: "waiting", sessionId: "s4" });
+    expect(await getWorldProgress(campaignId)).toEqual({
+      writing: {
+        sessionId: "s2",
+        waitingFor: null,
+        blockedBy: { sessionId: "s4", reason: "active-run" },
+      },
+      failed: [],
+      unfinishedSessionId: "s4",
+    });
+  });
+
+  it("stops, as nextWorldStep does, at a session that needs a recap backfill", async () => {
+    // s2 predates ledgers: a transcript and no recap.
+    await db.update(sessions).set({ recapSections: null }).where(eq(sessions.id, "s2"));
+    await db.insert(sessionArtifacts).values({
+      sessionId: "s2",
+      kind: "transcript",
+      bucket: "artifacts",
+      objectKey: "s2/transcript.json",
+      contentType: "application/json",
+      byteSize: 2,
+      sha256: "0".repeat(64),
+      isCurrent: true,
+    });
+
+    expect(await nextWorldStep(campaignId)).toEqual({ kind: "needs-recap", sessionId: "s2" });
+    expect((await getWorldProgress(campaignId)).writing).toEqual({
+      sessionId: "s2",
+      waitingFor: null,
+      blockedBy: { sessionId: "s2", reason: "needs-recap" },
     });
   });
 });
