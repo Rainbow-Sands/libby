@@ -160,6 +160,17 @@
 
 <div class="panel">
   <h1>Upload a session</h1>
+  {#if data.paused}
+    <p class="error" role="alert">
+      Libby has paused new sessions for this campaign until its DM's table is open again. Everything
+      already here stays on the shelf, and uploads open again the moment it does.
+    </p>
+  {:else}
+  {#if data.trialRemaining !== null}
+    <p class="trial">
+      This upload counts as one of the DM's free trial sessions: {data.trialRemaining} left.
+    </p>
+  {/if}
   <div class="seg" role="group" aria-label="Recording type">
     <!-- Both forms share the upload's progress, so the mode stays put while
          an upload runs. -->
@@ -295,6 +306,7 @@
     </div>
   </form>
   {/if}
+  {/if}
 </div>
 
 <style>
@@ -367,6 +379,12 @@
     display: grid;
     gap: 1rem;
     margin-top: 1rem;
+  }
+  .trial {
+    background: var(--recap-soft);
+    color: var(--recap);
+    border-radius: 4px;
+    padding: 0.5rem 0.75rem;
   }
   .recordings {
     display: grid;

@@ -99,6 +99,18 @@ describe("POST ingest/recording", () => {
     expect(storage.uploadStream).not.toHaveBeenCalled();
   });
 
+  it("refuses while the campaign is paused, before saving anything", async () => {
+    const state = await db.getCampaignDmState(CAMPAIGN);
+    vi.mocked(db.getCampaignDmState).mockResolvedValueOnce({
+      ...state,
+      canRun: false,
+      pausedFor: "lapsed",
+    });
+    expect(await upload(PLAYER)).toMatchObject({ kind: "error", status: 403 });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+    expect(db.createRoomRecordingSession).not.toHaveBeenCalled();
+  });
+
   it("needs a login", async () => {
     expect(await upload(null)).toMatchObject({ kind: "error", status: 401 });
   });

@@ -29,6 +29,8 @@ import {
   RECAP_LINK_STATUSES,
   CAMPAIGN_MEMBER_ROLES,
   RECORDING_CONTROLS,
+  DM_GRANT_ACTIONS,
+  DM_GRANT_SOURCES,
   NOTIFICATION_STATUSES,
   PROCESSING_RUN_KINDS,
   PROCESSING_RUN_STATUSES,
@@ -48,6 +50,8 @@ import {
   type AudioStatus,
   type CampaignMemberRole,
   type RecordingControl,
+  type DmGrantAction,
+  type DmGrantSource,
   type NotificationStatus,
   type ProcessingRunKind,
   type ProcessingRunStatus,
@@ -87,8 +91,16 @@ export const guilds = pgTable("guilds", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-// An active subscription lets a user create campaigns. Admins set it by hand
-// for now; a payment system can manage it later.
+// A user can run games (create campaigns, record, upload, Ask Libby) when
+// any of these holds (hasDmAccess in users.ts is the one rule):
+// - they are an admin;
+// - an admin gave them free access (`dmFreeAccessSince`);
+// - they have credit (`dmCreditUntil` in the future): months an admin gave
+//   them or a player sponsored, recorded in `dm_access_grants`;
+// - their subscription status is one of DM_SUBSCRIPTION_STATUSES.
+// A user with none of them may still be on the session trial (DM_TRIAL_SESSIONS).
+// Only billing webhooks and checkout returns write the subscription columns,
+// mirroring the billing provider (Paddle); they stay empty without billing.
 export const users = pgTable(
   "users",
   {
@@ -99,12 +111,30 @@ export const users = pgTable(
       .$type<SubscriptionStatus>()
       .notNull()
       .default("none"),
+    dmFreeAccessSince: timestamp("dm_free_access_since", { withTimezone: true }),
+    dmCreditUntil: timestamp("dm_credit_until", { withTimezone: true }),
+    // Trial sessions the DM has deleted: deleting one doesn't give its slot
+    // back, so it is counted here once its row is gone (failed sessions
+    // never counted).
+    dmTrialSessionsDeleted: integer("dm_trial_sessions_deleted").default(0).notNull(),
+    billingCustomerId: varchar("billing_customer_id", { length: 255 }),
+    billingSubscriptionId: varchar("billing_subscription_id", { length: 255 }),
+    // The end of the paid (or credit-deferred) period: the next renewal, or
+    // the last day when the subscription is set to cancel or has ended.
+    subscriptionRenewsAt: timestamp("subscription_renews_at", { withTimezone: true }),
+    subscriptionCancelsAtPeriodEnd: boolean("subscription_cancels_at_period_end")
+      .notNull()
+      .default(false),
+    // When the provider state written here was fetched; an older fetch never
+    // overwrites a newer one.
+    subscriptionSyncedAt: timestamp("subscription_synced_at", { withTimezone: true }),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (t) => [
     check("users_subscription_status_check", oneOf(t.subscriptionStatus, SUBSCRIPTION_STATUSES)),
+    uniqueIndex("users_billing_customer_id_idx").on(t.billingCustomerId),
   ],
 );
 
@@ -128,6 +158,47 @@ export const adminRoleChanges = pgTable(
     check("admin_role_changes_source_check", oneOf(t.source, ADMIN_ROLE_SOURCES)),
   ],
 );
+
+// The audit trail of DM access given and taken away: admin grants and
+// revocations, and months players sponsored. `creditUntil` is the user's
+// credit date after the row was applied. A sponsored row carries the checkout
+// it came from, which is unique so a redelivered webhook applies it once.
+export const dmAccessGrants = pgTable(
+  "dm_access_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: varchar("user_id", { length: 20 })
+      .references(() => users.id)
+      .notNull(),
+    action: varchar("action", { length: 20 }).$type<DmGrantAction>().notNull(),
+    source: varchar("source", { length: 20 }).$type<DmGrantSource>().notNull(),
+    months: integer("months"),
+    actorUserId: varchar("actor_user_id", { length: 20 }).references(() => users.id),
+    campaignId: uuid("campaign_id").references(() => campaigns.id),
+    checkoutId: varchar("checkout_id", { length: 255 }),
+    creditUntil: timestamp("credit_until", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("dm_access_grants_user_idx").on(t.userId, t.createdAt),
+    uniqueIndex("dm_access_grants_checkout_idx").on(t.checkoutId),
+    check("dm_access_grants_action_check", oneOf(t.action, DM_GRANT_ACTIONS)),
+    check("dm_access_grants_source_check", oneOf(t.source, DM_GRANT_SOURCES)),
+  ],
+);
+
+// Billing webhook deliveries, by the provider's event id. A redelivered event
+// is acknowledged without being handled again once `processedAt` is set.
+// Handling re-reads state from the provider and grants are keyed by checkout,
+// so repeating it would be safe anyway; this keeps repeats cheap and leaves a
+// trail.
+export const billingEvents = pgTable("billing_events", {
+  id: varchar("id", { length: 255 }).primaryKey(),
+  type: varchar("type", { length: 100 }).notNull(),
+  customerId: varchar("customer_id", { length: 255 }),
+  receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+  processedAt: timestamp("processed_at", { withTimezone: true }),
+});
 
 // guildId is null until the DM runs /link-campaign in a Discord server.
 // inviteCode is the secret in the campaign's join link; null turns joining off.

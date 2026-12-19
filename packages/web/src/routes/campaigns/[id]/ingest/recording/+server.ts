@@ -1,8 +1,9 @@
 import { error, json } from "@sveltejs/kit";
-import { createRoomRecordingSession, getCampaignAccess } from "@rainbot/db";
+import { createRoomRecordingSession, getCampaignAccess, getCampaignDmState } from "@rainbot/db";
 import { recordingObjectKey } from "@rainbot/storage";
 import { randomUUID } from "node:crypto";
 import { audioExtension, streamToAudioBucket } from "$lib/server/audio-upload";
+import { CAMPAIGN_PAUSED_UPLOAD } from "$lib/billing";
 import type { RequestHandler } from "./$types";
 
 // One recording of the whole table. The browser sends the file as the raw
@@ -10,8 +11,12 @@ import type { RequestHandler } from "./$types";
 // held in memory; the details come in the query string.
 export const POST: RequestHandler = async ({ request, params, locals, url }) => {
   if (!locals.user) throw error(401, "Please log in to upload a session.");
-  const access = await getCampaignAccess(params.id, locals.user.id);
+  const [access, dmState] = await Promise.all([
+    getCampaignAccess(params.id, locals.user.id),
+    getCampaignDmState(params.id),
+  ]);
   if (!access.isMember) throw error(403, "You are not a member of this campaign.");
+  if (!dmState.canRun && !access.isAdmin) throw error(403, CAMPAIGN_PAUSED_UPLOAD);
 
   const name = url.searchParams.get("name") ?? "";
   if (!audioExtension(name)) {

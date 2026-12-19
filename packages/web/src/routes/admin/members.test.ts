@@ -12,6 +12,7 @@ const LISTED = "100000000000000001";
 const UNLISTED = "100000000000000002";
 
 vi.mock("$lib/server/env", () => ({ ADMIN_DISCORD_IDS: new Set([LISTED]) }));
+vi.mock("$lib/server/billing", () => ({ billing: null }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
@@ -21,6 +22,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     ...accessQueries,
     listUsersForAdmin: vi.fn(async () => []),
     listAdminRoleChanges: vi.fn(async () => []),
+    listRecentDmGrants: vi.fn(async () => []),
     revokeAdmin: vi.fn(async (): Promise<RevokeAdminResult> => "revoked"),
   };
 });
@@ -34,6 +36,11 @@ function member(id: string, isAdmin: boolean): AdminUserSummary {
     username: id,
     isAdmin,
     subscriptionStatus: "none",
+    subscriptionRenewsAt: null,
+    subscriptionCancelsAtPeriodEnd: false,
+    dmFreeAccessSince: null,
+    dmCreditUntil: null,
+    trialUsed: 0,
     lastSeenAt: null,
     createdAt: new Date(0),
     dmCount: 0,

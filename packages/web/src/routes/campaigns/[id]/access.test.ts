@@ -18,7 +18,7 @@ import { formRequest, outcome, routeEvent, type Outcome } from "../../../test/ro
 // from Libby's campaign roles and the site admin flag (see campaign-access.ts
 // in src/test); writes are checked not to happen when access is refused.
 
-vi.mock("$lib/server/env", () => ({ DISCORD_APPLICATION_ID: "app-123" }));
+vi.mock("$lib/server/env", () => ({ DISCORD_APPLICATION_ID: "app-123", BILLING_CONFIG: null }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();

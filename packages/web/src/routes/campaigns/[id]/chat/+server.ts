@@ -7,6 +7,7 @@ import {
   getAskLibbyConversation,
   getAskLibbyProposalStatuses,
   getCampaignAccess,
+  getCampaignDmState,
   saveAskLibbyConversation,
   withAskLibbyProposalStatuses,
 } from "@rainbot/db";
@@ -31,6 +32,7 @@ import {
   type ChatReplyCode,
 } from "@rainbot/worker/chat";
 import { parseTimeZone } from "$lib/time-zone";
+import { CAMPAIGN_PAUSED_CHAT } from "$lib/billing";
 import type { RequestHandler } from "./$types";
 
 // The person's conversation in this campaign, as they left it, with where each
@@ -136,17 +138,25 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
   // dates Libby gives are the asker's own.
   const timeZone = parseTimeZone(body.timeZone) ?? locals.timeZone ?? undefined;
 
-  const loaded = await loadCampaignChat({
-    campaignId: params.id,
-    context,
-    surface: "web",
-    timeZone,
-    canAccess: getCampaignAccess(params.id, userId).then((access) => access.canAccess),
-  });
+  const access = getCampaignAccess(params.id, userId);
+  const [loaded, { isAdmin }, dmState] = await Promise.all([
+    loadCampaignChat({
+      campaignId: params.id,
+      context,
+      surface: "web",
+      timeZone,
+      canAccess: access.then((result) => result.canAccess),
+    }),
+    access,
+    getCampaignDmState(params.id),
+  ]);
   if (!loaded.ok) {
     const [code, status] = LOAD_FAILURES[loaded.reason];
     return failure(code, status);
   }
+  // A paused campaign stays readable, but Libby's answers cost AI time the
+  // DM's subscription pays for. Admins can still ask.
+  if (!dmState.canRun && !isAdmin) throw error(403, CAMPAIGN_PAUSED_CHAT);
   const { chat } = loaded;
 
   // The question is kept before Libby answers, so it survives a reload even if

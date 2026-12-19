@@ -9,8 +9,37 @@ export type CampaignAccessRole = CampaignMemberRole | "admin";
 export const RECORDING_CONTROLS = ["members", "dm"] as const;
 export type RecordingControl = ValueOf<typeof RECORDING_CONTROLS>;
 
-export const SUBSCRIPTION_STATUSES = ["none", "active"] as const;
+// A user's DM subscription as the billing provider last reported it. `none`
+// means they never subscribed (or never finished checkout); `canceled` covers
+// every way a subscription ends. Admin grants and sponsored credit live in
+// their own columns, so a webhook never overwrites them.
+export const SUBSCRIPTION_STATUSES = [
+  "none",
+  "active",
+  "trialing",
+  "past_due",
+  "canceled",
+] as const;
 export type SubscriptionStatus = ValueOf<typeof SUBSCRIPTION_STATUSES>;
+// Statuses that let someone run games. past_due keeps access while the
+// provider retries the payment; it lapses when the provider gives up.
+export const DM_SUBSCRIPTION_STATUSES = [
+  "active",
+  "trialing",
+  "past_due",
+] as const satisfies readonly SubscriptionStatus[];
+
+// dm_access_grants rows: months of credit, indefinite free access, and taking
+// either away. Admins do all four; sponsors only add credit.
+export const DM_GRANT_ACTIONS = [
+  "credit",
+  "revoke_credit",
+  "free_access",
+  "revoke_free_access",
+] as const;
+export type DmGrantAction = ValueOf<typeof DM_GRANT_ACTIONS>;
+export const DM_GRANT_SOURCES = ["admin", "sponsor", "grandfathered"] as const;
+export type DmGrantSource = ValueOf<typeof DM_GRANT_SOURCES>;
 
 // Site admin changes kept in admin_role_changes. `env` is ADMIN_DISCORD_IDS at
 // a Discord sign-in, `dev_sign_in` the dev sign-in's admin box, and

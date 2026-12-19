@@ -194,10 +194,99 @@ Every grant and removal is recorded with who was changed, who changed them,
 when, and where it came from (`ADMIN_DISCORD_IDS` at sign-in, the dev sign-in,
 or the Members page). The Members page lists the most recent ones.
 
-Creating a campaign takes an admin or a user whose subscription status is
-`active`. New users start at `none`, so after they sign in, an
-admin sets the status of each DM who should create campaigns on the
-**Admin** page. Players join campaigns a DM made and need no subscription.
+Opening a campaign takes one of the following. While billing is on, so do
+recording with `/start`, uploading audio and Ask Libby:
+
+- admin;
+- **free access** or **months of credit**, which admins give and take back on
+  the **Admin › Members** page (every grant is kept in an audit trail);
+- a paid **subscription**, when billing is set up (below);
+- a free **trial** of `DM_TRIAL_SESSIONS` sessions (off when unset), counted
+  across every campaign the DM runs; a failed session doesn't count, and
+  deleting a session doesn't give its slot back.
+
+Players join through a DM's invite and need none of these. When a DM has none
+left, their campaigns are **paused**: everything stays readable and nothing is
+deleted, but `/start`, uploads and Ask Libby wait until the DM has access
+again. Sessions already recorded still finish processing.
+
+Without the `PADDLE_*` variables billing is off, and Libby works as it did
+before billing: only admins, and DMs an admin gave free access, open
+campaigns; there is no trial, no campaign ever pauses, and no page shows a
+price, a subscribe button, the account page or sponsorships. That is what a
+self-hosted install wants, and how to deploy until Paddle is set up.
+`PADDLE_PRICE_ID` is what turns billing on, so give it to the bot as well as
+the web app (`docker-compose.yml` does), or the bot never pauses a campaign.
+
+Upgrading keeps everyone running: migration `0051_dm_subscriptions` gives
+every existing DM (and everyone an admin had set to active) free access for
+good, recorded in the audit trail as grandfathered. Free access includes opening
+campaigns, so an existing DM who wasn't set to active can now open more, even
+with billing off.
+
+### Billing (Paddle)
+
+Billing uses [Paddle Billing](https://developer.paddle.com), which is the
+merchant of record: it charges, works out and remits sales tax, and shows the
+tax at checkout. Libby shows prices before tax ("$10 CAD a month, plus tax
+where applicable").
+
+- **Subscribe** and **sponsor** open Paddle's checkout overlay (Paddle.js) on
+  Libby's own page. A sponsorship is a one-time payment for months of credit.
+- **Manage subscription** on the account page opens Paddle's customer portal
+  (change card, receipts, cancel).
+- **Webhooks** keep each DM's subscription in step. Libby checks the
+  `Paddle-Signature` header and handles each event once.
+- **Credit** stacks on top of a paid subscription: Libby moves the
+  subscription's next charge (`next_billed_at`, with `do_not_bill`) to when
+  the credit ends, so nobody pays twice for the same month. A DM who subscribes
+  while holding credit pays for the first month at checkout, and that month
+  starts when the credit runs out.
+- A failed renewal makes the subscription past due. The DM keeps running
+  games while Paddle retries for 7 days (the dunning window below); then
+  Paddle cancels it and the DM's campaigns pause.
+
+Set it up in the Paddle **sandbox** first
+([sign up](https://sandbox-vendors.paddle.com/signup); a sandbox account
+needs no verification), then repeat in the live account with
+`PADDLE_ENVIRONMENT=production`:
+
+1. **Product and prices.** In **Catalog › Products**, create a product "Libby
+   DM" with the tax category for software (standard digital goods). Add two
+   prices to it, leaving tax mode at the account setting (prices exclusive of
+   tax):
+   - a **recurring** price: **CAD 10.00**, billed **monthly**, no trial. Its id
+     (`pri_…`) is `PADDLE_PRICE_ID`;
+   - a **one-time** price: **CAD 10.00**, named "One month, sponsored", with
+     quantity 1 to 12. Its id is `PADDLE_SPONSOR_PRICE_ID` (leave it unset to
+     turn sponsorships off). Libby logs a warning if the two prices differ.
+2. **Default payment link.** In **Checkout › Checkout settings**, set the
+   default payment link to a page on Libby's domain (for example
+   `https://<your domain>/run-a-game`). Paddle needs it before checkout opens.
+3. **Domain approval (live only).** In **My account › Settings › Website
+   approval**, have Libby's domain approved. The sandbox opens checkout on any
+   domain, `localhost` included.
+4. **API key.** In **Developer tools › Authentication**, create an API key
+   with these permissions: prices (read), transactions (read), subscriptions
+   (read and write), customers (read) and customer portal sessions (write). It
+   is `PADDLE_API_KEY` (`pdl_sdbx_apikey_…` in the sandbox).
+5. **Client-side token.** On the same page, create a client-side token. It is
+   `PADDLE_CLIENT_TOKEN` (`test_…` in the sandbox). Paddle.js uses it in the
+   browser, where it is safe to show.
+6. **Webhook.** In **Developer tools › Notifications**, add a destination
+   with the URL `<ORIGIN>/billing/webhook` and these events:
+   `subscription.created`, `subscription.updated`, `subscription.canceled`,
+   `subscription.past_due` and `transaction.completed`. Its secret key
+   (`pdl_ntfset_…`) is `PADDLE_WEBHOOK_SECRET`.
+7. **7-day grace.** In **Retain › Payment recovery**, set the recovery window
+   to 7 days and the subscription status after it to **Canceled**.
+8. The **customer portal** needs no setup. Refunds use Paddle's defaults; a
+   refund doesn't take back sponsored months, so an admin takes them back on
+   the Members page.
+
+Paddle can't reach `localhost`, so to receive sandbox webhooks locally,
+expose the dev server with a tunnel and point the destination at it. Paddle's
+**Developer tools › Simulations** sends test events.
 
 **Admin › Failures** lists sessions in every campaign that failed, finished
 with gaps in the transcript, or stopped making progress, with the reason, the
@@ -238,6 +327,22 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 A client sending a body slowly can hold a web connection open for up to
 `REQUEST_TIMEOUT`, on any route. Lower it if nobody uploads sessions, or put a
 reverse proxy with its own body timeouts in front of the web service.
+
+### DM access and billing
+
+All optional. Billing is on only when the first four are set; setting some
+but not all of them stops the web app at startup.
+
+| Variable                  | Used by      | Description                                                                                               |
+| ------------------------- | ------------ | --------------------------------------------------------------------------------------------------------- |
+| `PADDLE_API_KEY`          | web          | Paddle API key (`pdl_sdbx_apikey_…` in the sandbox); billing is off unless the first four are set         |
+| `PADDLE_CLIENT_TOKEN`     | web          | Paddle.js client-side token (`test_…` in the sandbox)                                                     |
+| `PADDLE_WEBHOOK_SECRET`   | web          | Secret key of the `<ORIGIN>/billing/webhook` notification destination                                     |
+| `PADDLE_PRICE_ID`         | web, discord | Recurring price a DM subscribes to (CAD 10.00 monthly); set, it turns billing on                          |
+| `PADDLE_SPONSOR_PRICE_ID` | web          | One-time price for one month of credit; unset turns sponsorships off                                      |
+| `PADDLE_ENVIRONMENT`      | web          | `sandbox` (default) or `production`; must match the key and token                                         |
+| `PADDLE_API_BASE`         | web          | Override the Paddle API origin (a mock, tests)                                                            |
+| `DM_TRIAL_SESSIONS`       | web, discord | Free sessions a new DM may run before paying; unset or `0` turns the trial off, as does billing being off |
 
 ### Audio and processing
 

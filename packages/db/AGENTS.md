@@ -293,6 +293,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `ai-settings.ts` — AI providers and per-job model assignments (defaults and
   campaign overrides), and `resolveAiModel`, which picks a job's model for a
   campaign and decrypts the provider's key.
+- `users.ts` / `billing.ts` / `dm-access.ts` — DM access, the session trial,
+  subscription mirroring and webhook dedupe, and admin/sponsor grants (see
+  the data model notes).
 - `admin-ids.ts` — parses `ADMIN_DISCORD_IDS`, the Discord users the web app
   makes admins at sign-in.
 - `admin-roles.ts` — site admin grants at sign-in and removals from the
@@ -484,8 +487,22 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   id order first, so two admins removing each other at once can't leave none.
   Every grant and removal adds a row to `admin_role_changes` (whom, actor,
   action, source: `env`, `dev_sign_in` or `admin_page`, time).
-- `users.subscription_status` gates campaign creation for non-admins
-  (`canCreateCampaigns`: admin or `active`); admins set it on the admin page.
+- DM access (`users.ts`: `hasDmAccess` / `hasDmAccessSql`, the one rule):
+  admin, `users.dm_free_access_since`, `users.dm_credit_until` in the
+  future, or `subscription_status` in `DM_SUBSCRIPTION_STATUSES`. Without
+  it a DM may still run `DM_TRIAL_SESSIONS` trial sessions
+  (`trialSessionsUsedSql`: sessions in campaigns they DM that haven't
+  failed, plus `dm_trial_sessions_deleted`, which `deleteSession` bumps so a
+  deleted session keeps its slot). `getCampaignDmState` (`billing.ts`) says whether a campaign can
+  start sessions and, if not, why it is paused; `/start`, uploads and Ask
+  Libby check it. The subscription columns only mirror the billing provider
+  (written by `applySubscriptionSnapshot`, newest fetch wins); admin grants
+  and sponsored months go through `dm-access.ts`, which writes the
+  `dm_access_grants` audit trail. Credit stacks from the later of now,
+  existing credit and the paid period's end; a sponsored grant is unique by
+  checkout id. `billing_events` dedupes webhook deliveries.
+  Migration 0051 gave every DM of an existing campaign indefinite free
+  access, with a `grandfathered` audit row.
 - A clip whose audio was never saved, or that Whisper gave up on, is a gap,
   not a failure: the barrier moves on once every clip is terminal and fails
   the run only when no clip was transcribed. The transcript artifact lists

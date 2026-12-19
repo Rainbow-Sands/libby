@@ -5,6 +5,7 @@ import {
   getCampaignDetail,
   getLatestRunErrors,
   getWorldProgress,
+  getCampaignDmState,
   getWorldSummary,
   listWorldSessions,
   nameKey,
@@ -15,15 +16,17 @@ import { getBotInviteUrl } from "$lib/server/discord";
 import { describeSessionFailure, failureNeedsRetryableClips } from "$lib/server/session-failure";
 import { emptyWorldNote } from "$lib/server/world-empty";
 import { hasRecordedSession } from "$lib/sessions";
+import { campaignStanding } from "$lib/server/campaign-standing";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) throw redirect(303, loginHref(url));
 
-  const [access, campaign, world] = await Promise.all([
+  const [access, campaign, world, dmState] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),
     getCampaignDetail(params.id),
     getWorldSummary(params.id),
+    getCampaignDmState(params.id),
   ]);
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
   if (!campaign) throw error(404, "Campaign not found.");
@@ -93,7 +96,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   return {
     campaign,
     failures,
-    canIngest: access.isMember,
+    canIngest: access.isMember && dmState.canRun,
+    standing: campaignStanding(dmState, { userId: locals.user.id, isMember: access.isMember }),
     canManage,
     // The DM's get-started steps, until the campaign is linked and recorded.
     botInviteUrl: canManage && (!campaign.linked || !recorded) ? getBotInviteUrl() : null,

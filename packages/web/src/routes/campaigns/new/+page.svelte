@@ -1,8 +1,9 @@
 <script lang="ts">
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
-  import type { ActionData } from "./$types";
+  import { plural } from "$lib/billing";
+  import type { ActionData, PageData } from "./$types";
 
-  let { form }: { form: ActionData } = $props();
+  let { data, form }: { data: PageData; form: ActionData } = $props();
 </script>
 
 <svelte:head><title>New campaign — Libby</title></svelte:head>
@@ -11,6 +12,14 @@
 
 <div class="panel">
   <h1>New campaign</h1>
+
+  {#if data.trial}
+    <p class="trial">
+      You're on Libby's trial: {plural(data.trial.remaining, "free session")} left, across all the
+      campaigns you run. <a href="/run-a-game">Subscribe</a> whenever you like and she won't miss a
+      beat.
+    </p>
+  {/if}
 
   {#if form?.message}
     <p class="form-error" role="alert">{form.message}</p>
@@ -43,6 +52,12 @@
   }
   form p {
     margin: 0;
+  }
+  .trial {
+    background: var(--recap-soft);
+    color: var(--recap);
+    border-radius: 4px;
+    padding: 0.5rem 0.75rem;
   }
   code {
     font-family: var(--font-mono);

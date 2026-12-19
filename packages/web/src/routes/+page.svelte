@@ -15,12 +15,19 @@
     <p class="eyebrow">Keeper of the Mirrorways</p>
     <h1>No campaigns yet</h1>
     <TaperedRule />
-    {#if data.canCreate}
+    {#if data.hasDmAccess}
       <p class="muted">
         Start a campaign and Libby will record its sessions. To join someone else's game, open the
         invite link from their DM.
       </p>
       <p><a class="btn" href="/campaigns/new">New campaign</a></p>
+    {:else if data.billingEnabled}
+      <p class="muted">
+        Libby hasn't shelved any campaigns for you yet. Playing in someone's game? Open the invite
+        link from your DM and Libby will add it here.
+      </p>
+      <p class="muted">Running one yourself? Libby will keep the record while you keep the table.</p>
+      <p><a class="btn" href="/run-a-game">Run a game</a></p>
     {:else}
       <p class="muted">
         You are not in any campaigns yet. Ask your DM for an invite link, and Libby will shelve your
@@ -48,6 +55,8 @@
     <h1>Campaigns</h1>
     {#if data.canCreate}
       <a class="btn quiet" href="/campaigns/new">New campaign</a>
+    {:else if data.billingEnabled}
+      <a class="btn quiet" href="/run-a-game">Run a game</a>
     {/if}
   </div>
   <TaperedRule />

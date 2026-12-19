@@ -1,5 +1,10 @@
 import { cleanContent, type Message } from "discord.js";
-import { getGuildChatCampaigns, isAskAnswer, recordAskAnswers } from "@rainbot/db";
+import {
+  getCampaignDmState,
+  getGuildChatCampaigns,
+  isAskAnswer,
+  recordAskAnswers,
+} from "@rainbot/db";
 import { answerCampaignQuestion } from "@rainbot/worker/chat";
 import { WEB_URL } from "../env.ts";
 import {
@@ -70,6 +75,18 @@ export async function handleAskMessage(message: Message): Promise<void> {
       await reply(
         message,
         `I keep the records of **${campaign.name}** for its members only. Ask its DM for the invite link, then sign in at ${WEB_URL} and I'll gladly help.`,
+      );
+      return;
+    }
+
+    // A paused campaign (its DM's subscription or trial ran out) stays
+    // readable, but answers cost AI time the DM's subscription pays for.
+    const dmState = await getCampaignDmState(campaign.id);
+    if (!dmState.canRun) {
+      const dm = dmState.dm?.username ?? "its DM";
+      await reply(
+        message,
+        `I've closed my reference desk for **${campaign.name}** while its recording is paused. Every page is still on the shelf at ${WEB_URL}/campaigns/${campaign.id}, and I'll answer again as soon as ${dm}'s table is open.`,
       );
       return;
     }

@@ -3,6 +3,7 @@
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import WorldEmptyNote from "$lib/components/WorldEmptyNote.svelte";
+  import CampaignStanding from "$lib/components/CampaignStanding.svelte";
   import { avatarHref, worldPageHref } from "$lib/world";
   import { sessionState, sessionTitle, sessionWaitSummary } from "$lib/sessions";
   import { page } from "$app/state";
@@ -65,6 +66,8 @@
   {#if data.campaign.description}
     <p>{data.campaign.description}</p>
   {/if}
+
+  <CampaignStanding standing={data.standing} campaignId={data.campaign.id} />
 
   {#if data.botInviteUrl}
     <section class="get-started" aria-labelledby="get-started-heading">
