@@ -77,6 +77,7 @@ import { splitTrack } from "./split-track.ts";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
+  ContextOverflowError,
   TranscriptionServerError,
   UnrecoverableTaskError,
 } from "./errors.ts";
@@ -120,6 +121,8 @@ function asError(error: unknown): Error {
 }
 
 function errorMessage(error: Error): string {
+  // A known cause whose message says it all, for admins to read.
+  if (error instanceof ContextOverflowError) return error.message;
   return error.stack || error.message;
 }
 

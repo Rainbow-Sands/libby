@@ -2,7 +2,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { AiBusy, ResolvedAiModel } from "@rainbot/db";
-import { AiServiceUnavailableError, UnrecoverableTaskError } from "./errors.ts";
+import {
+  AiServiceUnavailableError,
+  ContextOverflowError,
+  UnrecoverableTaskError,
+} from "./errors.ts";
 
 // Recap inference against a real local HTTP server, so the AI SDK's own error
 // handling is what gets classified.
@@ -14,7 +18,9 @@ const models = vi.hoisted(() => ({
   titlesFor: null as string | null,
 }));
 
-vi.mock("@rainbot/db", () => ({
+vi.mock("@rainbot/db", async () => ({
+  // The real schema, for a structured request; world.ts needs no database.
+  aliasReferencesSchema: (await import("../../db/src/world.ts")).aliasReferencesSchema,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   aiRequestTimeoutSeconds: () => models.timeoutSeconds,
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
@@ -48,7 +54,7 @@ vi.mock("@rainbot/db", () => ({
   },
 }));
 
-const { generateTitle } = await import("./tasks.ts");
+const { findAliasReferences, generateTitle } = await import("./tasks.ts");
 
 let server: http.Server;
 let status = 503;
@@ -198,6 +204,77 @@ test("the provider's own error reaches the classifier, not the SDK's generic one
   const failure = await title();
   expect(failure).toBeInstanceOf(UnrecoverableTaskError);
   expect((failure as Error).message).toContain("(400)");
+});
+
+// llama.cpp's answer to a prompt bigger than its context.
+const LLAMA_CPP_CONTEXT_OVERFLOW = JSON.stringify({
+  error: {
+    code: 400,
+    message: "the request exceeds the available context size, try increasing it",
+    type: "exceed_context_size_error",
+    n_prompt_tokens: 75528,
+    n_ctx: 32768,
+  },
+});
+
+test("a request too big for the model's context fails at once, naming the model and sizes", async () => {
+  status = 400;
+  body = LLAMA_CPP_CONTEXT_OVERFLOW;
+  models.baseUrl = serverUrl;
+  const failure = await title();
+  expect(failure).toBeInstanceOf(ContextOverflowError);
+  // Unrecoverable: the run fails rather than retrying the same request.
+  expect(failure).toBeInstanceOf(UnrecoverableTaskError);
+  expect(failure).toMatchObject({
+    model: "Home GPU/qwen",
+    contextTokens: 32768,
+    requestTokens: 75528,
+  });
+  expect((failure as Error).message).toBe(
+    "Context overflow on Home GPU/qwen: the request needed 75528 tokens and the model's context holds 32768. Provider said (400): the request exceeds the available context size, try increasing it",
+  );
+});
+
+test("a structured request too big for the model's context fails the same way", async () => {
+  status = 400;
+  body = LLAMA_CPP_CONTEXT_OVERFLOW;
+  models.baseUrl = serverUrl;
+  const page = {
+    id: "page-1",
+    slug: "marla",
+    kind: "npc",
+    content: { name: "Marla", aliases: ["the Captain"] },
+  };
+  const failure = await findAliasReferences("campaign-1", [page] as unknown as Parameters<
+    typeof findAliasReferences
+  >[1]).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(ContextOverflowError);
+  expect(failure).toMatchObject({ contextTokens: 32768, requestTokens: 75528 });
+});
+
+test("an overflow a proxy relays as a 503 fails at once rather than holding the work", async () => {
+  status = 503;
+  body = LLAMA_CPP_CONTEXT_OVERFLOW;
+  models.baseUrl = serverUrl;
+  const failure = await title();
+  expect(failure).toBeInstanceOf(ContextOverflowError);
+  expect(failure).not.toBeInstanceOf(AiServiceUnavailableError);
+});
+
+test("an OpenAI-style context_length_exceeded fails the same way", async () => {
+  status = 400;
+  body = JSON.stringify({
+    error: {
+      message:
+        "This model's maximum context length is 8192 tokens. However, your messages resulted in 9001 tokens.",
+      type: "invalid_request_error",
+      code: "context_length_exceeded",
+    },
+  });
+  models.baseUrl = serverUrl;
+  const failure = await title();
+  expect(failure).toBeInstanceOf(ContextOverflowError);
+  expect(failure).toMatchObject({ contextTokens: 8192, requestTokens: 9001 });
 });
 
 // AI_REQUEST_TIMEOUT_SECONDS reaches the provider's requests: an answer slower

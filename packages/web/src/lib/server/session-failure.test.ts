@@ -19,7 +19,7 @@ describe("describeSessionFailure", () => {
     const fixes: [string, RegExp][] = [
       ["401 Unauthorized", /API key/],
       ["Pick another transcription provider", /take audio/],
-      ["This model's maximum context length is 32768 tokens", /longer context window/],
+      ["This model's maximum context length is 32768 tokens", /larger context window/],
       ["No object generated: response did not match schema", /Switch the recaps model/],
       ["connect ECONNREFUSED 127.0.0.1:8080", /running and reachable/],
     ];
@@ -30,7 +30,74 @@ describe("describeSessionFailure", () => {
     }
     expect(
       describeSessionFailure("This model's maximum context length is 32768 tokens").reason,
-    ).toBe("This session was too long for the AI model Libby used for recaps.");
+    ).toBe(
+      "This session was too long for the AI model Libby writes recaps with: it didn't fit in what the model can read at once.",
+    );
+  });
+
+  describe("a session too long for the model's context", () => {
+    // What the worker's ContextOverflowError stores for llama.cpp's 400.
+    const llamaCpp =
+      "Context overflow on Home GPU/qwen: the request needed 75528 tokens and the model's context holds 32768. Provider said (400): the request exceeds the available context size, try increasing it";
+
+    it("names the model, its context and what the session needed", () => {
+      const failure = describeSessionFailure(llamaCpp);
+      expect(failure.reason).toMatch(/too long for the AI model Libby writes recaps with/);
+      expect(failure.summary).toBe("Libby's recaps model couldn't fit this session");
+      expect(failure.next).toBe(FAILURE_NEXT);
+      expect(failure.recoverable).toBe(true);
+      expect(failure.fix).toEqual({
+        text: "Libby's recaps model, Home GPU/qwen, had room for 32,768 tokens, and this session's request needed 75,528. Pick a recaps model with a larger context window (or give this one more context on its server), then run it again.",
+        href: "/admin/ai",
+        label: "AI providers",
+      });
+    });
+
+    it("says only the sizes the provider gave", () => {
+      expect(
+        describeSessionFailure(
+          "Context overflow on Cloud/gpt: the model's context holds 8192 tokens. Provider said (400): This model's maximum context length is 8192 tokens.",
+        ).fix.text,
+      ).toMatch(
+        /^Libby's recaps model, Cloud\/gpt, had room for 8,192 tokens, and this session's request needed more\./,
+      );
+      expect(
+        describeSessionFailure(
+          "Context overflow on Cloud/claude: the request needed 210000 tokens. Provider said (400): prompt is too long",
+        ).fix.text,
+      ).toMatch(/^Libby's recaps model, Cloud\/claude, couldn't fit the 210,000 tokens/);
+      const unknown = describeSessionFailure(
+        "Context overflow on Box/m: the request did not fit the model's context. Provider said (400): Input is too long for requested model.",
+      ).fix.text;
+      expect(unknown).toMatch(/^Libby's recaps model, Box\/m, couldn't fit this session/);
+      expect(unknown).not.toMatch(/\d/);
+    });
+
+    it("keeps a provider name with a colon whole", () => {
+      expect(
+        describeSessionFailure(
+          "Context overflow on Home: GPU/qwen: the model's context holds 4096 tokens. Provider said (400): the request exceeds the available context size",
+        ).fix.text,
+      ).toMatch(/^Libby's recaps model, Home: GPU\/qwen, had room for 4,096 tokens/);
+    });
+
+    it("leaves a 429 that mentions tokens to the rate-limit reason", () => {
+      expect(
+        describeSessionFailure(
+          "Summarization provider rejected the request (429): Too many tokens, please wait before trying again.",
+        ).summary,
+      ).toBe("Libby was turned away by her busy AI service");
+    });
+
+    it("reads a provider's own words in an error stored before, stack and all", () => {
+      const failure = describeSessionFailure(
+        "UnrecoverableTaskError: Summarization provider rejected the request (400): the request exceeds the available context size, try increasing it\n    at rejectionError (file:///app/packages/worker/src/tasks.ts:401:12)",
+      );
+      expect(failure.summary).toBe("Libby's recaps model couldn't fit this session");
+      expect(failure.fix.text).toBe(
+        "Pick a recaps model with a larger context window, then run it again.",
+      );
+    });
   });
 
   it("never tells an admin to just try again", () => {

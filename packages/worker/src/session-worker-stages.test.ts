@@ -7,6 +7,7 @@ import {
   AiConfigurationError,
   AiServiceUnavailableError,
   TrackSplitStepError,
+  ContextOverflowError,
   UnrecoverableTaskError,
 } from "./errors.ts";
 
@@ -457,6 +458,25 @@ describe("processRun stage loop", () => {
         "run-1",
         expect.stringContaining("sha mismatch"),
       );
+      expect(db.recordProcessingRunError).not.toHaveBeenCalled();
+    });
+
+    it("fails the run at once when the session is too long for the model, storing no stack", async () => {
+      state.run = baseRun({
+        status: "summarizing",
+        generatedTranscriptArtifact: artifactRef("transcript"),
+      });
+      const overflow = new ContextOverflowError(
+        "Home GPU/qwen",
+        { contextTokens: 32768, requestTokens: 75528 },
+        " (400): the request exceeds the available context size, try increasing it",
+      );
+      tasks.summarize.mockRejectedValue(overflow);
+
+      await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+
+      expect(db.failProcessingRun).toHaveBeenCalledWith("run-1", overflow.message);
+      expect(overflow.message).not.toMatch(/\n\s+at /);
       expect(db.recordProcessingRunError).not.toHaveBeenCalled();
     });
 

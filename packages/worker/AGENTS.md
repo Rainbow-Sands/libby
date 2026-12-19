@@ -173,6 +173,17 @@ leak spoilers), which keeps name spellings consistent:
 The ledger and recap use AI SDK structured output with the zod schemas in
 `@rainbot/db`'s `session-notes.ts`.
 
+A request too big for the model's context (llama.cpp's
+`exceed_context_size_error`, OpenAI's `context_length_exceeded`, Anthropic's
+"prompt is too long" and the like; `contextOverflow` in
+`context-overflow.ts` reads them, with the context size and the request's
+tokens when the provider gives them) fails at once as a
+`ContextOverflowError`, an `UnrecoverableTaskError`: sending it again can't
+help. It is checked before outages and busy holds, so an overflow a proxy
+relays as a 503 is not held, and covers errors from inside the stream too. Its message names the model and the sizes, is stored without a stack,
+and is what the web app's `describeSessionFailure` reads to tell admins to
+pick a model with a larger context, then run it again.
+
 ### World updates
 
 After a run completes, the worker enqueues `update-campaign-world`, another
