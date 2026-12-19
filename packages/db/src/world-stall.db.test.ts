@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { enqueueWorldUpdate, startJobQueue } from "./jobs.ts";
 import { getCampaignDetail, getSessionDetail, getSessionProgress } from "./queries.ts";
+import { createRecordingSession } from "./recording.ts";
 import { listStuckWorldUpdates } from "./session-problems.ts";
 import { restartStuckWorldUpdate } from "./stuck-runs.ts";
 import { campaign, session } from "./testing/world-fixtures.ts";
@@ -132,6 +133,29 @@ describe("a held world update on the pages players and DMs see", () => {
     });
   });
 
+  it("stays On hold while another session of the campaign has a run in progress", async () => {
+    const world = await quietWorld();
+    // That run starts the chain again when it ends (worldWaitingSql).
+    await createRecordingSession({
+      id: `rec-${world.campaignId.slice(0, 8)}`,
+      campaignId: world.campaignId,
+      channelId: "channel-1",
+      sessionDir: "/recording",
+    });
+    expect(await listedStuck(world.sessionId)).toBe(false);
+    const { list, page, stream } = await surfaces(world);
+    expect({ list, page, stream }).toEqual({
+      list: { waitingFor: "recaps_no_model", worldStalled: false },
+      page: { waitingFor: "recaps_no_model", worldStalled: false },
+      stream: { waitingFor: "recaps_no_model", worldStalled: false },
+    });
+    // The world index names the running session as what the chain waits on.
+    expect((await getWorldProgress(world.campaignId)).writing).toMatchObject({
+      stalled: false,
+      blockedBy: { reason: "active-run" },
+    });
+  });
+
   it("goes back On hold once an admin restarts it", async () => {
     const world = await quietWorld();
     expect(await surfaces(world)).toEqual(everywhere(null, true));
@@ -139,9 +163,8 @@ describe("a held world update on the pages players and DMs see", () => {
     expect(await restartStuckWorldUpdate(world.sessionId, stuck!.at.getTime())).toMatchObject({
       kind: "restarted",
     });
-    // The memo keeps an answer for a minute; forget it, as a minute passing
-    // would.
-    lostWorldJobs.clear();
+    // The restart touches the update, so it is no longer quiet: every page
+    // drops the stall at once, whatever the memo still holds.
     expect(await listedStuck(world.sessionId)).toBe(false);
     expect(await surfaces(world)).toEqual(everywhere("recaps_no_model", false));
   });

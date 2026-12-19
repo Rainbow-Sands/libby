@@ -204,7 +204,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `withWorldStalls` gives `getCampaignDetail`, `getSessionDetail` and
   `getSessionProgress` a `worldStalled` flag, with `waitingFor` null when
   set, and `getWorldProgress`' `writing.stalled` follows the same rule.
-  Tests clear the memo in `db-setup.ts`. `world-stall.db.test.ts` pins every
+  Like `lostHolds`, a world job that comes back without the update changing
+  reaches the pages within a minute; a restart touches the update, so it
+  clears at once. Tests clear the memo in `db-setup.ts`.
+  `world-stall.db.test.ts` pins every
   path against `listStuckWorldUpdates`.
 - `world-chain-sql.ts` — `laterSessionApplied`, shared by `world-store.ts`
   and session-problems.ts without an import cycle.
