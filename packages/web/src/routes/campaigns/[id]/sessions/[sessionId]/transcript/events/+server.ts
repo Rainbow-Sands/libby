@@ -50,7 +50,8 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
 
   const sinceParam = url.searchParams.get("since");
   const since = sinceParam ? new Date(sinceParam) : undefined;
-  if (since && Number.isNaN(since.getTime())) throw error(400, "Invalid since.");
+  if (since && Number.isNaN(since.getTime()))
+    throw error(400, "Libby couldn't tell where this transcript left off. Reload the page.");
 
   let cancelled = false;
   const stream = new ReadableStream<Uint8Array>({

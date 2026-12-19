@@ -22,16 +22,19 @@
     <p class="eyebrow">Keeper of the Mirrorways</p>
     <h1>No campaigns yet</h1>
     <TaperedRule />
-    <p class="muted">
-      You are not in any campaigns. Ask your Dungeon Master for an invite link, and your campaigns
-      will appear here.
-    </p>
     {#if data.canCreate}
+      <p class="muted">
+        Start a campaign and Libby will record its sessions. To join someone else's game, open the
+        invite link from their DM.
+      </p>
       <p><a class="btn" href="/campaigns/new">New campaign</a></p>
     {:else}
       <p class="muted">
-        Want to run a game? Libby keeps a short list of Dungeon Masters for now. Ask whoever set
-        Libby up to add you.
+        You are not in any campaigns yet. Ask your DM for an invite link, and Libby will shelve your
+        campaigns here.
+      </p>
+      <p class="muted">
+        Want to run a game? Libby is only taking on a few Dungeon Masters for now.
       </p>
     {/if}
   </div>

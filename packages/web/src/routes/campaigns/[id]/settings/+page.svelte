@@ -54,7 +54,7 @@
     </p>
   {:else}
     <p>
-      Not linked to a Discord server. To record sessions with the Discord bot, run
+      Not linked to a Discord server. To have Libby record sessions in Discord, run
       <code>/link-campaign</code> in your server and pick this campaign.
     </p>
   {/if}
@@ -69,14 +69,14 @@
         {AI_JOB_LABELS[job].name}:
         {#if model}
           <strong>{model.providerName} · {model.model}</strong>
-          <span class="muted">{model.overridden ? "(set by an admin for this campaign)" : "(server default)"}</span>
+          <span class="muted">{model.overridden ? "(chosen for this campaign)" : "(Libby's default)"}</span>
         {:else}
           <span class="muted">not set up yet</span>
         {/if}
       </li>
     {/each}
   </ul>
-  <p class="muted">Only an admin can change these.</p>
+  <p class="muted">Libby chooses these models, so they can't be changed here.</p>
 </div>
 
 <style>

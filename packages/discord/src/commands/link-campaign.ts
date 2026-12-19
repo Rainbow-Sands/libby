@@ -73,7 +73,11 @@ export const linkCampaign = {
       });
     } catch (err) {
       console.error("[link-campaign] failed to link campaign:", err);
-      await interaction.reply(privately("Failed to link the campaign."));
+      await interaction.reply(
+        privately(
+          "Libby couldn't link the campaign and is looking into it. Try `/link-campaign` again in a moment.",
+        ),
+      );
       return;
     }
 

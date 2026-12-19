@@ -56,7 +56,11 @@ export const addPlayer = {
       });
     } catch (err) {
       console.error("[add-player] failed to add player:", err);
-      await interaction.reply(privately("Failed to add the player."));
+      await interaction.reply(
+        privately(
+          "Libby couldn't add the player and is looking into it. Try `/add-player` again in a moment.",
+        ),
+      );
       return;
     }
 

@@ -26,7 +26,7 @@
       <textarea class="input" name="description" rows="3">{form?.description ?? ""}</textarea>
     </label>
     <p class="muted">
-      You'll be the DM. Next you can invite your players. To record with the Discord bot, run
+      You'll be the DM. Next you can invite your players. To have Libby record sessions in Discord, run
       <code>/link-campaign</code> in your server.
     </p>
     <div>

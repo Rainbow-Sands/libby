@@ -11,7 +11,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   const storedState = cookies.get("oauth_state");
 
   if (!code || !state || !storedState || state !== storedState) {
-    throw error(400, "Invalid OAuth state.");
+    throw error(400, "Libby couldn't finish signing you in. Log in with Discord again.");
   }
   cookies.delete("oauth_state", { path: "/" });
 
