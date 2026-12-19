@@ -31,6 +31,9 @@ WORKDIR /app
 # default that deployments may override.
 ENV NODE_ENV=production BODY_SIZE_LIMIT=10G
 COPY --from=builder /app/deploy/node_modules ./node_modules
-COPY --from=builder /app/packages/web/build ./
+COPY --from=builder /app/packages/web/build ./build
+# server.js starts build/index.js with a request timeout long enough for an
+# upload (REQUEST_TIMEOUT); see the file.
+COPY --from=builder /app/packages/web/server.js /app/packages/web/request-timeout.js ./
 EXPOSE 3000
-CMD ["node", "index.js"]
+CMD ["node", "server.js"]
