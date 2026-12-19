@@ -143,6 +143,45 @@ describe("searchSession", () => {
   });
 });
 
+describe("searchSession: ranking notes", () => {
+  it("puts entries named after the term ahead of ones that only mention it", () => {
+    const named = searchableSession(
+      session(6, "Crowded"),
+      {
+        ledger: {
+          ...EMPTY_LEDGER,
+          entities: [
+            {
+              name: "Thessaly Rook",
+              kind: "character",
+              heardAs: [],
+              firstSeenThisSession: true,
+              note: "Questions Venn about his past.",
+              at: "0:00:00",
+            },
+            {
+              name: "Magister Fen",
+              kind: "npc",
+              heardAs: ["Venn"],
+              firstSeenThisSession: true,
+              note: "Keeper of the inn.",
+              at: "0:09:00",
+            },
+          ],
+          events: [{ at: "0:01:00", summary: "They hear of Venn at the docks." }],
+          quotes: [
+            { speaker: "Magister Venn", text: "Welcome.", context: "Greeting.", at: "0:09:10" },
+          ],
+        },
+        detailedRecord: null,
+        transcript: null,
+      },
+      CAST,
+    );
+    expect(searchSession(named, "venn").notes.map((hit) => hit.seconds)).toEqual([540, 550, 0, 60]);
+  });
+});
+
 describe("formatCampaignSearch", () => {
   it("lists matches oldest session first, each written as a citation", () => {
     const result = formatCampaignSearch([older, first], "Venn|Fen");

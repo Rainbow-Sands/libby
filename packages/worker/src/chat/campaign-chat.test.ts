@@ -178,7 +178,7 @@ describe("campaignChatSystem: grounding", () => {
   });
 });
 
-function session(number: number): WorldSession {
+function worldSession(number: number): WorldSession {
   return {
     id: `s${number}`,
     number,
@@ -214,14 +214,14 @@ const call = { toolCallId: "call-1", messages: [], context: {} };
 
 describe("campaignReadTools", () => {
   // Session 3 is after the as-of bound, so it is not among the sources.
-  const sessions = [session(1), session(2)];
+  const sessions = [worldSession(1), worldSession(2)];
   const said: Record<string, string> = {
     s1: "Venn pours the tea.",
     s2: "Nobody mentions him.",
     s3: "Venn betrays you.",
   };
   const loadSession = vi.fn(async (id: string) => {
-    const found = [...sessions, session(3)].find((candidate) => candidate.id === id);
+    const found = [...sessions, worldSession(3)].find((candidate) => candidate.id === id);
     return found ? sessionMaterial(found, said[id]!) : null;
   });
   const tools = campaignReadTools({

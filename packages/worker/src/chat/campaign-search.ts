@@ -127,36 +127,50 @@ function matches(text: string, terms: string[]): boolean {
   return terms.some((term) => haystack.includes(term));
 }
 
-// The ledger entries that mention a term, as one line each.
+// The ledger entries that mention a term, as one line each. Entries named
+// after it (an entity, thread, item or quote's speaker) come first, so the
+// person or thing asked about isn't crowded out by everything that mentions
+// them; each group is in session order.
 function ledgerHits(
   ledger: SessionLedger,
   terms: string[],
 ): { seconds: number | null; text: string }[] {
-  const hits: { seconds: number | null; text: string }[] = [];
-  const add = (at: string | null, text: string, searched = text) => {
-    if (matches(searched, terms)) hits.push({ seconds: parseElapsed(at), text });
+  const hits: { seconds: number | null; text: string; named: boolean }[] = [];
+  const add = (at: string | null, text: string, names: string[] = []) => {
+    if (!matches(text, terms)) return;
+    const named = names.some((name) => matches(name, terms));
+    hits.push({ seconds: parseElapsed(at), text, named });
   };
   for (const entity of ledger.entities) {
     const first = entity.firstSeenThisSession ? ", first appears this session" : "";
     const also = entity.heardAs.length ? `; also heard as ${entity.heardAs.join(", ")}` : "";
-    add(entity.at, `${entity.name} (${entity.kind}${first}${also}): ${entity.note}`);
+    add(entity.at, `${entity.name} (${entity.kind}${first}${also}): ${entity.note}`, [
+      entity.name,
+      ...entity.heardAs,
+    ]);
   }
   for (const event of ledger.events) add(event.at, `Event: ${event.summary}`);
   for (const thread of ledger.threads) {
-    add(thread.at, `Thread "${thread.title}" (${thread.status}): ${thread.note}`);
+    add(thread.at, `Thread "${thread.title}" (${thread.status}): ${thread.note}`, [thread.title]);
   }
   for (const item of ledger.loot) {
     add(
       item.at,
       `Loot: ${item.item}${item.holder ? `, held by ${item.holder}` : ""}. ${item.note}`,
+      [item.item],
     );
   }
   for (const quote of ledger.quotes) {
-    add(quote.at, `${quote.speaker} said "${quote.text}" (${quote.context})`);
+    add(quote.at, `${quote.speaker} said "${quote.text}" (${quote.context})`, [quote.speaker]);
   }
   for (const ruling of ledger.rulings) add(ruling.at, `Ruling: ${ruling.ruling}`);
   add(null, `Where they left off: ${ledger.leftOff}`);
-  return hits.toSorted((a, b) => (a.seconds ?? Infinity) - (b.seconds ?? Infinity));
+  return hits
+    .toSorted(
+      (a, b) =>
+        Number(b.named) - Number(a.named) || (a.seconds ?? Infinity) - (b.seconds ?? Infinity),
+    )
+    .map(({ seconds, text }) => ({ seconds, text }));
 }
 
 // One session's matches: its notes (ledger, or an older detailed record's
