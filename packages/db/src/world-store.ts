@@ -249,6 +249,7 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       .select({ id: sessions.id })
       .from(sessions)
       .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.activeRunId)))
+      .orderBy(asc(sessions.startedAt))
       .limit(1),
     worldVersion(db, campaignId),
   ]);

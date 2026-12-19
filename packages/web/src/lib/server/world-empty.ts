@@ -1,5 +1,4 @@
 import type { AiWaitReason, WorldProgress } from "@rainbot/db";
-import { FAILURE_NEXT } from "./session-failure.ts";
 
 // A piece of the world index's empty-state text: words, or a link to a session.
 export type EmptyWorldPart = string | { sessionId: string; label: string; tab?: "world" };
@@ -16,9 +15,12 @@ const FILLS_IN = "The world fills in as sessions are recapped.";
 // What the world index says while it has no pages, true to where the world
 // chain is (getWorldProgress): writing its first session, held, failed, or
 // waiting for a session to be recapped. A failed update doesn't stop the
-// chain, so Libby says later sessions still add pages, and the failure says
-// FAILURE_NEXT like every other failure. Only a site admin can retry one (Retry world update, in the
-// session menu), so only they hear about it.
+// chain, so Libby says later sessions still add pages. Like the World changes
+// tab's WORLD_UPDATE_FAILED_TEXT, a failed update promises nothing and never
+// says anyone is looking into it: only a recap rewrite or a site admin's
+// Retry world update (in the session menu) puts it back, so only admins hear
+// about the retry. That constant speaks of "this session", so the index keeps
+// its own sentence naming the session.
 export function emptyWorldNote(input: {
   progress: WorldProgress;
   // Each session's number, by id (listWorldSessions).
@@ -47,11 +49,11 @@ export function emptyWorldNote(input: {
     const names = joinParts(failed.map((update) => session(update.sessionId, "world")));
     lines.push(
       writing
-        ? ["Libby couldn't add ", ...names, ` to the world. ${FAILURE_NEXT}`]
+        ? ["Libby couldn't add ", ...names, " to the world."]
         : [
             "Libby couldn't add ",
             ...names,
-            ` to the world, so it has no pages yet. ${FAILURE_NEXT} Sessions recapped from here on will still add theirs.`,
+            " to the world, so it has no pages yet. Sessions recapped from here on will still add theirs.",
           ],
     );
   }
@@ -86,7 +88,9 @@ export function emptyWorldNote(input: {
 
 // The chain writes nothing while a session has a run in progress, and stops
 // at a session from before ledgers until a recap backfill gives it one
-// (getWorldProgress's blockedBy, following nextWorldStep).
+// (getWorldProgress's blockedBy, following nextWorldStep). A backfill only
+// starts when someone runs it (backfill-recaps), so that line promises no
+// time.
 function blockedLine(
   first: EmptyWorldPart,
   firstId: string,
@@ -99,7 +103,7 @@ function blockedLine(
   }
   return blockedBy.reason === "active-run"
     ? [...lead, " once she finishes its recap."]
-    : [...lead, " once it is recapped."];
+    : ["Libby needs a recap of ", first, " before she can write the first pages from it."];
 }
 
 // The first session is held until the AI settings are fixed or its provider
