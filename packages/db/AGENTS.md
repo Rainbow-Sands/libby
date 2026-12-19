@@ -216,9 +216,17 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `withWorldStalls` gives `getCampaignDetail`, `getSessionDetail` and
   `getSessionProgress` a `worldStalled` flag, with `waitingFor` null when
   set, and `getWorldProgress`' `writing.stalled` follows the same rule.
+  `getWorldProgress`' `writing.stopped` does the same for a chain stopped at
+  a session with no world update (the `not-started` and `needs-recap`
+  stages): `quietWorldHeadSql` (session-problems.ts, shared with the
+  listing) is read with the head, and only a quiet head costs the same
+  memo's lookup. It carries the stage, whether an admin marked it handled,
+  and whether the session has a recap and a transcript.
   Like `lostHolds`, a world job that comes back without the update changing
   reaches the pages within a minute; a restart touches the update, so it
-  clears at once. Tests clear the memo in `db-setup.ts`.
+  clears at once. A restart at a head with no update touches nothing, so
+  `restartStuckWorldUpdate` forgets the campaign's memo entry once its job
+  commits (`LostHoldMemo.forget`). Tests clear the memo in `db-setup.ts`.
   `world-stall.db.test.ts` pins every
   path against `listStuckWorldUpdates`.
 - `world-chain-sql.ts` — `laterSessionApplied`, shared by `world-store.ts`

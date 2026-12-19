@@ -46,6 +46,33 @@ export async function session(
   return id;
 }
 
+// A finished session whose run ended `hoursAgo` hours back, with a current
+// transcript (and a ledger unless it is from before ledgers), and no world
+// update: the world chain stops here when the job that should take it next
+// was lost, or, for a session from before ledgers, on purpose until its
+// recap is rewritten.
+export async function unstartedSession(
+  campaignId: string,
+  daysAgo: number,
+  options: { ledger?: boolean; hoursAgo?: number } = {},
+) {
+  const sessionId = await session(campaignId, daysAgo);
+  const runId = randomUUID();
+  const ended = sql`(now() at time zone 'UTC') - make_interval(hours => ${options.hoursAgo ?? 3})`;
+  await db.execute(sql`
+    insert into processing_runs (id, session_id, kind, status, created_at, updated_at, finished_at)
+    values (${runId}, ${sessionId}, 'recording', 'done', ${ended}, ${ended}, ${ended})`);
+  const kinds = options.ledger === false ? ["transcript"] : ["transcript", "session_ledger"];
+  for (const kind of kinds) {
+    await db.execute(sql`
+      insert into session_artifacts (session_id, generated_by_run_id, kind, bucket, object_key,
+        content_type, byte_size, sha256, is_current)
+      values (${sessionId}, ${runId}, ${kind}, 'artifacts', ${`${sessionId}/${kind}.json`},
+        'application/json', 1, ${"0".repeat(64)}, true)`);
+  }
+  return { sessionId, runId };
+}
+
 // Writes a session's world update as the worker does, from the world as it
 // stands.
 export async function record(

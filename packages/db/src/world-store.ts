@@ -19,11 +19,12 @@ import { utcClockTimestamp } from "./clock.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
 import { newestRunFailed } from "./run-failure.ts";
-import { quietPendingWorldUpdateSql } from "./session-problems.ts";
+import { quietPendingWorldUpdateSql, quietWorldHeadSql } from "./session-problems.ts";
 import { listEarlierRetiredNames } from "./spelling-fixes.ts";
 import type { CampaignCastMember } from "./queries.ts";
 import {
   campaigns,
+  handledWorldHeads,
   sessionArtifacts,
   sessions,
   users,
@@ -570,15 +571,35 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
 // nextWorldStep: nothing is written while any session of the campaign has a
 // run in progress ("active-run", naming that session), and a session from
 // before ledgers waits for a recap backfill ("needs-recap", naming itself).
+// stopped is set when the session has no world update and the failures page
+// lists the chain stuck there (listStuckWorldUpdates' "not-started" and
+// "needs-recap" stages: quietWorldHeadSql, then no live world or backfill job
+// through the same memo as stalled): nothing is writing it, whatever
+// blockedBy says. Like stalled, the memo's answer is kept for a minute
+// (lostWorldJobs), so either may briefly disagree with /admin/failures when a
+// world job comes or goes without the chain moving; an admin's restart
+// clears it at once.
 export interface WorldProgress {
   writing: {
     sessionId: string;
     waitingFor: AiWaitReason | null;
     stalled: boolean;
     blockedBy: { sessionId: string; reason: "active-run" | "needs-recap" } | null;
+    stopped: WorldHeadStop | null;
   } | null;
   failed: { sessionId: string; retry: WorldUpdateRetry }[];
   unfinishedSessionId: string | null;
+}
+
+export interface WorldHeadStop {
+  stage: "not-started" | "needs-recap";
+  // An admin marked this "needs-recap" stop handled (markWorldHeadHandled),
+  // leaving it as it is. Never set for "not-started".
+  handled: boolean;
+  // What of the session is there to keep: a recap (sectioned or from before
+  // recaps were sectioned) and a current transcript.
+  hasRecap: boolean;
+  hasTranscript: boolean;
 }
 
 const currentArtifact = (kind: SessionArtifactKind) => sql<boolean>`exists (
@@ -596,6 +617,13 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
         waitingFor: worldUpdates.waitingFor,
         // Null without a world update (left join).
         worldStall: sql<boolean | null>`${quietPendingWorldUpdateSql()}`,
+        headStall: quietWorldHeadSql(sessions.id, sql`${campaignId}`),
+        headHandled: sql<boolean>`exists (
+          select 1 from ${handledWorldHeads}
+          where ${handledWorldHeads.campaignId} = ${campaignId}
+            and ${handledWorldHeads.sessionId} = ${sessions.id}
+        )`,
+        hasRecapText: sql<boolean>`(${sessions.recap} is not null or ${sessions.recapSections} is not null)`,
         hasLedger: currentArtifact("session_ledger"),
         hasTranscript: currentArtifact("transcript"),
         hasRecap: sql<boolean>`${sessions.recapSections} is not null`,
@@ -632,10 +660,24 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       : null;
   // Only a quiet pending update costs a look at the job table, through the
   // same memo as the session pages.
-  const stalled =
-    candidate?.worldStall === true && !blockedBy
+  // Likewise a quiet stop at a session with no world update (which means no
+  // run is in progress, so blockedBy is at most its own "needs-recap").
+  const lookup =
+    (candidate?.worldStall === true && !blockedBy) || candidate?.headStall === true
       ? (await stalledWorldCampaigns([campaignId])).has(campaignId)
       : false;
+  const stalled = candidate?.worldStall === true && !blockedBy && lookup;
+  const stage =
+    candidate && candidateStep(candidate) === "needs-recap" ? "needs-recap" : "not-started";
+  const stopped: WorldHeadStop | null =
+    candidate?.headStall === true && lookup
+      ? {
+          stage,
+          handled: stage === "needs-recap" && candidate.headHandled,
+          hasRecap: candidate.hasRecapText,
+          hasTranscript: candidate.hasTranscript,
+        }
+      : null;
   return {
     writing: candidate
       ? {
@@ -643,6 +685,7 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
           waitingFor: stalled ? null : candidate.waitingFor,
           stalled,
           blockedBy,
+          stopped,
         }
       : null,
     failed,

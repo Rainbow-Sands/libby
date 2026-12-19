@@ -95,7 +95,13 @@ for workspace-wide conventions.
   to the world yet, not "still updating"; the campaign list says
   `WORLD_STALLED_SUMMARY`, and the empty world's note (`emptyWorldNote`)
   says Libby stopped partway through the first pages, is looking into it,
-  and that the session's recap and transcript are safe.
+  and that the session's recap and transcript are safe. A chain the failures
+  page lists stopped at a session with no world update
+  (`writing.stopped`) is "stopped before writing the first pages", naming a
+  needed recap rewrite for `needs-recap`, never that Libby is writing; it
+  says only that Libby is aware once an admin marked it handled, calls the
+  recap and transcript safe only when the session has them, and tells site
+  admins the failures page's action for the stage.
 - The session page's ⋯ menu offers the campaign's DM and admins "Delete
   session…": a dialog confirms, listing the world rollback and the Ask Libby
   changes it undoes (or says why Libby can't), and the `delete`

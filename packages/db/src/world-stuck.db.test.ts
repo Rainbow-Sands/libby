@@ -10,7 +10,16 @@ import {
   reopenWorldHead,
 } from "./session-problems.ts";
 import { restartStuckWorldUpdate } from "./stuck-runs.ts";
-import { DM, campaign, noRecap, page, record, session, update } from "./testing/world-fixtures.ts";
+import {
+  DM,
+  campaign,
+  noRecap,
+  page,
+  record,
+  session,
+  unstartedSession,
+  update,
+} from "./testing/world-fixtures.ts";
 import { recordWorldUpdateFailure, waitWorldUpdate } from "./world-store.ts";
 
 // A pending world update, held or retrying, whose campaign's world chain has
@@ -256,33 +265,6 @@ describe("stuck world updates", () => {
     expect(await worldJobs(campaignId)).toHaveLength(0);
   });
 });
-
-// A finished session whose run ended `hoursAgo` hours back, with a current
-// transcript (and a ledger unless it is from before ledgers), and no world
-// update: the world chain stops here when the job that should take it next
-// was lost, or, for a session from before ledgers, on purpose until its
-// recap is rewritten.
-async function unstartedSession(
-  campaignId: string,
-  daysAgo: number,
-  options: { ledger?: boolean; hoursAgo?: number } = {},
-) {
-  const sessionId = await session(campaignId, daysAgo);
-  const runId = randomUUID();
-  const ended = sql`(now() at time zone 'UTC') - make_interval(hours => ${options.hoursAgo ?? 3})`;
-  await db.execute(sql`
-    insert into processing_runs (id, session_id, kind, status, created_at, updated_at, finished_at)
-    values (${runId}, ${sessionId}, 'recording', 'done', ${ended}, ${ended}, ${ended})`);
-  const kinds = options.ledger === false ? ["transcript"] : ["transcript", "session_ledger"];
-  for (const kind of kinds) {
-    await db.execute(sql`
-      insert into session_artifacts (session_id, generated_by_run_id, kind, bucket, object_key,
-        content_type, byte_size, sha256, is_current)
-      values (${sessionId}, ${runId}, ${kind}, 'artifacts', ${`${sessionId}/${kind}.json`},
-        'application/json', 1, ${"0".repeat(64)}, true)`);
-  }
-  return { sessionId, runId };
-}
 
 describe("a world chain stopped at a session with no world update", () => {
   it("is listed by that session, counted once, and restarts the chain there", async () => {

@@ -331,7 +331,13 @@ describe("recordWorldUpdate after a retry", () => {
 describe("getWorldProgress", () => {
   it("names the next session the world writes, oldest first", async () => {
     expect(await getWorldProgress(campaignId)).toEqual({
-      writing: { sessionId: "s2", waitingFor: null, stalled: false, blockedBy: null },
+      writing: {
+        sessionId: "s2",
+        waitingFor: null,
+        stalled: false,
+        blockedBy: null,
+        stopped: null,
+      },
       failed: [],
       unfinishedSessionId: null,
     });
@@ -345,6 +351,7 @@ describe("getWorldProgress", () => {
       waitingFor: "recaps_no_model",
       stalled: false,
       blockedBy: null,
+      stopped: null,
     });
   });
 
@@ -352,7 +359,13 @@ describe("getWorldProgress", () => {
     await failS2();
 
     expect(await getWorldProgress(campaignId)).toEqual({
-      writing: { sessionId: "s3", waitingFor: null, stalled: false, blockedBy: null },
+      writing: {
+        sessionId: "s3",
+        waitingFor: null,
+        stalled: false,
+        blockedBy: null,
+        stopped: null,
+      },
       failed: [{ sessionId: "s2", retry: "available" }],
       unfinishedSessionId: null,
     });
@@ -390,6 +403,7 @@ describe("getWorldProgress", () => {
         waitingFor: null,
         stalled: false,
         blockedBy: { sessionId: "s4", reason: "active-run" },
+        stopped: null,
       },
       failed: [],
       unfinishedSessionId: "s4",
@@ -416,6 +430,7 @@ describe("getWorldProgress", () => {
       waitingFor: null,
       stalled: false,
       blockedBy: { sessionId: "s2", reason: "needs-recap" },
+      stopped: null,
     });
   });
 });

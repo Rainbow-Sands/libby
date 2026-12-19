@@ -410,6 +410,7 @@ export {
   waitWorldUpdate,
   setWorldPageAvatar,
   type FailedWorldUpdate,
+  type WorldHeadStop,
   type WorldProgress,
   type RetryWorldUpdateResult,
   type SessionWorldChanges,
