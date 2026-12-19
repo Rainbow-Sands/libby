@@ -239,7 +239,8 @@ function problemsQuery(options: { openOnly: boolean }) {
 // cost passes Postgres's JIT thresholds, and compiling them took seconds
 // against milliseconds of execution. SET LOCAL needs a transaction and lasts
 // only until it ends, so no other query on the connection is affected. The
-// two statements are sent together (pipelined) to save a round trip.
+// transaction costs its BEGIN and COMMIT round trips; the SET and the query
+// are sent together (pipelined), so it costs no third.
 export async function readWithoutJit<T extends Record<string, unknown>>(query: SQL): Promise<T[]> {
   return db.transaction(async (tx) => {
     const [, rows] = await Promise.all([

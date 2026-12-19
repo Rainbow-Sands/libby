@@ -155,26 +155,23 @@ describe("the admin failures queries on a large install", () => {
     ]) {
       const runs = await jobScanRuns(query);
       // The job checks did run (not skipped by an empty seed)...
-      expect(runs).toContain(1);
-      // ...and none of them once per run or world update.
-      expect(Math.max(...runs)).toBe(1);
+      expect(runs.some((count) => count > 0)).toBe(true);
+      // ...and none of them once per run or world update. (A parallel scan
+      // whose leader took no part counts less than once.)
+      expect(Math.max(...runs)).toBeLessThanOrEqual(1);
     }
   });
 
   it("turns JIT off for its own transaction only", async () => {
-    const [inside] = await readWithoutJit<{ jit: string }>(
-      sql`select current_setting('jit') as jit`,
-    );
-    expect(inside?.jit).toBe("off");
-    // Every pooled connection still has the server's setting afterwards.
+    // pg_settings names where a value came from: SET and SET LOCAL show as
+    // "session", whatever the server's own setting is.
+    const jit = sql`select setting, source from pg_settings where name = 'jit'`;
+    const [inside] = await readWithoutJit<{ setting: string; source: string }>(jit);
+    expect(inside).toEqual({ setting: "off", source: "session" });
+    // Afterwards no pooled connection keeps it (a plain SET would).
     const outside = await Promise.all(
-      Array.from({ length: 10 }, () =>
-        db.execute<{ jit: string }>(sql`select current_setting('jit') as jit`),
-      ),
+      Array.from({ length: 10 }, () => db.execute<{ setting: string; source: string }>(jit)),
     );
-    const server = await db.execute<{ jit: string }>(
-      sql`select reset_val as jit from pg_settings where name = 'jit'`,
-    );
-    for (const [row] of outside) expect(row?.jit).toBe(server[0]?.jit);
+    for (const [row] of outside) expect(row?.source).not.toBe("session");
   });
 });
