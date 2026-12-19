@@ -9,7 +9,16 @@ import {
   type TrackClip,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
-import { CUT_CONCURRENCY, cutClip, ffmpeg, forEachLimit, paddedSpan, toWav } from "./clip-audio.ts";
+import {
+  CUT_CONCURRENCY,
+  cutClip,
+  ffmpeg,
+  FfmpegError,
+  forEachLimit,
+  paddedSpan,
+  toWav,
+} from "./clip-audio.ts";
+import { TrackSplitStepError, UnrecoverableTaskError } from "./errors.ts";
 import { parseSilences, silenceDetectFilter, speechSpans } from "./silence.ts";
 
 // 16 kHz mono 16-bit samples, as toWav writes them.
@@ -17,6 +26,22 @@ const WAV_BYTES_PER_SECOND = 16_000 * 2;
 const WAV_HEADER_BYTES = 44;
 // The shortest sound kept as speech.
 export const TRACK_MIN_SPEECH_SECONDS = 0.15;
+
+// Only a track ffmpeg read to the end and refused is unrecoverable (a gap at
+// once). Every other ffmpeg failure, a killed process or a full disk while
+// decoding included, is retried.
+async function retryableStep<T>(
+  step: "decode" | "silencedetect" | "cut",
+  work: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (step === "decode" && error instanceof FfmpegError && error.mediaFailure) throw error;
+    if (error instanceof UnrecoverableTaskError) throw new TrackSplitStepError(step, error);
+    throw error;
+  }
+}
 
 // Cuts one uploaded per-player track into speech clips and hands them to the
 // usual transcription jobs, each dated by where it starts in the track, so
@@ -37,14 +62,16 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     );
     await getAudioStorage().downloadFile(target.audioObjectKey, original);
     const wav = path.join(directory, "audio.wav");
-    await toWav(original, wav);
+    await retryableStep("decode", () => toWav(original, wav));
     await rm(original);
 
     const duration = Math.max(
       0,
       ((await stat(wav)).size - WAV_HEADER_BYTES) / WAV_BYTES_PER_SECOND,
     );
-    const log = await ffmpeg(["-i", wav, "-af", silenceDetectFilter(), "-f", "null", "-"], "info");
+    const log = await retryableStep("silencedetect", () =>
+      ffmpeg(["-i", wav, "-af", silenceDetectFilter(), "-f", "null", "-"], "info"),
+    );
     const turns = speechSpans(parseSilences(log, duration), duration).map((span) => ({
       ...span,
       speaker: target.userId,
@@ -67,7 +94,7 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     await forEachLimit(clips, CUT_CONCURRENCY, async (clip) => {
       signal?.throwIfAborted();
       const file = path.join(directory, `${clip.segmentId}.ogg`);
-      await cutClip(wav, clip, file);
+      await retryableStep("cut", () => cutClip(wav, clip, file));
       const objectKey = audioObjectKey(target.sessionId, clip.segmentId, file);
       await getAudioStorage().uploadFile(objectKey, file, "audio/ogg");
       await rm(file);

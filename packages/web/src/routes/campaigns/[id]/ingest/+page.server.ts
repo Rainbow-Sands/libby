@@ -98,7 +98,10 @@ export const actions: Actions = {
       }
     } catch (err) {
       await removeUploads(uploadedKeys);
-      if (err instanceof MultipartFormError) return fail(400, { message: err.message });
+      // A refusal hands back the date played, so the form keeps it.
+      if (err instanceof MultipartFormError) {
+        return fail(400, { message: err.message, playedAt: startedAt?.toISOString() });
+      }
       throw err;
     }
 
@@ -108,6 +111,7 @@ export const actions: Actions = {
       await removeUploads(uploadedKeys);
       return fail(400, {
         message: problem ?? "Add an audio file and speaker for every recording.",
+        playedAt: startedAt?.toISOString(),
       });
     }
 

@@ -26,7 +26,46 @@ export async function ffmpeg(args: string[], loglevel = "error"): Promise<string
     return stderr;
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim();
-    throw new UnrecoverableTaskError(`ffmpeg failed: ${stderr || String(error)}`);
+    throw new FfmpegError(`ffmpeg failed: ${stderr || String(error)}`, isMediaFailure(error));
+  }
+}
+
+// What ffmpeg's stderr says when the machine, not the file, was the problem,
+// or when ffmpeg caught SIGINT or SIGTERM itself (a deploy stopping the
+// worker): it then exits 255 with no signal, saying "Exiting normally,
+// received signal 15." or "Received > 3 system signals, hard exiting.".
+const SYSTEM_FAILURE =
+  /No space left on device|Disk quota exceeded|Input\/output error|Read-only file system|Cannot allocate memory|Too many open files|Resource temporarily unavailable|Broken pipe|received signal|system signals/i;
+
+// Whether ffmpeg ran to the end and refused the file: it exited by itself with
+// a non-zero status, and not because the disk, memory or file handles ran
+// out. A process killed by a signal (the OOM killer, a shutdown) or that
+// caught one and exited by itself, one that
+// never started (a string `code` such as ENOENT) or overflowed its output
+// buffer, or a disk or I/O error is about this attempt, not the file.
+export function isMediaFailure(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { code, signal, killed, stderr } = error as {
+    code?: unknown;
+    signal?: unknown;
+    killed?: unknown;
+    stderr?: unknown;
+  };
+  if (typeof code !== "number" || code === 0) return false;
+  if (signal || killed) return false;
+  return !(typeof stderr === "string" && SYSTEM_FAILURE.test(stderr));
+}
+
+// An ffmpeg run that failed. Unrecoverable for the jobs that treat any ffmpeg
+// failure so (speaker detection); `mediaFailure` says whether ffmpeg refused
+// the file itself (isMediaFailure), for those that retry everything else.
+export class FfmpegError extends UnrecoverableTaskError {
+  readonly mediaFailure: boolean;
+
+  constructor(message: string, mediaFailure: boolean) {
+    super(message);
+    this.name = "FfmpegError";
+    this.mediaFailure = mediaFailure;
   }
 }
 

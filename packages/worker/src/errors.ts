@@ -12,6 +12,17 @@ export class UnrecoverableTaskError extends Error {
   }
 }
 
+// ffmpeg failing on a per-player track for a reason other than the file being
+// unreadable: finding the silences or cutting a clip, or a decode that was
+// killed or ran out of disk. This is about the attempt, not the file, and
+// pg-boss retries it.
+export class TrackSplitStepError extends Error {
+  constructor(step: "decode" | "silencedetect" | "cut", cause: Error) {
+    super(`${step}: ${cause.message}`, { cause });
+    this.name = "TrackSplitStepError";
+  }
+}
+
 // The AI settings stop a job from starting: no model is set for it, the
 // transcription model cannot transcribe audio, or the provider refuses
 // Libby's key. Waiting longer or resending the same request cannot fix that

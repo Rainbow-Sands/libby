@@ -195,6 +195,8 @@ function problemRetry(
     fields: {},
   });
   const session = `"${title}"`;
+  // Running it again can't fix this failure, whatever clips it left.
+  if (failure && !failure.recoverable) return null;
   if (problem.failedClips > 0) {
     const clips = plural(problem.failedClips, "failed clip", "failed clips");
     return {

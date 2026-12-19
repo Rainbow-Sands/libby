@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import { failRun } from "./run-failure.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
 // Per-player ("tracks") uploads: one long recording per speaker, all starting
@@ -203,6 +204,64 @@ export async function failTrackSplit(job: SplitTrackJob, message: string): Promi
       )
       .returning({ segmentId: sessionSegments.segmentId });
     if (failed.length > 0) await advanceTranscriptionBarrier(tx, job.runId);
+  });
+}
+
+// What a run, and its track, store when Libby gave up cutting a track into
+// clips after every retry (exhaustTrackSplit). The session page explains it.
+export const TRACK_SPLIT_EXHAUSTED =
+  "Libby couldn't cut a player's recording into lines after several tries.";
+
+// Whether a per-player session still has a track that never became clips:
+// one waiting to be split, or one whose split used up its retries. A
+// re-transcription or failed-clip retry works only from clips, so it would
+// finish the session without those players' lines; the session page refuses
+// both while this holds. A track ffmpeg couldn't read is a gap the
+// transcript lists, so it doesn't count.
+export async function hasUnsplitTracks(sessionId: string): Promise<boolean> {
+  const [row] = await db
+    .select({
+      unsplit: sql<boolean>`exists (
+        select 1 from ${sessionSegments}
+        where ${sessionSegments.sessionId} = ${sessions.id}
+          and (${sessionSegments.audioStatus} = 'recording'
+            or (${sessionSegments.audioStatus} = 'failed'
+              and ${sessionSegments.error} = ${TRACK_SPLIT_EXHAUSTED}))
+      )`,
+    })
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), eq(sessions.source, "tracks")));
+  return row?.unsplit ?? false;
+}
+
+// A track ffmpeg could read but Libby still couldn't cut into clips after
+// every retry fails its run, so the session shows as failed on its page and
+// the admin failures page instead of quietly missing a player. The track is
+// marked failed with the same message. A late dead letter, for a track
+// already split or a run already over, changes nothing.
+export async function exhaustTrackSplit(job: SplitTrackJob, message: string): Promise<boolean> {
+  await startJobQueue();
+  return db.transaction(async (tx) => {
+    const [run] = await tx
+      .select({ status: processingRuns.status })
+      .from(processingRuns)
+      .where(and(eq(processingRuns.id, job.runId), eq(processingRuns.sessionId, job.sessionId)))
+      .for("update");
+    if (run?.status !== "transcribing") return false;
+    const failed = await tx
+      .update(sessionSegments)
+      .set({ audioStatus: "failed", error: message, updatedAt: new Date() })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, job.sessionId),
+          eq(sessionSegments.segmentId, job.segmentId),
+          eq(sessionSegments.transcriptionRunId, job.runId),
+          eq(sessionSegments.audioStatus, "recording"),
+        ),
+      )
+      .returning({ segmentId: sessionSegments.segmentId });
+    if (failed.length === 0) return false;
+    return failRun(tx, job.runId, message);
   });
 }
 

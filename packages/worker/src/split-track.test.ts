@@ -48,6 +48,8 @@ vi.mock("./clip-audio.ts", async (importOriginal) => ({
 }));
 
 const { splitTrack } = await import("./split-track.ts");
+const { TrackSplitStepError, UnrecoverableTaskError } = await import("./errors.ts");
+const { FfmpegError } = await import("./clip-audio.ts");
 
 const JOB: SplitTrackJob = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
 
@@ -131,5 +133,48 @@ describe("splitTrack", () => {
     audio.silenceLog = "silence_start: 0\nsilence_end: 180 | silence_duration: 180";
     await splitTrack(JOB);
     expect(db.completeTrackSplit).toHaveBeenCalledWith(JOB, []);
+  });
+
+  // splitTrackOne makes an UnrecoverableTaskError a gap at once and leaves
+  // anything else to pg-boss's retries (session-worker-stages.test.ts).
+  describe("when ffmpeg fails", () => {
+    it("is unrecoverable when ffmpeg read the track and refused it", async () => {
+      audio.toWav.mockRejectedValueOnce(new FfmpegError("ffmpeg failed: bad header", true));
+      const failure = await splitTrack(JOB).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(UnrecoverableTaskError);
+      expect(failure).not.toBeInstanceOf(TrackSplitStepError);
+      expect(db.completeTrackSplit).not.toHaveBeenCalled();
+    });
+
+    it("is retryable when decoding was killed or ran out of disk", async () => {
+      // isMediaFailure is false for a signal, a full disk or an I/O error
+      // (clip-audio.test.ts).
+      audio.toWav.mockRejectedValueOnce(
+        new FfmpegError("ffmpeg failed: No space left on device", false),
+      );
+      const failure = await splitTrack(JOB).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(TrackSplitStepError);
+      expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+      expect((failure as Error).message).toBe("decode: ffmpeg failed: No space left on device");
+    });
+
+    it("is retryable when finding the silences fails", async () => {
+      audio.ffmpeg.mockRejectedValueOnce(new UnrecoverableTaskError("ffmpeg failed: killed"));
+      const failure = await splitTrack(JOB).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(TrackSplitStepError);
+      expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+      expect((failure as Error).message).toBe("silencedetect: ffmpeg failed: killed");
+      expect(db.completeTrackSplit).not.toHaveBeenCalled();
+    });
+
+    it("is retryable when cutting a clip fails", async () => {
+      audio.cutClip.mockRejectedValueOnce(new UnrecoverableTaskError("ffmpeg failed: no space"));
+      const failure = await splitTrack(JOB).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(TrackSplitStepError);
+      expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+      expect((failure as Error).message).toBe("cut: ffmpeg failed: no space");
+      // Nothing is registered until every clip is cut, so a retry starts clean.
+      expect(db.completeTrackSplit).not.toHaveBeenCalled();
+    });
   });
 });

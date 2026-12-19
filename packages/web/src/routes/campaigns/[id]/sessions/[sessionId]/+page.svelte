@@ -315,7 +315,7 @@
                 <button type="submit" disabled={busy}>Regenerate recap and title</button>
               </form>
             {/if}
-            {#if data.canRegenerate}
+            {#if data.canRegenerateTranscript}
               <form method="POST" action="?/regenerateTranscript" onsubmit={confirmTranscriptRegeneration}>
                 <button type="submit" disabled={busy}>Regenerate transcript</button>
               </form>

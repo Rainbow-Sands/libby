@@ -30,6 +30,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
       session.current?.id === id ? session.current : null,
     ),
     getCampaignCast: vi.fn(async () => []),
+    hasUnsplitTracks: vi.fn(async () => false),
     listWorldSessions: vi.fn(async () => [
       { id: SESSION, number: 1, title: "Into the stacks", startedAt: new Date(0) },
     ]),

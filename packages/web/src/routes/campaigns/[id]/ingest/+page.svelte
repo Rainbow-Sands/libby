@@ -3,6 +3,7 @@
   import type { ActionResult } from "@sveltejs/kit";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import UploadProgress from "$lib/components/UploadProgress.svelte";
+  import { initialPlayedAt } from "$lib/played-at";
   import { UPLOAD_FAILED, UPLOAD_INTERRUPTED, uploadOutcome } from "$lib/upload-result";
   import type { ActionData, PageData } from "./$types";
 
@@ -17,7 +18,11 @@
 
   let recording = $state<File | null>(null);
   let dragging = $state(false);
-  let playedAt = $state(localDateTime(new Date()));
+  // A per-player upload the action turned down, sent without JavaScript,
+  // comes back as a new page: it keeps the date that was entered. One sent
+  // from this page (XHR, either form) leaves the field as it is.
+  // svelte-ignore state_referenced_locally
+  let playedAt = $state(initialPlayedAt(form?.playedAt, new Date()));
   // Everyone in the campaign is a fair first guess for who talks.
   // svelte-ignore state_referenced_locally
   let speakers = $state(String(Math.max(2, data.campaign.members.length)));
@@ -29,11 +34,6 @@
   });
   let progress = $state<number | null>(null);
   let uploadError = $state<string | null>(null);
-
-  function localDateTime(date: Date): string {
-    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-    return local.toISOString().slice(0, 16);
-  }
 
   function speakerOption(count: number): string {
     return count === 1 ? "Just 1" : `About ${count} (GM + ${count - 1} players)`;

@@ -350,6 +350,14 @@ describe("ingest action (a file per player)", () => {
     expect(db.createTrackUploadSession).not.toHaveBeenCalled();
   });
 
+  it("hands back the date played with a refusal, so the form keeps it", async () => {
+    const refused = await upload(DM, [{ userId: "stranger", name: "3.flac", audio: "x" }]);
+    expect(refused).toMatchObject({ kind: "fail", status: 400, data: { playedAt: PLAYED_AT } });
+    // The page starts the field from it rather than from now (played-at.test.ts).
+    const empty = await upload(DM, []);
+    expect(empty).toMatchObject({ kind: "fail", data: { playedAt: PLAYED_AT } });
+  });
+
   it.each([OUTSIDER, REMOVED])("refuses %s, who is not in the campaign", async (user) => {
     const result = await upload(user, TRACKS);
     expect(result).toMatchObject({ kind: "error", status: 403 });

@@ -2,16 +2,19 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
-import { JOB_QUEUES } from "./jobs.ts";
+import { JOB_QUEUES, startJobQueue, type SplitTrackJob } from "./jobs.ts";
 import { reconcilePendingJobs } from "./processing-runs.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { restartStuckRun } from "./stuck-runs.ts";
-import { createCampaign, jobs, run, segment } from "./testing/fixtures.ts";
+import { createCampaign, jobs, run, segment, session } from "./testing/fixtures.ts";
 import {
   completeTrackSplit,
   createTrackUploadSession,
+  exhaustTrackSplit,
   failTrackSplit,
   getTrackSplitTarget,
+  hasUnsplitTracks,
+  TRACK_SPLIT_EXHAUSTED,
   type TrackClip,
 } from "./tracks.ts";
 
@@ -132,6 +135,8 @@ describe("per-player track uploads (Postgres)", () => {
     const { sessionId, runId, job } = await upload();
     await completeTrackSplit(job("track-01"), []);
     await failTrackSplit(job("track-02"), "ffmpeg failed");
+    // A track that couldn't be read is a listed gap, not one left unsplit.
+    expect(await hasUnsplitTracks(sessionId)).toBe(false);
     expect(await segment(sessionId, "track-02")).toMatchObject({
       audioStatus: "failed",
       error: "ffmpeg failed",
@@ -141,6 +146,72 @@ describe("per-player track uploads (Postgres)", () => {
     // A late failure of a split track changes nothing.
     await failTrackSplit(job("track-01"), "late");
     expect((await segment(sessionId, "track-01"))!.audioStatus).toBe("discarded");
+  });
+
+  it("retries a split that keeps failing, then fails the run where failures show", async () => {
+    const { sessionId, runId, job } = await upload();
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    const boss = await startJobQueue();
+    const [splitJob] = (await jobs(JOB_QUEUES.splitTrack)).filter(
+      (queued) => queued.data.segmentId === "track-02",
+    );
+    // Track-01's job finished with that split.
+    await db.execute(
+      sql`delete from pgboss.job where name = ${JOB_QUEUES.splitTrack} and id <> ${splitJob!.id}::uuid`,
+    );
+
+    // Each attempt fails as a silencedetect or cut failure does: the handler
+    // throws and pg-boss schedules a retry. Its backoff is skipped by moving
+    // the retry's start to now, so no test waits on a timer.
+    const attempts: string[] = [];
+    for (;;) {
+      await db.execute(
+        sql`update pgboss.job set start_after = now() where id = ${splitJob!.id}::uuid`,
+      );
+      const [fetched] = await boss.fetch(JOB_QUEUES.splitTrack);
+      if (!fetched) break;
+      expect(fetched.id).toBe(splitJob!.id);
+      attempts.push(fetched.id);
+      await boss.fail(JOB_QUEUES.splitTrack, fetched.id, { message: "ffmpeg failed: cut" });
+      // Between attempts the track still waits and the run is untouched.
+      expect((await run(runId)).status).toBe("transcribing");
+      expect((await segment(sessionId, "track-02"))!.audioStatus).toBe("recording");
+    }
+    // The queue's retry limit (3) plus the first try.
+    expect(attempts).toHaveLength(4);
+
+    const [dead] = await boss.fetch<SplitTrackJob>(JOB_QUEUES.splitTrackDead);
+    expect(dead!.data).toEqual(job("track-02"));
+    const message = TRACK_SPLIT_EXHAUSTED;
+    // Track-02 waits, so retrying from clips alone would leave Pip out.
+    expect(await hasUnsplitTracks(sessionId)).toBe(true);
+    expect(await exhaustTrackSplit(dead!.data, message)).toBe(true);
+    expect(await hasUnsplitTracks(sessionId)).toBe(true);
+
+    expect(await run(runId)).toMatchObject({
+      status: "failed",
+      failedStep: "transcribing",
+      error: message,
+    });
+    expect(await session(sessionId)).toMatchObject({ status: "failed", activeRunId: null });
+    expect(await segment(sessionId, "track-02")).toMatchObject({
+      audioStatus: "failed",
+      error: message,
+    });
+    // The admin failures page lists it as a failure with Libby's message.
+    expect((await listSessionProblems()).find((p) => p.runId === runId)).toMatchObject({
+      kind: "failed",
+      error: message,
+    });
+    // A second dead letter for it changes nothing.
+    expect(await exhaustTrackSplit(dead!.data, message)).toBe(false);
+  });
+
+  it("ignores a dead letter for a track already split", async () => {
+    const { runId, job } = await upload();
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
+    expect(await exhaustTrackSplit(job("track-01"), "late")).toBe(false);
+    expect((await run(runId)).status).toBe("transcribing");
   });
 
   it("queues a split job again at startup for a track whose job was lost", async () => {
