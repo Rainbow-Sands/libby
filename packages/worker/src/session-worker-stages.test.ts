@@ -46,6 +46,7 @@ const db = vi.hoisted(() => ({
   startJobQueue: vi.fn(),
   stopJobQueue: vi.fn(),
   reconcilePendingJobs: vi.fn(),
+  releaseActiveJobs: vi.fn(),
 }));
 const storage = vi.hoisted(() => ({
   uploadArtifact: vi.fn(),
@@ -675,6 +676,7 @@ describe("runSessionWorker", () => {
       work: vi.fn(async (queue: string, options: unknown, handler?: Handler) => {
         handlers.set(queue, (handler ?? options) as Handler);
       }),
+      offWork: vi.fn(async () => {}),
     });
     db.reconcilePendingJobs.mockResolvedValue(undefined);
     db.stopJobQueue.mockResolvedValue(undefined);
@@ -692,7 +694,10 @@ describe("runSessionWorker", () => {
     expect(JOB_QUEUES).toEqual(actual.JOB_QUEUES);
     expect([...handlers.keys()].toSorted()).toEqual(Object.values(actual.JOB_QUEUES).toSorted());
     expect(db.reconcilePendingJobs).toHaveBeenCalledOnce();
-    expect(db.stopJobQueue).toHaveBeenCalledOnce();
+    // Nothing was running, so nothing is released, and pg-boss stops without
+    // its graceful wait, which would fail running jobs and spend an attempt.
+    expect(db.releaseActiveJobs).not.toHaveBeenCalled();
+    expect(db.stopJobQueue).toHaveBeenCalledExactlyOnceWith({ graceful: false });
   });
 
   it("drops a clip whose transcription ran out of retries", async () => {
