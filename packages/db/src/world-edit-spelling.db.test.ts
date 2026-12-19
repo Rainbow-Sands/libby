@@ -151,11 +151,14 @@ async function stored(campaignId: string): Promise<string> {
       .where(eq(sessions.id, SESSION)),
   ]);
   return JSON.stringify({
+    // The fix keeps the old spelling as another name and as a retired one.
+    // Retired names count rather than show, so the text holds no old
+    // spelling, and undo must still take them away.
     pages: revisions.map(({ content: c }) => ({
       ...c,
       aliases: [],
       removed: undefined,
-      retired: undefined,
+      retired: c.retired?.length,
     })),
     moments,
     session,

@@ -17,6 +17,7 @@ import { db, type DatabaseTransaction } from "./client.ts";
 import { enqueueWorldUpdate } from "./jobs.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { newestRunFailed } from "./run-failure.ts";
+import { listEarlierRetiredNames } from "./spelling-fixes.ts";
 import type { CampaignCastMember } from "./queries.ts";
 import {
   campaigns,
@@ -734,13 +735,17 @@ export async function recordWorldUpdate(
     const pageIds = new Map(existing.map((page) => [page.slug, page.id]));
     const before = new Map(existing.map((page) => [page.slug, page.content]));
     const changes: StoredWorldPageChange[] = [];
-    const plan = planWorldUpdate(
-      existing,
-      update,
-      sessionId,
-      recap,
-      await worldRedirectSlugs(campaignId, tx),
-    );
+    // Pages edited before revisions kept their retired names get them from
+    // the edits, read afresh each time, so nothing stored is rewritten.
+    const [redirectSlugs, earlierRetired] = await Promise.all([
+      worldRedirectSlugs(campaignId, tx),
+      listEarlierRetiredNames(
+        campaignId,
+        new Map(existing.map((page) => [page.id, page.slug])),
+        tx,
+      ),
+    ]);
+    const plan = planWorldUpdate(existing, update, sessionId, recap, redirectSlugs, earlierRetired);
 
     // Each kind of write is one statement for all pages, not one per page.
     const newPages = plan.pages.filter((page) => !pageIds.has(page.slug));

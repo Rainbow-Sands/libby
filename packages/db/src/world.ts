@@ -325,6 +325,110 @@ export function retireName(content: WorldPageContent, previous: string, name: st
   else delete content.retired;
 }
 
+// Names a person moved pages away from that the pages themselves don't
+// record: edits made before pages kept `retired` (see retiredNamesFromEdits).
+// Read from the edits each time rather than written into revisions, which are
+// immutable and which an edit's undo restores from its snapshot.
+export interface EarlierRetiredNames {
+  // Wrong spellings of the campaign's spelling fixes, which no page takes.
+  everywhere?: string[];
+  // Names each page, by slug, was renamed away from.
+  bySlug?: Map<string, string[]>;
+}
+
+// Words that describe or title someone rather than name them, so a page
+// called only by these is known by a description ("Captain", "Hooded Woman",
+// "Kid") and any name revealed for it counts.
+const DESCRIPTION_WORDS = new Set(
+  `abbess abbot admiral apprentice archivist baron baroness bartender barkeep beggar bishop
+  blacksmith boss boy bride brother captain chief child cloaked commander count countess
+  crone dame doctor dr duchess duke dwarf earl elder elf emperor empress father figure
+  general giant girl gnome goblin guard guardsman halfling healer hermit hooded human
+  innkeeper keeper kid king knight lad lady lass lieutenant lord mage magister maid man
+  masked master mayor merchant miss mister mistress monk mother mr mrs ms old orc page
+  priest priestess prince princess professor queen ranger sage scholar sergeant servant
+  sheriff sir sister smith soldier squire stranger thief tiefling traveler traveller
+  warden watchman widow witch wizard woman young`.split(/\s+/),
+);
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(
+        previous[j] + 1,
+        current[j - 1] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+// Within a third of the longer spelling's letters of each other.
+function nearSpelling(a: string, b: string): boolean {
+  return editDistance(a, b) * 3 < Math.max(a.length, b.length);
+}
+
+// Soundex-style consonant groups, with vowels, h, w and y left out, so names
+// that sound alike match: Xyra and Zaira, Siobhan and Shivon, Venn and Fen.
+const SOUND_GROUPS: Record<string, string> = Object.fromEntries(
+  ["bfpv", "cgjkqsxz", "dt", "l", "mn", "r"].flatMap((letters, group) =>
+    [...letters].map((letter) => [letter, String(group)]),
+  ),
+);
+
+function soundKey(word: string): string {
+  let key = "";
+  for (const letter of word) {
+    const group = SOUND_GROUPS[letter];
+    if (group !== undefined && !key.endsWith(group)) key += group;
+  }
+  return key;
+}
+
+function soundsLike(a: string, b: string): boolean {
+  if (a === b || nearSpelling(a, b)) return true;
+  const short = a.length < b.length ? a : b;
+  const long = short === a ? b : a;
+  if (short.length >= 3 && long.startsWith(short)) return true;
+  const key = soundKey(a);
+  return key.length >= 2 && key === soundKey(b);
+}
+
+// Whether a session's "revealed" name could just be the old one misheard, so
+// the reveal waits for a person. A partial guard: the prompt and schema still
+// tell the model a respelling is no reveal.
+// - A near spelling of the whole name is a mishearing ("the Captan").
+// - A name that keeps every word of the old one and adds more extends it
+//   ("Marla" to "Marla Venn", "Lord Kaine" to "Lord Kaine Ashford"); titles
+//   may go ("Mister Grey" to "Grey Hallow").
+// - A description or title gives way to any name ("Stranger", "the Captain",
+//   "hooded figure", "Kid").
+// - Otherwise a word of the old name that sounds like, or starts, a word of
+//   the new one makes it a respelling ("Magister Venn" to "Magister Fen",
+//   "Xyra" to "Zaira").
+export function looksLikeRespelling(previous: string, name: string): boolean {
+  const a = nameKey(previous);
+  const b = nameKey(name);
+  if (nearSpelling(a, b)) return true;
+  const oldWords = a.split(" ").filter(Boolean);
+  const newWords = b.split(" ").filter(Boolean);
+  const core = oldWords.filter((word) => !DESCRIPTION_WORDS.has(word));
+  const extended =
+    core.length > 0 &&
+    core.every((word) => newWords.includes(word)) &&
+    newWords.some((word) => !oldWords.includes(word));
+  if (extended) return false;
+  const description =
+    core.length === 0 || /^(the|a|an)\s/i.test(previous.trim()) || !/\p{Lu}/u.test(previous);
+  if (description) return false;
+  const named = newWords.filter((word) => !DESCRIPTION_WORDS.has(word));
+  return core.some((word) => named.some((other) => soundsLike(word, other)));
+}
+
 export function isRemovedName(content: WorldPageContent, name: string): boolean {
   const key = nameKey(name);
   return Boolean(key) && (content.removed?.names ?? []).some((removed) => nameKey(removed) === key);
@@ -400,6 +504,7 @@ export function planWorldUpdate(
   recap: WorldRecap,
   // Slugs no new page may take, such as those of pages merged away.
   takenSlugs: Iterable<string> = [],
+  earlierRetired: EarlierRetiredNames = {},
 ): WorldUpdatePlan {
   const taken = new Set(takenSlugs);
   const bySlug = new Map<string, PlannedPage>();
@@ -521,21 +626,37 @@ export function planWorldUpdate(
     const key = nameKey(name);
     const owner = byName.get(key);
     const claimable = owner === undefined || owner === page;
+    // A reference only means the page in context, so it never becomes its
+    // name; only a person can make it one.
+    const isReference = [...content.references, ...entry.references].some(
+      (reference) => nameKey(reference) === key,
+    );
+    const retiredEarlier =
+      !page.created &&
+      [...(earlierRetired.everywhere ?? []), ...(earlierRetired.bySlug?.get(page.slug) ?? [])].some(
+        (retired) => nameKey(retired) === key,
+      );
     const proposed =
       key !== nameKey(content.name) &&
       claimable &&
+      !isReference &&
+      !retiredEarlier &&
       !isRemovedName(content, name) &&
       !isRetiredName(content, name);
     // Whisper mishears invented names, so an established page only takes a
     // new name when the session reveals its real name or says its current
-    // name (not a shorter form of it) was the mishearing. Otherwise the new
-    // name becomes an alias and a person decides.
+    // name (not a shorter form of it) was the mishearing. The model can call
+    // a mishearing a reveal, so a "revealed" name that looks like a respelling
+    // doesn't count. Otherwise the new name becomes an alias and a person
+    // decides.
     const hadName = [...pageNames(content), ...content.references].some(
       (other) => nameKey(other) === key,
     );
     if (
       proposed &&
-      (page.created || entry.nameRevealed === true || isCorrected(content.name, name))
+      (page.created ||
+        (entry.nameRevealed === true && !looksLikeRespelling(content.name, name)) ||
+        isCorrected(content.name, name))
     ) {
       const previous = content.name;
       content.name = name;
