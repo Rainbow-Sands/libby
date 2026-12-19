@@ -1,0 +1,473 @@
+{
+  "fixture": "drowned-bell",
+  "passed": 12,
+  "failed": 1,
+  "skipped": 4,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "34/34",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes verbatim",
+      "status": "pass",
+      "value": "34/34",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "pass",
+      "value": "34/34",
+      "details": []
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "fail",
+      "value": "33/34",
+      "details": [
+        "ledger.quotes[0]: 0:00:33 for a line at 0:18:54: \"It is a fishing village, dwarf. We have fish, or fish soup, or fish pie.\""
+      ]
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "pass",
+      "value": "4/4",
+      "details": []
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "pass",
+      "value": "189/189",
+      "details": []
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "pass",
+      "value": "198 words",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-9 words, plain",
+      "status": "skip",
+      "value": "—",
+      "details": [
+        "No title"
+      ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "skip",
+      "value": "—",
+      "details": [
+        "No title"
+      ]
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "skip",
+      "value": "—",
+      "details": [
+        "No world update"
+      ]
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "skip",
+      "value": "—",
+      "details": [
+        "No recap links"
+      ]
+    },
+    {
+      "id": "coverage-ledger",
+      "label": "Key events in the ledger, every hour",
+      "status": "pass",
+      "value": "20/20, lowest hour 1: 5/5",
+      "details": []
+    },
+    {
+      "id": "coverage-recap",
+      "label": "Top events in the recap, every hour",
+      "status": "pass",
+      "value": "8/8, lowest hour 1: 2/2",
+      "details": []
+    },
+    {
+      "id": "coverage-middle-ledger",
+      "label": "Middle hours keep up in the ledger",
+      "status": "pass",
+      "value": "middle 10/10 (100%), ends 10/10 (100%)",
+      "details": []
+    },
+    {
+      "id": "coverage-middle-recap",
+      "label": "Middle hours keep up in the recap",
+      "status": "pass",
+      "value": "middle 4/4 (100%), ends 4/4 (100%)",
+      "details": []
+    }
+  ],
+  "coverage": {
+    "hours": [
+      {
+        "hour": 1,
+        "from": "0:00:00",
+        "to": "1:00:00",
+        "events": 5,
+        "sections": {
+          "events": {
+            "hit": 2,
+            "of": 2
+          },
+          "entities": {
+            "hit": 2,
+            "of": 2
+          },
+          "quotes": {
+            "hit": 1,
+            "of": 1
+          }
+        },
+        "ledger": {
+          "hit": 5,
+          "of": 5
+        },
+        "ledgerAnywhere": {
+          "hit": 5,
+          "of": 5
+        },
+        "recap": {
+          "hit": 2,
+          "of": 2
+        }
+      },
+      {
+        "hour": 2,
+        "from": "1:00:00",
+        "to": "2:00:00",
+        "events": 5,
+        "sections": {
+          "events": {
+            "hit": 3,
+            "of": 3
+          },
+          "entities": {
+            "hit": 1,
+            "of": 1
+          },
+          "quotes": {
+            "hit": 1,
+            "of": 1
+          }
+        },
+        "ledger": {
+          "hit": 5,
+          "of": 5
+        },
+        "ledgerAnywhere": {
+          "hit": 5,
+          "of": 5
+        },
+        "recap": {
+          "hit": 2,
+          "of": 2
+        }
+      },
+      {
+        "hour": 3,
+        "from": "2:00:00",
+        "to": "3:00:00",
+        "events": 5,
+        "sections": {
+          "events": {
+            "hit": 3,
+            "of": 3
+          },
+          "entities": {
+            "hit": 1,
+            "of": 1
+          },
+          "quotes": {
+            "hit": 1,
+            "of": 1
+          }
+        },
+        "ledger": {
+          "hit": 5,
+          "of": 5
+        },
+        "ledgerAnywhere": {
+          "hit": 5,
+          "of": 5
+        },
+        "recap": {
+          "hit": 2,
+          "of": 2
+        }
+      },
+      {
+        "hour": 4,
+        "from": "3:00:00",
+        "to": "4:03:49",
+        "events": 5,
+        "sections": {
+          "events": {
+            "hit": 3,
+            "of": 3
+          },
+          "entities": {
+            "hit": 1,
+            "of": 1
+          },
+          "quotes": {
+            "hit": 1,
+            "of": 1
+          }
+        },
+        "ledger": {
+          "hit": 5,
+          "of": 5
+        },
+        "ledgerAnywhere": {
+          "hit": 5,
+          "of": 5
+        },
+        "recap": {
+          "hit": 2,
+          "of": 2
+        }
+      }
+    ],
+    "events": [
+      {
+        "id": "marla-venn",
+        "kind": "npc",
+        "description": "Marla Venn, the half-elf innkeeper of the Drowned Lantern, is introduced",
+        "hour": 1,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "drowned-lantern",
+        "kind": "place",
+        "description": "The party goes to the Drowned Lantern tavern",
+        "hour": 1,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "gorrin-brawl",
+        "kind": "event",
+        "description": "Pip is caught lifting Gorrin's purse and a bar brawl follows",
+        "hour": 1,
+        "top": true,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "find-wren",
+        "kind": "quest",
+        "description": "Tobin asks the party to find his missing sister Wren",
+        "hour": 1,
+        "top": true,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "quote-bell-no-ship",
+        "kind": "quote",
+        "description": "Brannoc: \"I do not like a bell with no ship.\"",
+        "hour": 1,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": false
+      },
+      {
+        "id": "overheard-plot",
+        "kind": "event",
+        "description": "Pip overhears Rusk and a hooded woman: the drowned bell must ring at the new moon and Mother Brine needs the last child",
+        "hour": 2,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "rusk-captured",
+        "kind": "event",
+        "description": "The party fights Captain Rusk's crew and a water elemental on the Gray Widow and captures Rusk",
+        "hour": 2,
+        "top": true,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "whalebone-compass",
+        "kind": "item",
+        "description": "Thorin takes a whalebone compass from Rusk's cabin that points out to sea",
+        "hour": 2,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "marsh-signature",
+        "kind": "event",
+        "description": "Rusk's ledger shows payments signed E. Marsh: Councillor Edwin Marsh",
+        "hour": 2,
+        "top": true,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "quote-upside-down",
+        "kind": "quote",
+        "description": "Pip, caught by Brannoc over the rail: \"Brother, I love you. I would hug you but I am upside down.\"",
+        "hour": 2,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "marsh-elsie",
+        "kind": "event",
+        "description": "Councillor Marsh admits the Tidecallers took his daughter Elsie and offers 500 gold and the Cloak of the Manta Ray",
+        "hour": 3,
+        "top": true,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "giant-crabs",
+        "kind": "event",
+        "description": "Giant crabs ambush the party on the beach below the cliff path",
+        "hour": 3,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": false
+      },
+      {
+        "id": "old-tamsin",
+        "kind": "npc",
+        "description": "Old Tamsin, the lighthouse keeper, meets the party at her cottage",
+        "hour": 3,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "tide-riddle",
+        "kind": "quest",
+        "description": "Lyra answers Tamsin's riddle (the tide) and Tamsin opens the trapdoor to the caves",
+        "hour": 3,
+        "top": true,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "quote-bad-boyfriend",
+        "kind": "quote",
+        "description": "Pip's answer to the riddle: \"A really bad boyfriend.\"",
+        "hour": 3,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": false
+      },
+      {
+        "id": "brannoc-down",
+        "kind": "death",
+        "description": "Brannoc falls unconscious to Seraphine's spell and Thorin brings him back with a potion",
+        "hour": 4,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": false
+      },
+      {
+        "id": "children-rescued",
+        "kind": "quest",
+        "description": "Pip silences the drowned bell with the silver key and the party rescues the six children",
+        "hour": 4,
+        "top": true,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "seraphine-escapes",
+        "kind": "event",
+        "description": "High Tide Seraphine escapes through the pool",
+        "hour": 4,
+        "top": true,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "manta-cloak",
+        "kind": "item",
+        "description": "The reward arrives: 500 gold and the Cloak of the Manta Ray, which Pip takes",
+        "hour": 4,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      },
+      {
+        "id": "quote-not-losing-anybody",
+        "kind": "quote",
+        "description": "Thorin, pouring a potion down Brannoc's throat: \"I am not losing anybody tonight.\"",
+        "hour": 4,
+        "top": false,
+        "ledger": true,
+        "ledgerAnywhere": true,
+        "recap": true
+      }
+    ],
+    "ledgerAvailable": true,
+    "recapAvailable": true
+  }
+}

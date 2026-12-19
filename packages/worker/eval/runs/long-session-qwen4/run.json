@@ -1,0 +1,179 @@
+{
+  "name": "long-session-qwen4",
+  "createdAt": "2026-12-19T14:34:35.222Z",
+  "git": {
+    "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+    "branch": "DanielPower/libby-eval-long-session",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": 0.15,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 8192,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompts": {
+    "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
+    "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
+    "RECAP_SYSTEM": "d32b4a9b64c4",
+    "SESSION_LEDGER_SYSTEM": "ad4aa65f9954",
+    "TITLE_SYSTEM": "864b0558a7b7",
+    "WORLD_UPDATE_SYSTEM": "4ac206bcbcf5"
+  },
+  "repeat": 3,
+  "stages": [
+    "ledger",
+    "recap"
+  ],
+  "from": null,
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
+  },
+  "stageSources": {
+    "ledger": {
+      "run": null,
+      "repeat": null,
+      "prompt": "ad4aa65f9954",
+      "model": "qwen4-35b-a3b",
+      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "dirty": false
+    },
+    "recap": {
+      "run": null,
+      "repeat": null,
+      "prompt": "d32b4a9b64c4",
+      "model": "qwen4-35b-a3b",
+      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "dirty": false
+    },
+    "title": {
+      "run": null,
+      "repeat": null,
+      "prompt": "864b0558a7b7",
+      "model": "qwen4-35b-a3b",
+      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "dirty": false
+    },
+    "world": {
+      "run": null,
+      "repeat": null,
+      "prompt": "4ac206bcbcf5",
+      "model": "qwen4-35b-a3b",
+      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "dirty": false
+    },
+    "links": {
+      "run": null,
+      "repeat": null,
+      "prompt": "3c9f7c23bc79",
+      "model": "qwen4-35b-a3b",
+      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "dirty": false
+    }
+  },
+  "fixtures": [
+    {
+      "id": "drowned-bell",
+      "repeats": [
+        {
+          "seconds": 1637,
+          "passed": 11,
+          "failed": 2,
+          "skipped": 4
+        },
+        {
+          "seconds": 1759,
+          "passed": 12,
+          "failed": 1,
+          "skipped": 4
+        },
+        {
+          "seconds": 1758,
+          "passed": 12,
+          "failed": 1,
+          "skipped": 4
+        }
+      ],
+      "rates": {
+        "pipeline": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-found": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-verbatim": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-speakers": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-times": {
+          "passed": 1,
+          "of": 3
+        },
+        "expected-quotes": {
+          "passed": 2,
+          "of": 3
+        },
+        "at-in-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "recap-length": {
+          "passed": 2,
+          "of": 3
+        },
+        "title": {
+          "passed": 0,
+          "of": 0
+        },
+        "title-repeat": {
+          "passed": 0,
+          "of": 0
+        },
+        "names-stable": {
+          "passed": 0,
+          "of": 0
+        },
+        "mishearings": {
+          "passed": 3,
+          "of": 3
+        },
+        "link-precision": {
+          "passed": 0,
+          "of": 0
+        },
+        "coverage-ledger": {
+          "passed": 3,
+          "of": 3
+        },
+        "coverage-recap": {
+          "passed": 3,
+          "of": 3
+        },
+        "coverage-middle-ledger": {
+          "passed": 3,
+          "of": 3
+        },
+        "coverage-middle-recap": {
+          "passed": 3,
+          "of": 3
+        }
+      }
+    }
+  ]
+}

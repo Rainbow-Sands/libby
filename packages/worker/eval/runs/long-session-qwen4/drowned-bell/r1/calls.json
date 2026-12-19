@@ -1,0 +1,22 @@
+{
+  "errors": [],
+  "calls": [
+    {
+      "stage": "ledger",
+      "seconds": 1262.7,
+      "finishReason": "stop",
+      "inputTokens": 62713,
+      "outputTokens": 20280,
+      "error": null
+    },
+    {
+      "stage": "recap",
+      "seconds": 371.6,
+      "finishReason": "stop",
+      "inputTokens": 75343,
+      "outputTokens": 4526,
+      "error": null
+    }
+  ],
+  "rawFailures": {}
+}

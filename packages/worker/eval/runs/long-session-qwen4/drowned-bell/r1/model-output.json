@@ -1,0 +1,1128 @@
+{
+  "ledger": {
+    "events": [
+      {
+        "at": "0:00:00",
+        "summary": "The GM recaps: the party escaped the flooded crypt beneath Saltmarsh with the silver key. Pip confirms he still carries the silver key in his boot."
+      },
+      {
+        "at": "0:00:00",
+        "summary": "Lyra's Survival check (17) turns up a few silver coins tucked in a crack — fifteen silver. Brannoc's Athletics (21) reveals that floorboards near the wall are newer than the rest."
+      },
+      {
+        "at": "0:00:00",
+        "summary": "Talking with Marla, the party hears of lights out on the water moving where no boat should be, and recognises a symbol as an old sign used by sea cults along the coast."
+      },
+      {
+        "at": "0:01:00",
+        "summary": "Marla says the bell has been heard more and more often, always at night. Pip finds the silver key cold to the touch and humming faintly when held near water."
+      },
+      {
+        "at": "0:02:00",
+        "summary": "Marla warns the party to stay away from the north pier after dark."
+      },
+      {
+        "at": "0:04:00",
+        "summary": "Marla says things have been strange in Hollowmere since the spring, when the catch suddenly got better."
+      },
+      {
+        "at": "0:05:00",
+        "summary": "Nobody in the village will say much about the Tidecallers out loud."
+      },
+      {
+        "at": "0:07:00",
+        "summary": "After two days on the coast road north, the party comes over a rise and sees Hollowmere below in fog, lanterns on the docks and a slow, heavy bell ringing out on the water."
+      },
+      {
+        "at": "0:08:00",
+        "summary": "Lyra's Perception (16) places the bell out on the water past the harbour with no ship visible, only fog — then it stops."
+      },
+      {
+        "at": "0:09:00",
+        "summary": "The village gates are open and a tired guard waves the party through. The biggest waterfront building is the Drowned Lantern tavern, signed with a lantern sinking under waves."
+      },
+      {
+        "at": "0:13:00",
+        "summary": "Inside the Drowned Lantern the party meets Marla Venn, an old half-elf woman polishing a cracked mug behind the bar."
+      },
+      {
+        "at": "0:14:00",
+        "summary": "Lyra pays two gold for four ales and asks about the man with the black eel tattoo. Marla names Captain Rusk, whose ship the Gray Widow moors at the north pier, and warns that Rusk owes money to the Tidecallers."
+      },
+      {
+        "at": "0:16:00",
+        "summary": "Marla describes the Tidecallers as folk who pray to the sea instead of the gods and wear blue cords on their wrists; since they came the catch has been good and children have been going missing. A huge sailor at the next table wears a blue cord and a fat coin purse."
+      },
+      {
+        "at": "0:17:00",
+        "summary": "Pip tries to lift the sailor's purse and rolls a natural three plus seven; he gets the purse but the whole table sees. The sailor, Gorrin, grabs him by the collar and throws him across a table, starting a bar brawl."
+      },
+      {
+        "at": "0:17:00",
+        "summary": "The GM rules the brawl is fists and chairs, not swords, unless the party wants the whole town against them."
+      },
+      {
+        "at": "0:18:00",
+        "summary": "Nine rounds of bar brawl follow against Gorrin, a sailor with a broken nose and drunk fishermen. The party beats them all down; Lyra takes 8 damage, Thorin 21, Brannoc 20 and Pip 13 over the fight."
+      },
+      {
+        "at": "0:33:00",
+        "summary": "Gorrin goes down and Marla Venn ends the fight with a club, ordering Thorin to pay for the chairs and Pip to return the purse. Pip hands it back, saying there was nothing much in it."
+      },
+      {
+        "at": "0:34:00",
+        "summary": "As Gorrin is dragged out he spits that the Tidecallers will hear about this, and that Rusk will."
+      },
+      {
+        "at": "0:34:00",
+        "summary": "Sergeant Oda Pell arrives with three town guards to deal with the broken chairs and the strangers."
+      },
+      {
+        "at": "0:36:00",
+        "summary": "Brannoc apologises on the party's behalf and offers to pay for the damage; a Persuasion check of 19 gets Oda Pell to soften."
+      },
+      {
+        "at": "0:38:00",
+        "summary": "A fisherman tells them nobody goes to the old lighthouse since old Tamsin died twenty years ago, and that her ghost still lights the lamp some nights."
+      },
+      {
+        "at": "0:46:00",
+        "summary": "Lyra tells Oda Pell about the Saltmarsh smugglers and the man with the eel tattoo, deliberately leaving out the silver key."
+      },
+      {
+        "at": "0:48:00",
+        "summary": "Oda Pell says she would love to see Rusk in irons but the council protects him and she cannot touch him without proof. A fisherman by the fire is groaning with a bloody rag wrapped around his arm."
+      },
+      {
+        "at": "0:49:00",
+        "summary": "Brannoc casts Cure Wounds on the wounded fisherman, a young man named Tobin. Tobin asks them to find his nine-year-old sister Wren, who went to the lighthouse beach to collect shells three nights ago and never came back."
+      },
+      {
+        "at": "0:50:00",
+        "summary": "Oda Pell confirms Wren is the sixth missing child — six in two months, all near the old lighthouse. The council says they drowned; she does not believe it. Thorin declares they will see Captain Rusk tonight."
+      },
+      {
+        "at": "0:51:00",
+        "summary": "Past midnight in thick fog the party reaches the north pier and finds the Gray Widow, a two-masted ship with black sails, with a light in the stern cabin."
+      },
+      {
+        "at": "0:53:00",
+        "summary": "Thorin wants to kick the door in; Lyra argues they should listen first so they learn what the crew is planning. The party agrees to eavesdrop."
+      },
+      {
+        "at": "0:57:00",
+        "summary": "Pip creeps to the cabin window (Stealth 23) and hears two voices: a gruff man who must be Rusk, and a woman in a hooded blue robe."
+      },
+      {
+        "at": "1:02:00",
+        "summary": "Overheard: the hooded woman tells Rusk the drowned bell must ring at the new moon, that Mother Brine needs the last child, and that he must bring her to the caves or his debt is paid in blood."
+      },
+      {
+        "at": "1:04:00",
+        "summary": "Rusk protests he has already given them five children and that the sergeant is watching him. The woman laughs and tells him to bring six more and he will never owe them again."
+      },
+      {
+        "at": "1:07:00",
+        "summary": "The hooded woman says someone is listening; the water around the ship begins to churn."
+      },
+      {
+        "at": "1:08:00",
+        "summary": "A water elemental rises beside the Gray Widow, Rusk comes out with a cutlass and four crew come up from below. Combat begins."
+      },
+      {
+        "at": "1:23:00",
+        "summary": "Thorin lands a critical hit on Rusk for 24 slashing damage; Lyra's Thunderwave throws two crew off the ship. The elemental slams Pip toward the rail and Brannoc uses his reaction to catch him by the cloak."
+      },
+      {
+        "at": "1:25:00",
+        "summary": "With Rusk down the elemental collapses into seawater and the crew surrender. The party drags Rusk into his own cabin and ties him to a chair."
+      },
+      {
+        "at": "1:30:00",
+        "summary": "Rusk tells them he is a dead man either way — if he talks the Tidecallers kill him, if he does not they kill him."
+      },
+      {
+        "at": "1:36:00",
+        "summary": "Brannoc heals Rusk's bleeding and offers to speak for him to Sergeant Pell if he helps. Persuasion 15 and Thorin's looming Intimidation 21 are rolled."
+      },
+      {
+        "at": "1:38:00",
+        "summary": "Rusk breaks: the Tidecallers meet in the sea caves under the old lighthouse with a way in through the cellar; the high priestess is High Tide Seraphine; on the night of the new moon she rings the drowned bell and something comes up out of the water. The new moon is in two days."
+      },
+      {
+        "at": "1:40:00",
+        "summary": "Asked what happens to the children, Rusk swears he does not know — he only delivered them."
+      },
+      {
+        "at": "1:40:00",
+        "summary": "Searching Rusk's cabin the party finds a whalebone compass that points out to sea toward the west, a strongbox holding 140 gold pieces, and a waterlogged ledger with half the ink washed away."
+      },
+      {
+        "at": "1:41:00",
+        "summary": "Pip takes the gold 'for safekeeping', Lyra takes the ledger to dry out and read, and Thorin takes the compass."
+      },
+      {
+        "at": "1:42:00",
+        "summary": "The party hands Rusk over to Sergeant Pell, who arrives with six guards and says almost-smiling, 'Well. That is a start.'"
+      },
+      {
+        "at": "1:43:00",
+        "summary": "The party takes rooms at the Drowned Lantern; Marla gives a discount because Rusk is in a cell. They short rest and shop at the general store run by a cheerful gnome called Fenwick."
+      },
+      {
+        "at": "1:44:00",
+        "summary": "Potions of healing cost fifty gold each; using Rusk's 140 gold the party buys two. Thorin also asks Fenwick for a torch, oil and fifty feet of rope."
+      },
+      {
+        "at": "1:46:00",
+        "summary": "Lyra spends the afternoon drying the ledger by the fire and works at reading it (Investigation 18)."
+      },
+      {
+        "at": "1:51:00",
+        "summary": "Most of the ledger is shipping records for fish and salt, but there are payments marked with a little drawing of a wave, paid to Rusk every few weeks, each signed in a different hand: E. Marsh."
+      },
+      {
+        "at": "1:52:00",
+        "summary": "Marla identifies the signature: Councillor Edwin Marsh, who has the big house on the hill and is the richest man in Hollowmere."
+      },
+      {
+        "at": "2:04:00",
+        "summary": "The next morning the party climbs to the Marsh manor and is admitted by a servant. Councillor Edwin Marsh — thin, fifties, ink-stained fingers, smiling too much — greets them as 'the heroes who caught Rusk'."
+      },
+      {
+        "at": "2:12:00",
+        "summary": "Lyra lays the ledger open on his desk to the page with his signature. Marsh claims it is a forgery by Rusk and that he has never paid the man a copper."
+      },
+      {
+        "at": "2:14:00",
+        "summary": "Brannoc (Insight 22) and Lyra (Insight 23) read him as lying but terrified, and spot a child's drawing pinned behind him — a lighthouse with the name Elsie in the corner."
+      },
+      {
+        "at": "2:14:00",
+        "summary": "Marsh breaks down and confesses: the Tidecallers took his daughter Elsie three weeks ago and promised to return her if he paid Rusk and kept the council quiet. They never returned her, they only kept asking for more."
+      },
+      {
+        "at": "2:15:00",
+        "summary": "Thorin angrily calls Marsh out for helping them take other people's children to save his own. Marsh offers 500 gold and the Cloak of the Manta Ray, which lets the wearer breathe underwater."
+      },
+      {
+        "at": "2:16:00",
+        "summary": "The cloak is in the family vault in the city and will take a week to bring. Lyra extracts a promise that Marsh will tell Sergeant Pell everything when this is over; Marsh swears by the gods."
+      },
+      {
+        "at": "2:21:00",
+        "summary": "The party sets out along the cliff path toward the old lighthouse, about three miles, with strong wind and a grey angry sea below."
+      },
+      {
+        "at": "2:22:00",
+        "summary": "On a rocky beach Thorin steps onto what he thinks is a flat rock — it is a giant crab, and two more burst out of the sand. The party fights all three."
+      },
+      {
+        "at": "2:38:00",
+        "summary": "Pip's Investigation (19) finds a narrow smugglers' path cut into the cliff with old iron rings hammered in for handholds, leading up to the lighthouse from the seaward side. The party takes it."
+      },
+      {
+        "at": "2:38:00",
+        "summary": "On a rocky shelf below the crumbling lighthouse they see smoke from a cottage. Old Tamsin, the lighthouse keeper — white hair to her waist, one milky eye — is mending a net and seems to have been expecting them."
+      },
+      {
+        "at": "2:39:00",
+        "summary": "Tamsin offers a bargain: answer her riddle and the cellar door is theirs, fail and they go back the way they came. The riddle: 'I run in and out but never leave. I am pulled by the moon but cannot see. I take the drowned and give them back.'"
+      },
+      {
+        "at": "2:53:00",
+        "summary": "After wrong guesses at the sea and a river, Lyra works it out — the answer is the tide. Tamsin smiles, pulls aside a rug to reveal a trapdoor with a heavy iron lock, and hands over a rusty key."
+      },
+      {
+        "at": "2:54:00",
+        "summary": "Tamsin explains the cellar goes down to the caves, that Seraphine's people come and go by boat from the sea side and do not know about her stairs, and tells Pip to keep the silver key close: 'The key that opens is the key that closes.'"
+      },
+      {
+        "at": "2:55:00",
+        "summary": "When the party turns to ask how she knows about the silver key, Tamsin is gone and the cottage is empty and cold, as if no one has lived there for years."
+      },
+      {
+        "at": "2:56:00",
+        "summary": "The party descends long wet slippery stairs cut into the rock to a tunnel sloping into darkness, with the sea booming somewhere below."
+      },
+      {
+        "at": "2:57:00",
+        "summary": "Pip's Perception (20) spots a thin tripwire at ankle height connected to a rack of rusty spears in the ceiling."
+      },
+      {
+        "at": "3:05:00",
+        "summary": "Pip cuts the wire and disarms the trap. Further on the tunnel dips into a pool of black water with about thirty feet of submerged ceiling — the party must swim through."
+      },
+      {
+        "at": "3:06:00",
+        "summary": "Mid-swim Thorin's chain mail drags him down and the torch slips from his grip and sinks. Brannoc dives back, grabs his belt and hauls him out on the far side."
+      },
+      {
+        "at": "3:09:00",
+        "summary": "Lyra casts Light on her staff, revealing walls carved with waves and a huge many-armed figure rising out of the sea. A swarm of dozens of black eels boils out of the pool and then slithers back."
+      },
+      {
+        "at": "3:10:00",
+        "summary": "In a side cave the party finds a pile of children's things — a wooden doll, a child's shoe, a string of shells, a little drawing of a lighthouse. Brannoc picks up the shell necklace, thinking it may be Wren's."
+      },
+      {
+        "at": "3:12:00",
+        "summary": "At the back of the cave is a shrine carved into the rock: a woman with fish eyes and kelp for hair, arms open, black wax candles burning. Beneath it: 'Mother Brine Gives, Mother Brine Takes.'"
+      },
+      {
+        "at": "3:12:00",
+        "summary": "Following chanting, the tunnel opens into a huge cavern open to the sea. A deep round pool sits in the middle with an enormous green-bronze bell hanging above it from a wooden frame — the drowned bell."
+      },
+      {
+        "at": "3:13:00",
+        "summary": "Four cultists in blue robes chant around the pool. High Tide Seraphine — the hooded woman from the ship — stands on a rock with her hood back, pale and beautiful with completely black shark-like eyes. Behind her a driftwood-and-rope cage holds six children, cold and terrified but alive."
+      },
+      {
+        "at": "3:14:00",
+        "summary": "Seraphine tells them Mother Brine likes an audience and defends the cult: the sea gives the village everything and once a generation asks for something back — six children for fifty years of safety. Lyra's Persuasion (14) fails."
+      },
+      {
+        "at": "3:14:00",
+        "summary": "Seraphine lifts a hammer and strikes the drowned bell. The pool boils and long grey tentacles as thick as tree trunks slap onto the stone. The big fight begins."
+      },
+      {
+        "at": "3:43:00",
+        "summary": "Seraphine speaks a word like breaking waves and a spear of black water knocks Brannoc unconscious at the pool's edge; tentacles begin dragging him toward the water."
+      },
+      {
+        "at": "3:44:00",
+        "summary": "Lyra's Ray of Frost shatters the tentacle holding Brannoc. Thorin drinks a potion and pours the second down Brannoc's throat, saying he is not losing anybody tonight; Brannoc wakes seven hit points later."
+      },
+      {
+        "at": "3:45:00",
+        "summary": "Pip, who has been sneaking around the cavern edge, reaches the cage and cuts the wet knots. The children scramble out and a red-haired girl takes his hand: 'I am Elsie. Please do not let her ring the bell again.'"
+      },
+      {
+        "at": "3:45:00",
+        "summary": "Pip jams the silver key into a small keyhole in the crown of the drowned bell, right where the clapper hangs. The bell goes silent and the tentacle creature shudders and sinks back into the pool."
+      },
+      {
+        "at": "3:46:00",
+        "summary": "Seraphine screams that they have no idea what they have done and that Mother Brine will remember them, then leaps into the pool, which opens like a door glowing green. She is gone."
+      },
+      {
+        "at": "3:46:00",
+        "summary": "Six children are safe — Wren, Elsie and four others. Brannoc gathers them and promises to take them home."
+      },
+      {
+        "at": "3:47:00",
+        "summary": "The party leads the children back up through the caves and Tamsin's cellar; the cottage is still empty. They come out at sunrise with the fog finally lifted."
+      },
+      {
+        "at": "3:50:00",
+        "summary": "In town Tobin sees Wren and falls to his knees hugging her. Councillor Marsh comes running down the hill and Elsie runs into his arms; he then turns to Sergeant Pell and says, 'Sergeant, I need to make a confession.'"
+      },
+      {
+        "at": "3:51:00",
+        "summary": "A week later Marsh's reward arrives: 500 gold pieces and the Cloak of the Manta Ray, a cloak of shimmering dark blue leather shaped like manta ray wings."
+      },
+      {
+        "at": "3:52:00",
+        "summary": "Pip claims the cloak, having nearly drowned twice; Thorin refuses it, saying he is never going in the water again."
+      },
+      {
+        "at": "3:54:00",
+        "summary": "Lyra takes a hundred gold toward a new spellbook."
+      },
+      {
+        "at": "3:56:00",
+        "summary": "The GM declares a milestone: the whole party reaches level five. Lyra takes Fireball and Brannoc takes Revivify."
+      },
+      {
+        "at": "3:58:00",
+        "summary": "The GM lists loose ends: Seraphine escaped, Rusk never named anyone in the Tidecallers above Seraphine, and the whalebone compass now points west over the open ocean with its needle glowing very faintly green since the bell was silenced."
+      },
+      {
+        "at": "4:02:00",
+        "summary": "The GM ends the session and sets the next one for Saturday at six."
+      }
+    ],
+    "entities": [
+      {
+        "name": "Thorin Ashbeard",
+        "kind": "character",
+        "heardAs": [],
+        "firstSeenThisSession": false,
+        "note": "Led the push to see Rusk that night; took the whalebone compass; critical-hit Rusk on the Gray Widow; poured his second healing potion down Brannoc's throat; refused the Cloak of the Manta Ray.",
+        "at": "0:00:00"
+      },
+      {
+        "name": "Lyra Moonwhisper",
+        "kind": "character",
+        "heardAs": [],
+        "firstSeenThisSession": false,
+        "note": "Keeps a journal of every name heard; solved Old Tamsin's riddle (the tide); took the waterlogged ledger; took 100 gold toward a new spellbook; gained Fireball at level five.",
+        "at": "0:00:00"
+      },
+      {
+        "name": "Pip Tanglefoot",
+        "kind": "character",
+        "heardAs": [],
+        "firstSeenThisSession": false,
+        "note": "Still carries the silver key in his boot; started the tavern brawl by trying to pickpocket Gorrin; took Rusk's 140 gold; disarmed the cave trap; freed the children and silenced the drowned bell with the silver key; claimed the Cloak of the Manta Ray.",
+        "at": "0:00:00"
+      },
+      {
+        "name": "Brother Brannoc",
+        "kind": "character",
+        "heardAs": [],
+        "firstSeenThisSession": false,
+        "note": "Cured the wounded fisherman Tobin; negotiated with Rusk and Oda Pell; caught Pip as he went over the rail; knocked unconscious by Seraphine and dragged toward the pool; took Revivify at level five.",
+        "at": "0:00:00"
+      },
+      {
+        "name": "Silver Key",
+        "kind": "item",
+        "heardAs": [
+          "the key"
+        ],
+        "firstSeenThisSession": false,
+        "note": "Cold to the touch and hums near water; glows faintly blue. Old Tamsin told Pip to keep it close, saying 'the key that opens is the key that closes.' Pip used it to silence the drowned bell.",
+        "at": "0:01:00"
+      },
+      {
+        "name": "Saltmarsh",
+        "kind": "location",
+        "heardAs": [],
+        "firstSeenThisSession": false,
+        "note": "Referenced by Lyra when explaining the smugglers to Sergeant Pell.",
+        "at": "0:46:00"
+      },
+      {
+        "name": "Hollowmere",
+        "kind": "location",
+        "heardAs": [],
+        "firstSeenThisSession": false,
+        "note": "Fishing village up the coast, seen through fog after two days on the road. Six children have gone missing near the old lighthouse in two months.",
+        "at": "0:07:00"
+      },
+      {
+        "name": "Marla Venn",
+        "kind": "npc",
+        "heardAs": [
+          "Marla"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Old half-elf tavern keeper of the Drowned Lantern. Named Captain Rusk and the Tidecallers, gave a discount after Rusk's arrest, and ended the bar brawl with a club.",
+        "at": "0:13:00"
+      },
+      {
+        "name": "The Drowned Lantern",
+        "kind": "location",
+        "heardAs": [
+          "the tavern"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Biggest building on the Hollowmere waterfront, signed with a lantern sinking under waves. The party took rooms here.",
+        "at": "0:09:00"
+      },
+      {
+        "name": "Captain Rusk",
+        "kind": "npc",
+        "heardAs": [
+          "Rusk",
+          "Captain rusk"
+        ],
+        "firstSeenThisSession": true,
+        "note": "The eel-tattooed buyer. Captain of the Gray Widow, owes the Tidecallers children. Fought the party on his ship, was captured, tied up, healed and interrogated, then handed over to Sergeant Pell and put in a cell.",
+        "at": "0:14:00"
+      },
+      {
+        "name": "Gray Widow",
+        "kind": "other",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Rusk's two-masted ship with black sails, moored at the very end of the north pier.",
+        "at": "0:51:00"
+      },
+      {
+        "name": "Tidecallers",
+        "kind": "faction",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Sea cult in Hollowmere who pray to the sea instead of the gods and wear blue cords on their wrists. Since they came the catch has been good and children have gone missing. They meet in the sea caves under the old lighthouse.",
+        "at": "0:16:00"
+      },
+      {
+        "name": "Mother Brine",
+        "kind": "other",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "The entity the Tidecallers serve. Shrine inscription reads 'Mother Brine Gives, Mother Brine Takes.' Seraphine said Mother Brine needs the last child and will remember the party.",
+        "at": "3:12:00"
+      },
+      {
+        "name": "Gorrin",
+        "kind": "npc",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Huge sailor in the Drowned Lantern wearing a blue cord and a fat coin purse. Started the bar brawl after Pip tried to steal his purse; was thrown out and swore the Tidecallers and Rusk would hear about it.",
+        "at": "0:17:00"
+      },
+      {
+        "name": "Sergeant Oda Pell",
+        "kind": "npc",
+        "heardAs": [
+          "Oda Pell",
+          "Oda",
+          "Sergeant Pell"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Stern grey-haired town sergeant. Confirmed six children missing in two months and that the council protects Rusk. Received Rusk into custody with six guards.",
+        "at": "0:34:00"
+      },
+      {
+        "name": "Old Tamsin",
+        "kind": "npc",
+        "heardAs": [
+          "Tamsin"
+        ],
+        "firstSeenThisSession": true,
+        "note": "The old lighthouse keeper, said by villagers to have died twenty years ago, with her ghost said to still light the lamp. Appeared alive at her cottage, gave the party a riddle and the cellar key, then vanished when they turned to ask how she knew about the silver key.",
+        "at": "2:38:00"
+      },
+      {
+        "name": "Tobin",
+        "kind": "npc",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Young fisherman wounded in the brawl, healed by Brannoc. Asked the party to find his nine-year-old sister Wren; reunited with her at dawn.",
+        "at": "0:49:00"
+      },
+      {
+        "name": "Wren",
+        "kind": "npc",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Tobin's nine-year-old sister, missing three nights after going to the lighthouse beach for shells. Rescued alive from the cage in the sea caves.",
+        "at": "0:49:00"
+      },
+      {
+        "name": "Elsie",
+        "kind": "npc",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Councillor Marsh's red-haired daughter, taken by the Tidecallers three weeks ago. Rescued from the cage; begged Pip not to let Seraphine ring the bell again.",
+        "at": "2:14:00"
+      },
+      {
+        "name": "High Tide Seraphine",
+        "kind": "npc",
+        "heardAs": [
+          "Seraphine",
+          "High tide seraphine"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Tidecallers' high priestess, hooded blue robe, pale with completely black shark-like eyes. Met Rusk on the Gray Widow, summoned a water elemental, then rang the drowned bell and summoned the tentacle creature. Escaped into the pool when the bell was silenced.",
+        "at": "0:57:00"
+      },
+      {
+        "name": "Councillor Edwin Marsh",
+        "kind": "npc",
+        "heardAs": [
+          "Marsh",
+          "Councillor Marsh",
+          "E. Marsh",
+          "Edwin Marsh"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Richest man in Hollowmere, thin man in his fifties with ink-stained fingers, lives in the big house on the hill. Secretly paying Rusk to keep the Tidecallers quiet about his own daughter. Promised 500 gold, the Cloak of the Manta Ray and a full confession to Sergeant Pell.",
+        "at": "2:04:00"
+      },
+      {
+        "name": "Fenwick",
+        "kind": "npc",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Cheerful gnome who runs the general store in Hollowmere; sold potions of healing at fifty gold each.",
+        "at": "1:43:00"
+      },
+      {
+        "name": "The Drowned Bell",
+        "kind": "item",
+        "heardAs": [
+          "the bell",
+          "bell"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Enormous bronze bell, green with age, hanging over the pool in the sea cavern on a wooden frame. Ringing it summons the tentacle creature. Silenced by Pip's silver key in a hidden keyhole in its crown.",
+        "at": "3:12:00"
+      },
+      {
+        "name": "Cloak of the Manta Ray",
+        "kind": "item",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Marsh family heirloom of shimmering dark blue leather shaped like manta ray wings; lets the wearer breathe underwater. Delivered a week later as part of the reward and given to Pip.",
+        "at": "2:15:00"
+      },
+      {
+        "name": "Whalebone Compass",
+        "kind": "item",
+        "heardAs": [
+          "the compass"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Found in Rusk's cabin. Does not point north — points out to sea toward the west. Since the bell was silenced the needle has begun to glow very faintly green.",
+        "at": "1:40:00"
+      },
+      {
+        "name": "Rusk's Ledger",
+        "kind": "item",
+        "heardAs": [
+          "the ledger",
+          "waterlogged ledger"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Waterlogged shipping ledger from Rusk's cabin. Mostly fish and salt records, but with wave-marked payments to Rusk signed 'E. Marsh' in a different hand.",
+        "at": "1:40:00"
+      },
+      {
+        "name": "North Pier",
+        "kind": "location",
+        "heardAs": [],
+        "firstSeenThisSession": true,
+        "note": "Where the Gray Widow moors. Villagers warn the party to stay away from it after dark.",
+        "at": "0:02:00"
+      },
+      {
+        "name": "Old Lighthouse",
+        "kind": "location",
+        "heardAs": [
+          "the lighthouse"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Crumbling, stones missing, lamp long dead, with a cottage at its base. All six missing children were taken near it. Sea caves lie beneath it.",
+        "at": "2:38:00"
+      },
+      {
+        "name": "Sea Caves Beneath the Lighthouse",
+        "kind": "location",
+        "heardAs": [
+          "the caves",
+          "the echoing cave"
+        ],
+        "firstSeenThisSession": true,
+        "note": "Tidecallers' meeting place, reached by a cellar under Tamsin's cottage or by boat from the sea side. Contains a flooded tunnel, a shrine to Mother Brine, a pile of children's belongings and the cavern with the drowned bell.",
+        "at": "2:56:00"
+      },
+      {
+        "name": "The Deep One",
+        "kind": "other",
+        "heardAs": [
+          "the tentacle thing",
+          "the deep one",
+          "tentacle creature"
+        ],
+        "firstSeenThisSession": true,
+        "note": "The thing that rises from the pool when the drowned bell rings — long grey tentacles as thick as tree trunks. Sank back into the pool when the bell was silenced. Tamsin: 'the bell rings for the deep one, and the deep one rings for the bell.'",
+        "at": "3:14:00"
+      }
+    ],
+    "loot": [
+      {
+        "item": "15 silver pieces",
+        "holder": null,
+        "note": "Found tucked in a crack. This GM line recurs many times in the transcript, so the number of separate finds is unclear.",
+        "at": "0:00:00"
+      },
+      {
+        "item": "140 gold pieces",
+        "holder": "Pip Tanglefoot",
+        "note": "From the strongbox in Captain Rusk's cabin; Pip took it 'for safekeeping'.",
+        "at": "1:40:00"
+      },
+      {
+        "item": "Whalebone compass",
+        "holder": "Thorin Ashbeard",
+        "note": "Points west out to sea; needle now glows faintly green.",
+        "at": "1:41:00"
+      },
+      {
+        "item": "Waterlogged ledger",
+        "holder": "Lyra Moonwhisper",
+        "note": "Taken to dry out and read; revealed the E. Marsh payments.",
+        "at": "1:41:00"
+      },
+      {
+        "item": "500 gold pieces",
+        "holder": null,
+        "note": "Marsh's reward, delivered a week later. Lyra took 100 gold toward a new spellbook.",
+        "at": "3:51:00"
+      },
+      {
+        "item": "Cloak of the Manta Ray",
+        "holder": "Pip Tanglefoot",
+        "note": "Lets the wearer breathe underwater. Thorin refused it.",
+        "at": "3:52:00"
+      },
+      {
+        "item": "Rusty cellar key",
+        "holder": null,
+        "note": "Given by Old Tamsin to open the locked trapdoor under her cottage floor.",
+        "at": "2:53:00"
+      }
+    ],
+    "threads": [
+      {
+        "title": "The Man with the Eel Tattoo",
+        "status": "resolved",
+        "note": "Marla Venn identified the eel-tattooed buyer as Captain Rusk. The party captured him aboard the Gray Widow and handed him to Sergeant Pell, who put him in a cell.",
+        "at": "0:14:00"
+      },
+      {
+        "title": "The Missing Children of Hollowmere",
+        "status": "resolved",
+        "note": "Six children, including Wren and Elsie, were found alive in a cage in the sea caves and brought home. Tobin was reunited with Wren and Marsh with Elsie.",
+        "at": "3:46:00"
+      },
+      {
+        "title": "The Tidecallers",
+        "status": "advanced",
+        "note": "Identified as a sea cult wearing blue cords, meeting in the sea caves under the lighthouse. Their high priestess Seraphine escaped into the pool; Rusk named no one above her, so the cult's leadership and council connections remain open.",
+        "at": "1:38:00"
+      },
+      {
+        "title": "Mother Brine and the Drowned Bell",
+        "status": "advanced",
+        "note": "Learned the drowned bell must ring at the new moon and summons the deep one. Pip silenced the bell with the silver key, but the tentacle creature sank back into the pool rather than dying, and Seraphine escaped.",
+        "at": "3:46:00"
+      },
+      {
+        "title": "Councillor Marsh's Confession",
+        "status": "advanced",
+        "note": "Marsh confessed to paying Rusk to keep the council quiet about his daughter's kidnapping and promised to tell Sergeant Pell everything. He began the confession in town, but the session cut away before it was heard.",
+        "at": "3:50:00"
+      },
+      {
+        "title": "The Whalebone Compass",
+        "status": "new",
+        "note": "Points west over the open ocean and its needle now glows faintly green since the bell was silenced. Unexplained.",
+        "at": "3:58:00"
+      },
+      {
+        "title": "Old Tamsin's Riddle and Warning",
+        "status": "resolved",
+        "note": "The party answered 'the tide', gained the cellar key and the secret stair into the caves. Tamsin then vanished and the cottage was empty; how she knew about the silver key is unresolved.",
+        "at": "2:55:00"
+      },
+      {
+        "title": "Owed to Marla for the Broken Chairs",
+        "status": "new",
+        "note": "Marla made Thorin pay for the chairs broken in the brawl; Thorin keeps writing down that he owes her for three chairs.",
+        "at": "0:33:00"
+      }
+    ],
+    "quotes": [
+      {
+        "speaker": "Marla Venn",
+        "text": "It is a fishing village, dwarf. We have fish, or fish soup, or fish pie.",
+        "context": "Marla's stock reply when pressed about the village.",
+        "at": "0:00:00"
+      },
+      {
+        "speaker": "Marla Venn",
+        "text": "Folk who pray to the sea instead of the gods. They wear blue cords on their wrists. Since they came, the catch has been good and the children have been going missing. Draw your own lines.",
+        "context": "Explaining the Tidecallers to the party.",
+        "at": "0:16:00"
+      },
+      {
+        "speaker": "Marla Venn",
+        "text": "That is enough. You, dwarf, you are paying for the chairs. And you, halfling, give the man his purse back.",
+        "context": "Ending the bar brawl with a club.",
+        "at": "0:33:00"
+      },
+      {
+        "speaker": "Gorrin",
+        "text": "The Tidecallers will hear about this. Rusk will hear about this.",
+        "context": "Spat as he was dragged out of the tavern.",
+        "at": "0:34:00"
+      },
+      {
+        "speaker": "Sergeant Oda Pell",
+        "text": "Strangers in town for one hour and already a brawl. Explain.",
+        "context": "Arriving at the Drowned Lantern after the fight.",
+        "at": "0:36:00"
+      },
+      {
+        "speaker": "The hooded woman (Seraphine)",
+        "text": "The drowned bell must ring at the new moon, Captain. Mother Brine needs the last child. Bring her to the caves or your debt is paid in blood.",
+        "context": "Overheard through the cabin window of the Gray Widow.",
+        "at": "1:02:00"
+      },
+      {
+        "speaker": "Captain Rusk",
+        "text": "I am a dead man either way. If I talk, the Tidecallers kill me. If I do not, you kill me.",
+        "context": "Tied to a chair in his own cabin.",
+        "at": "1:30:00"
+      },
+      {
+        "speaker": "Pip Tanglefoot",
+        "text": "Brother, I love you. I would hug you but I am upside down.",
+        "context": "Dangling over the rail of the Gray Widow, held by Brannoc's cloak grab.",
+        "at": "1:25:00"
+      },
+      {
+        "speaker": "Councillor Edwin Marsh",
+        "text": "A forgery. Rusk forged it. I have never paid that man a copper.",
+        "context": "When Lyra laid the ledger open to his signature.",
+        "at": "2:12:00"
+      },
+      {
+        "speaker": "Councillor Edwin Marsh",
+        "text": "I know. I know what I am. But please. Get her back. Get all of them back.",
+        "context": "After Thorin accused him of trading other people's children to save his own daughter.",
+        "at": "2:15:00"
+      },
+      {
+        "speaker": "Old Tamsin",
+        "text": "The bell rings for the deep one, and the deep one rings for the bell. The key that opens is the key that closes. Who comes to my door before the dark moon?",
+        "context": "Opening the cottage door at the base of the lighthouse.",
+        "at": "2:38:00"
+      },
+      {
+        "speaker": "Old Tamsin",
+        "text": "The tide. Always the tide.",
+        "context": "Accepting Lyra's answer to her riddle.",
+        "at": "2:53:00"
+      },
+      {
+        "speaker": "High Tide Seraphine",
+        "text": "The heroes of Hollowmere. You are just in time. Mother Brine likes an audience.",
+        "context": "Greeting the party in the sea cavern.",
+        "at": "3:13:00"
+      },
+      {
+        "speaker": "High Tide Seraphine",
+        "text": "Six children, and Hollowmere is safe for another fifty years. Is that not a fair price?",
+        "context": "Defending the cult's sacrifice.",
+        "at": "3:14:00"
+      },
+      {
+        "speaker": "Elsie",
+        "text": "I am Elsie. Please do not let her ring the bell again.",
+        "context": "Grabbing Pip's hand as the children were freed from the cage.",
+        "at": "3:45:00"
+      },
+      {
+        "speaker": "High Tide Seraphine",
+        "text": "You have no idea what you have done. Mother Brine will remember you. All of you.",
+        "context": "As the silver key silenced the drowned bell.",
+        "at": "3:46:00"
+      },
+      {
+        "speaker": "Thorin Ashbeard",
+        "text": "I am not losing anybody tonight.",
+        "context": "Pouring his second healing potion down Brannoc's throat.",
+        "at": "3:44:00"
+      },
+      {
+        "speaker": "Brother Brannoc",
+        "text": "I owe you an ale, Thorin. Several ales.",
+        "context": "Waking up after being poured full of potion.",
+        "at": "3:45:00"
+      },
+      {
+        "speaker": "Pip Tanglefoot",
+        "text": "Can I just say, I love this village. Very creepy. Five stars.",
+        "context": "Repeated throughout the session.",
+        "at": "0:22:00"
+      },
+      {
+        "speaker": "Pip Tanglefoot",
+        "text": "A really bad boyfriend.",
+        "context": "His guess at Old Tamsin's riddle.",
+        "at": "2:40:00"
+      },
+      {
+        "speaker": "Lyra Moonwhisper",
+        "text": "Rivers do not care about the moon, Thorin.",
+        "context": "Shutting down Thorin's guess at the riddle.",
+        "at": "2:52:00"
+      },
+      {
+        "speaker": "Brother Brannoc",
+        "text": "I hate this place.",
+        "context": "After making the sign of his god at the empty cottage.",
+        "at": "2:56:00"
+      },
+      {
+        "speaker": "Thorin Ashbeard",
+        "text": "Take it. I am never going in the water again.",
+        "context": "Refusing the Cloak of the Manta Ray and passing it to Pip.",
+        "at": "3:52:00"
+      }
+    ],
+    "rulings": [
+      {
+        "ruling": "The tavern fight is run as a bar brawl: fists and chairs, not swords, unless the party wants the whole town against them.",
+        "at": "0:17:00"
+      },
+      {
+        "ruling": "GM reminded the table repeatedly that Pip is level four and to check his sheet; at the end of the session a milestone leveled the whole party to five.",
+        "at": "0:06:00"
+      },
+      {
+        "ruling": "Players who did not use their inspiration from the previous session still have it.",
+        "at": "0:44:00"
+      },
+      {
+        "ruling": "Halflings can swim fine (GM answer to a repeated player question).",
+        "at": "0:35:00"
+      },
+      {
+        "ruling": "The drowned bell does have a hidden keyhole where the clapper hangs, and the silver key fits it — confirmed by the GM after an Investigation check.",
+        "at": "3:45:00"
+      },
+      {
+        "ruling": "Lyra's Thunderwave was resolved by the GM as an attack roll ('that hits') with damage rather than the saving throw the player described.",
+        "at": "1:21:00"
+      },
+      {
+        "ruling": "Brannoc cast Healing Word on the enemy High Tide Seraphine and the GM allowed it, treating it as a hit that healed her.",
+        "at": "3:33:00"
+      }
+    ],
+    "uncertainties": [
+      "The transcript is heavily looped: many GM lines and player catchphrases repeat verbatim dozens of times ('You find a few silver coins tucked in a crack. Fifteen silver.', 'The floorboards near the wall are newer than the rest.', 'Four chairs. You broke four.', 'I wrote it down. Two hundred and thirty, after the potions.', 'Real question, can halflings swim?', 'Hi cat!', 'These dice hate me tonight.'). It is unclear how many of these are genuine separate events versus capture artifacts.",
+      "For most of the first thirteen minutes the party appears to be questioning Marla before the GM narrates their arrival in Hollowmere at 0:07:00. It is unclear whether that conversation happened on the road or was replayed out of order; the Marla content is treated here as the tavern conversation.",
+      "During the giant crab fight the players direct questions at 'Old Tamsin' before the party has met her, which looks like misattributed targets for the repeated question prompts.",
+      "'I wrote it down. Two hundred and thirty, after the potions.' recurs without context; it is unclear what total this refers to.",
+      "The party's purchases from Fenwick (two potions of healing, plus Thorin's torch, oil and fifty feet of rope) are implied but never confirmed on screen.",
+      "Old Tamsin's status is unresolved: villagers say she died twenty years ago and her ghost lights the lamp, but she appeared flesh-and-blood, gave a key and then vanished, leaving an empty cottage.",
+      "Tamsin says 'before the dark moon' while Rusk and Seraphine say 'new moon'; the transcript does not confirm these are the same night.",
+      "Two listeners, gull_watching and moss, took no part; moss was still rolling up a character and said they would be ready for Saturday.",
+      "The GM moved the next session from Friday the twentieth to Saturday; agreed by the players."
+    ],
+    "leftOff": "In Hollowmere, about a week after the raid on the sea caves. The six children — Wren, Elsie and four others — are safe and home, Captain Rusk is in a cell, and the party has just hit level five with 500 gold, the Cloak of the Manta Ray (on Pip) and 100 gold toward Lyra's spellbook. Three loose ends are open as the GM closes the night: High Tide Seraphine escaped into the glowing pool, Rusk never named anyone in the Tidecallers above Seraphine, and the whalebone compass now points west over the open ocean with its needle glowing faintly green. Councillor Marsh had just begun his confession to Sergeant Pell in the street when the scene ended."
+  },
+  "recap": {
+    "recap": "The party reached **Hollowmere** through fog, with a bell ringing over water where no ship sat. At the **Drowned Lantern**, **Marla Venn** named the eel-tattooed buyer as **Captain Rusk** and warned of the **Tidecallers**, a sea cult whose blue-corded members had come with a good catch and missing children. Pip's botched pickpocket of the sailor **Gorrin** started a nine-round bar brawl the party won; **Sergeant Oda Pell** took their apology, and Brannoc healed a wounded fisherman, **Tobin**, who begged them to find his sister **Wren**.\n\nEavesdropping aboard the **Gray Widow**, they heard a hooded priestess demand the last child at the new moon. A fight with Rusk and a water elemental ended with Rusk tied to a chair, then handed to Pell. His waterlogged ledger pointed to **Councillor Edwin Marsh**, who confessed the Tidecallers had taken his daughter **Elsie**.\n\n**Old Tamsin** at the lighthouse gave them a riddle — the answer was the tide — and a cellar stair into the sea caves. Pip freed six children and jammed the **silver key** into the drowned bell's hidden keyhole, silencing it; **High Tide Seraphine** vanished into a glowing pool. The party hit level five.",
+    "leftOff": "In Hollowmere about a week after the raid on the sea caves: the six children are home, Rusk is in a cell, and the party is level five with 500 gold, the Cloak of the Manta Ray on Pip and 100 gold toward Lyra's spellbook. Three loose ends hang as the GM closed the night — Seraphine escaped into the pool, Rusk named no one in the Tidecallers above her, and the whalebone compass now points west over the open ocean with its needle glowing faintly green.",
+    "openThreads": [
+      {
+        "title": "The Man with the Eel Tattoo",
+        "status": "resolved",
+        "note": "Marla Venn named the buyer as Captain Rusk; the party fought him aboard the Gray Widow and handed him to Sergeant Pell, who put him in a cell.",
+        "at": "0:14:00"
+      },
+      {
+        "title": "The Tidecallers",
+        "status": "advanced",
+        "note": "Identified as a sea cult in blue cords meeting in the caves under the lighthouse; their high priestess escaped and Rusk named no one above her, so the cult's reach and any council allies remain open.",
+        "at": "1:38:00"
+      },
+      {
+        "title": "Mother Brine and the Drowned Bell",
+        "status": "advanced",
+        "note": "Learned the bell must ring at the new moon and summons the deep one; Pip silenced it with the silver key, but the tentacled thing sank back into the pool rather than dying.",
+        "at": "3:46:00"
+      },
+      {
+        "title": "Councillor Marsh's Confession",
+        "status": "advanced",
+        "note": "Marsh admitted paying Rusk to keep the council quiet about his daughter and swore to tell Sergeant Pell everything; he began that confession in the street and the scene cut away before it was heard.",
+        "at": "3:50:00"
+      },
+      {
+        "title": "The Whalebone Compass",
+        "status": "new",
+        "note": "Found in Rusk's cabin, it points west over open ocean and its needle now glows faintly green since the bell was silenced.",
+        "at": "3:58:00"
+      },
+      {
+        "title": "Old Tamsin",
+        "status": "new",
+        "note": "Villagers say she died twenty years ago and her ghost lights the lamp, yet she appeared in flesh, gave the cellar key and knew about the silver key before vanishing, leaving an empty cottage.",
+        "at": "2:55:00"
+      },
+      {
+        "title": "Owed to Marla for the Broken Chairs",
+        "status": "new",
+        "note": "Marla made Thorin pay for the chairs wrecked in the brawl; Thorin keeps writing down that he owes her for three.",
+        "at": "0:33:00"
+      }
+    ],
+    "loot": [
+      {
+        "item": "140 gold pieces",
+        "holder": "Pip Tanglefoot",
+        "note": "From the strongbox in Rusk's cabin, taken 'for safekeeping'; 100 gold later went on two potions of healing at fifty gold each.",
+        "at": "1:40:00"
+      },
+      {
+        "item": "Whalebone compass",
+        "holder": "Thorin Ashbeard",
+        "note": "Points west out to sea; needle now glows faintly green.",
+        "at": "1:41:00"
+      },
+      {
+        "item": "Waterlogged ledger",
+        "holder": "Lyra Moonwhisper",
+        "note": "Dried out and read; revealed wave-marked payments to Rusk signed 'E. Marsh'.",
+        "at": "1:41:00"
+      },
+      {
+        "item": "Rusty cellar key",
+        "holder": null,
+        "note": "Given by Old Tamsin to open the locked trapdoor under her cottage floor.",
+        "at": "2:53:00"
+      },
+      {
+        "item": "500 gold pieces",
+        "holder": null,
+        "note": "Marsh's reward, delivered a week later; Lyra took 100 gold toward a new spellbook.",
+        "at": "3:51:00"
+      },
+      {
+        "item": "Cloak of the Manta Ray",
+        "holder": "Pip Tanglefoot",
+        "note": "Lets the wearer breathe underwater; Thorin refused it, saying he is never going in the water again.",
+        "at": "3:52:00"
+      },
+      {
+        "item": "15 silver pieces",
+        "holder": null,
+        "note": "Coins found in a crack; this GM line repeats throughout the transcript, so it is unclear how many separate finds these were.",
+        "at": "0:00:00"
+      }
+    ],
+    "epicMoments": [
+      {
+        "description": "Pip jammed the silver key into the drowned bell's hidden keyhole, silencing it and dropping the tentacled thing back into the pool as Seraphine fled through a glowing door in the water.",
+        "quote": "You have no idea what you have done. Mother Brine will remember you. All of you.",
+        "speaker": "High Tide Seraphine",
+        "at": "3:46:00"
+      },
+      {
+        "description": "With Brannoc down and being dragged toward the pool, Thorin drank one potion and poured the second down his throat.",
+        "quote": "I am not losing anybody tonight.",
+        "speaker": "Thorin Ashbeard",
+        "at": "3:44:00"
+      },
+      {
+        "description": "After nine rounds of bar brawl, Marla Venn ended it behind the bar with a club and settled the bill in her own way.",
+        "quote": "That is enough. You, dwarf, you are paying for the chairs. And you, halfling, give the man his purse back.",
+        "speaker": "Marla Venn",
+        "at": "0:33:00"
+      }
+    ],
+    "newFaces": [
+      {
+        "name": "Marla Venn",
+        "kind": "npc"
+      },
+      {
+        "name": "The Drowned Lantern",
+        "kind": "location"
+      },
+      {
+        "name": "Captain Rusk",
+        "kind": "npc"
+      },
+      {
+        "name": "Gray Widow",
+        "kind": "other"
+      },
+      {
+        "name": "Tidecallers",
+        "kind": "faction"
+      },
+      {
+        "name": "Mother Brine",
+        "kind": "other"
+      },
+      {
+        "name": "Gorrin",
+        "kind": "npc"
+      },
+      {
+        "name": "Sergeant Oda Pell",
+        "kind": "npc"
+      },
+      {
+        "name": "Tobin",
+        "kind": "npc"
+      },
+      {
+        "name": "Wren",
+        "kind": "npc"
+      },
+      {
+        "name": "Elsie",
+        "kind": "npc"
+      },
+      {
+        "name": "High Tide Seraphine",
+        "kind": "npc"
+      },
+      {
+        "name": "Councillor Edwin Marsh",
+        "kind": "npc"
+      },
+      {
+        "name": "Marsh manor",
+        "kind": "location"
+      },
+      {
+        "name": "Fenwick",
+        "kind": "npc"
+      },
+      {
+        "name": "Old Tamsin",
+        "kind": "npc"
+      },
+      {
+        "name": "Old Lighthouse",
+        "kind": "location"
+      },
+      {
+        "name": "Sea Caves Beneath the Lighthouse",
+        "kind": "location"
+      },
+      {
+        "name": "The Drowned Bell",
+        "kind": "item"
+      },
+      {
+        "name": "The deep one",
+        "kind": "other"
+      },
+      {
+        "name": "North Pier",
+        "kind": "location"
+      }
+    ],
+    "rulings": [
+      {
+        "ruling": "The tavern fight runs as a bar brawl — fists and chairs, not swords, unless the party wants the whole town against them.",
+        "at": "0:17:00"
+      },
+      {
+        "ruling": "Halflings can swim fine.",
+        "at": "0:35:00"
+      },
+      {
+        "ruling": "Lyra's Thunderwave was resolved by the GM as an attack roll with damage rather than the saving throw the player described.",
+        "at": "1:21:00"
+      },
+      {
+        "ruling": "Brannoc cast Healing Word on the enemy Seraphine and the GM allowed it, treating it as a hit that healed her.",
+        "at": "3:33:00"
+      },
+      {
+        "ruling": "The drowned bell does have a hidden keyhole where the clapper hangs, and the silver key fits it, confirmed after an Investigation check.",
+        "at": "3:45:00"
+      },
+      {
+        "ruling": "A milestone leveled the whole party to five; Lyra took Fireball and Brannoc took Revivify.",
+        "at": "3:56:00"
+      }
+    ]
+  }
+}
