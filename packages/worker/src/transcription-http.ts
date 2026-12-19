@@ -19,11 +19,15 @@ export type TranscriptionFailure =
   | "refused"
   // The server is down behind a gateway: 502, 503, 504 (and Cloudflare's
   // 521-524). The clip is held until a probe finds it answering.
-  | "outage";
+  | "outage"
+  // 429 Too Many Requests: the server is up but has no room. A lone 429 is
+  // retried with the queue's backoff; a sustained one, or one with
+  // Retry-After, holds the clip until the server has room (busy.ts).
+  | "busy";
 
-// 408 Request Timeout, 409 Conflict, 425 Too Early and 429 Too Many Requests
-// describe the server's state, not the request, and succeed when repeated.
-const RETRYABLE_CLIENT_STATUSES = new Set([408, 409, 425, 429]);
+// 408 Request Timeout, 409 Conflict and 425 Too Early describe the server's
+// state, not the request, and succeed when repeated.
+const RETRYABLE_CLIENT_STATUSES = new Set([408, 409, 425]);
 
 const UNSUPPORTED_STATUSES = new Set([404, 405, 501]);
 const REFUSED_STATUSES = new Set([401, 403]);
@@ -61,6 +65,7 @@ function blamesModel(body: string): boolean {
 
 export function classifyTranscriptionFailure(status: number, body = ""): TranscriptionFailure {
   if (OUTAGE_STATUSES.has(status)) return "outage";
+  if (status === 429) return "busy";
   if (UNSUPPORTED_STATUSES.has(status)) return "unsupported";
   if (REFUSED_STATUSES.has(status)) return "refused";
   if (status >= 400 && status < 500) {

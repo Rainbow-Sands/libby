@@ -22,7 +22,7 @@ describe("sessionWaitNotice", () => {
     );
     for (const reason of AI_WAIT_REASONS) {
       const notice = sessionWaitNotice(reason, "transcribing");
-      expect(notice).toMatch(/^Libby can't .* Libby will .*pick (it|this) back up as soon as/);
+      expect(notice).toMatch(/^Libby.* (Libby will|She'll) .*pick (it|this) back up as soon as/);
       expect(notice).not.toMatch(/retry|try again/i);
       expect(notice).not.toMatch(/admin|contact/i);
     }
@@ -34,6 +34,18 @@ describe("sessionWaitNotice", () => {
     );
     expect(sessionWaitNotice("recaps_unreachable", "summarizing")).toContain("writes recaps");
     expect(sessionWaitNotice("recaps_unreachable", "done")).toContain("adds sessions to the world");
+  });
+
+  it("says Libby waits for a busy service to be free", () => {
+    expect(sessionWaitNotice("recaps_busy", "summarizing")).toBe(
+      "Libby's AI service is busy right now. She'll pick this back up as soon as it's free.",
+    );
+    expect(sessionWaitNotice("recaps_busy", "done")).toBe(
+      sessionWaitNotice("recaps_busy", "summarizing"),
+    );
+    expect(sessionWaitNotice("transcription_busy", "transcribing")).toBe(
+      "Libby's transcription service is busy right now. She'll pick this back up as soon as it's free.",
+    );
   });
 
   it("speaks of the world for a finished session", () => {

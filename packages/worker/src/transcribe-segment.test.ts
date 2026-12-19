@@ -2,19 +2,32 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
-import type { ResolvedAiModel, SegmentForTranscription } from "@rainbot/db";
+import type { AiBusy, ResolvedAiModel, SegmentForTranscription } from "@rainbot/db";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
   UnrecoverableTaskError,
 } from "./errors.ts";
 
-const models = vi.hoisted(() => ({ configured: true, target: null as ResolvedAiModel | null }));
+const models = vi.hoisted(() => ({
+  configured: true,
+  target: null as ResolvedAiModel | null,
+  busy: null as AiBusy | null,
+}));
 
 vi.mock("@rainbot/db", () => ({
   resolveAiModel: async (): Promise<ResolvedAiModel | null> =>
     models.configured ? (models.target ?? model) : null,
   getAiOutage: async () => null,
+  getAiBusy: async () => models.busy,
+  updateAiBusy: async <T>(
+    _id: string,
+    change: (current: AiBusy | null) => { next: AiBusy | null; result: T },
+  ) => {
+    const { next, result } = change(models.busy);
+    models.busy = next;
+    return result;
+  },
 }));
 
 const model: ResolvedAiModel = {
@@ -55,22 +68,45 @@ afterEach(() => {
   vi.unstubAllGlobals();
   models.configured = true;
   models.target = null;
+  models.busy = null;
 });
 
-function respond(status: number, body = "nope") {
+function respond(status: number, body = "nope", headers: Record<string, string> = {}) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(body, { status, statusText: "Error" })),
+    vi.fn(async () => new Response(body, { status, statusText: "Error", headers })),
   );
 }
 
-test.each([408, 429, 500])("a %i is thrown as a retryable error", async (status) => {
+test.each([408, 429, 500])("a lone %i is thrown as a retryable error", async (status) => {
   respond(status);
   const failure = await transcribeSegment(audioPath, ref, target).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(Error);
   expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
   expect(failure).not.toBeInstanceOf(AiConfigurationError);
   expect((failure as Error).message).toContain(String(status));
+});
+
+test("a second 429 in a row holds the clip as busy, spending no attempt", async () => {
+  respond(429, "Too many requests");
+  const first = await transcribeSegment(audioPath, ref, target).catch((error: unknown) => error);
+  expect(first).not.toBeInstanceOf(AiConfigurationError);
+  const second = await transcribeSegment(audioPath, ref, target).catch((error: unknown) => error);
+  expect(second).toBeInstanceOf(AiServiceUnavailableError);
+  expect(second).toMatchObject({ reason: "transcription_busy", providerId: "p1" });
+});
+
+test.each([
+  ["seconds", "120", 120],
+  ["an HTTP date", new Date(Date.now() + 90_000).toUTCString(), 90],
+])("a 429 with Retry-After in %s holds the clip at once", async (_form, value, seconds) => {
+  respond(429, "Too many requests", { "retry-after": value });
+  const failure = await transcribeSegment(audioPath, ref, target).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+  expect(failure).toMatchObject({ reason: "transcription_busy" });
+  // An HTTP date has whole seconds, so it may land a second either side.
+  expect((failure as AiServiceUnavailableError).delaySeconds).toBeGreaterThanOrEqual(seconds - 1);
+  expect((failure as AiServiceUnavailableError).delaySeconds).toBeLessThanOrEqual(seconds + 1);
 });
 
 test.each([502, 503, 504])(

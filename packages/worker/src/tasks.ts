@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
 import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
-import { aiServiceAnswered, checkAiService, unreachable } from "./outage.ts";
+import { aiServiceAnswered as outageAnswered, checkAiService, unreachable } from "./outage.ts";
+import { busyAnswered, checkBusy, providerRejected } from "./busy.ts";
 import { isConnectionFailure, OUTAGE_STATUSES } from "./ai/reachability.ts";
 import { classifyTranscriptionFailure } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
@@ -71,33 +72,78 @@ async function aiModel(job: keyof typeof JOB_LABELS, campaignId: string): Promis
   return target;
 }
 
-// A recaps model whose provider is not known to be down (see outage.ts), and
-// whether it is coming back from an outage, so an answer ends the outage.
-async function reachableRecapsModel(
-  campaignId: string,
-): Promise<{ target: ResolvedAiModel; recovering: boolean }> {
-  const target = await aiModel("recaps", campaignId);
-  return { target, recovering: await checkAiService(target, "recaps_unreachable") };
+// What a request learned before it was sent: whether its provider is coming
+// back from an outage (see outage.ts) or has a busy row (see busy.ts), so an
+// answer ends either, and when it was sent, since only an answer to a request
+// sent after the last 429 ends a busy period.
+export interface ServiceCheck {
+  recovering: boolean;
+  busy: boolean;
+  sentAt: Date;
 }
 
-// The provider sent a response, even if not a useful one.
-function providerAnswered(error: unknown): boolean {
-  return (
-    (APICallError.isInstance(error) && error.statusCode !== undefined) ||
-    NoObjectGeneratedError.isInstance(error)
-  );
+// Checks the provider before a request: throws a hold while it is down or
+// busy, and otherwise says what an answer should clear.
+async function checkService(
+  target: ResolvedAiModel,
+  reason: "recaps_unreachable" | "transcription_unreachable",
+): Promise<ServiceCheck> {
+  const recovering = await checkAiService(target, reason);
+  const busy = await checkBusy(target, reason);
+  return { recovering, busy, sentAt: new Date() };
+}
+
+// The provider answered a request sent after `check` with this status
+// (undefined for a success): an outage it was coming back from is over, and
+// so is a busy period, unless the answer was another 429.
+async function aiServiceAnswered(
+  target: ResolvedAiModel,
+  check: ServiceCheck,
+  status?: number,
+): Promise<void> {
+  if (check.recovering) await outageAnswered(target);
+  if (check.busy && status !== 429) await busyAnswered(target, check.sentAt);
+}
+
+// A recaps model whose provider is not known to be down or busy, and what an
+// answer to the request should clear.
+async function reachableRecapsModel(
+  campaignId: string,
+): Promise<{ target: ResolvedAiModel; check: ServiceCheck }> {
+  const target = await aiModel("recaps", campaignId);
+  return { target, check: await checkService(target, "recaps_unreachable") };
+}
+
+// The status the provider answered with, if it answered at all; 200 for an
+// answer that did not match the schema.
+function answeredStatus(error: unknown): number | undefined {
+  if (APICallError.isInstance(error)) return error.statusCode;
+  if (NoObjectGeneratedError.isInstance(error)) return 200;
+  return undefined;
 }
 
 // Classifies a failed recaps request, ending an outage the provider is coming
-// back from when it answered at all.
+// back from, or a busy period, when it answered at all.
 async function inferenceFailure(
   error: unknown,
   target: ResolvedAiModel,
-  recovering: boolean,
+  check: ServiceCheck | null,
 ): Promise<unknown> {
   const outage = outageError(error, target);
-  if (!outage && recovering && providerAnswered(error)) await aiServiceAnswered(target);
-  return outage ?? rejectionError(error) ?? error;
+  const status = answeredStatus(error);
+  if (!outage && check && status !== undefined) await aiServiceAnswered(target, check, status);
+  if (outage) return outage;
+  if (APICallError.isInstance(error) && error.statusCode === 429) {
+    const busy = await providerRejected(
+      target,
+      "recaps_unreachable",
+      `${modelLabel(target)} is busy (429): ${error.message}`,
+      { retryAfter: error.responseHeaders?.["retry-after"], body: error.responseBody },
+      error,
+    );
+    if (busy) return busy;
+  }
+  return rejectionError(error) ?? error;
 }
 
 // The transcription model for a campaign and the address to send audio to,
@@ -116,6 +162,8 @@ export async function transcriptionModel(campaignId: string): Promise<Transcript
       { cause: error },
     );
   }
+  // Whether the provider is busy is checked just before the audio is sent
+  // (transcribeSegment), so a clip let through takes its turn then.
   const recovering = await checkAiService(target, "transcription_unreachable");
   return { ...target, endpoint, recovering };
 }
@@ -173,6 +221,11 @@ export async function transcribeSegment(
   form.append("no_speech_thold", String(NO_SPEECH_THRESHOLD));
   form.append("response_format", "verbose_json");
 
+  const check: ServiceCheck = {
+    recovering: target.recovering ?? false,
+    busy: await checkBusy(target, "transcription_unreachable"),
+    sentAt: new Date(),
+  };
   let res: Response;
   try {
     res = await fetch(endpoint, {
@@ -197,7 +250,9 @@ export async function transcribeSegment(
     }
     throw error;
   }
-  if (target.recovering && !OUTAGE_STATUSES.has(res.status)) await aiServiceAnswered(target);
+  if (!OUTAGE_STATUSES.has(res.status)) {
+    await aiServiceAnswered(target, check, res.ok ? undefined : res.status);
+  }
 
   if (!res.ok) {
     const responseBody = (await res.text()).trim();
@@ -210,11 +265,20 @@ export async function transcribeSegment(
         throw new AiConfigurationError("transcription_refused", message, provider);
       case "outage":
         throw unreachable("transcription_unreachable", target, message, null);
+      case "busy": {
+        // Held when the server has been busy for more than one request, or
+        // said when to come back; a lone 429 is an ordinary retry (busy.ts).
+        const busy = await providerRejected(target, "transcription_unreachable", message, {
+          retryAfter: res.headers.get("retry-after"),
+          body: responseBody,
+        });
+        if (busy) throw busy;
+        throw new Error(message);
+      }
       case "unrecoverable":
         throw new UnrecoverableTaskError(message);
       case "retry":
-        // pg-boss retries with its queue backoff. It cannot delay a single retry
-        // by Retry-After, and waiting here would hold the whole transcription batch.
+        // pg-boss retries with its queue backoff.
         throw new Error(message);
     }
   }
@@ -299,10 +363,10 @@ async function inferenceComplete(
   prompt: string,
   system: string,
 ): Promise<string> {
-  const { target, recovering } = await reachableRecapsModel(campaignId);
+  const { target, check } = await reachableRecapsModel(campaignId);
   try {
     const data = await completeText(target, prompt, system);
-    if (recovering) await aiServiceAnswered(target);
+    await aiServiceAnswered(target, check);
     console.log(
       `[inference] ${modelLabel(target)}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
     );
@@ -311,7 +375,7 @@ async function inferenceComplete(
     if (!content) throw new Error("Summarization provider returned an empty response");
     return content;
   } catch (error) {
-    throw await inferenceFailure(error, target, recovering);
+    throw await inferenceFailure(error, target, check);
   }
 }
 
@@ -339,23 +403,23 @@ async function inferenceCompleteObject<T>(
   schema: FlexibleSchema<T>,
   name: string,
 ): Promise<T> {
-  const { target, recovering } = await reachableRecapsModel(campaignId);
+  const { target, check } = await reachableRecapsModel(campaignId);
   try {
     const data = await completeObject(target, prompt, system, schema, name);
-    if (recovering) await aiServiceAnswered(target);
+    await aiServiceAnswered(target, check);
     console.log(
       `[inference] ${modelLabel(target)} ${name}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
     );
     return data.object;
   } catch (error) {
-    if (recovering && providerAnswered(error)) await aiServiceAnswered(target);
     if (NoObjectGeneratedError.isInstance(error)) {
+      await aiServiceAnswered(target, check);
       if (error.finishReason === "length") throw new UnrecoverableTaskError(TRUNCATED_MESSAGE);
       // The model answered but not in the requested shape. Retrying the same
       // prompt rarely fixes that and repeats a long, costly call.
       throw new UnrecoverableTaskError(schemaMismatchMessage(target, name, error));
     }
-    throw await inferenceFailure(error, target, false);
+    throw await inferenceFailure(error, target, check);
   }
 }
 

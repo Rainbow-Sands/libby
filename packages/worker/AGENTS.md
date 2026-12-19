@@ -237,8 +237,8 @@ an "On hold" notice with the reason (`sessionWaitNotice` in the web app), and
 provider's
 `<base URL>/audio/transcriptions` (`transcription-http.ts`):
 
-- 408, 409, 425, 429, 500 and any other 5xx not listed below is retried with
-  the queue's backoff.
+- 408, 409, 425, 500 and any other 5xx not listed below is retried with
+  the queue's backoff. 429 is a busy provider (below).
 - 501 Not Implemented, 404 and 405 (no such model or endpoint), and a 400/422
   whose body blames the model wait as `transcription_unsupported`; 401 and 403
   wait as `transcription_refused`.
@@ -256,7 +256,8 @@ world updates and recap links all wait this way.
 | ----------------------------------------------------------------------------------------------------- | ------------------------- |
 | Connection refused or reset, DNS failure (`ENOTFOUND`, `EAI_AGAIN`), unroutable host, connect timeout | outage                    |
 | 502, 503, 504, 521-524                                                                                | outage                    |
-| 500, 408, 409, 425, 429, a slow response (headers or body timeout)                                    | ordinary retry            |
+| 429 Too Many Requests, sustained or with `Retry-After` (see "Busy providers")                         | busy hold                 |
+| 500, 408, 409, 425, a lone 429, a slow response (headers or body timeout)                             | ordinary retry            |
 | 501, 404, 405, 401, 403, model-blaming 400/422 (transcription)                                        | AI settings wait          |
 | Other 4xx                                                                                             | the clip or request fails |
 
@@ -278,6 +279,41 @@ world updates and recap links all wait this way.
   includes them (`cause: "outage"`), so the admin failures page lists them
   with the other holds. `listAiOutages` lists the unreachable providers
   themselves; no page reads it yet.
+
+### Busy providers
+
+`busy.ts` holds work whose provider answers 429 Too Many Requests, such as a
+local llama-swap at its concurrency limit (`AiServiceUnavailableError`
+waiting as `transcription_busy` or `recaps_busy`). The same four kinds of
+work wait this way. One `ai_busy_providers` row per provider is shared by
+every worker; every change to it goes through `updateAiBusy`, which takes a
+per-provider advisory lock, and the rules are pure functions
+(`busyAfterRejection`, `releaseFor`, `busyAfterAnswer`).
+
+- A lone 429 is a strike and an ordinary retry: one attempt, at most once per
+  busy period across all work. A second 429 within 10 minutes with no answer
+  in between, or any 429 with `Retry-After` (seconds or an HTTP date, capped
+  at an hour), makes the provider busy. That is logged once. A 429 whose body
+  says `insufficient_quota` is never busy: waiting does not refill a quota.
+- Busy work is held until `Retry-After`, or for 15 s, 30 s, 1, 2, then 3
+  minutes as released requests keep getting 429. Then one request is let
+  through, and nothing else goes until it is answered or two minutes pass
+  (`releaseAt`). Each held job gets its own turn to wake, 5 seconds apart
+  (`queuedUntil`, which only moves forward), so once the provider has room
+  the held work comes back staggered, never all at once. A clip takes its
+  turn just before its audio is sent, after the download.
+- Every request reads the row before it is sent (`checkBusy`). The first
+  answer other than 429 to a request sent after the last 429 deletes it and
+  logs once how long the provider was busy. Answers to requests sent before
+  it do not count: a concurrency-limited server finishes old requests while
+  it refuses new ones.
+- A row nothing has touched for 10 minutes, with its hold and turns long
+  past, is stale: the next request drops it, so a 429 days later is a strike
+  again rather than a hold at the longest backoff.
+- `AI_OUTAGE_MAX_HOLD_HOURS` bounds busy holds too, counted from when the
+  provider became busy (`heldSince`). Held sessions show "On hold" with
+  Libby's busy notice, and `listAiSettingsWaits` lists them with
+  `cause: "busy"`. `listAiBusy` lists the providers; no page reads it yet.
 
 The worker needs `SECRETS_KEY` to decrypt
 provider API keys.

@@ -35,6 +35,8 @@ vi.mock("@rainbot/db", () => ({
     reasoningEffort: null,
     source: "default",
   }),
+  getAiBusy: async () => null,
+  isAiBusyWait: (reason: string) => reason.endsWith("_busy"),
   getAiOutage: async (id: string) => {
     const outage = state.outages.get(id);
     return outage ? { ...outage } : null;

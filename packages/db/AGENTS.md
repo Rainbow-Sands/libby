@@ -71,6 +71,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   the probing rules. `listAiSettingsWaits` (`queries.ts`) lists every held
   session, settings waits and outages alike, and feeds the admin failures
   page.
+- `ai-busy.ts` — providers answering 429 Too Many Requests
+  (`ai_busy_providers`): `updateAiBusy` applies one change at a time under a
+  per-provider advisory lock, and `listAiBusy` lists them (no page reads it
+  yet). The worker's `busy.ts` owns the rules; `listAiSettingsWaits` lists
+  the sessions they hold with `cause: "busy"`.
 - `discord-ask-answers.ts` — the Discord message ids of Libby's Ask Libby
   answers (`discord_ask_answers`), so the bot answers replies to them and
   nothing else of hers; pruned after 30 days whenever answers are recorded.

@@ -30,6 +30,8 @@ const db = vi.hoisted(() => ({
   recordRecapLinkFailure: vi.fn(),
   enqueueRecapLinks: vi.fn(),
   getAiOutage: vi.fn(),
+  getAiBusy: vi.fn(async () => null),
+  isAiBusyWait: (reason: string) => reason.endsWith("_busy"),
   beginAiOutage: vi.fn(),
   claimAiOutageProbe: vi.fn(),
   endAiOutage: vi.fn(),
