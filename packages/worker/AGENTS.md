@@ -210,20 +210,32 @@ prompt is sized from the recap model's limits (`context-budget.ts`):
   title (resolved if the last mention resolved it, else new if any part
   opened it), loot by item, and events and quotes repeated in the overlap
   dropped. A transcript that fits is one call with the same prompt as before.
-- **Recap.** `ledgerForPrompt` sends the ledger indented, or compact and
-  trimmed when the context is short; `transcriptExcerpts` adds a minute
-  either side of each ledger quote and the last event, thinned evenly to fit
-  (at most `RECAP_EXCERPT_MAX_TOKENS`).
+- **Digest.** A ledger read in parts is several times a single pass's (the
+  soak test's 4-hour sessions: 126k characters against 38k), which is right
+  for the stored ledger but too much beside an answer in a small context.
+  `ledgerForPrompt` (`ledger-digest.ts`) sends it indented when it fits, and
+  otherwise drops detail in a fixed order until it does: uncertainties,
+  quote context and (for the recap) other spellings; then shorter notes and
+  events and fewer quotes; then events thinned evenly. Each part is also
+  asked for only its best few quotes and three uncertainties.
+- **Recap.** It reads the digest, then `transcriptExcerpts`: a minute either
+  side of each ledger quote and the last event, thinned evenly into what the
+  digest leaves (at most `RECAP_EXCERPT_MAX_TOKENS`).
 - **World update.** Its answer is bounded (`WORLD_OUTPUT_MAX_TOKENS` plus
-  thinking, or what the context has left). A session touching more pages
-  than that holds gets an `output_budget` block asking for fewer facts per
-  page (`outputBudget`).
+  thinking, or what the context has left). When the pages a session touched
+  need more (about `WORLD_TOKENS_PER_PAGE` each), `worldBatches` splits the
+  ledger's entities and threads into batches, quests carried forward from
+  the recap in the last; each call gets a `batch` block naming its pages and
+  a digest with those pages' notes whole, and `mergeWorldUpdates` joins the
+  answers (a page listed twice kept once; a thread or new face index stays on
+  the first page that claims it; epic moments from the first call). A batch
+  still short of room gets an `output_budget` block.
 - **Too large.** A `ContextOverflowError` (or, in the eval harness, the
   provider's own overflow error, read with `contextOverflow`), or an answer
   cut off (`OutputTruncatedError`), makes a stage try once more with
   `smallerLimits` (the context the refusal named, else 60% of the one
-  assumed): smaller ledger parts, a compact ledger, half the world update's
-  answer. A second failure goes through unchanged, so the admin sees the
+  assumed): smaller ledger parts, a shorter digest, smaller world update
+  batches. A second failure goes through unchanged, so the admin sees the
   overflow message above.
 
 ### World updates
