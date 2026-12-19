@@ -382,10 +382,39 @@ export function liveSpeakerDetectionJobSql(runId: SQLWrapper): SQL {
       and (j.state in ('created', 'retry')
         or (j.state = 'active' and (
           j.heartbeat_seconds is null
+          or j.heartbeat_seconds = 0
           or coalesce(j.heartbeat_on, j.started_on) is null
           or coalesce(j.heartbeat_on, j.started_on) > now() - j.heartbeat_seconds * interval '2 seconds'
         )))
   )`;
+}
+
+// Cancels the run's jobs in `queues` that pg-boss still holds unfinished, in
+// the caller's transaction. A restart only gets this far when none of them is
+// live, so these are jobs whose worker stopped beating: left alone, the
+// supervisor would fail them back into 'retry' when a worker returns, and one
+// would run beside the restart's new job. Cancelling also aborts the
+// handler's signal if its worker is in fact still running it.
+export async function cancelUnfinishedRunJobs(
+  tx: DrizzleTransactionLike,
+  runId: string,
+  queues: readonly string[],
+): Promise<number> {
+  const instance = await startJobQueue();
+  const db = fromDrizzle(tx, sql);
+  const result = await db.executeSql(
+    `SELECT id, name FROM ${PG_BOSS_SCHEMA}.job
+     WHERE name = ANY($1::text[])
+       AND state < '${LIVE_JOB_STATE_BOUND}'
+       AND data->>'runId' = $2`,
+    [[...queues], runId],
+  );
+  const rows = result.rows as { id: string; name: string }[];
+  for (const name of new Set(rows.map((row) => row.name))) {
+    const ids = rows.filter((row) => row.name === name).map((row) => row.id);
+    await instance.cancel(name, ids, { db });
+  }
+  return rows.length;
 }
 
 // Many jobs in one statement, for loops that would otherwise enqueue one at a

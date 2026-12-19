@@ -113,7 +113,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   saving become gaps; later steps get one advance job whose id derives from
   the progress seen. A stuck speaker detection gets one new detection job
   the same way, checked against the detection queues
-  (`SPEAKER_DETECTION_QUEUES`). `stopLostRecording` closes a session still recording
+  (`SPEAKER_DETECTION_QUEUES`), after cancelling its old jobs whose worker
+  stopped beating (`cancelUnfinishedRunJobs`), so one can't come back and
+  run beside the new one. `stopLostRecording` closes a session still recording
   `STUCK_RECORDING_MS` after it started, refused while any clip changed in
   the last `STUCK_PROCESSING_MS`, and starts processing what was saved.
   A run held for the AI settings, an AI service outage or a busy provider is

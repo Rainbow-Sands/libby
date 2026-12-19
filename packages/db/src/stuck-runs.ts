@@ -5,6 +5,7 @@ import type { ProcessingRunStatus } from "./domain.ts";
 import {
   JOB_QUEUES,
   SPEAKER_DETECTION_QUEUES,
+  cancelUnfinishedRunJobs,
   enqueueJob,
   enqueueJobs,
   findRunJobs,
@@ -56,10 +57,11 @@ const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
 //
 // A room recording still finding its speakers gets one new speaker-detection
 // job the same way, refused while a detection job is queued, retrying,
-// waiting in the dead-letter queue or running with a live heartbeat. A
-// detection job that turns up later anyway finds the run moved on
-// (completeSpeakerDetection locks the run and only acts while it is
-// detecting) and changes nothing; its clips are uploaded under the same keys.
+// waiting in the dead-letter queue or running with a live heartbeat. Its old
+// jobs whose worker stopped beating are cancelled first: detection uploads
+// each clip under its position (turn-00001…), so an old job brought back by
+// pg-boss's supervisor and run beside the new one on another worker could
+// overwrite the new job's clips with audio cut from a different speaker plan.
 export async function restartStuckRun(
   runId: string,
   lastProgressMs: number,
@@ -109,6 +111,7 @@ export async function restartStuckRun(
     await tx.update(processingRuns).set({ updatedAt: now }).where(eq(processingRuns.id, runId));
 
     if (detecting) {
+      await cancelUnfinishedRunJobs(tx, runId, SPEAKER_DETECTION_QUEUES);
       await enqueueJob(
         tx,
         JOB_QUEUES.detectSpeakers,

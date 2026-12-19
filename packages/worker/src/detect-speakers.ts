@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
+  clearProcessingRunWait,
   completeSpeakerDetection,
   getSpeakerDetectionTarget,
   pickSamples,
@@ -127,6 +128,16 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
   // Before downloading anything, so a session waiting for the settings or an
   // outage costs a query each time it looks.
   const model = await diarizationModel(target.campaignId);
+  // Past the settings, any outage and any busy hold: the run is working again,
+  // not held, so a job lost during the long attempt below shows as stuck on
+  // the failures page. A provider still coming back from an outage keeps the
+  // wait until diarization answers, so a request that fails again doesn't
+  // restart the outage's give-up clock (heldTooLong).
+  let waiting = target.waitingFor !== null;
+  if (waiting && !model.recovering) {
+    await clearProcessingRunWait(target.runId);
+    waiting = false;
+  }
 
   const directory = await mkdtemp(path.join(tmpdir(), "rainbot-room-"));
   try {
@@ -141,6 +152,7 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
 
     const started = Date.now();
     const turns = await requestDiarization(wav, model, signal);
+    if (waiting) await clearProcessingRunWait(target.runId);
     console.log(
       `[speakers] session ${target.sessionId}: ${new Set(turns.map((t) => t.speaker)).size} speakers, ` +
         `${turns.length} turns in ${Math.round((Date.now() - started) / 1000)}s`,

@@ -112,7 +112,7 @@ describe("toProblemView", () => {
     );
     expect(detecting.step).toBe("Finding who is speaking");
     expect(detecting.reason).toBe(
-      "Libby started finding who is speaking in this recording 3 hours ago, and no job is working on it now. The worker may have stopped or lost its job.",
+      "Libby hasn't made progress finding who is speaking in this recording for 3 hours, and no job is working on it now. The worker may have stopped or lost its job.",
     );
     expect(detecting.retry).toMatchObject({
       action: "restartStuck",

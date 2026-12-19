@@ -58,12 +58,13 @@ async function runJobs(runId: string) {
 }
 
 // A detection job in `state`, as pg-boss leaves it; an active one last
-// beat `beatMinutesAgo` minutes ago with a 60-second heartbeat.
+// beat `beatMinutesAgo` minutes ago with a heartbeat of `heartbeatSeconds`
+// (60, the queue's, unless told otherwise). Returns the job's id.
 async function detectionJob(
   runId: string,
-  state: "created" | "active" | "completed" | "failed",
-  options: { queue?: string; beatMinutesAgo?: number } = {},
-) {
+  state: "created" | "retry" | "active" | "completed" | "failed",
+  options: { queue?: string; beatMinutesAgo?: number; heartbeatSeconds?: number } = {},
+): Promise<string> {
   const boss = await startJobQueue();
   const id = await boss.send(options.queue ?? JOB_QUEUES.detectSpeakers, {
     sessionId: "s",
@@ -74,8 +75,9 @@ async function detectionJob(
     update pgboss.job set state = ${state}::pgboss.job_state,
       started_on = case when ${state} = 'created' then null else ${beat} end,
       heartbeat_on = case when ${state} = 'active' then ${beat} else null end,
-      heartbeat_seconds = 60
+      heartbeat_seconds = ${options.heartbeatSeconds ?? 60}
     where id = ${id}::uuid`);
+  return id!;
 }
 
 const listed = async (runId: string) =>
@@ -308,14 +310,20 @@ describe("stuck run retries (Postgres)", () => {
       expect(await runJobs(runId)).toHaveLength(2);
     });
 
-    it("is not stuck while its job is queued, running or about to be failed", async () => {
+    it("is not stuck while its job is queued, retrying, running or about to be failed", async () => {
       const queued = await detecting();
       await detectionJob(queued.runId, "created");
+      const retrying = await detecting();
+      await detectionJob(retrying.runId, "retry");
       const running = await detecting(6);
       await detectionJob(running.runId, "active", { beatMinutesAgo: 1 });
+      // No heartbeat to go by (isLiveJob treats 0 as none): a running job
+      // counts as live, in the listing and in the restart alike.
+      const unbeating = await detecting();
+      await detectionJob(unbeating.runId, "active", { beatMinutesAgo: 30, heartbeatSeconds: 0 });
       const dead = await detecting();
       await detectionJob(dead.runId, "created", { queue: JOB_QUEUES.detectSpeakersDead });
-      for (const { runId } of [queued, running, dead]) {
+      for (const { runId } of [queued, retrying, running, unbeating, dead]) {
         expect(await listed(runId)).toBe(false);
         const at = await row<{ at: number }>(
           sql`select (extract(epoch from updated_at) * 1000)::float8 as at from processing_runs where id = ${runId}`,
@@ -324,14 +332,36 @@ describe("stuck run retries (Postgres)", () => {
       }
     });
 
-    it("is stuck when its running job's worker stopped beating", async () => {
+    it("is stuck when its running job's worker stopped beating, and a restart cancels that job", async () => {
       const { runId } = await detecting();
-      await detectionJob(runId, "active", { beatMinutesAgo: 5 });
+      const old = await detectionJob(runId, "active", { beatMinutesAgo: 5 });
+      const oldDead = await detectionJob(runId, "active", {
+        queue: JOB_QUEUES.detectSpeakersDead,
+        beatMinutesAgo: 5,
+      });
+      const finished = await detectionJob(runId, "failed");
       expect(await listed(runId)).toBe(true);
       expect(await restartStuckRun(runId, await stuckAt(runId))).toEqual({
         kind: "restarted",
         step: "detecting",
       });
+      const states = await db.execute<{ id: string; name: string; state: string }>(
+        sql`select id::text as id, name, state from pgboss.job where data->>'runId' = ${runId}`,
+      );
+      const stateOf = (id: string) => states.find((job) => job.id === id)?.state;
+      // The old jobs can't come back when a worker returns: pg-boss's
+      // supervisor only fails active jobs back into 'retry', and a cancelled
+      // job is never claimed again. A finished one is left as it was.
+      expect(stateOf(old)).toBe("cancelled");
+      expect(stateOf(oldDead)).toBe("cancelled");
+      expect(stateOf(finished)).toBe("failed");
+      expect(states.filter((job) => job.state === "created").map((job) => job.name)).toEqual([
+        JOB_QUEUES.detectSpeakers,
+      ]);
+      const boss = await startJobQueue();
+      expect(await boss.fetch(JOB_QUEUES.detectSpeakersDead)).toEqual([]);
+      const [next] = await boss.fetch(JOB_QUEUES.detectSpeakers);
+      expect(next?.id).not.toBe(old);
     });
 
     it("is not stuck within two hours of its last change", async () => {

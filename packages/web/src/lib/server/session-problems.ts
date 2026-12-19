@@ -139,7 +139,7 @@ function problemReason(
       // Listed only once no speaker-detection job is left alive: a long
       // recording that is still being read is not stuck.
       if (problem.step === "detecting") {
-        return `Libby started finding who is speaking in this recording ${sinceLabel(problem.at, now)} ago, and no job is working on it now. The worker may have stopped or lost its job.`;
+        return `Libby hasn't made progress finding who is speaking in this recording for ${sinceLabel(problem.at, now)}, and no job is working on it now. The worker may have stopped or lost its job.`;
       }
       return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
   }
