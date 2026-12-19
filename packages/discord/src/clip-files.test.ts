@@ -94,6 +94,44 @@ describe("saveUnsavedClips", () => {
     );
   });
 
+  it("saves every run's clips of a closed session, discarding none", async () => {
+    const lost = await writeClip("lost");
+    await writeClip("retried");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      segment("lost", "failed", "run-1"),
+      segment("retried", "failed", "run-0"),
+      segment("no-file", "recording", "run-1"),
+      segment("ready", "ready", "run-1"),
+    ]);
+
+    await saveUnsavedClips("session-1", null, sessionDir);
+
+    expect(worker.completeAudioSegment.mock.calls.map((call) => [call[1], call[2]])).toEqual([
+      ["run-1", lost],
+      ["run-0", path.join(sessionDir, "clips", "retried.ogg")],
+    ]);
+    // Its audio may be on another recorder's disk; it is not this one's to discard.
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("leaves nothing behind for a clip refused for good", async () => {
+    await writeClip("refused");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("refused", "failed")]);
+    db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "refused", audioStatus: "failed" }]);
+    // As the worker does: the refused clip's upload and file are deleted.
+    worker.completeAudioSegment.mockImplementation(async (_s, _r, file: string) => {
+      await rm(file, { force: true });
+      return "refused";
+    });
+
+    await saveUnsavedClips("session-1", null, sessionDir);
+    await removeSavedClips("session-1", sessionDir);
+    // Clearing it again changes nothing.
+    await removeSavedClips("session-1", sessionDir);
+
+    expect(existsSync(sessionDir)).toBe(false);
+  });
+
   it("leaves clips that are still being finalized alone", async () => {
     await writeClip("in-flight");
     db.getAudioSegmentsForRecovery.mockResolvedValue([segment("in-flight", "recording")]);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import {
   RECOVERABLE_SESSION_STATUSES,
@@ -174,56 +174,127 @@ export async function registerRecordingSegment(
   }
 }
 
+// What became of a finished clip's upload (markSegmentReady).
+// - queued: its audio is saved and its transcription job queued.
+// - saved: its audio is on record and nothing more is queued here: it was
+//   already saved (a retried call whose first try committed), or it came
+//   after the session's transcript was made and waits as a failed clip.
+// - refused: nothing will ever use this upload: the clip was discarded,
+//   belongs to another run, or went with its deleted session. Its stored
+//   object is listed in orphaned_objects (when the clip still has a row), and
+//   the recorder deletes its copies.
+export type SegmentReadyResult = "queued" | "saved" | "refused";
+
+// Kept on a clip whose audio came after its session's transcript was made.
+// "Transcribe failed clips" on the session page picks it up.
+export const LATE_CLIP_MESSAGE =
+  "Libby saved this clip after the transcript was made. Transcribe failed clips to add it.";
+
+// Saves a finished clip's audio. A clip the recorder still holds after its
+// session closed (the bot came back after "Stop and process what was saved",
+// or an upload that failed is tried again later) is never lost: it joins the
+// session's transcription while a run of it is still transcribing (the
+// barrier then waits for it), and otherwise is kept as a failed clip, a gap
+// the session page can transcribe again. Only a clip that was discarded or
+// whose row is gone is refused.
 export async function markSegmentReady(
   sessionId: string,
   runId: string,
   segmentId: string,
   endedAt?: string,
-): Promise<void> {
+): Promise<SegmentReadyResult> {
   await startJobQueue();
   const jobId = randomUUID();
-  await db.transaction(async (tx) => {
-    const ready = await tx
+  return db.transaction(async (tx): Promise<SegmentReadyResult> => {
+    // The clip first, then its session's run: the order markSegmentAudioFailed
+    // and the transcription barrier lock them in.
+    const [segment] = await tx
+      .select({
+        audioStatus: sessionSegments.audioStatus,
+        runId: sessionSegments.transcriptionRunId,
+        objectKey: sessionSegments.audioObjectKey,
+      })
+      .from(sessionSegments)
+      .where(
+        and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, segmentId)),
+      )
+      .for("update");
+    if (segment?.audioStatus === "ready") return "saved";
+    if (
+      !segment ||
+      segment.runId !== runId ||
+      (segment.audioStatus !== "recording" && segment.audioStatus !== "failed")
+    ) {
+      if (segment) {
+        await tx.execute(sql`
+          insert into orphaned_objects (kind, object_key)
+          select 'audio', ${segment.objectKey}
+          where not exists (
+            select 1 from orphaned_objects
+            where kind = 'audio' and bucket is null and object_key = ${segment.objectKey}
+          )
+        `);
+      }
+      return "refused";
+    }
+
+    // The share lock holds off the barrier (which locks the run for update)
+    // until this commits, and waits for one already deciding: a run that is
+    // still transcribing then counts this clip, one that moved on never
+    // misses it.
+    const [active] = await tx
+      .select({ id: processingRuns.id, status: processingRuns.status })
+      .from(sessions)
+      .innerJoin(processingRuns, eq(processingRuns.id, sessions.activeRunId))
+      .where(eq(sessions.id, sessionId))
+      .for("share", { of: processingRuns });
+
+    if (active && (active.status === "recording" || active.status === "transcribing")) {
+      await tx
+        .update(sessionSegments)
+        .set({
+          audioStatus: "ready",
+          ...(endedAt ? { endedAt } : {}),
+          transcriptionRunId: active.id,
+          transcriptionStatus: "pending",
+          transcriptionJobId: jobId,
+          transcript: null,
+          transcribedAt: null,
+          error: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, segmentId)),
+        );
+      await enqueueJob(
+        tx,
+        JOB_QUEUES.transcribeSegment,
+        { jobId, sessionId, runId: active.id, segmentId },
+        jobId,
+      );
+      return "queued";
+    }
+
+    // The transcript is made (or being written): the audio is kept, as a
+    // failed clip of the run working on the session, if any.
+    const now = new Date();
+    await tx
       .update(sessionSegments)
       .set({
         audioStatus: "ready",
         ...(endedAt ? { endedAt } : {}),
-        transcriptionStatus: "pending",
-        transcriptionJobId: jobId,
+        transcriptionRunId: active?.id ?? runId,
+        transcriptionStatus: "failed",
+        transcriptionJobId: null,
         transcript: null,
-        transcribedAt: null,
-        error: null,
-        updatedAt: new Date(),
+        transcribedAt: now,
+        error: LATE_CLIP_MESSAGE,
+        updatedAt: now,
       })
       .where(
-        and(
-          eq(sessionSegments.sessionId, sessionId),
-          eq(sessionSegments.segmentId, segmentId),
-          eq(sessionSegments.transcriptionRunId, runId),
-          or(
-            eq(sessionSegments.audioStatus, "recording"),
-            // A clip whose upload failed earlier can still be saved from the
-            // recorder's local copy, but only before its session has closed.
-            and(
-              eq(sessionSegments.audioStatus, "failed"),
-              sql`exists (
-                select 1 from ${sessions}
-                where ${sessions.id} = ${sessionId}
-                  and ${sessions.activeRunId} = ${runId}
-                  and ${sessions.status} in ('recording', 'closing')
-              )`,
-            ),
-          ),
-        ),
-      )
-      .returning({ segmentId: sessionSegments.segmentId });
-    if (!ready[0]) return;
-    await enqueueJob(
-      tx,
-      JOB_QUEUES.transcribeSegment,
-      { jobId, sessionId, runId, segmentId },
-      jobId,
-    );
+        and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, segmentId)),
+      );
+    return "saved";
   });
 }
 
@@ -389,4 +460,25 @@ export async function getSegmentAudioStatuses(
     .select({ segmentId: sessionSegments.segmentId, audioStatus: sessionSegments.audioStatus })
     .from(sessionSegments)
     .where(eq(sessionSegments.sessionId, sessionId));
+}
+
+// The guild's sessions among sessionIds that no longer record (closed,
+// processing, finished or failed), with their clip directories, so the
+// recorder can save or clear the clips it still holds for them after a
+// restart. Sessions still recording or closing are recovery's.
+export async function getClosedSessionDirs(
+  guildId: string,
+  sessionIds: readonly string[],
+): Promise<{ id: string; sessionDir: string }[]> {
+  if (!sessionIds.length) return [];
+  return db
+    .select({ id: sessions.id, sessionDir: sessions.sessionDir })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.guildId, guildId),
+        inArray(sessions.id, [...sessionIds]),
+        notInArray(sessions.status, [...RECOVERABLE_SESSION_STATUSES]),
+      ),
+    );
 }

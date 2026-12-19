@@ -27,6 +27,19 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   the session no longer records under that run, and the bot then ends its
   side. A beat (and `stopLostRecording`) also clears a "Mark handled" given
   to an earlier stall of the run, so a later stall or stuck step shows again.
+  `markSegmentReady` never loses a clip the recorder still holds after its
+  session closed (the bot back after "Stop and process what was saved", or
+  an upload retried later): it joins the transcription while the session's
+  active run (the recording run or a later retry) is still transcribing,
+  under that run's share lock so the barrier counts it, and otherwise is
+  kept with its audio `ready` and transcription `failed`
+  (`LATE_CLIP_MESSAGE`), a gap "Transcribe failed clips" picks up. Only a
+  discarded clip, one of another run, or one whose row is gone is
+  `refused`; its object is listed in `orphaned_objects` (once) and the
+  recorder deletes its copies. A clip already `ready` is `saved`, never
+  refused, so a retried call never deletes accepted audio.
+  `getClosedSessionDirs` names the guild's closed sessions among the bot's
+  leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,

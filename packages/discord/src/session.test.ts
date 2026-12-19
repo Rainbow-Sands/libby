@@ -484,6 +484,40 @@ describe("ending a session", () => {
     expect(receiver.speaking.listenerCount("start")).toBe(0);
   });
 
+  it("clears a clip refused after /stop only once its upload has settled", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("one last thing"));
+    await settle();
+    const upload = deferred<string>();
+    worker.completeAudioSegment.mockImplementation(async (_s, _r, clipPath: string) => {
+      events.push("uploading alice");
+      await upload.promise;
+      // The worker deletes a refused clip's file and upload itself.
+      rmSync(clipPath, { force: true });
+      events.push("refused alice");
+      return "refused";
+    });
+    events.length = 0;
+
+    const ending = session.end();
+    await settle();
+    expect(events).not.toContain("removed saved clips");
+
+    upload.resolve("refused");
+    await ending;
+
+    expect(events.slice(events.indexOf("uploading alice"))).toEqual([
+      "uploading alice",
+      "refused alice",
+      "left voice",
+      "saved leftover clips",
+      "finished shutdown",
+      "removed saved clips",
+    ]);
+    const ref = worker.registerAudioSegment.mock.calls[0][2];
+    expect(existsSync(path.join(sessionDir, ref.audioFile))).toBe(false);
+  });
+
   it("keeps a clip that is still finalizing out of the leftover-clip sweep", async () => {
     const skipped: string[][] = [];
     clipFiles.saveUnsavedClips.mockImplementation(
@@ -885,5 +919,44 @@ describe("the recording heartbeat", () => {
     db.recordRecordingHeartbeat.mockClear();
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
     expect(db.recordRecordingHeartbeat).not.toHaveBeenCalled();
+  });
+
+  it("still saves a clip that finishes after an admin stop, before clearing the session's clips", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("as I was saying"));
+    await settle();
+    const upload = deferred<string>();
+    worker.completeAudioSegment.mockImplementation(async () => {
+      events.push("uploading alice");
+      // markSegmentReady keeps a late clip as one to transcribe later.
+      events.push(`alice ${await upload.promise}`);
+      return upload.promise;
+    });
+    events.length = 0;
+
+    db.recordRecordingHeartbeat.mockResolvedValue(false);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await settle();
+    expect(events).toContain("uploading alice");
+    expect(events).not.toContain("removed saved clips");
+
+    upload.resolve("saved");
+    await settle();
+
+    expect(worker.completeAudioSegment).toHaveBeenCalledWith(
+      SESSION,
+      RUN,
+      expect.stringContaining(sessionDir),
+      expect.objectContaining({ userId: "alice" }),
+    );
+    expect(events.slice(events.indexOf("uploading alice"))).toEqual([
+      "uploading alice",
+      "alice saved",
+      "left voice",
+      "saved leftover clips",
+      "finished shutdown",
+      "removed saved clips",
+    ]);
+    expect(getActiveSession(GUILD)).toBeNull();
   });
 });

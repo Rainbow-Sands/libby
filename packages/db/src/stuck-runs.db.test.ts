@@ -9,6 +9,7 @@ import { listSessionProblems } from "./session-problems.ts";
 import { waitSpeakerDetection } from "./speakers.ts";
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
+import { LATE_CLIP_MESSAGE, markSegmentReady } from "./recording.ts";
 
 // The stuck-run retries against a real Postgres (`pnpm test:db`), since they
 // hinge on row locks, timestamps and pg-boss's own job table.
@@ -547,6 +548,68 @@ describe("stuck run retries (Postgres)", () => {
     expect(run.status).toBe("aggregating");
     // A second click finds the session no longer recording.
     expect(await stopLostRecording(runId)).toEqual({ kind: "moved" });
+  });
+
+  it("still saves a clip the bot sends after it was stopped, as one to transcribe later", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 30,
+      updatedHoursAgo: 30,
+      clips: [
+        { audio: "ready", transcription: "completed", updatedHoursAgo: 28 },
+        { audio: "recording", transcription: null, updatedHoursAgo: 28 },
+      ],
+    });
+    expect(await stopLostRecording(runId)).toEqual({ kind: "stopped" });
+
+    // The bot comes back (a network partition heals) and finishes its clip.
+    expect(await markSegmentReady(sessionId, runId, "clip-1")).toBe("saved");
+
+    const clip = await row<{ audio: string; transcription: string; error: string }>(
+      sql`select audio_status as audio, transcription_status as transcription, error
+        from session_segments where session_id = ${sessionId} and segment_id = 'clip-1'`,
+    );
+    expect(clip).toEqual({
+      audio: "ready",
+      transcription: "failed",
+      error: LATE_CLIP_MESSAGE,
+    });
+    const orphans = await row<{ count: number }>(
+      sql`select count(*)::int as count from orphaned_objects`,
+    );
+    expect(orphans.count).toBe(0);
+  });
+
+  it("transcribes a clip the bot sends after it was stopped while others still are", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 30,
+      updatedHoursAgo: 30,
+      clips: [
+        { audio: "ready", transcription: "pending", updatedHoursAgo: 28 },
+        { audio: "recording", transcription: null, updatedHoursAgo: 28 },
+      ],
+    });
+    expect(await stopLostRecording(runId)).toEqual({ kind: "stopped" });
+    expect(
+      (await row<{ status: string }>(sql`select status from processing_runs where id = ${runId}`))
+        .status,
+    ).toBe("transcribing");
+
+    expect(await markSegmentReady(sessionId, runId, "clip-1")).toBe("queued");
+
+    const clip = await row<{ audio: string; transcription: string; job: string }>(
+      sql`select audio_status as audio, transcription_status as transcription,
+          transcription_job_id::text as job
+        from session_segments where session_id = ${sessionId} and segment_id = 'clip-1'`,
+    );
+    expect(clip).toMatchObject({ audio: "ready", transcription: "pending" });
+    const [job] = await db.execute<{ id: string }>(
+      sql`select id::text from pgboss.job where name = 'transcribe-segment' and data->>'segmentId' = 'clip-1'`,
+    );
+    expect(job?.id).toBe(clip.job);
   });
 
   it("leaves a long recording alone while clips are still arriving", async () => {

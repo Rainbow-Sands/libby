@@ -1,7 +1,10 @@
 import { getVoiceConnection } from "@discordjs/voice";
 import type { Client, Guild, VoiceBasedChannel } from "discord.js";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
 import {
   failProcessingRun,
+  getClosedSessionDirs,
   getRecoverableSessionsForGuild,
   type RecoverableSession,
   type RecoverableSessionStatus,
@@ -11,6 +14,7 @@ import { attachRecordingSession } from "./session.ts";
 import { getActiveSession } from "./recording.ts";
 import { removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
+import { recordingsDir } from "./recordings-dir.ts";
 
 // A session whose recovery throws is retried in the background with backoff,
 // so a database or storage outage at startup doesn't lose it and doesn't hold
@@ -21,10 +25,12 @@ const RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000];
 
 export interface RecoverSessionsOptions {
   retryDelaysMs?: readonly number[];
+  recordingsDir?: string;
 }
 
 export interface RecoveryResult {
-  // Settles once every background retry has finished. Never rejects.
+  // Settles once every background retry, and the clearing of clips left for
+  // closed sessions, has finished. Never rejects.
   retries: Promise<void>;
 }
 
@@ -168,17 +174,56 @@ async function retrySession(
   }
 }
 
+// Clips left on disk for the guild's sessions that closed while the bot was
+// away (stopped from the failures page, or given up on by recovery). Listed
+// before the guild's own sessions are recovered, so a session recovery closes
+// meanwhile is left to recovery. Only sessions whose row says they no longer
+// record are listed.
+async function listClosedSessionDirs(
+  guildId: string,
+  root: string,
+): Promise<{ id: string; sessionDir: string }[]> {
+  try {
+    const names = await readdir(path.join(root, guildId)).catch(() => []);
+    return await getClosedSessionDirs(guildId, names);
+  } catch (error) {
+    console.error(`[recovery] could not list clips of closed sessions in ${guildId}:`, error);
+    return [];
+  }
+}
+
+// Each leftover clip is saved if its session can still use it, and otherwise
+// deleted with its upload; the session's directory goes once it is empty.
+// Never rejects.
+async function clearClosedSessionClips(
+  sessions: readonly { id: string; sessionDir: string }[],
+): Promise<void> {
+  for (const session of sessions) {
+    try {
+      await saveUnsavedClips(session.id, null, session.sessionDir);
+      await removeSavedClips(session.id, session.sessionDir);
+    } catch (error) {
+      console.error(`[recovery] could not clear clips of closed session ${session.id}:`, error);
+    }
+  }
+}
+
 // Never rejects, so one bad session or guild can't stop the bot from starting.
 // Each session gets one attempt before this resolves; sessions that fail are
 // retried in the background (see `retries`).
 export async function recoverSessions(
   bot: Client,
-  { retryDelaysMs = RETRY_DELAYS_MS }: RecoverSessionsOptions = {},
+  {
+    retryDelaysMs = RETRY_DELAYS_MS,
+    recordingsDir: root = recordingsDir(),
+  }: RecoverSessionsOptions = {},
 ): Promise<RecoveryResult> {
   console.log("Recovering active sessions from Postgres.");
   const retries: Promise<void>[] = [];
 
   for (const [guildId, guild] of bot.guilds.cache) {
+    const closed = await listClosedSessionDirs(guildId, root);
+    if (closed.length) retries.push(clearClosedSessionClips(closed));
     let sessions: RecoverableSession[];
     try {
       sessions = await getRecoverableSessionsForGuild(guildId);

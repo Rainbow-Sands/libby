@@ -418,9 +418,11 @@ export type LostRecordingStop =
 // its own, so it sees a heartbeat or clip committed while the lock was
 // awaited: a bot still in voice is never cut off. Clips whose audio never
 // finished saving become gaps. If the bot comes back afterwards, its
-// heartbeat and clips are refused (the session no longer records), the
+// heartbeat and new clips are refused (the session no longer records), the
 // refused heartbeat ends its side of the recording, and its /stop finds the
-// session closed and changes nothing.
+// session closed and changes nothing. A clip it was already recording is
+// still saved (markSegmentReady): transcribed while the run is still
+// transcribing, otherwise kept as a failed clip to transcribe later.
 export async function stopLostRecording(runId: string): Promise<LostRecordingStop> {
   await startJobQueue();
   return db.transaction(async (tx): Promise<LostRecordingStop> => {

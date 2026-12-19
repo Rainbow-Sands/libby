@@ -15,6 +15,7 @@ import {
   startTranscriptRegeneration,
   type CreateRecordingSessionInput,
   type RetryWorldUpdateResult,
+  type SegmentReadyResult,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
 import type { SegmentRef } from "./types.ts";
@@ -79,22 +80,28 @@ export async function registerAudioSegment(
   });
 }
 
+// Uploads a finished clip and saves it (markSegmentReady). A clip refused
+// for good (discarded, or gone with its session) leaves no copies: its
+// upload is deleted (orphaned_objects retries it if storage refuses) along
+// with the local file. Saved clips' local files are deleted too; a clip whose
+// upload or save failed keeps its file, the only copy of its audio.
 export async function completeAudioSegment(
   sessionId: string,
   runId: string,
   localPath: string,
   ref: SegmentRef,
   { retryDelaysMs = CLIP_RETRY_DELAYS_MS }: ClipRetryOptions = {},
-): Promise<void> {
+): Promise<SegmentReadyResult> {
   const objectKey = audioObjectKey(sessionId, ref.segmentId, ref.audioFile);
   const contentType = audioMimeType(ref.audioFile);
 
+  let result: SegmentReadyResult;
   try {
     await withRetry(
       () => getAudioStorage().uploadFile(objectKey, localPath, contentType),
       retryDelaysMs,
     );
-    await withRetry(
+    result = await withRetry(
       () => markSegmentReady(sessionId, runId, ref.segmentId, ref.endedAt),
       retryDelaysMs,
     );
@@ -108,7 +115,18 @@ export async function completeAudioSegment(
     );
     throw error;
   }
+  if (result === "refused") {
+    console.warn(`[pipeline] segment ${ref.segmentId} was refused; deleting its upload`);
+    const left = await getAudioStorage()
+      .deleteObjects([objectKey])
+      .catch((error: unknown) => {
+        console.error(`[pipeline] could not delete refused segment ${ref.segmentId}:`, error);
+        return [objectKey];
+      });
+    if (left.length) console.error(`[pipeline] storage kept refused upload ${objectKey}`);
+  }
   await unlink(localPath).catch(() => undefined);
+  return result;
 }
 
 export async function discardAudioSegment(

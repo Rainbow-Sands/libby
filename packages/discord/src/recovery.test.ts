@@ -1,8 +1,12 @@
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Client } from "discord.js";
 
 const db = vi.hoisted(() => ({
   failProcessingRun: vi.fn(),
+  getClosedSessionDirs: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({
@@ -65,6 +69,7 @@ beforeEach(() => {
   worker.beginSessionShutdown.mockResolvedValue(undefined);
   worker.finishSessionShutdown.mockResolvedValue(undefined);
   db.failProcessingRun.mockResolvedValue(undefined);
+  db.getClosedSessionDirs.mockResolvedValue([]);
 });
 
 describe("recoverSessions", () => {
@@ -320,5 +325,58 @@ describe("recoverSessions", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("clips left for sessions that closed while the bot was away", () => {
+  it("saves or clears them, after listing them before recovering the guild's sessions", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "recovery-test-"));
+    try {
+      await mkdir(path.join(root, "guild-1", "stopped"), { recursive: true });
+      await mkdir(path.join(root, "guild-1", "live"), { recursive: true });
+      const stoppedDir = path.join(root, "guild-1", "stopped");
+      db.getClosedSessionDirs.mockResolvedValue([{ id: "stopped", sessionDir: stoppedDir }]);
+      db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("live")]);
+      const order: string[] = [];
+      clipFiles.saveUnsavedClips.mockImplementation(async (id: string, runId: string | null) => {
+        order.push(`saved ${id} ${runId}`);
+        return 0;
+      });
+      clipFiles.removeSavedClips.mockImplementation(async (id: string) => {
+        order.push(`removed ${id}`);
+      });
+
+      const { retries } = await recoverSessions(fakeBot(["guild-1"]), {
+        retryDelaysMs: [],
+        recordingsDir: root,
+      });
+      await retries;
+
+      expect(db.getClosedSessionDirs).toHaveBeenCalledOnce();
+      const [guildId, names] = db.getClosedSessionDirs.mock.calls[0]!;
+      expect(guildId).toBe("guild-1");
+      expect([...names].toSorted()).toEqual(["live", "stopped"]);
+      expect(db.getClosedSessionDirs.mock.invocationCallOrder[0]).toBeLessThan(
+        db.getRecoverableSessionsForGuild.mock.invocationCallOrder[0]!,
+      );
+      expect(order).toContain("saved stopped null");
+      expect(order.indexOf("removed stopped")).toBeGreaterThan(order.indexOf("saved stopped null"));
+      expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("stopped", stoppedDir);
+      // The recording session is recovery's, under its own run.
+      expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith("live", "run-live", "/media/live");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("still recovers the guild's sessions when the closed ones can't be listed", async () => {
+    db.getClosedSessionDirs.mockRejectedValue(new Error("database error"));
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("good")]);
+
+    await (
+      await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [], recordingsDir: "/nowhere" })
+    ).retries;
+
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
   });
 });
