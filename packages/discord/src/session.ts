@@ -1,5 +1,6 @@
-import { Events, type Client, type VoiceBasedChannel, type VoiceState } from "discord.js";
-import { EndBehaviorType } from "@discordjs/voice";
+import type { Client, VoiceBasedChannel } from "discord.js";
+import { EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
+import { getProcessingRun } from "@rainbot/db";
 import prism from "prism-media";
 import { mkdirSync } from "fs";
 import { rm } from "node:fs/promises";
@@ -9,7 +10,12 @@ import { getActiveSession, setActiveSession } from "./recording.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder } from "./clip-encoder.ts";
 import { OpusGapFiller } from "./gap-filler.ts";
-import { joinRecordingVoiceChannel, type RecordingVoiceConnection } from "./voice-connection.ts";
+import {
+  joinRecordingVoiceChannel,
+  superviseVoiceConnection,
+  type RecordingVoiceConnection,
+} from "./voice-connection.ts";
+import { watchVoiceChannel } from "./voice-channel-watch.ts";
 import { hasMeaningfulAudio, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
 import {
   beginSessionShutdown,
@@ -216,14 +222,16 @@ export function attachRecordingSession(
     if (!getActiveSession(guildId)) return Promise.resolve();
 
     ending = (async () => {
-      client.off(Events.VoiceStateUpdate, voiceStateHandler);
+      channelWatch.stop();
+      stopSupervising();
       connection.receiver.speaking.off("start", speakingStartHandler);
 
       await Promise.allSettled(registrations);
       await beginSessionShutdown(sessionId, runId);
       await finishActiveActivations(activeActivations.values());
 
-      connection.destroy();
+      // The connection may already be gone (that is why some sessions end).
+      if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       setActiveSession(guildId, null);
       // An upload retries for longer than the finalize deadline, and closing
       // the session while one is in progress would leave its clip behind.
@@ -244,21 +252,10 @@ export function attachRecordingSession(
     return ending;
   };
 
-  const voiceStateHandler = (oldState: VoiceState, _newState: VoiceState) => {
-    if (oldState.channelId !== channelId) return;
-    if (oldState.member?.user.bot) return;
-    const channel = oldState.guild.channels.cache.get(channelId);
-    if (!channel?.isVoiceBased()) return;
-    const humanCount = [...(channel as VoiceBasedChannel).members.values()].filter(
-      (m) => !m.user.bot,
-    ).length;
-    if (humanCount === 0) {
-      console.log("[session] voice channel empty, auto-ending");
-      endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
-    }
-  };
-
-  client.on(Events.VoiceStateUpdate, voiceStateHandler);
+  const channelWatch = watchVoiceChannel(client, guildId, channelId, () => {
+    console.log("[session] voice channel empty, auto-ending");
+    endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
+  });
 
   setActiveSession(guildId, {
     segmentCount: initialSegmentCount,
@@ -340,6 +337,27 @@ export function attachRecordingSession(
   };
 
   connection.receiver.speaking.on("start", speakingStartHandler);
+
+  // Posts to the channel /start was run in, if the session has one.
+  const postToSessionChannel = async (message: string) => {
+    const notificationChannelId = (await getProcessingRun(runId))?.notificationChannelId;
+    if (!notificationChannelId) return;
+    const channel = await client.channels.fetch(notificationChannelId);
+    if (channel?.isSendable()) {
+      await channel.send({ content: message, allowedMentions: { parse: [] } });
+    }
+  };
+
+  // Started last: a connection that is already gone ends the session at once.
+  const stopSupervising = superviseVoiceConnection(connection, `${guildId}:${sessionId}`, {
+    notify: postToSessionChannel,
+    onLost: (reason) => {
+      postToSessionChannel(
+        `⚠️ ${reason}, so the recording has ended. What was recorded is being processed.`,
+      ).catch((err: unknown) => console.error("[session] could not post voice status:", err));
+      endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));
+    },
+  });
 
   console.log(`[session] attached — ${guildId}:${sessionId}`);
 }
