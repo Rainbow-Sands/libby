@@ -39,6 +39,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     countSessionWorldChanges: vi.fn(async () => 0),
     countFailedTranscriptions: vi.fn(async () => 0),
     canFinishWithGaps: vi.fn(async () => false),
+    getFailedRegeneration: vi.fn(async () => null),
     getTranscriptGapSummary: vi.fn(async () => null),
     getWorldUpdateRetry: vi.fn(async () => "available"),
   };
@@ -179,6 +180,21 @@ describe("session page", () => {
     expect(await canRegenerate(ADMIN)).toBe(true);
     expect(await canRegenerate(DM)).toBe(false);
     expect(await canRegenerate(PLAYER)).toBe(false);
+  });
+
+  it("tells site admins only that a regeneration failed", async () => {
+    const db = await import("@rainbot/db");
+    vi.mocked(db.getFailedRegeneration).mockResolvedValue({
+      kind: "inference",
+      error: "The recap model is unreachable",
+      finishedAt: new Date(0),
+    });
+    const failedRegeneration = async (user: string) =>
+      ((await call(page.load, user)) as { value: { failedRegeneration: unknown } }).value
+        .failedRegeneration;
+    expect(await failedRegeneration(ADMIN)).toEqual({ kind: "inference" });
+    expect(await failedRegeneration(DM)).toBeNull();
+    expect(await failedRegeneration(PLAYER)).toBeNull();
   });
 
   it("is a 404 through another campaign's URL", async () => {

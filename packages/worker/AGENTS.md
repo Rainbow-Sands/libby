@@ -199,8 +199,9 @@ inference regeneration for the oldest `done` session without
 the campaign is processing. Oldest first matters because each recap reads the
 previous session's open threads. It also waits until the world has applied
 every earlier session, since each ledger and recap reads the world as it stood
-when its session began. A session whose regeneration fails becomes
-`failed` and is skipped. Once no session needs a recap, the backfill enqueues
+when its session began. A session whose regeneration fails stays `done`
+with its old results; the backfill and the world chain skip it while its
+newest run is the failed one. Once no session needs a recap, the backfill enqueues
 the world update chain, so the same command builds a campaign's world from
 its whole history.
 

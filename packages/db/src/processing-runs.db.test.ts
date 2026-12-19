@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
@@ -22,10 +22,18 @@ import {
 import { failureNoticeJobId, recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import {
   beginClosingSession,
+  createRecordingSession,
   finishClosingSession,
   registerRecordingSegment,
 } from "./recording.ts";
-import { processingRuns, sessionSegments, worldUpdates } from "./schema.ts";
+import {
+  processingRuns,
+  sessionArtifacts,
+  sessionSegments,
+  sessions,
+  worldUpdates,
+} from "./schema.ts";
+import { nextBackfillStep } from "./backfill.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import {
   artifactWrite,
@@ -47,8 +55,8 @@ import {
   startFailedTranscriptionRetry,
   startTranscriptRegeneration,
 } from "./transcription.ts";
-import { waitWorldUpdate } from "./world-store.ts";
-import { listAiSettingsWaits } from "./queries.ts";
+import { nextWorldStep, waitWorldUpdate } from "./world-store.ts";
+import { getFailedRegeneration, getPreviousSessionNotes, listAiSettingsWaits } from "./queries.ts";
 
 const recapSections = {
   version: 1,
@@ -78,6 +86,18 @@ async function finishRun(runId: string, name: string): Promise<void> {
   expect(await storeRunRecap(runId, `${name} recap`, recapSections)).toBe(true);
   expect(await storeRunTitle(runId, `${name} title`)).toBe(true);
   expect(await completeProcessingRun(runId)).toBe(true);
+}
+
+// A session recorded after the given one, in the same campaign.
+async function laterSessionIn(recording: RecordingFixture): Promise<string> {
+  const id = `later-${randomUUID().slice(0, 8)}`;
+  await createRecordingSession({
+    id,
+    campaignId: recording.campaignId,
+    channelId: "channel-1",
+    sessionDir: `/media/${id}`,
+  });
+  return id;
 }
 
 async function currentArtifacts(sessionId: string) {
@@ -258,6 +278,21 @@ describe("regenerating after a failed first run", () => {
     });
   });
 
+  it("stays failed when a regeneration of a session that never finished fails", async () => {
+    const recording = await aggregatingSession();
+    await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
+    await failProcessingRun(recording.runId, "The ledger model timed out");
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    await failProcessingRun(runId, "The ledger model timed out again");
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "failed",
+      activeRunId: null,
+    });
+    expect(await getFailedRegeneration(recording.sessionId)).toBeNull();
+  });
+
   it("keeps the old results when a re-transcription fails", async () => {
     const recording = await aggregatingSession();
     await finishRun(recording.runId, "first");
@@ -271,14 +306,136 @@ describe("regenerating after a failed first run", () => {
     await failProcessingRun(runId, "The ledger model timed out");
 
     expect(await session(recording.sessionId)).toMatchObject({
-      status: "failed",
+      status: "done",
+      activeRunId: null,
       recap: "first recap",
+      title: "first title",
+    });
+    expect(await run(runId)).toMatchObject({
+      status: "failed",
+      error: "The ledger model timed out",
+    });
+    expect(await currentArtifacts(recording.sessionId)).toEqual([
+      ["session_ledger", "artifacts/first-ledger.json"],
+      ["transcript", "artifacts/first-transcript.json"],
+    ]);
+  });
+});
+
+describe("a failed regeneration of a finished session", () => {
+  it("keeps the session done with its recap, title and artifacts, and keeps the failed run", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    const runId = await startInferenceRegeneration(recording.sessionId);
+    await storeRunLedger(runId, artifactWrite("second-ledger"));
+
+    await failProcessingRun(runId, "The recap model is unreachable");
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "done",
+      activeRunId: null,
+      recap: "first recap",
+      recapSections,
       title: "first title",
     });
     expect(await currentArtifacts(recording.sessionId)).toEqual([
       ["session_ledger", "artifacts/first-ledger.json"],
       ["transcript", "artifacts/first-transcript.json"],
     ]);
+    expect(await run(runId)).toMatchObject({
+      status: "failed",
+      error: "The recap model is unreachable",
+    });
+    expect((await runsOf(recording.sessionId)).map((row) => row.status).toSorted()).toEqual([
+      "done",
+      "failed",
+    ]);
+    expect(await getFailedRegeneration(recording.sessionId)).toMatchObject({
+      kind: "inference",
+      error: "The recap model is unreachable",
+    });
+    // The next session's prompt still reads it as the previous session.
+    expect(await getPreviousSessionNotes(await laterSessionIn(recording))).toMatchObject({
+      title: "first title",
+      recap: "first recap",
+    });
+  });
+
+  it("keeps the session done when the regeneration runs out of retries", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    const runId = await startInferenceRegeneration(recording.sessionId);
+    await recordProcessingRunError(runId, "503 from the provider");
+
+    await exhaustProcessingRun({ runId }, "Libby gave up on the recap");
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "done",
+      activeRunId: null,
+      recap: "first recap",
+    });
+    expect(await run(runId)).toMatchObject({
+      status: "failed",
+      error: "Libby gave up on the recap: 503 from the provider",
+    });
+  });
+
+  it("is passed over by the recap backfill instead of retried forever", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    // A session from before the ledger and sectioned recaps, which the
+    // backfill redoes.
+    await db
+      .update(sessions)
+      .set({ recapSections: null })
+      .where(eq(sessions.id, recording.sessionId));
+    await db
+      .update(sessionArtifacts)
+      .set({ isCurrent: false })
+      .where(
+        and(
+          eq(sessionArtifacts.sessionId, recording.sessionId),
+          eq(sessionArtifacts.kind, "session_ledger"),
+        ),
+      );
+    expect(await nextWorldStep(recording.campaignId)).toEqual({
+      kind: "needs-recap",
+      sessionId: recording.sessionId,
+    });
+    expect(await nextBackfillStep(recording.campaignId)).toEqual({
+      kind: "next",
+      sessionId: recording.sessionId,
+    });
+
+    await failProcessingRun(
+      await startInferenceRegeneration(recording.sessionId),
+      "The recap model is unreachable",
+    );
+
+    expect(await session(recording.sessionId)).toMatchObject({ status: "done" });
+    expect(await nextBackfillStep(recording.campaignId)).toEqual({ kind: "finished" });
+    // The world chain the backfill then starts skips it rather than stop on it.
+    expect(await nextWorldStep(recording.campaignId)).toEqual({
+      kind: "skip",
+      sessionId: recording.sessionId,
+    });
+  });
+
+  it("lets the session be regenerated again", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    await failProcessingRun(
+      await startInferenceRegeneration(recording.sessionId),
+      "The recap model is unreachable",
+    );
+
+    await finishRun(await startInferenceRegeneration(recording.sessionId), "third");
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "done",
+      recap: "third recap",
+    });
+    expect(await getFailedRegeneration(recording.sessionId)).toBeNull();
   });
 });
 

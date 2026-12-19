@@ -3,7 +3,12 @@
   import type { ActionData, PageData } from "./$types";
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
-  import { recapEmptyText, sessionState, sessionTitle } from "$lib/sessions";
+  import {
+    failedRegenerationNote,
+    recapEmptyText,
+    sessionState,
+    sessionTitle,
+  } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
@@ -299,10 +304,15 @@
     {#if form?.message}
       <p class="error" role="alert">{form.message}</p>
     {/if}
-    {#if page.url.searchParams.has("regenerating") || sessionStatus === "summarizing"}
+    {#if data.failedRegeneration && sessionStatus === "done"}
+      <p class="partial" role="status">
+        <strong>Not regenerated.</strong>
+        {failedRegenerationNote(data.failedRegeneration.kind)}
+      </p>
+    {:else if page.url.searchParams.has("regenerating") || sessionStatus === "summarizing"}
       <p class="muted">Regeneration is running. Refresh this page to see its progress.</p>
     {/if}
-    {#if page.url.searchParams.has("regeneratingTranscript")}
+    {#if page.url.searchParams.has("regeneratingTranscript") && !data.failedRegeneration}
       <p class="muted">
         Transcript regeneration is running. Refresh this page to see its progress.
       </p>

@@ -1,5 +1,19 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  not,
+  sql,
+} from "drizzle-orm";
 import { db } from "./client.ts";
+import { newestRunFailed } from "./run-failure.ts";
 import { sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
 
 export type BackfillStep =
@@ -11,8 +25,9 @@ export type BackfillStep =
 // Sessions are backfilled oldest first and one at a time, because each recap
 // reads the previous session's open threads and "where we left off". While any
 // session in the campaign is processing, the backfill waits for it. A session
-// whose regeneration fails ends up "failed" rather than "done", so the next
-// step moves past it instead of retrying it forever. Each recap also reads
+// whose regeneration fails stays "done" with its old recap, so the next step
+// moves past any session whose newest run failed instead of retrying it
+// forever. Each recap also reads
 // the world as it stood before its session, so the backfill waits for the
 // world to apply every earlier session first.
 export async function nextBackfillStep(campaignId: string): Promise<BackfillStep> {
@@ -31,6 +46,7 @@ export async function nextBackfillStep(campaignId: string): Promise<BackfillStep
         eq(sessions.campaignId, campaignId),
         eq(sessions.status, "done"),
         isNull(sessions.recapSections),
+        not(newestRunFailed()),
         exists(
           db
             .select({ id: sessionArtifacts.id })

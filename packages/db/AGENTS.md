@@ -27,6 +27,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
   queues the run's single Discord failure notice when /start asked for one.
   Only a recording run posts one; a later run that fails stays quiet.
+  The session becomes `failed` only if no run of it ever finished: a failed
+  regeneration leaves a finished session `done` with its old results, and
+  `getFailedRegeneration` tells admins about it on the session page.
 - `run-notification.ts` — gives a regeneration, re-transcription or retry run
   of a failed session the /start channel of its recording run, so a run that
   recovers the session posts its link. A done session's runs stay quiet, as

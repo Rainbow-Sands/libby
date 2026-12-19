@@ -16,6 +16,7 @@ import type { SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { enqueueWorldUpdate } from "./jobs.ts";
 import { utcClockTimestamp } from "./clock.ts";
+import { newestRunFailed } from "./run-failure.ts";
 import type { CampaignCastMember } from "./queries.ts";
 import {
   campaigns,
@@ -251,6 +252,9 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       id: sessions.id,
       startedAt: sessions.startedAt,
       recapSections: sessions.recapSections,
+      // A recap backfill that failed leaves the session done without a
+      // recap, and the backfill passes over it, so the world does too.
+      regenerationFailed: newestRunFailed(),
     })
     .from(sessions)
     .where(eligibleForWorld(campaignId))
@@ -288,7 +292,7 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
     };
   }
   const hasTranscript = artifacts.some((artifact) => artifact.kind === "transcript");
-  if (hasTranscript && !candidate.recapSections) {
+  if (hasTranscript && !candidate.recapSections && !candidate.regenerationFailed) {
     return { kind: "needs-recap", sessionId: candidate.id };
   }
   return { kind: "skip", sessionId: candidate.id };

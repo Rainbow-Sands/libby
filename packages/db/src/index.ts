@@ -115,6 +115,8 @@ export {
   getSessionDetail,
   getSessionProgress,
   getPreviousSessionNotes,
+  getFailedRegeneration,
+  type FailedRegeneration,
   listAiSettingsWaits,
   type AiSettingsWait,
   type SessionProgress,
