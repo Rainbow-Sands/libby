@@ -182,7 +182,7 @@ describe("superviseVoiceConnection", () => {
     disconnect(connection);
     await vi.waitFor(() => expect(onLost).toHaveBeenCalledTimes(1));
 
-    expect(onLost).toHaveBeenCalledWith("Someone disconnected Libby from the voice channel");
+    expect(onLost).toHaveBeenCalledWith("Libby was disconnected from the voice channel");
     expect(joins).toEqual([]);
     expect(notify).not.toHaveBeenCalled();
   });
@@ -258,6 +258,10 @@ describe("voice status messages", () => {
     expect(VOICE_REJOINED_MESSAGE).toBe("Libby is back in the voice channel and recording again.");
     expect(voiceLostNotice("Libby lost the connection to the voice channel")).toBe(
       "⚠️ Libby lost the connection to the voice channel, so the recording has ended. Libby will still process what was recorded. Use `/start` to record again.",
+    );
+    // Disconnecting Libby is a deliberate stop, so no nudge to start again.
+    expect(voiceLostNotice("Libby was disconnected from the voice channel")).toBe(
+      "⚠️ Libby was disconnected from the voice channel, so the recording has ended. Libby will still process what was recorded.",
     );
   });
 });

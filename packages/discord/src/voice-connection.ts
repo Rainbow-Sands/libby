@@ -68,13 +68,15 @@ export const VOICE_LOST_WARNING =
   "⚠️ Libby lost the connection to the voice channel and is trying to rejoin. Nothing is being recorded until Libby is back.";
 export const VOICE_REJOINED_MESSAGE = "Libby is back in the voice channel and recording again.";
 
-const REMOVED_REASON = "Someone disconnected Libby from the voice channel";
+const REMOVED_REASON = "Libby was disconnected from the voice channel";
 const CLOSED_REASON = "Libby lost the connection to the voice channel";
 
 // The notice posted once the connection is gone for good and the recording
-// has ended; `reason` is what onLost was given.
+// has ended; `reason` is what onLost was given. Disconnecting Libby is a way
+// to stop recording, so only a lost connection suggests starting again.
 export function voiceLostNotice(reason: string): string {
-  return `⚠️ ${reason}, so the recording has ended. Libby will still process what was recorded. Use \`/start\` to record again.`;
+  const next = reason === REMOVED_REASON ? "" : " Use `/start` to record again.";
+  return `⚠️ ${reason}, so the recording has ended. Libby will still process what was recorded.${next}`;
 }
 
 const supervisors = new WeakMap<RecordingVoiceConnection, () => void>();
