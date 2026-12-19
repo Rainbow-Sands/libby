@@ -54,7 +54,7 @@ export const STALLED_NOTES: Record<SessionStep, string> = {
 // heartbeats partway through (/admin/failures lists it stuck, with "Stop and
 // process what was saved"). It goes back to recording by itself once audio
 // or a heartbeat arrives again, so it promises nothing either way.
-export const STALLED_RECORDING_NOTE = `Libby stopped hearing this session partway through. ${STALLED_NEXT}`;
+export const STALLED_RECORDING_NOTE = `Libby stopped hearing from this recording partway through. ${STALLED_NEXT}`;
 
 // The campaign list's line under a stalled session's title, where a hold
 // gives its reason.

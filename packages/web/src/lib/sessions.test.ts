@@ -671,7 +671,7 @@ describe("a stalled session", () => {
     ).toEqual({
       phase: "stalled",
       label: "Stalled",
-      note: "Libby stopped hearing this session partway through. Libby is aware of this and looking into it.",
+      note: "Libby stopped hearing from this recording partway through. Libby is aware of this and looking into it.",
       holdNotice: null,
     });
     expect(STALLED_RECORDING_NOTE).not.toMatch(
