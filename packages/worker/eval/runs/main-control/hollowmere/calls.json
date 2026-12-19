@@ -1,0 +1,48 @@
+{
+  "errors": [
+    "links: No output generated. Check the stream for errors."
+  ],
+  "calls": [
+    {
+      "stage": "ledger",
+      "seconds": 439.4,
+      "finishReason": "stop",
+      "inputTokens": 5760,
+      "outputTokens": 7939,
+      "error": null
+    },
+    {
+      "stage": "recap",
+      "seconds": 339,
+      "finishReason": "stop",
+      "inputTokens": 11503,
+      "outputTokens": 4802,
+      "error": null
+    },
+    {
+      "stage": "title",
+      "seconds": 174.9,
+      "finishReason": "stop",
+      "inputTokens": 1277,
+      "outputTokens": 216,
+      "error": null
+    },
+    {
+      "stage": "world",
+      "seconds": 1366.4,
+      "finishReason": "stop",
+      "inputTokens": 9515,
+      "outputTokens": 17052,
+      "error": null
+    },
+    {
+      "stage": "links",
+      "seconds": 300.7,
+      "finishReason": null,
+      "inputTokens": null,
+      "outputTokens": null,
+      "error": "No output generated. Check the stream for errors."
+    }
+  ],
+  "rawFailures": {}
+}

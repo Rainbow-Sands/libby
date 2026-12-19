@@ -187,8 +187,9 @@ test("updates the world from the ledger and recap", async () => {
           content: {
             version: 1,
             name: "Magister Venn",
-            aliases: [],
+            aliases: ["Magister Fen"],
             references: ["the archivist"],
+            retired: ["Magister Fen"],
             status: "alive",
             summary: "The former archivist.",
             facts: [
@@ -230,6 +231,7 @@ test("updates the world from the ledger and recap", async () => {
   expect([system, name]).toEqual([WORLD_UPDATE_SYSTEM, "world_update"]);
   expect(prompt).toContain("[magister-venn] Magister Venn (npc, alive)");
   expect(prompt).toContain("Referred to as: the archivist");
+  expect(prompt).toContain("Renamed from: Magister Fen");
   expect(prompt).toContain("#1 Kept the archive.");
   expect(prompt).not.toContain("Drowned.");
   expect(prompt).toContain("- Ilsa, played by kit");

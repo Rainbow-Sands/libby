@@ -117,6 +117,7 @@ function worldPage(name: string, facts: string[], summary = ""): WorldUpdate["pa
     supersededFacts: [],
     holder: null,
     holderGone: false,
+    nameRevealed: false,
     related: [],
     openThreads: [],
     newFaces: [],

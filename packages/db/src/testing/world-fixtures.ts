@@ -87,6 +87,7 @@ export function page(
     supersededFacts: [],
     holder: null,
     holderGone: false,
+    nameRevealed: false,
     related: [],
     openThreads: [],
     newFaces: [],

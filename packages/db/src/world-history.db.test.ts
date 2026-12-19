@@ -62,6 +62,7 @@ function npc(name: string, kind: WorldUpdate["pages"][number]["kind"] = "npc") {
     supersededFacts: [],
     holder: null,
     holderGone: false,
+    nameRevealed: false,
     related: [],
     openThreads: [],
     newFaces: [],

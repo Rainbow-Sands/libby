@@ -8,6 +8,7 @@ import {
   correctSpellings,
   countSpelling,
   matchCase,
+  openProposedRenames,
 } from "./spelling.ts";
 
 const marla = { wrong: "Marla Ven", right: "Marla Venn" };
@@ -208,4 +209,42 @@ test("corrects a session's World changes report and pages together", () => {
   expect(correctSessionWorldChangesSpelling({ ...changes, report: null }, [marla]).report).toBe(
     null,
   );
+});
+
+function renamePage(slug: string, name: string, extra = {}) {
+  return { slug, content: { name, ...extra } };
+}
+
+test("openProposedRenames keeps only renames the world still needs", () => {
+  const proposals = [
+    // Still open, shown under the page's name today.
+    { page: "venn", from: "Magister Venn", to: "Magister Fen" },
+    // The page took the name since.
+    { page: "oriel", from: "Oriel Thain", to: "Oriel Thane" },
+    // A person renamed it away from that name, or took the name off it.
+    { page: "pell", from: "Pell", to: "Clerk Pel" },
+    { page: "rook", from: "Thessaly Rook", to: "Tessa Rook" },
+    // A person respelled that name everywhere.
+    { page: "sato", from: "Broker Sato", to: "Broker Satto" },
+    // The page is gone, merged into another.
+    { page: "lantern", from: "The Drowned Lantern", to: "The Drowned Lanturn" },
+  ];
+  expect(
+    openProposedRenames(
+      proposals,
+      [
+        renamePage("venn", "Magister Venn the Elder"),
+        renamePage("oriel", "oriel thane"),
+        renamePage("pell", "Pell", { retired: ["Clerk Pel"] }),
+        renamePage("rook", "Thessaly Rook", { removed: { names: ["tessa rook"], facts: [] } }),
+        renamePage("sato", "Broker Sato"),
+      ],
+      [{ wrong: "Satto", right: "Sato" }],
+    ),
+  ).toEqual([{ page: "venn", from: "Magister Venn the Elder", to: "Magister Fen" }]);
+  // Reports stored before proposals existed have none.
+  expect(openProposedRenames(undefined, [], [])).toEqual([]);
+  // Correcting a report's spelling keeps its proposals for this to read.
+  const report = { possibleDuplicates: [], nameCorrections: [], proposedRenames: proposals };
+  expect(correctWorldReportSpelling(report, [marla]).proposedRenames).toEqual(proposals);
 });

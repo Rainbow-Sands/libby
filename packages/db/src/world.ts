@@ -62,6 +62,10 @@ export interface WorldPageContent {
   // Names and fact texts a person removed, so later sessions don't add them
   // back. Absent on pages nobody has corrected.
   removed?: { names: string[]; facts: string[] };
+  // Names a person renamed or respelled this page away from. Those kept as
+  // aliases still mean the page, but no session makes one its name again.
+  // Absent on pages nobody has renamed.
+  retired?: string[];
 }
 
 export interface WorldPageState {
@@ -125,9 +129,10 @@ export interface WorldPageBefore {
 export interface WorldUpdateReport {
   possibleDuplicates: { first: string; second: string; reason: string }[];
   nameCorrections: { heard: string; canonical: string }[];
-  // Names a session gave established pages without correcting the old
-  // spelling. The page kept its name and took the new one as an alias; a
-  // person can rename it. Absent from reports stored before it existed.
+  // New names a session gave established pages without correcting the old
+  // spelling or revealing a true name. The page kept its name and took the
+  // new one as an alias; a person can rename it. Absent from reports stored
+  // before it existed.
   proposedRenames?: { page: string; from: string; to: string }[];
 }
 
@@ -154,7 +159,12 @@ export const worldUpdateSchema = z.object({
         name: z
           .string()
           .describe(
-            "Canonical name. An existing page keeps its name unless nameCorrections lists that name as heard with this one as canonical",
+            "Canonical name. An existing page keeps its name unless nameRevealed is true or nameCorrections lists its current name as heard with this one as canonical",
+          ),
+        nameRevealed: z
+          .boolean()
+          .describe(
+            'True only when this session revealed the real name of an existing page known until now by a description or title, such as "the Stranger" turning out to be Marla Venn. False for a new spelling of the same name, and for new pages',
           ),
         kind: z.enum(WORLD_PAGE_KINDS),
         aliases: z
@@ -296,6 +306,23 @@ export function addPageNames(
   content.aliases = uniqueNames([...content.aliases, ...aliases.filter(kept)], content.name).filter(
     (alias) => !referenceKeys.has(nameKey(alias)),
   );
+}
+
+// Whether a person renamed or respelled the page away from this name.
+export function isRetiredName(content: WorldPageContent, name: string): boolean {
+  const key = nameKey(name);
+  return Boolean(key) && (content.retired ?? []).some((retired) => nameKey(retired) === key);
+}
+
+// Records a name a person moved the page away from, and forgets the name a
+// person gave it, so a later rename by hand can undo an earlier one.
+export function retireName(content: WorldPageContent, previous: string, name: string): void {
+  const key = nameKey(name);
+  const retired = uniqueNames([...(content.retired ?? []), previous], name).filter(
+    (retiredName) => nameKey(retiredName) !== key,
+  );
+  if (retired.length) content.retired = retired;
+  else delete content.retired;
 }
 
 export function isRemovedName(content: WorldPageContent, name: string): boolean {
@@ -487,23 +514,46 @@ export function planWorldUpdate(
 
     const content = page.content;
     const aliases = ownNames([...entry.aliases, ...threadTitles]);
-    // Capitalization and articles vary from mention to mention; only a
-    // different spelling renames the page.
-    // A name a person took off the page never renames it back.
-    if (nameKey(name) !== nameKey(content.name) && !isRemovedName(content, name)) {
-      // Whisper mishears invented names, so an established page only takes a
-      // new spelling when the session says its old name was the mishearing.
-      // Otherwise the new spelling becomes an alias and a person decides.
-      if (page.created || isCorrected(content.name, name)) {
-        const previous = content.name;
-        content.name = name;
-        content.aliases = uniqueNames([previous, ...content.aliases], name);
-      } else if (ownNames([name]).length) {
-        aliases.push(name);
-        renames.set(page.slug, { page: page.slug, from: content.name, to: name });
-      }
+    // Capitalization and articles vary from mention to mention, so only a
+    // different spelling counts as another name. A name a person took off
+    // the page, or renamed it away from, never becomes its name again, and a
+    // name another page answers to never moves to this one.
+    const key = nameKey(name);
+    const owner = byName.get(key);
+    const claimable = owner === undefined || owner === page;
+    const proposed =
+      key !== nameKey(content.name) &&
+      claimable &&
+      !isRemovedName(content, name) &&
+      !isRetiredName(content, name);
+    // Whisper mishears invented names, so an established page only takes a
+    // new name when the session reveals its real name or says its current
+    // name (not a shorter form of it) was the mishearing. Otherwise the new
+    // name becomes an alias and a person decides.
+    const hadName = [...pageNames(content), ...content.references].some(
+      (other) => nameKey(other) === key,
+    );
+    if (
+      proposed &&
+      (page.created || entry.nameRevealed === true || isCorrected(content.name, name))
+    ) {
+      const previous = content.name;
+      content.name = name;
+      content.aliases = uniqueNames([previous, ...content.aliases], name);
+    } else if (proposed) {
+      aliases.push(name);
     }
     addPageNames(content, aliases, entry.references);
+    // Only a name the page took as a new alias is worth a person's look; one
+    // it already had, or kept as a reference, is not.
+    if (
+      proposed &&
+      !hadName &&
+      nameKey(content.name) !== key &&
+      content.aliases.some((alias) => nameKey(alias) === key)
+    ) {
+      renames.set(page.slug, { page: page.slug, from: content.name, to: name });
+    }
 
     // A quest's status is one of QUEST_STATUSES, so the board and the prompts
     // can tell open quests from finished ones.

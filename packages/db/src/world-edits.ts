@@ -21,6 +21,7 @@ import {
   WORLD_PAGE_KINDS,
   slugify,
   markRemoved,
+  retireName,
   uniqueNames,
   unmarkRemoved,
   type WorldFact,
@@ -488,6 +489,9 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
           // page back to it.
           if (!change.keepOldName) markRemoved(content, { names: [previous] });
           unmarkRemoved(content, { names: [name] });
+          // A person's name wins over later sessions, even when they keep
+          // the old one as another name.
+          if (nameKey(previous) !== nameKey(name)) retireName(content, previous, name);
         }
         return;
       }
@@ -606,6 +610,11 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
                 (slug) => slug !== target.slug && slug !== into.slug,
               );
               if (from.removed) markRemoved(base, from.removed);
+              const retired = uniqueNames(
+                [...(base.retired ?? []), ...(from.retired ?? [])],
+                base.name,
+              );
+              if (retired.length) base.retired = retired;
             }
             return { sessionId, content: base };
           }),
@@ -796,6 +805,7 @@ function correctPages(pages: EditPage[], fix: SpellingFix) {
         content.name = name.text;
         content.aliases = uniqueNames([previous, ...content.aliases], name.text);
         unmarkRemoved(content, { names: [previous, name.text] });
+        if (nameKey(previous) !== nameKey(name.text)) retireName(content, previous, name.text);
       }
       const summary = correctSpelling(content.summary, fix);
       if (summary.count) {

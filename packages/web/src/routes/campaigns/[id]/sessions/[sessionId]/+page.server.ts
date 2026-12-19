@@ -22,6 +22,7 @@ import {
   getWorldUpdateRetry,
   isAdmin,
   listSpellingFixes,
+  openProposedRenames,
   SessionDeletionError,
 } from "@rainbot/db";
 import {
@@ -69,6 +70,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     storedWorldChanges,
     worldChangeCount,
     spelling,
+    currentWorld,
   ] = await Promise.all([
     getSessionDetail(params.sessionId),
     user ? getCampaignAccess(params.id, user.id) : null,
@@ -81,9 +83,18 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     user && tab === "world" ? getSessionWorldChanges(params.sessionId) : null,
     user ? countSessionWorldChanges(params.sessionId) : null,
     user && (recordTab || tab === "world") ? listSpellingFixes(params.id) : [],
+    // Renames a session proposed are shown only while the world still needs
+    // them.
+    user && tab === "world" ? getWorldSummary(params.id) : [],
   ]);
-  const worldChanges =
-    storedWorldChanges && correctSessionWorldChangesSpelling(storedWorldChanges, spelling);
+  const worldChanges = storedWorldChanges && {
+    ...correctSessionWorldChangesSpelling(storedWorldChanges, spelling),
+    proposedRenames: openProposedRenames(
+      storedWorldChanges.report?.proposedRenames,
+      currentWorld,
+      spelling,
+    ),
+  };
   if (!session || session.campaignId !== params.id) {
     throw error(404, "Session not found.");
   }
