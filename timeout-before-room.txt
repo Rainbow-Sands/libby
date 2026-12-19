@@ -1,0 +1,2 @@
+room: HTTP 408 after 319.409617s, sent 32702464 of 40000000 bytes
+room: curl exit 0
