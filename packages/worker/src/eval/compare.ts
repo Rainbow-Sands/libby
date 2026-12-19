@@ -118,9 +118,7 @@ for (const fixture of new Set([...a.keys(), ...b.keys()])) {
     "",
     "| Check | Before | After | p | |",
     "|---|---|---|---|---|",
-    ...listed.map(({ comparison, partly }) =>
-      row(comparison, partly && called.length < STAGES.length),
-    ),
+    ...listed.map(({ comparison, partly }) => row(comparison, partly)),
     "",
   );
 }

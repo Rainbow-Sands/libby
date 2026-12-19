@@ -115,6 +115,12 @@ if (!pinning && values.from) fail("--from only applies with --stages");
 const cwd = process.env.INIT_CWD ?? process.cwd();
 const fromDir = values.from ? path.resolve(cwd, values.from) : null;
 const fromMeta = fromDir ? readRunMeta(fromDir) : null;
+// A run folder as the README writes it (eval/runs/<name>) when it is in this
+// package, else in full.
+function displayPath(folder: string): string {
+  const relative = path.relative(path.join(FIXTURES_DIR, "..", ".."), folder);
+  return relative && !relative.startsWith("..") ? relative : folder;
+}
 const fromRepeat = count("from-repeat", values["from-repeat"], 1);
 
 // The worker's own request timeout (ai/http.ts), set before any model is
@@ -188,7 +194,7 @@ const meta: RunMeta = {
   stages,
   from: fromDir
     ? {
-        run: path.relative(path.dirname(dir), fromDir) || fromDir,
+        run: displayPath(fromDir),
         repeat: fromRepeat,
         commit: fromMeta?.git.commit ?? null,
       }
