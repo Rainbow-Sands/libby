@@ -33,6 +33,13 @@ rejections still exit the process so recovery runs on restart. Discord drops an 
 so a handler that does slow work first (like `/start`) calls `deferReply()` and
 then answers with `editReply()`.
 
+Validation, permission and failure replies are ephemeral (`privately()` in
+`commands/replies.ts`), so a mistyped command leaves nothing in the game
+channel. Only state changes the table should see are public: recording
+started/stopped, player added, recapper skipped. A deferred reply can't change
+visibility, so `/start` and `/stop` defer ephemerally and post success with
+`announce()` (a public follow-up that replaces the private reply).
+
 Campaign selection uses the shared `commands/autocomplete.ts` helper; DM-only
 management commands use `commands/guard.ts` (`requireDmOfCampaign`).
 

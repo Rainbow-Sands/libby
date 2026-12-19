@@ -185,6 +185,7 @@ export function attachRecordingSession(
   runId: string,
   sessionDir: string,
   initialSegmentCount = 0,
+  startedAt = new Date(),
 ): void {
   mkdirSync(path.join(sessionDir, "clips"), { recursive: true });
 
@@ -261,6 +262,7 @@ export function attachRecordingSession(
 
   setActiveSession(guildId, {
     segmentCount: initialSegmentCount,
+    startedAt,
     end: endSession,
   });
 

@@ -1,5 +1,6 @@
-import { SlashCommandBuilder, type CommandInteraction } from "discord.js";
+import { MessageFlags, SlashCommandBuilder, type CommandInteraction } from "discord.js";
 import { getActiveSession } from "../recording.ts";
+import { announce, formatDuration, privately } from "./replies.ts";
 
 export const stop = {
   data: new SlashCommandBuilder()
@@ -7,19 +8,21 @@ export const stop = {
     .setDescription("Stop recording and start transcription"),
   handler: async (interaction: CommandInteraction) => {
     if (!interaction.guildId) {
-      await interaction.reply("This command can only be used in a server.");
+      await interaction.reply(privately("This command can only be used in a server."));
       return;
     }
 
     const session = getActiveSession(interaction.guildId);
     if (!session) {
-      await interaction.reply("No recording is currently in progress.");
+      await interaction.reply(privately("No recording is currently in progress."));
       return;
     }
 
     // Finalizing clips can take longer than Discord's 3-second window to reply.
-    await interaction.deferReply();
-    const { segmentCount } = session;
+    // The deferred reply is private so a failure stays private; a successful
+    // stop is announced publicly.
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const duration = formatDuration(Date.now() - session.startedAt.getTime());
     try {
       await session.end();
     } catch (error) {
@@ -30,8 +33,9 @@ export const stop = {
       return;
     }
 
-    await interaction.editReply(
-      `Recording stopped. ${segmentCount} segment(s) recorded. Transcription and recap generation have started.`,
+    await announce(
+      interaction,
+      `Recording stopped after ${duration}. The recap will be posted here when it's ready.`,
     );
   },
 };

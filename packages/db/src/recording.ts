@@ -58,6 +58,7 @@ export interface RecoverableSession {
   sessionDir: string;
   runId: string;
   status: RecoverableSessionStatus;
+  startedAt: Date;
 }
 
 export async function getRecoverableSessionsForGuild(
@@ -70,6 +71,7 @@ export async function getRecoverableSessionsForGuild(
       sessionDir: sessions.sessionDir,
       runId: sessions.activeRunId,
       status: sessions.status,
+      startedAt: sessions.startedAt,
     })
     .from(sessions)
     .where(

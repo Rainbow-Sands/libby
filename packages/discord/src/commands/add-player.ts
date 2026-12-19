@@ -2,6 +2,7 @@ import { SlashCommandBuilder, type ChatInputCommandInteraction } from "discord.j
 import { addCampaignMember } from "@rainbot/db";
 import { campaignAutocomplete } from "./autocomplete.ts";
 import { requireDmOfCampaign } from "./guard.ts";
+import { privately } from "./replies.ts";
 
 export const addPlayer = {
   data: new SlashCommandBuilder()
@@ -26,7 +27,7 @@ export const addPlayer = {
   autocomplete: campaignAutocomplete,
   handler: async (interaction: ChatInputCommandInteraction) => {
     if (!interaction.guildId) {
-      await interaction.reply("This command can only be used in a server.");
+      await interaction.reply(privately("This command can only be used in a server."));
       return;
     }
 
@@ -38,7 +39,7 @@ export const addPlayer = {
     if (!meta) return;
 
     if (player.id === meta.dmId) {
-      await interaction.reply("The DM is already part of the campaign.");
+      await interaction.reply(privately("The DM is already part of the campaign."));
       return;
     }
 
@@ -50,7 +51,7 @@ export const addPlayer = {
       });
     } catch (err) {
       console.error("[add-player] failed to add player:", err);
-      await interaction.reply("Failed to add the player.");
+      await interaction.reply(privately("Failed to add the player."));
       return;
     }
 

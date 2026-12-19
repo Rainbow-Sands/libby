@@ -1,5 +1,7 @@
 interface RecordingSession {
   segmentCount: number;
+  // When recording began; a session resumed after a restart keeps its original start.
+  startedAt: Date;
   end: () => Promise<void>;
 }
 

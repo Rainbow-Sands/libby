@@ -10,6 +10,7 @@ import { setCampaignReminderChannel } from "@rainbot/db";
 import { WEB_URL } from "../env.ts";
 import { campaignAutocomplete } from "./autocomplete.ts";
 import { requireDmOfCampaign } from "./guard.ts";
+import { privately } from "./replies.ts";
 
 export const reminder = {
   data: new SlashCommandBuilder()
@@ -25,7 +26,7 @@ export const reminder = {
   autocomplete: campaignAutocomplete,
   handler: async (interaction: ChatInputCommandInteraction) => {
     if (!interaction.guildId) {
-      await interaction.reply("This command can only be used in a server.");
+      await interaction.reply(privately("This command can only be used in a server."));
       return;
     }
 
@@ -42,7 +43,7 @@ export const reminder = {
       });
     } catch (err) {
       console.error("[reminder] failed to save reminder channel:", err);
-      await interaction.reply("Failed to save the reminder channel.");
+      await interaction.reply(privately("Failed to save the reminder channel."));
       return;
     }
 

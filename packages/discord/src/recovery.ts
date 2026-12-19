@@ -58,6 +58,7 @@ export async function recoverSessions(bot: Client): Promise<void> {
         session.runId,
         session.sessionDir,
         segmentCount,
+        session.startedAt,
       );
     }
   }

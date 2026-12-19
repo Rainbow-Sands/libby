@@ -6,6 +6,7 @@ import {
 } from "discord.js";
 import { getUnlinkedCampaignsForDm, linkCampaignToGuild } from "@rainbot/db";
 import { WEB_URL } from "../env.ts";
+import { privately } from "./replies.ts";
 
 // Campaigns are created in the web app. This attaches one to the server it is
 // run in, so /start, /reminder and the player commands can find it.
@@ -32,7 +33,7 @@ export const linkCampaign = {
   },
   handler: async (interaction: ChatInputCommandInteraction) => {
     if (!interaction.guildId || !interaction.guild) {
-      await interaction.reply("This command can only be used in a server.");
+      await interaction.reply(privately("This command can only be used in a server."));
       return;
     }
 
@@ -58,7 +59,7 @@ export const linkCampaign = {
       });
     } catch (err) {
       console.error("[link-campaign] failed to link campaign:", err);
-      await interaction.reply("Failed to link the campaign.");
+      await interaction.reply(privately("Failed to link the campaign."));
       return;
     }
 
@@ -74,8 +75,10 @@ export const linkCampaign = {
     }
 
     await interaction.reply(
-      `Linked **${campaign.name}** to this server. ` +
-        "Use `/start` to record a session and `/reminder` to post session reminders here.",
+      privately(
+        `Linked **${campaign.name}** to this server. ` +
+          "Use `/start` to record a session and `/reminder` to post session reminders here.",
+      ),
     );
   },
 };

@@ -1,4 +1,5 @@
 import {
+  MessageFlags,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
   type VoiceBasedChannel,
@@ -12,6 +13,7 @@ import {
 import { getActiveSession } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
 import { campaignAutocomplete } from "./autocomplete.ts";
+import { announce, privately } from "./replies.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "path";
@@ -45,15 +47,16 @@ export const start = {
   autocomplete: campaignAutocomplete,
   handler: async (interaction: ChatInputCommandInteraction) => {
     if (!interaction.guildId) {
-      await interaction.reply("This command can only be used in a server.");
+      await interaction.reply(privately("This command can only be used in a server."));
       return;
     }
 
     const guildId = interaction.guildId;
 
     // Acknowledge before any database work: Discord drops an interaction that
-    // isn't answered within 3 seconds.
-    await interaction.deferReply();
+    // isn't answered within 3 seconds. The deferred reply is private so the
+    // validation errors below stay private; success is announced publicly.
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     if (getActiveSession(guildId) || (await hasOpenRecordingForGuild(guildId))) {
       await interaction.editReply(
@@ -118,7 +121,8 @@ export const start = {
       throw error;
     }
 
-    await interaction.editReply(
+    await announce(
+      interaction,
       `Joined **${voiceChannel.name}** and started recording. Session \`${sessionId}\`.`,
     );
   },
