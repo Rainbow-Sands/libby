@@ -79,6 +79,10 @@ services:
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE}
       S3_REGION: ${S3_REGION}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+    # SIGTERM lets running jobs finish for 15s, then hands the rest back to
+    # the queue without spending an attempt; give it time before SIGKILL.
+    init: true
+    stop_grace_period: 30s
     restart: unless-stopped
 
   web:

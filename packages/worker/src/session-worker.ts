@@ -30,6 +30,7 @@ import {
   markNotificationComplete,
   markNotificationFailed,
   reconcilePendingJobs,
+  releaseActiveJobs,
   startJobQueue,
   stopJobQueue,
   storeAggregatedTranscript,
@@ -62,6 +63,7 @@ import {
   loadTranscriptArtifact,
 } from "@rainbot/storage";
 import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
+import { ActiveJobs, drainAndStop } from "./job-shutdown.ts";
 import { postSessionLink, sessionLinkPosted } from "./notify.ts";
 import {
   generateTitle,
@@ -554,8 +556,15 @@ function abortPromise(signal: AbortSignal): Promise<void> {
   );
 }
 
+// How long a shutdown lets running handlers finish before it releases them.
+// docker-compose.yml gives the worker 30 seconds before it is killed.
+export const SHUTDOWN_DRAIN_MS = 15_000;
+// How long it then waits for pg-boss to settle handlers that just finished.
+export const SHUTDOWN_SETTLE_MS = 2_000;
+
 export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   const boss = await startJobQueue({ worker: true });
+  const active = new ActiveJobs();
 
   await boss.work<TranscribeSegmentJob>(
     JOB_QUEUES.transcribeSegment,
@@ -568,7 +577,9 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
       return Promise.all(
         jobs.map(async (job) => {
           try {
-            await transcribeOne(job.id, job.data, job.signal);
+            await active.run(JOB_QUEUES.transcribeSegment, job, () =>
+              transcribeOne(job.id, job.data, job.signal),
+            );
             return { id: job.id, status: "completed" as const };
           } catch (error) {
             return { id: job.id, status: "failed" as const, output: errorMessage(asError(error)) };
@@ -581,35 +592,56 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     JOB_QUEUES.advanceProcessingRun,
     { localConcurrency: PROCESSING_CONCURRENCY },
     async ([job]) => {
-      if (job) await processRun(job.id, job.data);
+      if (job)
+        await active.run(JOB_QUEUES.advanceProcessingRun, job, () => processRun(job.id, job.data));
     },
   );
   await boss.work<BackfillCampaignRecapsJob>(JOB_QUEUES.backfillCampaignRecaps, async ([job]) => {
-    if (job) await backfillCampaignStep(job.data);
+    if (job)
+      await active.run(JOB_QUEUES.backfillCampaignRecaps, job, () =>
+        backfillCampaignStep(job.data),
+      );
   });
   await boss.work<UpdateCampaignWorldJob>(JOB_QUEUES.updateCampaignWorld, async ([job]) => {
-    if (job) await updateCampaignWorldStep(job.data);
+    if (job)
+      await active.run(JOB_QUEUES.updateCampaignWorld, job, () =>
+        updateCampaignWorldStep(job.data),
+      );
   });
   await boss.work<LinkCampaignRecapsJob>(JOB_QUEUES.linkCampaignRecaps, async ([job]) => {
-    if (job) await linkCampaignRecapsStep(job.data);
+    if (job)
+      await active.run(JOB_QUEUES.linkCampaignRecaps, job, () => linkCampaignRecapsStep(job.data));
   });
   await boss.work<TranscribeSegmentJob>(JOB_QUEUES.transcribeSegmentDead, async ([job]) => {
     if (!job) return;
-    await failSegmentTranscription(
-      job.data.jobId,
-      job.data.runId,
-      job.data.sessionId,
-      job.data.segmentId,
-      "Transcription exhausted its retry limit",
+    await active.run(JOB_QUEUES.transcribeSegmentDead, job, () =>
+      failSegmentTranscription(
+        job.data.jobId,
+        job.data.runId,
+        job.data.sessionId,
+        job.data.segmentId,
+        "Transcription exhausted its retry limit",
+      ),
     );
   });
   await boss.work<AdvanceProcessingRunJob>(JOB_QUEUES.advanceProcessingRunDead, async ([job]) => {
-    if (job) await exhaustProcessingRun(job.data, "Processing exhausted its retry limit");
+    if (!job) return;
+    await active.run(JOB_QUEUES.advanceProcessingRunDead, job, () =>
+      exhaustProcessingRun(job.data, "Processing exhausted its retry limit"),
+    );
   });
 
   await reconcilePendingJobs();
   console.log("[worker] pg-boss workers started");
   await abortPromise(signal);
-  await stopJobQueue();
+  await drainAndStop({
+    queues: Object.values(JOB_QUEUES),
+    active,
+    offWork: (name) => boss.offWork(name, { wait: true }),
+    releaseActiveJobs,
+    stop: () => stopJobQueue({ graceful: false }),
+    drainMs: SHUTDOWN_DRAIN_MS,
+    settleMs: SHUTDOWN_SETTLE_MS,
+  });
   console.log("[worker] pg-boss workers stopped");
 }

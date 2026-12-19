@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { PgBoss, fromDrizzle, type DrizzleTransactionLike, type Queue } from "pg-boss";
 import { pgConnectionString } from "./connection.ts";
@@ -209,10 +210,13 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
   return starting;
 }
 
-export async function stopJobQueue(): Promise<void> {
+// graceful waits up to 30 seconds for handlers still running and then fails
+// them, which spends an attempt. The worker releases its jobs first (see
+// releaseActiveJobs) and stops without waiting.
+export async function stopJobQueue(options: { graceful?: boolean } = {}): Promise<void> {
   if (!starting) return;
   const instance = await starting;
-  await instance.stop({ graceful: true });
+  await instance.stop({ graceful: options.graceful ?? true });
   boss = null;
   starting = null;
   workerMode = false;
@@ -305,4 +309,106 @@ export async function enqueueRecapLinks(
     singletonKey: data.campaignId,
     startAfter: startAfterSeconds,
   });
+}
+
+// The schema pg-boss uses when none is configured, as here and in
+// migrate-pg-boss.ts.
+const PG_BOSS_SCHEMA = "pgboss";
+
+// The job states that mean a job will still run (pg-boss orders its job_state
+// enum created < retry < active < completed < cancelled < failed).
+const LIVE_JOB_STATE_BOUND = "completed";
+
+// Queues an advance-processing-run job for each run that has no job left to
+// run it. A run's first job takes the run id as its id, and pg-boss keeps a
+// finished job's row for days, so sending that id again is silently skipped
+// (ON CONFLICT DO NOTHING). When a run's job died without the run being
+// marked (the dead-letter handler hit a database error), reconciling with the
+// run id would leave it stuck, so these jobs get fresh ids instead. A run
+// whose job is waiting in the dead-letter queue is left to that handler.
+// Callers
+// lock the runs' rows first, so two workers starting at once do not both add
+// one.
+export async function enqueueMissingRunJobs(
+  tx: DrizzleTransactionLike,
+  runIds: string[],
+): Promise<string[]> {
+  if (runIds.length === 0) return [];
+  const instance = await startJobQueue();
+  const db = fromDrizzle(tx, sql);
+  const result = await db.executeSql(
+    `SELECT DISTINCT data->>'runId' AS "runId"
+     FROM ${PG_BOSS_SCHEMA}.job
+     WHERE name = ANY($1::text[])
+       AND state < '${LIVE_JOB_STATE_BOUND}'
+       AND data->>'runId' = ANY($2::text[])`,
+    [[JOB_QUEUES.advanceProcessingRun, JOB_QUEUES.advanceProcessingRunDead], runIds],
+  );
+  const live = new Set((result.rows as { runId: string }[]).map((row) => row.runId));
+  const missing = runIds.filter((runId) => !live.has(runId));
+  if (missing.length === 0) return [];
+  await instance.insert(
+    JOB_QUEUES.advanceProcessingRun,
+    missing.map((runId) => ({
+      id: randomUUID(),
+      data: { runId } satisfies AdvanceProcessingRunJob,
+    })),
+    { db },
+  );
+  return missing;
+}
+
+export interface ActiveJob {
+  name: string;
+  id: string;
+  retryCount: number;
+}
+
+// Hands jobs this worker is still running back to the queue when it shuts
+// down, without spending an attempt. pg-boss counts an attempt when a job
+// whose started_on is set is claimed again, so clearing started_on (as its own
+// restore() does) makes the next claim the same attempt. Unlike restore(),
+// each job is matched to the attempt this worker holds, so a claim that
+// already lapsed to another worker is left alone. The job waits a few seconds
+// before it can be claimed: the handler's own settle is matched on state =
+// 'active', and the worker stops pg-boss right after this, so the settle finds
+// nothing rather than landing on the next worker's claim.
+//
+// A stately queue (one job per campaign per state) takes the job back as
+// retry rather than created, since a queued job for the same campaign may
+// already hold created; one that cannot go back without a second retry job
+// is left for pg-boss to fail. Either way one conflict cannot block the rest.
+export async function releaseActiveJobs(jobs: ActiveJob[], delaySeconds = 10): Promise<number> {
+  if (jobs.length === 0 || !starting) return 0;
+  const instance = await starting;
+  const result = await instance.getDb().executeSql(
+    `UPDATE ${PG_BOSS_SCHEMA}.job j
+     SET state = CASE WHEN j.policy = 'stately' THEN 'retry' ELSE 'created' END::${PG_BOSS_SCHEMA}.job_state,
+         started_on = NULL,
+         heartbeat_on = NULL,
+         start_after = ${PG_BOSS_SCHEMA}.job_now() + make_interval(secs => $2)
+     FROM json_to_recordset($1::json) AS r (name text, id uuid, retry_count int)
+     WHERE j.name = r.name
+       AND j.id = r.id
+       AND j.retry_count = r.retry_count
+       AND j.state = 'active'
+       AND NOT (
+         j.policy = 'stately'
+         AND EXISTS (
+           SELECT 1 FROM ${PG_BOSS_SCHEMA}.job s
+           WHERE s.name = j.name
+             AND s.policy = 'stately'
+             AND s.state = 'retry'
+             AND COALESCE(s.singleton_key, '') = COALESCE(j.singleton_key, '')
+         )
+       )
+     RETURNING j.id`,
+    [
+      JSON.stringify(
+        jobs.map((job) => ({ name: job.name, id: job.id, retry_count: job.retryCount })),
+      ),
+      delaySeconds,
+    ],
+  );
+  return result.rows.length;
 }
