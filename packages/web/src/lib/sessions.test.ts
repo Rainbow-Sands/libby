@@ -14,6 +14,7 @@ import {
   transcriptNote,
   failedWorldNote,
   worldRetryBlockedMessage,
+  sessionWaitSummary,
 } from "./sessions.ts";
 
 describe("speaker detection holds", () => {
@@ -505,5 +506,26 @@ describe("sessionTitle", () => {
       "Session 3 · Dec 19",
     );
     expect(sessionTitle({ title: null, startedAt }, "America/St_Johns")).toBe("Dec 19");
+  });
+});
+
+describe("sessionWaitSummary", () => {
+  it("gives a short list line in Libby's voice for every wait", () => {
+    for (const reason of AI_WAIT_REASONS) {
+      const line = sessionWaitSummary(reason, "transcribing");
+      expect(line).toMatch(/^Libby is waiting on /);
+      expect(line).not.toMatch(/admin|contact|notified|retry|try again|Libby team/i);
+    }
+    expect(sessionWaitSummary("recaps_no_model", "done")).toContain("world");
+    expect(sessionWaitSummary("recaps_busy", "summarizing")).toBe(
+      "Libby is waiting on its busy AI service to have room",
+    );
+    expect(sessionWaitSummary("transcription_unreachable", "transcribing")).toBe(
+      "Libby is waiting on the transcription service to answer",
+    );
+    expect(sessionWaitSummary("recaps_unreachable", "summarizing")).toBe(
+      "Libby is waiting on the service that writes recaps to answer",
+    );
+    expect(sessionWaitSummary("recaps_unreachable", "done")).toContain("world");
   });
 });

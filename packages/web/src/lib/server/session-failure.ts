@@ -20,6 +20,10 @@ export interface SessionFailureReason {
   // run does, and a held run is not failed), so this never promises that
   // Libby will pick the session back up.
   next: string;
+  // The reason as one short line for lists such as the campaign page's
+  // sessions, where it stands in for the "Libby couldn't finish" status word.
+  // Like that word, it says what happened and promises nothing.
+  summary: string;
   // For site admins: what to change before running it again, and the admin
   // page where they change it, if there is one.
   fix: FailureFix;
@@ -47,6 +51,9 @@ function noLink(text: string): FailureFix {
 interface KnownFailure {
   pattern: RegExp;
   reason: (match: RegExpMatchArray) => string;
+  // Starts "Libby" and says only what happened: nothing retries a failed
+  // session on its own, so it promises nothing.
+  summary: (match: RegExpMatchArray) => string;
   fix: (match: RegExpMatchArray) => FailureFix;
 }
 
@@ -61,6 +68,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /was too busy to take this for .* so she stopped waiting/,
     reason: () =>
       "Libby's AI service was too busy to take this for a long time, so Libby stopped waiting for it.",
+    summary: () => "Libby stopped waiting for its busy AI service",
     fix: () =>
       inAiProviders(
         "Give the provider room for more requests at once, or switch this job to another provider.",
@@ -72,6 +80,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     // spent the work's retries (worker busy.ts).
     pattern: /\b429\b|Too Many Requests|insufficient_quota|rate limit/i,
     reason: () => "Libby's AI service turned her requests away as too many.",
+    summary: () => "Libby was turned away by her busy AI service",
     fix: () =>
       inAiProviders("Check the provider's quota and rate limits, or switch to another provider."),
   },
@@ -82,6 +91,10 @@ const KNOWN_FAILURES: KnownFailure[] = [
       job === "Transcription"
         ? "Libby doesn't have a transcription model yet."
         : "Libby doesn't have an AI model to write recaps with yet.",
+    summary: ([, job]) =>
+      job === "Transcription"
+        ? "Libby has no transcription model"
+        : "Libby has no AI model for recaps",
     fix: ([, job]) =>
       inAiProviders(
         job === "Transcription" ? "Pick a transcription model." : "Pick a model for recaps.",
@@ -90,11 +103,13 @@ const KNOWN_FAILURES: KnownFailure[] = [
   {
     pattern: /Pick another transcription provider|can't transcribe audio/,
     reason: () => "The AI service Libby uses for transcription can't handle audio.",
+    summary: () => "Libby needs a transcription service that handles audio",
     fix: () => inAiProviders("Pick a transcription provider and model that take audio."),
   },
   {
     pattern: /\b(401|403)\b|unauthori[sz]ed|invalid api key|incorrect api key|authentication/i,
     reason: () => "Libby's AI service turned down its request.",
+    summary: () => "Libby can't sign in to its AI service",
     fix: () => inAiProviders("Check the provider's API key, or switch to another provider."),
   },
   {
@@ -102,6 +117,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     // before that still carry this error.
     pattern: /Audio file not found|audio was never saved/,
     reason: () => "Some clips' audio was never saved, so Libby couldn't transcribe them.",
+    summary: () => "Libby didn't save some clips' audio",
     fix: () =>
       noLink("Lost audio can't be recovered. Finish without the lost clips, or run it again."),
   },
@@ -109,6 +125,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     // db/src/transcription.ts: every clip is a gap.
     pattern: /No clip could be transcribed/,
     reason: () => "Libby couldn't transcribe any of this session's audio.",
+    summary: () => "Libby couldn't transcribe any of the audio",
     fix: () =>
       inAiProviders(
         "Check that the transcription provider and model work (Test connection), or switch model.",
@@ -118,6 +135,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern:
       /Transcription failed for segment|transcription jobs failed|Transcription server returned/,
     reason: () => "Libby couldn't transcribe some of the audio clips.",
+    summary: () => "Libby couldn't transcribe some clips",
     fix: () =>
       inAiProviders(
         "Check that the transcription provider and model work (Test connection), or switch model.",
@@ -130,6 +148,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /Libby couldn't reach provider .* and stopped waiting/,
     reason: () =>
       "Libby's AI service didn't answer for a long time, so Libby stopped waiting for it.",
+    summary: () => "Libby stopped waiting for its AI service",
     fix: () =>
       inAiProviders("Make sure the provider is running and reachable, or switch to another."),
   },
@@ -142,6 +161,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern:
       /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|fetch failed|other side closed|Cannot connect|Couldn't reach|timed? ?out/i,
     reason: () => "Libby couldn't reach its AI service.",
+    summary: () => "Libby couldn't reach its AI service",
     fix: () =>
       inAiProviders("Make sure the provider is running and reachable, or switch to another."),
   },
@@ -150,11 +170,13 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern:
       /context length|context window|maximum context|context_length_exceeded|too many tokens|prompt is too long/i,
     reason: () => "This session was too long for the AI model Libby used for recaps.",
+    summary: () => "Libby's recaps model couldn't fit this session",
     fix: () => inAiProviders("Switch the recaps model to one with a longer context window."),
   },
   {
     pattern: /empty response|No object generated|did not match schema|could not parse/i,
     reason: () => "Libby couldn't use the AI model's answer.",
+    summary: () => "Libby couldn't use the AI model's answer",
     fix: () =>
       inAiProviders("Switch the recaps model to one that answers in the format Libby asks for."),
   },
@@ -162,11 +184,13 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern:
       /failed checksum validation|is not a (transcript|detailed record|session ledger)|contains an invalid/,
     reason: () => "One of Libby's saved files for this session is damaged.",
+    summary: () => "Libby has a damaged file for this session",
     fix: () => noLink("Regenerate the transcript from the saved audio (session menu)."),
   },
   {
     pattern: /Processing exhausted its retry limit/,
     reason: () => "Libby ran into errors and gave up after several tries.",
+    summary: () => "Libby kept running into errors",
     fix: () => inAiProviders("Check the technical details below and the AI providers."),
   },
 ];
@@ -178,6 +202,7 @@ export const FAILURE_NEXT = "Libby is aware of this and looking into it.";
 const UNKNOWN_FAILURE: SessionFailureReason = {
   reason: "Something went wrong while Libby was working on this session.",
   next: FAILURE_NEXT,
+  summary: "Libby ran into a problem",
   fix: noLink("Check the technical details below."),
   recoverable: true,
 };
@@ -186,6 +211,7 @@ const UNKNOWN_FAILURE: SessionFailureReason = {
 const NO_AUDIO_SAVED: SessionFailureReason = {
   reason: "None of this session's audio was saved, so Libby has nothing to transcribe.",
   next: FAILURE_NEXT,
+  summary: "Libby has no audio saved from this session",
   fix: noLink("Nothing can bring this session back: none of its audio was saved."),
   recoverable: false,
 };
@@ -195,12 +221,18 @@ export interface SessionFailureContext {
   retryableClips?: number;
 }
 
+// Whether the reason depends on SessionFailureContext.retryableClips: when no
+// clip was transcribed, that count tells "couldn't transcribe" from "no audio".
+export function failureNeedsRetryableClips(error: string | null): boolean {
+  return error !== null && /No clip could be transcribed/.test(error);
+}
+
 export function describeSessionFailure(
   error: string | null,
   context: SessionFailureContext = {},
 ): SessionFailureReason {
   if (!error) return UNKNOWN_FAILURE;
-  if (/No clip could be transcribed/.test(error) && context.retryableClips === 0) {
+  if (failureNeedsRetryableClips(error) && context.retryableClips === 0) {
     return NO_AUDIO_SAVED;
   }
   for (const known of KNOWN_FAILURES) {
@@ -209,6 +241,7 @@ export function describeSessionFailure(
       return {
         reason: known.reason(match),
         next: FAILURE_NEXT,
+        summary: known.summary(match),
         fix: known.fix(match),
         recoverable: true,
       };

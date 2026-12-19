@@ -29,6 +29,8 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     ...actual,
     ...accessQueries,
     getWorldSummary: vi.fn(async () => []),
+    getLatestRunErrors: vi.fn(async () => new Map()),
+    countFailedTranscriptions: vi.fn(async () => 0),
     listWorldSessions: vi.fn(async () => []),
     lastMentioned: vi.fn(async () => new Map()),
     getWorldPage: vi.fn(async () => ({ ...page, memberUserId: null })),
@@ -331,6 +333,7 @@ describe("campaign home: Get started", () => {
         status,
         startedAt: new Date("2026-12-18T20:00:00Z"),
         endedAt: null,
+        waitingFor: null,
       })),
     });
     const result = await call(home.load, DM);

@@ -3,7 +3,7 @@
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import { avatarHref, worldPageHref } from "$lib/world";
-  import { SESSION_STATUS_LABELS, sessionTitle } from "$lib/sessions";
+  import { sessionState, sessionTitle, sessionWaitSummary } from "$lib/sessions";
   import { page } from "$app/state";
   import LocalTime from "$lib/components/LocalTime.svelte";
   import { formatDate } from "$lib/dates";
@@ -120,12 +120,23 @@
       {:else}
         <ol>
           {#each shownSessions as session (session.id)}
+            <!-- The same state the session page's pill and banner read. -->
+            {@const state = sessionState(session)}
             <li>
               <a href="/campaigns/{data.campaign.id}/sessions/{session.id}">
                 <span class="number">{session.number}</span>
-                <span class="session-title">{sessionTitle(session, readerTimeZone())}</span>
-                {#if session.status !== "done"}
-                  <span class="status status-{session.status}">{SESSION_STATUS_LABELS[session.status]}</span>
+                <span class="session-main">
+                  <span class="session-title">{sessionTitle(session, readerTimeZone())}</span>
+                  {#if state.phase === "failed"}
+                    <!-- Why, in place of the "Libby couldn't finish" status word. -->
+                    <span class="failure">{data.failures[session.id] ?? state.label}</span>
+                  {:else if session.waitingFor && (state.phase === "on_hold" || state.holdNotice)}
+                    <!-- On hold for the AI settings or an AI service outage, like the session page says. -->
+                    <span class="on-hold">{sessionWaitSummary(session.waitingFor, session.status)}</span>
+                  {/if}
+                </span>
+                {#if state.phase !== "done" && state.phase !== "failed"}
+                  <span class="status">{state.label}</span>
                 {/if}
                 <span class="session-date"><LocalTime value={session.startedAt} format="date" /></span>
               </a>
@@ -329,11 +340,25 @@
     text-align: right;
     color: var(--gold);
   }
+  .session-main {
+    display: grid;
+    min-width: 0;
+  }
   .session-title {
     overflow: hidden;
     font-family: var(--font-display);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .on-hold {
+    font-size: 0.88rem;
+    line-height: 1.35;
+    color: var(--warn);
+  }
+  .failure {
+    font-size: 0.88rem;
+    line-height: 1.35;
+    color: var(--accent-bright);
   }
   .session-date {
     grid-column: 4;
@@ -351,10 +376,6 @@
     white-space: nowrap;
     border-radius: 999px;
     padding: 0.12rem 0.55rem;
-  }
-  .status-failed {
-    color: var(--accent-bright);
-    background: color-mix(in srgb, var(--accent-bright) 14%, transparent);
   }
   .show-all {
     margin-top: 0.6rem;
@@ -444,9 +465,12 @@
     .sessions li a {
       grid-template-columns: 2rem minmax(0, 1fr) auto;
       gap: 0.2rem 0.7rem;
+      align-items: baseline;
+    }
+    .session-main {
+      grid-column: 2 / -1;
     }
     .session-title {
-      grid-column: 2 / -1;
       white-space: normal;
     }
     /* The status shares the date's line so it never squeezes the title. */

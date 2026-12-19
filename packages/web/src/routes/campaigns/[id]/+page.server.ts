@@ -1,13 +1,16 @@
 import { error, redirect } from "@sveltejs/kit";
 import {
+  countFailedTranscriptions,
   getCampaignAccess,
   getCampaignDetail,
+  getLatestRunErrors,
   getWorldSummary,
   nameKey,
   type WorldPageKind,
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
 import { getBotInviteUrl } from "$lib/server/discord";
+import { describeSessionFailure, failureNeedsRetryableClips } from "$lib/server/session-failure";
 import { hasRecordedSession } from "$lib/sessions";
 import type { PageServerLoad } from "./$types";
 
@@ -21,6 +24,24 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   ]);
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
   if (!campaign) throw error(404, "Campaign not found.");
+
+  // Why each failed session failed, in one short line for the session list.
+  const failedIds = campaign.sessions
+    .filter((session) => session.status === "failed")
+    .map((session) => session.id);
+  const runErrors = await getLatestRunErrors(failedIds);
+  const failures: Record<string, string> = Object.fromEntries(
+    await Promise.all(
+      failedIds.map(async (id) => {
+        const runError = runErrors.get(id) ?? null;
+        const retryableClips = failureNeedsRetryableClips(runError)
+          ? await countFailedTranscriptions(id)
+          : undefined;
+        return [id, describeSessionFailure(runError, { retryableClips }).summary] as const;
+      }),
+    ),
+  );
+
   const counts: Partial<Record<WorldPageKind, number>> = {};
   for (const page of world) counts[page.kind] = (counts[page.kind] ?? 0) + 1;
   const openQuests = world.filter(
@@ -52,6 +73,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
   return {
     campaign,
+    failures,
     canIngest: access.isMember,
     canManage,
     // The DM's get-started steps, until the campaign is linked and recorded.

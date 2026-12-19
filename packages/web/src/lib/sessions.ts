@@ -369,3 +369,43 @@ export function failedWorldNote(
   }
   return WORLD_UPDATE_FAILED_TEXT;
 }
+
+// sessionWaitNotice as one short line for lists such as the campaign page's
+// sessions, where it stands in for the status word. Covers every hold, for
+// the AI settings, an AI service outage or a busy provider; none is a failure.
+export function sessionWaitSummary(reason: AiWaitReason, status: SessionStatus): string {
+  switch (reason) {
+    case "transcription_no_model":
+      return "Libby is waiting on a transcription model";
+    case "transcription_unsupported":
+      return "Libby is waiting on a transcription model that handles audio";
+    case "transcription_refused":
+      return "Libby is waiting on the transcription service to accept its key";
+    case "recaps_no_model":
+      return status === "done"
+        ? "Libby is waiting on a recaps model to add this to the world"
+        : "Libby is waiting on a recaps model";
+    case "transcription_unreachable":
+      return "Libby is waiting on the transcription service to answer";
+    case "recaps_unreachable":
+      return status === "done"
+        ? "Libby is waiting on its AI service to answer before adding this to the world"
+        : "Libby is waiting on the service that writes recaps to answer";
+    case "diarization_no_model":
+      return "Libby is waiting on a speaker detection model";
+    case "diarization_unsupported":
+      return "Libby is waiting on a speaker detection model that says who is speaking";
+    case "diarization_refused":
+      return "Libby is waiting on the speaker detection service to accept its key";
+    case "diarization_unreachable":
+      return "Libby is waiting on the speaker detection service to answer";
+    case "diarization_busy":
+      return "Libby is waiting on the busy speaker detection service to have room";
+    case "transcription_busy":
+      return "Libby is waiting on the busy transcription service to have room";
+    case "recaps_busy":
+      return status === "done"
+        ? "Libby is waiting on its busy AI service to have room before adding this to the world"
+        : "Libby is waiting on its busy AI service to have room";
+  }
+}

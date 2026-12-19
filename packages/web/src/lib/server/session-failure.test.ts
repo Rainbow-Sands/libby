@@ -7,6 +7,7 @@ describe("describeSessionFailure", () => {
       "No model is set for Recaps and world. An admin can pick one under Admin › AI providers.",
     );
     expect(failure.reason).toBe("Libby doesn't have an AI model to write recaps with yet.");
+    expect(failure.summary).toBe("Libby has no AI model for recaps");
     expect(failure.fix).toEqual({
       text: "Pick a model for recaps.",
       href: "/admin/ai",
@@ -63,6 +64,31 @@ describe("describeSessionFailure", () => {
       "Processing exhausted its retry limit",
     ]) {
       expect(describeSessionFailure(error).reason).not.toMatch(/admin/i);
+      expect(describeSessionFailure(error).summary).not.toMatch(/admin/i);
+    }
+  });
+
+  it("gives a list line in Libby's voice that promises nothing", () => {
+    for (const error of [
+      null,
+      "No model is set for Transcription.",
+      "Pick another transcription provider",
+      "401 Unauthorized",
+      "Audio file not found",
+      "No clip could be transcribed",
+      "One or more transcription jobs failed",
+      "fetch failed",
+      'Libby\'s provider "Home GPU" was too busy to take this for 7d, so she stopped waiting: 429',
+      "429 Too Many Requests",
+      "empty response",
+      "failed checksum validation",
+      "Processing exhausted its retry limit",
+    ]) {
+      const failure = describeSessionFailure(error);
+      expect(failure.summary).toMatch(/^Libby /);
+      expect(failure.summary).not.toMatch(
+        /on it|retry|try again|notif|admin|team|look(ing)? into|soon|yet|once/i,
+      );
     }
   });
 
@@ -107,6 +133,7 @@ describe("describeSessionFailure", () => {
     expect(describeSessionFailure("One or more transcription jobs failed")).toEqual({
       reason: "Libby couldn't transcribe some of the audio clips.",
       next: FAILURE_NEXT,
+      summary: "Libby couldn't transcribe some clips",
       fix: {
         text: "Check that the transcription provider and model work (Test connection), or switch model.",
         href: "/admin/ai",
@@ -129,6 +156,7 @@ describe("describeSessionFailure", () => {
     );
     expect(failure.reason).toMatch(/^None of this session's audio was saved/);
     expect(failure.recoverable).toBe(false);
+    expect(failure.summary).toBe("Libby has no audio saved from this session");
   });
 
   it("explains work that waited out a long outage and gave up", () => {
@@ -183,6 +211,7 @@ describe("describeSessionFailure", () => {
     const generic = "Something went wrong while Libby was working on this session.";
     expect(describeSessionFailure(null).reason).toBe(generic);
     expect(describeSessionFailure("TypeError: x is undefined").reason).toBe(generic);
+    expect(describeSessionFailure(null).summary).toBe("Libby ran into a problem");
     expect(describeSessionFailure(null).fix).toEqual({
       text: "Check the technical details below.",
       href: null,
