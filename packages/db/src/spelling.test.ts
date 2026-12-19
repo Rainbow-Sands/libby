@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import type { SessionLedger } from "./session-notes.ts";
 import {
   correctLedgerSpelling,
+  correctSessionWorldChangesSpelling,
+  correctWorldReportSpelling,
   correctSpelling,
   correctSpellings,
   countSpelling,
@@ -150,4 +152,60 @@ test("a fix of the apostrophe alone matches it exactly", () => {
     count: 1,
   });
   expect(countSpelling("O’Rusk sailed.", { wrong: "O'Rusk", right: "O’Rusk" })).toBe(0);
+});
+
+test("corrects a world update report as it is read, keeping what was heard", () => {
+  const report = {
+    possibleDuplicates: [
+      { first: "Marla Ven", second: "The Barkeep", reason: "Both run the bar in Holomere." },
+    ],
+    nameCorrections: [
+      { heard: "Marla", canonical: "Marla Ven" },
+      { heard: "Hollow Mere", canonical: "Holomere" },
+      { heard: "marla venn", canonical: "Marla Ven" },
+      { heard: "Rusk", canonical: "Captain Rusk" },
+    ],
+  };
+  expect(correctWorldReportSpelling(report, [marla, village])).toEqual({
+    possibleDuplicates: [
+      { first: "Marla Venn", second: "The Barkeep", reason: "Both run the bar in Hollowmere." },
+    ],
+    nameCorrections: [
+      { heard: "Marla", canonical: "Marla Venn" },
+      { heard: "Hollow Mere", canonical: "Hollowmere" },
+      { heard: "Rusk", canonical: "Captain Rusk" },
+    ],
+  });
+  expect(correctWorldReportSpelling(report, [])).toBe(report);
+});
+
+test("corrects a session's World changes report and pages together", () => {
+  const changes = {
+    status: "done" as const,
+    report: {
+      possibleDuplicates: [],
+      nameCorrections: [{ heard: "Marla", canonical: "Marla Ven" }],
+    },
+    pages: [
+      {
+        slug: "marla-ven",
+        kind: "npc" as const,
+        avatarId: null,
+        created: true,
+        name: "Marla Ven",
+        holder: null,
+        summary: null,
+        status: null,
+        renamedFrom: null,
+        added: [],
+        superseded: [],
+      },
+    ],
+  };
+  const fixed = correctSessionWorldChangesSpelling(changes, [marla]);
+  expect(fixed.report?.nameCorrections).toEqual([{ heard: "Marla", canonical: "Marla Venn" }]);
+  expect(fixed.pages[0].name).toBe("Marla Venn");
+  expect(correctSessionWorldChangesSpelling({ ...changes, report: null }, [marla]).report).toBe(
+    null,
+  );
 });
