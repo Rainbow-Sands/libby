@@ -8,6 +8,8 @@ const { requireDmOfCampaign } = await import("./guard.ts");
 
 type GuardInteraction = Parameters<typeof requireDmOfCampaign>[0];
 
+const CAMPAIGN = "3f2c1a7e-9b1d-4c3e-8f2a-1b2c3d4e5f60";
+
 function fakeInteraction() {
   return { guildId: "guild-1", user: { id: "player-1" }, reply: vi.fn(async () => {}) };
 }
@@ -21,7 +23,7 @@ describe("requireDmOfCampaign", () => {
     db.getCampaignMeta.mockResolvedValue({ guildId: "guild-2", dmId: "player-1" });
     const interaction = fakeInteraction();
 
-    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, "c-1");
+    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, CAMPAIGN);
 
     expect(meta).toBeNull();
     expect(interaction.reply).toHaveBeenCalledWith({
@@ -34,7 +36,7 @@ describe("requireDmOfCampaign", () => {
     db.getCampaignMeta.mockResolvedValue({ guildId: "guild-1", dmId: "dm-1" });
     const interaction = fakeInteraction();
 
-    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, "c-1");
+    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, CAMPAIGN);
 
     expect(meta).toBeNull();
     expect(interaction.reply).toHaveBeenCalledWith({
@@ -47,9 +49,41 @@ describe("requireDmOfCampaign", () => {
     db.getCampaignMeta.mockResolvedValue({ guildId: "guild-1", dmId: "player-1" });
     const interaction = fakeInteraction();
 
-    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, "c-1");
+    const meta = await requireDmOfCampaign(interaction as unknown as GuardInteraction, CAMPAIGN);
 
     expect(meta).toEqual({ guildId: "guild-1", dmId: "player-1" });
     expect(interaction.reply).not.toHaveBeenCalled();
+  });
+
+  it("privately points the no-campaign hint at /link-campaign", async () => {
+    const interaction = fakeInteraction();
+
+    const meta = await requireDmOfCampaign(
+      interaction as unknown as GuardInteraction,
+      "no-linked-campaign",
+    );
+
+    expect(meta).toBeNull();
+    expect(db.getCampaignMeta).not.toHaveBeenCalled();
+    expect(interaction.reply).toHaveBeenCalledWith({
+      content: "Pick a campaign linked to this server. To link one, run `/link-campaign`.",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  it("privately rejects typed text that isn't a campaign without querying it", async () => {
+    const interaction = fakeInteraction();
+
+    const meta = await requireDmOfCampaign(
+      interaction as unknown as GuardInteraction,
+      "Curse of Strahd",
+    );
+
+    expect(meta).toBeNull();
+    expect(db.getCampaignMeta).not.toHaveBeenCalled();
+    expect(interaction.reply).toHaveBeenCalledWith({
+      content: "That campaign does not exist in this server.",
+      flags: MessageFlags.Ephemeral,
+    });
   });
 });

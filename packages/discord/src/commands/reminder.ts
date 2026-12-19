@@ -2,7 +2,9 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  InteractionContextType,
   MessageFlags,
+  PermissionFlagsBits,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
 } from "discord.js";
@@ -16,6 +18,10 @@ export const reminder = {
   data: new SlashCommandBuilder()
     .setName("reminder")
     .setDescription("Post session reminders in this channel and set the session schedule")
+    .setContexts(InteractionContextType.Guild)
+    // Hidden from members without Manage Server; admins can change who sees it
+    // under Server Settings → Integrations.
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((option) =>
       option
         .setName("campaign")

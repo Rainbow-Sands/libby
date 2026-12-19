@@ -1,11 +1,17 @@
-import { MessageFlags, SlashCommandBuilder, type CommandInteraction } from "discord.js";
+import {
+  InteractionContextType,
+  MessageFlags,
+  SlashCommandBuilder,
+  type CommandInteraction,
+} from "discord.js";
 import { getActiveSession } from "../recording.ts";
 import { announce, formatDuration, privately } from "./replies.ts";
 
 export const stop = {
   data: new SlashCommandBuilder()
     .setName("stop")
-    .setDescription("Stop recording and start transcription"),
+    .setDescription("Stop recording and start transcription")
+    .setContexts(InteractionContextType.Guild),
   handler: async (interaction: CommandInteraction) => {
     if (!interaction.guildId) {
       await interaction.reply(privately("This command can only be used in a server."));

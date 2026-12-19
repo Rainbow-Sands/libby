@@ -15,7 +15,6 @@ const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("../session.ts", () => session);
-vi.mock("./autocomplete.ts", () => ({ campaignAutocomplete: vi.fn() }));
 
 const { start } = await import("./start.ts");
 

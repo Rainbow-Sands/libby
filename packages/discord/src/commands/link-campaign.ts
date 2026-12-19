@@ -1,11 +1,14 @@
 import {
+  InteractionContextType,
   MessageFlags,
+  PermissionFlagsBits,
   SlashCommandBuilder,
   type AutocompleteInteraction,
   type ChatInputCommandInteraction,
 } from "discord.js";
 import { getUnlinkedCampaignsForDm, linkCampaignToGuild } from "@rainbot/db";
 import { WEB_URL } from "../env.ts";
+import { NO_CAMPAIGN_VALUE } from "./autocomplete.ts";
 import { privately } from "./replies.ts";
 
 // Campaigns are created in the web app. This attaches one to the server it is
@@ -14,6 +17,10 @@ export const linkCampaign = {
   data: new SlashCommandBuilder()
     .setName("link-campaign")
     .setDescription("Link a campaign you run in the Libby web app to this server")
+    .setContexts(InteractionContextType.Guild)
+    // Hidden from members without Manage Server; admins can change who sees it
+    // under Server Settings → Integrations.
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((option) =>
       option
         .setName("campaign")
@@ -24,12 +31,21 @@ export const linkCampaign = {
   autocomplete: async (interaction: AutocompleteInteraction) => {
     const focused = interaction.options.getFocused().toLowerCase();
     const campaigns = await getUnlinkedCampaignsForDm(interaction.user.id);
-    await interaction.respond(
-      campaigns
-        .filter((c) => c.name.toLowerCase().includes(focused))
-        .slice(0, 25)
-        .map((c) => ({ name: c.name, value: c.id })),
-    );
+    const matches = campaigns.filter((c) => c.name.toLowerCase().includes(focused)).slice(0, 25);
+    if (matches.length === 0) {
+      // Selecting the hint runs the command, which explains where to create one.
+      await interaction.respond([
+        {
+          name:
+            campaigns.length === 0
+              ? "No campaigns waiting to be linked — create one in the Libby web app"
+              : "None of your unlinked campaigns match",
+          value: NO_CAMPAIGN_VALUE,
+        },
+      ]);
+      return;
+    }
+    await interaction.respond(matches.map((c) => ({ name: c.name, value: c.id })));
   },
   handler: async (interaction: ChatInputCommandInteraction) => {
     if (!interaction.guildId || !interaction.guild) {
