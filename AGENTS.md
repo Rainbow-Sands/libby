@@ -57,6 +57,8 @@ pnpm workspace; packages depend on each other via `workspace:*`.
   `pnpm format`, `pnpm format:fix`.
 - **Typecheck a package:** `pnpm --filter @rainbot/<pkg> exec tsc --noEmit`.
   The web app uses `pnpm --filter @rainbot/web check` (svelte-check) instead.
+- **Typecheck everything:** `pnpm typecheck` (runs each package's `typecheck`
+  script; CI runs this too).
 - Match the surrounding code style; strict TS is on across the workspace.
 
 ## Common commands

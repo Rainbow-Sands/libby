@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "node --env-file=../../.env --watch src/index.ts",
     "start": "node src/index.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@discordjs/opus": "^0.10.0",

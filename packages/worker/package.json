@@ -12,7 +12,8 @@
     "link:recaps": "node --env-file=../../.env src/scripts/link-recaps.ts",
     "eval:inference": "node --env-file=../../.env src/scripts/evaluate-inference.ts",
     "start": "node src/worker.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.18",

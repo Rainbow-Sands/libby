@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "pnpm --parallel --recursive dev",
     "test": "pnpm --recursive test",
+    "typecheck": "pnpm --recursive typecheck",
     "format": "oxfmt",
     "format:fix": "oxfmt --write",
     "lint": "oxlint",
