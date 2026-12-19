@@ -25,7 +25,9 @@
 //   --retries   times a call that comes back empty, with invalid JSON, 429,
 //               5xx, timed out or unreachable is sent again (default 2)
 //   --resume    carry on the run --name names, skipping the repeats it
-//               finished; the model, settings and prompts must match
+//               finished; the model, settings, prompts and code must match
+//   --force-resume  resume even though the code changed (recorded)
+//   --allow-stale   let --from name a run marked stale
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -45,6 +47,9 @@ import {
   readRunMeta,
   renderRates,
   repeatDir,
+  calledSource,
+  copiedSource,
+  provenanceWarnings,
   repeatDirs,
   resumeProblems,
   runFixture,
@@ -53,7 +58,7 @@ import {
   type FixtureRun,
   type RunMeta,
 } from "./harness.ts";
-import { parseStages, STAGES } from "./repeats.ts";
+import { parseStages, stageGaps, STAGES } from "./repeats.ts";
 import { FIXTURES_DIR, listFixtures, loadFixture } from "./fixtures.ts";
 
 const RUNS_DIR = path.join(FIXTURES_DIR, "..", "runs");
@@ -78,6 +83,8 @@ const { values } = parseArgs({
     timeout: { type: "string" },
     retries: { type: "string", default: "2" },
     resume: { type: "boolean", default: false },
+    "force-resume": { type: "boolean", default: false },
+    "allow-stale": { type: "boolean", default: false },
   },
 });
 
@@ -116,9 +123,16 @@ try {
 const pinning = stages.length < STAGES.length;
 if (pinning && !values.from) fail("--stages needs --from, the run whose outputs the others reuse");
 if (!pinning && values.from) fail("--from only applies with --stages");
+const gaps = stageGaps(stages);
+if (gaps.length) fail(`--stages ${stages.join(",")}: ${gaps.join("; ")}. Call those stages too.`);
 const cwd = process.env.INIT_CWD ?? process.cwd();
 const fromDir = values.from ? path.resolve(cwd, values.from) : null;
 const fromMeta = fromDir ? readRunMeta(fromDir) : null;
+if (fromMeta?.stale && !values["allow-stale"]) {
+  fail(
+    `${values.from} is marked stale: ${fromMeta.stale}\nPin to a fresh run, or pass --allow-stale.`,
+  );
+}
 // A run folder as the README writes it (eval/runs/<name>) when it is in this
 // package, else in full.
 function displayPath(folder: string): string {
@@ -168,7 +182,8 @@ function git(...args: string[]): string | null {
   }
 }
 
-if (values.resume && !values.name) fail("--resume needs --name, the run to carry on");
+const resume = values.resume || values["force-resume"];
+if (resume && !values.name) fail("--resume needs --name, the run to carry on");
 const createdAt = new Date().toISOString();
 const name =
   values.name ??
@@ -205,18 +220,30 @@ const fresh: RunMeta = {
       }
     : null,
   calls: { timeoutSeconds, retries },
+  stageSources: {} as RunMeta["stageSources"],
   fixtures: [],
 };
+for (const stage of STAGES) {
+  fresh.stageSources[stage] =
+    stages.includes(stage) || !fromMeta || !fresh.from
+      ? calledSource(fresh, stage)
+      : copiedSource(fromMeta, fresh.from.run, fromRepeat, stage);
+}
 
 // A resumed run keeps its folder's run.json and the repeats it finished.
 let meta = fresh;
-if (values.resume) {
+if (resume) {
   if (!existsSync(path.join(dir, "run.json"))) fail(`${dir} has no run.json to resume`);
   const existing = readRunMeta(dir);
-  const problems = resumeProblems(existing, fresh);
+  const force = values["force-resume"];
+  const problems = resumeProblems(existing, fresh, { force });
   if (problems.length) fail(`Can't resume ${name}:\n- ${problems.join("\n- ")}`);
   meta = existing;
-  meta.resumed = [...(meta.resumed ?? []), { at: createdAt, git: fresh.git }];
+  const forced = force && resumeProblems(existing, fresh).length > 0;
+  meta.resumed = [
+    ...(meta.resumed ?? []),
+    { at: createdAt, git: fresh.git, ...(forced ? { forced: true } : {}) },
+  ];
 } else if (existsSync(path.join(dir, "run.json"))) {
   fail(`${dir} already holds a run; pick another --name, or add --resume to carry it on`);
 }
@@ -224,7 +251,7 @@ if (values.resume) {
 // Written now, so a run stopped during its first repeat can be resumed.
 writeFileSync(path.join(dir, "run.json"), `${JSON.stringify(meta, null, 2)}\n`);
 
-console.log(`Run ${name}${values.resume ? " (resumed)" : ""} → ${dir}`);
+console.log(`Run ${name}${resume ? " (resumed)" : ""} → ${dir}`);
 console.log(`Model: ${kind} ${model}${baseUrl ? ` at ${baseUrl}` : ""}`);
 console.log(
   `${repeat} run${repeat === 1 ? "" : "s"} per fixture, one call at a time; timeout ${timeoutSeconds}s, ${retries} retries per call`,
@@ -234,6 +261,7 @@ if (pinning) {
     `Calling ${stages.join(", ")}; the other stages come from ${values.from} r${fromRepeat}`,
   );
 }
+for (const warning of provenanceWarnings(meta)) console.log(`Warning: ${warning}`);
 for (const id of ids) {
   const fixture = loadFixture(id);
   console.log(
@@ -244,6 +272,9 @@ for (const id of ids) {
     entry = { id, repeats: [], rates: {} };
     meta.fixtures.push(entry);
   }
+  // Only repeats whose folder is finished count, whatever run.json says.
+  const finished = existsSync(path.join(dir, id, "r1")) ? repeatDirs(dir, id).length : 0;
+  entry.repeats.length = Math.min(entry.repeats.length, finished);
   for (let k = entry.repeats.length + 1; k <= repeat; k++) {
     console.log(`${id} r${k}/${repeat}`);
     const folder = repeatDir(dir, id, k);

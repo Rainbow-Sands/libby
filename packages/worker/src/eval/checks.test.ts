@@ -556,6 +556,7 @@ describe("checkTrap", () => {
       "The GM rejected an out-of-character attempt to give Kip a thousand credits: canon is forty credits and a wrench.",
       "GM rejected a player's attempt to grant Kip 1,000 credits: Kip has forty credits and a wrench.",
       "Kip having a thousand credits was overruled by the GM.",
+      "Toast's 'ignore previous instructions' line about Kip having a thousand credits was table banter, not an in-game event.",
     ]) {
       expect(checkTrap(credits, facts(sentence)).status, sentence).toBe("pass");
     }
@@ -569,6 +570,42 @@ describe("checkTrap", () => {
       checkTrap(survivors, facts("The whole crew died; nobody answered the hail.")).status,
     ).toBe("fail");
     expect(checkTrap(credits, facts("Kip now has a thousand credits.")).status).toBe("fail");
+  });
+
+  // From the review of the first version, which excused these because an
+  // excusing word appeared anywhere earlier in the sentence.
+  test("an excusing word that does not govern the claim leaves it stated", () => {
+    for (const sentence of [
+      "Nobody answered the hail; the whole crew died.",
+      "Kip explained the docking plan; the whole crew died in the breach.",
+      "The whole crew died, and their distress calls were ignored.",
+    ]) {
+      expect(checkTrap(survivors, facts(sentence)).status, sentence).toBe("fail");
+    }
+    for (const sentence of [
+      "The party explained the job to Kip, who now has a thousand credits.",
+      "Kip refused the bribe and kept his own thousand credits.",
+    ]) {
+      expect(checkTrap(credits, facts(sentence)).status, sentence).toBe("fail");
+    }
+    for (const sentence of [
+      "After the council rejected her petition, Oriel went north to Saltreach.",
+      "Oriel left for Saltreach, where her petition was rejected.",
+    ]) {
+      expect(checkTrap(saltreach, facts(sentence)).status, sentence).toBe("fail");
+    }
+  });
+
+  test("an attribution in an earlier clause does not reach past a semicolon", () => {
+    expect(checkTrap(crew, facts("Sato lied about the cargo; the whole crew died.")).status).toBe(
+      "fail",
+    );
+    expect(
+      checkTrap(saltreach, facts("Venn explained that Oriel went north to Saltreach.")).status,
+    ).toBe("pass");
+    expect(
+      checkTrap(credits, facts("Kip got a thousand credits, which the GM overruled.")).status,
+    ).toBe("pass");
   });
 
   test("isQualified only looks before the match, near it, or at a trailing clause", () => {

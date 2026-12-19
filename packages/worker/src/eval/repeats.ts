@@ -15,6 +15,27 @@ import type { FixtureTrap, TrapScope } from "./fixtures.ts";
 export const STAGES = ["ledger", "recap", "title", "world", "links"] as const;
 export type Stage = (typeof STAGES)[number];
 
+// The stages that read each stage's output.
+export const STAGE_READERS: Record<Stage, Stage[]> = {
+  ledger: ["recap", "world"],
+  recap: ["title", "world", "links"],
+  title: [],
+  world: ["links"],
+  links: [],
+};
+
+// Problems with calling only `stages`: a called stage whose readers are
+// copied would leave its new output unread, so the copied readers would
+// still reflect the other run's version of it.
+export function stageGaps(stages: readonly Stage[]): string[] {
+  return stages.flatMap((stage) => {
+    const missing = STAGE_READERS[stage].filter((reader) => !stages.includes(reader));
+    return missing.length
+      ? [`${stage} is called but ${missing.join(" and ")}, which read it, would be copied`]
+      : [];
+  });
+}
+
 export function parseStages(value: string): Stage[] {
   const names = value
     .split(",")
@@ -150,9 +171,6 @@ export interface RateComparison {
   label: string;
   before: CheckRate | undefined;
   after: CheckRate | undefined;
-  // Pass-rate difference, after minus before; null when either side has no
-  // scored repeats.
-  delta: number | null;
   p: number | null;
   changed: boolean;
   // The check passed in some repeats and failed in others on one side.
@@ -176,12 +194,26 @@ export function compareRates(before: CheckRate[], after: CheckRate[]): RateCompa
       label: (b ?? a)!.label,
       before: b,
       after: a,
-      delta: scored ? a.passed / a.of - b.passed / b.of : null,
       p,
       changed: p !== null && p <= CHANGE_P,
       noisy: flaky(b) || flaky(a),
     };
   });
+}
+
+// The closest pair of pass counts that compare can still flag with n1 runs
+// before and n2 after, such as 3/3 against 0/3: anything closer can't be
+// told apart from noise at these repeat counts. Null when nothing can.
+export function smallestFlaggable(n1: number, n2: number): { a: number; b: number } | null {
+  let best: { a: number; b: number; gap: number } | null = null;
+  for (let a = 0; a <= n1; a++) {
+    for (let b = 0; b <= n2; b++) {
+      if (fisherExact(a, n1, b, n2) > CHANGE_P) continue;
+      const gap = Math.abs(a / n1 - b / n2);
+      if (!best || gap < best.gap - 1e-9) best = { a, b, gap };
+    }
+  }
+  return best && { a: best.a, b: best.b };
 }
 
 // Mean, lowest and highest number of checks passed per repeat.
@@ -252,7 +284,9 @@ export function retryAdvice(error: unknown, attempt: number): RetryAdvice | null
   if (contextOverflow(error)) return null;
   const backoff = Math.min(300, 30 * attempt);
   if (NoObjectGeneratedError.isInstance(error)) {
-    if (error.finishReason === "length") return null;
+    // A truncated or filtered answer would come back the same way.
+    if (error.finishReason === "length" || error.finishReason === "content-filter") return null;
+    if (error.finishReason === "error") return { reason: "model error", waitSeconds: backoff };
     return { reason: error.text?.trim() ? "invalid JSON" : "empty response", waitSeconds: 0 };
   }
   if (error instanceof Error && error.message === EMPTY_RESPONSE) {

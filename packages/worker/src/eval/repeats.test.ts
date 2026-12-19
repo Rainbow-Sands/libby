@@ -8,6 +8,8 @@ import {
   EMPTY_RESPONSE,
   fisherExact,
   parseStages,
+  smallestFlaggable,
+  stageGaps,
   passedSpread,
   passRates,
   retryAdvice,
@@ -69,8 +71,8 @@ test("compareRates flags only changes beyond run-to-run noise", () => {
     card({ steady: "pass", flips: "pass", noisy: "fail", fixed: "fail" }),
   ]);
   const byId = Object.fromEntries(compareRates(before, after).map((row) => [row.id, row]));
-  expect(byId.steady).toMatchObject({ changed: false, noisy: false, delta: 0, p: 1 });
-  expect(byId.flips).toMatchObject({ changed: true, noisy: false, delta: 1 });
+  expect(byId.steady).toMatchObject({ changed: false, noisy: false, p: 1 });
+  expect(byId.flips).toMatchObject({ changed: true, noisy: false });
   // 2/3 → 1/3 is the kind of swing a control run shows.
   expect(byId.noisy).toMatchObject({ changed: false, noisy: true });
   // 0/3 → 2/3 is not enough with three runs.
@@ -79,7 +81,7 @@ test("compareRates flags only changes beyond run-to-run noise", () => {
 
 test("compareRates leaves checks skipped on one side unscored", () => {
   const [row] = compareRates(passRates([card({ a: "skip" })]), passRates([card({ a: "pass" })]));
-  expect(row).toMatchObject({ p: null, delta: null, changed: false });
+  expect(row).toMatchObject({ p: null, changed: false });
 });
 
 test("passedSpread gives the mean and range of checks passed", () => {
@@ -110,6 +112,25 @@ test("checkStages maps checks and trap scopes onto stages", () => {
   expect(checkStages("pipeline", traps)).toHaveLength(5);
 });
 
+test("smallestFlaggable gives the closest split compare can flag", () => {
+  expect(smallestFlaggable(3, 3)).toEqual({ a: 0, b: 3 });
+  // 0/5 against 4/5 has p ≈ 0.048; 1/5 against 4/5 has p ≈ 0.21.
+  expect(smallestFlaggable(5, 5)).toEqual({ a: 0, b: 4 });
+  expect(smallestFlaggable(1, 1)).toBeNull();
+});
+
+test("stageGaps refuses a called stage whose readers would be copied", () => {
+  expect(stageGaps(["title"])).toEqual([]);
+  expect(stageGaps(["world", "links"])).toEqual([]);
+  expect(stageGaps(["recap", "title", "world", "links"])).toEqual([]);
+  expect(stageGaps(["ledger", "title"])).toEqual([
+    "ledger is called but recap and world, which read it, would be copied",
+  ]);
+  expect(stageGaps(["world"])).toEqual([
+    "world is called but links, which read it, would be copied",
+  ]);
+});
+
 test("parseStages keeps pipeline order and rejects unknown stages", () => {
   expect(parseStages("world, title")).toEqual(["title", "world"]);
   expect(() => parseStages("titles")).toThrow(/Unknown stage titles/);
@@ -124,7 +145,10 @@ const apiError = (statusCode: number, headers?: Record<string, string>) =>
     statusCode,
     responseHeaders: headers,
   });
-const noObject = (text: string | undefined, finishReason: "stop" | "length" = "stop") =>
+const noObject = (
+  text: string | undefined,
+  finishReason: "stop" | "length" | "content-filter" | "error" = "stop",
+) =>
   new NoObjectGeneratedError({
     message: "No object generated",
     text,
@@ -166,6 +190,11 @@ describe("retryAdvice", () => {
 
   test("does not retry what would fail the same way", () => {
     expect(retryAdvice(noObject('{"a":', "length"), 1)).toBeNull();
+    expect(retryAdvice(noObject("", "content-filter"), 1)).toBeNull();
+    expect(retryAdvice(noObject("", "error"), 1)).toEqual({
+      reason: "model error",
+      waitSeconds: 30,
+    });
     expect(retryAdvice(apiError(400), 1)).toBeNull();
     expect(retryAdvice(apiError(401), 1)).toBeNull();
     // A prompt too big for the context, even relayed as a 503.

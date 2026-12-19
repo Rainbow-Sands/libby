@@ -430,6 +430,85 @@ export interface RepeatTotals {
   seconds: number;
 }
 
+export interface StageSource {
+  // The run the output was copied from, or null when this run called it.
+  run: string | null;
+  repeat: number | null;
+  // Short hash of the stage's system prompt, or null when unknown.
+  prompt: string | null;
+  model: string | null;
+  commit: string | null;
+  dirty: boolean | null;
+}
+
+// The system prompt each stage is written with.
+export const STAGE_PROMPTS: Record<Stage, string> = {
+  ledger: "SESSION_LEDGER_SYSTEM",
+  recap: "RECAP_SYSTEM",
+  title: "TITLE_SYSTEM",
+  world: "WORLD_UPDATE_SYSTEM",
+  links: "RECAP_LINKS_SYSTEM",
+};
+
+// The source of a stage this run called.
+export function calledSource(meta: Pick<RunMeta, "prompts" | "model" | "git">, stage: Stage) {
+  return {
+    run: null,
+    repeat: null,
+    prompt: meta.prompts[STAGE_PROMPTS[stage]] ?? null,
+    model: meta.model.model,
+    commit: meta.git.commit,
+    dirty: meta.git.dirty,
+  } satisfies StageSource;
+}
+
+// The source of a stage copied from `from` (repeat `repeat`, shown as
+// `name`): where that run got it, which may itself have been copied.
+export function copiedSource(
+  from: RunMeta,
+  name: string,
+  repeat: number,
+  stage: Stage,
+): StageSource {
+  const source = from.stageSources[stage];
+  return source.run === null ? { ...source, run: name, repeat } : source;
+}
+
+// Warnings about the stages a run copied: written with a different system
+// prompt or model than the stages it called, or by other code (prompt
+// assembly and clean-up are not in the prompt hashes).
+export function provenanceWarnings(meta: RunMeta): string[] {
+  const warnings: string[] = [];
+  const commits = new Set<string>();
+  for (const stage of STAGES) {
+    const source = meta.stageSources[stage];
+    if (source.run === null) continue;
+    const label = `${stage} (copied from ${source.run} r${source.repeat ?? 1})`;
+    const current = meta.prompts[STAGE_PROMPTS[stage]] ?? null;
+    if (source.prompt === null) {
+      warnings.push(`${label} has no recorded ${STAGE_PROMPTS[stage]} hash`);
+    } else if (source.prompt !== current) {
+      warnings.push(
+        `${label} was written with ${STAGE_PROMPTS[stage]} ${source.prompt}, but this code's is ${current ?? "missing"}`,
+      );
+    }
+    if (source.model !== null && source.model !== meta.model.model) {
+      warnings.push(`${label} was written by ${source.model}, not ${meta.model.model}`);
+    }
+    if (source.commit !== meta.git.commit || source.dirty) {
+      commits.add(
+        `${stage} at ${source.commit?.slice(0, 7) ?? "?"}${source.dirty ? " (uncommitted)" : ""}`,
+      );
+    }
+  }
+  if (commits.size) {
+    warnings.push(
+      `copied stages were written by other code (${[...commits].join(", ")}); changes to prompt assembly or clean-up since then are not in them`,
+    );
+  }
+  return warnings;
+}
+
 export interface RunMeta {
   name: string;
   createdAt: string;
@@ -446,7 +525,13 @@ export interface RunMeta {
   // run predates them.
   calls: { timeoutSeconds: number; retries: number } | null;
   // When and from which code an interrupted run was carried on (--resume).
-  resumed?: { at: string; git: RunMeta["git"] }[];
+  // `forced` when --force-resume let it carry on under different code.
+  resumed?: { at: string; git: RunMeta["git"]; forced?: boolean }[];
+  // Where each stage's output came from: called in this run (run null), or
+  // copied, with the prompt, model and code that wrote it.
+  stageSources: Record<Stage, StageSource>;
+  // Why this run should no longer be compared against or pinned to.
+  stale?: string;
   fixtures: {
     id: string;
     repeats: RepeatTotals[];
@@ -483,6 +568,7 @@ export function writeFixtureRun(dir: string, run: FixtureRun): void {
   if (Object.keys(run.modelOutput).length) {
     writeJson(path.join(dir, "model-output.json"), run.modelOutput);
   }
+  // Written last: a repeat folder with calls.json is finished (repeatDirs).
   writeJson(path.join(dir, "calls.json"), {
     errors: run.errors,
     calls: run.calls,
@@ -516,15 +602,21 @@ export function readFixtureRun(dir: string): FixtureRun {
   };
 }
 
-// The folder of each repeat of a fixture, in order: <fixture>/r1, r2, …, or
-// the fixture folder itself for a run from before repeats.
+// The folder of each finished repeat of a fixture, in order: <fixture>/r1,
+// r2, …, or the fixture folder itself for a run from before repeats. A
+// repeat is finished once its calls.json is written, which writeFixtureRun
+// does last; the folder of a repeat a run was stopped in has none, so it is
+// neither scored nor counted, and --resume runs it again.
 export function repeatDirs(dir: string, fixture: string): string[] {
   const fixtureDir = path.join(dir, fixture);
   if (!existsSync(path.join(fixtureDir, "r1"))) return [fixtureDir];
-  return readdirSync(fixtureDir)
+  const folders = readdirSync(fixtureDir)
     .filter((name) => /^r\d+$/.test(name))
     .toSorted((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
     .map((name) => path.join(fixtureDir, name));
+  // Stop at the first unfinished one, so repeat k is always folder rk.
+  const unfinished = folders.findIndex((folder) => !existsSync(path.join(folder, "calls.json")));
+  return unfinished === -1 ? folders : folders.slice(0, unfinished);
 }
 
 export function repeatDir(dir: string, fixture: string, repeat: number): string {
@@ -539,12 +631,34 @@ export function readRunMeta(dir: string): RunMeta {
     }
   >(path.join(dir, "run.json"));
   if (!raw) throw new Error(`${dir} has no run.json`);
+  const stages = raw.stages ?? [...STAGES];
+  const from = raw.from ?? null;
+  // Runs from before stage sources: called stages are this run's own, and a
+  // copied stage's prompt and model are unknown.
+  const stageSources =
+    raw.stageSources ??
+    (Object.fromEntries(
+      STAGES.map((stage) => [
+        stage,
+        stages.includes(stage)
+          ? calledSource(raw, stage)
+          : {
+              run: from?.run ?? "unknown",
+              repeat: from?.repeat ?? null,
+              prompt: null,
+              model: null,
+              commit: from?.commit ?? null,
+              dirty: null,
+            },
+      ]),
+    ) as Record<Stage, StageSource>);
   return {
     ...raw,
     repeat: raw.repeat ?? 1,
-    stages: raw.stages ?? [...STAGES],
-    from: raw.from ?? null,
+    stages,
+    from,
     calls: raw.calls ?? null,
+    stageSources,
     fixtures: raw.fixtures.map((entry) => ({
       id: entry.id,
       repeats: entry.repeats ?? [
@@ -593,10 +707,15 @@ export function modelDifferences(a: RunMeta["model"], b: RunMeta["model"]): stri
 }
 
 // Why a run can't be carried on with the given settings: its repeats would
-// not be comparable. The code may differ (a resumed baseline picks up harness
-// fixes), but the model, its settings, the system prompts and what is pinned
-// may not.
-export function resumeProblems(existing: RunMeta, fresh: RunMeta): string[] {
+// not be comparable. That covers the model, its settings, the system prompts,
+// what is pinned, and the code (prompt assembly and clean-up are not in the
+// prompt hashes). `force` (--force-resume) lets the code differ; the run
+// records it, and summary.md and eval:compare show it.
+export function resumeProblems(
+  existing: RunMeta,
+  fresh: RunMeta,
+  { force = false }: { force?: boolean } = {},
+): string[] {
   const problems = modelDifferences(existing.model, fresh.model);
   const changed = [...new Set([...Object.keys(existing.prompts), ...Object.keys(fresh.prompts)])]
     .filter((name) => existing.prompts[name] !== fresh.prompts[name])
@@ -616,7 +735,41 @@ export function resumeProblems(existing: RunMeta, fresh: RunMeta): string[] {
       `timeout or retries: ${JSON.stringify(existing.calls)} → ${JSON.stringify(fresh.calls)}`,
     );
   }
+  if (!force) {
+    if (existing.git.commit !== fresh.git.commit) {
+      problems.push(
+        `code: ${existing.git.commit?.slice(0, 12) ?? "?"} → ${fresh.git.commit?.slice(0, 12) ?? "?"} (--force-resume to carry on anyway)`,
+      );
+    }
+    if (existing.git.dirty || fresh.git.dirty) {
+      problems.push("uncommitted changes in the repository (--force-resume to carry on anyway)");
+    }
+  }
   return problems;
+}
+
+// Whether a run carried on under different code than it started with.
+export function resumedAcrossCode(meta: RunMeta): boolean {
+  return (meta.resumed ?? []).some(
+    (entry) => entry.forced || entry.git.commit !== meta.git.commit || entry.git.dirty,
+  );
+}
+
+// Calls sent again and calls that failed for good, per stage, over a
+// fixture's finished repeats.
+export function retryCounts(
+  dir: string,
+  fixture: string,
+): Record<string, { retries: number; failed: number }> {
+  const counts: Record<string, { retries: number; failed: number }> = {};
+  for (const folder of repeatDirs(dir, fixture)) {
+    for (const call of readFixtureRun(folder).calls) {
+      const count = (counts[call.stage] ??= { retries: 0, failed: 0 });
+      count.retries += call.retries?.length ?? 0;
+      if (call.error) count.failed++;
+    }
+  }
+  return counts;
 }
 
 // Scores every repeat of every fixture in a run folder and writes their
@@ -745,10 +898,11 @@ function renderSummary(dir: string, meta: RunMeta, scores: FixtureScores[]): str
     `- Reasoning effort: ${model.reasoningEffort ?? "default"}; temperature: ${model.temperature ?? "provider default"}; provider options: \`${thinking}\``,
     `- Code: ${meta.git.commit?.slice(0, 12) ?? "unknown"}${meta.git.branch ? ` on ${meta.git.branch}` : ""}${meta.git.dirty ? " (uncommitted changes)" : ""}`,
     `- Run at: ${meta.createdAt}`,
+    ...(meta.stale ? [`- **Stale, don't compare against or pin to this run:** ${meta.stale}`] : []),
     `- Repeats per fixture: ${meta.repeat}`,
     ...(meta.resumed?.length
       ? [
-          `- Resumed after an interruption: ${meta.resumed.map((entry) => `${entry.at} at ${entry.git.commit?.slice(0, 12) ?? "unknown"}`).join("; ")}`,
+          `- Resumed after an interruption: ${meta.resumed.map((entry) => `${entry.at} at ${entry.git.commit?.slice(0, 12) ?? "unknown"}${entry.forced ? " (forced, under different code)" : ""}`).join("; ")}`,
         ]
       : []),
     ...(pinned.length
@@ -761,6 +915,7 @@ function renderSummary(dir: string, meta: RunMeta, scores: FixtureScores[]): str
           `- Request timeout: ${meta.calls.timeoutSeconds}s; retries per call: ${meta.calls.retries}`,
         ]
       : []),
+    ...provenanceWarnings(meta).map((warning) => `- **Warning:** ${warning}`),
     `- Checks passed: ${passed}/${total} across all repeats`,
     "",
     ...sections.flatMap((section) => [section, ""]),

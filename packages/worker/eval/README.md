@@ -25,7 +25,7 @@ pnpm --filter @rainbot/worker eval:score eval/runs/my-change
 # Markdown table of two runs' pass rates, for a PR description. Both runs
 # are re-scored with the current checks, and it warns when the model, its
 # settings or the pinned stages differ:
-pnpm --filter @rainbot/worker eval:compare eval/runs/baseline eval/runs/my-change
+pnpm --filter @rainbot/worker eval:compare eval/runs/main eval/runs/my-change
 ```
 
 | Option           | Environment                  | Meaning                                                                     |
@@ -46,6 +46,8 @@ pnpm --filter @rainbot/worker eval:compare eval/runs/baseline eval/runs/my-chang
 | `--timeout`      | `AI_REQUEST_TIMEOUT_SECONDS` | Seconds to wait for headers, or between pieces of the body (default 1800)   |
 | `--retries`      |                              | Times a failed call is sent again (default 2; see below)                    |
 | `--resume`       |                              | Carry on the run `--name` names, skipping finished repeats                  |
+| `--force-resume` |                              | Resume even though the code changed (recorded and shown in compare)         |
+| `--allow-stale`  |                              | Let `--from` name a run marked stale                                        |
 
 The model is set up exactly as the worker sets up the "Recaps and world" job,
 including the OpenAI-compatible temperature and thinking budget, and the run
@@ -72,11 +74,17 @@ retries beside each call's timing, so a run that only passed on its third try
 is visible.
 
 A run that is stopped (Ctrl-C, or to give the model to someone else) keeps
-the repeats it finished: `run.json` is written after each one. Run the same
-command again with `--resume` to carry on; the repeat it was in starts again.
-It refuses when the model, its settings, the system prompts, the pinning, the
-timeout or the retries differ, and `run.json` records each resume. Without
-`--resume`, a `--name` that already holds a run is refused.
+the repeats it finished. A repeat counts as finished once its `calls.json` is
+written, which happens last, so the folder of the repeat it was stopped in is
+neither scored nor counted, even if `eval:score` or `eval:compare` reads the
+run in the meantime. Run the same command again with `--resume` to carry on;
+the repeat it was in starts again. It refuses when the model, its settings,
+the system prompts, the pinning, the timeout, the retries or the code (the
+commit, or uncommitted changes) differ: prompt assembly and clean-up are not
+in the prompt hashes, so repeats from different code are not comparable.
+`--force-resume` carries on anyway; `run.json` and `summary.md` record it and
+`eval:compare` warns. Without either flag, a `--name` that already holds a
+run is refused.
 
 The shared local model is often busy. Run fixtures one at a time (the harness
 never sends two calls at once) and expect queueing: a full run of both
@@ -101,6 +109,17 @@ failed in others on either side: its single-run results were never evidence.
 When a change matters but no check moves that far, run more repeats on both
 sides (`--repeat 5`) rather than reading the totals.
 
+Compare prints the smallest split it can flag for the repeat counts used, and
+how many of the checks compared could be flagged by chance (about one in ten
+of the checks that vary, so up to three or four of the 35). A lone flag is a
+lead to confirm with more repeats. "No check moved" means no change was big
+enough to detect at that many repeats, not that the change had no effect.
+
+It also lists, per fixture, how many calls each stage needed to send again and
+how many failed for good, and warns when the after run needed more per run. A
+prompt that makes the model return invalid JSON more often can still pass
+after its retries, so a pass rate alone would hide it.
+
 ### Pinning stages
 
 Each stage reads the ones before it, so a title-only change judged on a full
@@ -108,24 +127,41 @@ run is also judged on new ledgers and recaps. `--stages` calls the model only
 for the stages named and copies the others from `--from`'s outputs:
 
 ```sh
-# Title prompt change: titles only, from the baseline's first recap.
+# Title prompt change: titles only, from a full run of main's first recap.
 # On main (before):
-pnpm --filter @rainbot/worker eval ... --stages title --from eval/runs/baseline --name title-before
+pnpm --filter @rainbot/worker eval ... --stages title --from eval/runs/main --name title-before
 # On the branch (after):
-pnpm --filter @rainbot/worker eval ... --stages title --from eval/runs/baseline --name title-after
+pnpm --filter @rainbot/worker eval ... --stages title --from eval/runs/main --name title-after
 pnpm --filter @rainbot/worker eval:compare eval/runs/title-before eval/runs/title-after
 
-# World update change: the world update and recap links, from a committed
-# ledger and recap.
-pnpm --filter @rainbot/worker eval ... --stages world,links --from eval/runs/baseline
+# World update change: the world update and recap links, from main's ledger
+# and recap.
+pnpm --filter @rainbot/worker eval ... --stages world,links --from eval/runs/main
 ```
 
-A stage that is called reads the copied outputs of the stages before it; a
-stage that is not called keeps the copied output even when an earlier stage
-was called, so name every stage the change can affect (a recap change is
-`--stages recap,title,world,links`). `eval:compare` lists only the checks that
-read a stage both runs called, marks those that also read copied output
-("partly copied"), and warns when the runs were pinned differently. Pin the
+A stage that is called reads the copied outputs of the stages before it. Every
+stage that reads a called stage must be called too, or its copy would ignore
+the new output: `--stages ledger,title` is refused (the recap and world read
+the ledger), and a recap change is `--stages recap,title,world,links`.
+
+`run.json` records where each stage's output came from (`stageSources`): the
+run and repeat it was copied from, and the system-prompt hash, model and code
+that wrote it, carried through when the `--from` run had copied it itself.
+`eval` and `eval:compare` warn when a copied stage was written with another
+system prompt or model than this code's, or by other code (prompt assembly and
+clean-up are not in the hashes). Compare's "Changed system prompts" uses the
+prompt each stage was actually written with. A run marked `stale` in its
+`run.json` is refused as `--from` unless `--allow-stale` is passed, and compare
+warns about it.
+
+A pinned run's repeats all read the same copied inputs, so they vary less than
+a full run's, and its pass rates describe the called stages on those inputs
+only. Fisher's test treats repeats as independent, which pinned repeats are
+for the called stages but not for what they read.
+
+`eval:compare` lists only the checks that read a stage both runs called, marks
+those that also read copied output ("partly copied"), counts only those in
+each fixture's headline, and warns when the runs were pinned differently. Pin the
 before and after runs the same way: the baseline's titles came from three
 different recaps, so a title-only run is compared with a title-only run of
 `main`, not with the baseline itself.
@@ -149,9 +185,13 @@ eval/runs/<name>/
     scorecard.json
 ```
 
-`eval/runs/baseline` is the committed multi-run baseline from `main`'s
-prompts. A PR that changes a prompt should add its own run (pinned to the
-stages it touches where it can) and paste `eval:compare` output into its
+`eval/runs/baseline` is a committed three-repeat run, but it is **stale**: it
+ran before #128 (world-update prompt) and #140 (ledger and recap clean-up)
+reached `main`, and its `run.json` says so, so `--from` refuses it and compare
+warns. Until a fresh baseline replaces it, compare a change against a fresh
+run of `main` with the same settings and pinning (`eval/runs/main` in the
+examples above). A PR that changes a prompt should add its own run (pinned to
+the stages it touches where it can) and paste `eval:compare` output into its
 description. Runs from before repeats (a single `<fixture>/` folder with no
 `r1`) are read as one repeat.
 

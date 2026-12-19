@@ -233,5 +233,48 @@
         }
       }
     }
-  ]
+  ],
+  "stale": "Run before #128 (world-update prompt) and #140 (ledger and recap quote and time clean-up) reached main: its world stage and its ledger and recap clean-up are not current main's. A fresh three-repeat baseline will replace it; until then compare against a fresh run of main.",
+  "stageSources": {
+    "ledger": {
+      "run": null,
+      "repeat": null,
+      "prompt": "ad4aa65f9954",
+      "model": "qwen4-35b-a3b",
+      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
+      "dirty": false
+    },
+    "recap": {
+      "run": null,
+      "repeat": null,
+      "prompt": "d32b4a9b64c4",
+      "model": "qwen4-35b-a3b",
+      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
+      "dirty": false
+    },
+    "title": {
+      "run": null,
+      "repeat": null,
+      "prompt": "864b0558a7b7",
+      "model": "qwen4-35b-a3b",
+      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
+      "dirty": false
+    },
+    "world": {
+      "run": null,
+      "repeat": null,
+      "prompt": "6786e71953c4",
+      "model": "qwen4-35b-a3b",
+      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
+      "dirty": false
+    },
+    "links": {
+      "run": null,
+      "repeat": null,
+      "prompt": "3c9f7c23bc79",
+      "model": "qwen4-35b-a3b",
+      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
+      "dirty": false
+    }
+  }
 }

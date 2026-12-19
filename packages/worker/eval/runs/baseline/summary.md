@@ -4,6 +4,7 @@
 - Reasoning effort: default; temperature: 0.15; provider options: `{"compatible":{"thinking_budget_tokens":8192,"chat_template_kwargs":{"enable_thinking":true}}}`
 - Code: 8dd3874c82f6 on DanielPower/libby-eval-repeat
 - Run at: 2026-12-19T06:07:21.929Z
+- **Stale, don't compare against or pin to this run:** Run before #128 (world-update prompt) and #140 (ledger and recap quote and time clean-up) reached main: its world stage and its ledger and recap clean-up are not current main's. A fresh three-repeat baseline will replace it; until then compare against a fresh run of main.
 - Repeats per fixture: 3
 - Request timeout: 1800s; retries per call: 2
 - Checks passed: 86/105 across all repeats
