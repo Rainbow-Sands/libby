@@ -130,5 +130,11 @@ write access to that bucket.
   through `$lib/markdown` (`renderMarkdown`, or `safeMarked` in
   `linked-markdown.ts`), which shows raw HTML as text and drops unsafe link
   and image URLs. Never pass `marked` output to `{@html}` directly.
+- Every page is sent a Content-Security-Policy from `kit.csp` in
+  `svelte.config.js` (nonce mode for SSR pages). Scripts, fetches and SSE are
+  same-origin only; the only external origins are Google Fonts. Adding a new
+  external origin, inline `<script>`, or `eval` needs a matching directive
+  change. `hooks.client.ts` sets zod to `jitless` so it does not probe
+  `new Function()` (which the policy refuses).
 - Live transcript delivery reads `session_segments`; it does not depend on
   pg-boss tables or job events. Keep the queue private to producers and workers.
