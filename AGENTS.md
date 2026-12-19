@@ -78,7 +78,27 @@ pnpm --filter @rainbot/web dev
 pnpm --filter @rainbot/db db:generate # after editing schema.ts
 pnpm --filter @rainbot/db db:migrate
 pnpm check:migrations                 # migration clashes and schema drift
+pnpm test                             # unit tests, no database needed
+pnpm test:db:up && pnpm test:db       # Postgres-backed tests (see below)
 ```
+
+## Database tests
+
+`packages/db/src/*.db.test.ts` run against a real Postgres, with the
+Drizzle and pg-boss migrations applied. `pnpm test` leaves them out, so the
+unit tests stay fast and need nothing running.
+
+- `pnpm test:db:up` starts Postgres 16 (the version `docker-compose.yml` runs)
+  on port 55432 from `docker-compose.test.yml`, in memory. `pnpm test:db`
+  runs the tests; `pnpm test:db:down` stops it.
+- To use another server, set `TEST_DATABASE_URL` to a URL whose user may
+  create databases. The tests only create and drop `libby_test_*` databases.
+- One template database is migrated per run, each test file gets its own copy
+  (so files run in parallel), and every test starts with empty tables and an
+  empty job queue. Build rows with `src/testing/fixtures.ts`, which goes
+  through the application's own functions, and read queued jobs from
+  `pgboss.job` with its `jobs()` helper.
+- CI runs them in the "Database tests" job with a `postgres:16` service.
 
 ## Environment
 
