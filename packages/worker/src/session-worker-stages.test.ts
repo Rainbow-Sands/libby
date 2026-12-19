@@ -75,7 +75,7 @@ vi.mock("./tasks.ts", () => tasks);
 vi.mock("./notify.ts", () => notify);
 
 const { ArtifactIntegrityError } = await import("@rainbot/storage");
-const { PROVIDER_WAIT_SECONDS, processRun, runSessionWorker, transcribeOne } =
+const { MODEL_WAIT_SECONDS, PROVIDER_WAIT_SECONDS, processRun, runSessionWorker, transcribeOne } =
   await import("./session-worker.ts");
 
 const TRANSCRIPT = { version: 1, segments: [{ text: "We enter the Mirrorways." }] };
@@ -421,12 +421,8 @@ describe("processRun stage loop", () => {
     });
 
     it("waits at the stage it reached when the AI settings stop it", async () => {
-      tasks.generateTitle.mockRejectedValue(
-        new AiConfigurationError("transcription_refused", "401 Unauthorized", {
-          provider: "Cloud",
-          model: "m",
-        }),
-      );
+      const noModel = "No model is set for Recaps and world.";
+      tasks.generateTitle.mockRejectedValue(new AiConfigurationError("recaps_no_model", noModel));
 
       await processRun("job-1", { runId: "run-1" });
 
@@ -434,9 +430,9 @@ describe("processRun stage loop", () => {
       expect(db.waitProcessingRun).toHaveBeenCalledWith(
         "run-1",
         "job-1",
-        "transcription_refused",
-        "401 Unauthorized",
-        PROVIDER_WAIT_SECONDS,
+        "recaps_no_model",
+        noModel,
+        MODEL_WAIT_SECONDS,
       );
       expect(db.recordProcessingRunError).not.toHaveBeenCalled();
     });
@@ -671,7 +667,10 @@ describe("runSessionWorker", () => {
     await startWorker();
 
     expect(db.startJobQueue).toHaveBeenCalledWith({ worker: true });
-    expect([...handlers.keys()].toSorted()).toEqual(Object.values(JOB_QUEUES).toSorted());
+    // Against the real queue list, so a new queue without a handler fails here.
+    const actual = await vi.importActual<typeof import("@rainbot/db")>("@rainbot/db");
+    expect(JOB_QUEUES).toEqual(actual.JOB_QUEUES);
+    expect([...handlers.keys()].toSorted()).toEqual(Object.values(actual.JOB_QUEUES).toSorted());
     expect(db.reconcilePendingJobs).toHaveBeenCalledOnce();
     expect(db.stopJobQueue).toHaveBeenCalledOnce();
   });
@@ -726,7 +725,7 @@ describe("runSessionWorker", () => {
       async (jobId: string, runId: string, sessionId: string, segmentId: string) =>
         jobId === "job-ok" ? null : { jobId, runId, sessionId, segmentId, campaignId: "c" },
     );
-    tasks.transcriptionModel.mockRejectedValue(new Error("503 from the database"));
+    tasks.transcriptionModel.mockRejectedValue(new Error("503 resolving the transcription model"));
 
     const results = await handlers.get(JOB_QUEUES.transcribeSegment)!([
       { id: "job-ok", data: segmentJob("job-ok") },

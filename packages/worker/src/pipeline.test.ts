@@ -13,7 +13,7 @@ const storage = vi.hoisted(() => ({ uploadFile: vi.fn() }));
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/storage", () => ({
   audioObjectKey: (sessionId: string, segmentId: string, file: string) =>
-    `audio/${sessionId}/${segmentId}${path.extname(file)}`,
+    `audio/${sessionId}/${segmentId}${path.extname(file).toLowerCase() || ".ogg"}`,
   getAudioStorage: () => storage,
 }));
 
@@ -116,13 +116,13 @@ describe("completeAudioSegment", () => {
 
   it.each([
     ["clip.mp3", "audio/mpeg", ".mp3"],
-    ["clip.WAV", "audio/wav", ".WAV"],
+    ["clip.WAV", "audio/wav", ".wav"],
     ["clip.m4a", "audio/mp4", ".m4a"],
     ["clip.mp4", "audio/mp4", ".mp4"],
     ["clip.webm", "audio/webm", ".webm"],
     ["clip.flac", "audio/flac", ".flac"],
     ["clip.ogg", "audio/ogg", ".ogg"],
-    ["clip", "audio/ogg", ""],
+    ["clip", "audio/ogg", ".ogg"],
   ])("uploads %s as %s under the clip's object key", async (audioFile, contentType, extension) => {
     await completeAudioSegment("session-1", "run-1", clipPath, { ...ref, audioFile });
 
