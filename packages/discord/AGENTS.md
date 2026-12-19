@@ -101,9 +101,10 @@ skipped rather than sent late. Claiming also assigns recap duty, and
 On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. Recovery never throws: a session whose
-recovery fails is retried up to 3 times, then its run is marked failed
-(`failProcessingRun`) so the next startup doesn't crash-loop on it, and the
-other sessions and guilds still recover. Segment IDs must remain globally unique so a restarted bot
+recovery fails is retried in the background with backoff (about 13 minutes),
+then its run is marked failed (`failProcessingRun`) so the next startup doesn't
+crash-loop on it; the other sessions and guilds recover meanwhile. A session
+that can't be reattached to voice is ended instead of retried in voice. Segment IDs must remain globally unique so a restarted bot
 cannot overwrite clips from the previous process.
 
 A clip's local file is the only copy of its audio until its segment is `ready`.

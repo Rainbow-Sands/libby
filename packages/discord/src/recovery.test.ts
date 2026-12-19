@@ -26,9 +26,19 @@ function recoverable(id: string, status: "recording" | "closing" = "closing") {
   return { id, channelId: `channel-${id}`, sessionDir: `/media/${id}`, runId: `run-${id}`, status };
 }
 
-function fakeBot(guildIds: string[]): Client {
+function voiceChannel(id: string) {
+  return {
+    id,
+    isVoiceBased: () => true,
+    members: new Map([["user-1", { user: { bot: false } }]]),
+  };
+}
+
+function fakeBot(guildIds: string[], channels: ReturnType<typeof voiceChannel>[] = []): Client {
   const guilds = new Map(
-    guildIds.map((id) => [id, { id, channels: { cache: new Map() } }] as const),
+    guildIds.map(
+      (id) => [id, { id, channels: { cache: new Map(channels.map((c) => [c.id, c])) } }] as const,
+    ),
   );
   return { guilds: { cache: guilds } } as unknown as Client;
 }
@@ -55,14 +65,13 @@ describe("recoverSessions", () => {
       if (sessionId === "bad") throw new Error("corrupt session");
     });
 
-    await expect(recoverSessions(fakeBot(["guild-1"]), { retryDelayMs: 0 })).resolves.toBe(
-      undefined,
-    );
+    const { retries } = await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [0, 0] });
+    await expect(retries).resolves.toBe(undefined);
 
     const finished = worker.finishSessionShutdown.mock.calls.map(([id]) => id);
     expect(finished.filter((id) => id === "good-1")).toHaveLength(1);
     expect(finished.filter((id) => id === "good-2")).toHaveLength(1);
-    // Retried a bounded number of times, then marked failed so the next
+    // Tried once plus 2 retries, then marked failed of times, then marked failed so the next
     // startup does not hit it again.
     expect(finished.filter((id) => id === "bad")).toHaveLength(3);
     expect(db.failProcessingRun).toHaveBeenCalledTimes(1);
@@ -76,7 +85,9 @@ describe("recoverSessions", () => {
     db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("flaky")]);
     worker.finishSessionShutdown.mockRejectedValueOnce(new Error("connection reset"));
 
-    await recoverSessions(fakeBot(["guild-1"]), { retryDelayMs: 0 });
+    await (
+      await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [0, 0] })
+    ).retries;
 
     expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(2);
     expect(db.failProcessingRun).not.toHaveBeenCalled();
@@ -89,7 +100,9 @@ describe("recoverSessions", () => {
       return 0;
     });
 
-    await recoverSessions(fakeBot(["guild-1"]), { retryDelayMs: 0 });
+    await (
+      await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [0, 0] })
+    ).retries;
 
     expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
     expect(db.failProcessingRun).toHaveBeenCalledWith("run-bad", expect.any(String));
@@ -100,9 +113,8 @@ describe("recoverSessions", () => {
     worker.finishSessionShutdown.mockRejectedValue(new Error("corrupt session"));
     db.failProcessingRun.mockRejectedValue(new Error("database down"));
 
-    await expect(recoverSessions(fakeBot(["guild-1"]), { retryDelayMs: 0 })).resolves.toBe(
-      undefined,
-    );
+    const { retries } = await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [0, 0] });
+    await expect(retries).resolves.toBe(undefined);
   });
 
   it("recovers other guilds when loading one guild's sessions throws", async () => {
@@ -111,8 +123,40 @@ describe("recoverSessions", () => {
       return [recoverable("good")];
     });
 
-    await recoverSessions(fakeBot(["guild-bad", "guild-good"]), { retryDelayMs: 0 });
+    await recoverSessions(fakeBot(["guild-bad", "guild-good"]), { retryDelaysMs: [0, 0] });
 
     expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
+  });
+
+  it("returns before retries finish so other sessions are not held up", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("bad"), recoverable("good")]);
+    worker.finishSessionShutdown.mockImplementation(async (sessionId: string) => {
+      if (sessionId === "bad") throw new Error("database restarting");
+    });
+
+    const { retries } = await recoverSessions(fakeBot(["guild-1"]), {
+      retryDelaysMs: [60_000],
+    });
+
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    void retries;
+  });
+
+  it("ends a session it could not reattach instead of joining voice again", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    session.attachRecordingSession.mockImplementation(() => {
+      throw new Error("voice adapter error");
+    });
+
+    const { retries } = await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]), {
+      retryDelaysMs: [0, 0],
+    });
+    await retries;
+
+    expect(session.attachRecordingSession).toHaveBeenCalledTimes(1);
+    expect(worker.beginSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
   });
 });
