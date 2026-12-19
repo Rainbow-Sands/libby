@@ -24,12 +24,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
   const requested = url.searchParams.get("asOf");
   const asOf = worldSessions.find((session) => session.id === requested) ?? null;
-  const bound = asOf?.startedAt ?? null;
   // The page reads alongside the world it links into.
-  const worldLoad = getWorldSummary(params.id, bound ? { through: bound } : {});
+  const worldLoad = getWorldSummary(params.id, asOf ? { throughSession: asOf.id } : {});
   const [world, detail] = await Promise.all([
     worldLoad,
-    getWorldPage(params.id, params.slug, bound, worldLoad),
+    getWorldPage(params.id, params.slug, asOf, worldLoad),
   ]);
   if (!detail) {
     // A page merged into another leads to the one that kept its facts. Not a

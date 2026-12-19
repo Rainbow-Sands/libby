@@ -592,7 +592,7 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
   try {
     const { links, pageIds } = await linkRecap(
       payload.campaignId,
-      step.startedAt,
+      step.sessionId,
       step.recapSections,
     );
     await recordRecapLinks(

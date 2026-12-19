@@ -20,7 +20,6 @@ export type RecapLinkStep =
   | {
       kind: "next";
       sessionId: string;
-      startedAt: Date;
       recapSections: RecapSections;
       // Which version of the recap is being linked.
       recapHash: string;
@@ -33,7 +32,6 @@ export async function nextRecapLinkStep(campaignId: string): Promise<RecapLinkSt
   const [row] = await db
     .select({
       sessionId: sessions.id,
-      startedAt: sessions.startedAt,
       recapSections: sessions.recapSections,
       recapHash: currentHash,
     })
@@ -57,7 +55,6 @@ export async function nextRecapLinkStep(campaignId: string): Promise<RecapLinkSt
   return {
     kind: "next",
     sessionId: row.sessionId,
-    startedAt: row.startedAt,
     recapSections: row.recapSections.sections,
     recapHash: row.recapHash,
   };

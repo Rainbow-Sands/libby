@@ -457,10 +457,10 @@ export async function updateWorld(
 // later names never appear in an older session.
 export async function linkRecap(
   campaignId: string,
-  startedAt: Date,
+  sessionId: string,
   sections: RecapSections,
 ): Promise<{ links: RecapLink[]; pageIds: Map<string, string> }> {
-  const world = await getWorldSummary(campaignId, { through: startedAt });
+  const world = await getWorldSummary(campaignId, { throughSession: sessionId });
   const links = await createRecapLinks(
     { world, recap: sections },
     campaignCompleteObject(campaignId),
