@@ -19,3 +19,19 @@ export function setActiveSession(guildId: string, session: RecordingSession | nu
     activeSessions.set(guildId, session);
   }
 }
+
+// Sessions that left voice but could not be closed in the database, by guild.
+// /stop retries them; otherwise startup recovery finishes them.
+const unfinishedShutdowns = new Map<string, () => Promise<void>>();
+
+export function getUnfinishedShutdown(guildId: string): (() => Promise<void>) | null {
+  return unfinishedShutdowns.get(guildId) ?? null;
+}
+
+export function setUnfinishedShutdown(guildId: string, retry: (() => Promise<void>) | null): void {
+  if (retry === null) {
+    unfinishedShutdowns.delete(guildId);
+  } else {
+    unfinishedShutdowns.set(guildId, retry);
+  }
+}
