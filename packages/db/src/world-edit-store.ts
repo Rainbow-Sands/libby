@@ -103,12 +103,14 @@ async function latestWorldUpdate(
 }
 
 // An ILIKE pattern that finds every text a spelling fix could match, and
-// some it won't: whole words and case are checked when the edit is planned.
-function spellingLike(wrong: string): string {
+// some it won't: whole words, case and apostrophes are checked when the edit
+// is planned. Any apostrophe matches any character, so a fix written with a
+// straight one finds text written with a curly one.
+export function spellingLike(wrong: string): string {
   const words = wrong
     .trim()
     .split(/\s+/)
-    .map((word) => word.replace(/[\\%_]/g, "\\$&"));
+    .map((word) => word.replace(/[\\%_]/g, "\\$&").replace(/['\u2018\u2019\u02BC]/gu, "_"));
   return `%${words.join("%")}%`;
 }
 

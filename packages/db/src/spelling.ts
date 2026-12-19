@@ -27,23 +27,43 @@ const caseOnly = (fix: SpellingFix) =>
   sameApostrophes(fix.wrong.trim()).toLowerCase() ===
   sameApostrophes(fix.right.trim()).toLowerCase();
 
+// A fix that only changes an apostrophe, as "O'Rusk" to "O’Rusk", matches
+// its apostrophe exactly.
+const apostropheOnly = (fix: SpellingFix) =>
+  sameApostrophes(fix.wrong.trim()) === sameApostrophes(fix.right.trim());
+
 // Whole words, with any run of spaces between them. A word goes on through
 // combining marks and through a hyphen between letters, so fixing "Ven"
-// leaves "Ven-Taro" and a decomposed "Veñ" alone.
-function wordsPattern(phrase: string, flags: string): RegExp {
+// leaves "Ven-Taro" and a decomposed "Veñ" alone. Joined by hyphens, the
+// words are matched too, to count what a fix leaves.
+function wordsPattern(
+  phrase: string,
+  flags: string,
+  { hyphens = false, exactApostrophes = false } = {},
+): RegExp {
   const words = phrase
     .trim()
     .split(/\s+/)
-    .map((word) => escapeRegExp(sameApostrophes(word)).replaceAll("'", `[${APOSTROPHES}]`))
+    .map((word) =>
+      exactApostrophes
+        ? escapeRegExp(word)
+        : escapeRegExp(sameApostrophes(word)).replaceAll("'", `[${APOSTROPHES}]`),
+    )
     .join("\\s+");
-  return new RegExp(
-    `(?<![\\p{L}\\p{N}\\p{M}]|[\\p{L}\\p{N}\\p{M}]-)${words}(?![\\p{L}\\p{N}\\p{M}]|-[\\p{L}\\p{N}])`,
-    flags,
-  );
+  const before = hyphens ? "[\\p{L}\\p{N}\\p{M}]" : "[\\p{L}\\p{N}\\p{M}]|[\\p{L}\\p{N}\\p{M}]-";
+  const after = hyphens ? "[\\p{L}\\p{N}\\p{M}]" : "[\\p{L}\\p{N}\\p{M}]|-[\\p{L}\\p{N}]";
+  return new RegExp(`(?<!${before})${words}(?!${after})`, flags);
+}
+
+function fixPattern(phrase: string, fix: SpellingFix, hyphens = false): RegExp {
+  return wordsPattern(phrase, caseOnly(fix) ? "gu" : "giu", {
+    hyphens,
+    exactApostrophes: apostropheOnly(fix),
+  });
 }
 
 export function spellingPattern(fix: SpellingFix): RegExp {
-  return wordsPattern(fix.wrong, caseOnly(fix) ? "gu" : "giu");
+  return fixPattern(fix.wrong, fix);
 }
 
 const hasLetters = (text: string) => text.toLowerCase() !== text.toUpperCase();
@@ -52,6 +72,7 @@ const hasLetters = (text: string) => text.toLowerCase() !== text.toUpperCase();
 // apostrophes.
 export function matchCase(found: string, fix: SpellingFix): string {
   let right = fix.right.trim();
+  if (apostropheOnly(fix)) return right;
   const curly = found.match(/[\u2018\u2019\u02BC]/u)?.[0];
   if (curly) right = right.replaceAll("'", curly);
   if (caseOnly(fix) || sameApostrophes(found) === sameApostrophes(fix.wrong.trim())) return right;
@@ -68,10 +89,11 @@ export function matchCase(found: string, fix: SpellingFix): string {
 export function spellingReplacer(
   text: string,
   fix: SpellingFix,
+  hyphens = false,
 ): (found: string, index: number) => string {
   const right = fix.right.trim();
   const spans = right
-    ? [...text.matchAll(wordsPattern(right, caseOnly(fix) ? "gu" : "giu"))].map(
+    ? [...text.matchAll(fixPattern(right, fix, hyphens))].map(
         (match) => [match.index, match.index + match[0].length] as const,
       )
     : [];
@@ -107,9 +129,16 @@ export function correctSpellings(
 }
 
 // How often the wrong spelling is still written in text: the matches a fix
-// would change.
+// would change, and those it leaves because a hyphen joins them to another
+// word, as in "Holomere-born".
 export function countSpelling(text: string, fix: SpellingFix): number {
-  return correctSpelling(text, fix).count;
+  if (!fix.wrong.trim() || !text) return 0;
+  const replace = spellingReplacer(text, fix, true);
+  let count = 0;
+  for (const match of text.matchAll(fixPattern(fix.wrong, fix, true))) {
+    if (replace(match[0], match.index) !== match[0]) count++;
+  }
+  return count;
 }
 
 // The ledger as a reader sees it, with the campaign's spelling fixes applied.

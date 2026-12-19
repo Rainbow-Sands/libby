@@ -270,6 +270,7 @@ describe("correcting a misspelled name", () => {
         wrong: "Marla Ven",
         right: "Marla Venn",
         renamed: [{ from: "Marla Ven", to: "Marla Venn" }],
+        merged: [],
         pages: 3,
         summaries: 2,
         facts: 7,
@@ -283,6 +284,7 @@ describe("correcting a misspelled name", () => {
         wrong: "Holomere",
         right: "Hollowmere",
         renamed: [{ from: "Holomere", to: "Hollowmere" }],
+        merged: [],
         pages: 4,
         summaries: 4,
         facts: 3,
@@ -398,6 +400,47 @@ describe("correcting a misspelled name", () => {
       { op: "setHolder", page: "silver-key", holder: "Marla Ven" },
     ]);
     expect(planned.spelling[0].left).toEqual([{ place: "loot holders", count: 1 }]);
+  });
+
+  test("follows a merge the clash error advises, even when only the merged page had the old name", () => {
+    const world: EditWorld = {
+      pages: [
+        page("holomere", "location", [{ sessionId: "s1", content: content("Holomere") }]),
+        page("hollowmere", "location", [{ sessionId: "s1", content: content("Hollowmere") }]),
+      ],
+      slugs: new Set(["holomere", "hollowmere"]),
+      sessionOrder: ["s1"],
+      links: [],
+      recaps: [],
+    };
+    const fix = { op: "correctSpelling", wrong: "Holomere", right: "Hollowmere" } as const;
+    expect(planWorldEdit(world, [fix]).errors).toEqual([
+      'Change 1 (correctSpelling): another page is already called "Hollowmere". Merge "Holomere" into it first, in the same proposal.',
+    ]);
+    const planned = planWorldEdit(world, [
+      { op: "merge", page: "holomere", into: "hollowmere" },
+      fix,
+    ]);
+    expect(planned.errors).toEqual([]);
+    expect(planned.spelling[0].merged).toEqual([{ from: "Holomere", into: "Hollowmere" }]);
+    expect(describeSpellingCorrection(planned.spelling[0], false)).toMatch(
+      /^"Holomere" → "Hollowmere" would change: kept "Holomere" as another name of Hollowmere, which it merges into\./,
+    );
+  });
+
+  test("keeps a duplicate fix's note once", () => {
+    expect(spellingNote([correction.changes[0], correction.changes[0]])).toBe(
+      'Spell "Marla Venn", not "Marla Ven".',
+    );
+  });
+
+  test("counts a misspelling joined by a hyphen as left", () => {
+    const world = scenarioWorld();
+    const planned = planWorldEdit(world, [
+      correction.changes[1],
+      { op: "addFact", page: "marla-ven", text: "Marla Ven is Holomere-born." },
+    ]);
+    expect(planned.spelling[0].left).toEqual([{ place: "facts", count: 1 }]);
   });
 
   test("refuses a fix that finds nothing", () => {

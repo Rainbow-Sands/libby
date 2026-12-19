@@ -239,4 +239,41 @@ describe("a spelling fix", () => {
     const { preview } = await proposeWorldEdit(campaignId, USER, edit);
     expect(preview.spelling[0].left).toEqual([{ place: "titles of those older recaps", count: 1 }]);
   });
+
+  it("finds text with a curly apostrophe for a fix written with a straight one", async () => {
+    const campaignId = await seed();
+    const pages = await db
+      .insert(worldPages)
+      .values([
+        { campaignId, slug: "captain-o-rusk", kind: "npc", createdInSessionId: SESSION },
+        { campaignId, slug: "south-dock", kind: "location", createdInSessionId: SESSION },
+      ])
+      .returning({ id: worldPages.id, slug: worldPages.slug });
+    const id = (slug: string) => pages.find((p) => p.slug === slug)!.id;
+    await db.insert(worldPageRevisions).values([
+      {
+        pageId: id("captain-o-rusk"),
+        sessionId: SESSION,
+        content: content("Captain O'Rusk", "", []),
+      },
+      {
+        pageId: id("south-dock"),
+        sessionId: SESSION,
+        content: content("South Dock", "Captain O\u2019Rusk docks here.", []),
+      },
+    ]);
+    const { proposalId, preview } = await proposeWorldEdit(campaignId, USER, {
+      summary: "Correct Captain O'Ruske.",
+      remember: null,
+      changes: [{ op: "correctSpelling", wrong: "O'Rusk", right: "O'Ruske" }],
+    });
+    expect(preview.errors).toEqual([]);
+    expect(preview.spelling[0]).toMatchObject({ pages: 1, summaries: 1, left: [] });
+    await applyWorldEditProposal(campaignId, USER, proposalId!);
+    const [dock] = await db
+      .select({ content: worldPageRevisions.content })
+      .from(worldPageRevisions)
+      .where(eq(worldPageRevisions.pageId, id("south-dock")));
+    expect(dock.content.summary).toBe("Captain O\u2019Ruske docks here.");
+  });
 });

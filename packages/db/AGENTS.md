@@ -70,14 +70,16 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   moments copied onto pages. Text already spelled right is left alone, even
   when the right spelling contains the wrong one ("Marla" to "Marla Venn").
   A rename onto a name any page already has is refused unless that page is
-  merged first. Its preview counts each place and lists what still has the
+  merged first; a page with the old name merged earlier in the same edit
+  keeps it as another name of the page kept, and the fix says so. Its preview counts each place and lists what still has the
   old spelling, including holders, references and the titles of older
   block recaps, which it cannot change (`describeSpellingCorrection` words
   it for Libby and the card); without a `remember` note it keeps one
   (`spellingNote`).
 - `spelling.ts` — whole-word, case-keeping spelling fixes (straight and
-  curly apostrophes alike; a hyphen between letters or a combining mark
-  continues a word), and their
+  curly apostrophes alike, unless the fix only changes the apostrophe; a
+  hyphen between letters or a combining mark continues a word, and a
+  misspelling joined by a hyphen is counted as left), and their
   read-time form for stored text that is never rewritten: session ledgers
   (`correctLedgerSpelling`) and World changes records
   (`correctWorldChangeSpelling`).

@@ -107,6 +107,9 @@
           {#each fix.renamed as rename (rename.from)}
             <li>Renames {rename.from}, keeping the old spelling as another name</li>
           {/each}
+          {#each fix.merged as merge (merge.from)}
+            <li>Keeps {merge.from} as another name of {merge.into}, which it merges into</li>
+          {/each}
           {#if fix.pages}
             <li>{spellingPageCounts(fix)}</li>
           {/if}

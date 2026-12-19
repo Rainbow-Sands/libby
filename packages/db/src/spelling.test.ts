@@ -130,3 +130,24 @@ test("a word goes on through combining marks and hyphens between letters", () =>
     count: 2,
   });
 });
+
+test("counts a misspelling a hyphen joins to another word as left, and leaves it", () => {
+  expect(correctSpelling("Holomere-born sailors", village)).toEqual({
+    text: "Holomere-born sailors",
+    count: 0,
+  });
+  expect(countSpelling("Holomere-born sailors from Holomere", village)).toBe(2);
+  expect(countSpelling("Hollowmere-born sailors", village)).toBe(0);
+});
+
+test("a fix of the apostrophe alone matches it exactly", () => {
+  expect(correctSpelling("O'Rusk met O’Rusk.", { wrong: "O'Rusk", right: "O’Rusk" })).toEqual({
+    text: "O’Rusk met O’Rusk.",
+    count: 1,
+  });
+  expect(correctSpelling("O'Rusk met O’Rusk.", { wrong: "O’Rusk", right: "O'Rusk" })).toEqual({
+    text: "O'Rusk met O'Rusk.",
+    count: 1,
+  });
+  expect(countSpelling("O’Rusk sailed.", { wrong: "O'Rusk", right: "O’Rusk" })).toBe(0);
+});

@@ -295,6 +295,7 @@ describe("POST /campaigns/[id]/chat: proposing world edits", () => {
             wrong: "Brambel",
             right: "Bramble",
             renamed: [{ from: "Brambel", to: "Bramble" }],
+            merged: [],
             pages: 2,
             summaries: 1,
             facts: 3,

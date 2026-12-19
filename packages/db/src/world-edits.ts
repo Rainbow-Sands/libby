@@ -162,6 +162,9 @@ export interface SpellingCorrection {
   right: string;
   // Pages whose name it corrected; each keeps the old spelling as another name.
   renamed: { from: string; to: string }[];
+  // Pages with the old spelling for a name that the same edit merged, before
+  // this fix, into a page with the right one.
+  merged: { from: string; into: string }[];
   // Pages whose summary, facts, holder or references it corrected.
   pages: number;
   summaries: number;
@@ -378,12 +381,28 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
         momentCount++;
       }
       const { renamedPages: _, ...counts } = result;
-      if (!counts.renamed.length && !counts.pages && !recapMentions && !titles && !momentCount) {
+      // A page merged away earlier in the edit, as the clash check advises,
+      // took the old spelling with it as another name of the page kept.
+      const merged = pages.flatMap((other) => {
+        const into = other.removed ? finalMergeTarget(pages, other) : null;
+        return into && correctSpelling(latest(other).name, fix).count
+          ? [{ from: latest(other).name, into: latest(into).name }]
+          : [];
+      });
+      if (
+        !counts.renamed.length &&
+        !merged.length &&
+        !counts.pages &&
+        !recapMentions &&
+        !titles &&
+        !momentCount
+      ) {
         return void errors.push(`${label}: no page, recap or epic moment says "${fix.wrong}".`);
       }
       spelling.push({
         ...fix,
         ...counts,
+        merged,
         recapMentions,
         recapSessions: touchedSessions.size,
         titles,
@@ -998,11 +1017,15 @@ export function previewWorldEdit(
 // The note Libby keeps for later sessions when a spelling fix comes without
 // one, so the next recap and world update spell the names right too.
 export function spellingNote(changes: WorldEditChange[]): string | null {
-  const fixes = changes.flatMap((change) =>
-    change.op === "correctSpelling" && change.wrong.trim() && change.right.trim()
-      ? [`"${change.right.trim()}", not "${change.wrong.trim()}"`]
-      : [],
-  );
+  const fixes = [
+    ...new Set(
+      changes.flatMap((change) =>
+        change.op === "correctSpelling" && change.wrong.trim() && change.right.trim()
+          ? [`"${change.right.trim()}", not "${change.wrong.trim()}"`]
+          : [],
+      ),
+    ),
+  ];
   let note: string | null = null;
   for (let count = fixes.length; count > 0 && !note; count--) {
     const candidate = `Spell ${fixes.slice(0, count).join("; ")}.`;
@@ -1020,6 +1043,9 @@ export function describeSpellingCorrection(correction: SpellingCorrection, done:
   const changed: string[] = [];
   for (const { from, to } of correction.renamed) {
     changed.push(`renamed ${from} to ${to}, keeping "${from}" as another name`);
+  }
+  for (const { from, into } of correction.merged) {
+    changed.push(`kept "${from}" as another name of ${into}, which it merges into`);
   }
   const pageParts = [
     correction.summaries ? plural(correction.summaries, "summary", "summaries") : null,

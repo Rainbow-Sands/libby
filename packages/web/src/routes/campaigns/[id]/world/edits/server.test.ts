@@ -129,6 +129,7 @@ describe("POST /campaigns/[id]/world/edits", () => {
         wrong: "Marla Ven",
         right: "Marla Venn",
         renamed: [{ from: "Marla Ven", to: "Marla Venn" }],
+        merged: [],
         pages: 3,
         summaries: 2,
         facts: 7,
