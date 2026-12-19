@@ -184,8 +184,8 @@ relays as a 503 is not held, and covers errors from inside the stream too. Its m
 and is what the web app's `describeSessionFailure` reads to tell admins to
 pick a model with a larger context, then run it again.
 
-Both calls' times are normalized to "h:mm:ss" ("9:00" is 0:09:00). After
-each of them, `quotes.ts` checks the quotes against the
+The ledger's and recap's times are normalized to "h:mm:ss" ("9:00" is
+0:09:00). After each of those calls, `quotes.ts` checks the quotes against the
 transcript (`verifyLedgerQuotes`, `verifyRecapQuotes`; no model call). A
 quote is kept only when a line, or up to three consecutive lines by one
 speaker, holds 80% of its words in order and differs by at most one word in
