@@ -130,6 +130,7 @@ export {
   listAiSettingsWaits,
   type AiSettingsWait,
   type SessionProgress,
+  type SessionRegeneration,
   type CampaignMember,
   type CampaignAccess,
   type CampaignCastMember,

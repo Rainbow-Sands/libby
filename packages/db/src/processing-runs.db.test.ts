@@ -56,7 +56,13 @@ import {
   startTranscriptRegeneration,
 } from "./transcription.ts";
 import { nextWorldStep, waitWorldUpdate } from "./world-store.ts";
-import { getFailedRegeneration, getPreviousSessionNotes, listAiSettingsWaits } from "./queries.ts";
+import {
+  getFailedRegeneration,
+  getPreviousSessionNotes,
+  getSessionDetail,
+  getSessionProgress,
+  listAiSettingsWaits,
+} from "./queries.ts";
 
 const recapSections = {
   version: 1,
@@ -436,6 +442,148 @@ describe("a failed regeneration of a finished session", () => {
       recap: "third recap",
     });
     expect(await getFailedRegeneration(recording.sessionId)).toBeNull();
+  });
+});
+
+describe("regenerating a finished session", () => {
+  it("keeps the session done with its recap while the regeneration runs or waits", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({ regeneration: null });
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "done",
+      activeRunId: runId,
+      recap: "first recap",
+      title: "first title",
+    });
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({
+      status: "done",
+      recap: "first recap",
+      waitingFor: null,
+      regeneration: {
+        kind: "inference",
+        step: "summarizing",
+        startedAt: (await run(runId)).createdAt,
+      },
+    });
+    // Players keep the previous notes, and nothing asks for the recap again.
+    expect(await getPreviousSessionNotes(await laterSessionIn(recording))).toMatchObject({
+      recap: "first recap",
+    });
+
+    // Held for days by an outage, the session is still done and readable.
+    await waitProcessingRun(runId, runId, "recaps_unreachable", "503", 60);
+    const held = {
+      status: "done",
+      waitingFor: "recaps_unreachable",
+      regeneration: { kind: "inference", step: "summarizing" },
+    };
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({
+      ...held,
+      recap: "first recap",
+    });
+    expect(await getSessionProgress(recording.sessionId)).toMatchObject(held);
+    expect(await currentArtifacts(recording.sessionId)).toEqual([
+      ["session_ledger", "artifacts/first-ledger.json"],
+      ["transcript", "artifacts/first-transcript.json"],
+    ]);
+
+    await finishRun(runId, "second");
+
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({
+      status: "done",
+      recap: "second recap",
+      waitingFor: null,
+      regeneration: null,
+    });
+  });
+
+  it("keeps the session done through a re-transcription, following the run's step", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+
+    const runId = await startTranscriptRegeneration(
+      recording.sessionId,
+      await getAudioSegmentRefs(recording.sessionId),
+    );
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "done",
+      activeRunId: runId,
+    });
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({
+      status: "done",
+      regeneration: { kind: "retranscription", step: "transcribing" },
+    });
+
+    await transcribeClip(recording.sessionId, "clip-1");
+    expect((await run(runId)).status).toBe("aggregating");
+    expect(await getSessionProgress(recording.sessionId)).toMatchObject({
+      status: "done",
+      regeneration: { step: "transcribing" },
+    });
+
+    await storeAggregatedTranscript(runId, artifactWrite("second-transcript"));
+    expect(await session(recording.sessionId)).toMatchObject({ status: "done" });
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({
+      regeneration: { kind: "retranscription", step: "summarizing" },
+      // The old transcript stays current until the run publishes.
+      transcriptArtifact: { objectKey: "artifacts/first-transcript.json" },
+    });
+
+    await finishRun(runId, "second");
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({
+      status: "done",
+      regeneration: null,
+      transcriptArtifact: { objectKey: "artifacts/second-transcript.json" },
+    });
+  });
+
+  it("keeps the session done through a failed-clip retry", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1", 0);
+    await recordClip(recording, "clip-2", 1);
+    await transcribeClip(recording.sessionId, "clip-1");
+    await db
+      .update(sessionSegments)
+      .set({ transcriptionStatus: "failed" })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, recording.sessionId),
+          eq(sessionSegments.segmentId, "clip-2"),
+        ),
+      );
+    await beginClosingSession(recording.sessionId, recording.runId);
+    await finishClosingSession(recording.sessionId, recording.runId);
+    await finishRun(recording.runId, "first");
+
+    const runId = await startFailedTranscriptionRetry(recording.sessionId);
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "done",
+      activeRunId: runId,
+      recap: "first recap",
+    });
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({
+      regeneration: { kind: "retranscription", step: "transcribing" },
+    });
+  });
+
+  it("still shows a session that never finished as being processed", async () => {
+    const recording = await aggregatingSession();
+    await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
+    await failProcessingRun(recording.runId, "The ledger model timed out");
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await session(recording.sessionId)).toMatchObject({
+      status: "summarizing",
+      activeRunId: runId,
+    });
+    expect(await getSessionDetail(recording.sessionId)).toMatchObject({ regeneration: null });
   });
 });
 

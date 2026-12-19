@@ -59,8 +59,8 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
       const known = new Set<string>();
       let all: TranscriptLine[] = [];
       let cursor: Date | undefined;
-      let lastStatus: string | null = null;
-      let lastWaitingFor: string | null = null;
+      // A session that is gone sends no status, only complete.
+      let lastProgress = JSON.stringify({ status: null, waitingFor: null, regeneration: null });
 
       // Lines not seen before, folded into the whole-session list.
       const take = (lines: TranscriptLine[]): TranscriptLine[] => {
@@ -103,16 +103,19 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
             ]);
             const status = progress?.status ?? null;
             const waitingFor = progress?.waitingFor ?? null;
+            // A finished session being regenerated stays done; the stream
+            // follows the run until it publishes or fails.
+            const regeneration = progress?.regeneration ?? null;
             if (cancelled || request.signal.aborted) return;
             pending = take(transcriptLines(segments.segments, []));
             advance(segments.latestTranscribedAt);
 
-            if (status !== lastStatus || waitingFor !== lastWaitingFor) {
-              lastStatus = status;
-              lastWaitingFor = waitingFor;
-              controller.enqueue(event("status", { status, waitingFor }));
+            const current = JSON.stringify({ status, waitingFor, regeneration });
+            if (current !== lastProgress) {
+              lastProgress = current;
+              controller.enqueue(event("status", { status, waitingFor, regeneration }));
             }
-            if (!status || TERMINAL_STATUSES.has(status)) {
+            if (!status || (TERMINAL_STATUSES.has(status) && !regeneration)) {
               if (pending.length > 0) {
                 controller.enqueue(
                   event("lines", {

@@ -30,6 +30,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   The session becomes `failed` only if no run of it ever finished: a failed
   regeneration leaves a finished session `done` with its old results, and
   `getFailedRegeneration` tells admins about it on the session page.
+- `run-session-status.ts` — `laterRunSessionStatus`: a run moving to a
+  processing step leaves a finished session `done` (its results stay current
+  until the run publishes) and sets the step on one that never finished.
+  `getSessionDetail` and `getSessionProgress` report such a run as
+  `regeneration`.
 - `run-notification.ts` — gives a regeneration, re-transcription or retry run
   of a failed session the /start channel of its recording run, so a run that
   recovers the session posts its link. A done session's runs stay quiet, as

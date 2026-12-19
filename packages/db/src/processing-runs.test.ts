@@ -7,7 +7,7 @@ import type { SessionArtifactWrite } from "./artifacts.ts";
 // in-memory fake that understands the statement shapes drizzle generates for
 // these functions: single-table selects, inserts and updates whose WHERE is a
 // conjunction of equalities and NOT INs, an EXISTS subquery column, and an
-// update that sets a column from CASE WHEN EXISTS.
+// update that sets a column from CASE WHEN EXISTS or CASE WHEN … ELSE.
 type Row = Record<string, unknown>;
 type Tables = Record<
   "sessions" | "processing_runs" | "session_artifacts" | "session_segments",
@@ -191,6 +191,12 @@ function update(statement: string, params: unknown[]): unknown[][] {
       if (caseExists) {
         const found = select(caseExists[1]!.replace(/\s+/g, " ").trim(), params).length > 0;
         row[column(left)] = found ? caseExists[2] : caseExists[3];
+        continue;
+      }
+      const caseElse = /^case when (\S+) = '(\w+)' then '(\w+)' else (\S+) end$/.exec(right);
+      if (caseElse) {
+        row[column(left)] =
+          row[column(caseElse[1]!)] === caseElse[2] ? caseElse[3] : value(caseElse[4]!, params);
         continue;
       }
       const caseWhen = /^case when (\S+) = '(\w+)' then (\S+) end$/.exec(right);

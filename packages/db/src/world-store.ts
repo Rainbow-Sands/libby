@@ -357,7 +357,8 @@ export async function recordWorldUpdateFailure(
 // Whether an admin can retry a session's failed world update: "available",
 // "later-sessions" when a later session has been applied since (see
 // laterSessionApplied), or "session-unfinished" while the session itself is
-// not done (being regenerated, or failed), which the chain would pass over.
+// not done (failed) or a run is regenerating it (it stays done meanwhile),
+// which the chain would pass over or wait for.
 export type WorldUpdateRetry = "available" | "later-sessions" | "session-unfinished";
 
 // A later session's applied update means the world already moved on past
@@ -375,7 +376,7 @@ const laterSessionApplied = sql`exists (
 )`;
 
 const worldUpdateRetry = sql<WorldUpdateRetry>`case
-  when ${sessions.status} <> 'done' then 'session-unfinished'
+  when ${sessions.status} <> 'done' or ${sessions.activeRunId} is not null then 'session-unfinished'
   when ${laterSessionApplied} then 'later-sessions'
   else 'available'
 end`;

@@ -522,8 +522,9 @@ describe("re-transcribing a session", () => {
       await getAudioSegmentRefs(recording.sessionId),
     );
 
+    // The session finished, so it stays done while the run re-transcribes it.
     expect(await session(recording.sessionId)).toMatchObject({
-      status: "transcribing",
+      status: "done",
       activeRunId: runId,
     });
     expect(await segment(recording.sessionId, "clip-1")).toMatchObject({

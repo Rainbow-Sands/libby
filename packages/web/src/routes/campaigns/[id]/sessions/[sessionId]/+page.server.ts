@@ -75,6 +75,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         recap: null,
         recapSections: null,
         waitingFor: null,
+        regeneration: null,
       },
       world: null,
       recapLinks: [],
@@ -119,7 +120,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     access.isAdmin && session.status === "failed" ? canFinishWithGaps(session.id) : false,
     // A failed regeneration leaves the session done with its old results.
     access.isAdmin && session.status === "done" ? getFailedRegeneration(session.id) : null,
-    session.status === "done" ? getTranscriptGapSummary(session.id) : null,
+    // A re-transcription moves the clips onto its own run until it publishes,
+    // so the old transcript's gaps can't be counted meanwhile.
+    session.status === "done" && session.regeneration?.kind !== "retranscription"
+      ? getTranscriptGapSummary(session.id)
+      : null,
     recordTab && session.ledgerArtifact ? loadSessionLedgerArtifact(session.ledgerArtifact) : null,
     recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
       ? loadDetailedRecordArtifact(session.detailedRecordArtifact)
@@ -169,7 +174,10 @@ export const actions: Actions = {
     if (!session.transcriptArtifact) {
       return fail(409, { message: "This session has no transcript to regenerate from." });
     }
-    if (["recording", "closing", "transcribing", "summarizing"].includes(session.status)) {
+    if (
+      session.regeneration ||
+      ["recording", "closing", "transcribing", "summarizing"].includes(session.status)
+    ) {
       return fail(409, { message: "This session is already being processed." });
     }
 
@@ -182,10 +190,7 @@ export const actions: Actions = {
       throw err;
     }
 
-    throw redirect(
-      303,
-      `/campaigns/${params.id}/sessions/${params.sessionId}?tab=recap&regenerating=1`,
-    );
+    throw redirect(303, `/campaigns/${params.id}/sessions/${params.sessionId}?tab=recap`);
   },
   regenerateTranscript: async ({ params, locals }) => {
     if (!locals.user) throw error(401, "Please log in to regenerate this transcript.");
@@ -201,7 +206,10 @@ export const actions: Actions = {
     if (!admin) {
       throw error(403, "Only administrators can regenerate session transcripts.");
     }
-    if (["recording", "closing", "transcribing", "summarizing"].includes(session.status)) {
+    if (
+      session.regeneration ||
+      ["recording", "closing", "transcribing", "summarizing"].includes(session.status)
+    ) {
       return fail(409, { message: "This session is already being processed." });
     }
 
@@ -214,10 +222,7 @@ export const actions: Actions = {
       throw err;
     }
 
-    throw redirect(
-      303,
-      `/campaigns/${params.id}/sessions/${params.sessionId}?tab=transcript&regeneratingTranscript=1`,
-    );
+    throw redirect(303, `/campaigns/${params.id}/sessions/${params.sessionId}?tab=transcript`);
   },
   retryWorldUpdate: async ({ params, locals }) => {
     if (!locals.user) throw error(401, "Please log in to retry this session's world update.");
@@ -265,7 +270,7 @@ export const actions: Actions = {
     if (!admin) {
       throw error(403, "Only administrators can retry failed transcriptions.");
     }
-    if (session.status !== "failed" && session.status !== "done") {
+    if (session.regeneration || (session.status !== "failed" && session.status !== "done")) {
       return fail(409, { message: "This session is still being processed." });
     }
 
@@ -284,9 +289,6 @@ export const actions: Actions = {
       throw err;
     }
 
-    throw redirect(
-      303,
-      `/campaigns/${params.id}/sessions/${params.sessionId}?tab=transcript&regeneratingTranscript=1`,
-    );
+    throw redirect(303, `/campaigns/${params.id}/sessions/${params.sessionId}?tab=transcript`);
   },
 };

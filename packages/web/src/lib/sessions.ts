@@ -33,9 +33,9 @@ export interface SessionState {
   holdNotice: string | null;
 }
 
-// `step` is the step an active processing run is on. Today a session's status
-// names it, so it defaults to that; a finished session with a run of its own
-// can pass the run's step instead.
+// `step` is the step an active processing run is on. A session's status names
+// it, so it defaults to that; a finished session being regenerated stays done,
+// so the page passes the run's step (`session.regeneration.step`) instead.
 export function sessionState(input: {
   status: SessionStatus;
   waitingFor: AiWaitReason | null;
