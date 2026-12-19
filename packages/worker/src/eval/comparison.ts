@@ -34,7 +34,9 @@ function describe(label: string, meta: RunMeta): string {
   const model = meta.model;
   const pinned = STAGES.filter((stage) => !meta.stages.includes(stage));
   const stages = pinned.length
-    ? `, called ${meta.stages.join(", ")} (rest from \`${meta.from?.run ?? "?"}\` r${meta.from?.repeat ?? 1})`
+    ? meta.from
+      ? `, called ${meta.stages.join(", ")} (rest from \`${meta.from.run}\` r${meta.from.repeat})`
+      : `, called ${meta.stages.join(", ")} (rest left out)`
     : "";
   return `${label}: \`${meta.name}\`, ${meta.repeat} run${meta.repeat === 1 ? "" : "s"} per fixture${stages}, ${model.kind} \`${model.model}\`, effort ${model.reasoningEffort ?? "default"}, temperature ${model.temperature ?? "default"}, code ${meta.git.commit?.slice(0, 7) ?? "?"}${meta.git.dirty ? " (uncommitted changes)" : ""}`;
 }

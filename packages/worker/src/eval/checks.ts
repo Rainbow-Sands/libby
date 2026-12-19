@@ -14,7 +14,8 @@ import {
   type WorldPageSummary,
   type WorldUpdate,
 } from "@rainbot/db";
-import type { FixtureQuote, FixtureTrap, ScriptLine, TrapScope } from "./fixtures.ts";
+import { checkCoverage, type CoverageReport } from "./coverage.ts";
+import type { FixtureEvent, FixtureQuote, FixtureTrap, ScriptLine, TrapScope } from "./fixtures.ts";
 
 export type CheckStatus = "pass" | "fail" | "skip";
 
@@ -55,6 +56,8 @@ export interface CheckContext {
     quotes: FixtureQuote[];
     traps: FixtureTrap[];
     mishearings: { canonical: string; heard: string[] }[];
+    // Key events for the long-session coverage checks (coverage.ts).
+    events?: FixtureEvent[];
   };
 }
 
@@ -753,6 +756,8 @@ export interface Scorecard {
   failed: number;
   skipped: number;
   checks: CheckResult[];
+  // Key events by hour, for fixtures that list them.
+  coverage?: CoverageReport;
 }
 
 export function scoreFixture(
@@ -761,6 +766,7 @@ export function scoreFixture(
   context: CheckContext,
   errors: string[] = [],
 ): Scorecard {
+  const coverage = checkCoverage(context.expectations.events, output, context.durationSeconds);
   const checks = [
     result(
       "pipeline",
@@ -778,6 +784,7 @@ export function scoreFixture(
     ...context.expectations.traps.map((trap) => checkTrap(trap, output)),
     ...checkNames(output, context),
     checkLinks(output),
+    ...coverage.checks,
   ];
   return {
     fixture,
@@ -785,5 +792,6 @@ export function scoreFixture(
     failed: checks.filter((check) => check.status === "fail").length,
     skipped: checks.filter((check) => check.status === "skip").length,
     checks,
+    ...(coverage.report ? { coverage: coverage.report } : {}),
   };
 }

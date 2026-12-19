@@ -36,6 +36,12 @@ export function stageGaps(stages: readonly Stage[]): string[] {
   });
 }
 
+// Whether `stages` are the pipeline's first stages and nothing else, which
+// can run with the rest left out: nothing called reads a stage not called.
+export function leadingStages(stages: readonly Stage[]): boolean {
+  return stages.length > 0 && stages.every((stage, index) => STAGES[index] === stage);
+}
+
 export function parseStages(value: string): Stage[] {
   const names = value
     .split(",")
@@ -83,6 +89,12 @@ export function checkStages(id: string, traps: FixtureTrap[]): Stage[] {
       return ["ledger", "recap", "title", "world"];
     case "link-precision":
       return ["links"];
+    case "coverage-ledger":
+    case "coverage-middle-ledger":
+      return ["ledger"];
+    case "coverage-recap":
+    case "coverage-middle-recap":
+      return ["recap"];
   }
   if (id.startsWith("trap:")) {
     const trap = traps.find((candidate) => `trap:${candidate.id}` === id);

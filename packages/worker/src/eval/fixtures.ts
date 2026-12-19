@@ -16,7 +16,9 @@
 //                             "Name / Other" lists names a quote may credit.
 //
 // Lines without an anchor follow the previous one after a pause that grows
-// with its word count, so a session reads at a believable pace.
+// with its word count, so a session reads at a believable pace. An anchor may
+// fall before that pause ends (a long fixture built from real timings anchors
+// every line), but not at or before the previous line's start.
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -90,9 +92,38 @@ export interface FixtureQuote {
   at: string;
 }
 
+// A key event the long-session coverage check (coverage.ts) looks for in the
+// ledger and the recap, to see whether every hour of a long session reaches
+// them or the middle hours drop out.
+export const EVENT_KINDS = ["npc", "place", "item", "event", "quest", "death", "quote"] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+export interface FixtureEvent {
+  id: string;
+  kind: EventKind;
+  description: string;
+  // The minute marker of the line it happens in; its hour is the event's hour.
+  at: string;
+  // Text of that line, so a fixture test can find it.
+  evidence: string;
+  // Case-insensitive regular expressions, any of which marks a ledger entry or
+  // recap sentence as covering it. Keep them specific to this event: a name
+  // that comes back in a later hour would count that hour's mention too.
+  // Quote events are matched by their words instead (see FixtureQuote).
+  patterns: string[];
+  // Quote events: the line, as in expectations.quotes.
+  quote?: FixtureQuote;
+  // One of the hour's top events, which the recap should mention.
+  top?: boolean;
+}
+
 export interface FixtureFile {
   id: string;
   description: string;
+  // Left out of a run unless --fixtures names it, and transcript.json is not
+  // stored (it is built from script.txt when loaded). For long sessions whose
+  // run takes an hour and whose transcript.json would be megabytes.
+  onDemand?: boolean;
   sessionStart: string;
   members: FixtureMember[];
   guests: FixtureGuest[];
@@ -106,6 +137,7 @@ export interface FixtureFile {
     quotes: FixtureQuote[];
     traps: FixtureTrap[];
     mishearings: { canonical: string; heard: string[] }[];
+    events?: FixtureEvent[];
   };
 }
 
@@ -150,15 +182,16 @@ export function parseScript(
   );
   const lines: ScriptLine[] = [];
   let clock = 0;
+  let lastStart = -1;
   script.split("\n").forEach((raw, row) => {
     const text = raw.trim();
     if (!text || text.startsWith("#")) return;
     const anchor = ANCHOR.exec(text);
     if (anchor) {
       const at = anchorSeconds(anchor[1]);
-      if (at < clock) {
+      if (at <= lastStart) {
         throw new Error(
-          `${fixture.id} script.txt line ${row + 1}: anchor ${anchor[1]} is before the previous line ends (${clock}s)`,
+          `${fixture.id} script.txt line ${row + 1}: anchor ${anchor[1]} is not after the previous line's start (${lastStart}s)`,
         );
       }
       clock = at;
@@ -177,6 +210,7 @@ export function parseScript(
       text: spoken,
       voice: voice ?? null,
     });
+    lastStart = clock;
     clock += lineSeconds(spoken, lines.length);
   });
   return lines;
@@ -222,12 +256,24 @@ export function listFixtures(): string[] {
     .toSorted();
 }
 
+// The fixtures a run uses when --fixtures names none: all but the on-demand ones.
+export function defaultFixtures(): string[] {
+  return listFixtures().filter((id) => !readFixtureFile(id).onDemand);
+}
+
+function readFixtureFile(id: string): FixtureFile {
+  return JSON.parse(readFileSync(path.join(fixtureDir(id), "fixture.json"), "utf8")) as FixtureFile;
+}
+
 export function loadFixture(id: string): Fixture {
   const dir = fixtureDir(id);
-  const file = JSON.parse(readFileSync(path.join(dir, "fixture.json"), "utf8")) as FixtureFile;
+  const file = readFixtureFile(id);
   const lines = parseScript(file, readFileSync(path.join(dir, "script.txt"), "utf8"));
   for (const quote of file.expectations.quotes) {
     if (parseElapsed(quote.at) === null) throw new Error(`${id}: bad quote time ${quote.at}`);
+  }
+  for (const event of file.expectations.events ?? []) {
+    if (parseElapsed(event.at) === null) throw new Error(`${id}: bad event time ${event.at}`);
   }
   return {
     ...file,

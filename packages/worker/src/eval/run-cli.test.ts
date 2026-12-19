@@ -51,3 +51,9 @@ test("--stages refuses a called stage whose readers would be copied", () => {
     "ledger is called but recap and world, which read it, would be copied",
   );
 });
+
+test("--stages without --from must name the first stages only", () => {
+  const result = run("--stages", "recap,title");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("unless it names the first stages only");
+});
