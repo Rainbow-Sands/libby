@@ -371,7 +371,9 @@ async function applyWorldEditIn(
   for (const page of planned.pages.filter((p) => p.removed && p.id !== null)) {
     // A page merged into one the same edit merges on goes straight to the
     // page kept, since the one in between is deleted.
-    const intoId = ids.get(finalMergeTarget(planned.pages, page)!.slug)!;
+    const into = finalMergeTarget(planned.pages, page);
+    if (!into) throw new Error(`Merged page ${page.slug} has no page left to merge into`);
+    const intoId = ids.get(into.slug)!;
     const fromId = page.id!;
     const row = rows.find((r) => r.id === fromId)!;
     const intoRow = rows.find((r) => r.id === intoId);

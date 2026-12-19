@@ -15,9 +15,9 @@ import type { WorldUpdate } from "./world.ts";
 
 // A page's history orders world updates, hand edits and their undos by the
 // database's clock. The timestamp columns hold UTC, so these tests run with a
-// session time zone that isn't UTC (Newfoundland, UTC-3:30) to show the
-// stamps don't take on the connection's zone.
-const ZONE = "America/St_Johns";
+// session time zone that isn't UTC (India, UTC+5:30 all year, with no
+// daylight saving time) to show the stamps don't take on the connection's zone.
+const ZONE = "Asia/Kolkata";
 
 beforeAll(async () => {
   await db.execute(sql.raw(`alter database ${await currentDatabase()} set timezone = '${ZONE}'`));
@@ -92,8 +92,8 @@ test("history times are right when the session time zone isn't UTC", async () =>
     sql`select current_setting('TimeZone') as zone,
       extract(epoch from clock_timestamp()::timestamp - (clock_timestamp() at time zone 'UTC'))::int as drift`,
   );
-  // Without the conversion, a stamp would land three and a half hours early.
-  expect(zone).toEqual({ zone: ZONE, drift: -3.5 * 60 * 60 });
+  // Without the conversion, a stamp would land five and a half hours late.
+  expect(zone).toEqual({ zone: ZONE, drift: 5.5 * 60 * 60 });
 
   const before = Date.now();
   const slugs = await recordSession("Marla Ven");

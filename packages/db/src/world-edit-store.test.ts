@@ -1,10 +1,9 @@
 import { drizzle } from "drizzle-orm/postgres-js";
-import { getTableConfig } from "drizzle-orm/pg-core";
+import { getTableConfig, PgDialect } from "drizzle-orm/pg-core";
 import { expect, test } from "vitest";
 import * as schema from "./schema.ts";
 import { markWorldEditUndone, purgeExpiredWorldEditProposals } from "./world-edit-store.ts";
 import { utcClockTimestamp } from "./clock.ts";
-import { PgDialect } from "drizzle-orm/pg-core";
 import { WORLD_EDIT_PROPOSAL_TTL_SECONDS } from "./world-edits.ts";
 
 const mock = drizzle.mock({ schema });
