@@ -55,7 +55,14 @@ import {
   startFailedTranscriptionRetry,
   startTranscriptRegeneration,
 } from "./transcription.ts";
-import { nextWorldStep, waitWorldUpdate } from "./world-store.ts";
+import {
+  getWorldUpdateRetry,
+  listFailedWorldUpdates,
+  nextWorldStep,
+  recordWorldUpdate,
+  recordWorldUpdateFailure,
+  waitWorldUpdate,
+} from "./world-store.ts";
 import {
   getFailedRegeneration,
   getPreviousSessionNotes,
@@ -1036,6 +1043,119 @@ describe("telling the /start channel about a later run", () => {
     expect(await run(runId)).toMatchObject({
       notificationChannelId: null,
       notificationStatus: null,
+    });
+  });
+});
+
+async function worldUpdateOf(sessionId: string) {
+  const [row] = await db.select().from(worldUpdates).where(eq(worldUpdates.sessionId, sessionId));
+  return row;
+}
+
+describe("a regeneration of a session whose world update failed", () => {
+  const noRecap = { epicMoments: [], openThreads: [], newFaces: [] };
+  const noPages = { pages: [], possibleDuplicates: [], nameCorrections: [], epicMoments: [] };
+
+  // A finished session whose world update gave up.
+  async function failedWorldSession(): Promise<RecordingFixture> {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    await recordWorldUpdateFailure(recording.campaignId, recording.sessionId, "model fell over", 1);
+    expect(await getWorldUpdateRetry(recording.sessionId)).toBe("available");
+    return recording;
+  }
+
+  it("puts the world update back in the chain, read from the new ledger, and applies it", async () => {
+    const recording = await failedWorldSession();
+
+    await finishRun(await startInferenceRegeneration(recording.sessionId), "second");
+
+    expect(await worldUpdateOf(recording.sessionId)).toMatchObject({
+      status: "pending",
+      attempts: 0,
+      error: null,
+    });
+    expect(await jobs(JOB_QUEUES.updateCampaignWorld)).toMatchObject([
+      { data: { campaignId: recording.campaignId } },
+    ]);
+    expect(await listFailedWorldUpdates()).toEqual([]);
+    expect(await nextWorldStep(recording.campaignId)).toMatchObject({
+      kind: "next",
+      sessionId: recording.sessionId,
+      ledgerArtifact: { objectKey: "artifacts/second-ledger.json" },
+    });
+    expect(
+      await recordWorldUpdate(recording.campaignId, recording.sessionId, noPages, noRecap, []),
+    ).toBe(true);
+    expect(await worldUpdateOf(recording.sessionId)).toMatchObject({ status: "done" });
+  });
+
+  it("does the same after a re-transcription", async () => {
+    const recording = await failedWorldSession();
+    const runId = await startTranscriptRegeneration(
+      recording.sessionId,
+      await getAudioSegmentRefs(recording.sessionId),
+    );
+    await transcribeClip(recording.sessionId, "clip-1");
+
+    await finishRun(runId, "second");
+
+    expect(await worldUpdateOf(recording.sessionId)).toMatchObject({ status: "pending" });
+    expect(await nextWorldStep(recording.campaignId)).toMatchObject({
+      kind: "next",
+      sessionId: recording.sessionId,
+      ledgerArtifact: { objectKey: "artifacts/second-ledger.json" },
+    });
+  });
+
+  it("leaves it failed and listed once a later session has been applied", async () => {
+    const recording = await failedWorldSession();
+    const later = await laterSessionIn(recording);
+    await db
+      .update(sessions)
+      .set({ status: "done", activeRunId: null })
+      .where(eq(sessions.id, later));
+    expect(await recordWorldUpdate(recording.campaignId, later, noPages, noRecap, [])).toBe(true);
+
+    await finishRun(await startInferenceRegeneration(recording.sessionId), "second");
+
+    expect(await worldUpdateOf(recording.sessionId)).toMatchObject({
+      status: "failed",
+      error: "model fell over",
+    });
+    expect(await listFailedWorldUpdates()).toMatchObject([
+      { sessionId: recording.sessionId, retry: "later-sessions" },
+    ]);
+    expect(await jobs(JOB_QUEUES.updateCampaignWorld)).toEqual([]);
+  });
+
+  it("leaves a world update that did not fail as it was", async () => {
+    const recording = await aggregatingSession();
+    await finishRun(recording.runId, "first");
+    expect(
+      await recordWorldUpdate(recording.campaignId, recording.sessionId, noPages, noRecap, []),
+    ).toBe(true);
+    const before = await worldUpdateOf(recording.sessionId);
+
+    await finishRun(await startInferenceRegeneration(recording.sessionId), "second");
+
+    expect(await worldUpdateOf(recording.sessionId)).toEqual(before);
+    expect(await jobs(JOB_QUEUES.updateCampaignWorld)).toEqual([]);
+  });
+
+  it("queues it once when the completion is redelivered", async () => {
+    const recording = await failedWorldSession();
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    await finishRun(runId, "second");
+    expect(await completeProcessingRun(runId)).toBe(false);
+    // A later regeneration finds the update pending, not failed.
+    await finishRun(await startInferenceRegeneration(recording.sessionId), "third");
+
+    expect(await jobs(JOB_QUEUES.updateCampaignWorld)).toHaveLength(1);
+    expect(await worldUpdateOf(recording.sessionId)).toMatchObject({
+      status: "pending",
+      attempts: 0,
     });
   });
 });

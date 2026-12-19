@@ -414,28 +414,56 @@ export async function retryWorldUpdate(sessionId: string): Promise<RetryWorldUpd
     // Under the world lock, no later session can be applied between the check
     // and the reset.
     await lockWorld(tx, current.campaignId);
-    const [row] = await tx
-      .select({ status: worldUpdates.status, retry: worldUpdateRetry })
-      .from(worldUpdates)
-      .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
-      .where(eq(worldUpdates.sessionId, sessionId));
-    if (row?.status !== "failed") return { kind: "not-failed" };
-    if (row.retry !== "available") return { kind: row.retry };
-    await tx
-      .update(worldUpdates)
-      .set({
-        status: "pending",
-        attempts: 0,
-        error: null,
-        waitingFor: null,
-        waitingSince: null,
-        updatedAt: new Date(),
-      })
-      .where(eq(worldUpdates.sessionId, sessionId));
-    // The queue keeps one world job per campaign, so this never runs two.
-    await enqueueWorldUpdate({ campaignId: current.campaignId }, 0, tx);
-    return { kind: "queued", campaignId: current.campaignId };
+    return requeueFailedWorldUpdate(tx, sessionId, current.campaignId);
   });
+}
+
+// The campaign of a session whose world update failed, or null. A run that
+// publishes calls this first, so it can take the world lock before it locks
+// the session row, the same order hand edits lock them in.
+export async function failedWorldUpdateCampaign(
+  tx: DatabaseTransaction,
+  sessionId: string,
+): Promise<string | null> {
+  const [row] = await tx
+    .select({ campaignId: worldUpdates.campaignId })
+    .from(worldUpdates)
+    .where(and(eq(worldUpdates.sessionId, sessionId), eq(worldUpdates.status, "failed")));
+  return row?.campaignId ?? null;
+}
+
+// The reset itself, under the world lock the caller holds: resets the failed
+// update only while worldUpdateRetry says "available", and enqueues the
+// campaign's world job in the same transaction. A run that publishes new
+// results for the session calls it too (completeProcessingRun), so the world
+// reads the new ledger and recap without an admin retrying by hand. The reset
+// happens once: a second call finds the update pending and changes nothing.
+export async function requeueFailedWorldUpdate(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  campaignId: string,
+): Promise<RetryWorldUpdateResult> {
+  const [row] = await tx
+    .select({ status: worldUpdates.status, retry: worldUpdateRetry })
+    .from(worldUpdates)
+    .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
+    .where(eq(worldUpdates.sessionId, sessionId));
+  if (row?.status !== "failed") return { kind: "not-failed" };
+  if (row.retry !== "available") return { kind: row.retry };
+  await tx
+    .update(worldUpdates)
+    .set({
+      status: "pending",
+      attempts: 0,
+      error: null,
+      waitingFor: null,
+      waitingSince: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(worldUpdates.sessionId, sessionId));
+  // The queue keeps one world job per campaign, so this never runs two.
+  await enqueueWorldUpdate({ campaignId }, 0, tx);
+  return { kind: "queued", campaignId };
 }
 
 export interface FailedWorldUpdate {

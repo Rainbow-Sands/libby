@@ -25,6 +25,7 @@ import { laterRunNotification } from "./run-notification.ts";
 import { laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { failedWorldUpdateCampaign, lockWorld, requeueFailedWorldUpdate } from "./world-store.ts";
 
 function toArtifactRef(
   artifact: typeof sessionArtifacts.$inferSelect | undefined,
@@ -269,6 +270,12 @@ export async function completeProcessingRun(runId: string): Promise<boolean> {
       .for("update");
     if (!run || !["aggregating", "summarizing", "titling"].includes(run.status)) return false;
 
+    // A session whose world update failed gets it back once this run has
+    // published, read from the new ledger and recap. The world lock comes
+    // before the session row, as in hand edits, so the two cannot deadlock.
+    const failedWorldCampaign = await failedWorldUpdateCampaign(tx, run.sessionId);
+    if (failedWorldCampaign) await lockWorld(tx, failedWorldCampaign);
+
     const generatedArtifacts = await tx
       .select({ kind: sessionArtifacts.kind })
       .from(sessionArtifacts)
@@ -325,6 +332,11 @@ export async function completeProcessingRun(runId: string): Promise<boolean> {
         finishedAt: new Date(),
       })
       .where(eq(processingRuns.id, runId));
+    // Only while no later session has been applied, as an admin's retry;
+    // otherwise it stays failed and listed for a rebuild.
+    if (failedWorldCampaign) {
+      await requeueFailedWorldUpdate(tx, run.sessionId, failedWorldCampaign);
+    }
     return true;
   });
 }

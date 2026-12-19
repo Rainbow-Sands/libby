@@ -150,6 +150,12 @@ update, then re-enqueues itself until none remain:
   session itself is not `done`. `recordWorldUpdate` writes nothing when an
   earlier session became eligible while it was being written (a retry during
   a later session's update), and the chain re-reads the world.
+- A regeneration, re-transcription or failed-clip retry that completes
+  does the same retry by itself, in `completeProcessingRun`'s transaction
+  (`requeueFailedWorldUpdate`), under the same rule. The chain then reads the
+  run's new ledger and recap. Once a later session is applied, the update
+  stays failed and listed. The run takes the world lock before the session
+  row, as hand edits do.
 
 ### Recap links
 
