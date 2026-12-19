@@ -226,6 +226,12 @@ export {
   type SessionProblem,
 } from "./session-problems.ts";
 export {
+  restartStuckRun,
+  stopLostRecording,
+  type LostRecordingStop,
+  type StuckRunRestart,
+} from "./stuck-runs.ts";
+export {
   summarizeTranscriptGaps,
   type TranscriptGapClip,
   type TranscriptGapSummary,

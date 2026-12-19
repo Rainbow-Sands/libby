@@ -20,6 +20,8 @@ const db = vi.hoisted(() => ({
   markWorldUpdateHandled: vi.fn(),
   reopenSessionProblem: vi.fn(),
   reopenWorldUpdate: vi.fn(),
+  restartStuckRun: vi.fn(),
+  stopLostRecording: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({ requestWorldUpdateRetry: vi.fn() }));
 
@@ -100,6 +102,7 @@ describe("admin failures page", () => {
       runKind: "recording",
       sessionId: "s1",
       sessionTitle: "A",
+      sessionNumber: 1,
       sessionStatus: "failed",
       sessionStartedAt: new Date(),
       campaignId: "c1",
@@ -134,7 +137,8 @@ describe("sessions on hold for the AI settings", () => {
     sessionId: "s2",
     sessionTitle: null,
     sessionStatus: "transcribing",
-    sessionStartedAt: new Date("2026-12-18T01:00:00Z"),
+    sessionStartedAt: new Date("2026-12-18T15:00:00Z"),
+    sessionNumber: 2,
     campaignId: "c1",
     campaignName: "C",
     reason: "transcription_refused",
@@ -158,6 +162,7 @@ describe("sessions on hold for the AI settings", () => {
       fixHref: "/admin/ai",
       retry: null,
       reason: expect.stringMatching(/^Libby can't transcribe this session yet/),
+      session: { title: null, number: 2, startedAt: new Date("2026-12-18T15:00:00Z") },
     });
     expect(page.counts.open).toBe(1);
   });
@@ -266,7 +271,7 @@ describe("sessions on hold for the AI settings", () => {
       problems: { kind: string; sessionId: string; fixHref: string | null }[];
       outages: {
         outages: { providerName: string; startedAt: Date; reason: string; nextCheck: unknown }[];
-        held: { sessionTitle: string; step: string }[];
+        held: { session: { title: string | null }; step: string }[];
       };
       counts: { open: number; all: number };
     };
@@ -454,7 +459,7 @@ describe("failed world updates", () => {
   type View = {
     key: string;
     kind: string;
-    sessionTitle: string;
+    session: { title: string | null };
     reason: string;
     step: string;
     worldRetry: boolean;
@@ -480,7 +485,7 @@ describe("failed world updates", () => {
     const available = byKey.get(`world:${update.sessionId}`)!;
     expect(available).toMatchObject({
       kind: "world",
-      sessionTitle: "Dec 10",
+      session: { title: null, startedAt: update.sessionStartedAt },
       step: "Updating the world",
       worldRetry: true,
       fixHref: null,
@@ -578,7 +583,7 @@ describe("failed world updates", () => {
     worker.requestWorldUpdateRetry.mockResolvedValueOnce({ kind: "queued", campaignId: "c1" });
     expect(await actions.retryWorldUpdate(event(ADMIN, form))).toMatchObject({
       worldRetried: update.sessionId,
-      notice: expect.stringMatching(/^Libby put the world update back in line\./),
+      message: expect.stringMatching(/^Libby put the world update back in line\./),
     });
     expect(worker.requestWorldUpdateRetry).toHaveBeenCalledWith(update.sessionId);
 
@@ -602,5 +607,58 @@ describe("failed world updates", () => {
       status: number;
     };
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("stuck session retries", () => {
+  const form = { runId: RUN, lastProgress: "1797600000000" };
+
+  it("are refused to everyone but a site admin, before touching the session", async () => {
+    expect((await outcome(() => actions.restartStuck(event(DM, form)))).status).toBe(403);
+    expect((await outcome(() => actions.restartStuck(event(null, form)))).status).toBe(401);
+    expect((await outcome(() => actions.stopRecording(event(DM, form)))).status).toBe(403);
+    expect((await outcome(() => actions.stopRecording(event(null, form)))).status).toBe(401);
+    expect(db.restartStuckRun).not.toHaveBeenCalled();
+    expect(db.stopLostRecording).not.toHaveBeenCalled();
+  });
+
+  it("restarts the step with the progress the page showed", async () => {
+    db.restartStuckRun.mockResolvedValue({ kind: "restarted", step: "recapping" });
+    const result = await actions.restartStuck(event(ADMIN, form));
+    expect(db.restartStuckRun).toHaveBeenCalledWith(RUN, 1797600000000);
+    expect(result).toMatchObject({ restarted: `stuck:${RUN}` });
+  });
+
+  it("refuses a run that moved or still has a live job", async () => {
+    db.restartStuckRun.mockResolvedValue({ kind: "moved" });
+    expect((await outcome(() => actions.restartStuck(event(ADMIN, form)))).status).toBe(409);
+    db.restartStuckRun.mockResolvedValue({ kind: "live-job" });
+    const live = (await actions.restartStuck(event(ADMIN, form))) as {
+      status: number;
+      data: { message: string };
+    };
+    expect(live.status).toBe(409);
+    expect(live.data.message).toMatch(/^Libby still has a job queued or running/);
+    expect(live.data.message).not.toMatch(/admin|Libby team|notified/i);
+  });
+
+  it("rejects a missing or malformed progress time", async () => {
+    for (const lastProgress of ["", "soon", "-5"]) {
+      const result = await outcome(() =>
+        actions.restartStuck(event(ADMIN, { runId: RUN, lastProgress })),
+      );
+      expect(result.status).toBe(400);
+    }
+    expect(db.restartStuckRun).not.toHaveBeenCalled();
+  });
+
+  it("stops a lost recording, or leaves one that may still be recording", async () => {
+    db.stopLostRecording.mockResolvedValue({ kind: "stopped" });
+    expect(await actions.stopRecording(event(ADMIN, form))).toMatchObject({
+      restarted: `stuck:${RUN}`,
+    });
+    expect(db.stopLostRecording).toHaveBeenCalledWith(RUN);
+    db.stopLostRecording.mockResolvedValue({ kind: "still-recording" });
+    expect((await outcome(() => actions.stopRecording(event(ADMIN, form)))).status).toBe(409);
   });
 });

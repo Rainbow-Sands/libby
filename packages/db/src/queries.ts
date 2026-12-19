@@ -513,6 +513,8 @@ export interface AiSettingsWait {
   sessionTitle: string | null;
   sessionStatus: SessionStatus;
   sessionStartedAt: Date;
+  // The session's place in its campaign, oldest first, for untitled sessions.
+  sessionNumber: number;
   campaignId: string;
   campaignName: string;
   reason: AiWaitReason;
@@ -526,6 +528,14 @@ export interface AiSettingsWait {
   since: Date | null;
 }
 
+// A session's place in its campaign, oldest first: the number the campaign
+// page and listWorldSessions give it.
+function sessionNumber() {
+  return sql<number>`(select count(*)::int from ${sessions} earlier
+    where earlier.campaign_id = ${sessions.campaignId}
+      and (earlier.started_at, earlier.id) <= (${sessions.startedAt}, ${sessions.id}))`;
+}
+
 // Every session Libby is holding, for the AI settings, a provider outage or a
 // busy provider, oldest wait first, for an admin failures view.
 export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
@@ -536,6 +546,7 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
         sessionTitle: sessions.title,
         sessionStatus: sessions.status,
         sessionStartedAt: sessions.startedAt,
+        sessionNumber: sessionNumber(),
         campaignId: campaigns.id,
         campaignName: campaigns.name,
         reason: processingRuns.waitingFor,
@@ -552,6 +563,7 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
         sessionTitle: sessions.title,
         sessionStatus: sessions.status,
         sessionStartedAt: sessions.startedAt,
+        sessionNumber: sessionNumber(),
         campaignId: campaigns.id,
         campaignName: campaigns.name,
         reason: worldUpdates.waitingFor,

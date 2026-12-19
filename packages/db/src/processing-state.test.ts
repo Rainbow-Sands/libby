@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateTranscriptionBarrier,
   failureNoticeJobId,
+  stuckRunRetryJobId,
   summarizeTranscriptGaps,
   waitingRunJobId,
   type SegmentProcessingState,
@@ -99,6 +100,17 @@ describe("failure notice job id", () => {
     expect(failureNoticeJobId(runId)).toBe(id);
     expect(id).not.toBe(runId);
     expect(failureNoticeJobId("6f1c2a7e-3b0d-4c8e-9a51-2d7f0b8e4c14")).not.toBe(id);
+  });
+});
+
+describe("stuck run retry job id", () => {
+  it("is the same for the same progress seen, so a double submit queues one job", () => {
+    const runId = "6f1c2a7e-3b0d-4c8e-9a51-2d7f0b8e4c13";
+    const id = stuckRunRetryJobId(runId, 1797600000000.25);
+    expect(stuckRunRetryJobId(runId, 1797600000000)).toBe(id);
+    expect(id).not.toBe(runId);
+    expect(id).not.toBe(failureNoticeJobId(runId));
+    expect(stuckRunRetryJobId(runId, 1797600060000)).not.toBe(id);
   });
 });
 

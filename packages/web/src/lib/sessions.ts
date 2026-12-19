@@ -217,14 +217,14 @@ export function recapEmptyText(status: SessionStatus, failureShown = false): str
 // the date when its number is unknown). Used everywhere a session is listed or
 // headed, so an untitled session reads the same in each place. Pages pass
 // `readerTimeZone()` so the date is the reader's day.
-export function sessionTitle(
-  session: {
-    title: string | null;
-    number?: number | null;
-    startedAt: Date | string | number;
-  },
-  timeZone?: string,
-): string {
+// What a session is named by: its title, or its number and date.
+export interface SessionName {
+  title: string | null;
+  number?: number | null;
+  startedAt: Date | string | number;
+}
+
+export function sessionTitle(session: SessionName, timeZone?: string): string {
   if (session.title) return session.title;
   const date = formatDate(session.startedAt, "dayMonth", timeZone);
   return session.number ? `Session ${session.number} · ${date}` : date;

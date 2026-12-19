@@ -39,6 +39,9 @@ export interface SessionProblem {
   runKind: ProcessingRunKind;
   sessionId: string;
   sessionTitle: string | null;
+  // The session's place in its campaign, oldest first (the number the
+  // campaign page shows), for untitled sessions.
+  sessionNumber: number;
   sessionStatus: SessionStatus;
   sessionStartedAt: Date;
   campaignId: string;
@@ -70,6 +73,7 @@ interface ProblemRow extends Record<string, unknown> {
   run_kind: ProcessingRunKind;
   session_id: string;
   session_title: string | null;
+  session_number: number;
   session_status: SessionStatus;
   started_ms: number;
   campaign_id: string;
@@ -156,6 +160,9 @@ function problemsQuery(options: { openOnly: boolean }) {
     )
     select p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
       ${s.title} as session_title, ${s.status} as session_status,
+      (select count(*)::int from ${s} earlier
+        where earlier.campaign_id = ${s.campaignId}
+          and (earlier.started_at, earlier.id) <= (${s.startedAt}, ${s.id})) as session_number,
       ${epochMs(s.startedAt)} as started_ms,
       ${campaigns.id} as campaign_id, ${campaigns.name} as campaign_name,
       ${epochMs(sql`p.at`)} as at_ms, p.step, ${r.error} as error,
@@ -199,6 +206,7 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     runKind: row.run_kind,
     sessionId: row.session_id,
     sessionTitle: row.session_title,
+    sessionNumber: row.session_number,
     sessionStatus: row.session_status,
     sessionStartedAt: new Date(row.started_ms),
     campaignId: row.campaign_id,

@@ -12,6 +12,8 @@ import {
   markWorldUpdateHandled,
   reopenSessionProblem,
   reopenWorldUpdate,
+  restartStuckRun,
+  stopLostRecording,
   type SessionProblemKind,
 } from "@rainbot/db";
 import { requestWorldUpdateRetry } from "@rainbot/worker";
@@ -98,7 +100,51 @@ function keyOf(key: ProblemKey): string {
   return key.kind === "world" ? `world:${key.sessionId}` : `${key.kind}:${key.runId}`;
 }
 
+// The run a stuck retry is for and the last progress the page showed, which
+// the retry only acts on while it is still the run's newest change.
+function stuckKey(formData: FormData): { runId: string; lastProgress: number } | null {
+  const runId = String(formData.get("runId") ?? "");
+  const lastProgress = Number(formData.get("lastProgress"));
+  if (!/^[0-9a-f-]{36}$/i.test(runId)) return null;
+  if (!Number.isFinite(lastProgress) || lastProgress <= 0) return null;
+  return { runId, lastProgress };
+}
+
+const MOVED_MESSAGE =
+  "That session has moved on since this page loaded, so Libby left it alone. Reload to see where it is now.";
+
 export const actions: Actions = {
+  restartStuck: async ({ request, locals }) => {
+    await requireAdmin(locals.user);
+    const key = stuckKey(await request.formData());
+    if (!key) return fail(400, { message: "That problem couldn't be found." });
+    const result = await restartStuckRun(key.runId, key.lastProgress);
+    if (result.kind === "moved") return fail(409, { message: MOVED_MESSAGE });
+    if (result.kind === "live-job") {
+      return fail(409, {
+        message:
+          "Libby still has a job queued or running for that session, so it wasn't queued again. If it stays stuck, the worker may not be running.",
+      });
+    }
+    return { restarted: `stuck:${key.runId}`, message: "Libby picked that session up again." };
+  },
+  stopRecording: async ({ request, locals }) => {
+    await requireAdmin(locals.user);
+    const key = stuckKey(await request.formData());
+    if (!key) return fail(400, { message: "That problem couldn't be found." });
+    const result = await stopLostRecording(key.runId);
+    if (result.kind === "moved") return fail(409, { message: MOVED_MESSAGE });
+    if (result.kind === "still-recording") {
+      return fail(409, {
+        message:
+          "Libby saved a clip for that session in the last 2 hours, so it may still be recording. It was left running.",
+      });
+    }
+    return {
+      restarted: `stuck:${key.runId}`,
+      message: "Libby stopped that recording and is writing it up from the saved clips.",
+    };
+  },
   handle: async ({ request, locals }) => {
     const userId = await requireAdmin(locals.user);
     const key = problemKey(await request.formData());
@@ -128,7 +174,7 @@ export const actions: Actions = {
       case "queued":
         return {
           worldRetried: sessionId,
-          notice:
+          message:
             "Libby put the world update back in line. It comes off this list now, and comes back if it fails again.",
         };
       case "later-sessions":

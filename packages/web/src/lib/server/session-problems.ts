@@ -5,7 +5,7 @@ import type {
   SessionProblem,
 } from "@rainbot/db";
 import type { AiBusyView, AiOutageView } from "./ai-outages";
-import { sessionTitle, sessionWaitNotice } from "$lib/sessions";
+import { sessionTitle, sessionWaitNotice, type SessionName } from "$lib/sessions";
 import {
   CLIP_TRANSCRIPTION_FIX,
   describeSessionFailure,
@@ -25,9 +25,18 @@ import {
 // without lost clips", and stuck runs their own actions.
 
 export interface ProblemRetry {
-  // The session page's form action the button posts to.
-  action: "retryFailedTranscriptions" | "regenerate" | "regenerateTranscript";
-  label: "Run again" | "Finish without lost clips";
+  // The form action the retry posts to: one of the session page's own
+  // retries, or for a stuck session one of the failures page's.
+  action:
+    | "retryFailedTranscriptions"
+    | "regenerate"
+    | "regenerateTranscript"
+    | "restartStuck"
+    | "stopRecording";
+  formAction: string;
+  // Hidden fields the action needs.
+  fields: Record<string, string>;
+  label: string;
   confirm: string;
 }
 
@@ -41,7 +50,9 @@ export interface ProblemView {
   campaignId: string;
   campaignName: string;
   sessionId: string;
-  sessionTitle: string;
+  // What the page names the session by, with sessionTitle in the reader's
+  // time zone (an untitled session's name is a date).
+  session: SessionName;
   sessionHref: string;
   sessionStartedAt: Date;
   at: Date;
@@ -128,6 +139,31 @@ function problemReason(
   }
 }
 
+// A stuck session is still marked as processing, so the session page refuses
+// its retries. The failures page has its own: queue a stalled step again, or
+// close a recording the bot lost and process what it saved. Both post the
+// last progress the page showed, and the server refuses if the run has moved
+// since or a job for it is still alive.
+function stuckRetry(problem: SessionProblem, title: string): ProblemRetry {
+  const fields = { runId: problem.runId, lastProgress: String(problem.at.getTime()) };
+  if (problem.step === "recording" || problem.step === "closing") {
+    return {
+      action: "stopRecording",
+      formAction: "?/stopRecording",
+      fields,
+      label: "Stop and process what was saved",
+      confirm: `Stop recording "${title}" and write its transcript and recap from the clips already saved? Clips that never finished saving become gaps.`,
+    };
+  }
+  return {
+    action: "restartStuck",
+    formAction: "?/restartStuck",
+    fields,
+    label: "Restart this step",
+    confirm: `Queue "${title}" again from ${stepLabel(problem).toLowerCase()}? This is refused if a job for it is still queued or running.`,
+  };
+}
+
 // Same choice as the session page's failure panel: finish without clips
 // whose audio was lost when that is all that's wrong, else one "Run again"
 // that transcribes the failed clips again, reruns from the transcript, or
@@ -136,13 +172,19 @@ function problemReason(
 function problemRetry(
   problem: SessionProblem,
   failure: SessionFailureReason | null,
+  title: string,
 ): ProblemRetry | null {
-  if (problem.kind === "stuck") return null;
-  const session = `"${problem.sessionTitle ?? "this session"}"`;
+  if (problem.kind === "stuck") return stuckRetry(problem, title);
+  const sessionAction = (action: ProblemRetry["action"]) => ({
+    action,
+    formAction: `/campaigns/${problem.campaignId}/sessions/${problem.sessionId}?/${action}`,
+    fields: {},
+  });
+  const session = `"${title}"`;
   if (problem.failedClips > 0) {
     const clips = plural(problem.failedClips, "failed clip", "failed clips");
     return {
-      action: "retryFailedTranscriptions",
+      ...sessionAction("retryFailedTranscriptions"),
       label: "Run again",
       confirm: `Re-transcribe ${clips} in ${session} and rewrite its recap and title?`,
     };
@@ -150,20 +192,20 @@ function problemRetry(
   if (problem.kind === "partial" || !failure?.recoverable) return null;
   if (problem.lostClips > 0 && problem.transcribedClips > 0 && !problem.hasTranscript) {
     return {
-      action: "retryFailedTranscriptions",
+      ...sessionAction("retryFailedTranscriptions"),
       label: "Finish without lost clips",
       confirm: `Some clips of ${session} were never saved. Write its recap and title without them?`,
     };
   }
   if (problem.hasTranscript) {
     return {
-      action: "regenerate",
+      ...sessionAction("regenerate"),
       label: "Run again",
       confirm: `Rewrite the recap and title of ${session} from its transcript?`,
     };
   }
   return {
-    action: "regenerateTranscript",
+    ...sessionAction("regenerateTranscript"),
     label: "Run again",
     confirm: `Re-transcribe every saved clip of ${session} and rewrite its recap and title?`,
   };
@@ -177,6 +219,14 @@ function problemFix(problem: SessionProblem, failure: SessionFailureReason | nul
 }
 
 export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
+  const session = {
+    title: problem.sessionTitle,
+    number: problem.sessionNumber,
+    startedAt: problem.sessionStartedAt,
+  };
+  // Confirm messages are written here, so they date an untitled session in
+  // the server's zone; the page's own heading uses the reader's.
+  const title = sessionTitle(session);
   const failure =
     problem.kind === "failed"
       ? describeSessionFailure(problem.error, { retryableClips: problem.failedClips })
@@ -188,14 +238,14 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
     campaignId: problem.campaignId,
     campaignName: problem.campaignName,
     sessionId: problem.sessionId,
-    sessionTitle: problem.sessionTitle ?? "Untitled session",
+    session,
     sessionHref: `/campaigns/${problem.campaignId}/sessions/${problem.sessionId}`,
     sessionStartedAt: problem.sessionStartedAt,
     at: problem.at,
     step: problem.kind === "partial" ? "Transcribing" : stepLabel(problem),
     reason: problemReason(problem, failure, now),
     error: problem.error,
-    retry: problemRetry(problem, failure),
+    retry: problemRetry(problem, failure, title),
     worldRetry: false,
     fix: problemFix(problem, failure),
     fixHref: null,
@@ -235,7 +285,11 @@ export function toHoldView(wait: AiSettingsWait, now: Date): ProblemView {
     campaignId: wait.campaignId,
     campaignName: wait.campaignName,
     sessionId: wait.sessionId,
-    sessionTitle: wait.sessionTitle ?? "Untitled session",
+    session: {
+      title: wait.sessionTitle,
+      number: wait.sessionNumber,
+      startedAt: wait.sessionStartedAt,
+    },
     sessionHref: `/campaigns/${wait.campaignId}/sessions/${wait.sessionId}`,
     sessionStartedAt: wait.sessionStartedAt,
     at: wait.since ?? now,
@@ -281,7 +335,7 @@ export function toWorldUpdateView(
     campaignId: update.campaignId,
     campaignName: update.campaignName,
     sessionId: update.sessionId,
-    sessionTitle: sessionTitle({ title: update.sessionTitle, startedAt: update.sessionStartedAt }),
+    session: { title: update.sessionTitle, startedAt: update.sessionStartedAt },
     sessionHref: `/campaigns/${update.campaignId}/sessions/${update.sessionId}`,
     sessionStartedAt: update.sessionStartedAt,
     at: update.failedAt,
@@ -368,7 +422,7 @@ export interface OutageView extends AiOutageView {
 export interface OutageHoldView {
   key: string;
   campaignName: string;
-  sessionTitle: string;
+  session: SessionName;
   sessionHref: string;
   step: string;
   since: Date;
@@ -405,7 +459,11 @@ function toHeldViews(
     .map((wait) => ({
       key: `${cause}-hold:${wait.stage}:${wait.sessionId}`,
       campaignName: wait.campaignName,
-      sessionTitle: wait.sessionTitle ?? "Untitled session",
+      session: {
+        title: wait.sessionTitle,
+        number: wait.sessionNumber,
+        startedAt: wait.sessionStartedAt,
+      },
       sessionHref: `/campaigns/${wait.campaignId}/sessions/${wait.sessionId}`,
       step: waitStep(wait),
       since: wait.since ?? now,

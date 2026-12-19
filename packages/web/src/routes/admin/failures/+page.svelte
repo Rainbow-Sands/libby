@@ -4,6 +4,8 @@
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import LocalTime from "$lib/components/LocalTime.svelte";
   import { formatDate } from "$lib/dates";
+  import { readerTimeZone } from "$lib/reader-time.svelte";
+  import { sessionTitle } from "$lib/sessions";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -82,10 +84,10 @@
     {/each}
   </nav>
 
-  {#if form?.message}
+  {#if form && (("restarted" in form && form.restarted) || ("worldRetried" in form && form.worldRetried))}
+    <p class="form-ok" role="status">{form.message}</p>
+  {:else if form?.message}
     <p class="form-error" role="alert">{form.message}</p>
-  {:else if form && "notice" in form && form.notice}
-    <p class="form-notice" role="status">{form.notice}</p>
   {/if}
 
   {#if data.outages.outages.length > 0}
@@ -140,7 +142,7 @@
         <ul class="held">
           {#each data.outages.held as hold (hold.key)}
             <li>
-              <a href={hold.sessionHref}>{hold.sessionTitle}</a>
+              <a href={hold.sessionHref}>{sessionTitle(hold.session, readerTimeZone())}</a>
               <span class="muted">· {hold.campaignName} · {hold.step} · waiting since <LocalTime value={hold.since} format={ago} /></span>
             </li>
           {/each}
@@ -200,7 +202,7 @@
         <ul class="held">
           {#each data.outages.busyHeld as hold (hold.key)}
             <li>
-              <a href={hold.sessionHref}>{hold.sessionTitle}</a>
+              <a href={hold.sessionHref}>{sessionTitle(hold.session, readerTimeZone())}</a>
               <span class="muted">· {hold.campaignName} · {hold.step} · waiting since <LocalTime value={hold.since} format={ago} /></span>
             </li>
           {/each}
@@ -236,10 +238,10 @@
             >
           </div>
           <h2>
-            <a href={problem.sessionHref}>{problem.sessionTitle}</a>
+            <a href={problem.sessionHref}>{sessionTitle(problem.session, readerTimeZone())}</a>
           </h2>
           <p class="where muted">
-            {problem.campaignName} · session of <LocalTime value={problem.sessionStartedAt} format="dayMonth" />
+            {problem.campaignName} · started <LocalTime value={problem.sessionStartedAt} />
             {#if problem.step}· <span class="step">Step: {problem.step}</span>{/if}
           </p>
           <p class="reason">{problem.reason}</p>
@@ -266,7 +268,7 @@
                 method="POST"
                 action="?/retryWorldUpdate"
                 use:enhance={confirmEnhanced(
-                  `Add "${problem.sessionTitle}" to ${problem.campaignName}'s world again?`,
+                  `Add "${sessionTitle(problem.session, readerTimeZone())}" to ${problem.campaignName}'s world again?`,
                 )}
               >
                 <input type="hidden" name="sessionId" value={problem.sessionId} />
@@ -277,9 +279,12 @@
               <form
                 class="primary"
                 method="POST"
-                action="{problem.sessionHref}?/{problem.retry.action}"
+                action={problem.retry.formAction}
                 onsubmit={confirmRetry(problem.retry.confirm)}
               >
+                {#each Object.entries(problem.retry.fields) as [name, value] (name)}
+                  <input type="hidden" {name} {value} />
+                {/each}
                 <button class="btn" type="submit">{problem.retry.label}</button>
               </form>
             {/if}
@@ -313,6 +318,9 @@
 </div>
 
 <style>
+  .form-ok {
+    color: var(--ok);
+  }
   .views {
     display: flex;
     flex-wrap: wrap;
@@ -403,13 +411,6 @@
   .kind-world .kind {
     color: var(--accent-bright);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
-  }
-  .form-notice {
-    margin: 0 0 1rem;
-    padding: 0.5rem 0.75rem;
-    border-left: 3px solid var(--ok);
-    background: var(--ok-soft);
-    border-radius: 4px;
   }
   .problem.handled {
     border-left-color: var(--edge);

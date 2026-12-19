@@ -44,6 +44,7 @@ function wait(reason: AiSettingsWait["reason"], campaignId = HARBOUR): AiSetting
     stage: "run",
     sessionId: crypto.randomUUID(),
     sessionTitle: null,
+    sessionNumber: 1,
     sessionStatus: "transcribing",
     sessionStartedAt: startedAt,
     campaignId,

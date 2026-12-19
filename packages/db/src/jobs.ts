@@ -304,6 +304,55 @@ export async function enqueueJob(
   }
 }
 
+// A job is still alive while it waits to start or retry, or while it runs and
+// its worker keeps beating. An active job whose heartbeat has lapsed belongs to
+// a worker that died: pg-boss fails it once a supervising worker runs.
+export function isLiveJob(
+  job: {
+    state: string;
+    heartbeatOn: Date | null;
+    heartbeatSeconds: number | null;
+    startedOn: Date | null;
+  },
+  now: Date,
+): boolean {
+  if (job.state === "created" || job.state === "retry") return true;
+  if (job.state !== "active") return false;
+  const beat = job.heartbeatOn ?? job.startedOn;
+  if (!beat || !job.heartbeatSeconds) return true;
+  return now.getTime() - new Date(beat).getTime() < 2 * job.heartbeatSeconds * 1000;
+}
+
+export interface RunJobs {
+  // Ids of every job pg-boss still keeps for the run, finished or not.
+  ids: Set<string>;
+  // How many of them are still queued, retrying or running.
+  live: number;
+}
+
+// The run's advance and clip jobs, read inside the caller's transaction. Jobs
+// waiting in a dead-letter queue count too: their handler is about to mark the
+// run or clip failed, so starting it again would race it.
+export async function findRunJobs(tx: DrizzleTransactionLike, runId: string): Promise<RunJobs> {
+  const instance = await startJobQueue();
+  const db = fromDrizzle(tx, sql);
+  const jobs = (
+    await Promise.all(
+      [
+        JOB_QUEUES.advanceProcessingRun,
+        JOB_QUEUES.advanceProcessingRunDead,
+        JOB_QUEUES.transcribeSegment,
+        JOB_QUEUES.transcribeSegmentDead,
+      ].map((name) => instance.findJobs(name, { data: { runId }, db })),
+    )
+  ).flat();
+  const now = new Date();
+  return {
+    ids: new Set(jobs.map((job) => job.id)),
+    live: jobs.filter((job) => isLiveJob(job, now)).length,
+  };
+}
+
 // Many jobs in one statement, for loops that would otherwise enqueue one at a
 // time. A job whose id already exists is skipped, as with enqueueJob.
 export async function enqueueJobs(
