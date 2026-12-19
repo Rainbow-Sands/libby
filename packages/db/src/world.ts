@@ -325,6 +325,47 @@ export function retireName(content: WorldPageContent, previous: string, name: st
   else delete content.retired;
 }
 
+// Names a person moved pages away from that the pages themselves don't
+// record: edits made before pages kept `retired` (see retiredNamesFromEdits).
+// Read from the edits each time rather than written into revisions, which are
+// immutable and which an edit's undo restores from its snapshot.
+export interface EarlierRetiredNames {
+  // Wrong spellings of the campaign's spelling fixes, which no page takes.
+  everywhere?: string[];
+  // Names each page, by slug, was renamed away from.
+  bySlug?: Map<string, string[]>;
+}
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(
+        previous[j] + 1,
+        current[j - 1] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+// Whether a session's "revealed" name could just be the old one misheard:
+// spelled within a couple of letters of it, or, unless the old name is a
+// description such as "the Stranger" or "hooded figure", sharing a word with
+// it ("Magister Venn" and "Magister Fen"). Such a reveal waits for a person.
+export function looksLikeRespelling(previous: string, name: string): boolean {
+  const a = nameKey(previous);
+  const b = nameKey(name);
+  if (editDistance(a, b) <= Math.max(2, Math.floor(Math.max(a.length, b.length) / 4))) return true;
+  const description = /^(the|a|an)\s/i.test(previous.trim()) || !/\p{Lu}/u.test(previous);
+  if (description) return false;
+  const words = new Set(a.split(" ").filter((word) => word.length >= 3));
+  return b.split(" ").some((word) => words.has(word));
+}
+
 export function isRemovedName(content: WorldPageContent, name: string): boolean {
   const key = nameKey(name);
   return Boolean(key) && (content.removed?.names ?? []).some((removed) => nameKey(removed) === key);
@@ -400,6 +441,7 @@ export function planWorldUpdate(
   recap: WorldRecap,
   // Slugs no new page may take, such as those of pages merged away.
   takenSlugs: Iterable<string> = [],
+  earlierRetired: EarlierRetiredNames = {},
 ): WorldUpdatePlan {
   const taken = new Set(takenSlugs);
   const bySlug = new Map<string, PlannedPage>();
@@ -521,21 +563,37 @@ export function planWorldUpdate(
     const key = nameKey(name);
     const owner = byName.get(key);
     const claimable = owner === undefined || owner === page;
+    // A reference only means the page in context, so it never becomes its
+    // name; only a person can make it one.
+    const isReference = [...content.references, ...entry.references].some(
+      (reference) => nameKey(reference) === key,
+    );
+    const retiredEarlier =
+      !page.created &&
+      [...(earlierRetired.everywhere ?? []), ...(earlierRetired.bySlug?.get(page.slug) ?? [])].some(
+        (retired) => nameKey(retired) === key,
+      );
     const proposed =
       key !== nameKey(content.name) &&
       claimable &&
+      !isReference &&
+      !retiredEarlier &&
       !isRemovedName(content, name) &&
       !isRetiredName(content, name);
     // Whisper mishears invented names, so an established page only takes a
     // new name when the session reveals its real name or says its current
-    // name (not a shorter form of it) was the mishearing. Otherwise the new
-    // name becomes an alias and a person decides.
+    // name (not a shorter form of it) was the mishearing. The model can call
+    // a mishearing a reveal, so a "revealed" name that looks like a respelling
+    // doesn't count. Otherwise the new name becomes an alias and a person
+    // decides.
     const hadName = [...pageNames(content), ...content.references].some(
       (other) => nameKey(other) === key,
     );
     if (
       proposed &&
-      (page.created || entry.nameRevealed === true || isCorrected(content.name, name))
+      (page.created ||
+        (entry.nameRevealed === true && !looksLikeRespelling(content.name, name)) ||
+        isCorrected(content.name, name))
     ) {
       const previous = content.name;
       content.name = name;

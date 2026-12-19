@@ -345,6 +345,125 @@ test("a revealed name renames the page it was hidden behind", () => {
   expect(renamedByHand.report.proposedRenames).toEqual([]);
 });
 
+test("a page corrected before retired names were kept is never renamed back", () => {
+  // A fix from Magister Fen to Magister Venn, made before pages kept the
+  // names they were respelled away from.
+  const legacy: WorldPageState = {
+    ...venn,
+    content: { ...venn.content, aliases: ["Magistra Ven", "Magister Fen"] },
+  };
+  const backward = (retired: Parameters<typeof planWorldUpdate>[5]) =>
+    planWorldUpdate(
+      [legacy],
+      {
+        ...empty,
+        pages: [
+          entry({
+            page: "magister-venn",
+            name: "Magister Fen",
+            newFacts: [{ text: "Is older than he looks.", at: null }],
+          }),
+        ],
+        nameCorrections: [{ heard: "Magister Venn", canonical: "Magister Fen" }],
+      },
+      "s5",
+      noRecap,
+      [],
+      retired,
+    );
+  expect(backward(undefined).pages[0].content.name).toBe("Magister Fen");
+  for (const retired of [
+    { everywhere: ["Magister Fen"] },
+    { bySlug: new Map([["magister-venn", ["magister fen"]]]) },
+  ]) {
+    const plan = backward(retired);
+    expect(plan.pages[0].content.name).toBe("Magister Venn");
+    expect(plan.report.proposedRenames).toEqual([]);
+  }
+});
+
+test("a reveal that only respells the name renames nothing", () => {
+  const reveal = (page: WorldPageState, name: string) =>
+    planWorldUpdate(
+      [page],
+      {
+        ...empty,
+        pages: [
+          entry({
+            page: page.slug,
+            name,
+            nameRevealed: true,
+            newFacts: [{ text: "Gave her name at last.", at: null }],
+          }),
+        ],
+      },
+      "s5",
+      noRecap,
+    );
+  // A shared word or a near spelling is a mishearing, not a reveal; the new
+  // name waits for a person.
+  for (const name of ["Magister Fen", "Magistr Venn", "Magister Vennick", "Magistor Ven"]) {
+    const plan = reveal(venn, name);
+    expect(plan.pages[0].content.name).toBe("Magister Venn");
+    expect(plan.report.proposedRenames).toEqual([
+      { page: "magister-venn", from: "Magister Venn", to: name },
+    ]);
+  }
+  const named = (name: string) => ({
+    ...venn,
+    slug: "page",
+    content: { ...venn.content, name, aliases: [] },
+  });
+  // A description or a title gives way to the name, even one it shares a word with.
+  expect(reveal(named("Stranger"), "Marla Venn").pages[0].content.name).toBe("Marla Venn");
+  expect(reveal(named("the Captain"), "Captain Marla Venn").pages[0].content.name).toBe(
+    "Captain Marla Venn",
+  );
+  expect(reveal(named("hooded figure"), "Hooded Marla").pages[0].content.name).toBe("Hooded Marla");
+  // Even a description is not renamed to its own near spelling.
+  expect(reveal(named("the Captan"), "The Captain").pages[0].content.name).toBe("the Captan");
+});
+
+test("a reveal never makes one of the page's references its name", () => {
+  const stranger: WorldPageState = {
+    id: "p5",
+    slug: "stranger",
+    kind: "other",
+    content: {
+      ...venn.content,
+      name: "Stranger",
+      aliases: [],
+      references: ["the Captain"],
+      facts: [],
+    },
+  };
+  for (const references of [[], ["the captain"]]) {
+    const plan = planWorldUpdate(
+      [stranger],
+      {
+        ...empty,
+        pages: [
+          entry({
+            page: "stranger",
+            name: "The Captain",
+            nameRevealed: true,
+            references,
+            newFacts: [{ text: "Commands the ship.", at: null }],
+          }),
+        ],
+      },
+      "s5",
+      noRecap,
+    );
+    expect(plan.pages[0].content).toMatchObject({
+      name: "Stranger",
+      aliases: [],
+      references: ["the Captain"],
+    });
+    expect(plan.report.proposedRenames).toEqual([]);
+  }
+});
+
 test("a page that only appeared writes no revision", () => {
   const plan = planWorldUpdate(
     [venn],
