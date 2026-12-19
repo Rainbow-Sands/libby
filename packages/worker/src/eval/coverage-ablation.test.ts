@@ -9,7 +9,7 @@ import { LEDGER_HOUR_TARGET, RECAP_HOUR_TARGET, hourCount, share } from "./cover
 import { loadFixture } from "./fixtures.ts";
 import { readFixtureRun, repeatDirs, scoreRun, type FixtureRun } from "./harness.ts";
 
-const RUN = path.join(import.meta.dirname, "..", "..", "eval", "runs", "long-session-qwen4");
+const RUN = path.join(import.meta.dirname, "..", "..", "eval", "runs", "long-session-qwen4-v2");
 const fixture = loadFixture("drowned-bell");
 const hours = hourCount(fixture.durationSeconds);
 const folders = repeatDirs(RUN, "drowned-bell");

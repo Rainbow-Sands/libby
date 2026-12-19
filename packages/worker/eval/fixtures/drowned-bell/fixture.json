@@ -257,7 +257,13 @@
         "patterns": [
           "captur\\w*[^.]{0,40}rusk",
           "rusk[^.]{0,80}(captured|defeated|surrender\\w*|tied|subdued|on his knees|felled|beaten)",
-          "(defeat\\w*|fell|felled|subdu\\w*|drop\\w*)[^.]{0,30}rusk"
+          "(defeat\\w*|fell|felled|subdu\\w*|drop\\w*)[^.]{0,30}rusk",
+          "rusk (is |was )?down",
+          "rusk[^.]{0,40}(tied|bound)\\b",
+          "\\b(tie|ties|tied|bind|binds|bound)[^.]{0,30}rusk",
+          "hand\\w*[^.]{0,20}rusk[^.]{0,30}(over|to (sergeant|oda|pell))",
+          "rusk[^.]{0,20}(handed|turned) over",
+          "rusk (broke|breaks)\\b"
         ],
         "top": true
       },
@@ -340,7 +346,8 @@
           "riddle[^.]{0,120}(tide|answer\\w*|solv\\w*)",
           "(answer\\w*|solv\\w*)[^.]{0,60}riddle",
           "(answer\\w*|guess\\w*)[^.]{0,40}\\bthe tide\\b",
-          "\\bthe tide\\b[^.]{0,40}(answer|riddle)"
+          "\\bthe tide\\b[^.]{0,40}(answer|riddle)",
+          "riddle[^.]{0,80}(key|trapdoor|cellar)"
         ],
         "top": true
       },

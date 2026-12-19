@@ -3,18 +3,18 @@
   "calls": [
     {
       "stage": "ledger",
-      "seconds": 1262.7,
+      "seconds": 706.7,
       "finishReason": "stop",
-      "inputTokens": 62713,
-      "outputTokens": 20280,
+      "inputTokens": 62610,
+      "outputTokens": 21712,
       "error": null
     },
     {
       "stage": "recap",
-      "seconds": 371.6,
+      "seconds": 361,
       "finishReason": "stop",
-      "inputTokens": 75343,
-      "outputTokens": 4526,
+      "inputTokens": 76527,
+      "outputTokens": 9491,
       "error": null
     }
   ],

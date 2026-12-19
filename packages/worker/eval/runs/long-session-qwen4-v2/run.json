@@ -1,8 +1,8 @@
 {
-  "name": "long-session-qwen4",
-  "createdAt": "2026-12-19T14:34:35.222Z",
+  "name": "long-session-qwen4-v2",
+  "createdAt": "2026-12-19T16:16:37.209Z",
   "git": {
-    "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+    "commit": "7ec4fefbfcfebc7ffa0f4c09fed58dd164129a03",
     "branch": "DanielPower/libby-eval-long-session",
     "dirty": false
   },
@@ -45,7 +45,7 @@
       "repeat": null,
       "prompt": "ad4aa65f9954",
       "model": "qwen4-35b-a3b",
-      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "commit": "7ec4fefbfcfebc7ffa0f4c09fed58dd164129a03",
       "dirty": false
     },
     "recap": {
@@ -53,7 +53,7 @@
       "repeat": null,
       "prompt": "d32b4a9b64c4",
       "model": "qwen4-35b-a3b",
-      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "commit": "7ec4fefbfcfebc7ffa0f4c09fed58dd164129a03",
       "dirty": false
     },
     "title": {
@@ -61,7 +61,7 @@
       "repeat": null,
       "prompt": "864b0558a7b7",
       "model": "qwen4-35b-a3b",
-      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "commit": "7ec4fefbfcfebc7ffa0f4c09fed58dd164129a03",
       "dirty": false
     },
     "world": {
@@ -69,7 +69,7 @@
       "repeat": null,
       "prompt": "4ac206bcbcf5",
       "model": "qwen4-35b-a3b",
-      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "commit": "7ec4fefbfcfebc7ffa0f4c09fed58dd164129a03",
       "dirty": false
     },
     "links": {
@@ -77,7 +77,7 @@
       "repeat": null,
       "prompt": "3c9f7c23bc79",
       "model": "qwen4-35b-a3b",
-      "commit": "23efa0142e7b90ff6f616a00c41722ebef2ddbe2",
+      "commit": "7ec4fefbfcfebc7ffa0f4c09fed58dd164129a03",
       "dirty": false
     }
   },
@@ -86,21 +86,21 @@
       "id": "drowned-bell",
       "repeats": [
         {
-          "seconds": 1637,
+          "seconds": 1702,
           "passed": 11,
           "failed": 2,
           "skipped": 4
         },
         {
-          "seconds": 1759,
-          "passed": 12,
-          "failed": 1,
+          "seconds": 1724,
+          "passed": 10,
+          "failed": 3,
           "skipped": 4
         },
         {
-          "seconds": 1758,
-          "passed": 12,
-          "failed": 1,
+          "seconds": 1070,
+          "passed": 11,
+          "failed": 2,
           "skipped": 4
         }
       ],
@@ -126,7 +126,7 @@
           "of": 3
         },
         "expected-quotes": {
-          "passed": 2,
+          "passed": 0,
           "of": 3
         },
         "at-in-session": {
@@ -134,7 +134,7 @@
           "of": 3
         },
         "recap-length": {
-          "passed": 2,
+          "passed": 1,
           "of": 3
         },
         "title": {
