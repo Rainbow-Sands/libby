@@ -2,12 +2,7 @@ import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
-import {
-  RUN_JOB_QUEUES,
-  SPEAKER_DETECTION_QUEUES,
-  liveRunJobSql,
-  liveWorldJobSql,
-} from "./jobs.ts";
+import { liveWorldJobSql } from "./jobs.ts";
 import { AI_BUSY_WAIT_REASONS, AI_OUTAGE_WAIT_REASONS } from "./domain.ts";
 import type {
   AiWaitReason,
@@ -33,25 +28,19 @@ import {
 } from "./schema.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { laterSessionApplied } from "./world-store.ts";
+import {
+  STUCK_PROCESSING_MS,
+  quietActiveRunSql,
+  readWithoutJit,
+  runActivitySql,
+  runJobAliveSql,
+} from "./stuck-run-check.ts";
 
-// A run that is transcribing or writing the recap but has not moved for this
-// long has stopped: nothing it does takes more than a few minutes between
-// writes (each clip transcribed, each step of the recap).
-//
-// Speaker detection is the exception: it writes nothing while it works, and
-// one attempt may wait on the diarization server for hours (up to
-// AI_DIARIZATION_TIMEOUT_SECONDS, 4 hours by default and 8 at most). So a
-// detecting run counts as stuck only after the same quiet spell with no live
-// speaker-detection job in pg-boss (liveRunJobSql): its worker died, or its
-// job finished or gave up without moving the run on.
-//
-// A run held for the AI settings, an outage or a busy provider is the other
-// exception: it carries on by itself, from a delayed job that wakes it (every
-// few minutes, or after a Retry-After of at most an hour). So it is stuck only
-// after the same quiet spell with no live job for it: its job was lost, and
-// nothing will wake it. Its wait (waiting_for, waiting_since) is left as it
-// is, so the worker's give-up clock (heldTooLong) keeps counting.
-export const STUCK_PROCESSING_MS = 2 * 60 * 60 * 1000;
+// When a run counts as stuck (STUCK_PROCESSING_MS, and the exceptions for
+// speaker detection and held runs) lives in stuck-run-check.ts, shared with
+// the pages players and DMs see.
+export { STUCK_PROCESSING_MS, readWithoutJit };
+
 // A session still recording or closing this long after it started has lost
 // its bot: /stop or an empty channel ends a recording well before this.
 export const STUCK_RECORDING_MS = 12 * 60 * 60 * 1000;
@@ -167,29 +156,14 @@ function problemsQuery(options: { openOnly: boolean }) {
       from ${s}
       join ${r} on ${r.id} = ${s.activeRunId}
       cross join lateral (
-        select greatest(${r.updatedAt}, (
-          select max(${seg.updatedAt}) from ${seg} where ${seg.transcriptionRunId} = ${r.id}
-        )) as at
+        select ${runActivitySql()} as at
       ) activity
-      -- A regeneration of a finished session leaves it done while its run
-      -- works (laterRunSessionStatus), so done counts too. The join already
-      -- needs an active run; saying so lets Postgres start from the few
-      -- sessions that have one (sessions_active_run_idx) rather than read
-      -- every session.
+      -- The join already needs an active run; saying so lets Postgres start
+      -- from the few sessions that have one (sessions_active_run_idx) rather
+      -- than read every session.
       where ${s.activeRunId} is not null
-        and ${s.status} in ('detecting', 'transcribing', 'summarizing', 'done')
-        and ${r.status} not in ('recording', 'done', 'failed')
-        and activity.at < now() - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
-        and not (case
-          -- Speaker detection is quiet while it works: it is stuck only when
-          -- no job is left alive to finish it, held or not.
-          when ${r.status} = 'detecting'
-            then ${liveRunJobSql(r.id, SPEAKER_DETECTION_QUEUES)}
-          -- A run held for the AI settings, an AI service outage or a busy
-          -- provider is on hold, not stuck, while a job is left to wake it.
-          when ${r.waitingFor} is not null then ${liveRunJobSql(r.id, RUN_JOB_QUEUES)}
-          else false
-        end)
+        and ${quietActiveRunSql(sql`activity.at`)}
+        and not ${runJobAliveSql()}
       union all
       select 'stuck', ${s.id}, ${s.activeRunId}, ${s.startedAt}, ${s.status}
       from ${s}
@@ -234,23 +208,6 @@ function problemsQuery(options: { openOnly: boolean }) {
     ${options.openOnly ? sql`where ${handledSessionProblems.runId} is null` : sql``}
     order by p.at desc
   `;
-}
-
-// Runs one of the admin queries below with JIT compilation off. They join
-// many tables and correlated subqueries, so on a large install their planned
-// cost passes Postgres's JIT thresholds, and compiling them took seconds
-// against milliseconds of execution. SET LOCAL needs a transaction and lasts
-// only until it ends, so no other query on the connection is affected. The
-// transaction costs its BEGIN and COMMIT round trips; the SET and the query
-// are sent together (pipelined), so it costs no third.
-export async function readWithoutJit<T extends Record<string, unknown>>(query: SQL): Promise<T[]> {
-  return db.transaction(async (tx) => {
-    const [, rows] = await Promise.all([
-      tx.execute(sql`set local jit = off`),
-      tx.execute<T>(query),
-    ]);
-    return [...rows] as T[];
-  });
 }
 
 // The failures page's problems, as SQL: listSessionProblems runs it, and

@@ -1,0 +1,201 @@
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { db } from "./client.ts";
+import { getCampaignDetail, getSessionDetail, getSessionProgress } from "./queries.ts";
+import {
+  completeProcessingRun,
+  startInferenceRegeneration,
+  storeAggregatedTranscript,
+  storeRunLedger,
+  storeRunRecap,
+  storeRunTitle,
+} from "./processing-runs.ts";
+import { beginClosingSession, finishClosingSession } from "./recording.ts";
+import { processingRuns, sessionSegments } from "./schema.ts";
+import type { SessionRecap } from "./session-notes.ts";
+import { listSessionProblems } from "./session-problems.ts";
+import { createRoomRecordingSession, waitSpeakerDetection } from "./speakers.ts";
+import { LostHoldMemo } from "./stuck-run-check.ts";
+import {
+  artifactWrite,
+  createCampaign,
+  recordClip,
+  startRecording,
+  transcribeClip,
+} from "./testing/fixtures.ts";
+
+// What players and DMs are told about a held session, on every path that
+// tells them: the campaign page's list (getCampaignDetail), the session page
+// (getSessionDetail) and its status stream (getSessionProgress). A held run
+// whose job was lost is stuck, as /admin/failures says, so none of them may
+// still say Libby will pick it back up.
+
+const threeHoursAgo = sql`now() - interval '3 hours'`;
+
+// A closed session with one clip still to transcribe, held for the AI
+// settings, whose run and clip last changed three hours ago (past
+// STUCK_PROCESSING_MS). Its clip's transcription job is still queued.
+async function quietHeldSession() {
+  const recording = await startRecording();
+  await recordClip(recording, "clip-1");
+  await beginClosingSession(recording.sessionId, recording.runId);
+  await finishClosingSession(recording.sessionId, recording.runId);
+  await db
+    .update(processingRuns)
+    .set({
+      waitingFor: "transcription_no_model",
+      waitingSince: threeHoursAgo,
+      updatedAt: threeHoursAgo,
+    })
+    .where(eq(processingRuns.id, recording.runId));
+  await db
+    .update(sessionSegments)
+    .set({ updatedAt: threeHoursAgo })
+    .where(eq(sessionSegments.sessionId, recording.sessionId));
+  return recording;
+}
+
+async function loseJobs(runId: string) {
+  await db.execute(
+    sql`update pgboss.job set state = 'failed', completed_on = now() where data->>'runId' = ${runId}`,
+  );
+}
+
+// The hold each surface reports for the session.
+async function holds(session: { sessionId: string; campaignId: string }) {
+  const campaign = await getCampaignDetail(session.campaignId);
+  return {
+    list: campaign?.sessions.find((row) => row.id === session.sessionId)?.waitingFor,
+    page: (await getSessionDetail(session.sessionId))?.waitingFor,
+    stream: (await getSessionProgress(session.sessionId))?.waitingFor,
+  };
+}
+
+const stuckRuns = async () =>
+  (await listSessionProblems()).filter((p) => p.kind === "stuck").map((p) => p.runId);
+
+const recapSections = {
+  version: 1,
+  sections: {},
+  stats: { durationSeconds: 60, speakers: [] },
+} as unknown as SessionRecap;
+
+describe("the hold players and DMs see", () => {
+  it("keeps a held run with a live job on hold everywhere", async () => {
+    const held = await quietHeldSession();
+
+    expect(await holds(held)).toEqual({
+      list: "transcription_no_model",
+      page: "transcription_no_model",
+      stream: "transcription_no_model",
+    });
+    expect(await stuckRuns()).toEqual([]);
+  });
+
+  it("drops the hold everywhere once the held run's job is lost, as the failures page lists it stuck", async () => {
+    const held = await quietHeldSession();
+    await loseJobs(held.runId);
+
+    expect(await holds(held)).toEqual({ list: null, page: null, stream: null });
+    expect(await stuckRuns()).toEqual([held.runId]);
+  });
+
+  it("keeps a recent hold on hold while its job is lost, as the failures page doesn't list it yet", async () => {
+    const held = await quietHeldSession();
+    await loseJobs(held.runId);
+    await db
+      .update(processingRuns)
+      .set({ updatedAt: sql`now()` })
+      .where(eq(processingRuns.id, held.runId));
+
+    expect(await holds(held)).toEqual({
+      list: "transcription_no_model",
+      page: "transcription_no_model",
+      stream: "transcription_no_model",
+    });
+    expect(await stuckRuns()).toEqual([]);
+  });
+
+  it("tells each session in a campaign list apart", async () => {
+    const lost = await quietHeldSession();
+    await loseJobs(lost.runId);
+    const live = await quietHeldSession();
+
+    expect((await holds(lost)).list).toBeNull();
+    expect((await holds(live)).list).toBe("transcription_no_model");
+  });
+
+  it("drops the hold of a held regeneration of a finished session whose job is lost", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1");
+    await transcribeClip(recording.sessionId, "clip-1");
+    await beginClosingSession(recording.sessionId, recording.runId);
+    await finishClosingSession(recording.sessionId, recording.runId);
+    await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
+    await storeRunLedger(recording.runId, artifactWrite("ledger"));
+    await storeRunRecap(recording.runId, "recap", recapSections);
+    await storeRunTitle(recording.runId, "title");
+    await completeProcessingRun(recording.runId);
+    const runId = await startInferenceRegeneration(recording.sessionId);
+    await db
+      .update(processingRuns)
+      .set({ waitingFor: "recaps_busy", waitingSince: threeHoursAgo, updatedAt: threeHoursAgo })
+      .where(eq(processingRuns.id, runId));
+    const session = { sessionId: recording.sessionId, campaignId: recording.campaignId };
+
+    expect(await holds(session)).toEqual({
+      list: "recaps_busy",
+      page: "recaps_busy",
+      stream: "recaps_busy",
+    });
+
+    await loseJobs(runId);
+    expect(await holds(session)).toEqual({ list: null, page: null, stream: null });
+    // Still a regeneration of a done session: the page shows its step.
+    expect((await getSessionProgress(recording.sessionId))?.regeneration?.step).toBe("summarizing");
+    expect(await stuckRuns()).toEqual([runId]);
+  });
+
+  it("drops the hold of a room recording held finding its speakers once its detection job is lost", async () => {
+    const campaignId = await createCampaign();
+    const runId = await createRoomRecordingSession({
+      id: "room-held",
+      campaignId,
+      startedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
+      recordingObjectKey: "uploads/room-held.ogg",
+      expectedSpeakers: 4,
+    });
+    await waitSpeakerDetection(
+      { sessionId: "room-held", runId },
+      "job-1",
+      "diarization_refused",
+      "401 Unauthorized",
+      300,
+    );
+    await db
+      .update(processingRuns)
+      .set({ updatedAt: threeHoursAgo })
+      .where(eq(processingRuns.id, runId));
+    const session = { sessionId: "room-held", campaignId };
+
+    expect((await holds(session)).stream).toBe("diarization_refused");
+    await loseJobs(runId);
+    expect(await holds(session)).toEqual({ list: null, page: null, stream: null });
+    expect(await stuckRuns()).toEqual([runId]);
+  });
+
+  it("reads the job table once per minute at most for a stream's polls", async () => {
+    const held = await quietHeldSession();
+    const memo = new LostHoldMemo(60_000);
+    const start = Date.now();
+
+    expect(await memo.lost([held.runId], start)).toEqual(new Set());
+    await loseJobs(held.runId);
+    // Within the minute it still has the first answer.
+    expect(await memo.lost([held.runId], start + 30_000)).toEqual(new Set());
+    expect(await memo.lost([held.runId], start + 60_000)).toEqual(new Set([held.runId]));
+
+    const stream = new LostHoldMemo();
+    expect((await getSessionProgress(held.sessionId, stream))?.waitingFor).toBeNull();
+  });
+});

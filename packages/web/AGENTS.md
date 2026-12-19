@@ -71,6 +71,10 @@ for workspace-wide conventions.
 - A session Libby is holding, for the AI settings or a provider it can't
   reach, shows an "On hold" notice with the reason (`sessionWaitNotice` in
   `$lib/sessions`); the hold clears itself, so there is nothing to click.
+  A held run whose job was lost (stuck on `/admin/failures`) comes with
+  `waitingFor` null from `@rainbot/db` (`withoutLostHolds`), on the session
+  page, the campaign list and the status stream alike, so it shows its step
+  like any other stuck run instead of promising Libby picks it back up.
 - The session page's ⋯ menu offers the campaign's DM and admins "Delete
   session…": a dialog confirms, listing the world rollback and the Ask Libby
   changes it undoes (or says why Libby can't), and the `delete`

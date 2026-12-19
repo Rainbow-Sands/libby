@@ -175,6 +175,19 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   thresholds on a large install and compiling took seconds.
   `session-problems.plan.db.test.ts` seeds 50,000 sessions and checks their
   plans read the job table once at most.
+- `stuck-run-check.ts` — the one rule for when a session's active run is
+  stuck (`STUCK_PROCESSING_MS`, `quietActiveRunSql`, `runJobAliveSql`),
+  used by `problemsQuery` and by the pages players and DMs see, plus
+  `readWithoutJit`. `getCampaignDetail`, `getSessionDetail` and
+  `getSessionProgress` read the session's hold (`sessionWaitingFor`) with
+  `quietHeldActiveRunSql` (no job table) and pass the rows through
+  `withoutLostHolds`: a held run that is quiet past `STUCK_PROCESSING_MS`
+  costs one batched `heldRunsWithoutLiveJob` read of the job table (JIT
+  off), and one with no live job loses its `waitingFor`, so it reads like
+  any other stuck run rather than "On hold" while the failures page lists it
+  stuck. Pages with no quiet hold never read the job table. A polling
+  reader (the status stream) passes one `LostHoldMemo` so it reads the job
+  table once a minute at most.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run and session rows. `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the

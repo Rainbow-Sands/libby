@@ -22,6 +22,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
+import { LostHoldMemo, quietHeldActiveRunSql, withoutLostHolds } from "./stuck-run-check.ts";
 
 export async function getCampaignsForGuild(guildId: string) {
   return db
@@ -205,7 +206,8 @@ export interface CampaignSessionSummary {
   startedAt: Date;
   endedAt: Date | null;
   // Why Libby is holding the session, for the AI settings or an AI service
-  // outage, read the same way as the session page's (sessionWaitingFor).
+  // outage, read the same way as the session page's (sessionWaitingFor), and
+  // null once the held run's job was lost (withoutLostHolds).
   waitingFor: AiWaitReason | null;
 }
 
@@ -241,10 +243,12 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
         startedAt: sessions.startedAt,
         endedAt: sessions.endedAt,
         waitingFor: sessionWaitingFor(),
+        ...holdCheckColumns,
       })
       .from(sessions)
       .where(eq(sessions.campaignId, campaignId))
-      .orderBy(desc(sessions.startedAt)),
+      .orderBy(desc(sessions.startedAt))
+      .then(withoutLostHolds),
   ]);
   if (!campaign) return null;
 
@@ -272,7 +276,8 @@ export interface SessionDetail {
   recapSections: SessionRecap | null;
   // Why Libby cannot go on with this session until an admin fixes the AI
   // settings: its processing run's wait, else its world update's. While a
-  // regeneration runs, this is that run's wait.
+  // regeneration runs, this is that run's wait. Null once the held run's job
+  // was lost (withoutLostHolds): it is stuck, not on hold.
   waitingFor: AiWaitReason | null;
   // A later run working on a finished session, which stays done meanwhile.
   regeneration: SessionRegeneration | null;
@@ -319,7 +324,10 @@ function toRegeneration(row: {
 
 // A session's wait for the AI settings, read in the same statement as the
 // session: the active run's while one is processing it, else a pending world
-// update's (the world update runs again after that run anyway).
+// update's (the world update runs again after that run anyway). Read it with
+// holdCheckColumns and pass the rows through withoutLostHolds: a held run
+// whose job was lost is stuck, not on hold, as on the failures page, and
+// nothing picks it back up until it is restarted.
 function sessionWaitingFor() {
   return sql<AiWaitReason | null>`case
     when ${sessions.activeRunId} is not null then
@@ -330,6 +338,14 @@ function sessionWaitingFor() {
         where ${worldUpdates.sessionId} = ${sessions.id} and ${worldUpdates.status} = 'pending')
   end`;
 }
+
+// What withoutLostHolds needs beside sessionWaitingFor: the active run, and
+// whether it has been held past the time its job would have woken it. Only
+// then does withoutLostHolds look at pg-boss's job table.
+const holdCheckColumns = {
+  activeRunId: sessions.activeRunId,
+  heldQuiet: quietHeldActiveRunSql(),
+};
 
 type SessionArtifactRow = typeof sessionArtifacts.$inferSelect;
 
@@ -401,12 +417,14 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recap: sessions.recap,
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
+        ...holdCheckColumns,
         ...regenerationColumns,
       })
       .from(sessions)
       .leftJoin(processingRuns, sessionRegenerationJoin)
       .where(eq(sessions.id, sessionId))
-      .limit(1),
+      .limit(1)
+      .then(withoutLostHolds),
     db
       .select()
       .from(sessionArtifacts)
@@ -553,18 +571,25 @@ export interface SessionProgress {
 }
 
 // What the live session page polls: the status, whether Libby is waiting for
-// the AI settings, and a finished session's regeneration.
-export async function getSessionProgress(sessionId: string): Promise<SessionProgress | null> {
+// the AI settings, and a finished session's regeneration. A reader that polls
+// passes one `memo` for all its polls, so a hold whose job may be lost reads
+// the job table once a minute at most rather than on every poll.
+export async function getSessionProgress(
+  sessionId: string,
+  memo?: LostHoldMemo,
+): Promise<SessionProgress | null> {
   const [session] = await db
     .select({
       status: sessions.status,
       waitingFor: sessionWaitingFor(),
+      ...holdCheckColumns,
       ...regenerationColumns,
     })
     .from(sessions)
     .leftJoin(processingRuns, sessionRegenerationJoin)
     .where(eq(sessions.id, sessionId))
-    .limit(1);
+    .limit(1)
+    .then((rows) => withoutLostHolds(rows, memo));
   return session
     ? {
         status: session.status,

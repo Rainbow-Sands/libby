@@ -267,6 +267,7 @@ export {
   type StuckWorldStage,
   type StuckWorldUpdate,
 } from "./session-problems.ts";
+export { LostHoldMemo } from "./stuck-run-check.ts";
 export {
   restartStuckRun,
   restartStuckWorldUpdate,
