@@ -259,6 +259,49 @@ describe("mergeAskLibbyConversation", () => {
     ]);
   });
 
+  it("keeps a stopped answer with its question when a later question was saved first", () => {
+    // The page reloaded mid-answer to q1, the reloaded page's q2 was saved,
+    // then the stopped answer's save arrived.
+    const stored = [...exchanges(1), message("q1", "user"), message("q2", "user")];
+    const incoming = [...exchanges(1), message("q1", "user"), message("a1", "assistant")];
+    expect(ids(mergeAskLibbyConversation(stored, incoming))).toEqual([
+      "q0",
+      "a0",
+      "q1",
+      "a1",
+      "q2",
+    ]);
+    // And q2's own answer, sent by the page that never saw a1, follows q2.
+    const next = mergeAskLibbyConversation(mergeAskLibbyConversation(stored, incoming), [
+      ...exchanges(1),
+      message("q1", "user"),
+      message("q2", "user"),
+      message("a2", "assistant"),
+    ]);
+    expect(ids(next)).toEqual(["q0", "a0", "q1", "a1", "q2", "a2"]);
+  });
+
+  it("keeps an answer only the store has after the answer before it", () => {
+    const stored = [message("q0", "user"), message("a0", "assistant"), message("b0", "assistant")];
+    const incoming = [
+      message("q0", "user"),
+      message("a0", "assistant", "new"),
+      message("q1", "user"),
+    ];
+    expect(mergeAskLibbyConversation(stored, incoming)).toEqual([
+      message("q0", "user"),
+      message("a0", "assistant", "new"),
+      message("b0", "assistant"),
+      message("q1", "user"),
+    ]);
+  });
+
+  it("never keeps a message twice when the tab has it under another question", () => {
+    const stored = [message("q0", "user"), message("a0", "assistant")];
+    const incoming = [message("q0", "user"), message("q1", "user"), message("a0", "assistant")];
+    expect(ids(mergeAskLibbyConversation(stored, incoming))).toEqual(["q0", "q1", "a0"]);
+  });
+
   it("puts a conversation the tab never saw first", () => {
     const stored = exchanges(1);
     expect(ids(mergeAskLibbyConversation(stored, [message("q9", "user")]))).toEqual([

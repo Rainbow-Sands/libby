@@ -103,6 +103,19 @@ function conversation(...proposalIds: string[]): AskLibbyMessage[] {
   ];
 }
 
+// Resolves once `count` other connections are waiting on a lock.
+async function lockWaiters(count: number): Promise<void> {
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const [row] = await db.execute<{ waiting: number }>(sql`
+      select count(*)::int as waiting from pg_stat_activity
+      where datname = current_database() and wait_event_type = 'Lock'
+    `);
+    if (row!.waiting >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`never saw ${count} connections waiting on a lock`);
+}
+
 describe("an Ask Libby conversation", () => {
   it("is empty until something is said", async () => {
     const campaignId = await createCampaign();
@@ -412,6 +425,50 @@ describe("saving an Ask Libby conversation", () => {
     const kept = await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
       question("q0"),
       question("q1"),
+    ]);
+    expect(kept!.map((message) => message.id)).toEqual(["q0", "a0", "q1"]);
+  });
+
+  it("refuses a tab's first save when another tab's first save got in first", async () => {
+    const { campaignId, userId } = await member();
+    const [first, second] = [randomUUID(), randomUUID()];
+    // Both tabs opened before anything was saved, so each picked its own id.
+    // Tab A's first question is being saved when tab B's arrives.
+    const { save } = await db.transaction(async (tx) => {
+      await tx
+        .insert(askLibbyConversations)
+        .values({ campaignId, userId, conversationId: first, messages: [question("qA")] });
+      const saving = saveAskLibbyConversation(campaignId, userId, second, [question("qB")]);
+      await lockWaiters(1);
+      // Wrapped, so the transaction commits before the save is awaited.
+      return { save: saving };
+    });
+    expect(await save).toBeNull();
+    expect(await getAskLibbyConversation(campaignId, userId)).toMatchObject({
+      conversationId: first,
+      messages: [question("qA")],
+    });
+
+    // Tab A's answer is still saved.
+    await saveAskLibbyConversation(campaignId, userId, first, [question("qA"), answer("aA")]);
+    expect((await getAskLibbyConversation(campaignId, userId)).messages).toEqual([
+      question("qA"),
+      answer("aA"),
+    ]);
+  });
+
+  it("keeps a stopped answer with its question when the reloaded page asked first", async () => {
+    const { campaignId, userId } = await member();
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [question("q0")]);
+    // The page reloaded mid-answer, and its next question was saved before the
+    // stopped answer's save.
+    await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      question("q0"),
+      question("q1"),
+    ]);
+    const kept = await saveAskLibbyConversation(campaignId, userId, CONVERSATION, [
+      question("q0"),
+      stopped("a0"),
     ]);
     expect(kept!.map((message) => message.id)).toEqual(["q0", "a0", "q1"]);
   });

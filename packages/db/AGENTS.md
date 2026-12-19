@@ -178,11 +178,15 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   stopped or a page reloaded while a tool ran) are dropped on save and on
   read, since the model refuses a call with no result. Each save merges what
   the tab sends with what is stored (`mergeAskLibbyConversation`: the tab's
-  copy wins, stored messages it lacks stay after their predecessor), so two
-  tabs, or a reload racing the stopped answer's save, never lose an exchange.
+  copy wins, and it merges exchanges, so stored exchanges it lacks stay after
+  their predecessor and a stored answer stays with its own question), so two
+  tabs, or a reload racing the stopped answer's save, never lose an exchange
+  or move an answer under a later question.
   `conversation_id` names the conversation: starting a new one sets a new id
   the pane chose and empties `messages`, and a save for any other id is
-  refused, so a late save never brings the old conversation back. One
+  refused, so a late save never brings the old conversation back. The upsert
+  checks the id again, so when two tabs' first saves race, the second is
+  refused rather than written into the first tab's conversation. One
   message is at most `ASK_LIBBY_MAX_MESSAGE_BYTES` (records Libby read are cut
   first) and the row at most `ASK_LIBBY_HARD_MAX_BYTES`.
 - `world-store.ts` — world reads (snapshots as of a session, page detail,
