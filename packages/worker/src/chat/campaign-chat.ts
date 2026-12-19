@@ -128,7 +128,7 @@ const CHAT_INTRO = `You are Libby, the librarian of the Mirrorways. You help a t
 - Refer to sessions by number and title.
 
 ## Citing
-- After each factual claim about the campaign, cite where it happened as (Session N, h:mm:ss): the session's number and the elapsed time of the transcript line, ledger entry or search result that supports it, for example (Session 3, 0:42:10). Cite several places as (Session 2, 0:14:05; Session 5, 1:02:30).
+- After each factual claim about the campaign, cite where it happened as (Session N, h:mm:ss): the session's number and the elapsed time of the transcript line, ledger entry or search result that supports it, for example (Session 3, 0:42:10). Give one time per place, not a range, and cite several places as (Session 2, 0:14:05; Session 5, 1:02:30).
 - When only the session is known, as for a wiki fact, cite (Session N).
 - Never make up a time. Leave out a claim you cannot cite, or say the records don't show it.`;
 

@@ -2,11 +2,16 @@ import { transcriptHref } from "$lib/world";
 
 // Ask Libby cites each claim as "(Session N, h:mm:ss)", or "(Session N)" when
 // only the session is known, with several places joined by ";". The chat
-// turns each into a link to that moment of the session's transcript.
+// turns each into a link to that moment of the session's transcript. A range
+// ("0:09:10–0:09:30") links to where it starts.
 const TIME = String.raw`\d{1,3}:\d{2}(?::\d{2})?`;
-const PART = String.raw`Session\s+\d+(?:,\s*${TIME})?`;
+const RANGE = String.raw`${TIME}(?:\s*[-–—]\s*${TIME})?`;
+const PART = String.raw`Session\s+\d+(?:,\s*${RANGE})?`;
 const CITATION = new RegExp(String.raw`\((${PART}(?:\s*;\s*${PART})*)\)`, "gi");
-const PART_PARTS = new RegExp(String.raw`^Session\s+(\d+)(?:,\s*(${TIME}))?$`, "i");
+const PART_PARTS = new RegExp(
+  String.raw`^Session\s+(\d+)(?:,\s*(${TIME})(?:\s*[-–—]\s*${TIME})?)?$`,
+  "i",
+);
 
 function seconds(time: string): number {
   const parts = time.split(":").map(Number);

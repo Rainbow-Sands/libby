@@ -25,6 +25,12 @@ describe("linkCitations", () => {
     );
   });
 
+  it("links a range to where it starts", () => {
+    expect(linkCitations("He greeted you (Session 1, 0:09:10–0:09:30).", CAMPAIGN, SESSIONS)).toBe(
+      "He greeted you ([Session 1, 0:09:10–0:09:30](/campaigns/c1/sessions/s-one?tab=transcript#at-550)).",
+    );
+  });
+
   it("leaves unknown sessions and ordinary parentheses alone", () => {
     const text = "A sealed door (Session 9, 0:01:00), (see above), (Session one).";
     expect(linkCitations(text, CAMPAIGN, SESSIONS)).toBe(text);
