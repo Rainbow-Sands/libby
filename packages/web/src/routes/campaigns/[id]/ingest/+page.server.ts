@@ -42,9 +42,12 @@ export const actions: Actions = {
 
     // The form is read part by part and each file streams straight into the
     // audio bucket as it arrives, so a long recording is never held in
-    // memory or on disk. Every file follows its speaker field.
+    // memory or on disk. The date played comes first, and every file
+    // follows its speaker field.
     const sessionId = `manual-${Date.now()}-${randomUUID().slice(0, 8)}`;
-    const timestamp = new Date().toISOString();
+    // When the session was played: the recordings all start then. The
+    // browser sends it as an ISO time, from its own time zone.
+    let startedAt: Date | null = null;
     const segments: {
       segmentId: string;
       audioFile: string;
@@ -59,6 +62,10 @@ export const actions: Actions = {
       for await (const part of multipartParts(request)) {
         if (part.kind === "field") {
           if (part.name === "userId") speakerId = part.value;
+          if (part.name === "playedAt") {
+            const playedAt = new Date(part.value);
+            startedAt = Number.isNaN(playedAt.getTime()) ? null : playedAt;
+          }
           continue;
         }
         if (part.name !== "audio") continue;
@@ -67,7 +74,9 @@ export const actions: Actions = {
         speakerId = null;
         const extension = audioExtension(part.filename);
         const speaker = campaign.members.find((campaignMember) => campaignMember.id === userId);
-        if (!part.filename || userId === null) {
+        if (!startedAt) {
+          problem = "Choose when the session was played.";
+        } else if (!part.filename || userId === null) {
           problem = "Every recording must include a non-empty audio file and speaker.";
         } else if (!extension) {
           problem = `${part.filename} is not a supported audio format.`;
@@ -82,7 +91,13 @@ export const actions: Actions = {
           if (bytes === 0) {
             problem = "Every recording must include a non-empty audio file and speaker.";
           } else {
-            segments.push({ segmentId, audioFile, timestamp, userId, username: speaker.username });
+            segments.push({
+              segmentId,
+              audioFile,
+              timestamp: startedAt.toISOString(),
+              userId,
+              username: speaker.username,
+            });
           }
         }
         // Libby stops parsing and storing at the first problem. The rest of
@@ -96,7 +111,9 @@ export const actions: Actions = {
       throw err;
     }
 
-    if (problem || segments.length === 0) {
+    // A file is only kept once the date played has arrived, so a session
+    // with recordings always has its date.
+    if (problem || segments.length === 0 || !startedAt) {
       await removeUploads(uploadedKeys);
       return fail(400, {
         message: problem ?? "Add an audio file and speaker for every recording.",
@@ -111,6 +128,7 @@ export const actions: Actions = {
         campaignId: params.id,
         source: "tracks",
         sessionDir: "",
+        startedAt,
       });
       await Promise.all(segments.map((segment) => registerAudioSegment(sessionId, runId, segment)));
     } catch (err) {

@@ -17,6 +17,12 @@
   // Everyone in the campaign is a fair first guess for who talks.
   // svelte-ignore state_referenced_locally
   let speakers = $state(String(Math.max(2, data.campaign.members.length)));
+  // The date played, as an ISO time from the browser's own time zone, for
+  // the per-player form (the single recording sends it in its query).
+  let playedAtIso = $derived.by(() => {
+    const started = new Date(playedAt);
+    return Number.isNaN(started.getTime()) ? "" : started.toISOString();
+  });
   let progress = $state<number | null>(null);
   let uploadError = $state<string | null>(null);
 
@@ -192,6 +198,14 @@
   {/if}
 
   <form method="POST" enctype="multipart/form-data">
+    <!-- First, so the action has the date before any recording arrives. -->
+    <input type="hidden" name="playedAt" value={playedAtIso} />
+    <div class="details tracks-details">
+      <label class="field">
+        Played on
+        <input class="input" type="datetime-local" bind:value={playedAt} required />
+      </label>
+    </div>
     <div class="recordings">
       {#each rows as row (row.id)}
         <fieldset>
@@ -282,6 +296,9 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
     gap: 0.75rem;
+  }
+  .tracks-details {
+    margin-bottom: 1rem;
   }
   .room .btn {
     justify-self: start;
