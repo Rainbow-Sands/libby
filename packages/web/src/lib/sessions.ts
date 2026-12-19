@@ -31,8 +31,28 @@ const SESSION_STEPS: readonly SessionStatus[] = [
 
 // Where a session really is, from one place, for its status pill and banner.
 // A hold beats the step it holds up: a session waiting days on the AI settings
-// or an outage is "On hold", not "Transcribing".
-export type SessionPhase = "recording" | "processing" | "on_hold" | "failed" | "done";
+// or an outage is "On hold", not "Transcribing". A stalled session (Libby
+// stopped partway through, as /admin/failures lists it stuck) is "Stalled",
+// not the step it stopped at, and not on hold either: nothing picks it back
+// up by itself.
+export type SessionPhase = "recording" | "processing" | "on_hold" | "stalled" | "failed" | "done";
+
+// What a stalled session's banner says, by the step Libby stopped at. Like a
+// failure (FAILURE_NEXT) it says Libby is aware of it and looking into it,
+// which /admin/failures backs (it lists the run as stuck, with "Restart this
+// step"). It promises no time and no retry, and never that Libby picks it
+// back up.
+const STALLED_NEXT = "Libby is aware of this and looking into it.";
+export const STALLED_NOTES: Record<SessionStep, string> = {
+  detecting: `Libby stopped partway through finding who is speaking in this session. ${STALLED_NEXT}`,
+  closing: `Libby stopped partway through transcribing this session. ${STALLED_NEXT}`,
+  transcribing: `Libby stopped partway through transcribing this session. ${STALLED_NEXT}`,
+  summarizing: `Libby stopped partway through writing this session's recap. ${STALLED_NEXT}`,
+};
+
+// The campaign list's line under a stalled session's title, where a hold
+// gives its reason.
+export const STALLED_SUMMARY = "Libby is looking into it";
 
 export interface SessionState {
   phase: SessionPhase;
@@ -49,10 +69,14 @@ export interface SessionState {
 // `step` is the step an active processing run is on. A session's status names
 // it, so it defaults to that; a finished session being regenerated stays done,
 // so the page passes the run's step (`session.regeneration.step`) instead.
+//
+// `stalled` is the session's `stalled` from @rainbot/db: Libby stopped partway
+// through its run. It goes back to the step on its own once the run moves.
 export function sessionState(input: {
   status: SessionStatus;
   waitingFor: AiWaitReason | null;
   step?: SessionStep | null;
+  stalled?: boolean;
 }): SessionState {
   const { status, waitingFor } = input;
   if (status === "failed") {
@@ -60,6 +84,9 @@ export function sessionState(input: {
     return state("failed", status, null);
   }
   const step = input.step ?? (SESSION_STEPS.includes(status) ? (status as SessionStep) : null);
+  if (step && input.stalled) {
+    return { phase: "stalled", label: "Stalled", note: STALLED_NOTES[step], holdNotice: null };
+  }
   if (step && waitingFor) {
     return {
       phase: "on_hold",
@@ -99,6 +126,18 @@ export function transcriptNote(
   failureShown = false,
 ): { text: string; listening: boolean } | null {
   const { phase } = sessionState(input);
+  if (phase === "stalled") {
+    // Libby stopped partway through: what is here stays, and nothing more is
+    // promised. A finished session being regenerated keeps its transcript.
+    if (hasLines) return null;
+    return {
+      text:
+        input.status === "done"
+          ? "This session has no transcript."
+          : "This session has no transcript yet.",
+      listening: false,
+    };
+  }
   const transcriptionHeld = input.waitingFor?.startsWith("transcription_") ?? false;
   if (input.status === "done" && input.step) {
     // A regeneration: the finished transcript stays until a re-transcription
@@ -305,15 +344,27 @@ export function failedRegenerationNote(kind: ProcessingRunKind): string {
 // rewrite, a re-transcription or a failed-clip retry. The session stays done
 // and keeps its recap and transcript until the run publishes, so the banner
 // says so. A hold reads as on hold, with the same reason as anywhere else;
-// the run resumes by itself when it clears. Promises no time.
+// the run resumes by itself when it clears. A stalled run says Libby stopped
+// partway and is looking into it, and that what is here is from before.
+// Promises no time. `held` is for the amber banner: on hold or stalled.
 export function regenerationBanner(
   regeneration: { step: SessionStep } | null,
   waitingFor: AiWaitReason | null,
+  stalled = false,
 ): { held: boolean; label: string; note: string } | null {
   if (!regeneration) return null;
   const { step } = regeneration;
   const transcribing = step === "closing" || step === "transcribing";
-  const { phase, note } = sessionState({ status: "done", waitingFor, step });
+  const { phase, note } = sessionState({ status: "done", waitingFor, step, stalled });
+  if (phase === "stalled") {
+    return {
+      held: true,
+      label: "Stalled",
+      note: transcribing
+        ? "Libby stopped partway through re-transcribing this session and is looking into it. The transcript and recap here are the ones from before."
+        : "Libby stopped partway through rewriting this session's recap and is looking into it. The recap here is the one from before.",
+    };
+  }
   if (phase === "on_hold") {
     const keeps = transcribing
       ? "The current transcript and recap stay here meanwhile."

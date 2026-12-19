@@ -61,7 +61,12 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
       let all: TranscriptLine[] = [];
       let cursor: Date | undefined;
       // A session that is gone sends no status, only complete.
-      let lastProgress = JSON.stringify({ status: null, waitingFor: null, regeneration: null });
+      let lastProgress = JSON.stringify({
+        status: null,
+        waitingFor: null,
+        regeneration: null,
+        stalled: false,
+      });
 
       // Lines not seen before, folded into the whole-session list.
       const take = (lines: TranscriptLine[]): TranscriptLine[] => {
@@ -110,11 +115,13 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
             // A finished session being regenerated stays done; the stream
             // follows the run until it publishes or fails.
             const regeneration = progress?.regeneration ?? null;
+            // Libby stopped partway through, as the failures page lists it.
+            const stalled = progress?.stalled ?? false;
             if (cancelled || request.signal.aborted) return;
             pending = take(transcriptLines(segments.segments, []));
             advance(segments.latestTranscribedAt);
 
-            const current = JSON.stringify({ status, waitingFor, regeneration });
+            const current = JSON.stringify({ status, waitingFor, regeneration, stalled });
             // A room recording also reports its steps, a little less often.
             if (room && (tick++ % 3 === 0 || current !== lastProgress)) {
               const roomProgress = await getRoomProgress(session.id);
@@ -127,7 +134,7 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
             }
             if (current !== lastProgress) {
               lastProgress = current;
-              controller.enqueue(event("status", { status, waitingFor, regeneration }));
+              controller.enqueue(event("status", { status, waitingFor, regeneration, stalled }));
             }
             if (!status || (TERMINAL_STATUSES.has(status) && !regeneration)) {
               if (pending.length > 0) {

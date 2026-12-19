@@ -342,6 +342,7 @@ describe("campaign home: Get started", () => {
         startedAt: new Date("2026-12-18T20:00:00Z"),
         endedAt: null,
         waitingFor: null,
+        stalled: false,
       })),
     });
     const result = await call(home.load, DM);

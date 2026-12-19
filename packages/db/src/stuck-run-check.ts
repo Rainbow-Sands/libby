@@ -69,43 +69,65 @@ export function runJobAliveSql(): SQL {
         end)`;
 }
 
-// Whether the session in scope as sessions has an active run that is held
-// (waiting_for) and quiet (quietActiveRunSql): held past the time its job
-// would have woken it, so heldRunsWithoutLiveJob should look at its job.
-// Reads no job table, and looks at the run's clips only for a held run.
-export function quietHeldActiveRunSql(): SQL<boolean> {
+// A session still recording or closing this long after it started has lost
+// its bot: /stop or an empty channel ends a recording well before this.
+export const STUCK_RECORDING_MS = 12 * 60 * 60 * 1000;
+
+// Whether the session in scope as sessions has stopped, as far as can be told
+// without pg-boss's job table, by the failures page's rules:
+// - 'stuck': its active run is quiet (quietActiveRunSql) and nothing but a
+//   lost job could explain it, or the session is still closing
+//   STUCK_RECORDING_MS after it started;
+// - 'check': its active run is quiet but speaker detection or a hold may
+//   still have a live job (runJobAliveSql), for runsWithoutLiveJob to say;
+// - null: it is moving, finished, or failed.
+// A session still recording that long is stuck on the failures page too, but
+// players see it as recording: the bot, not Libby's processing, has it.
+// Reads the run's clips only for a session with an active run.
+export function stallSql(): SQL<"stuck" | "check" | null> {
+  const s = sessions;
   const r = processingRuns;
-  return sql<boolean>`coalesce((
-      select case when ${r.waitingFor} is null then false
-        else ${quietActiveRunSql(runActivitySql())} end
-      from ${r} where ${r.id} = ${sessions.activeRunId}
-    ), false)`;
+  return sql<"stuck" | "check" | null>`case
+      when ${s.activeRunId} is null then null
+      when ${s.status} = 'closing' then case
+        when ${s.startedAt} < now() - make_interval(secs => ${STUCK_RECORDING_MS / 1000})
+          then 'stuck' end
+      else (
+        select case
+          when not (${quietActiveRunSql(runActivitySql())}) then null
+          when ${r.status} = 'detecting' or ${r.waitingFor} is not null then 'check'
+          else 'stuck'
+        end
+        from ${r} where ${r.id} = ${s.activeRunId}
+      )
+    end`;
 }
 
-// Of these held, quiet runs (quietHeldActiveRunSql), the ones with no live
-// job left to wake them: stuck, by the same rule as the failures page. One
-// read of the job table, with JIT off like the failures page's queries.
-export async function heldRunsWithoutLiveJob(runIds: readonly string[]): Promise<Set<string>> {
+// Of these quiet runs (stallSql said 'check'), the ones with no live job
+// left to finish or wake them: stuck, by the same rule as the failures page.
+// One read of the job table, with JIT off like the failures page's queries.
+export async function runsWithoutLiveJob(runIds: readonly string[]): Promise<Set<string>> {
   if (runIds.length === 0) return new Set();
   const r = processingRuns;
   const rows = await readWithoutJit<{ id: string }>(sql`
     select ${r.id} as id from ${r}
-    where ${inArray(r.id, [...runIds])} and ${r.waitingFor} is not null
-      and not ${runJobAliveSql()}
+    where ${inArray(r.id, [...runIds])} and not ${runJobAliveSql()}
   `);
   return new Set(rows.map((row) => row.id));
 }
 
-// Remembers what heldRunsWithoutLiveJob said about each held, quiet run for
-// `maxAgeMs`, so the pages that show a hold read the job table at most once
-// a minute per such run, however many people load them or how often the
+// Remembers what runsWithoutLiveJob said about each quiet run for
+// `maxAgeMs`, so the pages players and DMs see read the job table at most
+// once a minute per such run, however many people load them or how often the
 // status stream polls (every second). Every reader in the process shares one
 // (lostHolds). The answer may lag the job table by that much either way: a
-// run is only asked about once it has been held and quiet for
-// STUCK_PROCESSING_MS, so a minute more changes little, and an admin's
-// restart reaches players within it.
+// run is only asked about once it has been quiet for STUCK_PROCESSING_MS, so
+// a minute more changes little, and an admin's restart reaches players
+// within it.
 export class LostHoldMemo {
-  private readonly checked = new Map<string, { lost: boolean; at: number }>();
+  // Each run's answer, or the lookup still finding it: readers that ask
+  // while it is in flight wait on the same lookup rather than start another.
+  private readonly checked = new Map<string, { lost: Promise<boolean>; at: number }>();
   private readonly maxAgeMs: number;
 
   constructor(maxAgeMs = 60_000) {
@@ -119,10 +141,19 @@ export class LostHoldMemo {
     }
     const unknown = runIds.filter((id) => !this.checked.has(id));
     if (unknown.length > 0) {
-      const found = await heldRunsWithoutLiveJob(unknown);
-      for (const id of unknown) this.checked.set(id, { lost: found.has(id), at: now });
+      const lookup = runsWithoutLiveJob(unknown);
+      for (const id of unknown) {
+        const entry = { lost: lookup.then((found) => found.has(id)), at: now };
+        this.checked.set(id, entry);
+        // A failed read is not remembered: the next reader asks again.
+        entry.lost.catch(() => {
+          if (this.checked.get(id) === entry) this.checked.delete(id);
+        });
+      }
     }
-    return new Set(runIds.filter((id) => this.checked.get(id)?.lost));
+    const entries = runIds.map((id) => [id, this.checked.get(id)!.lost] as const);
+    const answers = await Promise.all(entries.map(async ([id, lost]) => [id, await lost] as const));
+    return new Set(answers.flatMap(([id, lost]) => (lost ? [id] : [])));
   }
 
   clear(): void {
@@ -134,20 +165,25 @@ export class LostHoldMemo {
 // so each starts fresh, and clear it again when they change a job's state.
 export const lostHolds = new LostHoldMemo();
 
-// The hold players and DMs are told about: none once its run's job was lost
-// (heldRunsWithoutLiveJob, through lostHolds), since nothing will pick the
-// session back up until it is restarted, so it reads like any other stuck
-// run. `heldQuiet` is quietHeldActiveRunSql, read with the session; only
-// sessions where it is true can cost a look at the job table, all of them in
-// one query.
-export async function withoutLostHolds<
-  T extends { waitingFor: unknown; activeRunId: string | null; heldQuiet: boolean },
->(rows: T[]): Promise<Omit<T, "activeRunId" | "heldQuiet">[]> {
-  const quiet = rows.flatMap((row) => (row.heldQuiet && row.activeRunId ? [row.activeRunId] : []));
-  const lost = quiet.length === 0 ? new Set<string>() : await lostHolds.lost(quiet);
-  return rows.map(({ activeRunId, heldQuiet: _heldQuiet, ...row }) =>
-    activeRunId && lost.has(activeRunId) ? { ...row, waitingFor: null } : row,
+// Whether each session has stalled (stallSql, then runsWithoutLiveJob
+// through lostHolds for the quiet runs it can't settle alone): the same
+// answer the failures page gives. A stalled session is not on hold, whatever
+// its run's wait says, since nothing will pick it back up until it is
+// restarted, so its waitingFor is null. Only sessions whose run is quiet
+// and held or finding speakers can cost a look at the job table, all of them
+// in one query.
+export async function withStalls<
+  T extends { waitingFor: unknown; activeRunId: string | null; stall: "stuck" | "check" | null },
+>(rows: T[]): Promise<(Omit<T, "activeRunId" | "stall"> & { stalled: boolean })[]> {
+  const check = rows.flatMap((row) =>
+    row.stall === "check" && row.activeRunId ? [row.activeRunId] : [],
   );
+  const lost = check.length === 0 ? new Set<string>() : await lostHolds.lost(check);
+  return rows.map(({ activeRunId, stall, ...row }) => {
+    const stalled =
+      stall === "stuck" || (stall === "check" && activeRunId !== null && lost.has(activeRunId));
+    return stalled ? { ...row, waitingFor: null, stalled } : { ...row, stalled };
+  });
 }
 
 // Runs a query with JIT compilation off. The failures page's queries join

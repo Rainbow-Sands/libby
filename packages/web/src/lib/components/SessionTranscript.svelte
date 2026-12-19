@@ -28,6 +28,7 @@
     status,
     waitingFor = null,
     step = null,
+    stalled = false,
     recap = null,
     failureShown = false,
     voices = $bindable(0),
@@ -45,14 +46,21 @@
     waitingFor?: AiWaitReason | null;
     // The step of a regeneration of a finished session, which stays done.
     step?: SessionStep | null;
+    // Libby stopped partway through the session's run (see sessionState).
+    stalled?: boolean;
     // The finished session's recap, for epic moments and timeline markers.
     recap?: SessionRecap | null;
     // The page's failure panel already says Libby couldn't finish.
     failureShown?: boolean;
     // How many people have spoken, for the live page's banner.
     voices?: number;
-    // The status, and why Libby is waiting for the AI settings, if it is.
-    onstatus: (status: SessionStatus | null, waitingFor: AiWaitReason | null) => void;
+    // The status, why Libby is waiting for the AI settings, if it is, and
+    // whether she stopped partway through.
+    onstatus: (
+      status: SessionStatus | null,
+      waitingFor: AiWaitReason | null,
+      stalled: boolean,
+    ) => void;
     // A single-microphone upload's steps (see getRoomProgress).
     onprogress?: (progress: RoomProgress) => void;
     oncomplete: (status: SessionStatus | null) => void;
@@ -125,10 +133,10 @@
   let timeline = $state<TranscriptTimelineBand[] | null>(null);
   let live = $state(false);
   // Under the lines while more may come, and in place of them when none have.
-  let liveNote = $derived(status ? transcriptNote({ status, waitingFor, step }, true) : null);
+  let liveNote = $derived(status ? transcriptNote({ status, waitingFor, step, stalled }, true) : null);
   let emptyNote = $derived(
     status
-      ? transcriptNote({ status, waitingFor, step }, false, failureShown)
+      ? transcriptNote({ status, waitingFor, step, stalled }, false, failureShown)
       : { text: "Not yet available.", listening: false },
   );
   let loaded = $state(false);
@@ -725,8 +733,9 @@
       const update = JSON.parse((event as MessageEvent<string>).data) as {
         status: SessionStatus | null;
         waitingFor?: AiWaitReason | null;
+        stalled?: boolean;
       };
-      onstatus(update.status, update.waitingFor ?? null);
+      onstatus(update.status, update.waitingFor ?? null, update.stalled ?? false);
     });
     source.addEventListener("progress", (event) => {
       onprogress?.(JSON.parse((event as MessageEvent<string>).data) as RoomProgress);

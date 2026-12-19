@@ -30,6 +30,7 @@ import { newestRunFailed } from "./run-failure.ts";
 import { laterSessionApplied } from "./world-store.ts";
 import {
   STUCK_PROCESSING_MS,
+  STUCK_RECORDING_MS,
   quietActiveRunSql,
   readWithoutJit,
   runActivitySql,
@@ -39,11 +40,7 @@ import {
 // When a run counts as stuck (STUCK_PROCESSING_MS, and the exceptions for
 // speaker detection and held runs) lives in stuck-run-check.ts, shared with
 // the pages players and DMs see.
-export { STUCK_PROCESSING_MS, readWithoutJit };
-
-// A session still recording or closing this long after it started has lost
-// its bot: /stop or an empty channel ends a recording well before this.
-export const STUCK_RECORDING_MS = 12 * 60 * 60 * 1000;
+export { STUCK_PROCESSING_MS, STUCK_RECORDING_MS, readWithoutJit };
 
 // One problem on the admin failures page. A problem belongs to one processing
 // run, so a retry that fails again is a new problem.

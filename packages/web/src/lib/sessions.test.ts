@@ -2,6 +2,7 @@ import { AI_WAIT_REASONS, SESSION_STATUSES } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
 import {
   SESSION_STATUS_LABELS,
+  STALLED_SUMMARY,
   failedRegenerationNote,
   hasRecordedSession,
   recapEmptyText,
@@ -570,5 +571,100 @@ describe("sessionWaitSummary", () => {
       "Libby is waiting on the service that writes recaps to answer",
     );
     expect(sessionWaitSummary("recaps_unreachable", "done")).toContain("world");
+  });
+});
+
+// A session Libby stopped partway through: /admin/failures lists its run as
+// stuck, and nothing picks it back up by itself.
+describe("a stalled session", () => {
+  const notes = {
+    detecting:
+      "Libby stopped partway through finding who is speaking in this session. Libby is aware of this and looking into it.",
+    closing:
+      "Libby stopped partway through transcribing this session. Libby is aware of this and looking into it.",
+    transcribing:
+      "Libby stopped partway through transcribing this session. Libby is aware of this and looking into it.",
+    summarizing:
+      "Libby stopped partway through writing this session's recap. Libby is aware of this and looking into it.",
+  } as const;
+
+  it.each(Object.entries(notes))(
+    "says Libby stopped while %s, and is looking into it",
+    (step, note) => {
+      expect(
+        sessionState({ status: step as keyof typeof notes, waitingFor: null, stalled: true }),
+      ).toEqual({ phase: "stalled", label: "Stalled", note, holdNotice: null });
+    },
+  );
+
+  it("beats a hold, which nothing will pick back up", () => {
+    expect(
+      sessionState({ status: "transcribing", waitingFor: "transcription_no_model", stalled: true })
+        .phase,
+    ).toBe("stalled");
+  });
+
+  it("never promises Libby picks it back up, or a time", () => {
+    for (const note of Object.values(notes)) {
+      expect(note).not.toMatch(/pick|back up|soon|minute|hour|retry|try again|notif/i);
+    }
+  });
+
+  it("goes back to its step once the run moves", () => {
+    expect(
+      sessionState({ status: "transcribing", waitingFor: null, stalled: false }),
+    ).toMatchObject({ phase: "processing", label: "Transcribing" });
+  });
+
+  it("leaves failed, recording and finished sessions as they are", () => {
+    expect(sessionState({ status: "failed", waitingFor: null, stalled: true }).phase).toBe(
+      "failed",
+    );
+    expect(sessionState({ status: "recording", waitingFor: null, stalled: true }).phase).toBe(
+      "recording",
+    );
+    expect(sessionState({ status: "done", waitingFor: null, stalled: true }).phase).toBe("done");
+  });
+
+  it("says the transcript has none yet, and nothing under lines", () => {
+    const input = { status: "transcribing", waitingFor: null, stalled: true } as const;
+    expect(transcriptNote(input, false)).toEqual({
+      text: "This session has no transcript yet.",
+      listening: false,
+    });
+    expect(transcriptNote(input, true)).toBeNull();
+    expect(
+      transcriptNote({ status: "detecting", waitingFor: null, stalled: true }, false)?.text,
+    ).toBe("This session has no transcript yet.");
+  });
+
+  it("keeps the recap tab's own words", () => {
+    expect(recapEmptyText("transcribing")).toBe("Libby hasn't written the recap yet.");
+  });
+
+  it("says a stalled re-transcription keeps what was there before", () => {
+    expect(regenerationBanner({ step: "transcribing" }, null, true)).toEqual({
+      held: true,
+      label: "Stalled",
+      note: "Libby stopped partway through re-transcribing this session and is looking into it. The transcript and recap here are the ones from before.",
+    });
+  });
+
+  it("says a stalled recap rewrite keeps the recap from before", () => {
+    expect(regenerationBanner({ step: "summarizing" }, "recaps_busy", true)).toEqual({
+      held: true,
+      label: "Stalled",
+      note: "Libby stopped partway through rewriting this session's recap and is looking into it. The recap here is the one from before.",
+    });
+    expect(
+      transcriptNote(
+        { status: "done", step: "summarizing", waitingFor: null, stalled: true },
+        true,
+      ),
+    ).toBeNull();
+  });
+
+  it("is summed up on the campaign list as Libby looking into it", () => {
+    expect(STALLED_SUMMARY).toBe("Libby is looking into it");
   });
 });

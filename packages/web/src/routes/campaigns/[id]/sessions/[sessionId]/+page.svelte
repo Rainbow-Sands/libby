@@ -45,6 +45,10 @@
   let waitingFor = $derived(
     streamedWaitingFor ? streamedWaitingFor.value : (data.session.waitingFor ?? null),
   );
+  // Libby stopped partway through the session's run (or its regeneration):
+  // the failures page lists it stuck. The live page streams changes.
+  let streamedStalled = $state<boolean | null>(null);
+  let stalled = $derived(streamedStalled ?? data.session.stalled);
   // A regeneration of a finished session: the session stays done, with its
   // recap and transcript, and the run's step and hold show as notices. The
   // page follows the run over the transcript event stream and reloads once
@@ -63,24 +67,27 @@
       const update = JSON.parse((event as MessageEvent<string>).data) as {
         waitingFor?: WaitingFor;
         regeneration?: Regeneration;
+        stalled?: boolean;
       };
       streamedWaitingFor = { value: update.waitingFor ?? null };
       streamedRegeneration = { value: update.regeneration ?? null };
+      streamedStalled = update.stalled ?? false;
     });
     source.addEventListener("complete", () => {
       source.close();
       void invalidateAll().then(() => {
         streamedWaitingFor = null;
         streamedRegeneration = null;
+        streamedStalled = null;
       });
     });
     return () => source.close();
   });
   // The pill and live banner both read this, so they never disagree.
   let progress = $derived(
-    sessionState({ status: sessionStatus, waitingFor, step: regeneration?.step ?? null }),
+    sessionState({ status: sessionStatus, waitingFor, step: regeneration?.step ?? null, stalled }),
   );
-  let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor));
+  let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor, stalled));
 
   function sessionTab(value: string | null): SessionTab {
     // "summary" is the Detailed Record tab's name before the session ledger.
@@ -567,8 +574,8 @@
     <div
       class="live-banner"
       class:recording={progress.phase === "recording"}
-      class:held={progress.phase === "on_hold"}
-      role={progress.phase === "on_hold" ? "status" : undefined}
+      class:held={progress.phase === "on_hold" || progress.phase === "stalled"}
+      role={progress.phase === "on_hold" || progress.phase === "stalled" ? "status" : undefined}
     >
       <span class="live-state"
         ><span class="live-dot" aria-hidden="true"></span>{progress.label}</span
@@ -590,10 +597,12 @@
       active
       status={sessionStatus}
       {waitingFor}
+      {stalled}
       bind:voices
-      onstatus={(status, waiting) => {
+      onstatus={(status, waiting, nowStalled) => {
         streamedStatus = status;
         streamedWaitingFor = { value: waiting };
+        streamedStalled = nowStalled;
       }}
       onprogress={(progress) => (streamedProgress = progress)}
       oncomplete={onTranscriptComplete}
@@ -713,9 +722,11 @@
         step={regeneration?.step ?? null}
         recap={data.session.recapSections}
         failureShown={Boolean(data.failure)}
-        onstatus={(status, waiting) => {
+        {stalled}
+        onstatus={(status, waiting, nowStalled) => {
           streamedStatus = status;
           streamedWaitingFor = { value: waiting };
+          streamedStalled = nowStalled;
         }}
         oncomplete={onTranscriptComplete}
       />

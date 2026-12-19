@@ -22,7 +22,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
-import { quietHeldActiveRunSql, withoutLostHolds } from "./stuck-run-check.ts";
+import { stallSql, withStalls } from "./stuck-run-check.ts";
 
 export async function getCampaignsForGuild(guildId: string) {
   return db
@@ -207,8 +207,11 @@ export interface CampaignSessionSummary {
   endedAt: Date | null;
   // Why Libby is holding the session, for the AI settings or an AI service
   // outage, read the same way as the session page's (sessionWaitingFor), and
-  // null once the held run's job was lost (withoutLostHolds).
+  // null once the session has stalled.
   waitingFor: AiWaitReason | null;
+  // Libby stopped partway through it, by the failures page's rule for a stuck
+  // run (withStalls). False again once the run moves.
+  stalled: boolean;
 }
 
 export interface CampaignDetail {
@@ -243,12 +246,12 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
         startedAt: sessions.startedAt,
         endedAt: sessions.endedAt,
         waitingFor: sessionWaitingFor(),
-        ...holdCheckColumns,
+        ...stallColumns,
       })
       .from(sessions)
       .where(eq(sessions.campaignId, campaignId))
       .orderBy(desc(sessions.startedAt))
-      .then(withoutLostHolds),
+      .then(withStalls),
   ]);
   if (!campaign) return null;
 
@@ -276,9 +279,12 @@ export interface SessionDetail {
   recapSections: SessionRecap | null;
   // Why Libby cannot go on with this session until an admin fixes the AI
   // settings: its processing run's wait, else its world update's. While a
-  // regeneration runs, this is that run's wait. Null once the held run's job
-  // was lost (withoutLostHolds): it is stuck, not on hold.
+  // regeneration runs, this is that run's wait. Null once the session has
+  // stalled: it is stuck, not on hold.
   waitingFor: AiWaitReason | null;
+  // Libby stopped partway through it, or through its regeneration, by the
+  // failures page's rule for a stuck run (withStalls).
+  stalled: boolean;
   // A later run working on a finished session, which stays done meanwhile.
   regeneration: SessionRegeneration | null;
 }
@@ -325,9 +331,10 @@ function toRegeneration(row: {
 // A session's wait for the AI settings, read in the same statement as the
 // session: the active run's while one is processing it, else a pending world
 // update's (the world update runs again after that run anyway). Read it with
-// holdCheckColumns and pass the rows through withoutLostHolds: a held run
-// whose job was lost is stuck, not on hold, as on the failures page, and
-// nothing picks it back up until it is restarted.
+// stallColumns and pass the rows through withStalls: a stalled session (as
+// the failures page lists it stuck) is not on hold, even when its run was
+// held before its job was lost, since nothing picks it back up until it is
+// restarted.
 function sessionWaitingFor() {
   return sql<AiWaitReason | null>`case
     when ${sessions.activeRunId} is not null then
@@ -339,13 +346,13 @@ function sessionWaitingFor() {
   end`;
 }
 
-// What withoutLostHolds needs beside sessionWaitingFor: the active run, and
-// whether it has been held past the time its job would have woken it. Only
-// then does withoutLostHolds look at pg-boss's job table, once a minute at
-// most per run (lostHolds), whichever page asks.
-const holdCheckColumns = {
+// What withStalls needs beside sessionWaitingFor: the active run, and whether
+// it has stopped (stallSql). Only a quiet run that is held or finding
+// speakers sends withStalls to pg-boss's job table, once a minute at most per
+// run (lostHolds), whichever page asks.
+const stallColumns = {
   activeRunId: sessions.activeRunId,
-  heldQuiet: quietHeldActiveRunSql(),
+  stall: stallSql(),
 };
 
 type SessionArtifactRow = typeof sessionArtifacts.$inferSelect;
@@ -418,14 +425,14 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recap: sessions.recap,
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
-        ...holdCheckColumns,
+        ...stallColumns,
         ...regenerationColumns,
       })
       .from(sessions)
       .leftJoin(processingRuns, sessionRegenerationJoin)
       .where(eq(sessions.id, sessionId))
       .limit(1)
-      .then(withoutLostHolds),
+      .then(withStalls),
     db
       .select()
       .from(sessionArtifacts)
@@ -568,6 +575,7 @@ export async function listEarlierSessionTitles(
 export interface SessionProgress {
   status: SessionStatus;
   waitingFor: AiWaitReason | null;
+  stalled: boolean;
   regeneration: SessionRegeneration | null;
 }
 
@@ -578,18 +586,19 @@ export async function getSessionProgress(sessionId: string): Promise<SessionProg
     .select({
       status: sessions.status,
       waitingFor: sessionWaitingFor(),
-      ...holdCheckColumns,
+      ...stallColumns,
       ...regenerationColumns,
     })
     .from(sessions)
     .leftJoin(processingRuns, sessionRegenerationJoin)
     .where(eq(sessions.id, sessionId))
     .limit(1)
-    .then(withoutLostHolds);
+    .then(withStalls);
   return session
     ? {
         status: session.status,
         waitingFor: session.waitingFor ?? null,
+        stalled: session.stalled,
         regeneration: toRegeneration(session),
       }
     : null;

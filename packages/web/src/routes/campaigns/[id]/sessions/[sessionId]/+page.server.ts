@@ -116,6 +116,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         recap: null,
         recapSections: null,
         waitingFor: null,
+        stalled: false,
         regeneration: null,
       },
       world: null,
