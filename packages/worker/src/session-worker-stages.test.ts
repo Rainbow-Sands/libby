@@ -33,6 +33,7 @@ const db = vi.hoisted(() => ({
   enqueueWorldUpdate: vi.fn(),
   failProcessingRun: vi.fn(),
   exhaustProcessingRun: vi.fn(),
+  enqueueRecapLinkNotice: vi.fn(),
   recordProcessingRunError: vi.fn(),
   waitProcessingRun: vi.fn(),
   clearProcessingRunWait: vi.fn(),
@@ -59,7 +60,7 @@ const tasks = vi.hoisted(() => ({
   transcriptionModel: vi.fn(),
   transcribeSegment: vi.fn(),
 }));
-const notify = vi.hoisted(() => ({ postSessionLink: vi.fn() }));
+const notify = vi.hoisted(() => ({ postSessionLink: vi.fn(), sessionLinkPosted: vi.fn() }));
 
 vi.mock("@rainbot/db", () => ({ JOB_QUEUES, ...db }));
 vi.mock("@rainbot/storage", () => ({
@@ -176,6 +177,7 @@ beforeEach(() => {
   tasks.recap.mockResolvedValue(RECAP);
   tasks.generateTitle.mockResolvedValue("Into the Mirrorways");
   notify.postSessionLink.mockResolvedValue(undefined);
+  notify.sessionLinkPosted.mockResolvedValue(false);
 });
 
 function uploadedKinds(): string[] {
@@ -199,13 +201,9 @@ describe("processRun stage loop", () => {
     expect(db.storeRunRecap).toHaveBeenCalledWith("run-1", RECAP.markdown, RECAP.recap);
     expect(db.enqueueWorldUpdate).toHaveBeenCalledOnce();
     expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" });
-    // The finished run tells the /start channel once.
-    expect(notify.postSessionLink).toHaveBeenCalledOnce();
-    expect(notify.postSessionLink).toHaveBeenCalledWith(
-      { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1" },
-      "ready",
-    );
-    expect(db.markNotificationComplete).toHaveBeenCalledWith("run-1");
+    // The pipeline job hands the recap link to the run's own link job.
+    expect(db.enqueueRecapLinkNotice).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(notify.postSessionLink).not.toHaveBeenCalled();
     expect(db.failProcessingRun).not.toHaveBeenCalled();
     expect(db.clearProcessingRunWait).not.toHaveBeenCalled();
   });
@@ -471,20 +469,40 @@ describe("processRun stage loop", () => {
       expect(db.markNotificationComplete).not.toHaveBeenCalled();
     });
 
-    it("records why the ready notice could not be posted", async () => {
+    it("posts the recap link once from the run's link job", async () => {
       state.run = baseRun({
         status: "done",
         notificationChannelId: "channel-1",
         notificationStatus: "pending",
       });
-      notify.postSessionLink.mockRejectedValue(new Error("Missing Access"));
 
-      await processRun("job-1", { runId: "run-1" });
+      await processRun("job-1", { runId: "run-1", notice: "ready" });
+
+      expect(notify.postSessionLink).toHaveBeenCalledExactlyOnceWith(
+        { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1" },
+        "ready",
+      );
+      expect(db.markNotificationComplete).toHaveBeenCalledWith("run-1");
+      expect(db.enqueueRecapLinkNotice).not.toHaveBeenCalled();
+    });
+
+    it("records why Discord refused the recap link", async () => {
+      state.run = baseRun({
+        status: "done",
+        notificationChannelId: "channel-1",
+        notificationStatus: "pending",
+      });
+      notify.postSessionLink.mockRejectedValue(
+        new UnrecoverableTaskError("Discord refused (403): Missing Access"),
+      );
+
+      await processRun("job-1", { runId: "run-1", notice: "ready" });
 
       expect(db.markNotificationFailed).toHaveBeenCalledWith(
         "run-1",
         expect.stringContaining("Missing Access"),
       );
+      expect(db.markNotificationComplete).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -494,8 +512,10 @@ describe("processRun stage loop", () => {
       state.run = baseRun({ status: "done", ...patch });
 
       await processRun("job-1", { runId: "run-1" });
+      await processRun("job-2", { runId: "run-1", notice: "ready" });
 
       expect(notify.postSessionLink).not.toHaveBeenCalled();
+      expect(db.enqueueRecapLinkNotice).not.toHaveBeenCalled();
       expect(db.markNotificationComplete).not.toHaveBeenCalled();
     });
   });
@@ -704,7 +724,7 @@ describe("runSessionWorker", () => {
     ]);
 
     expect(db.exhaustProcessingRun).toHaveBeenCalledWith(
-      "run-1",
+      { runId: "run-1" },
       "Processing exhausted its retry limit",
     );
   });
