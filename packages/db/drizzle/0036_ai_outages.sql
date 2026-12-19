@@ -5,7 +5,8 @@ CREATE TABLE "ai_outages" (
 	"started_at" timestamp NOT NULL,
 	"probes" integer DEFAULT 0 NOT NULL,
 	"next_probe_at" timestamp NOT NULL,
-	"probe_started_at" timestamp
+	"probe_started_at" timestamp,
+	"answered_at" timestamp
 );
 --> statement-breakpoint
 ALTER TABLE "processing_runs" DROP CONSTRAINT "processing_runs_waiting_for_check";--> statement-breakpoint

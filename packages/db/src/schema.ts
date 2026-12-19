@@ -608,9 +608,11 @@ export const aiProviders = pgTable(
 // gateway answering 502/503/504. Work that needs it is held (waiting_for is
 // an unreachable reason) instead of spending retries. One worker at a time
 // claims a probe of the provider (next_probe_at, backing off to every ten
-// minutes); the row is deleted once the provider answers, and held work then
-// carries on. base_url is the address that failed, so a provider whose
-// address an admin changes is tried again at once.
+// minutes). When a probe gets an answer, answered_at lets held work try its
+// own requests; the first that gets an answer deletes the row, and one that
+// finds the provider still down clears answered_at again. base_url is the
+// address that failed, so a provider whose address an admin changes is tried
+// again at once.
 export const aiOutages = pgTable("ai_outages", {
   providerId: uuid("provider_id")
     .primaryKey()
@@ -621,6 +623,7 @@ export const aiOutages = pgTable("ai_outages", {
   probes: integer("probes").default(0).notNull(),
   nextProbeAt: timestamp("next_probe_at").notNull(),
   probeStartedAt: timestamp("probe_started_at"),
+  answeredAt: timestamp("answered_at"),
 });
 
 // The model each job uses. campaignId null is the default for every campaign;

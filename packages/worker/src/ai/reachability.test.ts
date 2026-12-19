@@ -7,7 +7,7 @@ function fetchFailed(code: string) {
   });
 }
 
-test.each(["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ETIMEDOUT"])(
+test.each(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ETIMEDOUT"])(
   "%s is an outage",
   (code) => {
     expect(isConnectionFailure(fetchFailed(code))).toBe(true);
@@ -19,6 +19,13 @@ test("both addresses refused (happy eyeballs) is an outage", () => {
   const error = new TypeError("fetch failed", { cause: new AggregateError([refused, refused]) });
   expect(isConnectionFailure(error)).toBe(true);
 });
+
+test.each(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"])(
+  "%s is not: the connection dropped mid-request, which one bad clip can cause",
+  (code) => {
+    expect(isConnectionFailure(fetchFailed(code))).toBe(false);
+  },
+);
 
 test.each(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "ERR_INVALID_URL"])(
   "%s is not: the server answered slowly, or the request was wrong",

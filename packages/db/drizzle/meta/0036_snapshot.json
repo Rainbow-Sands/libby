@@ -1,5 +1,5 @@
 {
-  "id": "c676bf82-261b-4063-a442-a89dc5d57318",
+  "id": "48340b5b-0e47-4b44-ae3e-29cc79105f2d",
   "prevId": "d38977c9-7645-45bb-afe2-7bc0c67bc725",
   "version": "7",
   "dialect": "postgresql",
@@ -184,6 +184,12 @@
         },
         "probe_started_at": {
           "name": "probe_started_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_at": {
+          "name": "answered_at",
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false

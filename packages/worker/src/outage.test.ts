@@ -39,18 +39,25 @@ vi.mock("@rainbot/db", () => ({
     const outage = state.outages.get(id);
     return outage ? { ...outage } : null;
   },
-  beginAiOutage: async (input: Omit<AiOutage, "probes" | "probeStartedAt">) => {
+  beginAiOutage: async (input: Omit<AiOutage, "probes" | "probeStartedAt" | "answeredAt">) => {
     const existing = state.outages.get(input.providerId);
-    if (existing && existing.baseUrl === input.baseUrl) return { began: false, outage: existing };
-    const outage = { ...input, probes: 0, probeStartedAt: null };
+    if (existing && existing.baseUrl === input.baseUrl) {
+      existing.answeredAt = null;
+      return { began: false, outage: { ...existing } };
+    }
+    const outage = { ...input, probes: 0, probeStartedAt: null, answeredAt: null };
     state.outages.set(input.providerId, outage);
-    return { began: true, outage };
+    return { began: true, outage: { ...outage } };
   },
   claimAiOutageProbe: async (id: string, probes: number, now: Date, nextProbeAt: Date) => {
     const outage = state.outages.get(id);
     if (!outage || outage.probes !== probes || outage.nextProbeAt > now) return false;
     Object.assign(outage, { probes: probes + 1, nextProbeAt, probeStartedAt: now });
     return true;
+  },
+  markAiOutageAnswered: async (id: string, now: Date) => {
+    const outage = state.outages.get(id);
+    if (outage) outage.answeredAt = now;
   },
   endAiOutage: async (id: string) => {
     const outage = state.outages.get(id);
@@ -128,7 +135,10 @@ const { MAX_PROBE_SECONDS, OUTAGE_MAX_HOLD_SECONDS, PROBE_SETTLE_SECONDS } =
   await import("./outage.ts");
 
 const SEGMENTS = ["segment-a", "segment-b", "segment-c"];
-let up = false;
+const ENDPOINT = "http://gpu.local/v1/audio/transcriptions";
+// "down": connections refused. "gateway": a proxy answers the probe's GET
+// but the service behind it answers 502 to real requests. "up": all good.
+let providerState: "down" | "gateway" | "up" = "down";
 let probes: number[] = [];
 let transcriptions = 0;
 let warnings: ReturnType<typeof vi.spyOn>;
@@ -142,14 +152,18 @@ function refused(): never {
   });
 }
 
-async function fakeFetch(input: string | URL): Promise<Response> {
-  const url = String(input);
-  if (url.endsWith("/models")) {
-    probes.push(Date.now());
-    if (!up) refused();
-    return Response.json({ data: [{ id: "whisper" }] });
+async function fakeFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+  expect(String(input)).toBe(ENDPOINT.replace("gpu.local", new URL(provider.baseUrl).host));
+  if (providerState === "down") {
+    if (!init?.method) probes.push(Date.now());
+    refused();
   }
-  if (!up) refused();
+  if (!init?.method) {
+    // The probe: a bodiless GET to the endpoint the clips use.
+    probes.push(Date.now());
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+  if (providerState === "gateway") return new Response("Bad Gateway", { status: 502 });
   transcriptions++;
   return Response.json({ text: "Roll for initiative.", segments: [{ no_speech_prob: 0.01 }] });
 }
@@ -181,7 +195,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(fakeFetch));
   warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
   logs = vi.spyOn(console, "log").mockImplementation(() => {});
-  up = false;
+  providerState = "down";
   probes = [];
   transcriptions = 0;
   state.outages.clear();
@@ -235,7 +249,7 @@ describe("a transcription service outage", () => {
 
     // The service comes back. The next probe finds it, and every held clip
     // is transcribed within a few seconds of that probe.
-    up = true;
+    providerState = "up";
     const lastProbe = probes.at(-1)!;
     await runJobsUntil(lastProbe + (MAX_PROBE_SECONDS + PROBE_SETTLE_SECONDS + 1) * 1000);
     const recoveredAt = probes.at(-1)!;
@@ -300,11 +314,40 @@ describe("a transcription service outage", () => {
     expect(warnings).toHaveBeenCalledTimes(1);
   });
 
+  it("stays down when a gateway answers probes but not requests", async () => {
+    await runJobsUntil(T0);
+    providerState = "gateway";
+
+    // A probe gets an answer, the clips try, get 502 and go back to waiting:
+    // no new outage, no recovery, and the backoff and start are kept.
+    await runJobsUntil(T0 + 2 * 60 * 60 * 1000);
+    expect(state.outages.get("provider-1")).toMatchObject({
+      startedAt: new Date(T0),
+      answeredAt: null,
+    });
+    const gaps = probes.slice(1).map((at, index) => (at - probes[index]!) / 1000);
+    expect(gaps.slice(0, 5)).toEqual([60, 120, 240, 480, 600]);
+    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(outageLines(logs, "answers again")).toHaveLength(0);
+    expect([...state.segments.values()].every((segment) => segment.status === "pending")).toBe(
+      true,
+    );
+
+    // So the week's bound still applies.
+    await runJobsUntil(T0 + (OUTAGE_MAX_HOLD_SECONDS + MAX_PROBE_SECONDS + 60) * 1000);
+    expect([...state.segments.values()].map((segment) => segment.status)).toEqual([
+      "failed",
+      "failed",
+      "failed",
+    ]);
+    expect(warnings).toHaveBeenCalledTimes(1);
+  });
+
   it("tries again at once when an admin moves the provider", async () => {
     await runJobsUntil(T0);
     expect(state.outages.size).toBe(1);
 
-    up = true;
+    providerState = "up";
     provider.baseUrl = "http://new-gpu.local/v1";
     try {
       await runJobsUntil(T0 + 31_000);

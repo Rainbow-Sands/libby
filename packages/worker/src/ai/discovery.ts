@@ -68,15 +68,13 @@ export async function listProviderModels(
 }
 
 // Whether a provider answers at all, for the worker's outage probe: one
-// request to its /models endpoint. Any response but a gateway outage counts,
-// a 401 or 404 included, since then the provider is up and the work itself
-// will say what is wrong.
+// bodiless GET to the endpoint the held work uses. Any response but a gateway
+// outage counts, a 404 or 405 included, since a server that answers would
+// also answer the work's own request.
 export async function probeProvider(
-  provider: Pick<AiProviderConnection, "kind" | "baseUrl" | "apiKey">,
+  provider: Pick<AiProviderConnection, "kind" | "apiKey">,
+  url: string,
 ): Promise<{ answered: boolean; detail: string }> {
-  const baseURL = providerBaseUrl(provider);
-  if (!baseURL) return { answered: true, detail: "no base URL" };
-  const url = `${baseURL}/models`;
   try {
     const response = await fetch(url, {
       headers: headers(provider),

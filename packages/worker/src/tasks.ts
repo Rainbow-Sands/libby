@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
 import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
-import { checkAiService, unreachable } from "./outage.ts";
+import { aiServiceAnswered, checkAiService, unreachable } from "./outage.ts";
 import { isConnectionFailure, OUTAGE_STATUSES } from "./ai/reachability.ts";
 import { classifyTranscriptionFailure } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
@@ -71,11 +71,33 @@ async function aiModel(job: keyof typeof JOB_LABELS, campaignId: string): Promis
   return target;
 }
 
-// A recaps model whose provider is not known to be down (see outage.ts).
-async function reachableRecapsModel(campaignId: string): Promise<ResolvedAiModel> {
+// A recaps model whose provider is not known to be down (see outage.ts), and
+// whether it is coming back from an outage, so an answer ends the outage.
+async function reachableRecapsModel(
+  campaignId: string,
+): Promise<{ target: ResolvedAiModel; recovering: boolean }> {
   const target = await aiModel("recaps", campaignId);
-  await checkAiService(target, "recaps_unreachable");
-  return target;
+  return { target, recovering: await checkAiService(target, "recaps_unreachable") };
+}
+
+// The provider sent a response, even if not a useful one.
+function providerAnswered(error: unknown): boolean {
+  return (
+    (APICallError.isInstance(error) && error.statusCode !== undefined) ||
+    NoObjectGeneratedError.isInstance(error)
+  );
+}
+
+// Classifies a failed recaps request, ending an outage the provider is coming
+// back from when it answered at all.
+async function inferenceFailure(
+  error: unknown,
+  target: ResolvedAiModel,
+  recovering: boolean,
+): Promise<unknown> {
+  const outage = outageError(error, target);
+  if (!outage && recovering && providerAnswered(error)) await aiServiceAnswered(target);
+  return outage ?? rejectionError(error) ?? error;
 }
 
 // The transcription model for a campaign and the address to send audio to,
@@ -94,12 +116,14 @@ export async function transcriptionModel(campaignId: string): Promise<Transcript
       { cause: error },
     );
   }
-  await checkAiService(target, "transcription_unreachable");
-  return { ...target, endpoint };
+  const recovering = await checkAiService(target, "transcription_unreachable");
+  return { ...target, endpoint, recovering };
 }
 
 export interface TranscriptionTarget extends ResolvedAiModel {
   endpoint: string;
+  // The provider is coming back from an outage; an answer ends it.
+  recovering?: boolean;
 }
 
 function audioMimeType(audioPath: string): string {
@@ -173,6 +197,7 @@ export async function transcribeSegment(
     }
     throw error;
   }
+  if (target.recovering && !OUTAGE_STATUSES.has(res.status)) await aiServiceAnswered(target);
 
   if (!res.ok) {
     const responseBody = (await res.text()).trim();
@@ -274,9 +299,10 @@ async function inferenceComplete(
   prompt: string,
   system: string,
 ): Promise<string> {
-  const target = await reachableRecapsModel(campaignId);
+  const { target, recovering } = await reachableRecapsModel(campaignId);
   try {
     const data = await completeText(target, prompt, system);
+    if (recovering) await aiServiceAnswered(target);
     console.log(
       `[inference] ${modelLabel(target)}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
     );
@@ -285,7 +311,7 @@ async function inferenceComplete(
     if (!content) throw new Error("Summarization provider returned an empty response");
     return content;
   } catch (error) {
-    throw outageError(error, target) ?? rejectionError(error) ?? error;
+    throw await inferenceFailure(error, target, recovering);
   }
 }
 
@@ -313,21 +339,23 @@ async function inferenceCompleteObject<T>(
   schema: FlexibleSchema<T>,
   name: string,
 ): Promise<T> {
-  const target = await reachableRecapsModel(campaignId);
+  const { target, recovering } = await reachableRecapsModel(campaignId);
   try {
     const data = await completeObject(target, prompt, system, schema, name);
+    if (recovering) await aiServiceAnswered(target);
     console.log(
       `[inference] ${modelLabel(target)} ${name}: ${data.inputTokens ?? "?"} input tokens, ${data.outputTokens ?? "?"} output tokens`,
     );
     return data.object;
   } catch (error) {
+    if (recovering && providerAnswered(error)) await aiServiceAnswered(target);
     if (NoObjectGeneratedError.isInstance(error)) {
       if (error.finishReason === "length") throw new UnrecoverableTaskError(TRUNCATED_MESSAGE);
       // The model answered but not in the requested shape. Retrying the same
       // prompt rarely fixes that and repeats a long, costly call.
       throw new UnrecoverableTaskError(schemaMismatchMessage(target, name, error));
     }
-    throw outageError(error, target) ?? rejectionError(error) ?? error;
+    throw await inferenceFailure(error, target, false);
   }
 }
 

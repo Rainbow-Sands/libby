@@ -1,4 +1,4 @@
-import { and, asc, eq, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, lte, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiOutages, aiProviders } from "./schema.ts";
 
@@ -12,6 +12,8 @@ export interface AiOutage {
   probes: number;
   nextProbeAt: Date;
   probeStartedAt: Date | null;
+  // A probe got an answer: held work may try its own requests.
+  answeredAt: Date | null;
 }
 
 export async function getAiOutage(providerId: string): Promise<AiOutage | null> {
@@ -19,10 +21,13 @@ export async function getAiOutage(providerId: string): Promise<AiOutage | null> 
   return row ?? null;
 }
 
-// Records that a provider stopped answering, unless that is already known.
-// `began` is true for the one call that starts the outage, so it is logged
-// once however many jobs notice it. An outage recorded for another address
-// is replaced: the admin moved the provider.
+// Records that a provider stopped answering, in one statement. `began` is
+// true for the one call that starts the outage, so it is logged once however
+// many jobs notice it. A provider a probe found answering but whose requests
+// still fail goes back to being down without starting a new outage, so it
+// keeps its start (for the upper bound on held work) and its probe backoff.
+// An outage recorded for another address is replaced: the admin moved the
+// provider.
 export async function beginAiOutage(input: {
   providerId: string;
   baseUrl: string;
@@ -30,27 +35,30 @@ export async function beginAiOutage(input: {
   startedAt: Date;
   nextProbeAt: Date;
 }): Promise<{ began: boolean; outage: AiOutage }> {
-  const [inserted] = await db
+  const moved = sql`${aiOutages.baseUrl} <> excluded.base_url`;
+  const [outage] = await db
     .insert(aiOutages)
-    .values({ ...input, probes: 0, probeStartedAt: null })
+    .values({ ...input, probes: 0, probeStartedAt: null, answeredAt: null })
     .onConflictDoUpdate({
       target: aiOutages.providerId,
       set: {
         baseUrl: sql`excluded.base_url`,
-        error: sql`excluded.error`,
-        startedAt: sql`excluded.started_at`,
-        probes: 0,
-        nextProbeAt: sql`excluded.next_probe_at`,
-        probeStartedAt: null,
+        error: sql`case when ${moved} then excluded.error else ${aiOutages.error} end`,
+        startedAt: sql`case when ${moved} then excluded.started_at else ${aiOutages.startedAt} end`,
+        probes: sql`case when ${moved} then 0 else ${aiOutages.probes} end`,
+        nextProbeAt: sql`case when ${moved} then excluded.next_probe_at else ${aiOutages.nextProbeAt} end`,
+        probeStartedAt: sql`case when ${moved} then null else ${aiOutages.probeStartedAt} end`,
+        answeredAt: null,
       },
-      setWhere: ne(aiOutages.baseUrl, sql`excluded.base_url`),
     })
     .returning();
-  if (inserted) return { began: true, outage: inserted };
-  const existing = await getAiOutage(input.providerId);
-  if (existing) return { began: false, outage: existing };
-  // Ended between the two statements: the provider answered meanwhile.
-  return beginAiOutage(input);
+  if (!outage) throw new Error(`Could not record the outage of provider ${input.providerId}`);
+  return { began: outage.startedAt.getTime() === input.startedAt.getTime(), outage };
+}
+
+// A probe got an answer: let held work try its own requests.
+export async function markAiOutageAnswered(providerId: string, now: Date): Promise<void> {
+  await db.update(aiOutages).set({ answeredAt: now }).where(eq(aiOutages.providerId, providerId));
 }
 
 // Claims the next probe of a provider for this worker. Only one claim
@@ -76,8 +84,8 @@ export async function claimAiOutageProbe(
   return rows.length > 0;
 }
 
-// Ends a provider's outage. Returns when it started for the one call that
-// ended it, null when it was already over.
+// Ends a provider's outage once a real request got an answer. Returns when it
+// started for the one call that ended it, null when it was already over.
 export async function endAiOutage(providerId: string): Promise<Date | null> {
   const [row] = await db
     .delete(aiOutages)

@@ -618,7 +618,16 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
       // per process; outages are logged by holdForOutage.
       let delaySeconds: number;
       if (failure instanceof AiServiceUnavailableError) {
-        delaySeconds = (await holdForOutage(failure)).delaySeconds;
+        const hold = await holdForOutage(failure);
+        // Links keep no wait of their own, so the outage's age bounds them.
+        if (heldTooLong(hold.outageSince, hold.outageSince)) {
+          const message = outageGaveUpMessage(failure);
+          await recordRecapLinkFailure(payload.campaignId, step.sessionId, step.recapHash, message);
+          console.error(`[links] session ${step.sessionId} failed: ${message}`);
+          await enqueueRecapLinks(payload);
+          return;
+        }
+        delaySeconds = hold.delaySeconds;
       } else {
         delaySeconds = aiWaitSeconds(failure.reason);
         if (linkWaitsLogged.get(payload.campaignId) !== failure.reason) {

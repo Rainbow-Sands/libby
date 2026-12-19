@@ -116,7 +116,7 @@ test("a request the job itself aborted is not an outage", async () => {
     "fetch",
     vi.fn(async () => {
       throw new TypeError("fetch failed", {
-        cause: Object.assign(new Error("socket closed"), { code: "UND_ERR_SOCKET" }),
+        cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
       });
     }),
   );

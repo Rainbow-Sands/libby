@@ -3,11 +3,12 @@ import {
   claimAiOutageProbe,
   endAiOutage,
   getAiOutage,
+  markAiOutageAnswered,
   type AiOutageWaitReason,
   type ResolvedAiModel,
 } from "@rainbot/db";
 import { probeProvider } from "./ai/discovery.ts";
-import { providerBaseUrl } from "./ai/models.ts";
+import { providerBaseUrl, transcriptionEndpoint } from "./ai/models.ts";
 import { AiServiceUnavailableError } from "./errors.ts";
 
 // Provider outages. When a request finds a provider unreachable the work
@@ -17,10 +18,14 @@ import { AiServiceUnavailableError } from "./errors.ts";
 //
 // - The job that notices first records it and logs it once.
 // - Held jobs wake when the next probe is due. The first claims it and sends
-//   one cheap request (probeProvider); the rest wait a few seconds for its
-//   answer. Probes back off from 30 seconds to every 10 minutes.
-// - When the provider answers, the row is deleted, the recovery is logged
-//   once with how long it lasted, and every held job carries on as it wakes.
+//   one bodiless GET to the endpoint the work uses; the rest wait a few
+//   seconds for its answer. Probes back off from 30 seconds to every 10
+//   minutes.
+// - Once a probe gets an answer, held work tries its own requests. The first
+//   that gets an answer ends the outage and logs the recovery once, with how
+//   long it lasted. One that finds the provider still down puts it back to
+//   waiting for the next probe, keeping the outage's start and backoff, so a
+//   gateway that answers probes but not requests cannot reset either.
 // - Work held longer than OUTAGE_MAX_HOLD_SECONDS, through an outage at least
 //   that old, fails as it would have without the hold.
 
@@ -78,15 +83,26 @@ export function unreachable(
   return new AiServiceUnavailableError(reason, message, outageTarget(target), { cause });
 }
 
+// The address a probe for this work asks: the same endpoint its requests
+// use, so a gateway that serves other paths cannot pass for the service.
+function probeUrl(target: ResolvedAiModel, reason: AiOutageWaitReason): string | null {
+  if (reason === "transcription_unreachable") return transcriptionEndpoint(target.provider);
+  const baseUrl = providerBaseUrl(target.provider);
+  if (!baseUrl) return null;
+  return `${baseUrl}/${target.provider.kind === "anthropic" ? "messages" : "chat/completions"}`;
+}
+
 // Called before work sends a request to its provider. Returns when the
-// provider is not known to be down, or a probe just found it answering;
+// provider is not known to be down, or a probe has found it answering;
 // otherwise throws AiServiceUnavailableError saying when to look again.
+// Returns true when the provider is coming back from an outage, so the caller
+// reports the answer it gets (aiServiceAnswered).
 export async function checkAiService(
   target: ResolvedAiModel,
   reason: AiOutageWaitReason,
-): Promise<void> {
+): Promise<boolean> {
   const outage = await getAiOutage(target.provider.id);
-  if (!outage) return;
+  if (!outage) return false;
   const details = outageTarget(target);
   if (outage.baseUrl !== details.baseUrl) {
     // An admin moved the provider; the new address gets a real request.
@@ -95,8 +111,9 @@ export async function checkAiService(
         `[worker] provider "${details.provider}" moved to ${details.baseUrl}; trying it again`,
       );
     }
-    return;
+    return false;
   }
+  if (outage.answeredAt) return true;
   const now = Date.now();
   const hold = (delaySeconds: number) =>
     new AiServiceUnavailableError(reason, outage.error, details, {
@@ -119,13 +136,22 @@ export async function checkAiService(
     new Date(now + next * 1000),
   );
   if (!claimed) throw hold(PROBE_SETTLE_SECONDS);
-  const probe = await probeProvider(target.provider);
+  const url = probeUrl(target, reason);
+  const probe = url ? await probeProvider(target.provider, url) : { answered: true };
   // Probe failures stay quiet: the outage was logged when it began.
   if (!probe.answered) throw hold(next);
-  const startedAt = await endAiOutage(outage.providerId);
+  await markAiOutageAnswered(outage.providerId, new Date());
+  return true;
+}
+
+// A request to a provider coming back from an outage got an answer: the
+// outage is over. Logged once, by whichever job ends it.
+export async function aiServiceAnswered(target: ResolvedAiModel): Promise<void> {
+  const startedAt = await endAiOutage(target.provider.id);
   if (startedAt) {
+    const { provider, baseUrl } = outageTarget(target);
     console.log(
-      `[worker] provider "${details.provider}" (${details.baseUrl}) answers again after ` +
+      `[worker] provider "${provider}" (${baseUrl}) answers again after ` +
         `${formatDuration(Date.now() - startedAt.getTime())}; resuming the work held for it`,
     );
   }

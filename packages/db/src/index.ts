@@ -361,6 +361,7 @@ export {
   endAiOutage,
   getAiOutage,
   listAiOutages,
+  markAiOutageAnswered,
   type AiOutage,
   type AiOutageSummary,
 } from "./ai-outages.ts";

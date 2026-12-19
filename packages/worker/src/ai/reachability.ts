@@ -8,12 +8,14 @@
 // they choke on while serving others fine.
 export const OUTAGE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504, 521, 522, 523, 524]);
 
-// Socket and DNS errors that mean no answer came back at all. A response that
-// is slow (undici's headers or body timeout) is not one: a busy local GPU can
-// take minutes over a long clip while answering everything else.
+// Errors that mean no connection could be made at all. A connection that
+// drops mid-request (ECONNRESET, EPIPE, undici's "other side closed") is not
+// one: a clip or prompt that crashes the server would otherwise be held
+// forever instead of spending its attempts. Nor is a slow response (undici's
+// headers or body timeout): a busy local GPU can take minutes over a long
+// clip while answering everything else.
 const CONNECTION_ERROR_CODES = new Set([
   "ECONNREFUSED",
-  "ECONNRESET",
   "ENOTFOUND",
   "EAI_AGAIN",
   "EHOSTUNREACH",
@@ -21,9 +23,7 @@ const CONNECTION_ERROR_CODES = new Set([
   "ENETUNREACH",
   "ENETDOWN",
   "ETIMEDOUT",
-  "EPIPE",
   "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_SOCKET",
 ]);
 
 function errorCode(error: unknown): string | null {
@@ -32,8 +32,8 @@ function errorCode(error: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-// True when fetch could not get any response from the server: refused, reset,
-// unresolvable, unroutable, or no connection within the connect timeout.
+// True when fetch could not connect to the server: refused, unresolvable,
+// unroutable, or no connection within the connect timeout.
 // Aborts (a job's own signal or timeout) are never outages.
 export function isConnectionFailure(error: unknown): boolean {
   for (let current = error, depth = 0; current && depth < 6; depth++) {
