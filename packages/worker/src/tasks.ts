@@ -4,13 +4,15 @@ import { APICallError, NoObjectGeneratedError, TypeValidationError, type Flexibl
 import { UnrecoverableTaskError } from "./errors.ts";
 import { isRetryableTranscriptionStatus } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
-import { ALIAS_REFERENCES_SYSTEM, TITLE_SYSTEM } from "./prompts.ts";
-import { stripCodeFence, normalizeTitle } from "./text.ts";
+import { ALIAS_REFERENCES_SYSTEM } from "./prompts.ts";
+import { stripCodeFence } from "./text.ts";
 import {
   createRecap,
   createRecapLinks,
   createSessionLedger,
+  createTitle,
   createWorldUpdate,
+  unresolvedQuests,
   type SessionMaterial,
 } from "./record-pipeline.ts";
 import { completeObject, completeText } from "./summarization-inference.ts";
@@ -281,25 +283,18 @@ async function sessionMaterial(
   ]);
   const position = new Map(sessions.map((session, index) => [session.id, index]));
   const current = position.get(sessionId) ?? sessions.length;
-  const quests = world.length
-    ? world
-        .filter((page) => page.kind === "quest" && page.content.status !== "resolved")
-        .map((page) => ({
-          name: page.content.name,
-          aliases: page.content.aliases,
-          summary: page.content.summary,
-          // A quest stays active while sessions change it or mention it.
-          sessionsSinceActive: Math.max(
-            0,
-            current -
-              Math.max(
-                position.get(page.revisionSessionId) ?? current,
-                position.get(mentioned.get(page.id) ?? "") ?? -1,
-              ) -
-              1,
-          ),
-        }))
-    : null;
+  // A quest stays active while sessions change it or mention it.
+  const quests = unresolvedQuests(world, (page) =>
+    Math.max(
+      0,
+      current -
+        Math.max(
+          position.get(page.revisionSessionId) ?? current,
+          position.get(mentioned.get(page.id) ?? "") ?? -1,
+        ) -
+        1,
+    ),
+  );
   return {
     material: {
       transcript: formatTranscriptForInference(transcript, cast),
@@ -322,7 +317,7 @@ export async function summarize(
 }
 
 export async function generateTitle(campaignId: string, recapText: string): Promise<string> {
-  return normalizeTitle(await inferenceComplete(campaignId, recapText, TITLE_SYSTEM));
+  return createTitle(recapText, (prompt, system) => inferenceComplete(campaignId, prompt, system));
 }
 
 export async function recap(

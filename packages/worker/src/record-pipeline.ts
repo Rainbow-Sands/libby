@@ -23,8 +23,10 @@ import {
   RECAP_LINKS_SYSTEM,
   RECAP_SYSTEM,
   SESSION_LEDGER_SYSTEM,
+  TITLE_SYSTEM,
   WORLD_UPDATE_SYSTEM,
 } from "./prompts.ts";
+import { normalizeTitle } from "./text.ts";
 
 export type CompleteObject = <T>(
   prompt: string,
@@ -32,6 +34,9 @@ export type CompleteObject = <T>(
   schema: FlexibleSchema<T>,
   name: string,
 ) => Promise<T>;
+
+// A plain text completion: the model's answer with any code fence removed.
+export type CompleteText = (prompt: string, system: string) => Promise<string>;
 
 export interface SessionMaterial {
   // Transcript already formatted for inference: cast legend, minute markers.
@@ -53,6 +58,24 @@ export interface QuestState {
   // Sessions since the quest last came up: since one changed its page or its
   // recap mentioned it.
   sessionsSinceActive: number;
+}
+
+// The world's unresolved quests, or null before the world has any pages, when
+// open threads still come from the previous recap. sessionsSinceActive says
+// how many sessions ago each quest last came up.
+export function unresolvedQuests<Page extends WorldPageState>(
+  world: Page[],
+  sessionsSinceActive: (page: Page) => number,
+): QuestState[] | null {
+  if (!world.length) return null;
+  return world
+    .filter((page) => page.kind === "quest" && page.content.status !== "resolved")
+    .map((page) => ({
+      name: page.content.name,
+      aliases: page.content.aliases,
+      summary: page.content.summary,
+      sessionsSinceActive: sessionsSinceActive(page),
+    }));
 }
 
 // Names and one line each: enough to spell names consistently and recognize
@@ -197,6 +220,13 @@ export async function createRecap(
     await completeObject(prompt, RECAP_SYSTEM, recapSectionsSchema, "session_recap"),
   );
   return { sections, markdown: renderRecapMarkdown(sections) };
+}
+
+export async function createTitle(
+  recapMarkdown: string,
+  completeText: CompleteText,
+): Promise<string> {
+  return normalizeTitle(await completeText(recapMarkdown, TITLE_SYSTEM));
 }
 
 export interface WorldMaterial {
