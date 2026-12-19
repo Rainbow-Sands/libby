@@ -21,6 +21,7 @@ import {
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
 import { toWorldLinkPages } from "$lib/server/world";
+import { worldRetryBlockedMessage } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
 
 function recapExcerpt(recap: string | null): string {
@@ -247,9 +248,7 @@ export const actions: Actions = {
             "without rebuilding the world from here.",
         });
       case "session-unfinished":
-        return fail(409, {
-          message: "Libby has to finish this session before it can add it to the world.",
-        });
+        return fail(409, { message: worldRetryBlockedMessage(session) });
       case "not-failed":
         return fail(409, { message: "This session's world update hasn't failed." });
       case "queued":

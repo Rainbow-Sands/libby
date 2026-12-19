@@ -35,7 +35,11 @@ for workspace-wide conventions.
   stays `done`, with every tab and its current recap and transcript, until
   the run publishes. The page reads the run from `session.regeneration`
   (`kind`, `step`, `startedAt`; null otherwise) and its hold from
-  `session.waitingFor`, and shows them as notices; the manage menu waits.
+  `session.waitingFor`, and shows them in one banner (`regenerationBanner`
+  in `$lib/sessions`, which updates from the stream); the transcript tab's
+  note follows the run's step (`transcriptNote` with `step`), and a blocked
+  world-update retry says why (`worldRetryBlockedMessage`). The manage menu
+  waits.
   `transcript/events` sends `regeneration` in its status events and stays
   open until the run ends, so the page follows it and reloads when it does.
 - A session Libby is holding, for the AI settings or a provider it can't

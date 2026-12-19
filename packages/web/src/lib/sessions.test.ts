@@ -5,10 +5,12 @@ import {
   failedRegenerationNote,
   hasRecordedSession,
   recapEmptyText,
+  regenerationBanner,
   sessionProgressNote,
   sessionState,
   sessionWaitNotice,
   transcriptNote,
+  worldRetryBlockedMessage,
 } from "./sessions.ts";
 
 describe("sessionWaitNotice", () => {
@@ -253,6 +255,104 @@ describe("transcriptNote", () => {
     );
     expect(transcriptNote({ status: "failed", waitingFor: null }, false)?.text).not.toMatch(
       PROMISES,
+    );
+  });
+});
+
+describe("transcriptNote during a regeneration", () => {
+  it("follows a re-transcription and says the finished transcript stays", () => {
+    expect(
+      transcriptNote({ status: "done", waitingFor: null, step: "transcribing" }, true),
+    ).toEqual({
+      text: "Libby is re-transcribing this session. This transcript stays here until the new one is ready.",
+      listening: false,
+    });
+    expect(
+      transcriptNote({ status: "done", waitingFor: null, step: "transcribing" }, false)?.text,
+    ).toBe("Libby is re-transcribing this session now.");
+  });
+
+  it("says a held re-transcription picks back up, and the old transcript stays", () => {
+    expect(
+      transcriptNote(
+        { status: "done", waitingFor: "transcription_unreachable", step: "transcribing" },
+        true,
+      )?.text,
+    ).toBe(
+      "Libby will finish the new transcript once transcription picks back up. This one stays here until then.",
+    );
+  });
+
+  it("adds nothing while only the recap is rewritten", () => {
+    expect(
+      transcriptNote({ status: "done", waitingFor: null, step: "summarizing" }, true),
+    ).toBeNull();
+    expect(
+      transcriptNote(
+        { status: "done", waitingFor: "recaps_unreachable", step: "summarizing" },
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      transcriptNote({ status: "done", waitingFor: null, step: "summarizing" }, false)?.text,
+    ).toBe("This session has no transcript.");
+  });
+});
+
+describe("regenerationBanner", () => {
+  it("shows nothing without a regeneration", () => {
+    expect(regenerationBanner(null, null)).toBeNull();
+    expect(regenerationBanner(null, "recaps_no_model")).toBeNull();
+  });
+
+  it("says what Libby is redoing and that the current results stay", () => {
+    expect(regenerationBanner({ step: "summarizing" }, null)).toEqual({
+      held: false,
+      label: "Rewriting the recap",
+      note: "Libby is rewriting the recap. The current one stays here until the new one is ready.",
+    });
+    expect(regenerationBanner({ step: "transcribing" }, null)).toEqual({
+      held: false,
+      label: "Re-transcribing",
+      note: "Libby is re-transcribing this session. The current transcript and recap stay here until the new ones are ready.",
+    });
+  });
+
+  it("gives a hold the same reason as the rest of the site, for the run's step", () => {
+    expect(regenerationBanner({ step: "summarizing" }, "recaps_unreachable")).toEqual({
+      held: true,
+      label: "On hold",
+      note: `${sessionWaitNotice("recaps_unreachable", "summarizing")} The current recap stays here meanwhile.`,
+    });
+    expect(regenerationBanner({ step: "transcribing" }, "transcription_no_model")).toEqual({
+      held: true,
+      label: "On hold",
+      note: `${sessionWaitNotice("transcription_no_model", "transcribing")} The current transcript and recap stay here meanwhile.`,
+    });
+  });
+
+  it("promises no time", () => {
+    for (const step of ["transcribing", "summarizing"] as const) {
+      for (const reason of [null, ...AI_WAIT_REASONS]) {
+        expect(regenerationBanner({ step }, reason)?.note).not.toMatch(/minute|hour|day|few/i);
+      }
+    }
+  });
+});
+
+describe("worldRetryBlockedMessage", () => {
+  it("is true to a done session that is being regenerated", () => {
+    expect(
+      worldRetryBlockedMessage({ status: "done", regeneration: { step: "summarizing" } }),
+    ).toBe("Libby is regenerating this session. Retry the world update once that finishes.");
+  });
+
+  it("doesn't promise a failed session will be finished", () => {
+    expect(worldRetryBlockedMessage({ status: "failed", regeneration: null })).toBe(
+      "Libby couldn't finish this session, so it can't add it to the world.",
+    );
+    expect(worldRetryBlockedMessage({ status: "summarizing", regeneration: null })).toBe(
+      "Libby has to finish this session before it can add it to the world.",
     );
   });
 });

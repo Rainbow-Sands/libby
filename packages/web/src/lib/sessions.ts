@@ -83,6 +83,27 @@ export function transcriptNote(
 ): { text: string; listening: boolean } | null {
   const { phase } = sessionState(input);
   const transcriptionHeld = input.waitingFor?.startsWith("transcription_") ?? false;
+  if (input.status === "done" && input.step) {
+    // A regeneration: the finished transcript stays until a re-transcription
+    // publishes, and rewriting the recap doesn't touch it.
+    if (input.step === "summarizing") {
+      return hasLines ? null : { text: "This session has no transcript.", listening: false };
+    }
+    if (transcriptionHeld) {
+      return {
+        text: hasLines
+          ? "Libby will finish the new transcript once transcription picks back up. This one stays here until then."
+          : "Libby will add the transcript once transcription picks back up.",
+        listening: false,
+      };
+    }
+    return {
+      text: hasLines
+        ? "Libby is re-transcribing this session. This transcript stays here until the new one is ready."
+        : "Libby is re-transcribing this session now.",
+      listening: false,
+    };
+  }
   if (transcriptionHeld && (phase === "recording" || phase === "on_hold")) {
     return {
       text: hasLines
@@ -209,4 +230,52 @@ export function failedRegenerationNote(kind: ProcessingRunKind): string {
       ? "Libby couldn't finish re-transcribing this session"
       : "Libby couldn't finish rewriting this session's recap";
   return `${what} and is looking into it. The recap, transcript and world changes here are the ones from before. You can regenerate it from the session menu.`;
+}
+
+// The banner over a finished session while Libby regenerates it: a recap
+// rewrite, a re-transcription or a failed-clip retry. The session stays done
+// and keeps its recap and transcript until the run publishes, so the banner
+// says so. A hold reads as on hold, with the same reason as anywhere else;
+// the run resumes by itself when it clears. Promises no time.
+export function regenerationBanner(
+  regeneration: { step: SessionStep } | null,
+  waitingFor: AiWaitReason | null,
+): { held: boolean; label: string; note: string } | null {
+  if (!regeneration) return null;
+  const { step } = regeneration;
+  const transcribing = step === "closing" || step === "transcribing";
+  const { phase, note } = sessionState({ status: "done", waitingFor, step });
+  if (phase === "on_hold") {
+    const keeps = transcribing
+      ? "The current transcript and recap stay here meanwhile."
+      : "The current recap stays here meanwhile.";
+    return { held: true, label: "On hold", note: `${note} ${keeps}` };
+  }
+  return transcribing
+    ? {
+        held: false,
+        label: "Re-transcribing",
+        note: "Libby is re-transcribing this session. The current transcript and recap stay here until the new ones are ready.",
+      }
+    : {
+        held: false,
+        label: "Rewriting the recap",
+        note: "Libby is rewriting the recap. The current one stays here until the new one is ready.",
+      };
+}
+
+// Why an admin can't retry a session's world update yet, true to where the
+// session is. A regeneration keeps the session done but holds the world
+// chain; when it finishes, the failed update still needs this retry.
+export function worldRetryBlockedMessage(session: {
+  status: SessionStatus;
+  regeneration: unknown;
+}): string {
+  if (session.regeneration) {
+    return "Libby is regenerating this session. Retry the world update once that finishes.";
+  }
+  if (session.status === "failed") {
+    return "Libby couldn't finish this session, so it can't add it to the world.";
+  }
+  return "Libby has to finish this session before it can add it to the world.";
 }
