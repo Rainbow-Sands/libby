@@ -44,6 +44,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     getWorldUpdateRetry: vi.fn(async () => "available"),
     getWorldUpdateAfterRegeneration: vi.fn(async () => null),
     listSpellingFixes: vi.fn(async () => []),
+    getSessionDeletionPlan: vi.fn(async () => ({ refusal: null, rollback: null })),
   };
 });
 
@@ -223,6 +224,14 @@ describe("session page", () => {
       });
     },
   );
+
+  it("offers deleting the session to the DM and site admins, not to players", async () => {
+    const canDelete = async (user: string) =>
+      ((await call(page.load, user)) as { value: { canDelete: boolean } }).value.canDelete;
+    expect(await canDelete(ADMIN)).toBe(true);
+    expect(await canDelete(DM)).toBe(true);
+    expect(await canDelete(PLAYER)).toBe(false);
+  });
 
   it("is a 404 through another campaign's URL", async () => {
     expect(await call(page.load, OUTSIDER, { campaign: OTHER_CAMPAIGN })).toMatchObject({

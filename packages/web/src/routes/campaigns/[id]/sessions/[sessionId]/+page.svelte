@@ -11,6 +11,8 @@
     sessionTitle,
   } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
+  import { enhance } from "$app/forms";
+  import type { SubmitFunction } from "@sveltejs/kit";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import SessionRecap from "$lib/components/SessionRecap.svelte";
@@ -188,6 +190,60 @@
     }
   }
 
+  let deleteDialog = $state<HTMLDialogElement>();
+  const deletion = $derived(data.deletionPlan);
+  type Rollback = NonNullable<NonNullable<PageData["deletionPlan"]>["rollback"]>;
+
+  function count(n: number, one: string, many: string): string {
+    return `${n} ${n === 1 ? one : many}`;
+  }
+
+  // "…Libby will remove 2 pages it added and put 3 pages back as they were."
+  function describeRollback(rollback: Rollback): string {
+    const parts = [
+      rollback.pagesCreated ? `remove ${count(rollback.pagesCreated, "page", "pages")} it added` : "",
+      rollback.pagesRevised
+        ? `put ${count(rollback.pagesRevised, "page", "pages")} back as ${rollback.pagesRevised === 1 ? "it was" : "they were"}`
+        : "",
+    ].filter(Boolean);
+    return parts.length
+      ? `The world pages go back to exactly how they were before it: Libby will ${parts.join(" and ")}.`
+      : "Its mentions on the world pages go with it; no page changes otherwise.";
+  }
+
+  function formatShortDate(d: Date | string): string {
+    return new Date(d).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
+  }
+  function openDeleteDialog() {
+    manageOpen = false;
+    deleteError = null;
+    deleteDialog?.showModal();
+  }
+
+  let deleting = $state(false);
+  let deleteError = $state<string | null>(null);
+
+  // One delete at a time. A refusal stays in the dialog, and the plan is read
+  // again, since it usually means the world changed while the dialog was open.
+  const submitDelete: SubmitFunction = () => {
+    deleting = true;
+    deleteError = null;
+    return async ({ result, update }) => {
+      if (result.type === "failure") {
+        deleteError =
+          typeof result.data?.message === "string"
+            ? result.data.message
+            : "Libby couldn't delete this session. Try again.";
+        await invalidateAll();
+        deleting = false;
+        return;
+      }
+      await update();
+      // A redirect leaves the page; anything else lets the person try again.
+      if (result.type !== "redirect") deleting = false;
+    };
+  };
+
   function onTranscriptComplete(status: SessionStatus | null) {
     streamedStatus = status;
     // Leaving the live page, stay on the transcript you were reading.
@@ -247,7 +303,7 @@
         {@render stepper(data.sequence.previous, "Previous", false)}
         {@render stepper(data.sequence.next, "Next", true)}
       {/if}
-      {#if data.canViewDetails && data.canRegenerate}
+      {#if data.canViewDetails && (data.canRegenerate || data.canDelete)}
         <details class="manage" bind:this={manageMenu} bind:open={manageOpen}>
           <summary class="btn quiet step" aria-label="Manage session" title="Manage session"
             ><svg viewBox="0 0 24 24" aria-hidden="true"
@@ -259,20 +315,22 @@
             ></summary
           >
           <div class="menu">
-            {#if data.hasTranscript}
+            {#if data.canRegenerate && data.hasTranscript}
               <form method="POST" action="?/regenerate" onsubmit={confirmRegeneration}>
                 <button type="submit" disabled={busy}>Regenerate recap and title</button>
               </form>
             {/if}
-            <form method="POST" action="?/regenerateTranscript" onsubmit={confirmTranscriptRegeneration}>
-              <button type="submit" disabled={busy}>Regenerate transcript</button>
-            </form>
+            {#if data.canRegenerate}
+              <form method="POST" action="?/regenerateTranscript" onsubmit={confirmTranscriptRegeneration}>
+                <button type="submit" disabled={busy}>Regenerate transcript</button>
+              </form>
+            {/if}
             {#if data.canRetryWorldUpdate}
               <form method="POST" action="?/retryWorldUpdate">
                 <button type="submit" disabled={busy}>Retry world update</button>
               </form>
             {/if}
-            {#if data.failedTranscriptions > 0}
+            {#if data.canRegenerate && data.failedTranscriptions > 0}
               <form
                 method="POST"
                 action="?/retryFailedTranscriptions"
@@ -284,7 +342,7 @@
                     : "clips"}</button
                 >
               </form>
-            {:else if data.finishWithGaps}
+            {:else if data.canRegenerate && data.finishWithGaps}
               <form
                 method="POST"
                 action="?/retryFailedTranscriptions"
@@ -293,11 +351,85 @@
                 <button type="submit">Finish without lost clips</button>
               </form>
             {/if}
+            {#if data.canDelete}
+              <button type="button" class="danger" onclick={openDeleteDialog}>Delete session…</button>
+            {/if}
           </div>
         </details>
       {/if}
     </div>
   </div>
+  {#if data.canDelete}
+    <dialog class="confirm-delete" bind:this={deleteDialog} aria-labelledby="delete-title">
+      <h2 id="delete-title">
+        {deletion?.refusal ? "Libby can't delete this session" : `Delete ${title}?`}
+      </h2>
+      {#if deletion?.refusal}
+        <p>{deletion.refusal}</p>
+        <div class="dialog-actions">
+          <button type="button" class="btn" onclick={() => deleteDialog?.close()}>Close</button>
+        </div>
+      {:else}
+        <p>
+          Libby will remove this session's recording, transcript and recap for good. This can't be
+          undone.
+        </p>
+        {#if deletion?.rollback}
+          <div class="rollback" role="note">
+            <p>
+              <strong>Libby will also take this session out of the world.</strong>
+              {describeRollback(deletion.rollback)}
+            </p>
+            {#if deletion.rollback.edits.length}
+              <p>
+                {deletion.rollback.edits.length === 1
+                  ? "This Ask Libby change was made since, and Libby will undo it too:"
+                  : `These ${deletion.rollback.edits.length} Ask Libby changes were made since, and Libby will undo them too:`}
+              </p>
+              <ul>
+                {#each deletion.rollback.edits as edit (edit.id)}
+                  <li>
+                    {edit.summary}
+                    <span class="muted">— {edit.appliedBy}, {formatShortDate(edit.appliedAt)}</span>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            {#if deletion.rollback.kindsKept}
+              <p>
+                Libby wrote this session into the world before it kept track of what it changed on
+                a page beyond the text, so any page it moved from "other" to a person, place or
+                thing keeps its new kind{deletion.rollback.playersKept
+                  ? ", and a character page keeps the player Libby linked it to"
+                  : ""}. Ask Libby to change a kind back if that's wrong.
+              </p>
+            {/if}
+          </div>
+        {/if}
+        {#if data.sequence?.next}
+          <p>
+            Later sessions each move up one number, so Session {data.sequence.next.number} becomes
+            Session {data.sequence.number}.
+          </p>
+        {/if}
+        {#if deleteError}
+          <p class="error" role="alert">{deleteError}</p>
+        {/if}
+        <form method="POST" action="?/delete" class="dialog-actions" use:enhance={submitDelete}>
+          <input type="hidden" name="confirm" value="delete">
+          {#each deletion?.rollback?.edits ?? [] as edit (edit.id)}
+            <input type="hidden" name="edit" value={edit.id}>
+          {/each}
+          <button type="button" class="btn quiet" onclick={() => deleteDialog?.close()}
+            >Keep session</button
+          >
+          <button type="submit" class="btn" disabled={deleting}>
+            {deleting ? "Deleting…" : "Delete session"}
+          </button>
+        </form>
+      {/if}
+    </dialog>
+  {/if}
   <TaperedRule />
   {#if progress.phase !== "done" && !inProgress && !regeneration}
     <p class="status"><span class="pill status-{progress.phase}">{progress.label}</span></p>
@@ -580,6 +712,48 @@
   .menu button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
+  }
+  .menu button.danger {
+    color: var(--accent-bright);
+  }
+  .confirm-delete {
+    max-width: min(30rem, calc(100vw - 2rem));
+    padding: 1.4rem 1.5rem 1.2rem;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+    box-shadow: 0 16px 40px var(--shadow);
+  }
+  .confirm-delete::backdrop {
+    background: color-mix(in srgb, black 45%, transparent);
+  }
+  .confirm-delete h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.25rem;
+  }
+  .rollback {
+    margin: 0 0 0.75rem;
+    padding: 0.7rem 0.9rem 0.2rem;
+    background: var(--warn-soft);
+    border-radius: 8px;
+  }
+  .rollback ul {
+    margin: 0 0 0.75rem;
+    padding-left: 1.2rem;
+  }
+  .rollback li {
+    margin: 0.2rem 0;
+  }
+  .confirm-delete p {
+    margin: 0 0 0.75rem;
+  }
+  .dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.6rem;
+    margin: 1.1rem 0 0;
   }
   .status {
     margin: 0 0 0.75rem;

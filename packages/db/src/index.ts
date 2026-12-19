@@ -255,6 +255,7 @@ export {
   type WorldFact,
   type WorldMoment,
   type StoredWorldPageChange,
+  type WorldPageBefore,
   type WorldPageContent,
   type WorldPageDiff,
   type WorldPageKind,
@@ -307,6 +308,8 @@ export {
   moveAliasesToReferences,
   nextWorldStep,
   recordWorldUpdate,
+  worldVersion,
+  type WorldUpdateOutcome,
   recordWorldUpdateFailure,
   retryWorldUpdate,
   waitWorldUpdate,
@@ -329,6 +332,22 @@ export {
   type WorldSession,
   type WorldStep,
 } from "./world-store.ts";
+export {
+  SessionDeletionError,
+  deleteSession,
+  getSessionDeletionPlan,
+  sessionDeletionRefusal,
+  type DeletedSession,
+  type SessionDeletionEdit,
+  type SessionDeletionFacts,
+  type SessionDeletionPlan,
+} from "./session-deletion.ts";
+export {
+  deferOrphanedObjects,
+  forgetOrphanedObjects,
+  listOrphanedObjects,
+  type OrphanedObject,
+} from "./orphaned-objects.ts";
 export {
   WorldEditError,
   applyWorldEditProposal,

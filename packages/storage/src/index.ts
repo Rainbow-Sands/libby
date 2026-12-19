@@ -20,3 +20,8 @@ export {
   type ObjectStorageConfig,
   type UploadedArtifactObject,
 } from "./object-storage.ts";
+export {
+  removeOrphanedObjects,
+  sweepOrphanedObjects,
+  type OrphanStores,
+} from "./orphaned-objects.ts";

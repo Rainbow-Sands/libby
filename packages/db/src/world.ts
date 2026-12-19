@@ -112,6 +112,16 @@ export interface StoredWorldPageChange extends WorldPageDiff {
   created: boolean;
 }
 
+// A page a world update rewrote, as it stood before: what the update may
+// change on the page row itself. Its content is the page's previous revision.
+export interface WorldPageBefore {
+  id: string;
+  kind: WorldPageKind;
+  memberUserId: string | null;
+  // As Postgres prints it, so the restored value keeps its microseconds.
+  updatedAt: string;
+}
+
 export interface WorldUpdateReport {
   possibleDuplicates: { first: string; second: string; reason: string }[];
   nameCorrections: { heard: string; canonical: string }[];

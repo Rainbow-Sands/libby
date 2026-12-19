@@ -62,6 +62,7 @@ import {
   recordWorldUpdate,
   recordWorldUpdateFailure,
   waitWorldUpdate,
+  worldVersion,
 } from "./world-store.ts";
 import {
   getFailedRegeneration,
@@ -1085,8 +1086,15 @@ describe("a regeneration of a session whose world update failed", () => {
       ledgerArtifact: { objectKey: "artifacts/second-ledger.json" },
     });
     expect(
-      await recordWorldUpdate(recording.campaignId, recording.sessionId, noPages, noRecap, []),
-    ).toBe(true);
+      await recordWorldUpdate(
+        recording.campaignId,
+        recording.sessionId,
+        noPages,
+        noRecap,
+        [],
+        await worldVersion(db, recording.campaignId),
+      ),
+    ).toBe("recorded");
     expect(await worldUpdateOf(recording.sessionId)).toMatchObject({ status: "done" });
   });
 
@@ -1157,7 +1165,16 @@ describe("a regeneration of a session whose world update failed", () => {
       .update(sessions)
       .set({ status: "done", activeRunId: null })
       .where(eq(sessions.id, later));
-    expect(await recordWorldUpdate(recording.campaignId, later, noPages, noRecap, [])).toBe(true);
+    expect(
+      await recordWorldUpdate(
+        recording.campaignId,
+        later,
+        noPages,
+        noRecap,
+        [],
+        await worldVersion(db, recording.campaignId),
+      ),
+    ).toBe("recorded");
 
     await finishRun(await startInferenceRegeneration(recording.sessionId), "second");
 
@@ -1175,8 +1192,15 @@ describe("a regeneration of a session whose world update failed", () => {
     const recording = await aggregatingSession();
     await finishRun(recording.runId, "first");
     expect(
-      await recordWorldUpdate(recording.campaignId, recording.sessionId, noPages, noRecap, []),
-    ).toBe(true);
+      await recordWorldUpdate(
+        recording.campaignId,
+        recording.sessionId,
+        noPages,
+        noRecap,
+        [],
+        await worldVersion(db, recording.campaignId),
+      ),
+    ).toBe("recorded");
     const before = await worldUpdateOf(recording.sessionId);
 
     await finishRun(await startInferenceRegeneration(recording.sessionId), "second");

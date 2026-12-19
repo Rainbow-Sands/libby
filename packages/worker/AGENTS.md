@@ -73,6 +73,9 @@ of truth for workflow state:
 - Both queues back off to five minutes between retries: a run step gets 13
   attempts (35 to 40 minutes) and a clip 12 (30 to 35 minutes). A provider
   that is down altogether does not spend them: see "Provider outages" below.
+- On startup, and hourly, the worker removes stored objects whose rows were
+  deleted (`orphaned_objects`; `sweepOrphanedObjects` in `@rainbot/storage`),
+  which the web app could not remove itself when a session was deleted.
 - On startup, `reconcilePendingJobs` gives a run in progress with no live
   job a new `advance-processing-run` job under a fresh id: the run id is
   its first job's id, and pg-boss keeps that row after it finishes, so
@@ -129,6 +132,10 @@ update, then re-enqueues itself until none remain:
   standing correction notes (`listWorldCorrections`) from hand edits.
 - `recordWorldUpdate` recomputes the plan with `planWorldUpdate` inside its
   transaction and writes new immutable page revisions, so redelivery is safe.
+  It takes the world version `nextWorldStep` read (`worldVersion`, the newest
+  applied update time) and returns `stale`, writing nothing, when deleting a
+  session took the world back since, or the session itself is gone; the job
+  then starts again without spending an attempt.
 - A session without a ledger stops the chain when it still needs a recap
   backfill (the backfill resumes the world when it finishes) and is skipped
   otherwise. A failed update gets a run step's retries (13 attempts, backing

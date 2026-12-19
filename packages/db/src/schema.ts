@@ -59,6 +59,7 @@ import {
   WORLD_PAGE_KINDS,
   type StoredWorldPageChange,
   type WorldMoment,
+  type WorldPageBefore,
   type WorldPageContent,
   type WorldPageKind,
   type WorldUpdateReport,
@@ -270,6 +271,29 @@ export const processingRuns = pgTable(
   ],
 );
 
+// Stored objects whose rows are gone: a deleted session's audio, transcripts
+// and ledgers, and the avatars of world pages it created. Written in the same
+// transaction that deletes the rows, so a crash before the objects are removed
+// leaves them listed here; the web app removes them right away and the worker
+// sweeps whatever is left. bucket is null for the audio bucket. An object
+// storage refused waits longer each time (attempts, next_try_at, in UTC), so
+// it never holds up newer ones.
+export const orphanedObjects = pgTable(
+  "orphaned_objects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: varchar("kind", { length: 20 }).$type<"audio" | "artifact">().notNull(),
+    bucket: text("bucket"),
+    objectKey: text("object_key").notNull(),
+    attempts: integer("attempts").default(0).notNull(),
+    nextTryAt: timestamp("next_try_at")
+      .default(sql`(now() at time zone 'UTC')`)
+      .notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("orphaned_objects_next_try_idx").on(t.nextTryAt)],
+);
+
 // The object body lives in private S3-compatible storage. Rows retain immutable
 // provenance and integrity metadata; isCurrent identifies the version published
 // for a session.
@@ -470,6 +494,10 @@ export const worldUpdates = pgTable(
     // What the update changed on each page, kept so the session page never
     // compares whole revisions. Null for updates recorded before it was kept.
     changes: jsonb("changes").$type<StoredWorldPageChange[]>(),
+    // The pages the update rewrote, as they stood before it (kind, player,
+    // last change), so deleting the session can put them back. Pages it
+    // created are not listed. Null for updates recorded before it was kept.
+    pagesBefore: jsonb("pages_before").$type<WorldPageBefore[]>(),
     error: text("error"),
     // Set while a pending update is paused until an admin picks a model.
     waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),

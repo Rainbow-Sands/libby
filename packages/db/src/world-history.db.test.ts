@@ -10,6 +10,7 @@ import {
   getWorldPage,
   getWorldSummary,
   recordWorldUpdate,
+  worldVersion,
 } from "./world-store.ts";
 import type { WorldUpdate } from "./world.ts";
 
@@ -76,7 +77,8 @@ async function recordSession(...names: string[]): Promise<Map<string, string>> {
     epicMoments: [],
   };
   const recap = { epicMoments: [], openThreads: [], newFaces: [] };
-  expect(await recordWorldUpdate(campaignId, "s1", update, recap, [])).toBe(true);
+  const version = await worldVersion(db, campaignId);
+  expect(await recordWorldUpdate(campaignId, "s1", update, recap, [], version)).toBe("recorded");
   const summary = await getWorldSummary(campaignId);
   return new Map(summary.map((page) => [page.content.name, page.slug]));
 }

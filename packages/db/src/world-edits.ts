@@ -239,6 +239,30 @@ const factTexts = (content: WorldPageContent) => content.facts.map((f) => f.text
 // What a page shows as its other names: names and references together.
 const otherNames = (content: WorldPageContent) => [...content.aliases, ...content.references];
 
+// The session a recap change names, by id or by its number as of this world,
+// when that session has a recap.
+function recapSessionId(world: EditWorld, ref: string): string | undefined {
+  const recaps = world.recaps ?? [];
+  if (recaps.some((recap) => recap.sessionId === ref)) return ref;
+  const number = Number(ref.replace(/^session\s*/i, ""));
+  const id = Number.isInteger(number) ? world.sessionOrder[number - 1] : undefined;
+  return recaps.some((recap) => recap.sessionId === id) ? id : undefined;
+}
+
+// The edit with every session its recap changes name by number replaced by
+// that session's id, so a held proposal fixes the recap it was shown for even
+// if deleting a session renumbers the later ones before it is applied.
+export function bindWorldEditSessions(world: EditWorld, edit: WorldEdit): WorldEdit {
+  return {
+    ...edit,
+    changes: edit.changes.map((change) =>
+      change.op === "editRecap"
+        ? { ...change, session: recapSessionId(world, change.session) ?? change.session }
+        : change,
+    ),
+  };
+}
+
 // Applies an edit's changes in order to a copy of the world. Errors name the
 // change that could not be applied, so the model can correct its proposal.
 export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): PlannedEdit {
@@ -276,9 +300,8 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
   const spelling: SpellingCorrection[] = [];
   const spellingKeys = new Set<string>();
   const findRecap = (ref: string): EditRecap | undefined => {
-    const number = Number(ref.replace(/^session\s*/i, ""));
-    const id = Number.isInteger(number) ? (world.sessionOrder[number - 1] ?? ref) : ref;
-    return recaps.find((recap) => recap.sessionId === ref || recap.sessionId === id);
+    const id = recapSessionId(world, ref);
+    return recaps.find((recap) => recap.sessionId === id);
   };
 
   changes.forEach((change, index) => {

@@ -1,6 +1,7 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
   canFinishWithGaps,
+  canManageCampaign,
   correctLedgerSpelling,
   correctSpellings,
   correctWorldChangeSpelling,
@@ -8,6 +9,8 @@ import {
   countSessionWorldChanges,
   getCampaignAccess,
   getFailedRegeneration,
+  getCampaignMeta,
+  getSessionDeletionPlan,
   getSessionDetail,
   getSessionRecapLinks,
   getSessionWorldChanges,
@@ -17,6 +20,7 @@ import {
   getWorldUpdateRetry,
   isAdmin,
   listSpellingFixes,
+  SessionDeletionError,
 } from "@rainbot/db";
 import {
   requestFailedTranscriptionRetry,
@@ -27,6 +31,8 @@ import {
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
 import { toWorldLinkPages } from "$lib/server/world";
 import { failedWorldNote, worldRetryBlockedMessage } from "$lib/sessions";
+import { requireCampaignManager } from "$lib/server/campaign-access";
+import { deleteSessionAndObjects } from "$lib/server/session-deletion";
 import type { Actions, PageServerLoad } from "./$types";
 
 function recapExcerpt(recap: string | null): string {
@@ -51,19 +57,28 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   const recapTab = tab !== "transcript" && tab !== "world" && !recordTab;
   // Stored ledgers and world change records keep the spellings they were
   // written with; spelling fixes from hand edits apply as they are shown.
-  const [session, access, worldPages, recapLinks, storedWorldChanges, worldChangeCount, spelling] =
-    await Promise.all([
-      getSessionDetail(params.sessionId),
-      user ? getCampaignAccess(params.id, user.id) : null,
-      // Only the recap and record tabs link names to pages.
-      user && (recapTab || recordTab)
-        ? getWorldSummary(params.id, { throughSession: params.sessionId })
-        : [],
-      user && recapTab ? getSessionRecapLinks(params.sessionId) : [],
-      user && tab === "world" ? getSessionWorldChanges(params.sessionId) : null,
-      user ? countSessionWorldChanges(params.sessionId) : null,
-      user && (recordTab || tab === "world") ? listSpellingFixes(params.id) : [],
-    ]);
+  const [
+    session,
+    access,
+    meta,
+    worldPages,
+    recapLinks,
+    storedWorldChanges,
+    worldChangeCount,
+    spelling,
+  ] = await Promise.all([
+    getSessionDetail(params.sessionId),
+    user ? getCampaignAccess(params.id, user.id) : null,
+    user ? getCampaignMeta(params.id) : null,
+    // Only the recap and record tabs link names to pages.
+    user && (recapTab || recordTab)
+      ? getWorldSummary(params.id, { throughSession: params.sessionId })
+      : [],
+    user && recapTab ? getSessionRecapLinks(params.sessionId) : [],
+    user && tab === "world" ? getSessionWorldChanges(params.sessionId) : null,
+    user ? countSessionWorldChanges(params.sessionId) : null,
+    user && (recordTab || tab === "world") ? listSpellingFixes(params.id) : [],
+  ]);
   const worldChanges = storedWorldChanges && {
     ...storedWorldChanges,
     pages: storedWorldChanges.pages.map((change) => correctWorldChangeSpelling(change, spelling)),
@@ -100,6 +115,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       hasTranscript: Boolean(session.transcriptArtifact),
       canViewDetails: false,
       canRegenerate: false,
+      canDelete: false,
+      deletionPlan: null,
       failedTranscriptions: 0,
       finishWithGaps: false,
       canRetryWorldUpdate: false,
@@ -118,6 +135,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   // A finished session can still be missing clips that failed; they are gaps
   // in its transcript, and admins can retry those whose audio was saved.
   const finished = session.status === "done" || session.status === "failed";
+  // The campaign's DM and application admins can delete a session; players cannot.
+  const canDelete =
+    meta != null &&
+    user != null &&
+    canManageCampaign(meta, { id: user.id, isAdmin: access.isAdmin });
   const [
     failedTranscriptions,
     worldUpdateRetry,
@@ -127,6 +149,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     ledger,
     detailedRecord,
     worldAfterRegeneration,
+    deletionPlan,
   ] = await Promise.all([
     access.isAdmin && finished ? countFailedTranscriptions(session.id) : 0,
     // A failed world update can go back in the chain while nothing later
@@ -149,6 +172,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     session.status === "done" && session.regeneration && worldChanges?.status === "failed"
       ? getWorldUpdateAfterRegeneration(session.id)
       : null,
+    canDelete ? getSessionDeletionPlan(params.id, session.id) : null,
   ]);
 
   return {
@@ -167,6 +191,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     hasTranscript: Boolean(session.transcriptArtifact),
     canViewDetails: true,
     canRegenerate: access.isAdmin,
+    canDelete,
+    deletionPlan,
     failedTranscriptions,
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
@@ -318,5 +344,37 @@ export const actions: Actions = {
     }
 
     throw redirect(303, `/campaigns/${params.id}/sessions/${params.sessionId}?tab=transcript`);
+  },
+  // Only the campaign's DM or an application admin, checked here rather than
+  // trusted from the page. The form must carry the confirmation the dialog adds.
+  delete: async ({ params, locals, request }) => {
+    if (!locals.user) throw error(401, "Please log in to delete this session.");
+    await requireCampaignManager(params.id, locals.user.id);
+
+    const formData = await request.formData();
+    if (formData.get("confirm") !== "delete") {
+      return fail(400, { message: "Confirm that you want to delete this session." });
+    }
+
+    let deleted: { rolledBack: boolean };
+    try {
+      // The Ask Libby changes the dialog listed; if they no longer match what
+      // deleting would undo, nothing is deleted and the dialog shows the new list.
+      const confirmedEditIds = formData.getAll("edit").map(String);
+      deleted = await deleteSessionAndObjects(
+        params.id,
+        params.sessionId,
+        locals.user.id,
+        confirmedEditIds,
+      );
+    } catch (err) {
+      if (err instanceof SessionDeletionError) {
+        if (err.status === 404) throw error(404, "Session not found.");
+        return fail(err.status, { message: err.message });
+      }
+      throw err;
+    }
+
+    throw redirect(303, `/campaigns/${params.id}?deleted=${deleted.rolledBack ? "world" : "1"}`);
   },
 };
