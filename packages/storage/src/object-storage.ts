@@ -3,7 +3,12 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  CreateBucketCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import type { SessionArtifactKind } from "@rainbot/db";
 
@@ -139,6 +144,30 @@ export class ObjectStorage {
 
   get bucket(): string {
     return this.#bucket;
+  }
+
+  // Creates the bucket unless it already exists. For local development
+  // (`pnpm dev:setup`); production buckets are made by whoever runs the store.
+  async ensureBucket(): Promise<"created" | "exists"> {
+    try {
+      await this.#client.send(new HeadBucketCommand({ Bucket: this.#bucket }));
+      return "exists";
+    } catch (error) {
+      if (
+        (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 404
+      ) {
+        throw error;
+      }
+    }
+    try {
+      await this.#client.send(new CreateBucketCommand({ Bucket: this.#bucket }));
+      return "created";
+    } catch (error) {
+      // Another setup run made it between the two calls.
+      const name = (error as { name?: string }).name;
+      if (name === "BucketAlreadyOwnedByYou" || name === "BucketAlreadyExists") return "exists";
+      throw error;
+    }
   }
 
   async uploadFile(objectKey: string, filePath: string, contentType: string): Promise<void> {

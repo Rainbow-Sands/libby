@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "libby-dev",
+      "credentials": [{ "accessKey": "libby-dev", "secretKey": "libby-dev-secret" }],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

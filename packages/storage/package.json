@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "create-buckets": "node scripts/create-buckets.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

@@ -24,6 +24,16 @@
 </script>
 
 <header bind:borderBoxSize={headerBox}>
+  {#if data.devLogin}
+    <p class="dev-marker">
+      Dev sign-in is on: local development only.
+      {#if page.url.pathname !== "/auth/dev"}
+        <a href="/auth/dev?returnTo={encodeURIComponent(page.url.pathname + page.url.search)}"
+          >{data.user ? "Sign in as someone else" : "Sign in"}</a
+        >
+      {/if}
+    </p>
+  {/if}
   <div class="bar">
     <a href="/" class="brand">Libby</a>
     <nav>
@@ -101,6 +111,23 @@
     background: var(--surface);
     border-bottom: 3px double var(--accent);
     box-shadow: 0 2px 10px var(--shadow);
+  }
+  /* Says loudly that /auth/dev is on, so nobody mistakes this for a real login. */
+  .dev-marker {
+    margin: 0;
+    padding: 0.3rem 1rem;
+    text-align: center;
+    font-family: var(--font-display);
+    font-size: 0.75rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--warn);
+    background: var(--warn-soft);
+    border-bottom: 1px solid var(--warn);
+  }
+  .dev-marker a {
+    color: inherit;
+    text-decoration: underline;
   }
   /* Lines up with main's content edges. */
   .bar {

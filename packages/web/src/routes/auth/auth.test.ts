@@ -9,6 +9,7 @@ vi.mock("$lib/server/env", () => ({
   DISCORD_CLIENT_SECRET: "client-secret",
   SESSION_SECRET: "test-session-secret",
   ADMIN_DISCORD_IDS: new Set(["owner-1"]),
+  DEV_LOGIN: false,
 }));
 
 vi.mock("@rainbot/db", () => ({ recordUserSignIn: vi.fn(async () => {}) }));
@@ -212,11 +213,11 @@ describe("/auth/login", () => {
   it("offers the sign-in button with a safe return path", async () => {
     expect(await load("/campaigns/abc?tab=world", null)).toEqual({
       kind: "ok",
-      value: { returnTo: "/campaigns/abc?tab=world" },
+      value: { returnTo: "/campaigns/abc?tab=world", devLogin: false },
     });
     expect(await load("https://evil.example", null)).toEqual({
       kind: "ok",
-      value: { returnTo: null },
+      value: { returnTo: null, devLogin: false },
     });
   });
 

@@ -18,6 +18,13 @@
   </p>
   <p class="actions">
     <a class="btn" href={discordLoginHref(data.returnTo ?? "/")}>Log in with Discord</a>
+    {#if data.devLogin}
+      <a
+        class="btn quiet"
+        href={data.returnTo ? `/auth/dev?returnTo=${encodeURIComponent(data.returnTo)}` : "/auth/dev"}
+        >Dev sign-in</a
+      >
+    {/if}
     <a class="btn quiet" href="/">Home</a>
   </p>
 </div>

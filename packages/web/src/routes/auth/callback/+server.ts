@@ -3,7 +3,7 @@ import { recordUserSignIn } from "@rainbot/db";
 import { safeReturnTo } from "$lib/login";
 import { exchangeCode, fetchDiscordUser } from "$lib/server/discord";
 import { ADMIN_DISCORD_IDS } from "$lib/server/env";
-import { SESSION_MAX_AGE_SECONDS, signSession } from "$lib/server/session";
+import { setSessionCookie } from "$lib/server/session";
 import type { RequestHandler } from "./$types";
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
@@ -22,12 +22,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   const user = { id: discordUser.id, username: discordUser.global_name ?? discordUser.username };
   await recordUserSignIn(user, { isAdmin: ADMIN_DISCORD_IDS.has(user.id) });
 
-  cookies.set("session", signSession(user), {
-    path: "/",
-    httpOnly: true,
-    sameSite: "lax",
-    maxAge: SESSION_MAX_AGE_SECONDS,
-  });
+  setSessionCookie(cookies, user);
 
   // Checked again here: the cookie is only as safe as whatever set it.
   const returnTo = safeReturnTo(cookies.get("oauth_return"), url.origin);
