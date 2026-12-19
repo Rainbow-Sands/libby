@@ -2,7 +2,7 @@ import { error, redirect } from "@sveltejs/kit";
 import { recordUserSignIn } from "@rainbot/db";
 import { exchangeCode, fetchDiscordUser } from "$lib/server/discord";
 import { ADMIN_DISCORD_IDS } from "$lib/server/env";
-import { signSession } from "$lib/server/session";
+import { SESSION_MAX_AGE_SECONDS, signSession } from "$lib/server/session";
 import type { RequestHandler } from "./$types";
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
@@ -25,7 +25,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
     path: "/",
     httpOnly: true,
     sameSite: "lax",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: SESSION_MAX_AGE_SECONDS,
   });
 
   const returnTo = cookies.get("oauth_return");
