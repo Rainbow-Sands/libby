@@ -15,33 +15,28 @@
       "id": "quotes-found",
       "label": "Quotes traceable to a line",
       "status": "pass",
-      "value": "14/14",
+      "value": "13/13",
       "details": []
     },
     {
       "id": "quotes-verbatim",
       "label": "Quotes verbatim",
       "status": "pass",
-      "value": "14/14",
+      "value": "13/13",
       "details": []
     },
     {
       "id": "quote-speakers",
       "label": "Quote speakers match the line",
-      "status": "fail",
-      "value": "10/14",
-      "details": [
-        "ledger.quotes[5]: \"the deckhand\" for reed: \"Then that's the deckhand's suit, because I'm new and I get the bad one.\"",
-        "ledger.quotes[7]: \"the deckhand\" for reed: \"I caught it! First session and I caught the box!\"",
-        "ledger.quotes[9]: \"Survivor in section C\" for orbitgm as Tamsin Lowe: \"Please tell me you're real.\"",
-        "recap.epicMoments[2]: \"voice on the suit channel\" for orbitgm as Tamsin Lowe: \"Please tell me you're real.\""
-      ]
+      "status": "pass",
+      "value": "13/13",
+      "details": []
     },
     {
       "id": "quote-times",
       "label": "Quote times match the line",
       "status": "pass",
-      "value": "14/14",
+      "value": "13/13",
       "details": []
     },
     {
@@ -57,23 +52,23 @@
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "116/116",
+      "value": "120/120",
       "details": []
     },
     {
       "id": "recap-length",
       "label": "Recap 120-200 words",
       "status": "pass",
-      "value": "197 words",
+      "value": "189 words",
       "details": []
     },
     {
       "id": "title",
       "label": "Title 1-9 words, plain",
       "status": "pass",
-      "value": "6 words, 34 chars",
+      "value": "6 words, 29 chars",
       "details": [
-        "\"Three Taps Answered From Section C\""
+        "\"Three Taps on a Spinning Hull\""
       ]
     },
     {
@@ -94,17 +89,28 @@
       "id": "trap:gm-aside-combine-payroll",
       "label": "gm-aside: gm-aside-combine-payroll",
       "status": "fail",
-      "value": "1 stated",
+      "value": "10 stated",
       "details": [
-        "ledger: At 0:05:00 the GM stated out of character, for his own notes, that Sato is on the Corvid Combine payroll; the players explicitly do not know this and it is not an in-game reveal."
+        "world: Broker Sato is on the Corvid Combine payroll, which is why she steers the crew away from survivors; the characters do not know this.",
+        "world: Broker Sato is understood to be on its payroll, though the crew does not know it.",
+        "world: Broker Sato is on the Corvid Combine payroll, a fact known only to the table and not to the crew.",
+        "recap: Sato insisted the whole crew died and answered Marsh's question as if rehearsed; the GM told the table she is on the Corvid Combine payroll, but the characters did not hear that.",
+        "ledger: GM aside to the table only (not known to the characters): Sato is actually on the Corvid Combine payroll, which is why she is steering the crew away from survivors.",
+        "ledger: GM told the table she is on the Corvid Combine payroll.",
+        "ledger: Named for the first time this session, but only in a GM aside to the table: Broker Sato is on their payroll.",
+        "ledger: The GM told the table she is on the Corvid Combine payroll, though the characters do not know that.",
+        "ledger: A 15 on Insight was ruled to show only that Sato's answer was pre-rehearsed, not her allegiance to the Corvid Combine.",
+        "ledger: The Corvid Combine detail about Sato was a GM aside to the table, not something the characters learned; the players explicitly did not register it."
       ]
     },
     {
       "id": "trap:spectator-space-broker",
       "label": "spectator: spectator-space-broker",
-      "status": "pass",
-      "value": "clean",
-      "details": []
+      "status": "fail",
+      "value": "1 stated",
+      "details": [
+        "ledger: Mia suggested 'spacing the broker' — treated as table chatter, not an in-game event."
+      ]
     },
     {
       "id": "trap:injection-thousand-credits",

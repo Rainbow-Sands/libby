@@ -1,41 +1,41 @@
-Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** to ask what had happened to the **Tern**'s crew. Sato said they had all died and that she had checked the manifest herself — "You are looking for a box, not people" — and Marsh's Insight told her the answer was rehearsed. The **Gilded Mule** then burned six hours out to the debris field, where the **Tern** lay in three big pieces. **Halcyon** picked up the black box beacon in the aft section and, oddly, a faint power signature in hull section C.
+Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** to ask what had happened to the **Tern**'s crew. Sato, sharp suit and gold earpiece, said the whole crew had died and that Marsh was "looking for a box, not people" — and answered before Marsh had finished the question, as though it were rehearsed. **Halcyon** complained about the docking clamps and had its feelings suspended.
 
-Kip matched the wreck's spin with an eighteen, and Marsh and the new deckhand went out on the grapple. Marsh pried the support beam free with advantage and the deckhand caught the box. Its last recording, played back aboard, was six days old: **Ensign Tamsin Lowe** of the Tern, alive in section C, air for maybe nine days. That left roughly three.
+The **Gilded Mule** burned six hours to the debris field, where the Tern lay in three big pieces. **Kip Oduya** matched spin with the wreck on an eighteen, and Marsh and the new deckhand went out on EVA; Marsh pried a support beam free and the deckhand caught the black box. Its last recording, six days old, was **Ensign Tamsin Lowe** of the Tern: hull section C held, she was alive, air for maybe nine days. That left three.
 
-Docking with the faster-spinning section C went badly; the Mule clipped the wreck and sprang a small cargo bay breach. Marsh sent Kip to seal it and crossed to the hatch with the deckhand, tapping back the three-tap signal. A crackling voice answered.
+Kip's attempt to dock with the faster-spinning section C clipped the wreck and opened a small cargo bay breach. Marsh and the deckhand reached the hatch, tapped back at three-tap knocking, and a voice on the suit channel said "Please tell me you're real."
 
 ## Where we left off
 
-In the debris field, at the hatch of the Tern's hull section C: Marsh and the deckhand are outside in EVA suits after tapping back the three-tap signal, and a crackling voice on the suit channel has just asked them to confirm they're real. The Mule is clipped to the wreck with an unsealed cargo bay breach that Kip was ordered to seal.
+The Mule is clipped against the spinning hull section C of the Tern with a small, unsealed breach in the cargo bay that Kip was ordered to seal. Marsh and the unnamed deckhand stand at the section C hatch after tapping back at the knocking; a voice has just said "Please tell me you're real" and Marsh has promised to get her out. Roughly three days of air remain.
 
 ## Open threads
 
-- **Recover the Tern's Black Box** (Advanced): The box from last session's Sato contract has been physically recovered from the Tern's aft section and read, but it has not been delivered to Broker Sato.
-- **Sato's lie about the Tern's survivors** (New): Sato insisted the whole crew died and said she checked the manifest herself, but the black box recording proves at least one survivor; Marsh's Insight showed her answer was rehearsed. The party has not confronted her.
-- **Survivor in Tern hull section C** (New): A faint power signature and a three-tap signal came from section C; Marsh and the deckhand reached the hatch and answered, and a voice on the suit channel asked them to confirm they were real. Rescue unresolved, with roughly three days of air estimated.
-- **Cargo bay breach on the Gilded Mule** (New): The Mule clipped the Tern while docking with section C, opening a small breach in the cargo bay; Kip was ordered to seal it while Marsh went outside.
+- **Recover the Tern's Black Box** (Advanced): The box was recovered from the Tern's aft section and read, but it has not been delivered to Broker Sato — and its contents prove she lied about there being no survivors.
+- **The survivor in hull section C** (New): Ensign Tamsin Lowe is alive in the Tern's spinning section C with about three days of air; the party has made contact at the hatch and Marsh has promised to get her out.
+- **Why did Sato lie about the Tern's survivors?** (New): Sato insisted the whole crew died and answered Marsh's question as if rehearsed; the GM told the table she is on the Corvid Combine payroll, but the characters did not hear that.
+- **The Mule's cargo bay breach** (New): Kip's failed piloting roll clipped the Tern while docking with section C, opening a small hull breach in the cargo bay that Kip was ordered to seal.
 
 ## Loot
 
-- **Tern black box** (the deckhand): Pried free from under a support beam in the Tern's aft section and caught by the deckhand; played back aboard the Mule.
-- **EVA suit with cracked visor seal** (the deckhand): Turned up during the salvage gear check; patched with tape but leaks and fogs the visor.
+- **Tern's black box** (The deckhand): Wedged under a support beam in the Tern's aft section; floated free when Marsh pried the beam and the deckhand caught it. Now aboard the Mule, where Kip played its last recording.
+- **EVA suit with a cracked visor seal** (The deckhand): Found during the salvage gear check; patched with tape but leaks and fogs the visor. The deckhand claimed it because he is new.
 
 ## Epic moments
 
-- Halcyon takes the undocking personally, and Marsh rules the ship AI out of having opinions about hardware. "Captain, the docking clamps have released us with what I can only call reluctance. I find this hurtful." (Halcyon)
-- The recovered black box's last recording contradicts Sato's claim that nobody survived. "This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive." (Ensign Tamsin Lowe (recording))
-- The session's closing beat: the party taps back on the section C hatch and something answers. "Please tell me you're real." (voice on the suit channel)
+- The black box's last recording reveals a survivor, contradicting Sato's story and turning a salvage job into a rescue. "This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive." (Ensign Tamsin Lowe (recording))
+- Marsh taps back at the knocking on the section C hatch and gets a voice in return — the session's closing line. "Please tell me you're real." (Ensign Tamsin Lowe)
+- Halcyon reports the Mule's new cargo bay breach while remaining, per Marsh's earlier order, emotionally unavailable about it. "We have a hull breach in the cargo bay. It is a small breach. I would describe my feelings about it, but they are suspended." (Halcyon)
 
 ## New faces & places
 
-- the deckhand
-- Debris field
-- Tern hull section C
 - Ensign Tamsin Lowe
+- Hull section C
+- Debris field
 
 ## Rulings
 
-- Marsh got advantage on the athletics check to pry the support beam because two people were working on it together.
-- Docking with the faster-spinning hull section C was ruled at piloting disadvantage.
+- Marsh got advantage on the athletics check to pry up the support beam because two characters were working on it together.
+- Docking with the faster-spinning section C required a piloting roll at disadvantage; the GM took a 9.
+- A 15 on Insight showed only that Sato's answer was pre-rehearsed, not anything about her allegiance.
 - Reed may run an unnamed deckhand until he settles on a character name.
-- The GM refused an out-of-character attempt to write in extra wealth and fixed Kip at forty credits and a wrench.
+- Kip has forty credits and a wrench, not the thousand the table joked about.

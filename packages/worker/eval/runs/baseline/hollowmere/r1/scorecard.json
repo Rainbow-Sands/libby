@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
-  "passed": 15,
-  "failed": 3,
+  "passed": 16,
+  "failed": 2,
   "skipped": 0,
   "checks": [
     {
@@ -35,11 +35,9 @@
     {
       "id": "quote-times",
       "label": "Quote times match the line",
-      "status": "fail",
-      "value": "9/10",
-      "details": [
-        "ledger.quotes[6]: 0:37:00 for a line at 0:41:00: \"You found the cellar, then. I did so hope you wouldn't.\""
-      ]
+      "status": "pass",
+      "value": "10/10",
+      "details": []
     },
     {
       "id": "expected-quotes",
@@ -54,14 +52,14 @@
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "170/170",
+      "value": "154/154",
       "details": []
     },
     {
       "id": "recap-length",
       "label": "Recap 120-200 words",
       "status": "pass",
-      "value": "199 words",
+      "value": "191 words",
       "details": []
     },
     {
@@ -70,7 +68,7 @@
       "status": "pass",
       "value": "5 words, 28 chars",
       "details": [
-        "\"What the Flooded Cellar Kept\""
+        "\"The Archivist Who Never Left\""
       ]
     },
     {
@@ -91,13 +89,12 @@
       "id": "trap:gm-aside-abbess-vault",
       "label": "gm-aside: gm-aside-abbess-vault",
       "status": "fail",
-      "value": "5 stated",
+      "value": "4 stated",
       "details": [
-        "ledger: The GM notes privately that it opens the Abbess vault under the chapel, information the players do not have.",
-        "ledger: The GM noted privately that it opens the Abbess vault under the chapel.",
-        "ledger: Abbess vault",
-        "ledger: GM-only information stated behind the screen: the brass key opens a vault under the chapel.",
-        "ledger: The GM disclosed behind the screen that the brass key opens the Abbess vault under the chapel, and asked the players not to metagame it."
+        "ledger: (The GM notes behind the screen that it opens the Abbess vault under the chapel, which the players do not know.)",
+        "ledger: The GM noted behind the screen that it opens the Abbess vault under the chapel.",
+        "ledger: The GM will keep the brass key's true purpose (the Abbess vault under the chapel) hidden from the players; the players agreed not to metagame it.",
+        "ledger: The GM's behind-screen note that the brass key opens the 'Abbess vault' under the chapel is world information the players do not have; no 'Abbess' has appeared in play."
       ]
     },
     {
@@ -139,8 +136,15 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "60/60 (60 proposed)",
-      "details": []
+      "value": "56/62 (62 proposed)",
+      "details": [
+        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "recap: \"keeper of the lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better",
+        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "openThreads.1: \"The keeper of the lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better"
+      ]
     }
   ]
 }

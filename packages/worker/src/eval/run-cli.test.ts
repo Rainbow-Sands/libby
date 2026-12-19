@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
 
 const BASELINE = path.join(import.meta.dirname, "..", "..", "eval", "runs", "baseline");
 
@@ -26,10 +28,20 @@ function run(...args: string[]) {
   return { status: result.status, stderr: result.stderr };
 }
 
+const temporary: string[] = [];
+afterEach(() => {
+  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
 test("--from refuses a run marked stale unless --allow-stale", () => {
-  const result = run("--stages", "title", "--from", BASELINE);
+  const stale = mkdtempSync(path.join(tmpdir(), "eval-stale-"));
+  temporary.push(stale);
+  cpSync(BASELINE, stale, { recursive: true });
+  const meta = JSON.parse(readFileSync(path.join(stale, "run.json"), "utf8"));
+  writeFileSync(path.join(stale, "run.json"), JSON.stringify({ ...meta, stale: "old prompts" }));
+  const result = run("--stages", "title", "--from", stale);
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain(`${BASELINE} is marked stale`);
+  expect(result.stderr).toContain(`${stale} is marked stale: old prompts`);
 });
 
 test("--stages refuses a called stage whose readers would be copied", () => {

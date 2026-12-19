@@ -13,13 +13,12 @@ afterEach(() => {
   for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-// A copy of the committed baseline, marked fresh unless `stale` says so.
+// A copy of the committed baseline, changed by `edit`.
 function copyBaseline(edit: (meta: RunMeta) => void = () => {}): string {
   const dir = mkdtempSync(path.join(tmpdir(), "eval-compare-"));
   temporary.push(dir);
   cpSync(BASELINE, dir, { recursive: true });
   const meta = readRunMeta(dir);
-  delete meta.stale;
   edit(meta);
   writeFileSync(path.join(dir, "run.json"), JSON.stringify(meta));
   return dir;
@@ -39,8 +38,11 @@ test("identical runs show no change and say what that does not mean", () => {
 });
 
 test("a stale run is called out", () => {
-  const output = renderComparison(BASELINE, copyBaseline());
-  expect(output).toContain("> **Warning:** `baseline` is marked stale: Run before #128");
+  const stale = copyBaseline((meta) => {
+    meta.stale = "old prompts";
+  });
+  const output = renderComparison(stale, copyBaseline());
+  expect(output).toMatch(/> \*\*Warning:\*\* `baseline` is marked stale: old prompts/);
 });
 
 test("a check that fails in every run after passing in every run is flagged", () => {

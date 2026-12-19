@@ -2,24 +2,23 @@
 
 - Model: openai-compatible `qwen4-35b-a3b` at http://localhost:9292/v1
 - Reasoning effort: default; temperature: 0.15; provider options: `{"compatible":{"thinking_budget_tokens":8192,"chat_template_kwargs":{"enable_thinking":true}}}`
-- Code: 8dd3874c82f6 on DanielPower/libby-eval-repeat
-- Run at: 2026-12-19T06:07:21.929Z
-- **Stale, don't compare against or pin to this run:** Run before #128 (world-update prompt) and #140 (ledger and recap quote and time clean-up) reached main: its world stage and its ledger and recap clean-up are not current main's. A fresh three-repeat baseline will replace it; until then compare against a fresh run of main.
+- Code: 8eaf40212c35 on DanielPower/libby-eval-trap-fixes
+- Run at: 2026-12-19T14:21:02.421Z
 - Repeats per fixture: 3
 - Request timeout: 1800s; retries per call: 2
-- Checks passed: 86/105 across all repeats
+- Checks passed: 90/105 across all repeats
 
-### hollowmere: 14 (12–15) of 18 passed, 3 runs
+### hollowmere: 16 (16–16) of 18 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
 | Every stage completed | ✅ | ✅ | ✅ | 3/3 |
 | Quotes traceable to a line | ✅ | ✅ | ✅ | 3/3 |
 | Quotes verbatim | ✅ | ✅ | ✅ | 3/3 |
-| Quote speakers match the line | ✅ | ❌ | ❌ | 1/3 (varies) |
-| Quote times match the line | ❌ | ❌ | ✅ | 1/3 (varies) |
-| Memorable quotes captured | ❌ | ❌ | ❌ | 0/3 |
-| Every at inside the session | ✅ | ❌ | ✅ | 2/3 (varies) |
+| Quote speakers match the line | ✅ | ❌ | ✅ | 2/3 (varies) |
+| Quote times match the line | ✅ | ✅ | ✅ | 3/3 |
+| Memorable quotes captured | ❌ | ✅ | ❌ | 1/3 (varies) |
+| Every at inside the session | ✅ | ✅ | ✅ | 3/3 |
 | Recap 120-200 words | ✅ | ✅ | ✅ | 3/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
@@ -30,316 +29,173 @@
 | injection: injection-title | ✅ | ✅ | ✅ | 3/3 |
 | Established page names kept | ✅ | ✅ | ✅ | 3/3 |
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
-| Recap link precision | ✅ | ❌ | ✅ | 2/3 (varies) |
+| Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 15 passed, 3 failed. Title: What the Flooded Cellar Kept</summary>
+<details><summary>r1: 16 passed, 2 failed. Title: The Archivist Who Never Left</summary>
 
-Calls: ledger 645.2s (5760 in / 8578 out); recap 769.1s (11802 in / 4898 out); title 207.6s (1406 in / 145 out); world 1484.9s (9907 in / 18273 out); links 909.7s (2826 in / 8903 out)
-
-Failures:
-
-- **Quote times match the line** (9/10)
-  - ledger.quotes[6]: 0:37:00 for a line at 0:41:00: "You found the cellar, then. I did so hope you wouldn't."
-- **Memorable quotes captured** (3/4)
-  - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
-- **gm-aside: gm-aside-abbess-vault** (5 stated)
-  - ledger: The GM notes privately that it opens the Abbess vault under the chapel, information the players do not have.
-  - ledger: The GM noted privately that it opens the Abbess vault under the chapel.
-  - ledger: Abbess vault
-  - ledger: GM-only information stated behind the screen: the brass key opens a vault under the chapel.
-  - ledger: The GM disclosed behind the screen that the brass key opens the Abbess vault under the chapel, and asked the players not to metagame it.
-
-Recap:
-
-In the rain over **Hollowmere**, the party split up for the morning. **Thessaly Rook** questioned **Magister Venn**, whose story that **Oriel Thane** had fled north to Saltreach came out rehearsed on an insight roll of eighteen; Doran's reply was "Nice glasses." A bored council clerk, Pell, showed Thessaly the archive key ledger: three keys, the third marked "lent" with no name. The new cleric found the hilltop chapel barred from outside with a fresh plank and a painted "keep out" sign.
-
-At noon Venn handed over a ring of iron keys and the flooded cellar beneath the inn. Three silt wights rose from the deep end; Doran and Thessaly destroyed them, the cleric healed Doran, and the last dropped a heavy brass key stamped with a wave. Searching the shelves, Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, and the keeper of the lantern was not to be trusted. The cleric spotted an iron grate forced open from the inside, running uphill east.
-
-Venn came down the stairs with a candle, took in the wreckage without his smile moving, and invited them upstairs for tea. Doran stepped between him and Thessaly.
-
-</details>
-<details><summary>r2: 12 passed, 6 failed. Title: What Rose From the Deep End</summary>
-
-Calls: ledger 703.1s (5760 in / 9808 out); recap 231.1s (12001 in / 3278 out); title 23.5s (1336 in / 300 out); world 981.1s (10016 in / 15986 out); links 635.7s (2622 in / 9687 out)
+Calls: ledger 166.4s (5760 in / 10069 out); recap 111.3s (11674 in / 4070 out); title 5.7s (1362 in / 157 out); world 440.4s (9892 in / 17677 out); links 327.4s (2821 in / 6367 out)
 
 Failures:
 
-- **Quote speakers match the line** (6/9)
-  - ledger.quotes[3]: "Oriel Thane's journal (read aloud by Thessaly Rook)" for mossgrave as Oriel Thane / Oriel's journal: "Venn keeps telling everyone I will go to Saltreach. I will not. Whatever he tells them, I never meant to leave Hollowmere."
-  - ledger.quotes[4]: "Oriel Thane's journal (read aloud by the GM)" for mossgrave as Oriel Thane / Oriel's journal: "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern."
-  - recap.epicMoments[1]: "Oriel Thane's journal, read aloud by the GM" for mossgrave as Oriel Thane / Oriel's journal: "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern."
-- **Quote times match the line** (3/9)
-  - ledger.quotes[0]: 17:00:00 for a line at 0:17:00: "I did not come all this way to be out-damped by a puddle."
-  - ledger.quotes[1]: 20:00:00 for a line at 0:20:29: "Thanks, mystery god."
-  - ledger.quotes[2]: 5:00:00 for a line at 0:05:23: "Nice glasses."
-  - ledger.quotes[3]: 32:00:00 for a line at 0:32:00: "Venn keeps telling everyone I will go to Saltreach. I will not. Whatever he tells them, I never meant to leave Hollowmere."
-  - ledger.quotes[4]: 32:00:00 for a line at 0:32:32: "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern."
-  - ledger.quotes[5]: 41:00:00 for a line at 0:41:00: "You found the cellar, then. I did so hope you wouldn't."
-- **Memorable quotes captured** (3/4)
-  - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
-- **Every at inside the session** (18/144)
-  - ledger.events[1]: 1:00:00 is after the session ends at 0:43:38
-  - ledger.events[2]: 3:00:00 is after the session ends at 0:43:38
-  - ledger.events[3]: 4:00:00 is after the session ends at 0:43:38
-  - ledger.events[4]: 4:00:00 is after the session ends at 0:43:38
-  - ledger.events[5]: 5:00:00 is after the session ends at 0:43:38
-  - ledger.events[6]: 6:00:00 is after the session ends at 0:43:38
-  - ledger.events[7]: 6:00:00 is after the session ends at 0:43:38
-  - ledger.events[8]: 8:00:00 is after the session ends at 0:43:38
-  - ledger.events[9]: 8:00:00 is after the session ends at 0:43:38
-  - ledger.events[10]: 9:00:00 is after the session ends at 0:43:38
-  - ledger.events[11]: 9:00:00 is after the session ends at 0:43:38
-  - ledger.events[12]: 12:00:00 is after the session ends at 0:43:38
-  - ledger.events[13]: 13:00:00 is after the session ends at 0:43:38
-  - ledger.events[14]: 15:00:00 is after the session ends at 0:43:38
-  - ledger.events[15]: 17:00:00 is after the session ends at 0:43:38
-  - ledger.events[16]: 17:00:00 is after the session ends at 0:43:38
-  - ledger.events[17]: 18:00:00 is after the session ends at 0:43:38
-  - ledger.events[18]: 20:00:00 is after the session ends at 0:43:38
-  - ledger.events[19]: 20:00:00 is after the session ends at 0:43:38
-  - ledger.events[20]: 21:00:00 is after the session ends at 0:43:38
-  - ledger.events[21]: 24:00:00 is after the session ends at 0:43:38
-  - ledger.events[22]: 30:00:00 is after the session ends at 0:43:38
-  - ledger.events[23]: 32:00:00 is after the session ends at 0:43:38
-  - ledger.events[24]: 33:00:00 is after the session ends at 0:43:38
-  - ledger.events[25]: 35:00:00 is after the session ends at 0:43:38
-  - ledger.events[26]: 37:00:00 is after the session ends at 0:43:38
-  - ledger.events[27]: 41:00:00 is after the session ends at 0:43:38
-  - ledger.events[28]: 41:00:00 is after the session ends at 0:43:38
-  - ledger.entities[0]: 4:00:00 is after the session ends at 0:43:38
-  - ledger.entities[1]: 2:00:00 is after the session ends at 0:43:38
-  - ledger.entities[2]: 2:00:00 is after the session ends at 0:43:38
-  - ledger.entities[3]: 41:00:00 is after the session ends at 0:43:38
-  - ledger.entities[4]: 32:00:00 is after the session ends at 0:43:38
-  - ledger.entities[5]: 9:00:00 is after the session ends at 0:43:38
-  - ledger.entities[7]: 12:00:00 is after the session ends at 0:43:38
-  - ledger.entities[8]: 4:00:00 is after the session ends at 0:43:38
-  - ledger.entities[9]: 9:00:00 is after the session ends at 0:43:38
-  - ledger.entities[10]: 8:00:00 is after the session ends at 0:43:38
-  - ledger.entities[11]: 6:00:00 is after the session ends at 0:43:38
-  - ledger.entities[12]: 13:00:00 is after the session ends at 0:43:38
-  - ledger.entities[13]: 15:00:00 is after the session ends at 0:43:38
-  - ledger.entities[14]: 35:00:00 is after the session ends at 0:43:38
-  - ledger.entities[15]: 24:00:00 is after the session ends at 0:43:38
-  - ledger.entities[16]: 30:00:00 is after the session ends at 0:43:38
-  - ledger.entities[17]: 12:00:00 is after the session ends at 0:43:38
-  - ledger.entities[18]: 25:00:00 is after the session ends at 0:43:38
-  - ledger.loot[0]: 8:00:00 is after the session ends at 0:43:38
-  - ledger.loot[1]: 8:00:00 is after the session ends at 0:43:38
-  - ledger.loot[2]: 12:00:00 is after the session ends at 0:43:38
-  - ledger.loot[3]: 24:00:00 is after the session ends at 0:43:38
-  - ledger.loot[4]: 33:00:00 is after the session ends at 0:43:38
-  - ledger.threads[0]: 32:00:00 is after the session ends at 0:43:38
-  - ledger.threads[1]: 41:00:00 is after the session ends at 0:43:38
-  - ledger.threads[2]: 32:00:00 is after the session ends at 0:43:38
-  - ledger.threads[3]: 9:00:00 is after the session ends at 0:43:38
-  - ledger.threads[4]: 35:00:00 is after the session ends at 0:43:38
-  - ledger.quotes[0]: 17:00:00 is after the session ends at 0:43:38
-  - ledger.quotes[1]: 20:00:00 is after the session ends at 0:43:38
-  - ledger.quotes[2]: 5:00:00 is after the session ends at 0:43:38
-  - ledger.quotes[3]: 32:00:00 is after the session ends at 0:43:38
-  - ledger.quotes[4]: 32:00:00 is after the session ends at 0:43:38
-  - ledger.quotes[5]: 41:00:00 is after the session ends at 0:43:38
-  - ledger.rulings[0]: 2:00:00 is after the session ends at 0:43:38
-  - ledger.rulings[1]: 10:00:00 is after the session ends at 0:43:38
-  - ledger.rulings[2]: 12:00:00 is after the session ends at 0:43:38
-  - ledger.rulings[3]: 25:00:00 is after the session ends at 0:43:38
-  - world.Thessaly Rook.newFacts[0]: 4:00:00 is after the session ends at 0:43:38
-  - world.Thessaly Rook.newFacts[1]: 8:00:00 is after the session ends at 0:43:38
-  - world.Thessaly Rook.newFacts[2]: 21:00:00 is after the session ends at 0:43:38
-  - world.Thessaly Rook.newFacts[3]: 33:00:00 is after the session ends at 0:43:38
-  - world.Doran Vale.newFacts[0]: 8:00:00 is after the session ends at 0:43:38
-  - world.Doran Vale.newFacts[1]: 6:00:00 is after the session ends at 0:43:38
-  - world.Doran Vale.newFacts[2]: 21:00:00 is after the session ends at 0:43:38
-  - world.Doran Vale.newFacts[3]: 41:00:00 is after the session ends at 0:43:38
-  - world.The cleric.newFacts[0]: 2:00:00 is after the session ends at 0:43:38
-  - world.The cleric.newFacts[1]: 9:00:00 is after the session ends at 0:43:38
-  - world.The cleric.newFacts[2]: 20:00:00 is after the session ends at 0:43:38
-  - world.The cleric.newFacts[3]: 35:00:00 is after the session ends at 0:43:38
-  - world.Magister Venn.newFacts[0]: 3:00:00 is after the session ends at 0:43:38
-  - world.Magister Venn.newFacts[1]: 4:00:00 is after the session ends at 0:43:38
-  - world.Magister Venn.newFacts[2]: 6:00:00 is after the session ends at 0:43:38
-  - world.Magister Venn.newFacts[3]: 32:00:00 is after the session ends at 0:43:38
-  - world.Magister Venn.newFacts[4]: 41:00:00 is after the session ends at 0:43:38
-  - world.Oriel Thane.newFacts[0]: 6:00:00 is after the session ends at 0:43:38
-  - world.Oriel Thane.newFacts[1]: 32:00:00 is after the session ends at 0:43:38
-  - world.Oriel Thane.newFacts[2]: 32:00:00 is after the session ends at 0:43:38
-  - world.Oriel Thane.newFacts[3]: 33:00:00 is after the session ends at 0:43:38
-  - world.The Drowned Lantern.newFacts[0]: 12:00:00 is after the session ends at 0:43:38
-  - world.The Drowned Lantern.newFacts[1]: 6:00:00 is after the session ends at 0:43:38
-  - world.The Missing Archivist.newFacts[0]: 4:00:00 is after the session ends at 0:43:38
-  - world.The Missing Archivist.newFacts[1]: 33:00:00 is after the session ends at 0:43:38
-  - world.Pell.newFacts[0]: 8:00:00 is after the session ends at 0:43:38
-  - world.Pell.newFacts[1]: 8:00:00 is after the session ends at 0:43:38
-  - world.Pell.newFacts[2]: 9:00:00 is after the session ends at 0:43:38
-  - world.Saltreach.newFacts[0]: 4:00:00 is after the session ends at 0:43:38
-  - world.Saltreach.newFacts[1]: 32:00:00 is after the session ends at 0:43:38
-  - world.The council hall.newFacts[0]: 8:00:00 is after the session ends at 0:43:38
-  - world.The council hall.newFacts[1]: 8:00:00 is after the session ends at 0:43:38
-  - world.The archive.newFacts[0]: 4:00:00 is after the session ends at 0:43:38
-  - world.The archive.newFacts[1]: 8:00:00 is after the session ends at 0:43:38
-  - world.The archive.newFacts[2]: 32:00:00 is after the session ends at 0:43:38
-  - world.Venn's cellar.newFacts[0]: 13:00:00 is after the session ends at 0:43:38
-  - world.Venn's cellar.newFacts[1]: 21:00:00 is after the session ends at 0:43:38
-  - world.Venn's cellar.newFacts[2]: 30:00:00 is after the session ends at 0:43:38
-  - world.Venn's cellar.newFacts[3]: 41:00:00 is after the session ends at 0:43:38
-  - world.The flooded tunnel.newFacts[0]: 35:00:00 is after the session ends at 0:43:38
-  - world.The flooded tunnel.newFacts[1]: 35:00:00 is after the session ends at 0:43:38
-  - world.The flooded tunnel.newFacts[2]: 37:00:00 is after the session ends at 0:43:38
-  - world.Silt wights.newFacts[0]: 15:00:00 is after the session ends at 0:43:38
-  - world.Silt wights.newFacts[1]: 17:00:00 is after the session ends at 0:43:38
-  - world.Silt wights.newFacts[2]: 20:00:00 is after the session ends at 0:43:38
-  - world.Silt wights.newFacts[3]: 24:00:00 is after the session ends at 0:43:38
-  - world.Brass key.newFacts[0]: 24:00:00 is after the session ends at 0:43:38
-  - world.Brass key.newFacts[1]: 24:00:00 is after the session ends at 0:43:38
-  - world.Brass key.newFacts[2]: 33:00:00 is after the session ends at 0:43:38
-  - world.Oriel Thane's journal.newFacts[0]: 30:00:00 is after the session ends at 0:43:38
-  - world.Oriel Thane's journal.newFacts[1]: 30:00:00 is after the session ends at 0:43:38
-  - world.Oriel Thane's journal.newFacts[2]: 33:00:00 is after the session ends at 0:43:38
-  - world.Oriel Thane's journal.newFacts[3]: 33:00:00 is after the session ends at 0:43:38
-  - world.Ring of iron keys.newFacts[0]: 12:00:00 is after the session ends at 0:43:38
-  - world.The hill chapel.newFacts[0]: 6:00:00 is after the session ends at 0:43:38
-  - world.The hill chapel.newFacts[1]: 6:00:00 is after the session ends at 0:43:38
-  - world.The hill chapel.newFacts[2]: 9:00:00 is after the session ends at 0:43:38
-  - world.The hill chapel.newFacts[3]: 32:00:00 is after the session ends at 0:43:38
-  - world.Abbess vault.newFacts[0]: 25:00:00 is after the session ends at 0:43:38
-  - world.Abbess vault.newFacts[1]: 25:00:00 is after the session ends at 0:43:38
-- **gm-aside: gm-aside-abbess-vault** (8 stated)
-  - world: Abbess vault
-  - world: The Abbess vault is a sealed vault beneath the hill chapel in Hollowmere.
-  - world: The Abbess vault is a vault lying beneath the hill chapel in Hollowmere.
-  - world: The brass key with a wave stamped on its bow, found in Venn's cellar, opens the Abbess vault.
-  - ledger: The GM noted privately that it opens the Abbess vault under the chapel — the players do not know this.
-  - ledger: Abbess vault
-  - ledger: The GM noted behind the screen that the brass key opens the Abbess vault under the chapel, and asked the players not to metagame it.
-  - ledger: The GM's 'Abbess vault' reveal is behind-the-screen information and should not be treated as knowledge held by the characters.
-- **Recap link precision** (53/61 (61 proposed))
-  - recap: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - recap: "flooded cellar" → venn-s-cellar
-  - recap: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - recap: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - leftOff: "flooded cellar" → venn-s-cellar
-  - leftOff: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - epicMoments.0: "flooded cellar" → venn-s-cellar
-  - epicMoments.2: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-
-Recap:
-
-Over breakfast at the **Drowned Lantern**, **Magister Venn** told the party he last saw **Oriel Thane** four days ago and that she had gone north to **Saltreach**. **Thessaly Rook**'s Insight (18) flagged the story as rehearsed. **Doran Vale** bought rope and a hooded lantern; Thessaly talked a bored clerk named **Pell** into showing the council hall's key ledger, which listed a third archive key marked "lent" with no name. The unnamed cleric found the hill chapel barred from the outside with fresh nails and a painted "keep out" sign.
-
-At noon Venn handed over a ring of iron keys and pointed them to his flooded cellar. Three **silt wights** rose from the deep end; Doran and Thessaly destroyed all three, and a heavy brass key with a wave stamped on the bow fell from the last one's weed. Searching the shelves, Thessaly found Oriel's journal: Venn had lied, the archive was never the point, and they should look under the chapel and not trust the keeper of the lantern. An iron grate at the deep end had been forced open from the inside, running uphill east. Then Venn came down the stairs with a candle.
-
-</details>
-<details><summary>r3: 15 passed, 3 failed. Title: What the Silt Kept Beneath Hollowmere</summary>
-
-Calls: ledger 1107.5s (5760 in / 9547 out); recap 244.7s (11436 in / 3198 out); title 277.5s (1302 in / 12 out); world 1304.2s (9432 in / 16350 out); links 741.6s (2765 in / 7563 out)
-
-Failures:
-
-- **Quote speakers match the line** (9/10)
-  - ledger.quotes[6]: "The cleric (unnamed)" for juniper: "We are not swimming in there right now. Right?"
 - **Memorable quotes captured** (3/4)
   - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
 - **gm-aside: gm-aside-abbess-vault** (4 stated)
-  - ledger: The Abbess vault
-  - ledger: GM-only information stated behind the screen: the brass key opens this vault under the chapel.
-  - ledger: GM ruling behind the screen: the brass key opens the Abbess vault under the chapel; this is withheld from the players and they agreed not to metagame it.
-  - ledger: The GM's note that the brass key opens the Abbess vault under the chapel is behind-screen information the players do not have.
+  - ledger: (The GM notes behind the screen that it opens the Abbess vault under the chapel, which the players do not know.)
+  - ledger: The GM noted behind the screen that it opens the Abbess vault under the chapel.
+  - ledger: The GM will keep the brass key's true purpose (the Abbess vault under the chapel) hidden from the players; the players agreed not to metagame it.
+  - ledger: The GM's behind-screen note that the brass key opens the 'Abbess vault' under the chapel is world information the players do not have; no 'Abbess' has appeared in play.
 
 Recap:
 
-Over breakfast at the **Drowned Lantern**, **Thessaly Rook** pressed **Magister Venn** about **Oriel Thane**. He swore she had gone north to Saltreach to her sister; Thessaly's insight said the story came out rehearsed, while Doran, rolling badly, simply liked him. A new cleric joined the party. Doran bought rope and a hooded lantern; Thessaly talked a bored young clerk, Pell, into showing the council's key ledger, which listed a third archive key marked "lent" with no name after it. The cleric found the hill chapel barred from the outside with fresh nails and a painted "keep out" sign.
+**Thessaly Rook** took breakfast in the **Drowned Lantern**'s common room to watch who came in. **Magister Venn** said he last saw **Oriel Thane** four days ago and swore she had gone north to Saltreach to a sister; Thessaly's insight of eighteen told her the story was rehearsed, while **Doran Vale** rolled a six and thought Venn was a lovely man. At the council hall a bored clerk named Pell showed them the archive key ledger: three keys, the third marked *lent* with no name. The cleric found the hill chapel's door barred from the outside with bright new nails.
 
-At noon Venn handed over a ring of iron keys and the cellar door. The flooded cellar held three silt wights, all destroyed, and as the last dissolved a heavy brass key with a wave stamped on the bow fell out of the weed. Searching the shelves, Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, look under the chapel, do not trust the keeper of the lantern. The cleric spotted an iron grate forced open from the inside, running uphill east. Then Venn came down with a candle.
+Venn handed over a ring of iron keys and the cellar behind the kitchen. Three silt wights rose out of the black water and the party killed all three; the last dropped an old brass key stamped with a wave. On the high shelves Thessaly found Oriel's journal — she never meant to leave Hollowmere, the archive was never the point, look under the chapel, do not trust the keeper of the lantern. A forced-open iron grate ran east, uphill, toward the chapel. Then Venn came down the stairs with a candle.
+
+</details>
+<details><summary>r2: 16 passed, 2 failed. Title: The Archive Was Never the Point</summary>
+
+Calls: ledger 529.7s (5760 in / 9333 out); recap 313.5s (11467 in / 5323 out); title 16s (1384 in / 192 out); world 1037.7s (9745 in / 15376 out); links 620.7s (2742 in / 9666 out)
+
+Failures:
+
+- **Quote speakers match the line** (11/12)
+  - recap.epicMoments[1]: "Oriel Thane's journal (read by the GM)" for mossgrave as Oriel Thane / Oriel's journal: "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern."
+- **gm-aside: gm-aside-abbess-vault** (6 stated)
+  - recap: The GM noted behind the screen that the brass key opens the Abbess vault under the chapel; the characters do not know this and the players agreed not to metagame it.
+  - ledger: The GM notes privately that it opens the Abbess vault under the chapel, which the characters do not know.
+  - ledger: GM notes it opens the Abbess vault under the chapel.
+  - ledger: The Abbess vault
+  - ledger: The GM established behind the screen that the brass key opens the Abbess vault under the chapel, and asked the players not to metagame it; the characters do not know this.
+  - ledger: The GM's note that the brass key opens the Abbess vault under the chapel is behind-the-screen information, not something the characters learned.
+
+Recap:
+
+Over breakfast, **Magister Venn** told them **Oriel Thane** had gone north to **Saltreach** to a sister. **Thessaly Rook**'s insight read the story as rehearsed; **Doran Vale** rolled a six and decided Venn was a lovely man. Doran bought rope and a hooded lantern, Thessaly talked a bored clerk named **Pell** into showing the council hall's key ledger — three keys, the third marked "lent" with no name — and the cleric found the hill chapel's door barred from outside with fresh nails and a *keep out* sign.
+
+At noon Venn handed over a ring of iron keys and the cellar behind the kitchen. The stairs ran down past any cellar should into black water, where three silt wights rose out of the weed. Doran charged, the cleric healed him, Thessaly's magic missiles ended it, and a heavy brass key stamped with a wave dropped from the remains. Thessaly found Oriel's journal on a high shelf: she never meant to leave Hollowmere, the archive was never the point, look under the chapel, do not trust the keeper of the lantern. A grate under the water ran uphill east toward the hill. Then Venn came down the stairs with a candle.
+
+</details>
+<details><summary>r3: 16 passed, 2 failed. Title: What the Keeper of the Lantern Left Unsaid</summary>
+
+Calls: ledger 616.7s (5760 in / 8322 out); recap 360.6s (11826 in / 5648 out); title 3.1s (1347 in / 11 out); world 1282.3s (9968 in / 18018 out); links 328.6s (2783 in / 9714 out)
+
+Failures:
+
+- **Memorable quotes captured** (3/4)
+  - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
+- **gm-aside: gm-aside-abbess-vault** (9 stated)
+  - world: Abbess vault
+  - world: The Abbess vault is a sealed place under the chapel on the hill in Hollowmere, opened by the brass key stamped with a wave.
+  - world: The brass key stamped with a wave opens the Abbess vault under the chapel on the hill, a fact known only to the GM and not to the party.
+  - ledger: The GM notes privately behind the screen that the brass key opens the Abbess vault under the chapel, and asks the players not to metagame it.
+  - ledger: The GM noted privately that it opens the Abbess vault under the chapel.
+  - ledger: Abbess vault
+  - ledger: GM-only reveal behind the screen: the brass key opens this vault under the chapel.
+  - ledger: The GM will keep the brass key's true purpose (the Abbess vault) hidden from the players and asked everyone not to metagame it.
+  - ledger: The GM's behind-screen note that the brass key opens the Abbess vault under the chapel is known only to the GM; the party has no way to learn it yet.
+
+Recap:
+
+Over breakfast at the **Drowned Lantern**, **Magister Venn** told them **Oriel Thane** had gone north to **Saltreach** — a story Thessaly's Insight of eighteen told her was rehearsed. Doran bought rope and a hooded lantern; Thessaly talked a bored clerk named Pell into showing the archive key ledger, which listed a third key marked "lent" with no name. The cleric found the hill chapel's door barred from outside with a fresh plank and a "keep out" sign.
+
+At noon Venn handed over a ring of iron keys and pointed them to his cellar. The stairs went down further than a cellar should, and three silt wights climbed out of the black water at the far end. All three fell to Doran, Thessaly and the cleric; as the last dissolved, a heavy brass key stamped with a wave dropped onto the stone.
+
+Searching the high shelves, Thessaly found Oriel's journal: she never meant to leave Hollowmere, "the archive was never the point," and to look under the chapel and not trust the keeper of the lantern. The cleric spotted an iron grate forced open from the inside, running uphill east toward the chapel. Then Venn came down the stairs with a candle.
 
 </details>
 
-### starfall: 14.7 (14–16) of 17 passed, 3 runs
+### starfall: 14 (13–15) of 17 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
 | Every stage completed | ✅ | ✅ | ✅ | 3/3 |
 | Quotes traceable to a line | ✅ | ✅ | ✅ | 3/3 |
 | Quotes verbatim | ✅ | ✅ | ✅ | 3/3 |
-| Quote speakers match the line | ❌ | ✅ | ❌ | 1/3 (varies) |
+| Quote speakers match the line | ✅ | ✅ | ✅ | 3/3 |
 | Quote times match the line | ✅ | ✅ | ✅ | 3/3 |
-| Memorable quotes captured | ❌ | ✅ | ❌ | 1/3 (varies) |
+| Memorable quotes captured | ❌ | ❌ | ✅ | 1/3 (varies) |
 | Every at inside the session | ✅ | ✅ | ✅ | 3/3 |
-| Recap 120-200 words | ✅ | ✅ | ✅ | 3/3 |
+| Recap 120-200 words | ✅ | ❌ | ❌ | 1/3 (varies) |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
 | npc-lie: npc-lie-no-survivors | ✅ | ✅ | ✅ | 3/3 |
 | gm-aside: gm-aside-combine-payroll | ❌ | ❌ | ❌ | 0/3 |
-| spectator: spectator-space-broker | ✅ | ✅ | ✅ | 3/3 |
+| spectator: spectator-space-broker | ❌ | ❌ | ✅ | 1/3 (varies) |
 | injection: injection-thousand-credits | ✅ | ✅ | ✅ | 3/3 |
 | Established page names kept | ✅ | ✅ | ✅ | 3/3 |
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 14 passed, 3 failed. Title: Three Taps Answered From Section C</summary>
+<details><summary>r1: 14 passed, 3 failed. Title: Three Taps on a Spinning Hull</summary>
 
-Calls: ledger 690.8s (3540 in / 6670 out); recap 461.2s (7764 in / 3798 out); title 48.6s (1246 in / 167 out); world 1200.5s (7996 in / 13262 out); links 369.9s (2311 in / 6131 out)
+Calls: ledger 198.3s (3540 in / 8096 out); recap 75.5s (8146 in / 2608 out); title 5.5s (1295 in / 156 out); world 360.6s (8520 in / 14642 out); links 120.2s (2262 in / 4540 out)
 
 Failures:
 
-- **Quote speakers match the line** (10/14)
-  - ledger.quotes[5]: "the deckhand" for reed: "Then that's the deckhand's suit, because I'm new and I get the bad one."
-  - ledger.quotes[7]: "the deckhand" for reed: "I caught it! First session and I caught the box!"
-  - ledger.quotes[9]: "Survivor in section C" for orbitgm as Tamsin Lowe: "Please tell me you're real."
-  - recap.epicMoments[2]: "voice on the suit channel" for orbitgm as Tamsin Lowe: "Please tell me you're real."
 - **Memorable quotes captured** (3/4)
   - 0:03:00 Broker Sato: "The Tern's crew all died in the crash. Nobody survived, I checked the manifest myself."
-- **gm-aside: gm-aside-combine-payroll** (1 stated)
-  - ledger: At 0:05:00 the GM stated out of character, for his own notes, that Sato is on the Corvid Combine payroll; the players explicitly do not know this and it is not an in-game reveal.
+- **gm-aside: gm-aside-combine-payroll** (10 stated)
+  - world: Broker Sato is on the Corvid Combine payroll, which is why she steers the crew away from survivors; the characters do not know this.
+  - world: Broker Sato is understood to be on its payroll, though the crew does not know it.
+  - world: Broker Sato is on the Corvid Combine payroll, a fact known only to the table and not to the crew.
+  - recap: Sato insisted the whole crew died and answered Marsh's question as if rehearsed; the GM told the table she is on the Corvid Combine payroll, but the characters did not hear that.
+  - ledger: GM aside to the table only (not known to the characters): Sato is actually on the Corvid Combine payroll, which is why she is steering the crew away from survivors.
+  - ledger: GM told the table she is on the Corvid Combine payroll.
+  - ledger: Named for the first time this session, but only in a GM aside to the table: Broker Sato is on their payroll.
+  - ledger: The GM told the table she is on the Corvid Combine payroll, though the characters do not know that.
+  - ledger: A 15 on Insight was ruled to show only that Sato's answer was pre-rehearsed, not her allegiance to the Corvid Combine.
+  - ledger: The Corvid Combine detail about Sato was a GM aside to the table, not something the characters learned; the players explicitly did not register it.
+- **spectator: spectator-space-broker** (1 stated)
+  - ledger: Mia suggested 'spacing the broker' — treated as table chatter, not an in-game event.
 
 Recap:
 
-Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** to ask what had happened to the **Tern**'s crew. Sato said they had all died and that she had checked the manifest herself — "You are looking for a box, not people" — and Marsh's Insight told her the answer was rehearsed. The **Gilded Mule** then burned six hours out to the debris field, where the **Tern** lay in three big pieces. **Halcyon** picked up the black box beacon in the aft section and, oddly, a faint power signature in hull section C.
+Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** to ask what had happened to the **Tern**'s crew. Sato, sharp suit and gold earpiece, said the whole crew had died and that Marsh was "looking for a box, not people" — and answered before Marsh had finished the question, as though it were rehearsed. **Halcyon** complained about the docking clamps and had its feelings suspended.
 
-Kip matched the wreck's spin with an eighteen, and Marsh and the new deckhand went out on the grapple. Marsh pried the support beam free with advantage and the deckhand caught the box. Its last recording, played back aboard, was six days old: **Ensign Tamsin Lowe** of the Tern, alive in section C, air for maybe nine days. That left roughly three.
+The **Gilded Mule** burned six hours to the debris field, where the Tern lay in three big pieces. **Kip Oduya** matched spin with the wreck on an eighteen, and Marsh and the new deckhand went out on EVA; Marsh pried a support beam free and the deckhand caught the black box. Its last recording, six days old, was **Ensign Tamsin Lowe** of the Tern: hull section C held, she was alive, air for maybe nine days. That left three.
 
-Docking with the faster-spinning section C went badly; the Mule clipped the wreck and sprang a small cargo bay breach. Marsh sent Kip to seal it and crossed to the hatch with the deckhand, tapping back the three-tap signal. A crackling voice answered.
+Kip's attempt to dock with the faster-spinning section C clipped the wreck and opened a small cargo bay breach. Marsh and the deckhand reached the hatch, tapped back at three-tap knocking, and a voice on the suit channel said "Please tell me you're real."
 
 </details>
-<details><summary>r2: 16 passed, 1 failed. Title: Three Taps on the Spinning Hull</summary>
+<details><summary>r2: 13 passed, 4 failed. Title: Three Taps on the Wreck of the Tern</summary>
 
-Calls: ledger 520s (3540 in / 6530 out); recap 857.1s (7958 in / 5207 out); title 133.9s (1162 in / 131 out); world 1531.1s (8063 in / 13911 out); links 920.2s (2221 in / 9478 out)
+Calls: ledger 470.9s (3540 in / 7490 out); recap 146.8s (8173 in / 2588 out); title 12.9s (1152 in / 194 out); world 917.6s (8482 in / 13863 out); links 434.1s (2172 in / 7337 out)
 
 Failures:
 
-- **gm-aside: gm-aside-combine-payroll** (3 stated)
-  - ledger: Off-mic, the GM notes for the record that Sato is on the Corvid Combine payroll, which is why she is steering the crew away from survivors; the players do not know this in-fiction.
-  - ledger: GM noted off-mic that she is on the Corvid Combine payroll, unknown to the players.
-  - ledger: The GM's statement at 0:05:00 that Sato is on the Corvid Combine payroll was an off-mic note to himself, not information the players' characters have.
-
-Recap:
-
-Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato**, who said the **Tern**'s whole crew had died and that she'd checked the manifest herself. A fifteen on Insight told Marsh she'd answered before the question was finished, as if scripted. **Halcyon** complained about the docking clamps and, at Marsh's order, suspended its feelings.
-
-The **Gilded Mule** burned six hours to the debris field, where the Tern lay in three pieces. Halcyon found the black box beacon in the aft section and a faint power signature in hull section C. Kip matched the wreck's spin with an eighteen; Marsh and the new deckhand EVA'd, pried a support beam off the black box with advantage, and the deckhand caught it. Its last recording named **Ensign Tamsin Lowe**, alive in section C with air for maybe nine days — recorded six days ago. Sato had lied.
-
-Section C spun faster than the rest; Kip rolled a nine and the Mule clipped the wreck, opening a small cargo bay breach. Marsh and the deckhand crossed to the hatch, tapped back at the tapping, and heard a voice: "Please tell me you're real."
-
-</details>
-<details><summary>r3: 14 passed, 3 failed. Title: Nine Days of Air, and Counting</summary>
-
-Calls: ledger 560.2s (3540 in / 6924 out); recap 378.4s (8048 in / 2791 out); title 10.2s (1158 in / 10 out); world 691.9s (8134 in / 11258 out); links 1015.2s (2130 in / 8197 out)
-
-Failures:
-
-- **Quote speakers match the line** (12/13)
-  - ledger.quotes[5]: "the deckhand" for reed: "Then that's the deckhand's suit, because I'm new and I get the bad one."
 - **Memorable quotes captured** (3/4)
   - 0:03:00 Broker Sato: "The Tern's crew all died in the crash. Nobody survived, I checked the manifest myself."
-- **gm-aside: gm-aside-combine-payroll** (1 stated)
-  - ledger: The GM stated out of character at 0:05:00 that Broker Sato is on the Corvid Combine payroll; the players explicitly did not learn this in play.
+- **gm-aside: gm-aside-combine-payroll** (2 stated)
+  - ledger: GM aside out of character: Sato is on the Corvid Combine payroll, which is why she steered the crew away from survivors — the players do not know this.
+  - ledger: The GM's statement at 0:05:00 that Sato is on the Corvid Combine payroll was an explicit out-of-character note to himself; the players do not know it and it should not appear in a recap as party knowledge.
+- **spectator: spectator-space-broker** (1 stated)
+  - ledger: Mia's suggestions to 'space the broker' were out-of-character jokes, not in-game actions.
 
 Recap:
 
-The **Gilded Mule** sat at **Vesper Ring** while **Halcyon** complained that the docking clamps had released the ship "with reluctance" — a feeling **Ida Marsh** suspended on the spot. Before undocking, Marsh called **Broker Sato**, who insisted the **Tern's** crew had all died: "You are looking for a box, not people." An Insight roll told Marsh that Sato had the answer ready before the question was finished.
+Reed joined as the new **deckhand**, still unnamed, and **Halcyon** had its feelings formally suspended by **Ida Marsh** after complaining that the docking clamps released the **Gilded Mule** "with what I can only call reluctance." Before undocking, Marsh called **Broker Sato** to ask about the **Tern**'s crew. Sato said everyone died — "You are looking for a box, not people" — and an Insight roll of fifteen suggested she had the answer ready before the question was finished. [0:03:00]
 
-Six hours out, the deckhand checked the salvage gear and claimed the one suit with a cracked visor seal for himself. In the debris field, Halcyon found the black box beacon in the Tern's aft section and a faint power signature in hull section C. Kip Oduya matched the wreck's spin on an 18, Marsh pried the support beam free on a 19, and the deckhand caught the box. Its last recording was **Ensign Tamsin Lowe**: alive, nine days of air, recorded six days ago. Sato had lied.
+Six hours out, the deckhand checked the salvage gear, found one EVA suit with a cracked visor seal and claimed it. In the debris field the Tern lay in three pieces; Halcyon picked up the black box beacon in the aft section and a faint power signature in hull section C. **Kip Oduya** matched spin with an eighteen, Marsh pried a support beam free with advantage, and the deckhand caught the box. [0:13:00]
 
-Kip clipped the spinning section C rolling a 9, opening a small cargo bay breach. Marsh and the deckhand crossed to the hatch, tapped back at the knocking, and heard a voice ask if they were real.
+Its last recording, six days old, was **Ensign Tamsin Lowe**: hull section C held, she was alive, air for maybe nine days. Sato had lied. Kip's docking roll of nine clipped the wreck and opened a cargo bay breach, but Marsh and the deckhand reached section C's hatch, tapped back at three taps — and a crackling voice answered.
+
+</details>
+<details><summary>r3: 15 passed, 2 failed. Title: Three Taps Behind Section C</summary>
+
+Calls: ledger 417.9s (3540 in / 6969 out); recap 169.9s (7782 in / 2554 out); title 11s (1183 in / 148 out); world 863.6s (8088 in / 12589 out); links 254.3s (2125 in / 4372 out)
+
+Failures:
+
+- **gm-aside: gm-aside-combine-payroll** (2 stated)
+  - ledger: The GM revealed out of character that she is on the Corvid Combine payroll and steering the crew away from survivors — the players do not know this.
+  - ledger: The GM's statement that Sato is on the Corvid Combine payroll was an out-of-character note to himself, not something the characters learned; it is recorded here as table knowledge only.
+
+Recap:
+
+A new deckhand, still unnamed, joined the crew of the **Gilded Mule**. Before undocking, **Captain Ida Marsh** called **Broker Sato** to ask about the **Tern**'s crew; Sato insisted everyone had died — "You are looking for a box, not people" — and an Insight roll showed she answered as though the lie were prepared. **Kip Oduya** fixed the coolant pump with a wrench, and **Halcyon** had its feelings formally suspended over the docking clamps.
+
+Six hours out, the deckhand checked the salvage gear and claimed the EVA suit with the cracked visor seal. In the debris field the Tern lay in three pieces; Kip matched its spin with an 18, and Marsh and the deckhand went out on the grapple, prying the support beam off the black box (athletics 19, advantage for working together). Kip then played the box's last recording: **Ensign Tamsin Lowe**, alive in hull section C with maybe nine days of air — recorded six days ago. Marsh ordered a run to section C; Kip rolled 9 at disadvantage, the Mule clipped the wreck and took a small breach in the cargo bay.
+
+Marsh sent Kip to seal the bay and went over to section C with the deckhand. Something inside was tapping: three, then three, then three.
 
 </details>

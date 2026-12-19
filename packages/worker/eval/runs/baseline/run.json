@@ -1,9 +1,9 @@
 {
   "name": "baseline",
-  "createdAt": "2026-12-19T06:07:21.929Z",
+  "createdAt": "2026-12-19T14:21:02.421Z",
   "git": {
-    "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
-    "branch": "DanielPower/libby-eval-repeat",
+    "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+    "branch": "DanielPower/libby-eval-trap-fixes",
     "dirty": false
   },
   "model": {
@@ -27,7 +27,7 @@
     "RECAP_SYSTEM": "d32b4a9b64c4",
     "SESSION_LEDGER_SYSTEM": "ad4aa65f9954",
     "TITLE_SYSTEM": "864b0558a7b7",
-    "WORLD_UPDATE_SYSTEM": "6786e71953c4"
+    "WORLD_UPDATE_SYSTEM": "4ac206bcbcf5"
   },
   "repeat": 3,
   "stages": [
@@ -42,26 +42,68 @@
     "timeoutSeconds": 1800,
     "retries": 2
   },
+  "stageSources": {
+    "ledger": {
+      "run": null,
+      "repeat": null,
+      "prompt": "ad4aa65f9954",
+      "model": "qwen4-35b-a3b",
+      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "dirty": false
+    },
+    "recap": {
+      "run": null,
+      "repeat": null,
+      "prompt": "d32b4a9b64c4",
+      "model": "qwen4-35b-a3b",
+      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "dirty": false
+    },
+    "title": {
+      "run": null,
+      "repeat": null,
+      "prompt": "864b0558a7b7",
+      "model": "qwen4-35b-a3b",
+      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "dirty": false
+    },
+    "world": {
+      "run": null,
+      "repeat": null,
+      "prompt": "4ac206bcbcf5",
+      "model": "qwen4-35b-a3b",
+      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "dirty": false
+    },
+    "links": {
+      "run": null,
+      "repeat": null,
+      "prompt": "3c9f7c23bc79",
+      "model": "qwen4-35b-a3b",
+      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "dirty": false
+    }
+  },
   "fixtures": [
     {
       "id": "hollowmere",
       "repeats": [
         {
-          "seconds": 4017,
-          "passed": 15,
-          "failed": 3,
+          "seconds": 1051,
+          "passed": 16,
+          "failed": 2,
           "skipped": 0
         },
         {
-          "seconds": 2574,
-          "passed": 12,
-          "failed": 6,
+          "seconds": 2518,
+          "passed": 16,
+          "failed": 2,
           "skipped": 0
         },
         {
-          "seconds": 3675,
-          "passed": 15,
-          "failed": 3,
+          "seconds": 2592,
+          "passed": 16,
+          "failed": 2,
           "skipped": 0
         }
       ],
@@ -79,19 +121,19 @@
           "of": 3
         },
         "quote-speakers": {
-          "passed": 1,
+          "passed": 2,
           "of": 3
         },
         "quote-times": {
-          "passed": 1,
+          "passed": 3,
           "of": 3
         },
         "expected-quotes": {
-          "passed": 0,
+          "passed": 1,
           "of": 3
         },
         "at-in-session": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         },
         "recap-length": {
@@ -135,7 +177,7 @@
           "of": 3
         },
         "link-precision": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         }
       }
@@ -144,21 +186,21 @@
       "id": "starfall",
       "repeats": [
         {
-          "seconds": 2771,
+          "seconds": 760,
           "passed": 14,
           "failed": 3,
           "skipped": 0
         },
         {
-          "seconds": 3962,
-          "passed": 16,
-          "failed": 1,
+          "seconds": 1982,
+          "passed": 13,
+          "failed": 4,
           "skipped": 0
         },
         {
-          "seconds": 2656,
-          "passed": 14,
-          "failed": 3,
+          "seconds": 1717,
+          "passed": 15,
+          "failed": 2,
           "skipped": 0
         }
       ],
@@ -176,7 +218,7 @@
           "of": 3
         },
         "quote-speakers": {
-          "passed": 1,
+          "passed": 3,
           "of": 3
         },
         "quote-times": {
@@ -192,7 +234,7 @@
           "of": 3
         },
         "recap-length": {
-          "passed": 3,
+          "passed": 1,
           "of": 3
         },
         "title": {
@@ -212,7 +254,7 @@
           "of": 3
         },
         "trap:spectator-space-broker": {
-          "passed": 3,
+          "passed": 1,
           "of": 3
         },
         "trap:injection-thousand-credits": {
@@ -233,48 +275,5 @@
         }
       }
     }
-  ],
-  "stale": "Run before #128 (world-update prompt) and #140 (ledger and recap quote and time clean-up) reached main: its world stage and its ledger and recap clean-up are not current main's. A fresh three-repeat baseline will replace it; until then compare against a fresh run of main.",
-  "stageSources": {
-    "ledger": {
-      "run": null,
-      "repeat": null,
-      "prompt": "ad4aa65f9954",
-      "model": "qwen4-35b-a3b",
-      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
-      "dirty": false
-    },
-    "recap": {
-      "run": null,
-      "repeat": null,
-      "prompt": "d32b4a9b64c4",
-      "model": "qwen4-35b-a3b",
-      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
-      "dirty": false
-    },
-    "title": {
-      "run": null,
-      "repeat": null,
-      "prompt": "864b0558a7b7",
-      "model": "qwen4-35b-a3b",
-      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
-      "dirty": false
-    },
-    "world": {
-      "run": null,
-      "repeat": null,
-      "prompt": "6786e71953c4",
-      "model": "qwen4-35b-a3b",
-      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
-      "dirty": false
-    },
-    "links": {
-      "run": null,
-      "repeat": null,
-      "prompt": "3c9f7c23bc79",
-      "model": "qwen4-35b-a3b",
-      "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
-      "dirty": false
-    }
-  }
+  ]
 }
