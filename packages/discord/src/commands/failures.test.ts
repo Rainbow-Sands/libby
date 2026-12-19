@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   addCampaignMember: vi.fn(),
   removeCampaignMember: vi.fn(),
   getCampaignMeta: vi.fn(),
+  isAdmin: vi.fn(async (_userId: string) => false),
   getCampaignAccess: vi.fn(),
   getCampaignRemindersForChannel: vi.fn(),
   getCampaignsForGuild: vi.fn(),
@@ -27,7 +28,11 @@ const worker = vi.hoisted(() => ({
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 const fsPromises = vi.hoisted(() => ({ rm: vi.fn() }));
 
-vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...db,
+  // The real rule, so these tests check who it lets in.
+  canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+}));
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("../session.ts", () => session);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));

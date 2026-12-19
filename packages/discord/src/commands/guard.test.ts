@@ -1,8 +1,15 @@
 import { MessageFlags } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ getCampaignMeta: vi.fn() }));
-vi.mock("@rainbot/db", () => db);
+const db = vi.hoisted(() => ({
+  getCampaignMeta: vi.fn(),
+  isAdmin: vi.fn(async (_userId: string) => false),
+}));
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...db,
+  // The real rule, so these tests check who it lets in.
+  canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+}));
 
 const { requireDmOfCampaign } = await import("./guard.ts");
 
@@ -56,7 +63,7 @@ describe("requireDmOfCampaign", () => {
 
     expect(meta).toBeNull();
     expect(interaction.reply).toHaveBeenCalledWith({
-      content: "Only the DM of **Curse of Strahd** can add players.",
+      content: "Libby only lets the DM of **Curse of Strahd** add players.",
       flags: MessageFlags.Ephemeral,
     });
   });
@@ -76,6 +83,26 @@ describe("requireDmOfCampaign", () => {
     );
 
     expect(meta).toEqual({ guildId: "guild-1", name: "Curse of Strahd", dmId: "player-1" });
+    expect(interaction.reply).not.toHaveBeenCalled();
+  });
+
+  it("returns the campaign for a site admin who isn't its DM", async () => {
+    db.getCampaignMeta.mockResolvedValue({
+      guildId: "guild-1",
+      name: "Curse of Strahd",
+      dmId: "dm-1",
+    });
+    db.isAdmin.mockResolvedValueOnce(true);
+    const interaction = fakeInteraction();
+
+    const meta = await requireDmOfCampaign(
+      interaction as unknown as GuardInteraction,
+      CAMPAIGN,
+      "add players",
+    );
+
+    expect(db.isAdmin).toHaveBeenCalledWith("player-1");
+    expect(meta).toEqual({ guildId: "guild-1", name: "Curse of Strahd", dmId: "dm-1" });
     expect(interaction.reply).not.toHaveBeenCalled();
   });
 

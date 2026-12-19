@@ -10,6 +10,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `clock.ts` — `utcClockTimestamp`, the database's clock for timestamp columns.
 - `domain.ts` — shared literal values and types for persisted roles and states.
 - `campaigns.ts` — campaign/member mutations.
+- `campaign-roles.ts` — `canManageCampaign`, the one rule for who manages a
+  campaign (its DM or a site admin), checked by the web app and the bot alike.
 - `reminders.ts` — per-campaign reminder channel/schedule, claiming, and the
   recap rotation (least recently recapped goes next; a skip restores the date).
   `isRecapAssignmentCurrent` is the one rule for whether the stored recapper

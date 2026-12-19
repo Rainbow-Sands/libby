@@ -46,7 +46,9 @@ visibility, so `/start` and `/stop` defer ephemerally and post success with
 `announce()` (a public follow-up that replaces the private reply).
 
 Campaign selection uses the shared `commands/autocomplete.ts` helper; DM-only
-management commands use `commands/guard.ts` (`requireDmOfCampaign`). When no
+management commands use `commands/guard.ts` (`requireDmOfCampaign`), which
+checks `canManageCampaign` from `@rainbot/db`: the campaign's DM or a site
+admin, the same rule as the web app's campaign pages. When no
 campaign matches, autocomplete offers one hint choice (`NO_CAMPAIGN_VALUE`)
 pointing at `/link-campaign`; Discord still runs the command if it's picked, so
 handlers answer that value (and any typed text that isn't a UUID) without a
@@ -56,7 +58,8 @@ Every command sets `setContexts(InteractionContextType.Guild)` and none sets
 default member permissions: a DM usually doesn't manage the server, so the
 DM-only commands (`/add-player`, `/remove-player`, `/link-campaign`,
 `/reminder`) are visible to everyone and refuse other members in the handler
-with a private reply ("Only the DM of <campaign> can add players."). Keep a new
+with a private reply ("Libby only lets the DM of <campaign> add players.").
+`/link-campaign` stays the DM's own: it links only campaigns the caller runs. Keep a new
 command in `commands/registration.test.ts`.
 
 ## Session reminders
