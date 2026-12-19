@@ -3,6 +3,7 @@
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import { avatarHref, worldPageHref } from "$lib/world";
+  import { SESSION_STATUS_LABELS, sessionTitle } from "$lib/sessions";
 
   let { data }: { data: PageData } = $props();
 
@@ -122,9 +123,9 @@
             <li>
               <a href="/campaigns/{data.campaign.id}/sessions/{session.id}">
                 <span class="number">{session.number}</span>
-                <span class="session-title">{session.title ?? "Untitled session"}</span>
+                <span class="session-title">{sessionTitle(session)}</span>
                 {#if session.status !== "done"}
-                  <span class="status status-{session.status}">{session.status}</span>
+                  <span class="status status-{session.status}">{SESSION_STATUS_LABELS[session.status]}</span>
                 {/if}
                 <span class="session-date">{formatDate(session.startedAt)}</span>
               </a>

@@ -16,7 +16,14 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
 
   const neighbour = (offset: number) => {
     const session = sessions[index + offset];
-    return session ? { id: session.id, number: session.number, title: session.title } : null;
+    return session
+      ? {
+          id: session.id,
+          number: session.number,
+          title: session.title,
+          startedAt: session.startedAt,
+        }
+      : null;
   };
   return {
     sequence: {

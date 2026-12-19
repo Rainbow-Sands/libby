@@ -1,7 +1,7 @@
 import { and, desc, eq, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
-import type { CampaignAccessRole, CampaignMemberRole, SessionStatus } from "./domain.ts";
+import type { CampaignMemberRole, SessionStatus } from "./domain.ts";
 import { campaigns, campaignMembers, sessionArtifacts, sessions, users } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 
@@ -29,7 +29,9 @@ export async function getCampaignsForUser(userId: string) {
     .select({
       id: campaigns.id,
       name: campaigns.name,
-      role: sql<CampaignAccessRole>`case when ${admin} then 'admin' else ${campaignMembers.role} end`,
+      // The user's part in the campaign; null when they see it only as an admin.
+      role: campaignMembers.role,
+      isAdmin: admin,
       // False until the DM runs /link-campaign in a Discord server.
       linked: sql<boolean>`${campaigns.guildId} is not null`,
     })
