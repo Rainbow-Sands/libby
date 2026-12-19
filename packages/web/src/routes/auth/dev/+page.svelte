@@ -28,7 +28,7 @@
     </label>
     <label class="check">
       <input type="checkbox" name="subscribed" checked />
-      Can create campaigns (active subscription)
+      Can run games (free access)
     </label>
     <label class="check">
       <input type="checkbox" name="admin" />
@@ -51,7 +51,7 @@
             <button type="submit" class="btn quiet">{user.username}</button>
           </form>
           <span class="muted">
-            {[user.isAdmin && "site admin", user.subscriptionStatus === "active" && "subscribed"]
+            {[user.isAdmin && "site admin", user.freeAccess && "free access"]
               .filter(Boolean)
               .join(", ")}
           </span>

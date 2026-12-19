@@ -2,7 +2,7 @@
 // Libby's own records, as in @rainbot/db: campaign roles (DM, player) and the
 // site admin flag. Nothing here knows about Discord server permissions, so a
 // test passes only if the handler decides from those records alone.
-import type { CampaignAccess, CampaignDetail } from "@rainbot/db";
+import type { CampaignAccess, CampaignDetail, CampaignDmState } from "@rainbot/db";
 import { vi } from "vitest";
 
 export const CAMPAIGN = "11111111-1111-4111-8111-111111111111";
@@ -86,6 +86,29 @@ export const accessQueries = {
         characterName: role === "player" ? `${id}'s character` : null,
       })),
       sessions: [],
+    };
+  }),
+  // Every campaign here can run: its DM is paid up. Billing has its own tests.
+  getCampaignDmState: vi.fn(async (campaignId: string): Promise<CampaignDmState> => {
+    const dm = [...rolesIn(campaignId)].find(([, role]) => role === "dm")?.[0] ?? null;
+    return {
+      dm: dm
+        ? {
+            id: dm,
+            username: dm,
+            hasDmAccess: true,
+            dmFreeAccessSince: null,
+            dmCreditUntil: null,
+            subscriptionStatus: "active",
+            subscriptionRenewsAt: null,
+            subscriptionCancelsAtPeriodEnd: false,
+            billingSubscriptionId: null,
+          }
+        : null,
+      trial: { limit: 0, used: 0, remaining: 0 },
+      onTrial: false,
+      canRun: true,
+      pausedFor: null,
     };
   }),
 };

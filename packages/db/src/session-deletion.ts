@@ -458,6 +458,19 @@ export async function deleteSession(
         ),
         link_runs as (delete from world_recap_link_runs where session_id = ${sessionId}),
         updates as (delete from world_updates where session_id = ${sessionId}),
+        -- A deleted session keeps its trial slot used (a failed one never
+        -- used one): the campaign's DM is charged it once the row is gone.
+        trial as (
+          update users set dm_trial_sessions_deleted = dm_trial_sessions_deleted + 1
+          where id in (
+            select user_id from campaign_members
+            where campaign_id = ${campaignId} and role = 'dm'
+          )
+          and exists (
+            select 1 from sessions
+            where id = ${sessionId} and campaign_id = ${campaignId} and status <> 'failed'
+          )
+        ),
         removed as (delete from sessions where id = ${sessionId} and campaign_id = ${campaignId})
       insert into orphaned_objects (kind, bucket, object_key)
       select kind, bucket, key from stored

@@ -2,6 +2,7 @@ import { building, dev } from "$app/environment";
 import { env } from "$env/dynamic/private";
 import { aiRequestTimeoutSeconds, parseAdminDiscordIds } from "@rainbot/db";
 import { devLoginAllowed } from "./dev-login";
+import { paddleConfigFromEnv } from "./billing/config.ts";
 
 function get(name: string, fallback?: string): string {
   const value = env[name];
@@ -31,3 +32,6 @@ export const AI_CHAT_TIMEOUT_SECONDS = aiRequestTimeoutSeconds("chat");
 // LIBBY_DEV_LOGIN=1. See ./dev-login.ts.
 export const DEV_LOGIN =
   dev && devLoginAllowed({ dev, nodeEnv: process.env.NODE_ENV, flag: env.LIBBY_DEV_LOGIN });
+// Paddle billing, or null when the PADDLE_* variables are unset (billing off).
+// Half a configuration fails here, at startup.
+export const BILLING_CONFIG = building ? null : paddleConfigFromEnv(env);

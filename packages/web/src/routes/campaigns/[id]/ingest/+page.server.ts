@@ -3,6 +3,7 @@ import {
   createTrackUploadSession,
   getCampaignAccess,
   getCampaignDetail,
+  getCampaignDmState,
   type UploadedTrack,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
@@ -14,19 +15,25 @@ import {
   multipartParts,
   streamToAudioBucket,
 } from "$lib/server/audio-upload";
+import { CAMPAIGN_PAUSED_UPLOAD } from "$lib/billing";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals }) => {
   if (!locals.user) throw redirect(303, "/");
 
-  const [access, campaign] = await Promise.all([
+  const [access, campaign, dmState] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),
     getCampaignDetail(params.id),
+    getCampaignDmState(params.id),
   ]);
   if (!access.isMember) throw error(403, "You are not a member of this campaign.");
   if (!campaign) throw error(404, "Campaign not found.");
 
-  return { campaign };
+  return {
+    campaign,
+    paused: !dmState.canRun && !access.isAdmin,
+    trialRemaining: dmState.onTrial ? dmState.trial.remaining : null,
+  };
 };
 
 export const actions: Actions = {
@@ -37,6 +44,15 @@ export const actions: Actions = {
     if (!campaign) throw error(404, "Campaign not found.");
     const member = campaign.members.some((m) => m.id === locals.user!.id);
     if (!member) throw error(403, "You are not a member of this campaign.");
+    const [dmState, access] = await Promise.all([
+      getCampaignDmState(params.id),
+      getCampaignAccess(params.id, locals.user.id),
+    ]);
+    if (!dmState.canRun && !access.isAdmin)
+      return fail(403, {
+        message: CAMPAIGN_PAUSED_UPLOAD,
+        playedAt: undefined as string | undefined,
+      });
 
     // The form is read part by part and each file streams straight into the
     // audio bucket as it arrives, so a long recording is never held in

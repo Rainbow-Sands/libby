@@ -46,6 +46,8 @@ export interface RecordingNoticeInput {
   startedBy: string;
   startedAt: Date;
   webUrl: string;
+  // A line under the title, such as how many trial sessions the DM has left.
+  note?: string | null;
 }
 
 function buttons(sessionId: string, url: string, recording: boolean) {
@@ -72,6 +74,7 @@ export function recordingNotice(input: RecordingNoticeInput) {
       { name: "Voice channel", value: `<#${input.voiceChannelId}>`, inline: true },
       { name: "Started by", value: `<@${input.startedBy}> at <t:${unix}:t>`, inline: true },
     );
+  if (input.note) embed.setDescription(input.note);
   const url = sessionPageUrl(input.webUrl, input.campaignId, input.sessionId);
   return {
     embeds: [embed.toJSON()],

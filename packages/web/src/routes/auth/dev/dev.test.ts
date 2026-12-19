@@ -8,6 +8,7 @@ const flags = vi.hoisted(() => ({ devLogin: false }));
 
 vi.mock("$lib/server/env", () => ({
   SESSION_SECRET: "test-session-secret",
+  BILLING_CONFIG: null,
   get DEV_LOGIN() {
     return flags.devLogin;
   },
@@ -27,7 +28,7 @@ vi.mock("@rainbot/db", () => ({
     },
   ]),
   recordUserSignIn: vi.fn(async () => {}),
-  setSubscriptionStatus: vi.fn(async () => true),
+  setDmFreeAccess: vi.fn(async () => true),
 }));
 
 const { load, actions } = await import("./+page.server.ts");
@@ -55,7 +56,7 @@ function view(path = "/auth/dev") {
 
 beforeEach(() => {
   vi.mocked(db.recordUserSignIn).mockClear();
-  vi.mocked(db.setSubscriptionStatus).mockClear();
+  vi.mocked(db.setDmFreeAccess).mockClear();
 });
 
 describe("/auth/dev when dev sign-in is off", () => {
@@ -115,7 +116,7 @@ describe("/auth/dev when dev sign-in is on", () => {
       { id, username: "Mira" },
       { isAdmin: false, source: "dev_sign_in" },
     );
-    expect(db.setSubscriptionStatus).toHaveBeenCalledWith(id, "active");
+    expect(db.setDmFreeAccess).toHaveBeenCalledWith(id, id, true);
 
     const write = cookies.writes.find((entry) => entry.name === "session");
     expect(write?.options).toMatchObject({ path: "/", httpOnly: true, sameSite: "lax" });
@@ -133,7 +134,7 @@ describe("/auth/dev when dev sign-in is on", () => {
       { id: "100000000000000001", username: "Ada" },
       { isAdmin: true, source: "dev_sign_in" },
     );
-    expect(db.setSubscriptionStatus).not.toHaveBeenCalled();
+    expect(db.setDmFreeAccess).not.toHaveBeenCalled();
     expect(verifySessionToken(cookies.jar.get("session") ?? "", SECRET)?.id).toBe(
       "100000000000000001",
     );

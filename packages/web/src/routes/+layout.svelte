@@ -67,8 +67,13 @@
             >{/if}</a
         >
       {/if}
-      {#if data.user}
-        <span class="who">{data.user.username}</span>
+      {#if data.user && data.billingEnabled}
+        <a class="who" href="/account" title="Your account"
+          ><span class="name">{data.user.username}</span><span class="short navlink">Account</span></a
+        >
+        <a class="navlink" href="/auth/logout" title="Signed in as {data.user.username}">Log out</a>
+      {:else if data.user}
+        <span class="who plain">{data.user.username}</span>
         <a class="navlink" href="/auth/logout" title="Signed in as {data.user.username}">Log out</a>
       {:else}
         <a class="navlink" href={discordLoginHref(page.url, { withHash: true })}>Log in</a>
@@ -180,6 +185,13 @@
     color: var(--ink-soft);
     font-style: italic;
   }
+  a.who:hover {
+    color: var(--link-hover);
+  }
+  .who .short {
+    display: none;
+    font-style: normal;
+  }
   .navlink {
     font-family: var(--font-display);
     font-size: 0.85rem;
@@ -207,8 +219,8 @@
   .who {
     white-space: nowrap;
   }
-  /* Phones: one row, no username (Log out's tooltip names the account), and
-     the same 16px gutter as main. */
+  /* Phones: one row, "Account" in place of the username (Log out's tooltip
+     names the account), and the same 16px gutter as main. */
   @media (max-width: 480px) {
     .bar {
       flex-wrap: nowrap;
@@ -221,8 +233,13 @@
     nav {
       gap: 0.75rem;
     }
-    .who {
+    .who .name,
+    .who.plain {
       display: none;
+    }
+    .who .short {
+      display: inline;
+      color: var(--link);
     }
     .ask,
     .navlink {

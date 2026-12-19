@@ -50,6 +50,9 @@ export {
   SESSION_PROBLEM_KINDS,
   SESSION_STATUSES,
   SUBSCRIPTION_STATUSES,
+  DM_SUBSCRIPTION_STATUSES,
+  DM_GRANT_ACTIONS,
+  DM_GRANT_SOURCES,
   TRANSCRIPTION_STATUSES,
   WORLD_UPDATE_STATUSES,
   type AdminRoleAction,
@@ -66,6 +69,8 @@ export {
   type SessionProblemKind,
   type SessionStatus,
   type SubscriptionStatus,
+  type DmGrantAction,
+  type DmGrantSource,
   type TranscriptionStatus,
   type WorldUpdateStatus,
 } from "./domain.ts";
@@ -123,10 +128,35 @@ export {
 export { canManageCampaign } from "./campaign-roles.ts";
 export {
   canCreateCampaigns,
+  dmBillingEnabled,
+  dmTrialSessions,
+  hasDmAccess,
+  listRecentDmGrants,
   listUsersForAdmin,
-  setSubscriptionStatus,
   type AdminUserSummary,
+  type DmGrantEntry,
 } from "./users.ts";
+export {
+  grantDmCredit,
+  listDmSponsorships,
+  revokeDmCredit,
+  setDmFreeAccess,
+  type DmCreditChange,
+  type DmSponsorship,
+  type GrantDmCreditInput,
+} from "./dm-access.ts";
+export {
+  applySubscriptionSnapshot,
+  claimBillingEvent,
+  getCampaignDmState,
+  getDmAccount,
+  markBillingEventProcessed,
+  setBillingCustomer,
+  type CampaignDmState,
+  type DmAccount,
+  type SubscriptionSnapshot,
+  type TrialState,
+} from "./billing.ts";
 export {
   getCampaignName,
   getCampaignSessionStats,

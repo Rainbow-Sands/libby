@@ -1,5 +1,5 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { listUsersForAdmin, recordUserSignIn, setSubscriptionStatus } from "@rainbot/db";
+import { listUsersForAdmin, recordUserSignIn, setDmFreeAccess } from "@rainbot/db";
 import { safeReturnTo } from "$lib/login";
 import { devUserId } from "$lib/server/dev-login";
 import { DEV_LOGIN } from "$lib/server/env";
@@ -18,11 +18,11 @@ export const load: PageServerLoad = async ({ url }) => {
   const users = await listUsersForAdmin();
   return {
     returnTo: safeReturnTo(url.searchParams.get("returnTo"), url.origin),
-    users: users.map(({ id, username, isAdmin, subscriptionStatus }) => ({
+    users: users.map(({ id, username, isAdmin, dmFreeAccessSince }) => ({
       id,
       username,
       isAdmin,
-      subscriptionStatus,
+      freeAccess: !!dmFreeAccessSince,
     })),
   };
 };
@@ -41,7 +41,8 @@ export const actions: Actions = {
 
     // Like a Discord sign-in, this only ever grants admin.
     await recordUserSignIn(user, { isAdmin: form.get("admin") === "on", source: "dev_sign_in" });
-    if (form.get("subscribed") === "on") await setSubscriptionStatus(id, "active");
+    // "Can run games" is free access, recorded as given by the user themself.
+    if (form.get("subscribed") === "on") await setDmFreeAccess(id, id, true);
     setSessionCookie(cookies, user);
 
     const returnTo = safeReturnTo(String(form.get("returnTo") ?? ""), url.origin);

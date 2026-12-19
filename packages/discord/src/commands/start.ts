@@ -6,6 +6,7 @@ import {
   type VoiceBasedChannel,
 } from "discord.js";
 import {
+  getCampaignDmState,
   getCampaignsForGuild,
   hasOpenRecordingForGuild,
   setRecordingNoticeMessage,
@@ -22,6 +23,7 @@ import { announce, privately } from "./replies.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 import { recordingNotice } from "../recording-notice.ts";
 import { WEB_URL } from "../env.ts";
+import { pausedReply, trialNote } from "./dm-access.ts";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { recordingsDir } from "../recordings-dir.ts";
@@ -85,8 +87,12 @@ export const start = {
       await interaction.editReply(NO_CAMPAIGN_REPLY);
       return;
     }
-    const guildCampaigns = await getCampaignsForGuild(guildId);
-    if (!guildCampaigns.some((c) => c.id === campaignId)) {
+    const [guildCampaigns, dmState] = await Promise.all([
+      getCampaignsForGuild(guildId),
+      getCampaignDmState(campaignId),
+    ]);
+    const campaign = guildCampaigns.find((c) => c.id === campaignId);
+    if (!campaign) {
       await interaction.editReply("That campaign does not exist in this server.");
       return;
     }
@@ -94,6 +100,12 @@ export const start = {
     const control = await checkRecordingControl(interaction.user.id, campaignId, "start");
     if (!control.allowed) {
       await interaction.editReply(control.reply);
+      return;
+    }
+    // A paused campaign (the DM's subscription or trial ran out) records
+    // nothing new; everything already recorded stays readable.
+    if (!dmState.canRun) {
+      await interaction.editReply(pausedReply(campaign, dmState, interaction.user.id));
       return;
     }
 
@@ -156,6 +168,7 @@ export const start = {
         startedBy: interaction.user.id,
         startedAt,
         webUrl: WEB_URL,
+        note: trialNote(dmState),
       }),
     );
     if (noticeId) {

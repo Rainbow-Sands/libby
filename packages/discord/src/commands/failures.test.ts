@@ -14,6 +14,7 @@ const db = vi.hoisted(() => ({
   getCampaignAccess: vi.fn(),
   getCampaignRemindersForChannel: vi.fn(),
   getCampaignsForGuild: vi.fn(),
+  getCampaignDmState: vi.fn(),
   getUnlinkedCampaignsForDm: vi.fn(),
   hasOpenRecordingForGuild: vi.fn(),
   linkCampaignToGuild: vi.fn(),
@@ -103,6 +104,8 @@ beforeEach(() => {
   db.getUnlinkedCampaignsForDm.mockResolvedValue([{ id: CAMPAIGN, name: "Curse of Strahd" }]);
   db.hasOpenRecordingForGuild.mockResolvedValue(false);
   db.getCampaignsForGuild.mockResolvedValue([{ id: CAMPAIGN }]);
+  // The DM is paid up; pauses and the trial are covered in start.test.ts.
+  db.getCampaignDmState.mockResolvedValue({ canRun: true, onTrial: false });
   worker.startRecordingSession.mockResolvedValue("run-1");
   fsPromises.rm.mockResolvedValue(undefined);
 });

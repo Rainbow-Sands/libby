@@ -1,0 +1,315 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { eq, sql } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  applySubscriptionSnapshot,
+  claimBillingEvent,
+  getCampaignDmState,
+  getDmAccount,
+  markBillingEventProcessed,
+  setBillingCustomer,
+  type SubscriptionSnapshot,
+} from "./billing.ts";
+import { db } from "./client.ts";
+import { grantDmCredit, listDmSponsorships, revokeDmCredit, setDmFreeAccess } from "./dm-access.ts";
+import { campaignMembers, campaigns, dmAccessGrants, sessions, users } from "./schema.ts";
+import { deleteSession } from "./session-deletion.ts";
+import { canCreateCampaigns, listRecentDmGrants } from "./users.ts";
+
+const DM = "100000000000000001";
+const PLAYER = "100000000000000002";
+const ADMIN = "100000000000000003";
+const DAY = 86_400_000;
+let campaignId: string;
+let sessionCount = 0;
+
+async function addSession(status: "recording" | "done" | "failed" | "transcribing") {
+  await db.insert(sessions).values({
+    id: `billing-${++sessionCount}`,
+    campaignId,
+    channelId: "c",
+    sessionDir: "/media/x",
+    status,
+  });
+}
+
+function snapshot(overrides: Partial<SubscriptionSnapshot>): SubscriptionSnapshot {
+  return {
+    subscriptionId: "sub_1",
+    status: "active",
+    renewsAt: new Date(Date.now() + 30 * DAY),
+    cancelsAtPeriodEnd: false,
+    fetchedAt: new Date(),
+    ...overrides,
+  };
+}
+
+beforeEach(async () => {
+  process.env.DM_TRIAL_SESSIONS = "3";
+  process.env.PADDLE_PRICE_ID = "pri_test";
+  await db.insert(users).values([
+    { id: DM, username: "morgan" },
+    { id: PLAYER, username: "pip" },
+    { id: ADMIN, username: "ada", isAdmin: true },
+  ]);
+  const [campaign] = await db
+    .insert(campaigns)
+    .values({ name: "The Glass Road" })
+    .returning({ id: campaigns.id });
+  campaignId = campaign!.id;
+  await db.insert(campaignMembers).values([
+    { campaignId, userId: DM, role: "dm" },
+    { campaignId, userId: PLAYER, role: "player" },
+  ]);
+});
+
+afterEach(() => {
+  delete process.env.DM_TRIAL_SESSIONS;
+  delete process.env.PADDLE_PRICE_ID;
+});
+
+// Merged before Paddle was set up: without PADDLE_PRICE_ID Libby must work
+// as it did before billing, whatever DM_TRIAL_SESSIONS says.
+describe("with billing off", () => {
+  beforeEach(() => {
+    delete process.env.PADDLE_PRICE_ID;
+  });
+
+  it("counts no trial and never pauses a campaign", async () => {
+    for (let i = 0; i < 5; i++) await addSession("done");
+    expect(await getCampaignDmState(campaignId)).toMatchObject({
+      canRun: true,
+      onTrial: false,
+      pausedFor: null,
+      trial: { limit: 0, remaining: 0 },
+    });
+    expect((await getDmAccount(DM))?.trial).toMatchObject({ limit: 0 });
+  });
+
+  it("keeps running a campaign whose DM's access ended", async () => {
+    await grantDmCredit({ userId: DM, actorUserId: ADMIN, months: 1, source: "admin" });
+    await revokeDmCredit(DM, ADMIN);
+    await setBillingCustomer(DM, "cus_1");
+    await applySubscriptionSnapshot("cus_1", snapshot({ status: "canceled" }));
+    expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: true, pausedFor: null });
+  });
+
+  it("leaves opening campaigns to admins and DMs an admin let in", async () => {
+    expect(await canCreateCampaigns(PLAYER)).toBe(false);
+    expect(await canCreateCampaigns(ADMIN)).toBe(true);
+    await setDmFreeAccess(PLAYER, ADMIN, true);
+    expect(await canCreateCampaigns(PLAYER)).toBe(true);
+  });
+});
+
+function grandfatherStatements(): string[] {
+  const dir = fileURLToPath(new URL("../drizzle/", import.meta.url));
+  const file = readdirSync(dir).find((name) => name.endsWith("_dm_subscriptions.sql"));
+  const text = readFileSync(`${dir}${file}`, "utf8");
+  return text
+    .slice(text.indexOf("-- Existing DMs"))
+    .split("--> statement-breakpoint")
+    .map((statement) => statement.trim())
+    .filter(Boolean);
+}
+
+// The data step at the end of the dm_subscriptions migration, run against
+// rows as they stood before it (an admin had set some users to 'active').
+describe("the grandfathering migration", () => {
+  it("gives every existing DM and active user free access, recorded as grandfathered", async () => {
+    const ACTIVE = "100000000000000004";
+    await db.insert(users).values({ id: ACTIVE, username: "rook", subscriptionStatus: "active" });
+    for (const statement of grandfatherStatements()) await db.execute(sql.raw(statement));
+
+    const rows = await db
+      .select({ id: users.id, free: users.dmFreeAccessSince, status: users.subscriptionStatus })
+      .from(users);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get(DM)?.free).not.toBeNull();
+    expect(byId.get(ACTIVE)?.free).not.toBeNull();
+    expect(byId.get(ACTIVE)?.status).toBe("none");
+    expect(byId.get(PLAYER)?.free).toBeNull();
+
+    const grants = await db
+      .select({ userId: dmAccessGrants.userId, action: dmAccessGrants.action })
+      .from(dmAccessGrants)
+      .where(eq(dmAccessGrants.source, "grandfathered"));
+    expect(grants.map((grant) => grant.userId).toSorted()).toEqual([DM, ACTIVE].toSorted());
+    expect(grants.every((grant) => grant.action === "free_access")).toBe(true);
+
+    // Billing on or off, the DM's campaign runs past any trial and they can
+    // open more; with it off, a player still can't.
+    for (let i = 0; i < 5; i++) await addSession("done");
+    expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: true, onTrial: false });
+    expect(await canCreateCampaigns(DM)).toBe(true);
+    delete process.env.PADDLE_PRICE_ID;
+    expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: true, onTrial: false });
+    expect(await canCreateCampaigns(DM)).toBe(true);
+    expect(await canCreateCampaigns(PLAYER)).toBe(false);
+  });
+});
+
+describe("the session trial", () => {
+  it("counts every session of the DM's that hasn't failed, then pauses the campaign", async () => {
+    expect(await getCampaignDmState(campaignId)).toMatchObject({
+      onTrial: true,
+      canRun: true,
+      trial: { limit: 3, used: 0, remaining: 3 },
+    });
+    expect(await canCreateCampaigns(PLAYER)).toBe(true);
+
+    await addSession("done");
+    await addSession("failed");
+    await addSession("transcribing");
+    await addSession("recording");
+
+    expect(await getCampaignDmState(campaignId)).toMatchObject({
+      canRun: false,
+      pausedFor: "trial_used",
+      trial: { used: 3, remaining: 0 },
+    });
+    expect(await canCreateCampaigns(DM)).toBe(false);
+  });
+
+  it("keeps a deleted session's slot used, but a deleted failed one never counted", async () => {
+    await addSession("done");
+    await addSession("failed");
+    await deleteSession(campaignId, `billing-${sessionCount - 1}`, DM, []);
+    await deleteSession(campaignId, `billing-${sessionCount}`, DM, []);
+
+    expect(await getCampaignDmState(campaignId)).toMatchObject({
+      canRun: true,
+      trial: { used: 1, remaining: 2 },
+    });
+    expect((await getDmAccount(DM))?.trial).toMatchObject({ used: 1 });
+  });
+
+  it("is off without DM_TRIAL_SESSIONS, leaving creation to those with access", async () => {
+    delete process.env.DM_TRIAL_SESSIONS;
+    expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: false, onTrial: false });
+    expect(await canCreateCampaigns(DM)).toBe(false);
+    expect(await canCreateCampaigns(ADMIN)).toBe(true);
+  });
+});
+
+describe("credit", () => {
+  it("stacks months and restarts a paused campaign", async () => {
+    for (let i = 0; i < 3; i++) await addSession("done");
+    const first = await grantDmCredit({
+      userId: DM,
+      months: 2,
+      source: "admin",
+      actorUserId: ADMIN,
+    });
+    const second = await grantDmCredit({
+      userId: DM,
+      months: 1,
+      source: "admin",
+      actorUserId: ADMIN,
+    });
+
+    expect(second.creditUntil!.getTime()).toBeGreaterThan(first.creditUntil!.getTime() + 27 * DAY);
+    expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: true, onTrial: false });
+  });
+
+  it("applies a sponsored checkout once and lists who paid", async () => {
+    const grant = {
+      userId: DM,
+      months: 2,
+      source: "sponsor" as const,
+      actorUserId: PLAYER,
+      campaignId,
+      checkoutId: "cs_test_1",
+    };
+    const first = await grantDmCredit(grant);
+    const again = await grantDmCredit(grant);
+
+    expect(first.applied).toBe(true);
+    expect(again).toMatchObject({ applied: false, creditUntil: first.creditUntil });
+    expect(await listDmSponsorships(DM)).toEqual([
+      expect.objectContaining({ sponsorName: "pip", months: 2, campaignName: "The Glass Road" }),
+    ]);
+  });
+
+  it("starts after the period a subscriber has paid for", async () => {
+    const renewsAt = new Date(Date.now() + 20 * DAY);
+    await setBillingCustomer(DM, "cus_1");
+    await applySubscriptionSnapshot("cus_1", snapshot({ renewsAt }));
+
+    const change = await grantDmCredit({
+      userId: DM,
+      months: 1,
+      source: "admin",
+      actorUserId: ADMIN,
+    });
+
+    expect(change.billingSubscriptionId).toBe("sub_1");
+    const days = (change.creditUntil!.getTime() - renewsAt.getTime()) / DAY;
+    expect(days).toBeGreaterThanOrEqual(28);
+    expect(days).toBeLessThanOrEqual(31);
+  });
+
+  it("is taken back whole, and the trail records every change", async () => {
+    for (let i = 0; i < 3; i++) await addSession("done");
+    await grantDmCredit({ userId: DM, months: 1, source: "admin", actorUserId: ADMIN });
+    expect((await revokeDmCredit(DM, ADMIN)).applied).toBe(true);
+    expect((await revokeDmCredit(DM, ADMIN)).applied).toBe(false);
+    expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: false });
+
+    expect(await setDmFreeAccess(DM, ADMIN, true)).toBe(true);
+    expect(await setDmFreeAccess(DM, ADMIN, true)).toBe(false);
+    expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: true });
+
+    const trail = await listRecentDmGrants();
+    expect(trail.map((entry) => [entry.action, entry.actorUsername, entry.username])).toEqual([
+      ["free_access", "ada", "morgan"],
+      ["revoke_credit", "ada", "morgan"],
+      ["credit", "ada", "morgan"],
+    ]);
+  });
+});
+
+describe("subscriptions", () => {
+  it("keeps the first billing customer made for a user", async () => {
+    expect(await setBillingCustomer(DM, "cus_1")).toBe("cus_1");
+    expect(await setBillingCustomer(DM, "cus_2")).toBe("cus_1");
+  });
+
+  it("never lets an older fetch overwrite a newer one", async () => {
+    await setBillingCustomer(DM, "cus_1");
+    const now = Date.now();
+    expect(await applySubscriptionSnapshot("cus_1", snapshot({ fetchedAt: new Date(now) }))).toBe(
+      DM,
+    );
+    expect(
+      await applySubscriptionSnapshot(
+        "cus_1",
+        snapshot({ status: "canceled", fetchedAt: new Date(now - 5000) }),
+      ),
+    ).toBeNull();
+
+    const account = await getDmAccount(DM);
+    expect(account).toMatchObject({ subscriptionStatus: "active", hasDmAccess: true });
+  });
+
+  it("pauses as lapsed once a paid subscription ends", async () => {
+    for (let i = 0; i < 3; i++) await addSession("done");
+    await setBillingCustomer(DM, "cus_1");
+    await applySubscriptionSnapshot("cus_1", snapshot({ status: "canceled" }));
+    expect(await getCampaignDmState(campaignId)).toMatchObject({
+      canRun: false,
+      pausedFor: "lapsed",
+    });
+  });
+});
+
+describe("webhook events", () => {
+  it("are handled once, but a failed one can be claimed again", async () => {
+    const event = { id: "evt_1", type: "invoice.paid", customerId: "cus_1" };
+    expect(await claimBillingEvent(event)).toBe(true);
+    expect(await claimBillingEvent(event)).toBe(true);
+    await markBillingEventProcessed("evt_1");
+    expect(await claimBillingEvent(event)).toBe(false);
+  });
+});

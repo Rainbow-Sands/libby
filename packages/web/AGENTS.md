@@ -305,6 +305,32 @@ context. It also writes world page avatars to `S3_BUCKET_ARTIFACT` and serves
 them back through `/campaigns/[id]/avatars/[avatarId]`, so its credentials need
 write access to that bucket.
 
+## Billing
+
+`$lib/server/billing/` holds DM subscriptions and sponsorships behind a small
+`BillingProvider` interface (`provider.ts`); `paddle.ts` implements it over
+Paddle Billing's REST API with fetch (no SDK) and verifies `Paddle-Signature`
+itself. `index.ts` exports `billing`, null when the `PADDLE_*` variables are
+unset (`config.ts` refuses half a configuration or mixed sandbox and live
+credentials). `service.ts` holds the flows and takes the provider as an
+argument, so tests pass a fake.
+
+Checkout is Paddle's overlay: the `subscribe` action (`/run-a-game`) and the
+sponsor page's action return a `ClientCheckout` (client token, price ids,
+custom data Libby signs with the webhook secret so the webhook and return
+pages can trust whose checkout it was), and `$lib/billing-checkout` loads
+Paddle.js and opens it. On `checkout.completed` the page goes to
+`/account?checkout=<txn>` or `?sponsored=<txn>`, which syncs at once; the
+webhook does the same, and whichever is second changes nothing. "Manage
+subscription" is a link to `/account/billing-portal`, which redirects to a
+fresh Paddle customer portal session, so `form-action` stays `'self'`.
+`kit.csp` allows Paddle.js (`script-src` cdn.paddle.com; `style-src` its CDN
+stylesheet and one inline style hash; `frame-src` buy.paddle.com and
+sandbox-buy.paddle.com). Prices show before tax with `TAX_NOTE`. Pages:
+`/run-a-game`, `/account`, `/campaigns/[id]/sponsor`, the admin Members page
+(give months, free access, audit trail) and `POST /billing/webhook`.
+`CampaignStanding.svelte` shows the trial or pause on the campaign page.
+
 ## World wiki
 
 - `/campaigns/[id]/world` lists pages by kind (quests as a board);
@@ -394,7 +420,8 @@ write access to that bucket.
   to `{@html}` directly.
 - Every page is sent a Content-Security-Policy from `kit.csp` in
   `svelte.config.js` (nonce mode for SSR pages). Scripts, fetches and SSE are
-  same-origin only; the only external origins are Google Fonts. Adding a new
+  same-origin only; the only external origins are Google Fonts and Paddle.js
+  (see Billing). Adding a new
   external origin, inline `<script>`, or `eval` needs a matching directive
   change. `hooks.client.ts` sets zod to `jitless` so it does not probe
   `new Function()` (which the policy refuses).

@@ -7,6 +7,7 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
   setRecordingNoticeMessage: vi.fn(async () => {}),
+  getCampaignDmState: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({
   startRecordingSession: vi.fn(),
@@ -63,17 +64,28 @@ function fakeInteraction() {
 type StartInteraction = Parameters<typeof start.handler>[0];
 
 let recordingControl: "members" | "dm" = "members";
+function dmState(overrides: Record<string, unknown> = {}) {
+  return {
+    dm: { id: "dm-1", username: "Morgan" },
+    trial: { limit: 0, used: 0, remaining: 0 },
+    onTrial: false,
+    canRun: true,
+    pausedFor: null,
+    ...overrides,
+  };
+}
 
 beforeEach(() => {
   calls.length = 0;
   vi.clearAllMocks();
+  session.attachRecordingSession.mockReset();
   db.hasOpenRecordingForGuild.mockImplementation(async () => {
     calls.push("hasOpenRecordingForGuild");
     return false;
   });
   db.getCampaignsForGuild.mockImplementation(async () => {
     calls.push("getCampaignsForGuild");
-    return [{ id: "campaign-1" }];
+    return [{ id: "campaign-1", name: "Mirrorways" }];
   });
   db.getCampaignMeta.mockImplementation(async () => {
     calls.push("getCampaignMeta");
@@ -85,6 +97,7 @@ beforeEach(() => {
     canAccess: true,
   }));
   recordingControl = "members";
+  db.getCampaignDmState.mockResolvedValue(dmState());
   worker.startRecordingSession.mockImplementation(async () => {
     calls.push("startRecordingSession");
     return "run-1";
@@ -227,5 +240,81 @@ describe("/start", () => {
     expect(calls.slice(-2)).toEqual(["beginSessionShutdown", "finishSessionShutdown"]);
     expect(worker.beginSessionShutdown).toHaveBeenCalledWith(expect.any(String), "run-1");
     expect(interaction.editReply).not.toHaveBeenCalled();
+  });
+
+  it("refuses privately while the campaign is paused, naming the DM", async () => {
+    db.getCampaignDmState.mockResolvedValue(
+      dmState({ canRun: false, pausedFor: "lapsed", trial: { limit: 3, used: 5, remaining: 0 } }),
+    );
+    const interaction = fakeInteraction();
+
+    await start.handler(interaction as unknown as StartInteraction);
+
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^Libby has paused recording for \*\*Mirrorways\*\* until Morgan renews\./,
+      ),
+    );
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
+  it("tells the DM their trial is used up", async () => {
+    db.getCampaignDmState.mockResolvedValue(
+      dmState({
+        dm: { id: "user-1", username: "Morgan" },
+        canRun: false,
+        pausedFor: "trial_used",
+        trial: { limit: 3, used: 3, remaining: 0 },
+      }),
+    );
+    const interaction = fakeInteraction();
+
+    await start.handler(interaction as unknown as StartInteraction);
+
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.stringMatching(/^You've used your 3 free sessions, so Libby has paused recording/),
+    );
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("counts down the trial in the public announcement", async () => {
+    db.getCampaignDmState.mockResolvedValue(
+      dmState({ onTrial: true, trial: { limit: 3, used: 1, remaining: 2 } }),
+    );
+    const interaction = fakeInteraction();
+
+    await start.handler(interaction as unknown as StartInteraction);
+
+    expect(interaction.followUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        embeds: [
+          expect.objectContaining({
+            description: expect.stringMatching(
+              /^Libby's free trial: 1 free session left after this one\.$/,
+            ),
+          }),
+        ],
+      }),
+    );
+  });
+
+  it("says when this is the trial's last session", async () => {
+    db.getCampaignDmState.mockResolvedValue(
+      dmState({ onTrial: true, trial: { limit: 3, used: 2, remaining: 1 } }),
+    );
+    const interaction = fakeInteraction();
+
+    await start.handler(interaction as unknown as StartInteraction);
+
+    expect(interaction.followUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        embeds: [
+          expect.objectContaining({
+            description: expect.stringMatching(/^This is the last session of Libby's free trial\./),
+          }),
+        ],
+      }),
+    );
   });
 });

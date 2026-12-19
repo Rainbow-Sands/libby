@@ -122,7 +122,11 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
 - The campaign is the guild's linked one; with several, the one whose
   `/reminder` channel is this channel (or the thread's parent), then the only
   one the asker belongs to. Otherwise Libby says she can't tell.
-- Like the web app, only campaign members and admins get answers.
+- Like the web app, only campaign members and admins get answers, and not
+  while the campaign is paused (`getCampaignDmState`: its DM's subscription,
+  credit or trial ran out). `/start` refuses a paused campaign privately the
+  same way, and while a DM is on the trial its public "started recording"
+  message counts the free sessions down (`commands/dm-access.ts`).
 - Replies use `allowedMentions: { parse: [] }`, show typing while the model
   works, and are split under 2000 characters (at most four messages).
 

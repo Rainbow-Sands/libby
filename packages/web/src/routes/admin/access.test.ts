@@ -33,9 +33,22 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     ...actual,
     ...accessQueries,
     listUsersForAdmin: vi.fn(async () => []),
-    setSubscriptionStatus: vi.fn(async () => true),
     listAdminRoleChanges: vi.fn(async () => []),
     revokeAdmin: vi.fn(async () => "revoked"),
+    listRecentDmGrants: vi.fn(async () => []),
+    grantDmCredit: vi.fn(async () => ({
+      applied: true,
+      creditUntil: new Date("2027-01-01T00:00:00Z"),
+      billingSubscriptionId: null,
+      subscriptionStatus: "none",
+    })),
+    revokeDmCredit: vi.fn(async () => ({
+      applied: true,
+      creditUntil: null,
+      billingSubscriptionId: null,
+      subscriptionStatus: "none",
+    })),
+    setDmFreeAccess: vi.fn(async () => true),
     listAiProviders: vi.fn(async () => [provider]),
     listAiAssignments: vi.fn(async () => []),
     listAiOutages: vi.fn(async () => []),
@@ -50,6 +63,9 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     deleteAiProvider: vi.fn(async () => "deleted"),
   };
 });
+
+// Billing is off here; the admin actions still write grants.
+vi.mock("$lib/server/billing", () => ({ billing: null }));
 
 vi.mock("@rainbot/worker/ai", () => ({
   // Never reaches a provider.
@@ -92,10 +108,22 @@ interface Gate {
 const gates: Gate[] = [
   { name: "users page", handler: users.load, page: true },
   {
-    name: "users: set a subscription",
-    handler: users.actions.subscription,
-    request: () => formRequest({ userId: PLAYER, status: "active" }),
-    writes: () => [vi.mocked(db.setSubscriptionStatus)],
+    name: "users: give months of credit",
+    handler: users.actions.credit,
+    request: () => formRequest({ userId: PLAYER, months: "3" }),
+    writes: () => [vi.mocked(db.grantDmCredit)],
+  },
+  {
+    name: "users: take back credit",
+    handler: users.actions.revokeCredit,
+    request: () => formRequest({ userId: PLAYER }),
+    writes: () => [vi.mocked(db.revokeDmCredit)],
+  },
+  {
+    name: "users: give free access",
+    handler: users.actions.freeAccess,
+    request: () => formRequest({ userId: PLAYER, on: "true" }),
+    writes: () => [vi.mocked(db.setDmFreeAccess)],
   },
   {
     name: "users: remove admin",

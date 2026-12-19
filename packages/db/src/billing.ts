@@ -1,0 +1,209 @@
+import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { db } from "./client.ts";
+import type { SubscriptionStatus } from "./domain.ts";
+import { billingEvents, campaignMembers, users } from "./schema.ts";
+import {
+  dmBillingEnabled,
+  dmTrialSessions,
+  hasDmAccess,
+  hasDmAccessSql,
+  trialSessionsUsedSql,
+} from "./users.ts";
+
+// Where a user stands as a DM, for the account page and the subscribe flow.
+export interface DmAccount {
+  userId: string;
+  isAdmin: boolean;
+  dmFreeAccessSince: Date | null;
+  dmCreditUntil: Date | null;
+  subscriptionStatus: SubscriptionStatus;
+  subscriptionRenewsAt: Date | null;
+  subscriptionCancelsAtPeriodEnd: boolean;
+  billingCustomerId: string | null;
+  billingSubscriptionId: string | null;
+  hasDmAccess: boolean;
+  dmCampaignCount: number;
+  trial: TrialState;
+}
+
+// The session trial: `limit` 0 means there is none.
+export interface TrialState {
+  limit: number;
+  used: number;
+  remaining: number;
+}
+
+function trialState(used: number): TrialState {
+  const limit = dmTrialSessions();
+  return { limit, used, remaining: Math.max(0, limit - used) };
+}
+
+export async function getDmAccount(userId: string): Promise<DmAccount | null> {
+  const [row] = await db
+    .select({
+      userId: users.id,
+      isAdmin: users.isAdmin,
+      dmFreeAccessSince: users.dmFreeAccessSince,
+      dmCreditUntil: users.dmCreditUntil,
+      subscriptionStatus: users.subscriptionStatus,
+      subscriptionRenewsAt: users.subscriptionRenewsAt,
+      subscriptionCancelsAtPeriodEnd: users.subscriptionCancelsAtPeriodEnd,
+      billingCustomerId: users.billingCustomerId,
+      billingSubscriptionId: users.billingSubscriptionId,
+      dmCampaignCount: sql<number>`(
+        select count(*)::int from "campaign_members" "dm_of"
+        where "dm_of"."user_id" = "users"."id" and "dm_of"."role" = 'dm'
+      )`,
+      trialUsed: trialSessionsUsedSql(),
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!row) return null;
+  const { trialUsed, ...account } = row;
+  return { ...account, hasDmAccess: hasDmAccess(row), trial: trialState(trialUsed) };
+}
+
+// Stores the billing customer made for a user, unless one is already stored
+// (two checkout clicks at once); returns whichever id the user now has.
+export async function setBillingCustomer(userId: string, customerId: string): Promise<string> {
+  const [row] = await db
+    .update(users)
+    .set({
+      billingCustomerId: sql`coalesce(${users.billingCustomerId}, ${customerId})`,
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, userId))
+    .returning({ billingCustomerId: users.billingCustomerId });
+  if (!row?.billingCustomerId) throw new Error(`No user ${userId} to attach a billing customer to`);
+  return row.billingCustomerId;
+}
+
+// The provider's view of a customer's subscription at `fetchedAt`. Null
+// fields mean the customer has no subscription worth showing.
+export interface SubscriptionSnapshot {
+  subscriptionId: string | null;
+  status: SubscriptionStatus;
+  renewsAt: Date | null;
+  cancelsAtPeriodEnd: boolean;
+  fetchedAt: Date;
+}
+
+// Writes a snapshot onto the customer's user. A snapshot fetched before the
+// one already stored is ignored, so out-of-order webhooks can't roll a
+// renewal back. Returns the user's id, or null when no user has this
+// customer (or the stored state is newer).
+export async function applySubscriptionSnapshot(
+  customerId: string,
+  snapshot: SubscriptionSnapshot,
+): Promise<string | null> {
+  const [row] = await db
+    .update(users)
+    .set({
+      billingSubscriptionId: snapshot.subscriptionId,
+      subscriptionStatus: snapshot.status,
+      subscriptionRenewsAt: snapshot.renewsAt,
+      subscriptionCancelsAtPeriodEnd: snapshot.cancelsAtPeriodEnd,
+      subscriptionSyncedAt: snapshot.fetchedAt,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(users.billingCustomerId, customerId),
+        or(isNull(users.subscriptionSyncedAt), lte(users.subscriptionSyncedAt, snapshot.fetchedAt)),
+      ),
+    )
+    .returning({ id: users.id });
+  return row?.id ?? null;
+}
+
+// Claims a webhook event. Returns false when it was already handled, so a
+// redelivery is acknowledged and skipped. An event whose handling failed is
+// claimed again on the provider's retry.
+export async function claimBillingEvent(event: {
+  id: string;
+  type: string;
+  customerId: string | null;
+}): Promise<boolean> {
+  const [row] = await db
+    .insert(billingEvents)
+    .values(event)
+    .onConflictDoUpdate({
+      target: billingEvents.id,
+      set: { type: event.type },
+      setWhere: isNull(billingEvents.processedAt),
+    })
+    .returning({ id: billingEvents.id });
+  return !!row;
+}
+
+export async function markBillingEventProcessed(eventId: string): Promise<void> {
+  await db
+    .update(billingEvents)
+    .set({ processedAt: new Date() })
+    .where(eq(billingEvents.id, eventId));
+}
+
+// Where a campaign's DM stands, for the campaign page, /start, uploads and
+// Ask Libby. `canRun` is whether new sessions may start: the DM has access,
+// or trial sessions left. A campaign that can't run is paused: it stays
+// readable, nothing is deleted, and it resumes as soon as the DM has access
+// again. A campaign with several DMs uses the best placed one; one with no
+// DM row is never paused, nor is any campaign while billing is off.
+export interface CampaignDmState {
+  dm: {
+    id: string;
+    username: string;
+    hasDmAccess: boolean;
+    dmFreeAccessSince: Date | null;
+    dmCreditUntil: Date | null;
+    subscriptionStatus: SubscriptionStatus;
+    subscriptionRenewsAt: Date | null;
+    subscriptionCancelsAtPeriodEnd: boolean;
+    billingSubscriptionId: string | null;
+  } | null;
+  trial: TrialState;
+  // True while sessions run on the trial rather than on access.
+  onTrial: boolean;
+  canRun: boolean;
+  // Why a campaign that can't run is paused: its DM used the trial without
+  // ever paying, or their subscription or credit ran out.
+  pausedFor: "trial_used" | "lapsed" | null;
+}
+
+export async function getCampaignDmState(campaignId: string): Promise<CampaignDmState> {
+  const [row] = await db
+    .select({
+      id: users.id,
+      username: users.username,
+      isAdmin: users.isAdmin,
+      dmFreeAccessSince: users.dmFreeAccessSince,
+      dmCreditUntil: users.dmCreditUntil,
+      subscriptionStatus: users.subscriptionStatus,
+      subscriptionRenewsAt: users.subscriptionRenewsAt,
+      subscriptionCancelsAtPeriodEnd: users.subscriptionCancelsAtPeriodEnd,
+      billingSubscriptionId: users.billingSubscriptionId,
+      access: hasDmAccessSql(),
+      trialUsed: trialSessionsUsedSql(),
+    })
+    .from(campaignMembers)
+    .innerJoin(users, eq(users.id, campaignMembers.userId))
+    .where(sql`${campaignMembers.campaignId} = ${campaignId} and ${campaignMembers.role} = 'dm'`)
+    .orderBy(sql`${hasDmAccessSql()} desc`, sql`${trialSessionsUsedSql()} asc`)
+    .limit(1);
+  if (!row) {
+    return { dm: null, trial: trialState(0), onTrial: false, canRun: true, pausedFor: null };
+  }
+  const { access, trialUsed, isAdmin: _isAdmin, ...dm } = row;
+  const trial = trialState(trialUsed);
+  // With billing off a campaign never pauses (see dmBillingEnabled).
+  const canRun = access || trial.remaining > 0 || !dmBillingEnabled();
+  const neverPaid = dm.subscriptionStatus === "none" && !dm.dmCreditUntil;
+  return {
+    dm: { ...dm, hasDmAccess: access },
+    trial,
+    onTrial: !access && trial.remaining > 0,
+    canRun,
+    pausedFor: canRun ? null : neverPaid && trial.limit > 0 ? "trial_used" : "lapsed",
+  };
+}
