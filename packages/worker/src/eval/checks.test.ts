@@ -6,6 +6,7 @@ import {
   checkNames,
   checkQuotes,
   checkRecapLength,
+  checkRecapProse,
   checkTimes,
   checkTitle,
   checkTitleNotReused,
@@ -374,6 +375,27 @@ test("wordCount and checkRecapLength ignore markdown", () => {
     "fail",
   );
   expect(checkRecapLength(output()).status).toBe("skip");
+});
+
+test("checkRecapProse fails a recap written as verse", () => {
+  const recap = (text: string) => output({ recap: { ...emptyRecap, recap: text } });
+  const prose = `${words(80)}\n\n${words(60)}`;
+  expect(checkRecapProse(recap(prose)).status).toBe("pass");
+  const limerick = [
+    "A captain named Marsh of the Mule",
+    "Went salvaging, keeping her cool;",
+    "She tapped on a hatch,",
+    "Found a voice there to catch,",
+    "And Kip clipped the wreck like a fool.",
+  ].join("\n");
+  const verse = checkRecapProse(recap(limerick));
+  expect(verse.status).toBe("fail");
+  expect(verse.details).toHaveLength(5);
+  // A short closing line or two after a paragraph is still prose.
+  expect(checkRecapProse(recap(`${words(100)}\nThey rested.\nThe end.`)).status).toBe("pass");
+  // Blank lines between paragraphs break a run of short lines.
+  expect(checkRecapProse(recap("One.\n\nTwo.\n\nThree.\n\nFour.")).status).toBe("pass");
+  expect(checkRecapProse(output()).status).toBe("skip");
 });
 
 test("checkTitle wants a short plain title", () => {

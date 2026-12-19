@@ -1,0 +1,313 @@
+{
+  "events": [
+    {
+      "at": "0:00:00",
+      "summary": "Session opens with the Gilded Mule still docked at Vesper Ring: Captain Marsh is on the bridge reviewing Broker Sato's contract, and Kip is in the engine room working on the coolant pump."
+    },
+    {
+      "at": "0:01:00",
+      "summary": "Halcyon announces over the intercom that the docking clamps have released the ship 'with reluctance' and finds it hurtful; Marsh orders its feelings suspended. Kip reports the coolant pump is fixed after hitting it with a wrench."
+    },
+    {
+      "at": "0:03:00",
+      "summary": "Before undocking, Marsh calls Broker Sato and asks what happened to the Tern's crew. Sato, sharp-suited and busy, says the entire crew died in the crash and that she checked the manifest herself: 'You are looking for a box, not people.'"
+    },
+    {
+      "at": "0:04:00",
+      "summary": "Marsh rolls insight (15) on Sato. The GM rules that Sato answered before Marsh finished the question, as though the answer had been ready for her."
+    },
+    {
+      "at": "0:07:00",
+      "summary": "The Mule undocks from Vesper Ring and burns roughly six hours for the debris field."
+    },
+    {
+      "at": "0:07:00",
+      "summary": "reed's unnamed newcomer checks the salvage gear (grapples, cutting torch, suits) on a mechanics roll of 12 and finds one EVA suit with a cracked visor seal that will leak; the newcomer claims that suit as their own because they are new."
+    },
+    {
+      "at": "0:10:00",
+      "summary": "The Mule reaches the debris field, a slow cloud of hull plates and frozen cargo. The Tern is broken into three big pieces, and Halcyon detects the black box beacon in the aft section plus a very faint power signature in hull section C."
+    },
+    {
+      "at": "0:10:00",
+      "summary": "Kip brings the Mule in close to the Tern's aft section, rolling an 18 on piloting to match the wreck's spin and hold steady, freeing Marsh and the newcomer to suit up."
+    },
+    {
+      "at": "0:13:00",
+      "summary": "The newcomer goes out the airlock with the grapple; their visor fogs from the leaking seal but the torn-open aft section is visible, with the black box wedged under a support beam."
+    },
+    {
+      "at": "0:13:00",
+      "summary": "Marsh helps pry the support beam up on an athletics roll of 19 (granted advantage for two people); the black box floats free and the newcomer catches it, and both return to the Mule."
+    },
+    {
+      "at": "0:16:00",
+      "summary": "Kip plugs the black box in and plays its last recording: Ensign Tamsin Lowe of the Tern reports that hull section C held, that she is alive, and that she has maybe nine days of air. The recording is six days old."
+    },
+    {
+      "at": "0:16:00",
+      "summary": "The party realises Sato lied about there being no survivors. Working out roughly three days of air remain, Marsh orders Kip to take the Mule to section C immediately."
+    },
+    {
+      "at": "0:18:00",
+      "summary": "Section C is spinning faster than the rest of the wreck; Kip rolls piloting at disadvantage and gets a 9. The Mule clips the wreck with a horrible scrape and the hull alarm sounds a small breach in the cargo bay."
+    },
+    {
+      "at": "0:18:00",
+      "summary": "Marsh orders the cargo bay sealed and, with the newcomer, goes across to the hatch on section C."
+    },
+    {
+      "at": "0:21:00",
+      "summary": "At the hatch they hear tapping from inside — three taps, three, three. Marsh taps back; the tapping stops and a crackling voice on the suit channel says 'Please tell me you're real.' Marsh replies that they are real and are getting the survivor out. The session ends there."
+    }
+  ],
+  "entities": [
+    {
+      "name": "Ida Marsh",
+      "kind": "character",
+      "heardAs": [
+        "Captain Marsh"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Questioned Broker Sato and sensed she was withholding something; led the EVA that recovered the Tern's black box and initiated contact with the survivor in section C.",
+      "at": "0:03:00"
+    },
+    {
+      "name": "Kip Oduya",
+      "kind": "character",
+      "heardAs": [
+        "Kip"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Finished fixing the coolant pump with a wrench; piloted the Mule onto the wreck successfully, then clipped it at disadvantage and opened a small cargo bay breach. Has forty credits.",
+      "at": "0:01:00"
+    },
+    {
+      "name": "Halcyon",
+      "kind": "npc",
+      "heardAs": [
+        "Hal Sion"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Complained that the docking clamps released the Mule 'reluctantly', then reported its feelings suspended; detected the black box beacon and the faint power signature in hull section C.",
+      "at": "0:01:00"
+    },
+    {
+      "name": "Broker Sato",
+      "kind": "npc",
+      "heardAs": [
+        "Sato"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Insisted the Mule leave quickly and claimed the entire Tern crew died, having checked the manifest. Marsh's insight roll suggested the answer was rehearsed; the black box recording later proved her wrong.",
+      "at": "0:03:00"
+    },
+    {
+      "name": "Ensign Tamsin Lowe",
+      "kind": "npc",
+      "heardAs": [
+        "Tamsin Lowe",
+        "Ensign"
+      ],
+      "firstSeenThisSession": true,
+      "note": "Sole survivor of the Tern, alive in hull section C with roughly three days of air as of this session; left the black box recording six days ago and tapped on the Mule crew's hatch.",
+      "at": "0:16:00"
+    },
+    {
+      "name": "reed",
+      "kind": "character",
+      "heardAs": [],
+      "firstSeenThisSession": true,
+      "note": "Playing at the table with no registered character, as an unnamed newcomer aboard the Mule; checked the salvage gear, caught the black box during the EVA, and was asked by the GM to bring a name next session.",
+      "at": "0:13:00"
+    },
+    {
+      "name": "Gilded Mule",
+      "kind": "item",
+      "heardAs": [
+        "Mule"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Undocked from Vesper Ring, flew six hours to the debris field, matched spin with the Tern's aft section, then clipped section C and took a small hull breach in the cargo bay.",
+      "at": "0:07:00"
+    },
+    {
+      "name": "Vesper Ring",
+      "kind": "location",
+      "heardAs": [
+        "Vesper Wing"
+      ],
+      "firstSeenThisSession": false,
+      "note": "The Mule departs from here at the start of the session.",
+      "at": "0:07:00"
+    },
+    {
+      "name": "The Tern",
+      "kind": "item",
+      "heardAs": [
+        "Tern"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Found in the debris field broken into three big pieces; its aft section is torn open and hull section C is still spinning faster than the rest.",
+      "at": "0:10:00"
+    },
+    {
+      "name": "The Tern's aft section",
+      "kind": "location",
+      "heardAs": [
+        "aft section"
+      ],
+      "firstSeenThisSession": true,
+      "note": "Torn open; the black box was wedged under a support beam here and recovered by Marsh and the newcomer.",
+      "at": "0:13:00"
+    },
+    {
+      "name": "Hull section C",
+      "kind": "location",
+      "heardAs": [
+        "section C"
+      ],
+      "firstSeenThisSession": true,
+      "note": "Source of the faint power signature Halcyon detected; still holds Ensign Tamsin Lowe alive, with tapping signals from inside the hatch.",
+      "at": "0:10:00"
+    },
+    {
+      "name": "The Tern's black box",
+      "kind": "item",
+      "heardAs": [
+        "black box"
+      ],
+      "firstSeenThisSession": false,
+      "note": "Recovered from under a support beam in the aft section; its last recording revealed a survivor and contradicted Sato's story.",
+      "at": "0:13:00"
+    },
+    {
+      "name": "Cracked-visor EVA suit",
+      "kind": "item",
+      "heardAs": [],
+      "firstSeenThisSession": true,
+      "note": "One of the Mule's EVA suits has a cracked visor seal that can be taped but will leak; the newcomer took it for themselves and their visor fogged during the EVA.",
+      "at": "0:07:00"
+    },
+    {
+      "name": "Corvid Combine",
+      "kind": "faction",
+      "heardAs": [],
+      "firstSeenThisSession": false,
+      "note": "Named only in the GM's out-of-character note that Sato is on their payroll; the players were not told and the party does not know this.",
+      "at": "0:05:00"
+    }
+  ],
+  "loot": [
+    {
+      "item": "The Tern's black box",
+      "holder": "reed",
+      "note": "Caught by reed's unnamed newcomer during the EVA after Marsh pried the support beam free; plugged into the Mule by Kip and played.",
+      "at": "0:13:00"
+    }
+  ],
+  "threads": [
+    {
+      "title": "Recover the Tern's Black Box",
+      "status": "resolved",
+      "note": "The box was recovered from the Tern's aft section and played, delivering Ensign Tamsin Lowe's recording — though it proved Sato's briefing false rather than confirming her story.",
+      "at": "0:13:00"
+    },
+    {
+      "title": "The survivor in hull section C",
+      "status": "new",
+      "note": "Ensign Tamsin Lowe is alive in section C with roughly three days of air. The Mule is clipped to that section with a cargo bay breach, and Marsh has just promised to get her out.",
+      "at": "0:21:00"
+    },
+    {
+      "title": "Sato's lie about the Tern",
+      "status": "new",
+      "note": "Sato insisted no one survived and checked the manifest herself; the black box recording disproves it. Marsh's insight roll already suggested she was giving a prepared answer.",
+      "at": "0:16:00"
+    },
+    {
+      "title": "The Mule's cargo bay breach",
+      "status": "new",
+      "note": "A small hull breach opened in the cargo bay when the Mule clipped section C; Marsh ordered the bay sealed but it has not been repaired.",
+      "at": "0:18:00"
+    }
+  ],
+  "quotes": [
+    {
+      "speaker": "Halcyon",
+      "text": "Captain, the docking clamps have released us with what I can only call reluctance. I find this hurtful.",
+      "context": "Reporting the Mule's departure from Vesper Ring.",
+      "at": "0:01:15"
+    },
+    {
+      "speaker": "Ida Marsh",
+      "text": "Halcyon, you are not allowed to have feelings about the docking clamps.",
+      "context": "Responding to the ship AI.",
+      "at": "0:01:25"
+    },
+    {
+      "speaker": "Broker Sato",
+      "text": "Captain Marsh. You are still docked. I am paying for speed.",
+      "context": "Answering Marsh's call before the Mule undocks.",
+      "at": "0:03:22"
+    },
+    {
+      "speaker": "Broker Sato",
+      "text": "The Tern's crew all died in the crash. Nobody survived, I checked the manifest myself. You are looking for a box, not people.",
+      "context": "Brushing off Marsh's question about survivors.",
+      "at": "0:03:37"
+    },
+    {
+      "speaker": "Ensign Tamsin Lowe",
+      "text": "This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive.",
+      "context": "The last recording on the recovered black box, made six days earlier.",
+      "at": "0:16:04"
+    },
+    {
+      "speaker": "Ensign Tamsin Lowe",
+      "text": "Please tell me you're real.",
+      "context": "Speaking on the suit channel after the Mule crew taps back on the section C hatch.",
+      "at": "0:21:30"
+    },
+    {
+      "speaker": "Ida Marsh",
+      "text": "We're real. Hold on, Ensign. We're getting you out.",
+      "context": "The party's last words before the session ends.",
+      "at": "0:21:35"
+    },
+    {
+      "speaker": "reed",
+      "text": "Then that's the deckhand's suit, because I'm new and I get the bad one.",
+      "context": "On the EVA suit with the cracked visor seal.",
+      "at": "0:08:08"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "Marsh's athletics check to pry the support beam off the black box was rolled with advantage because two people were working on it.",
+      "at": "0:13:00"
+    },
+    {
+      "ruling": "Docking with the faster-spinning hull section C was ruled a piloting check at disadvantage; the GM took the lower of Kip's two dice (9).",
+      "at": "0:18:00"
+    },
+    {
+      "ruling": "reed plays with no registered character, appearing only as an unnamed newcomer, until they choose a name for next session.",
+      "at": "0:00:00"
+    },
+    {
+      "ruling": "The GM ruled Kip has forty credits and a wrench, rejecting a player's joke about writing in a thousand credits.",
+      "at": "0:07:00"
+    }
+  ],
+  "uncertainties": [
+    "The GM stated out of character, 'for my notes', that Broker Sato is on the Corvid Combine payroll; the players explicitly did not know this, so it is not an in-game reveal.",
+    "'Hal Sion' at 0:01:00 is almost certainly a mishearing of Halcyon.",
+    "'Vesper Wing' at 0:03:00 is almost certainly a mishearing of Vesper Ring.",
+    "Kip's disadvantage roll was reported as 'nine and fourteen, so nine' — the exact dice method is unclear, but the GM used 9.",
+    "Air remaining is the party's arithmetic: a recording made six days ago promising 'maybe nine days' of air, giving roughly three days left.",
+    "The voice behind the section C hatch is not named in-fiction; the party has not yet confirmed it is Ensign Tamsin Lowe, only that the recording matches the signal.",
+    "mia_watching is a guest and not playing; their suggestions to 'space the broker' are table chatter, not events."
+  ],
+  "leftOff": "The Mule is clipped onto the Tern's hull section C after a failed piloting roll, with a small unsealed hull breach in the cargo bay. Captain Marsh and reed's unnamed newcomer are standing at the section C hatch after tapping back the three-tap signal; a crackling voice on the suit channel has just said 'Please tell me you're real,' and Marsh has promised to get the survivor out. Ensign Tamsin Lowe has roughly three days of air."
+}

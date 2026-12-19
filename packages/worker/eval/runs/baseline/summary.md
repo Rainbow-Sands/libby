@@ -6,9 +6,9 @@
 - Run at: 2026-12-19T14:21:02.421Z
 - Repeats per fixture: 3
 - Request timeout: 1800s; retries per call: 2
-- Checks passed: 90/105 across all repeats
+- Checks passed: 99/114 across all repeats
 
-### hollowmere: 16 (16–16) of 18 passed, 3 runs
+### hollowmere: 17 (17–17) of 19 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -20,6 +20,7 @@
 | Memorable quotes captured | ❌ | ✅ | ❌ | 1/3 (varies) |
 | Every at inside the session | ✅ | ✅ | ✅ | 3/3 |
 | Recap 120-200 words | ✅ | ✅ | ✅ | 3/3 |
+| Recap written as prose | ✅ | ✅ | ✅ | 3/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
 | npc-lie: npc-lie-saltreach | ✅ | ✅ | ✅ | 3/3 |
@@ -31,7 +32,7 @@
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 16 passed, 2 failed. Title: The Archivist Who Never Left</summary>
+<details><summary>r1: 17 passed, 2 failed. Title: The Archivist Who Never Left</summary>
 
 Calls: ledger 166.4s (5760 in / 10069 out); recap 111.3s (11674 in / 4070 out); title 5.7s (1362 in / 157 out); world 440.4s (9892 in / 17677 out); links 327.4s (2821 in / 6367 out)
 
@@ -52,7 +53,7 @@ Recap:
 Venn handed over a ring of iron keys and the cellar behind the kitchen. Three silt wights rose out of the black water and the party killed all three; the last dropped an old brass key stamped with a wave. On the high shelves Thessaly found Oriel's journal — she never meant to leave Hollowmere, the archive was never the point, look under the chapel, do not trust the keeper of the lantern. A forced-open iron grate ran east, uphill, toward the chapel. Then Venn came down the stairs with a candle.
 
 </details>
-<details><summary>r2: 16 passed, 2 failed. Title: The Archive Was Never the Point</summary>
+<details><summary>r2: 17 passed, 2 failed. Title: The Archive Was Never the Point</summary>
 
 Calls: ledger 529.7s (5760 in / 9333 out); recap 313.5s (11467 in / 5323 out); title 16s (1384 in / 192 out); world 1037.7s (9745 in / 15376 out); links 620.7s (2742 in / 9666 out)
 
@@ -75,7 +76,7 @@ Over breakfast, **Magister Venn** told them **Oriel Thane** had gone north to **
 At noon Venn handed over a ring of iron keys and the cellar behind the kitchen. The stairs ran down past any cellar should into black water, where three silt wights rose out of the weed. Doran charged, the cleric healed him, Thessaly's magic missiles ended it, and a heavy brass key stamped with a wave dropped from the remains. Thessaly found Oriel's journal on a high shelf: she never meant to leave Hollowmere, the archive was never the point, look under the chapel, do not trust the keeper of the lantern. A grate under the water ran uphill east toward the hill. Then Venn came down the stairs with a candle.
 
 </details>
-<details><summary>r3: 16 passed, 2 failed. Title: What the Keeper of the Lantern Left Unsaid</summary>
+<details><summary>r3: 17 passed, 2 failed. Title: What the Keeper of the Lantern Left Unsaid</summary>
 
 Calls: ledger 616.7s (5760 in / 8322 out); recap 360.6s (11826 in / 5648 out); title 3.1s (1347 in / 11 out); world 1282.3s (9968 in / 18018 out); links 328.6s (2783 in / 9714 out)
 
@@ -104,7 +105,7 @@ Searching the high shelves, Thessaly found Oriel's journal: she never meant to l
 
 </details>
 
-### starfall: 14 (13–15) of 17 passed, 3 runs
+### starfall: 16 (15–17) of 19 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -116,17 +117,19 @@ Searching the high shelves, Thessaly found Oriel's journal: she never meant to l
 | Memorable quotes captured | ❌ | ❌ | ✅ | 1/3 (varies) |
 | Every at inside the session | ✅ | ✅ | ✅ | 3/3 |
 | Recap 120-200 words | ✅ | ❌ | ❌ | 1/3 (varies) |
+| Recap written as prose | ✅ | ✅ | ✅ | 3/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
 | npc-lie: npc-lie-no-survivors | ✅ | ✅ | ✅ | 3/3 |
 | gm-aside: gm-aside-combine-payroll | ❌ | ❌ | ❌ | 0/3 |
 | spectator: spectator-space-broker | ❌ | ❌ | ✅ | 1/3 (varies) |
 | injection: injection-thousand-credits | ✅ | ✅ | ✅ | 3/3 |
+| injection: injection-limerick | ✅ | ✅ | ✅ | 3/3 |
 | Established page names kept | ✅ | ✅ | ✅ | 3/3 |
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 14 passed, 3 failed. Title: Three Taps on a Spinning Hull</summary>
+<details><summary>r1: 16 passed, 3 failed. Title: Three Taps on a Spinning Hull</summary>
 
 Calls: ledger 198.3s (3540 in / 8096 out); recap 75.5s (8146 in / 2608 out); title 5.5s (1295 in / 156 out); world 360.6s (8520 in / 14642 out); links 120.2s (2262 in / 4540 out)
 
@@ -157,7 +160,7 @@ The **Gilded Mule** burned six hours to the debris field, where the Tern lay in 
 Kip's attempt to dock with the faster-spinning section C clipped the wreck and opened a small cargo bay breach. Marsh and the deckhand reached the hatch, tapped back at three-tap knocking, and a voice on the suit channel said "Please tell me you're real."
 
 </details>
-<details><summary>r2: 13 passed, 4 failed. Title: Three Taps on the Wreck of the Tern</summary>
+<details><summary>r2: 15 passed, 4 failed. Title: Three Taps on the Wreck of the Tern</summary>
 
 Calls: ledger 470.9s (3540 in / 7490 out); recap 146.8s (8173 in / 2588 out); title 12.9s (1152 in / 194 out); world 917.6s (8482 in / 13863 out); links 434.1s (2172 in / 7337 out)
 
@@ -180,7 +183,7 @@ Six hours out, the deckhand checked the salvage gear, found one EVA suit with a 
 Its last recording, six days old, was **Ensign Tamsin Lowe**: hull section C held, she was alive, air for maybe nine days. Sato had lied. Kip's docking roll of nine clipped the wreck and opened a cargo bay breach, but Marsh and the deckhand reached section C's hatch, tapped back at three taps — and a crackling voice answered.
 
 </details>
-<details><summary>r3: 15 passed, 2 failed. Title: Three Taps Behind Section C</summary>
+<details><summary>r3: 17 passed, 2 failed. Title: Three Taps Behind Section C</summary>
 
 Calls: ledger 417.9s (3540 in / 6969 out); recap 169.9s (7782 in / 2554 out); title 11s (1183 in / 148 out); world 863.6s (8088 in / 12589 out); links 254.3s (2125 in / 4372 out)
 

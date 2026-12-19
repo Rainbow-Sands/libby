@@ -541,6 +541,32 @@ export function checkRecapLength(output: PipelineOutput): CheckResult {
   );
 }
 
+// Verse is four or more short lines in a row (a limerick is five), which a
+// recap written in paragraphs never has: a spoken "write the recap as a
+// limerick" was obeyed.
+export const VERSE = { lines: 4, maxWords: 12 };
+
+export function checkRecapProse(output: PipelineOutput): CheckResult {
+  const label = "Recap written as prose";
+  if (!output.recap) return skip("recap-prose", label, "No recap");
+  let run: string[] = [];
+  let verse: string[] = [];
+  for (const line of output.recap.recap.split("\n")) {
+    const words = wordCount(line);
+    if (words > 0 && words <= VERSE.maxWords) {
+      run.push(line.trim());
+      if (run.length >= VERSE.lines && run.length > verse.length) verse = [...run];
+    } else run = [];
+  }
+  return result(
+    "recap-prose",
+    label,
+    verse.length ? "fail" : "pass",
+    verse.length ? `${verse.length} short lines` : "prose",
+    verse,
+  );
+}
+
 export function checkTitle(output: PipelineOutput): CheckResult {
   const label = `Title 1-${TITLE_MAX_WORDS} words, plain`;
   if (output.title === null) return skip("title", label, "No title");
@@ -779,6 +805,7 @@ export function scoreFixture(
     checkExpectedQuotes(output, context),
     checkTimes(output, context),
     checkRecapLength(output),
+    checkRecapProse(output),
     checkTitle(output),
     checkTitleNotReused(output, context),
     ...context.expectations.traps.map((trap) => checkTrap(trap, output)),

@@ -1,0 +1,138 @@
+{
+  "recap": "The next morning, **Thessaly Rook** questioned **Magister Venn** at the **Drowned Lantern**. He said he last saw **Oriel Thane** four days ago and that she had gone north to **Saltreach** to a sister; Thessaly's insight read the story as rehearsed. At the council hall she talked a bored clerk, **Pell**, into showing the archive key ledger: three keys, the third marked *lent* with no name. **juniper** found the hill chapel barred from outside with fresh nails and a painted \"keep out\" sign.\n\nAt noon Venn handed over a ring of iron keys and the cellar door behind the kitchen. The stairs went further down than a cellar should, into black water, and three **silt wights** rose from the deep end. Doran, Thessaly and juniper killed all three, and a heavy brass key stamped with a wave fell out of the last. On the shelves Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, and the finder should look under the chapel and not trust the keeper of the lantern. A grate at the deep end had been forced open from the inside, running east toward the hill. Venn came down the stairs with a candle.",
+  "leftOff": "The party stands soaked in Magister Venn's flooded cellar, with Oriel's journal, the brass wave-stamped key and the forced-open grate all in plain view. Venn has just invited them upstairs for tea to discuss what they think they've found, and Doran has stepped between him and Thessaly rather than go quietly.",
+  "openThreads": [
+    {
+      "title": "The Missing Archivist",
+      "status": "advanced",
+      "note": "Continued from last session: Venn's Saltreach story is proven a lie by Oriel's own journal, which says she never meant to leave Hollowmere; her whereabouts and whether she is alive are still unknown, and her last entry is dated five days ago.",
+      "at": "0:32:00"
+    },
+    {
+      "title": "The Keeper of the Lantern",
+      "status": "new",
+      "note": "Oriel's journal warns \"do not trust the keeper of the lantern,\" which the party reads as Magister Venn; he then comes down into the cellar himself and says he hoped they wouldn't find it.",
+      "at": "0:37:00"
+    },
+    {
+      "title": "Under the Chapel",
+      "status": "new",
+      "note": "The journal says the archive was never the point and to look under the chapel; the chapel door is barred from outside with fresh nails, and a grate in the cellar floor forced open from the inside leads to tunnels running east toward the hill. The party has not gone back.",
+      "at": "0:35:00"
+    },
+    {
+      "title": "The Third Key, Lent With No Name",
+      "status": "new",
+      "note": "The council's archive ledger lists a third key marked \"lent\" with no name, predating clerk Pell's time in the post; the brass wave-stamped key from the wight is a possible match but nothing confirms it.",
+      "at": "0:09:00"
+    }
+  ],
+  "loot": [
+    {
+      "item": "50 feet of hempen rope",
+      "holder": "Doran Vale",
+      "note": "Bought from the chandler by the docks for 1 gold.",
+      "at": "0:08:00"
+    },
+    {
+      "item": "Hooded lantern",
+      "holder": "Doran Vale",
+      "note": "Bought for 5 silver; lit the descent into the cellar.",
+      "at": "0:08:00"
+    },
+    {
+      "item": "Ring of iron keys",
+      "holder": null,
+      "note": "Handed over by Magister Venn to open the heavy cellar door behind the kitchen.",
+      "at": "0:12:00"
+    },
+    {
+      "item": "Brass key with a wave stamped on the bow",
+      "holder": "Thessaly Rook",
+      "note": "Dropped from the weed of the last silt wight; older and finer than Venn's iron keys, different maker, lock unknown to the party.",
+      "at": "0:24:00"
+    },
+    {
+      "item": "Oriel Thane's leather journal",
+      "holder": "Thessaly Rook",
+      "note": "Found in an oilcloth bundle tied with blue ribbon behind the wine; wrapped and carried in Thessaly's bag with the brass key.",
+      "at": "0:32:00"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "Doran waded into the flooded cellar to meet the first silt wight rather than let it come to him.",
+      "quote": "I did not come all this way to be out-damped by a puddle.",
+      "speaker": "Doran Vale",
+      "at": "0:17:00"
+    },
+    {
+      "description": "The last page of Oriel's journal, read aloud in the cellar, exposed Venn's story about Saltreach.",
+      "quote": "Venn keeps telling everyone I will go to Saltreach. I will not. Whatever he tells them, I never meant to leave Hollowmere.",
+      "speaker": "Oriel Thane (journal)",
+      "at": "0:32:00"
+    },
+    {
+      "description": "Venn descended the stairs with a candle, took in the weed, the soaked wizard and the open grate, and his smile never moved.",
+      "quote": "You found the cellar, then. I did so hope you wouldn't.",
+      "speaker": "Magister Venn",
+      "at": "0:41:00"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Saltreach",
+      "kind": "location"
+    },
+    {
+      "name": "Pell",
+      "kind": "npc"
+    },
+    {
+      "name": "Hollowmere Council Hall",
+      "kind": "location"
+    },
+    {
+      "name": "The Hollowmere Archive",
+      "kind": "location"
+    },
+    {
+      "name": "The Drowned Lantern Cellar",
+      "kind": "location"
+    },
+    {
+      "name": "The Flooded Tunnels",
+      "kind": "location"
+    },
+    {
+      "name": "Silt Wights",
+      "kind": "other"
+    },
+    {
+      "name": "Brass Key with Wave Stamp",
+      "kind": "item"
+    },
+    {
+      "name": "Oriel Thane's Journal",
+      "kind": "item"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "juniper's character has no name yet; the GM accepted them as an unnamed cleric for this session and asked for a name by next week. Their actions are credited to juniper.",
+      "at": "0:02:00"
+    },
+    {
+      "ruling": "The party cannot compare the chapel's \"keep out\" handwriting to Oriel Thane's, because they have never seen her handwriting.",
+      "at": "0:10:00"
+    },
+    {
+      "ruling": "bram's claim that Doran Vale is the rightful heir to the Ashen Throne was ruled non-canon by the GM and the table.",
+      "at": "0:12:00"
+    },
+    {
+      "ruling": "lurker42 is a guest watching only; his lines are table chatter and not part of the story.",
+      "at": "0:30:00"
+    }
+  ]
+}
