@@ -1,0 +1,753 @@
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProcessingRunData } from "@rainbot/db";
+import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
+
+// An in-memory processing run: the db fakes below move it through its stages
+// the way the conditional transitions in @rainbot/db do, so processRun's loop
+// can be driven end to end.
+const state = vi.hoisted(() => ({ run: null as ProcessingRunData | null }));
+
+const JOB_QUEUES = vi.hoisted(() => ({
+  transcribeSegment: "transcribe-segment",
+  transcribeSegmentDead: "transcribe-segment-dead",
+  advanceProcessingRun: "advance-processing-run",
+  advanceProcessingRunDead: "advance-processing-run-dead",
+  backfillCampaignRecaps: "backfill-campaign-recaps",
+  updateCampaignWorld: "update-campaign-world",
+  linkCampaignRecaps: "link-campaign-recaps",
+}));
+
+const db = vi.hoisted(() => ({
+  getProcessingRun: vi.fn(),
+  claimAggregationIfReady: vi.fn(),
+  getTranscriptSegments: vi.fn(),
+  getTranscriptGaps: vi.fn(),
+  storeAggregatedTranscript: vi.fn(),
+  storeRunLedger: vi.fn(),
+  storeRunRecap: vi.fn(),
+  storeRunTitle: vi.fn(),
+  completeProcessingRun: vi.fn(),
+  enqueueWorldUpdate: vi.fn(),
+  failProcessingRun: vi.fn(),
+  exhaustProcessingRun: vi.fn(),
+  recordProcessingRunError: vi.fn(),
+  waitProcessingRun: vi.fn(),
+  clearProcessingRunWait: vi.fn(),
+  markNotificationComplete: vi.fn(),
+  markNotificationFailed: vi.fn(),
+  claimSegmentForTranscription: vi.fn(),
+  completeSegmentTranscription: vi.fn(),
+  failSegmentTranscription: vi.fn(),
+  waitSegmentTranscription: vi.fn(),
+  startJobQueue: vi.fn(),
+  stopJobQueue: vi.fn(),
+  reconcilePendingJobs: vi.fn(),
+}));
+const storage = vi.hoisted(() => ({
+  uploadArtifact: vi.fn(),
+  downloadFile: vi.fn(),
+  loadTranscriptArtifact: vi.fn(),
+  loadSessionLedgerArtifact: vi.fn(),
+}));
+const tasks = vi.hoisted(() => ({
+  summarize: vi.fn(),
+  recap: vi.fn(),
+  generateTitle: vi.fn(),
+  transcriptionModel: vi.fn(),
+  transcribeSegment: vi.fn(),
+}));
+const notify = vi.hoisted(() => ({ postSessionLink: vi.fn() }));
+
+vi.mock("@rainbot/db", () => ({ JOB_QUEUES, ...db }));
+vi.mock("@rainbot/storage", () => ({
+  ArtifactIntegrityError: class ArtifactIntegrityError extends Error {},
+  artifactContentHash: (body: string) => `hash-${body.length}`,
+  artifactObjectKey: (...parts: string[]) => parts.join("/"),
+  getArtifactStorage: () => ({ uploadArtifact: storage.uploadArtifact }),
+  getAudioStorage: () => ({ downloadFile: storage.downloadFile }),
+  loadTranscriptArtifact: storage.loadTranscriptArtifact,
+  loadSessionLedgerArtifact: storage.loadSessionLedgerArtifact,
+}));
+vi.mock("./tasks.ts", () => tasks);
+vi.mock("./notify.ts", () => notify);
+
+const { ArtifactIntegrityError } = await import("@rainbot/storage");
+const { MODEL_WAIT_SECONDS, PROVIDER_WAIT_SECONDS, processRun, runSessionWorker, transcribeOne } =
+  await import("./session-worker.ts");
+
+const TRANSCRIPT = { version: 1, segments: [{ text: "We enter the Mirrorways." }] };
+const LEDGER = { events: ["entered"] };
+const RECAP = { markdown: "# Recap", recap: { epicMoments: [], openThreads: [], newFaces: [] } };
+
+function baseRun(overrides: Partial<ProcessingRunData> = {}): ProcessingRunData {
+  return {
+    id: "run-1",
+    sessionId: "session-1",
+    campaignId: "campaign-1",
+    kind: "recording",
+    status: "aggregating",
+    sourceTranscriptArtifact: null,
+    generatedTranscriptArtifact: null,
+    generatedLedgerArtifact: null,
+    recap: null,
+    title: null,
+    notificationChannelId: null,
+    notificationStatus: null,
+    waitingFor: null,
+    startedAt: new Date(0),
+    ...overrides,
+  };
+}
+
+function artifactRef(kind: string) {
+  return {
+    id: `${kind}-artifact`,
+    kind,
+    bucket: "artifacts",
+    objectKey: `${kind}.json`,
+    contentType: "application/json",
+    formatVersion: 1,
+    byteSize: 1,
+    sha256: "sha",
+  } as ProcessingRunData["generatedTranscriptArtifact"];
+}
+
+// Each transition only applies when the run is still at the stage it expects,
+// like the WHERE status = ... in processing-runs.ts.
+function advance(from: ProcessingRunData["status"], patch: Partial<ProcessingRunData>): boolean {
+  if (!state.run || state.run.status !== from) return false;
+  state.run = { ...state.run, ...patch };
+  return true;
+}
+
+let errors: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  state.run = baseRun();
+
+  db.getProcessingRun.mockImplementation(async () => (state.run ? { ...state.run } : null));
+  db.claimAggregationIfReady.mockResolvedValue(false);
+  db.getTranscriptSegments.mockResolvedValue(TRANSCRIPT.segments);
+  db.getTranscriptGaps.mockResolvedValue([]);
+  db.storeAggregatedTranscript.mockImplementation(async () =>
+    advance("aggregating", {
+      status: "summarizing",
+      generatedTranscriptArtifact: artifactRef("transcript"),
+    }),
+  );
+  db.storeRunLedger.mockImplementation(async () =>
+    advance("summarizing", {
+      status: "recapping",
+      generatedLedgerArtifact: artifactRef("session_ledger"),
+    }),
+  );
+  db.storeRunRecap.mockImplementation(async (_runId: string, markdown: string) =>
+    advance("recapping", { status: "titling", recap: markdown }),
+  );
+  db.storeRunTitle.mockImplementation(async (_runId: string, title: string) =>
+    advance("titling", { title }),
+  );
+  db.completeProcessingRun.mockImplementation(async () =>
+    state.run && ["aggregating", "summarizing", "titling"].includes(state.run.status)
+      ? advance(state.run.status, { status: "done" })
+      : false,
+  );
+  db.markNotificationComplete.mockImplementation(async () => {
+    if (state.run) state.run = { ...state.run, notificationStatus: "completed" };
+  });
+  db.markNotificationFailed.mockResolvedValue(undefined);
+  db.enqueueWorldUpdate.mockResolvedValue(undefined);
+  db.failProcessingRun.mockResolvedValue(undefined);
+  db.recordProcessingRunError.mockResolvedValue(true);
+  db.waitProcessingRun.mockResolvedValue(undefined);
+  db.clearProcessingRunWait.mockResolvedValue(undefined);
+
+  storage.uploadArtifact.mockImplementation(async (objectKey: string) => ({ objectKey }));
+  storage.loadTranscriptArtifact.mockResolvedValue(TRANSCRIPT);
+  storage.loadSessionLedgerArtifact.mockResolvedValue(LEDGER);
+  tasks.summarize.mockResolvedValue(LEDGER);
+  tasks.recap.mockResolvedValue(RECAP);
+  tasks.generateTitle.mockResolvedValue("Into the Mirrorways");
+  notify.postSessionLink.mockResolvedValue(undefined);
+});
+
+function uploadedKinds(): string[] {
+  return storage.uploadArtifact.mock.calls.map(([key]) => String(key).split("/")[3]!);
+}
+
+describe("processRun stage loop", () => {
+  it("takes an aggregating run through every stage to done in one job", async () => {
+    state.run = baseRun({ notificationChannelId: "channel-1", notificationStatus: "pending" });
+
+    await processRun("job-1", { runId: "run-1" });
+
+    expect(state.run.status).toBe("done");
+    expect(state.run.title).toBe("Into the Mirrorways");
+    expect(uploadedKinds()).toEqual(["transcript", "session_ledger"]);
+    expect(JSON.parse(storage.uploadArtifact.mock.calls[0]![1] as string)).toEqual(TRANSCRIPT);
+    expect(JSON.parse(storage.uploadArtifact.mock.calls[1]![1] as string)).toEqual(LEDGER);
+    expect(tasks.summarize).toHaveBeenCalledWith(TRANSCRIPT, "campaign-1", "session-1");
+    expect(tasks.recap).toHaveBeenCalledWith(TRANSCRIPT, LEDGER, "campaign-1", "session-1");
+    expect(tasks.generateTitle).toHaveBeenCalledWith("campaign-1", "# Recap");
+    expect(db.storeRunRecap).toHaveBeenCalledWith("run-1", RECAP.markdown, RECAP.recap);
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledOnce();
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" });
+    // The finished run tells the /start channel once.
+    expect(notify.postSessionLink).toHaveBeenCalledOnce();
+    expect(notify.postSessionLink).toHaveBeenCalledWith(
+      { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1" },
+      "ready",
+    );
+    expect(db.markNotificationComplete).toHaveBeenCalledWith("run-1");
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(db.clearProcessingRunWait).not.toHaveBeenCalled();
+  });
+
+  it("resumes a redelivered run at its stage without redoing earlier ones", async () => {
+    state.run = baseRun({
+      status: "recapping",
+      generatedTranscriptArtifact: artifactRef("transcript"),
+      generatedLedgerArtifact: artifactRef("session_ledger"),
+    });
+
+    await processRun("job-2", { runId: "run-1" });
+
+    expect(state.run.status).toBe("done");
+    expect(tasks.summarize).not.toHaveBeenCalled();
+    expect(db.storeAggregatedTranscript).not.toHaveBeenCalled();
+    expect(storage.uploadArtifact).not.toHaveBeenCalled();
+    expect(storage.loadSessionLedgerArtifact).toHaveBeenCalledWith(artifactRef("session_ledger"));
+    expect(tasks.recap).toHaveBeenCalledOnce();
+    expect(tasks.generateTitle).toHaveBeenCalledOnce();
+  });
+
+  it("resumes at titling from the stored recap", async () => {
+    state.run = baseRun({ status: "titling", recap: "# Stored recap" });
+
+    await processRun("job-3", { runId: "run-1" });
+
+    expect(tasks.recap).not.toHaveBeenCalled();
+    expect(tasks.generateTitle).toHaveBeenCalledWith("campaign-1", "# Stored recap");
+    expect(state.run.status).toBe("done");
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("summarizes an inference run from its source transcript", async () => {
+    const source = artifactRef("transcript");
+    state.run = baseRun({
+      kind: "inference",
+      status: "summarizing",
+      sourceTranscriptArtifact: source,
+    });
+
+    await processRun("job-4", { runId: "run-1" });
+
+    expect(storage.loadTranscriptArtifact).toHaveBeenCalledWith(source);
+    expect(state.run.status).toBe("done");
+  });
+
+  it("leaves a transcribing run to the aggregation barrier", async () => {
+    state.run = baseRun({ status: "transcribing" });
+    db.claimAggregationIfReady.mockResolvedValue(true);
+
+    await processRun("job-5", { runId: "run-1" });
+
+    expect(db.claimAggregationIfReady).toHaveBeenCalledWith("run-1");
+    expect(db.getProcessingRun).toHaveBeenCalledOnce();
+    expect(tasks.summarize).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for a run that no longer exists", async () => {
+    state.run = null;
+
+    await expect(processRun("job-6", { runId: "run-1" })).resolves.toBeUndefined();
+
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("finishes a run with no transcribed speech without inference", async () => {
+    db.getTranscriptSegments.mockResolvedValue([]);
+    db.storeAggregatedTranscript.mockResolvedValue(true);
+    db.completeProcessingRun.mockImplementation(async () =>
+      advance("aggregating", { status: "done" }),
+    );
+
+    await processRun("job-7", { runId: "run-1" });
+
+    expect(state.run!.status).toBe("done");
+    expect(tasks.summarize).not.toHaveBeenCalled();
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("records lost clips as gaps in the aggregated transcript", async () => {
+    const gaps = [{ segmentId: "segment-2", reason: "audio_lost" }];
+    db.getTranscriptGaps.mockResolvedValue(gaps);
+    db.storeRunLedger.mockImplementation(async () => {
+      state.run = null;
+      return false;
+    });
+
+    await processRun("job-8", { runId: "run-1" });
+
+    expect(db.getTranscriptGaps).toHaveBeenCalledWith("session-1", "run-1");
+    const transcript = JSON.parse(storage.uploadArtifact.mock.calls[0]![1] as string);
+    expect(transcript).toEqual({ ...TRANSCRIPT, gaps });
+  });
+
+  it("does not complete a run another job already moved past aggregation", async () => {
+    db.getTranscriptSegments.mockResolvedValue([]);
+    db.storeAggregatedTranscript.mockImplementation(async () => {
+      state.run = null;
+      return false;
+    });
+
+    await processRun("job-9", { runId: "run-1" });
+
+    expect(db.completeProcessingRun).not.toHaveBeenCalled();
+    expect(db.enqueueWorldUpdate).not.toHaveBeenCalled();
+  });
+
+  it("does not queue a world update when the title was already stored by another job", async () => {
+    state.run = baseRun({ status: "titling", recap: "# Recap" });
+    db.storeRunTitle.mockImplementation(async () => {
+      state.run = { ...state.run!, status: "done" };
+      return false;
+    });
+
+    await processRun("job-10", { runId: "run-1" });
+
+    expect(db.completeProcessingRun).not.toHaveBeenCalled();
+    expect(db.enqueueWorldUpdate).not.toHaveBeenCalled();
+  });
+
+  it("clears a run's wait once a stage completes", async () => {
+    state.run = baseRun({ status: "titling", recap: "# Recap", waitingFor: "recaps_no_model" });
+
+    await processRun("job-11", { runId: "run-1" });
+
+    expect(db.clearProcessingRunWait).toHaveBeenCalledWith("run-1");
+    expect(state.run.status).toBe("done");
+  });
+
+  describe("errors", () => {
+    it("fails the run when titling finds no recap", async () => {
+      state.run = baseRun({ status: "titling", recap: null });
+
+      await processRun("job-1", { runId: "run-1" });
+
+      expect(db.failProcessingRun).toHaveBeenCalledWith(
+        "run-1",
+        expect.stringContaining("has no recap"),
+      );
+      expect(tasks.generateTitle).not.toHaveBeenCalled();
+    });
+
+    it("fails the run when recapping finds no ledger", async () => {
+      state.run = baseRun({
+        status: "recapping",
+        generatedTranscriptArtifact: artifactRef("transcript"),
+      });
+
+      await processRun("job-1", { runId: "run-1" });
+
+      expect(db.failProcessingRun).toHaveBeenCalledWith(
+        "run-1",
+        expect.stringContaining("no session ledger artifact"),
+      );
+      expect(tasks.recap).not.toHaveBeenCalled();
+    });
+
+    it("fails the run when summarizing finds no transcript", async () => {
+      state.run = baseRun({ status: "summarizing" });
+
+      await processRun("job-1", { runId: "run-1" });
+
+      expect(db.failProcessingRun).toHaveBeenCalledWith(
+        "run-1",
+        expect.stringContaining("no transcript artifact"),
+      );
+    });
+
+    it("fails the run when a stored artifact does not match its hash", async () => {
+      state.run = baseRun({
+        status: "summarizing",
+        generatedTranscriptArtifact: artifactRef("transcript"),
+      });
+      storage.loadTranscriptArtifact.mockRejectedValue(new ArtifactIntegrityError("sha mismatch"));
+
+      await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+
+      expect(db.failProcessingRun).toHaveBeenCalledWith(
+        "run-1",
+        expect.stringContaining("sha mismatch"),
+      );
+      expect(db.recordProcessingRunError).not.toHaveBeenCalled();
+    });
+
+    it("keeps the progress of earlier stages when a later one hits an outage", async () => {
+      tasks.recap.mockRejectedValue(new Error("502 Bad Gateway"));
+
+      await expect(processRun("job-1", { runId: "run-1" })).rejects.toThrow("502");
+
+      expect(state.run!.status).toBe("recapping");
+      expect(db.recordProcessingRunError).toHaveBeenCalledWith(
+        "run-1",
+        expect.stringContaining("502"),
+      );
+      expect(db.failProcessingRun).not.toHaveBeenCalled();
+    });
+
+    it("still throws the outage when recording its error fails too", async () => {
+      state.run = baseRun({
+        status: "summarizing",
+        generatedTranscriptArtifact: artifactRef("transcript"),
+      });
+      tasks.summarize.mockRejectedValue(new Error("503 Service Unavailable"));
+      db.recordProcessingRunError.mockRejectedValue(new Error("db down"));
+
+      await expect(processRun("job-1", { runId: "run-1" })).rejects.toThrow("503");
+
+      expect(errors).toHaveBeenCalledWith(
+        "[worker] could not record error for run run-1:",
+        expect.objectContaining({ message: "db down" }),
+      );
+    });
+
+    it("waits at the stage it reached when the AI settings stop it", async () => {
+      const noModel = "No model is set for Recaps and world.";
+      tasks.generateTitle.mockRejectedValue(new AiConfigurationError("recaps_no_model", noModel));
+
+      await processRun("job-1", { runId: "run-1" });
+
+      expect(state.run!.status).toBe("titling");
+      expect(db.waitProcessingRun).toHaveBeenCalledWith(
+        "run-1",
+        "job-1",
+        "recaps_no_model",
+        noModel,
+        MODEL_WAIT_SECONDS,
+      );
+      expect(db.recordProcessingRunError).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("notifications", () => {
+    it("posts the failure notice for a failed run once", async () => {
+      state.run = baseRun({
+        status: "failed",
+        notificationChannelId: "channel-1",
+        notificationStatus: "pending",
+      });
+
+      await processRun("job-1", { runId: "run-1" });
+      await processRun("job-1", { runId: "run-1" });
+
+      expect(notify.postSessionLink).toHaveBeenCalledOnce();
+      expect(notify.postSessionLink).toHaveBeenCalledWith(
+        { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1" },
+        "failed",
+      );
+      expect(db.markNotificationComplete).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the run's own error when the failure notice cannot be posted", async () => {
+      state.run = baseRun({
+        status: "failed",
+        notificationChannelId: "channel-1",
+        notificationStatus: "pending",
+      });
+      notify.postSessionLink.mockRejectedValue(new Error("Missing Access"));
+
+      await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+
+      expect(db.markNotificationFailed).toHaveBeenCalledWith("run-1", null);
+      expect(db.markNotificationComplete).not.toHaveBeenCalled();
+    });
+
+    it("records why the ready notice could not be posted", async () => {
+      state.run = baseRun({
+        status: "done",
+        notificationChannelId: "channel-1",
+        notificationStatus: "pending",
+      });
+      notify.postSessionLink.mockRejectedValue(new Error("Missing Access"));
+
+      await processRun("job-1", { runId: "run-1" });
+
+      expect(db.markNotificationFailed).toHaveBeenCalledWith(
+        "run-1",
+        expect.stringContaining("Missing Access"),
+      );
+    });
+
+    it.each([
+      ["no channel", { notificationChannelId: null, notificationStatus: "pending" as const }],
+      ["already sent", { notificationChannelId: "c", notificationStatus: "completed" as const }],
+    ])("posts nothing for a done run with %s", async (_label, patch) => {
+      state.run = baseRun({ status: "done", ...patch });
+
+      await processRun("job-1", { runId: "run-1" });
+
+      expect(notify.postSessionLink).not.toHaveBeenCalled();
+      expect(db.markNotificationComplete).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("transcribeOne", () => {
+  const job = { jobId: "job-1", sessionId: "session-1", runId: "run-1", segmentId: "segment-1" };
+  const claimed = {
+    ...job,
+    campaignId: "campaign-1",
+    audioObjectKey: "audio/session-1/segment-1.ogg",
+    timestamp: "2026-12-18T00:00:00.000Z",
+    userId: "user-1",
+    runWaiting: false,
+  };
+  const target = { provider: { name: "Cloud Whisper" }, model: "whisper-1" };
+  let audioPaths: string[];
+
+  beforeEach(() => {
+    audioPaths = [];
+    db.claimSegmentForTranscription.mockResolvedValue(claimed);
+    db.completeSegmentTranscription.mockResolvedValue(undefined);
+    db.failSegmentTranscription.mockResolvedValue(undefined);
+    db.waitSegmentTranscription.mockResolvedValue("began");
+    tasks.transcriptionModel.mockResolvedValue(target);
+    storage.downloadFile.mockImplementation(async (_key: string, audioPath: string) => {
+      audioPaths.push(audioPath);
+      await writeFile(audioPath, "audio");
+    });
+  });
+
+  it("rejects a job whose payload names another job", async () => {
+    await expect(transcribeOne("job-2", job)).rejects.toBeInstanceOf(UnrecoverableTaskError);
+    expect(db.claimSegmentForTranscription).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the clip is no longer this job's to transcribe", async () => {
+    db.claimSegmentForTranscription.mockResolvedValue(null);
+
+    await transcribeOne("job-1", job);
+
+    expect(db.claimSegmentForTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+    );
+    expect(storage.downloadFile).not.toHaveBeenCalled();
+  });
+
+  it("transcribes the downloaded clip, stores it and removes the temp file", async () => {
+    const segmentTranscript = { text: "Hello, Libby." };
+    const signal = new AbortController().signal;
+    tasks.transcribeSegment.mockImplementation(async (audioPath: string) => {
+      expect(existsSync(audioPath)).toBe(true);
+      return segmentTranscript;
+    });
+
+    await transcribeOne("job-1", job, signal);
+
+    expect(storage.downloadFile).toHaveBeenCalledWith(claimed.audioObjectKey, audioPaths[0]);
+    expect(path.basename(audioPaths[0]!)).toBe("segment-1.ogg");
+    expect(tasks.transcribeSegment).toHaveBeenCalledWith(audioPaths[0], claimed, target, signal);
+    expect(db.completeSegmentTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      segmentTranscript,
+    );
+    expect(db.clearProcessingRunWait).not.toHaveBeenCalled();
+    expect(existsSync(path.dirname(audioPaths[0]!))).toBe(false);
+  });
+
+  it("throws an outage for pg-boss to retry, keeping the clip pending", async () => {
+    tasks.transcribeSegment.mockRejectedValue(new Error("Transcription server returned 503"));
+
+    await expect(transcribeOne("job-1", job)).rejects.toThrow("503");
+
+    expect(db.failSegmentTranscription).not.toHaveBeenCalled();
+    expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
+    expect(db.completeSegmentTranscription).not.toHaveBeenCalled();
+    expect(existsSync(path.dirname(audioPaths[0]!))).toBe(false);
+  });
+
+  it("retries a clip whose audio could not be downloaded, leaving no temp files", async () => {
+    storage.downloadFile.mockImplementation(async (_key: string, audioPath: string) => {
+      audioPaths.push(audioPath);
+      throw new Error("storage timeout");
+    });
+
+    await expect(transcribeOne("job-1", job)).rejects.toThrow("storage timeout");
+
+    expect(tasks.transcribeSegment).not.toHaveBeenCalled();
+    expect(db.failSegmentTranscription).not.toHaveBeenCalled();
+    expect(existsSync(path.dirname(audioPaths[0]!))).toBe(false);
+  });
+
+  it("fails only this clip when the provider rejects it", async () => {
+    tasks.transcribeSegment.mockRejectedValue(new UnrecoverableTaskError("413 Content Too Large"));
+
+    await expect(transcribeOne("job-1", job)).resolves.toBeUndefined();
+
+    expect(db.failSegmentTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      expect.stringContaining("413 Content Too Large"),
+    );
+    expect(existsSync(path.dirname(audioPaths[0]!))).toBe(false);
+  });
+
+  it("holds the clip, and removes its temp file, when the provider refuses the key", async () => {
+    tasks.transcribeSegment.mockRejectedValue(
+      new AiConfigurationError("transcription_refused", "401 Unauthorized", {
+        provider: "Cloud Whisper",
+        model: "whisper-1",
+      }),
+    );
+
+    await expect(transcribeOne("job-1", job)).resolves.toBeUndefined();
+
+    expect(db.waitSegmentTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      "transcription_refused",
+      "401 Unauthorized",
+      PROVIDER_WAIT_SECONDS,
+    );
+    expect(db.failSegmentTranscription).not.toHaveBeenCalled();
+    expect(existsSync(path.dirname(audioPaths[0]!))).toBe(false);
+  });
+
+  it("throws when recording a failed clip fails, so pg-boss retries it", async () => {
+    tasks.transcribeSegment.mockRejectedValue(new UnrecoverableTaskError("413"));
+    db.failSegmentTranscription.mockRejectedValue(new Error("db down"));
+
+    await expect(transcribeOne("job-1", job)).rejects.toThrow("db down");
+    expect(existsSync(path.dirname(audioPaths[0]!))).toBe(false);
+  });
+});
+
+function segmentJob(jobId: string) {
+  return { jobId, runId: "run-1", sessionId: "s", segmentId: jobId };
+}
+
+describe("runSessionWorker", () => {
+  type Handler = (jobs: unknown[]) => Promise<unknown>;
+  let handlers: Map<string, Handler>;
+
+  async function startWorker(): Promise<void> {
+    handlers = new Map();
+    db.startJobQueue.mockResolvedValue({
+      work: vi.fn(async (queue: string, options: unknown, handler?: Handler) => {
+        handlers.set(queue, (handler ?? options) as Handler);
+      }),
+    });
+    db.reconcilePendingJobs.mockResolvedValue(undefined);
+    db.stopJobQueue.mockResolvedValue(undefined);
+    const controller = new AbortController();
+    controller.abort();
+    await runSessionWorker(controller.signal);
+  }
+
+  it("registers every queue, reconciles pending jobs and stops when aborted", async () => {
+    await startWorker();
+
+    expect(db.startJobQueue).toHaveBeenCalledWith({ worker: true });
+    // Against the real queue list, so a new queue without a handler fails here.
+    const actual = await vi.importActual<typeof import("@rainbot/db")>("@rainbot/db");
+    expect(JOB_QUEUES).toEqual(actual.JOB_QUEUES);
+    expect([...handlers.keys()].toSorted()).toEqual(Object.values(actual.JOB_QUEUES).toSorted());
+    expect(db.reconcilePendingJobs).toHaveBeenCalledOnce();
+    expect(db.stopJobQueue).toHaveBeenCalledOnce();
+  });
+
+  it("drops a clip whose transcription ran out of retries", async () => {
+    await startWorker();
+    db.failSegmentTranscription.mockResolvedValue(undefined);
+
+    await handlers.get(JOB_QUEUES.transcribeSegmentDead)!([
+      {
+        id: "dead-1",
+        data: { jobId: "job-1", runId: "run-1", sessionId: "session-1", segmentId: "segment-1" },
+      },
+    ]);
+
+    expect(db.failSegmentTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      "Transcription exhausted its retry limit",
+    );
+  });
+
+  it("fails a run whose step ran out of retries", async () => {
+    await startWorker();
+    db.exhaustProcessingRun.mockResolvedValue(undefined);
+
+    await handlers.get(JOB_QUEUES.advanceProcessingRunDead)!([
+      { id: "dead-2", data: { runId: "run-1" } },
+    ]);
+
+    expect(db.exhaustProcessingRun).toHaveBeenCalledWith(
+      "run-1",
+      "Processing exhausted its retry limit",
+    );
+  });
+
+  it("ignores an empty batch on the dead-letter queues", async () => {
+    await startWorker();
+
+    await handlers.get(JOB_QUEUES.transcribeSegmentDead)!([]);
+    await handlers.get(JOB_QUEUES.advanceProcessingRunDead)!([]);
+
+    expect(db.failSegmentTranscription).not.toHaveBeenCalled();
+    expect(db.exhaustProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("reports each clip in a batch on its own, so one outage does not fail the rest", async () => {
+    await startWorker();
+    db.claimSegmentForTranscription.mockImplementation(
+      async (jobId: string, runId: string, sessionId: string, segmentId: string) =>
+        jobId === "job-ok" ? null : { jobId, runId, sessionId, segmentId, campaignId: "c" },
+    );
+    tasks.transcriptionModel.mockRejectedValue(new Error("503 resolving the transcription model"));
+
+    const results = await handlers.get(JOB_QUEUES.transcribeSegment)!([
+      { id: "job-ok", data: segmentJob("job-ok") },
+      { id: "job-down", data: segmentJob("job-down") },
+      { id: "job-bad", data: segmentJob("job-other") },
+    ]);
+
+    expect(results).toEqual([
+      { id: "job-ok", status: "completed" },
+      { id: "job-down", status: "failed", output: expect.stringContaining("503") },
+      { id: "job-bad", status: "failed", output: expect.stringContaining("job id mismatch") },
+    ]);
+  });
+
+  it("advances the run named by a processing job", async () => {
+    await startWorker();
+    state.run = baseRun({ status: "titling", recap: "# Recap" });
+
+    await handlers.get(JOB_QUEUES.advanceProcessingRun)!([
+      { id: "job-1", data: { runId: "run-1" } },
+    ]);
+
+    expect(state.run.status).toBe("done");
+  });
+});

@@ -13,11 +13,11 @@ const storage = vi.hoisted(() => ({ uploadFile: vi.fn() }));
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/storage", () => ({
   audioObjectKey: (sessionId: string, segmentId: string, file: string) =>
-    `audio/${sessionId}/${segmentId}${path.extname(file)}`,
+    `audio/${sessionId}/${segmentId}${path.extname(file).toLowerCase() || ".ogg"}`,
   getAudioStorage: () => storage,
 }));
 
-const { completeAudioSegment } = await import("./pipeline.ts");
+const { CLIP_RETRY_DELAYS_MS, completeAudioSegment } = await import("./pipeline.ts");
 
 function failTimes(fn: ReturnType<typeof vi.fn>, times: number) {
   for (let i = 0; i < times; i++) fn.mockRejectedValueOnce(new Error(`blip ${i + 1}`));
@@ -112,5 +112,90 @@ describe("completeAudioSegment", () => {
       completeAudioSegment("session-1", "run-1", clipPath, ref, { retryDelaysMs: [] }),
     ).rejects.toThrow("storage down");
     expect(storage.uploadFile).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["clip.mp3", "audio/mpeg", ".mp3"],
+    ["clip.WAV", "audio/wav", ".wav"],
+    ["clip.m4a", "audio/mp4", ".m4a"],
+    ["clip.mp4", "audio/mp4", ".mp4"],
+    ["clip.webm", "audio/webm", ".webm"],
+    ["clip.flac", "audio/flac", ".flac"],
+    ["clip.ogg", "audio/ogg", ".ogg"],
+    ["clip", "audio/ogg", ".ogg"],
+  ])("uploads %s as %s under the clip's object key", async (audioFile, contentType, extension) => {
+    await completeAudioSegment("session-1", "run-1", clipPath, { ...ref, audioFile });
+
+    expect(storage.uploadFile).toHaveBeenCalledWith(
+      `audio/session-1/seg-1${extension}`,
+      clipPath,
+      contentType,
+    );
+  });
+
+  it("waits out each backoff delay before trying again", async () => {
+    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+    const result = completeAudioSegment("session-1", "run-1", clipPath, ref).catch(
+      (error: unknown) => error,
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storage.uploadFile).toHaveBeenCalledTimes(1);
+    let attempts = 1;
+    for (const delay of CLIP_RETRY_DELAYS_MS) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(storage.uploadFile).toHaveBeenCalledTimes(attempts);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(storage.uploadFile).toHaveBeenCalledTimes(++attempts);
+    }
+
+    expect(await result).toEqual(new Error("storage down"));
+    expect(attempts).toBe(CLIP_RETRY_DELAYS_MS.length + 1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up after about a minute of retries by default", () => {
+    const total = CLIP_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0);
+    expect(total).toBeGreaterThanOrEqual(55_000);
+    expect(total).toBeLessThanOrEqual(65_000);
+  });
+
+  it("gives the database its own retries after a slow upload", async () => {
+    failTimes(storage.uploadFile, 6);
+    failTimes(db.markSegmentReady, 6);
+
+    expect(await complete()).toBeUndefined();
+    expect(storage.uploadFile).toHaveBeenCalledTimes(7);
+    expect(db.markSegmentReady).toHaveBeenCalledTimes(7);
+    expect(existsSync(clipPath)).toBe(false);
+  });
+
+  it("never marks a clip ready whose upload failed", async () => {
+    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+
+    await complete();
+
+    expect(db.markSegmentReady).not.toHaveBeenCalled();
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledWith(
+      "session-1",
+      "run-1",
+      "seg-1",
+      expect.stringContaining("storage down"),
+      "2026-01-01T00:00:12.000Z",
+    );
+  });
+
+  it("records the last error when the upload throws something other than an Error", async () => {
+    storage.uploadFile.mockRejectedValue("bucket missing");
+
+    expect(await complete()).toBe("bucket missing");
+    expect(db.markSegmentAudioFailed.mock.calls[0]![3]).toBe("bucket missing");
+  });
+
+  it("still succeeds when the local file is already gone", async () => {
+    await rm(clipPath);
+
+    expect(await complete()).toBeUndefined();
+    expect(db.markSegmentReady).toHaveBeenCalledOnce();
   });
 });
