@@ -40,7 +40,7 @@
       {/if}
       {#if data.user}
         <span class="who">{data.user.username}</span>
-        <a class="navlink" href="/auth/logout">Log out</a>
+        <a class="navlink" href="/auth/logout" title="Signed in as {data.user.username}">Log out</a>
       {:else}
         <a class="navlink" href={loginHref(page.url, { withHash: true })}>Log in</a>
       {/if}
@@ -140,9 +140,45 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
   }
+  .navlink,
+  .ask,
+  .who {
+    white-space: nowrap;
+  }
+  /* Phones: one row, no username (Log out's tooltip names the account), and
+     the same 16px gutter as main. */
+  @media (max-width: 480px) {
+    .bar {
+      flex-wrap: nowrap;
+      gap: 0.75rem;
+      padding: 0.5rem 1rem;
+    }
+    .brand {
+      font-size: 1.15rem;
+    }
+    nav {
+      gap: 0.75rem;
+    }
+    .who {
+      display: none;
+    }
+    .ask,
+    .navlink {
+      font-size: 0.75rem;
+      letter-spacing: 0.03em;
+    }
+    .ask {
+      padding: 0.25rem 0.5rem;
+    }
+  }
   main {
     max-width: 1040px;
     margin: 0 auto;
     padding: 1.75rem 1.5rem 4rem;
+  }
+  @media (max-width: 480px) {
+    main {
+      padding-inline: 1rem;
+    }
   }
 </style>
