@@ -25,7 +25,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `recordRecordingHeartbeat` is the bot's once-a-minute sign of life for a
   recording it holds (`sessions.last_heartbeat_at`); it answers false once
   the session no longer records under that run, and the bot then ends its
-  side.
+  side. A beat (and `stopLostRecording`) also clears a "Mark handled" given
+  to an earlier stall of the run, so a later stall or stuck step shows again.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
@@ -185,7 +186,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `quietActiveRunSql`, `runJobAliveSql`), and for when a recording has
   stalled (`stalledRecordingSql`: status `recording`, and nothing has shown
   it alive for `recordingStallMs()`, `RECORDING_STALL_MINUTES`, 30 by
-  default: `recordingActivitySql` is the latest of its start, the bot's
+  default and at least 15, read per query, never at import: `recordingActivitySql` is the latest of its start, the bot's
   `sessions.last_heartbeat_at` and its newest clip's `created_at`; judged by
   evidence, never by age, so a long session the bot still beats for is never
   stalled, and one goes back to recording as soon as a clip or heartbeat

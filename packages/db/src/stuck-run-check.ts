@@ -88,10 +88,11 @@ export const STUCK_RECORDING_MS = 12 * 60 * 60 * 1000;
 // neither for this long has stopped reaching Libby: the bot crashed and has
 // not come back, or lost the session without closing it. However long a
 // recording runs, one the bot still holds keeps beating and is never stalled.
-// RECORDING_STALL_MINUTES changes it; at least 5 minutes, so a missed beat or
-// two, or a restart for a deploy, never reads as a stall.
+// RECORDING_STALL_MINUTES changes it; at least 15 minutes, so a missed beat
+// or two, a restart for a deploy, or startup recovery still retrying its
+// rejoin (about 13 minutes) never reads as a stall.
 export const DEFAULT_RECORDING_STALL_MINUTES = 30;
-export const MIN_RECORDING_STALL_MINUTES = 5;
+export const MIN_RECORDING_STALL_MINUTES = 15;
 
 export function recordingStallMs(): number {
   const value = process.env.RECORDING_STALL_MINUTES?.trim();

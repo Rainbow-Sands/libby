@@ -7,7 +7,7 @@ import {
   type RecoverableSessionStatus,
   type SessionSource,
 } from "./domain.ts";
-import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import { handledSessionProblems, processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
@@ -289,19 +289,25 @@ export async function markSegmentDiscarded(
 // sent about once a minute (see stalledRecordingSql). False when the session
 // is no longer recording under this run: closed, or stopped from the admin
 // failures page while the bot was away, so the bot ends its side too.
+//
+// A live recording has no stuck problem, so a "Mark handled" an admin gave
+// an earlier stall of this run is cleared with the beat (one statement): a
+// later stall, or a later stuck step of the same run, shows again.
 export async function recordRecordingHeartbeat(sessionId: string, runId: string): Promise<boolean> {
-  const rows = await db
-    .update(sessions)
-    .set({ lastHeartbeatAt: sql`now()` })
-    .where(
-      and(
-        eq(sessions.id, sessionId),
-        eq(sessions.activeRunId, runId),
-        eq(sessions.status, "recording"),
-      ),
+  const [row] = await db.execute<{ recording: boolean }>(sql`
+    with beat as (
+      update ${sessions} set last_heartbeat_at = now()
+      where ${sessions.id} = ${sessionId} and ${sessions.activeRunId} = ${runId}
+        and ${sessions.status} = 'recording'
+      returning 1
+    ), reopened as (
+      delete from ${handledSessionProblems}
+      where ${handledSessionProblems.runId} = ${runId} and ${handledSessionProblems.kind} = 'stuck'
+        and exists (select 1 from beat)
     )
-    .returning({ id: sessions.id });
-  return rows.length > 0;
+    select exists (select 1 from beat) as recording
+  `);
+  return row?.recording ?? false;
 }
 
 export async function beginClosingSession(sessionId: string, runId: string): Promise<void> {

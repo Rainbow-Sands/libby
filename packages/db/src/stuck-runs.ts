@@ -18,7 +18,13 @@ import {
 import type { TranscribeSegmentJob } from "./jobs.ts";
 import { stuckRunRetryJobId, stuckSpeakerDetectionRetryJobId } from "./processing-state.ts";
 import { utcClockTimestamp } from "./clock.ts";
-import { processingRuns, sessionSegments, sessions, worldUpdates } from "./schema.ts";
+import {
+  handledSessionProblems,
+  processingRuns,
+  sessionSegments,
+  sessions,
+  worldUpdates,
+} from "./schema.ts";
 import {
   STUCK_PROCESSING_MS,
   STUCK_RECORDING_MS,
@@ -439,6 +445,13 @@ export async function stopLostRecording(runId: string): Promise<LostRecordingSto
       if (!session.oldEnough) return { kind: "moved" };
       if (session.recentClips) return { kind: "still-recording" };
     }
+    // The stall is dealt with: a "Mark handled" it was given must not hide a
+    // later stuck step of the same run.
+    await tx
+      .delete(handledSessionProblems)
+      .where(
+        and(eq(handledSessionProblems.runId, runId), eq(handledSessionProblems.kind, "stuck")),
+      );
 
     const now = new Date();
     await tx

@@ -16,9 +16,13 @@ import {
   recordRecordingHeartbeat,
   registerRecordingSegment,
 } from "./recording.ts";
-import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import { processingRuns, sessionSegments, sessions, users } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
-import { listSessionProblems } from "./session-problems.ts";
+import {
+  countOpenSessionProblems,
+  listSessionProblems,
+  markSessionProblemHandled,
+} from "./session-problems.ts";
 import { restartStuckRun } from "./stuck-runs.ts";
 import {
   completeSpeakerDetection,
@@ -396,6 +400,29 @@ describe("a stalled session players and DMs see", () => {
     // Listed from the last sign of life: the clip, newer than the heartbeat.
     expect(Date.now() - problem!.at.getTime()).toBeGreaterThan(34 * 60_000);
     expect(Date.now() - problem!.at.getTime()).toBeLessThan(36 * 60_000);
+  });
+
+  it("shows a later stall again after an admin marked an earlier one handled", async () => {
+    const recording = await startRecording();
+    const stall = () =>
+      db
+        .update(sessions)
+        .set({
+          startedAt: sql`now() - interval '3 hours'`,
+          lastHeartbeatAt: sql`now() - interval '2 hours'`,
+        })
+        .where(eq(sessions.id, recording.sessionId));
+    await stall();
+    await db.insert(users).values({ id: "1000", username: "Mira", isAdmin: true });
+    await markSessionProblemHandled(recording.runId, "stuck", "1000");
+    expect(await countOpenSessionProblems()).toBe(0);
+
+    // The bot comes back, then is lost again.
+    expect(await recordRecordingHeartbeat(recording.sessionId, recording.runId)).toBe(true);
+    await stall();
+    expect(await stuckRuns()).toEqual([recording.runId]);
+    expect((await listSessionProblems())[0]?.handledAt).toBeNull();
+    expect(await countOpenSessionProblems()).toBe(1);
   });
 
   it("goes back to recording by itself when audio or a heartbeat arrives again", async () => {
