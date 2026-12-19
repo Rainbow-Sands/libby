@@ -21,9 +21,10 @@ conventions.
   hands off to it. A 4xx other than 429 gives up at once. Each attempt first
   looks for the link in the channel's recent messages, so a lost reply never
   posts twice, and its dead letter marks only the notification failed.
-  A regeneration, re-transcription or retry carries the recording run's
-  channel until the session's recap link is posted; when an earlier run's
-  failure notice went out, its link says Libby finished the recap after all.
+  A regeneration, re-transcription or retry of a failed session carries the
+  recording run's channel; when an earlier run's failure notice went out, its
+  link says Libby finished the recap after all (either wording counts as
+  already posted).
 - `prompts.ts` / `text.ts` — shared prompts and response cleanup.
 - `summarization-inference.ts` — text and structured completions with a resolved model.
 - `ai/` — exported as `@rainbot/worker/ai` for the web app too: builds AI SDK

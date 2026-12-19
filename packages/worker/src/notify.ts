@@ -26,10 +26,13 @@ export async function sessionLinkPosted(
   input: SessionNotification,
   outcome: SessionOutcome = "ready",
 ): Promise<boolean> {
-  const content = sessionMessage(
-    outcome,
-    sessionUrl(WEB_URL, input.campaignId, input.sessionId),
-    input.title,
+  const url = sessionUrl(WEB_URL, input.campaignId, input.sessionId);
+  // A recap link is worded by whether a failure notice went out, which can
+  // change between attempts, so either wording counts as posted.
+  const contents = new Set(
+    outcome === "failed"
+      ? [sessionMessage(outcome, url)]
+      : [sessionMessage("ready", url), sessionMessage("recovered", url, input.title)],
   );
   const response = await fetch(
     `${DISCORD_API}/channels/${encodeURIComponent(input.channelId)}/messages?limit=100`,
@@ -49,7 +52,9 @@ export async function sessionLinkPosted(
     author?: { bot?: boolean };
     content?: string;
   }[];
-  return messages.some((message) => message.author?.bot === true && message.content === content);
+  return messages.some(
+    (message) => message.author?.bot === true && contents.has(message.content ?? ""),
+  );
 }
 
 // Posts a link to the session page: the recap when it is ready, or the page

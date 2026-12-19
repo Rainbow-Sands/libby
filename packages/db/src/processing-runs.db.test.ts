@@ -695,6 +695,32 @@ describe("telling the /start channel about a later run", () => {
     });
   });
 
+  it("keeps a regeneration quiet while the failure notice is still queued", async () => {
+    const recording = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
+    await failProcessingRun(recording.runId, "The ledger model timed out");
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await run(runId)).toMatchObject({
+      notificationChannelId: null,
+      notificationStatus: null,
+    });
+  });
+
+  it("keeps a done session's regeneration quiet even when its recap link was refused", async () => {
+    const recording = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await finishRun(recording.runId, "first");
+    await markNotificationFailed(recording.runId, "Discord refused (403): Missing Access");
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await run(runId)).toMatchObject({
+      notificationChannelId: null,
+      notificationStatus: null,
+    });
+  });
+
   it("gives a later run no channel when /start asked for none", async () => {
     const recording = await aggregatingSession();
     await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));

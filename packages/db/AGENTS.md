@@ -28,9 +28,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   queues the run's single Discord failure notice when /start asked for one.
   Only a recording run posts one; a later run that fails stays quiet.
 - `run-notification.ts` — gives a regeneration, re-transcription or retry run
-  the /start channel of the session's recording run, until a recap link for
-  the session has been posted, so a run that recovers a failed session posts
-  its link.
+  of a failed session the /start channel of its recording run, so a run that
+  recovers the session posts its link. A done session's runs stay quiet, as
+  do runs started while a recap link or the failure notice is still queued.
 - `run-waiting.ts` — marks and clears a run's wait for the AI settings
   (`processing_runs.waiting_for`, also on `world_updates`); see the worker's
   AGENTS.md for when work waits instead of retrying.
