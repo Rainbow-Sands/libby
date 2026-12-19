@@ -22,7 +22,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
-import { LostHoldMemo, quietHeldActiveRunSql, withoutLostHolds } from "./stuck-run-check.ts";
+import { quietHeldActiveRunSql, withoutLostHolds } from "./stuck-run-check.ts";
 
 export async function getCampaignsForGuild(guildId: string) {
   return db
@@ -341,7 +341,8 @@ function sessionWaitingFor() {
 
 // What withoutLostHolds needs beside sessionWaitingFor: the active run, and
 // whether it has been held past the time its job would have woken it. Only
-// then does withoutLostHolds look at pg-boss's job table.
+// then does withoutLostHolds look at pg-boss's job table, once a minute at
+// most per run (lostHolds), whichever page asks.
 const holdCheckColumns = {
   activeRunId: sessions.activeRunId,
   heldQuiet: quietHeldActiveRunSql(),
@@ -571,13 +572,8 @@ export interface SessionProgress {
 }
 
 // What the live session page polls: the status, whether Libby is waiting for
-// the AI settings, and a finished session's regeneration. A reader that polls
-// passes one `memo` for all its polls, so a hold whose job may be lost reads
-// the job table once a minute at most rather than on every poll.
-export async function getSessionProgress(
-  sessionId: string,
-  memo?: LostHoldMemo,
-): Promise<SessionProgress | null> {
+// the AI settings, and a finished session's regeneration.
+export async function getSessionProgress(sessionId: string): Promise<SessionProgress | null> {
   const [session] = await db
     .select({
       status: sessions.status,
@@ -589,7 +585,7 @@ export async function getSessionProgress(
     .leftJoin(processingRuns, sessionRegenerationJoin)
     .where(eq(sessions.id, sessionId))
     .limit(1)
-    .then((rows) => withoutLostHolds(rows, memo));
+    .then(withoutLostHolds);
   return session
     ? {
         status: session.status,

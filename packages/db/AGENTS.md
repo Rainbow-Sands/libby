@@ -185,9 +185,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   costs one batched `heldRunsWithoutLiveJob` read of the job table (JIT
   off), and one with no live job loses its `waitingFor`, so it reads like
   any other stuck run rather than "On hold" while the failures page lists it
-  stuck. Pages with no quiet hold never read the job table. A polling
-  reader (the status stream) passes one `LostHoldMemo` so it reads the job
-  table once a minute at most.
+  stuck. Pages with no quiet hold never read the job table, and the answer
+  for each quiet hold is kept for a minute in one memo per process
+  (`lostHolds`), so however many pages and status streams ask, the job
+  table is read once a minute at most per run. Tests clear it in
+  `db-setup.ts`, and again after changing a job's state.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run and session rows. `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the

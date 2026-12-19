@@ -15,7 +15,7 @@ import { processingRuns, sessionSegments } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { createRoomRecordingSession, waitSpeakerDetection } from "./speakers.ts";
-import { LostHoldMemo } from "./stuck-run-check.ts";
+import { LostHoldMemo, lostHolds } from "./stuck-run-check.ts";
 import {
   artifactWrite,
   createCampaign,
@@ -55,10 +55,13 @@ async function quietHeldSession() {
   return recording;
 }
 
-async function loseJobs(runId: string) {
+// Fails the run's jobs, and forgets what the shared memo knew about them, as
+// a minute passing would.
+async function loseJobs(runId: string, options: { forget: boolean } = { forget: true }) {
   await db.execute(
     sql`update pgboss.job set state = 'failed', completed_on = now() where data->>'runId' = ${runId}`,
   );
+  if (options.forget) lostHolds.clear();
 }
 
 // The hold each surface reports for the session.
@@ -184,7 +187,7 @@ describe("the hold players and DMs see", () => {
     expect(await stuckRuns()).toEqual([runId]);
   });
 
-  it("reads the job table once per minute at most for a stream's polls", async () => {
+  it("reads the job table once a minute at most per run, whoever asks", async () => {
     const held = await quietHeldSession();
     const memo = new LostHoldMemo(60_000);
     const start = Date.now();
@@ -194,8 +197,21 @@ describe("the hold players and DMs see", () => {
     // Within the minute it still has the first answer.
     expect(await memo.lost([held.runId], start + 30_000)).toEqual(new Set());
     expect(await memo.lost([held.runId], start + 60_000)).toEqual(new Set([held.runId]));
+  });
 
-    const stream = new LostHoldMemo();
-    expect((await getSessionProgress(held.sessionId, stream))?.waitingFor).toBeNull();
+  it("shares one answer between the pages and the stream for a minute", async () => {
+    const held = await quietHeldSession();
+    expect((await holds(held)).page).toBe("transcription_no_model");
+
+    // The pages asked a moment ago, so they keep that answer for now.
+    await loseJobs(held.runId, { forget: false });
+    expect(await holds(held)).toEqual({
+      list: "transcription_no_model",
+      page: "transcription_no_model",
+      stream: "transcription_no_model",
+    });
+
+    lostHolds.clear();
+    expect(await holds(held)).toEqual({ list: null, page: null, stream: null });
   });
 });

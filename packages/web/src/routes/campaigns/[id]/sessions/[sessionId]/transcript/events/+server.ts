@@ -6,7 +6,6 @@ import {
   getRoomProgress,
   getSessionDetail,
   getSessionProgress,
-  LostHoldMemo,
   listTranscribedSegments,
   transcriptLines,
   type TranscriptLine,
@@ -74,9 +73,6 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
       const advance = (latest: Date | null) => {
         if (latest && (!cursor || latest > cursor)) cursor = latest;
       };
-      // A hold whose job may be lost reads pg-boss's job table once a minute
-      // at most, not on every poll.
-      const lostHolds = new LostHoldMemo();
       let lastRoomProgress = "";
       let tick = 0;
       let room = true;
@@ -107,7 +103,7 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
             if (cancelled || request.signal.aborted) return;
             const [segments, progress] = await Promise.all([
               listTranscribedSegments(session.id, cursor),
-              getSessionProgress(session.id, lostHolds),
+              getSessionProgress(session.id),
             ]);
             const status = progress?.status ?? null;
             const waitingFor = progress?.waitingFor ?? null;

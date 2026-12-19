@@ -96,11 +96,14 @@ export async function heldRunsWithoutLiveJob(runIds: readonly string[]): Promise
   return new Set(rows.map((row) => row.id));
 }
 
-// Remembers, for one reader that asks again and again (the session page's
-// status stream, every second), which held runs heldRunsWithoutLiveJob found
-// without a live job, so it reads the job table at most once per `maxAgeMs`
-// for them. A run is only asked about once held and quiet for
-// STUCK_PROCESSING_MS, so the answer lagging by that much changes little.
+// Remembers what heldRunsWithoutLiveJob said about each held, quiet run for
+// `maxAgeMs`, so the pages that show a hold read the job table at most once
+// a minute per such run, however many people load them or how often the
+// status stream polls (every second). Every reader in the process shares one
+// (lostHolds). The answer may lag the job table by that much either way: a
+// run is only asked about once it has been held and quiet for
+// STUCK_PROCESSING_MS, so a minute more changes little, and an admin's
+// restart reaches players within it.
 export class LostHoldMemo {
   private readonly checked = new Map<string, { lost: boolean; at: number }>();
   private readonly maxAgeMs: number;
@@ -110,32 +113,38 @@ export class LostHoldMemo {
   }
 
   async lost(runIds: readonly string[], now = Date.now()): Promise<Set<string>> {
-    const fresh = (id: string) => {
-      const seen = this.checked.get(id);
-      return seen !== undefined && now - seen.at < this.maxAgeMs;
-    };
-    const unknown = runIds.filter((id) => !fresh(id));
-    const found = await heldRunsWithoutLiveJob(unknown);
-    for (const id of unknown) this.checked.set(id, { lost: found.has(id), at: now });
+    // Forget what has expired, so runs no longer asked about don't pile up.
+    for (const [id, seen] of this.checked) {
+      if (now - seen.at >= this.maxAgeMs) this.checked.delete(id);
+    }
+    const unknown = runIds.filter((id) => !this.checked.has(id));
+    if (unknown.length > 0) {
+      const found = await heldRunsWithoutLiveJob(unknown);
+      for (const id of unknown) this.checked.set(id, { lost: found.has(id), at: now });
+    }
     return new Set(runIds.filter((id) => this.checked.get(id)?.lost));
+  }
+
+  clear(): void {
+    this.checked.clear();
   }
 }
 
+// The memo every reader in the process shares. Tests clear it (db-setup.ts)
+// so each starts fresh, and clear it again when they change a job's state.
+export const lostHolds = new LostHoldMemo();
+
 // The hold players and DMs are told about: none once its run's job was lost
-// (heldRunsWithoutLiveJob), since nothing will pick the session back up
-// until it is restarted, so it reads like any other stuck run. `heldQuiet`
-// is quietHeldActiveRunSql, read with the session; only sessions where it
-// is true cost a look at the job table, all of them in one query.
+// (heldRunsWithoutLiveJob, through lostHolds), since nothing will pick the
+// session back up until it is restarted, so it reads like any other stuck
+// run. `heldQuiet` is quietHeldActiveRunSql, read with the session; only
+// sessions where it is true can cost a look at the job table, all of them in
+// one query.
 export async function withoutLostHolds<
   T extends { waitingFor: unknown; activeRunId: string | null; heldQuiet: boolean },
->(rows: T[], memo?: LostHoldMemo): Promise<Omit<T, "activeRunId" | "heldQuiet">[]> {
+>(rows: T[]): Promise<Omit<T, "activeRunId" | "heldQuiet">[]> {
   const quiet = rows.flatMap((row) => (row.heldQuiet && row.activeRunId ? [row.activeRunId] : []));
-  const lost =
-    quiet.length === 0
-      ? new Set<string>()
-      : memo
-        ? await memo.lost(quiet)
-        : await heldRunsWithoutLiveJob(quiet);
+  const lost = quiet.length === 0 ? new Set<string>() : await lostHolds.lost(quiet);
   return rows.map(({ activeRunId, heldQuiet: _heldQuiet, ...row }) =>
     activeRunId && lost.has(activeRunId) ? { ...row, waitingFor: null } : row,
   );
