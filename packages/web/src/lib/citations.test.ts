@@ -60,6 +60,18 @@ describe("linkCitations", () => {
 });
 
 describe("citationSessions", () => {
+  it("links a restored answer's citations from its saved metadata", () => {
+    const restored = JSON.parse(
+      JSON.stringify({
+        metadata: { sessions: { 1: "s-one" } },
+        text: "Venn (Session 1, 0:09:10).",
+      }),
+    ) as { metadata: unknown; text: string };
+    expect(linkCitations(restored.text, CAMPAIGN, citationSessions(restored.metadata))).toBe(
+      "Venn ([Session 1, 0:09:10](/campaigns/c1/sessions/s-one?tab=transcript#at-550)).",
+    );
+  });
+
   it("reads the endpoint's metadata and ignores anything else", () => {
     expect(citationSessions({ sessions: { "1": "s-one", "2": 5 } })).toEqual({ "1": "s-one" });
     expect(citationSessions(undefined)).toEqual({});

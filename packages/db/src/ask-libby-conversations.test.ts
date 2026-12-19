@@ -183,6 +183,46 @@ describe("unfinished tool calls", () => {
   });
 });
 
+describe("Ask Libby's search tools in a saved conversation", () => {
+  it("keeps finished searches and windows and the answer's session ids, dropping an unfinished one", () => {
+    const answer: AskLibbyMessage = {
+      id: "a0",
+      role: "assistant",
+      metadata: { sessions: { 1: "s1" } },
+      parts: [
+        {
+          type: "tool-searchCampaign",
+          toolCallId: "c1",
+          state: "output-available",
+          input: { query: "Venn" },
+          output: '"venn": 1 transcript lines in 1 of 1 sessions.',
+        },
+        {
+          type: "tool-readTranscriptWindow",
+          toolCallId: "c2",
+          state: "output-available",
+          input: { session: "1", from: "0:09:00" },
+          output: "Session 1: Night 1, from 0:09:00 to 0:19:00 of 1:00:00.",
+        },
+        {
+          type: "tool-readTranscriptWindow",
+          toolCallId: "c3",
+          state: "input-available",
+          input: { session: "1", from: "0:30:00" },
+        },
+        { type: "text", text: "Venn hired you (Session 1, 0:09:10)." },
+      ],
+    };
+    const [, kept] = sanitizeAskLibbyMessages([message("q0", "user"), answer]);
+    expect(kept!.metadata).toEqual({ sessions: { 1: "s1" } });
+    expect(kept!.parts.map((part) => (part as { toolCallId?: string }).toolCallId)).toEqual([
+      "c1",
+      "c2",
+      undefined,
+    ]);
+  });
+});
+
 describe("size limits", () => {
   it("cuts the biggest records Libby read from an answer over the message limit", () => {
     const transcript = "t".repeat(ASK_LIBBY_MAX_MESSAGE_BYTES);

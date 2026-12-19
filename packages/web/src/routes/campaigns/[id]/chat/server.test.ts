@@ -321,6 +321,19 @@ describe("POST /campaigns/[id]/chat: citations", () => {
     expect(start?.messageMetadata).toEqual({ sessions: { 1: SESSION } });
   });
 
+  it("keeps the session ids with the saved answer, so a restored one still links its citations", async () => {
+    script.steps = [answer("The door was sealed with wax (Session 1, 0:12:04).")];
+    await parts(await ask({ messages: [question("What sealed the door?")] }));
+    const saved = vi.mocked(db.saveAskLibbyConversation).mock.calls.at(-1)![3] as {
+      role: string;
+      metadata?: unknown;
+    }[];
+    expect(saved.at(-1)).toMatchObject({
+      role: "assistant",
+      metadata: { sessions: { 1: SESSION } },
+    });
+  });
+
   it("offers the search and window tools instead of a whole transcript", async () => {
     script.steps = [answer("Hello.")];
     await parts(await ask({ messages: [question("Hi")] }));
