@@ -27,6 +27,28 @@
   }
 
   let activeTab = $derived(sessionTab(page.url.searchParams.get("tab")));
+
+  // The ⋯ menu is a <details>; close it on Escape (focus returns to its
+  // button) and on a click anywhere outside it.
+  let manageMenu = $state<HTMLDetailsElement>();
+  let manageOpen = $state(false);
+  $effect(() => {
+    if (!manageOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      manageOpen = false;
+      manageMenu?.querySelector("summary")?.focus();
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (!manageMenu?.contains(event.target as Node)) manageOpen = false;
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  });
   // Regenerating waits until the session is no longer being processed.
   let busy = $derived(["recording", "transcribing", "summarizing"].includes(data.session.status));
   // Until the session is done there is no recap or world to show, so the
@@ -168,7 +190,7 @@
         {@render stepper(data.sequence.next, "Next", true)}
       {/if}
       {#if data.canViewDetails && data.canRegenerate}
-        <details class="manage">
+        <details class="manage" bind:this={manageMenu} bind:open={manageOpen}>
           <summary class="btn quiet step" aria-label="Manage session" title="Manage session"
             ><svg viewBox="0 0 24 24" aria-hidden="true"
               ><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle
@@ -271,26 +293,23 @@
       </p>
     {/if}
 
-    <div class="tabs" role="tablist">
+    <nav class="tabs" aria-label="Session views">
       <a
-        role="tab"
         href="?tab=recap"
-        aria-selected={activeTab === "recap"}
+        aria-current={activeTab === "recap" ? "page" : undefined}
         class:active={activeTab === "recap"}>Recap</a
       >
       {#if data.hasRecord}
         <a
-          role="tab"
           href="?tab=record"
-          aria-selected={activeTab === "record"}
+          aria-current={activeTab === "record" ? "page" : undefined}
           class:active={activeTab === "record"}>Detailed Record</a
         >
       {/if}
       {#if data.worldChangeCount !== null}
         <a
-          role="tab"
           href="?tab=world"
-          aria-selected={activeTab === "world"}
+          aria-current={activeTab === "world" ? "page" : undefined}
           class:active={activeTab === "world"}
           >World changes{#if data.worldChangeCount}<span class="count"
               >{data.worldChangeCount}</span
@@ -298,14 +317,13 @@
         >
       {/if}
       <a
-        role="tab"
         href="?tab=transcript"
-        aria-selected={activeTab === "transcript"}
+        aria-current={activeTab === "transcript" ? "page" : undefined}
         class:active={activeTab === "transcript"}>Transcript</a
       >
-    </div>
+    </nav>
 
-    <div role="tabpanel" hidden={activeTab !== "recap"}>
+    <div hidden={activeTab !== "recap"}>
       {#if activeTab !== "recap"}
         <!-- Rendered only while open; another tab's load has no world to link. -->
       {:else if data.session.recapSections}
@@ -322,7 +340,7 @@
     </div>
 
     {#if data.hasRecord}
-      <div role="tabpanel" hidden={activeTab !== "record"}>
+      <div hidden={activeTab !== "record"}>
         {#if data.ledger}
           <SessionLedger ledger={data.ledger} world={data.world} />
         {:else if data.detailedRecord}
@@ -332,7 +350,7 @@
     {/if}
 
     {#if data.worldChanges}
-      <div role="tabpanel" hidden={activeTab !== "world"}>
+      <div hidden={activeTab !== "world"}>
         <WorldChanges
           changes={data.worldChanges}
           campaignId={data.session.campaignId}
@@ -341,7 +359,7 @@
       </div>
     {/if}
 
-    <div role="tabpanel" hidden={activeTab !== "transcript"}>
+    <div hidden={activeTab !== "transcript"}>
       <SessionTranscript
         campaignId={data.session.campaignId}
         sessionId={data.session.id}
