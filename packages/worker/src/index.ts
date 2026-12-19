@@ -1,6 +1,8 @@
 export {
+  audioMimeType,
   beginSessionShutdown,
   completeAudioSegment,
+  completeUploadedAudioSegment,
   discardAudioSegment,
   finishSessionShutdown,
   registerAudioSegment,
