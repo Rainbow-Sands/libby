@@ -10,6 +10,7 @@ import {
   parseStages,
   smallestFlaggable,
   leadingStages,
+  leftOutStages,
   stageGaps,
   passedSpread,
   passRates,
@@ -138,6 +139,29 @@ test("stageGaps refuses a called stage whose readers would be copied", () => {
   expect(stageGaps(["world"])).toEqual([
     "world is called but links, which read it, would be copied",
   ]);
+});
+
+test("stageGaps lets a reader the --from run left out be left out too", () => {
+  expect(stageGaps(["recap"], ["title", "world", "links"])).toEqual([]);
+  expect(stageGaps(["recap"], ["title"])).toEqual([
+    "recap is called but world and links, which read it, would be copied",
+  ]);
+});
+
+test("leftOutStages lists the stages a run neither called nor copied", () => {
+  expect(leftOutStages({ stages: ["ledger", "recap"], from: null })).toEqual([
+    "title",
+    "world",
+    "links",
+  ]);
+  expect(leftOutStages({ stages: ["title"], from: { run: "baseline" } })).toEqual([]);
+  expect(
+    leftOutStages({
+      stages: ["recap"],
+      from: { run: "long-session" },
+      leftOut: ["title", "world", "links"],
+    }),
+  ).toEqual(["title", "world", "links"]);
 });
 
 test("parseStages keeps pipeline order and rejects unknown stages", () => {

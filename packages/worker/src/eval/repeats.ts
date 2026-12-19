@@ -26,10 +26,13 @@ export const STAGE_READERS: Record<Stage, Stage[]> = {
 
 // Problems with calling only `stages`: a called stage whose readers are
 // copied would leave its new output unread, so the copied readers would
-// still reflect the other run's version of it.
-export function stageGaps(stages: readonly Stage[]): string[] {
+// still reflect the other run's version of it. A reader in `absent`, which
+// the --from run left out, has nothing to copy, so it is left out too.
+export function stageGaps(stages: readonly Stage[], absent: readonly Stage[] = []): string[] {
   return stages.flatMap((stage) => {
-    const missing = STAGE_READERS[stage].filter((reader) => !stages.includes(reader));
+    const missing = STAGE_READERS[stage].filter(
+      (reader) => !stages.includes(reader) && !absent.includes(reader),
+    );
     return missing.length
       ? [`${stage} is called but ${missing.join(" and ")}, which read it, would be copied`]
       : [];
@@ -40,6 +43,18 @@ export function stageGaps(stages: readonly Stage[]): string[] {
 // can run with the rest left out: nothing called reads a stage not called.
 export function leadingStages(stages: readonly Stage[]): boolean {
   return stages.length > 0 && stages.every((stage, index) => STAGES[index] === stage);
+}
+
+// The stages a run neither called nor copied: without `from`, every stage
+// it did not call; with it, the ones the run it copied from had left out.
+export function leftOutStages(meta: {
+  stages: readonly Stage[];
+  from: unknown;
+  leftOut?: readonly Stage[];
+}): Stage[] {
+  return STAGES.filter((stage) =>
+    meta.from ? (meta.leftOut ?? []).includes(stage) : !meta.stages.includes(stage),
+  );
 }
 
 export function parseStages(value: string): Stage[] {

@@ -60,7 +60,7 @@ import {
   type FixtureRun,
   type RunMeta,
 } from "./harness.ts";
-import { leadingStages, parseStages, stageGaps, STAGES } from "./repeats.ts";
+import { leadingStages, leftOutStages, parseStages, stageGaps, STAGES } from "./repeats.ts";
 import { defaultFixtures, FIXTURES_DIR, listFixtures, loadFixture } from "./fixtures.ts";
 
 const RUNS_DIR = path.join(FIXTURES_DIR, "..", "runs");
@@ -132,8 +132,6 @@ if (leftOut && !leadingStages(stages)) {
   );
 }
 if (!pinning && values.from) fail("--from only applies with --stages");
-const gaps = pinning ? stageGaps(stages) : [];
-if (gaps.length) fail(`--stages ${stages.join(",")}: ${gaps.join("; ")}. Call those stages too.`);
 const cwd = process.env.INIT_CWD ?? process.cwd();
 const fromDir = values.from ? path.resolve(cwd, values.from) : null;
 const fromMeta = fromDir ? readRunMeta(fromDir) : null;
@@ -142,6 +140,11 @@ if (fromMeta?.stale && !values["allow-stale"]) {
     `${values.from} is marked stale: ${fromMeta.stale}\nPin to a fresh run, or pass --allow-stale.`,
   );
 }
+// Stages the --from run left out have no output to copy, so this run leaves
+// them out as well (a recap-only run from a ledger,recap run).
+const absent = fromMeta ? leftOutStages(fromMeta).filter((stage) => !stages.includes(stage)) : [];
+const gaps = pinning ? stageGaps(stages, absent) : [];
+if (gaps.length) fail(`--stages ${stages.join(",")}: ${gaps.join("; ")}. Call those stages too.`);
 // A run folder as the README writes it (eval/runs/<name>) when it is in this
 // package, else in full.
 function displayPath(folder: string): string {
@@ -229,12 +232,13 @@ const fresh: RunMeta = {
       }
     : null,
   calls: { timeoutSeconds, retries },
+  ...(absent.length ? { leftOut: absent } : {}),
   stageSources: {} as RunMeta["stageSources"],
   fixtures: [],
 };
 for (const stage of STAGES) {
   fresh.stageSources[stage] =
-    stages.includes(stage) || !fromMeta || !fresh.from
+    stages.includes(stage) || absent.includes(stage) || !fromMeta || !fresh.from
       ? calledSource(fresh, stage)
       : copiedSource(fromMeta, fresh.from.run, fromRepeat, stage);
 }
@@ -266,8 +270,9 @@ console.log(
   `${repeat} run${repeat === 1 ? "" : "s"} per fixture, one call at a time; timeout ${timeoutSeconds}s, ${retries} retries per call`,
 );
 if (pinning) {
+  const copied = STAGES.filter((stage) => !stages.includes(stage) && !absent.includes(stage));
   console.log(
-    `Calling ${stages.join(", ")}; the other stages come from ${values.from} r${fromRepeat}`,
+    `Calling ${stages.join(", ")}; copying ${copied.join(", ")} from ${values.from} r${fromRepeat}${absent.length ? `; leaving out ${absent.join(", ")}, which it left out` : ""}`,
   );
 }
 if (leftOut) {
@@ -307,6 +312,7 @@ for (const id of ids) {
       log: (message) => console.log(message),
       savePrompt,
       stages,
+      leftOut: absent,
       pinned: pinnedRuns.get(id) ?? null,
       retries,
     });

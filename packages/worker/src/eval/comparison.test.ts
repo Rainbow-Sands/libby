@@ -105,6 +105,20 @@ test("a pinned comparison lists and counts only the checks the called stages fee
   expect(output).toContain("| Misheard spellings not used | 3/3 | 3/3 | 1.00 | partly copied |");
 });
 
+// A recap-only run from a ledger,recap run, which left out the later stages.
+function pinRecapOnly(meta: RunMeta) {
+  meta.stages = ["recap"];
+  meta.from = { run: "eval/runs/long-session", repeat: 1, commit: null };
+  meta.leftOut = ["title", "world", "links"];
+}
+
+test("a pinned run that left out the --from run's missing stages says so", () => {
+  const output = renderComparison(copyBaseline(pinRecapOnly), copyBaseline(pinRecapOnly));
+  expect(output).toContain(
+    "called recap (rest from `eval/runs/long-session` r1, except title, world, links, left out)",
+  );
+});
+
 test("a copied stage written with another prompt counts as a changed prompt", () => {
   const before = copyBaseline();
   const after = copyBaseline((meta) => {
