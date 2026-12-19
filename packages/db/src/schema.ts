@@ -556,6 +556,20 @@ export const worldEditProposals = pgTable("world_edit_proposals", {
   appliedAt: timestamp("applied_at", { withTimezone: true }),
 });
 
+// The Discord messages that are Libby's Ask Libby answers. A Discord reply
+// to one of these is a follow-up question; a reply to any other message of
+// hers (reminders, session links, /start and /stop announcements, her
+// refusal and error notes) is not. Kept for ASK_ANSWER_RETENTION_DAYS and
+// pruned whenever new answers are recorded.
+export const discordAskAnswers = pgTable(
+  "discord_ask_answers",
+  {
+    messageId: varchar("message_id", { length: 20 }).primaryKey(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("discord_ask_answers_created_idx").on(t.createdAt)],
+);
+
 // Short notes from applied edits that every later recap and world update reads,
 // so the same mistake is not made again, even when the world is rebuilt.
 export const worldCorrections = pgTable(

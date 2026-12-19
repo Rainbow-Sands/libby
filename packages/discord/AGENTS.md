@@ -76,7 +76,20 @@ skipped rather than sent late. Claiming also assigns recap duty, and
 
 Libby answers in a channel only when a message mentions the bot user
 (`<@id>`; not @everyone, @here, roles or her name in text) or uses Discord's
-reply on one of her messages. Bots, herself included, are never answered.
+reply on one of her Ask Libby answers. Bots, herself included, are never
+answered.
+
+The handler records the Discord message id of every answer it sends
+(`recordAskAnswers`, table `discord_ask_answers`), and a reply counts only
+when the message it replies to is a recorded answer (`isAskAnswer`). So a
+reply to anything else she posts (reminders, session links and failure
+notices, voice notices, `/start` and `/stop` announcements, whatever is added
+later) is not a question, and it holds across restarts. Her "Yes? Ask me
+anything…" prompt is recorded too, since a reply to it is the question. Her
+refusal and error notes (no campaign, several campaigns, members only, no
+model, rate limit, "Something slipped…") are not. Ids are kept 30 days and
+pruned whenever answers are recorded; after that, asking needs a mention. The
+lookup runs only for a reply to Libby that doesn't mention her.
 The answer comes from `answerCampaignQuestion` in `@rainbot/worker/chat`: the
 web pane's prompt, the "Ask Libby" model (campaign override or default) and
 its reading tools, without `proposeChanges`, since Discord can't show a fix for

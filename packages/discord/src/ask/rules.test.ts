@@ -5,6 +5,7 @@ import {
   pickCampaign,
   splitReply,
   stripBotMention,
+  type RepliedMessage,
   type TriggerMessage,
 } from "./rules.ts";
 
@@ -12,68 +13,112 @@ const BOT = "111111111111111111";
 const ALICE = "222222222222222222";
 const OTHER_BOT = "333333333333333333";
 
+// One of Libby's Ask Libby answers, as the handler records them.
+const ANSWER: RepliedMessage = { messageId: "900000000000000001", authorId: BOT };
+// Her other messages, which are never recorded as answers.
+const NOTICES: Record<string, RepliedMessage> = {
+  reminder: { messageId: "900000000000000002", authorId: BOT },
+  "recap link": { messageId: "900000000000000003", authorId: BOT },
+  "failure notice": { messageId: "900000000000000004", authorId: BOT },
+  "voice notice": { messageId: "900000000000000005", authorId: BOT },
+  "/start announcement": { messageId: "900000000000000006", authorId: BOT },
+  "refusal note": { messageId: "900000000000000007", authorId: BOT },
+};
+
+// Stands in for the answers recorded in the database.
+function recorded(...ids: string[]) {
+  const lookups: string[] = [];
+  const isAskAnswer = async (messageId: string) => {
+    lookups.push(messageId);
+    return ids.includes(messageId);
+  };
+  return { isAskAnswer, lookups };
+}
+const answers = recorded(ANSWER.messageId).isAskAnswer;
+
 function message(overrides: Partial<TriggerMessage>): TriggerMessage {
   return {
     authorId: ALICE,
     authorIsBot: false,
     content: "",
-    repliedToAuthorId: null,
+    repliedTo: null,
     ...overrides,
   };
 }
 
+const trigger = (overrides: Partial<TriggerMessage>) =>
+  askTrigger(message(overrides), BOT, answers);
+
 describe("askTrigger", () => {
-  it("answers an explicit mention of the bot", () => {
-    expect(askTrigger(message({ content: `<@${BOT}> who is Mira?` }), BOT)).toBe("mention");
+  it("answers an explicit mention of the bot", async () => {
+    expect(await trigger({ content: `<@${BOT}> who is Mira?` })).toBe("mention");
   });
 
-  it("answers the legacy nickname mention form", () => {
-    expect(askTrigger(message({ content: `hey <@!${BOT}>, what happened?` }), BOT)).toBe("mention");
+  it("answers the legacy nickname mention form", async () => {
+    expect(await trigger({ content: `hey <@!${BOT}>, what happened?` })).toBe("mention");
   });
 
-  it("answers a reply to one of the bot's messages", () => {
-    expect(askTrigger(message({ content: "and then?", repliedToAuthorId: BOT }), BOT)).toBe(
-      "reply",
-    );
+  it("answers a reply to one of her Ask Libby answers", async () => {
+    expect(await trigger({ content: "and then?", repliedTo: ANSWER })).toBe("reply");
   });
 
-  it("prefers the mention when a reply also mentions the bot", () => {
+  it.each(Object.entries(NOTICES))("ignores a reply to her %s", async (_kind, notice) => {
+    for (const content of ["can't make it", "thanks!", "what happened?"]) {
+      expect(await trigger({ content, repliedTo: notice })).toBe(null);
+    }
+  });
+
+  it("answers a mention in a reply to one of her other messages", async () => {
     expect(
-      askTrigger(message({ content: `<@${BOT}> and then?`, repliedToAuthorId: BOT }), BOT),
+      await trigger({ content: `<@${BOT}> what happened?`, repliedTo: NOTICES["recap link"]! }),
     ).toBe("mention");
   });
 
-  it("ignores a reply to someone else", () => {
-    expect(askTrigger(message({ content: "agreed", repliedToAuthorId: OTHER_BOT }), BOT)).toBe(
-      null,
-    );
-  });
-
-  it("ignores ordinary messages, including ones that say her name", () => {
-    expect(askTrigger(message({ content: "Libby, what happened last week?" }), BOT)).toBe(null);
-    expect(askTrigger(message({ content: "@Libby what happened?" }), BOT)).toBe(null);
-  });
-
-  it("ignores @everyone, @here and role mentions", () => {
-    expect(askTrigger(message({ content: "@everyone session tonight" }), BOT)).toBe(null);
-    expect(askTrigger(message({ content: "@here who's in?" }), BOT)).toBe(null);
-    expect(askTrigger(message({ content: `<@&${BOT}> role ping` }), BOT)).toBe(null);
-  });
-
-  it("ignores mentions of other users", () => {
-    expect(askTrigger(message({ content: `<@${OTHER_BOT}> hi` }), BOT)).toBe(null);
-  });
-
-  it("ignores other bots, even when they mention or reply to her", () => {
-    const fromBot = { authorId: OTHER_BOT, authorIsBot: true };
-    expect(askTrigger(message({ ...fromBot, content: `<@${BOT}> hi` }), BOT)).toBe(null);
-    expect(askTrigger(message({ ...fromBot, repliedToAuthorId: BOT }), BOT)).toBe(null);
-  });
-
-  it("ignores its own messages", () => {
+  it("prefers the mention without looking the reply up", async () => {
+    const { isAskAnswer, lookups } = recorded(ANSWER.messageId);
     expect(
-      askTrigger(message({ authorId: BOT, content: `<@${BOT}>`, repliedToAuthorId: BOT }), BOT),
+      await askTrigger(
+        message({ content: `<@${BOT}> and then?`, repliedTo: ANSWER }),
+        BOT,
+        isAskAnswer,
+      ),
+    ).toBe("mention");
+    expect(lookups).toEqual([]);
+  });
+
+  it("looks up only replies to her", async () => {
+    const { isAskAnswer, lookups } = recorded(ANSWER.messageId);
+    const toSomeoneElse = { messageId: ANSWER.messageId, authorId: OTHER_BOT };
+    expect(
+      await askTrigger(message({ content: "agreed", repliedTo: toSomeoneElse }), BOT, isAskAnswer),
     ).toBe(null);
+    expect(await askTrigger(message({ content: "hello" }), BOT, isAskAnswer)).toBe(null);
+    expect(lookups).toEqual([]);
+  });
+
+  it("ignores ordinary messages, including ones that say her name", async () => {
+    expect(await trigger({ content: "Libby, what happened last week?" })).toBe(null);
+    expect(await trigger({ content: "@Libby what happened?" })).toBe(null);
+  });
+
+  it("ignores @everyone, @here and role mentions", async () => {
+    expect(await trigger({ content: "@everyone session tonight" })).toBe(null);
+    expect(await trigger({ content: "@here who's in?" })).toBe(null);
+    expect(await trigger({ content: `<@&${BOT}> role ping` })).toBe(null);
+  });
+
+  it("ignores mentions of other users", async () => {
+    expect(await trigger({ content: `<@${OTHER_BOT}> hi` })).toBe(null);
+  });
+
+  it("ignores other bots, even when they mention or reply to her", async () => {
+    const fromBot = { authorId: OTHER_BOT, authorIsBot: true };
+    expect(await trigger({ ...fromBot, content: `<@${BOT}> hi` })).toBe(null);
+    expect(await trigger({ ...fromBot, repliedTo: ANSWER })).toBe(null);
+  });
+
+  it("ignores its own messages", async () => {
+    expect(await trigger({ authorId: BOT, content: `<@${BOT}>`, repliedTo: ANSWER })).toBe(null);
   });
 });
 

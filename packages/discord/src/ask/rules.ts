@@ -6,8 +6,13 @@ export interface TriggerMessage {
   authorIsBot: boolean;
   // Raw content, with mentions still in <@id> form.
   content: string;
-  // Author of the message this one replies to with Discord's reply feature.
-  repliedToAuthorId: string | null;
+  // The message this one replies to with Discord's reply feature, if any.
+  repliedTo: RepliedMessage | null;
+}
+
+export interface RepliedMessage {
+  messageId: string;
+  authorId: string;
 }
 
 export type AskTrigger = "mention" | "reply";
@@ -17,14 +22,21 @@ function mentionPattern(botId: string): RegExp {
 }
 
 // Libby answers only when someone means to talk to her: an explicit mention of
-// the bot user, or a reply to one of her messages. @everyone, @here, role
-// mentions and her name in plain text don't count, and bots (her included)
-// are never answered.
-export function askTrigger(message: TriggerMessage, botId: string): AskTrigger | null {
+// the bot user, or a reply to one of her Ask Libby answers, which the handler
+// records as it sends them (isAskAnswer looks one up). A reply to anything
+// else of hers ("can't make it" to a reminder, "thanks!" to a recap link or a
+// refusal) isn't a question. @everyone, @here, role mentions and her name in
+// plain text don't count, and bots (her included) are never answered. The
+// lookup runs only for a reply to her that doesn't mention her.
+export async function askTrigger(
+  message: TriggerMessage,
+  botId: string,
+  isAskAnswer: (messageId: string) => Promise<boolean>,
+): Promise<AskTrigger | null> {
   if (message.authorIsBot || message.authorId === botId) return null;
   if (mentionPattern(botId).test(message.content)) return "mention";
-  if (message.repliedToAuthorId === botId) return "reply";
-  return null;
+  if (message.repliedTo?.authorId !== botId) return null;
+  return (await isAskAnswer(message.repliedTo.messageId)) ? "reply" : null;
 }
 
 // The question without the mention that asked for Libby.
