@@ -11,6 +11,14 @@ export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
   failed: "Libby's on it",
 };
 
+// Whether a campaign has recorded a session, for the DM's Get started
+// checklist. A session still recording or being written up counts: the DM has
+// done the step, and asking them to run /start again would mislead. A failed
+// session doesn't, since Libby has nothing from it to show.
+export function hasRecordedSession(sessions: readonly { status: SessionStatus }[]): boolean {
+  return sessions.some((session) => session.status !== "failed");
+}
+
 // A session's title, or until the recap names it "Session 3 · Dec 18" (just
 // the date when its number is unknown). Used everywhere a session is listed or
 // headed, so an untitled session reads the same in each place.

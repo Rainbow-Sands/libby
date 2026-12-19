@@ -8,6 +8,7 @@ import {
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
 import { getBotInviteUrl } from "$lib/server/discord";
+import { hasRecordedSession } from "$lib/sessions";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
@@ -47,13 +48,15 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     access.isAdmin ||
     campaign.members.some((member) => member.role === "dm" && member.id === locals.user?.id);
 
+  const recorded = hasRecordedSession(campaign.sessions);
+
   return {
     campaign,
     canIngest: access.isMember,
     canManage,
     // The DM's get-started steps, until the campaign is linked and recorded.
-    botInviteUrl:
-      canManage && (!campaign.linked || campaign.sessions.length === 0) ? getBotInviteUrl() : null,
+    botInviteUrl: canManage && (!campaign.linked || !recorded) ? getBotInviteUrl() : null,
+    recorded,
     world: { total: world.length, counts, openQuests },
     characterPages,
   };

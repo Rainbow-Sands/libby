@@ -12,7 +12,7 @@
   const setupSteps = $derived([
     { done: players.length > 0, key: "invite" },
     { done: data.campaign.linked, key: "link" },
-    { done: data.campaign.sessions.length > 0, key: "record" },
+    { done: data.recorded, key: "record" },
   ]);
   const tiles = $derived(
     [

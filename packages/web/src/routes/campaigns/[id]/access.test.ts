@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import type { SessionStatus } from "@rainbot/db";
 import {
   ADMIN,
   CAMPAIGN,
@@ -302,6 +303,42 @@ describe("campaign home", () => {
 
   it("is a 404 for a campaign that doesn't exist, even to an admin", async () => {
     expectRefused(await call(home.load, ADMIN, { params: { id: MISSING_CAMPAIGN } }), 404);
+  });
+});
+
+describe("campaign home: Get started", () => {
+  async function withSessions(statuses: SessionStatus[], linked = true) {
+    const detail = await db.getCampaignDetail(CAMPAIGN);
+    vi.mocked(db.getCampaignDetail).mockResolvedValueOnce({
+      ...detail!,
+      linked,
+      sessions: statuses.map((status, index) => ({
+        id: `session-${index}`,
+        title: null,
+        status,
+        startedAt: new Date("2026-12-18T20:00:00Z"),
+        endedAt: null,
+      })),
+    });
+    const result = await call(home.load, DM);
+    return (result as { value: { recorded: boolean; botInviteUrl: string | null } }).value;
+  }
+
+  it("leaves 'Record a session' open while the only session failed", async () => {
+    const page = await withSessions(["failed"]);
+    expect(page.recorded).toBe(false);
+    // Linked but not yet recorded, so the DM still sees the steps.
+    expect(page.botInviteUrl).not.toBeNull();
+  });
+
+  it("ticks it for a session that finished or is still underway", async () => {
+    expect((await withSessions(["failed", "done"])).recorded).toBe(true);
+    expect((await withSessions(["transcribing"])).recorded).toBe(true);
+  });
+
+  it("hides the steps once the campaign is linked and recorded", async () => {
+    expect((await withSessions(["done"])).botInviteUrl).toBeNull();
+    expect((await withSessions(["done"], false)).botInviteUrl).not.toBeNull();
   });
 });
 
