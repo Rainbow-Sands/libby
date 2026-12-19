@@ -26,6 +26,77 @@ generated session artifacts.
 - A transcription server with the OpenAI audio API (whisper.cpp, optionally behind llama-swap)
 - A local or cloud language model provider (Anthropic, OpenAI, or any OpenAI-compatible server)
 
+## Local development
+
+From a fresh clone to a logged-in browser, with no Discord application and no
+cloud accounts. You need Node.js 24, pnpm 12, and Docker with Compose v2.
+
+```sh
+pnpm install
+pnpm dev:setup
+pnpm --filter @rainbot/web dev
+```
+
+Then open <http://localhost:5173/auth/dev>, type a name, and press **Sign in**.
+
+`pnpm dev:setup` is safe to run again. It:
+
+1. copies `.env.example` to a root `.env` if there is none, with fresh random
+   `SESSION_SECRET` and `SECRETS_KEY`; an existing `.env` is left alone;
+2. starts PostgreSQL 16 and SeaweedFS (S3-compatible storage) from
+   `docker-compose.dev.yml` and waits for both to be healthy;
+3. creates the `S3_BUCKET_AUDIO` and `S3_BUCKET_ARTIFACT` buckets;
+4. runs the Drizzle and pg-boss migrations.
+
+If 5432 or 8333 are already taken, set `LIBBY_DEV_POSTGRES_PORT` and
+`LIBBY_DEV_S3_PORT` in `.env`, and change `DATABASE_URL` and `S3_ENDPOINT` to
+match. The containers belong to the Compose project `libby-dev`, set in
+`docker-compose.dev.yml` and passed with `-p` by the dev scripts; don't set
+`COMPOSE_PROJECT_NAME` in `.env`, which would also rename the production and
+test projects. With your own Postgres and storage, point `.env` at them and run
+`pnpm dev:setup --no-docker`. `pnpm dev:infra:down` stops the containers and
+keeps their data; `docker compose -p libby-dev -f docker-compose.dev.yml down -v`
+also wipes it.
+
+### Dev sign-in
+
+`/auth/dev` signs you in as any local user without Discord, with the same
+signed session cookie a Discord login gets. It can create the user, give them
+an active subscription (so they can create campaigns), and make them a site
+admin (to set up AI providers). Users already in the database are listed to
+sign in as with one click. While it is on, every page shows a "Dev sign-in is
+on" banner.
+
+It is on only when both `NODE_ENV=development` (which `vite dev` sets) and
+`LIBBY_DEV_LOGIN=1` hold at runtime. Otherwise `/auth/dev` answers 404. The
+Docker image's build (`vite build`) compiles it off, since SvelteKit's `dev`
+flag is the constant `false` there; any other way of running the app still
+relies on those two settings. `docker-compose.yml` doesn't pass
+`LIBBY_DEV_LOGIN` on.
+
+### What needs real credentials
+
+| Part                | Runs locally with `.env.example`?         | Needs                                                                  |
+| ------------------- | ----------------------------------------- | ---------------------------------------------------------------------- |
+| Web app             | Yes                                       | Nothing more; sign in at `/auth/dev`                                   |
+| Worker              | Yes (`pnpm --filter @rainbot/worker dev`) | An AI provider set under **Admin › AI providers** to process sessions  |
+| Transcription       | With an OpenAI-compatible audio server    | A whisper.cpp server (optionally behind llama-swap), set as a provider |
+| Discord bot         | No                                        | A real bot token, application ID and a server to record in             |
+| Log in with Discord | No                                        | `DISCORD_APPLICATION_ID` and `DISCORD_CLIENT_SECRET` from a real app   |
+
+To process sessions without Discord, run the worker beside the web app,
+sign in as a site admin, add a provider (any OpenAI-compatible server, such as
+llama-swap or Ollama, works and needs no key), pick the models, then create a
+campaign and upload recordings from its **Ingest audio** page. The worker
+starts with the placeholder `DISCORD_TOKEN`: it uses the token only to post
+session links to the Discord channel a recording started in, and uploaded
+sessions have none.
+
+The Discord bot (`pnpm --filter @rainbot/discord dev`) needs a real
+`DISCORD_TOKEN` and `DISCORD_APPLICATION_ID` (see "Discord bot setup" below)
+and ffmpeg. `pnpm dev` starts every package, the bot included, so with the
+placeholder token run the web app and worker on their own instead.
+
 ## Setup
 
 ```sh
