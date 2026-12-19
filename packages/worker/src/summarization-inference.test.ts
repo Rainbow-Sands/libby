@@ -445,3 +445,21 @@ test("ledger and recap quotes are checked against the transcript when there is o
   expect(recap.markdown).toContain('- The charge. "We ride at dawn!" (Brenna)');
   expect(recap.markdown).toMatch(/^- A vow\.$/m);
 });
+
+test("the ledger and recap read the cast the same way: stand-in GMs, former players and guests", () => {
+  for (const system of [SESSION_LEDGER_SYSTEM, RECAP_SYSTEM]) {
+    // Someone standing in as GM narrates like the GM, even a guest.
+    expect(system).toContain("stands in as GM");
+    expect(system).toMatch(/Guests are not playing:[^\n]*unless they are standing in as GM/);
+    // A player who has left still played then.
+    expect(system).toContain("A former player has since left the campaign but was playing then");
+    // A player without a character is credited by username, not a guessed class.
+    expect(system).toContain("credit their lines and actions to their username alone");
+  }
+});
+
+test("the ledger lists places the party visits even without a proper name", () => {
+  expect(SESSION_LEDGER_SYSTEM).toContain(
+    "including places the party visits or explores, even ones known only by a description",
+  );
+});

@@ -1,10 +1,17 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { EARLIER_TITLES_LIMIT, formatElapsed, parseTranscript } from "@rainbot/db";
+import {
+  EARLIER_TITLES_LIMIT,
+  formatElapsed,
+  formatTranscriptForInference,
+  parseTranscript,
+  type TableMember,
+} from "@rainbot/db";
 import { findQuote, sameName } from "./checks.ts";
 import {
   fixtureSpeakers,
+  fixtureTable,
   fixtureDir,
   fixtureMaterial,
   listFixtures,
@@ -58,6 +65,21 @@ describe.each(listFixtures())("fixture %s", (id) => {
     for (const person of [...fixture.members, ...fixture.guests]) {
       expect(speakers.has(person.userId)).toBe(true);
     }
+  });
+
+  test("a player who has since left is a former player in the cast, not a guest", () => {
+    const player = fixture.members.find((m) => m.role === "player" && m.characterName)!;
+    const table: TableMember[] = fixtureTable(fixture).map((member) =>
+      member.userId === player.userId ? { ...member, role: "former" } : member,
+    );
+
+    const transcript = formatTranscriptForInference(fixture.transcript, table);
+
+    expect(transcript).toContain(
+      `- ${player.username} (former player, played ${player.characterName})`,
+    );
+    expect(transcript).not.toContain(`- ${player.username} (guest`);
+    expect(transcript).not.toContain(`- ${player.username} plays`);
   });
 
   test("expected quotes are in the transcript at their minute marker", () => {

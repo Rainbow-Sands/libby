@@ -5,6 +5,7 @@
 // back or cleared. Pure, so the worker and the eval harness share it.
 
 import {
+  characterCast,
   formatElapsed,
   nameKey,
   parseElapsed,
@@ -12,6 +13,7 @@ import {
   type CampaignCastMember,
   type RecapSections,
   type SessionLedger,
+  type TableMember,
   type Transcript,
 } from "@rainbot/db";
 
@@ -529,18 +531,13 @@ export interface QuoteLine extends MatchableLine {
   username: string;
 }
 
-// Everyone in the campaign, the same shape as @rainbot/db's TableMember
-// (getCampaignTable) once the GM cast legend lands: the GM, players with or
-// without a character, and people who have left but played a character.
-// Anyone else heard is a guest.
-export interface QuoteTableMember {
-  userId: string;
-  username: string;
-  role: "dm" | "player" | "former";
-  characterName: string | null;
-}
+// Everyone in the campaign, as getCampaignTable gives it: the GM, players
+// with or without a character, and people who have left but played a
+// character. Anyone else heard is a guest.
+export type QuoteTableMember = TableMember;
 
-// Until getCampaignTable exists: the players with a character and the GM.
+// The players with a character and the GM, for callers that only have the
+// cast and the GM's id.
 export function quoteTable(
   cast: CampaignCastMember[],
   gmUserId: string | null,
@@ -553,14 +550,9 @@ export function quoteTable(
   ];
 }
 
-// The characters people played, as the cast legend's characterCast(table,
-// { former: true }) gives them: current and former players with one.
-function characterCast(table: QuoteTableMember[]): CampaignCastMember[] {
-  return table.flatMap((member) =>
-    (member.role === "player" || member.role === "former") && member.characterName !== null
-      ? [{ userId: member.userId, username: member.username, characterName: member.characterName }]
-      : [],
-  );
+// The characters people played: current and former players with one.
+function playedCharacters(table: QuoteTableMember[]): CampaignCastMember[] {
+  return characterCast(table, { former: true });
 }
 
 // What a quote is checked against: the transcript's lines with their elapsed
@@ -576,7 +568,7 @@ export interface QuoteSource {
 export const GM_LABEL = "GM";
 
 export function quoteSource(transcript: Transcript, table: QuoteTableMember[]): QuoteSource {
-  const all = transcriptLines(transcript.segments, characterCast(table));
+  const all = transcriptLines(transcript.segments, playedCharacters(table));
   const start = all.length ? new Date(all[0].timestamp).getTime() : NaN;
   const lines = all.map((line) => {
     const ms = new Date(line.timestamp).getTime() - start;
@@ -659,7 +651,7 @@ export function lineSpeaker(line: QuoteLine, credited: string | null, source: Qu
   if (sessionGms(source).has(line.userId)) {
     return said && !namesAny(said, otherNames(source, line.userId)) ? said : GM_LABEL;
   }
-  const own = characterCast(source.table).find((member) => member.userId === line.userId);
+  const own = playedCharacters(source.table).find((member) => member.userId === line.userId);
   if (!own) return line.username;
   if (outOfCharacter(line.text) || (said && nameKey(said) === nameKey(line.username))) {
     return line.username;
