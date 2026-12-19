@@ -316,6 +316,13 @@
       "when": 1797658078137,
       "tag": "0044_recap_link_rebased",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797658346405,
+      "tag": "0045_admin_failures",
+      "breakpoints": true
     }
   ]
 }

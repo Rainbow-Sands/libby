@@ -199,6 +199,12 @@ Creating a campaign takes an admin or a user whose subscription status is
 admin sets the status of each DM who should create campaigns on the
 **Admin** page. Players join campaigns a DM made and need no subscription.
 
+**Admin › Failures** lists sessions in every campaign that failed, finished
+with gaps in the transcript, or stopped making progress, with the reason, the
+raw error and a retry, plus sessions held for the AI settings and any AI
+provider Libby can't reach right now. The header's Admin link shows how many
+no admin has marked handled yet, counting each outage once.
+
 ## Development
 
 ```sh

@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import type { SessionProblem } from "@rainbot/db";
+import { formatDuration, toProblemView } from "./session-problems.ts";
+
+const now = new Date("2026-12-18T20:00:00Z");
+
+function problem(overrides: Partial<SessionProblem>): SessionProblem {
+  return {
+    kind: "failed",
+    runId: "aaaaaaaa-0000-0000-0000-000000000001",
+    runKind: "recording",
+    sessionId: "s1",
+    sessionTitle: "The Drowned Bell",
+    sessionStatus: "failed",
+    sessionStartedAt: new Date("2026-12-18T14:00:00Z"),
+    campaignId: "c1",
+    campaignName: "The Salt Crown",
+    at: new Date("2026-12-18T19:00:00Z"),
+    step: "recapping",
+    error: "Processing exhausted its retry limit: fetch failed",
+    hasTranscript: true,
+    lostClips: 0,
+    failedClips: 0,
+    transcribedClips: 3,
+    missingSeconds: 0,
+    handledAt: null,
+    handledBy: null,
+    ...overrides,
+  };
+}
+
+describe("toProblemView", () => {
+  it("runs the failed clips again first, like the session page", () => {
+    const view = toProblemView(problem({ failedClips: 2, step: "transcribing" }), now);
+    expect(view.retry?.action).toBe("retryFailedTranscriptions");
+    expect(view.retry?.label).toBe("Run again");
+    expect(view.retry?.confirm).toMatch(/Re-transcribe 2 failed clips/);
+    expect(view.step).toBe("Transcribing");
+    expect(view.sessionHref).toBe("/campaigns/c1/sessions/s1");
+  });
+
+  it("reruns the recap from a saved transcript, else transcribes again", () => {
+    expect(toProblemView(problem({}), now).retry?.action).toBe("regenerate");
+    expect(toProblemView(problem({ hasTranscript: false }), now).retry?.action).toBe(
+      "regenerateTranscript",
+    );
+  });
+
+  it("names the kind of run when the failed step wasn't kept", () => {
+    expect(toProblemView(problem({ step: null, runKind: "inference" }), now).step).toBe(
+      "Rewriting the recap",
+    );
+  });
+
+  it("counts a partial transcript's gaps and runs only saved audio again", () => {
+    const lostOnly = toProblemView(
+      problem({ kind: "partial", sessionStatus: "done", lostClips: 2, missingSeconds: 330 }),
+      now,
+    );
+    expect(lostOnly.reason).toBe(
+      "Libby finished this session with 2 gaps in the transcript, about 6 minutes: 2 clips never saved.",
+    );
+    expect(lostOnly.retry).toBeNull();
+    expect(lostOnly.fix).toBeNull();
+    const retryable = toProblemView(
+      problem({ kind: "partial", sessionStatus: "done", lostClips: 1, failedClips: 1 }),
+      now,
+    );
+    expect(retryable.retry?.label).toBe("Run again");
+    expect(retryable.fix?.href).toBe("/admin/ai");
+  });
+
+  it("says how long a stuck run has gone without progress and offers no retry", () => {
+    const stuck = toProblemView(
+      problem({ kind: "stuck", sessionStatus: "summarizing", error: null }),
+      now,
+    );
+    expect(stuck.reason).toBe(
+      "Libby hasn't made progress on this session for 1 hour. The worker may have stopped or lost its job.",
+    );
+    expect(stuck.retry).toBeNull();
+    const recording = toProblemView(
+      problem({ kind: "stuck", step: "recording", at: new Date("2026-12-17T14:00:00Z") }),
+      now,
+    );
+    expect(recording.reason).toMatch(/^Libby has been recording this session for 30 hours\./);
+  });
+});
+
+describe("failed sessions", () => {
+  it("says what to fix in AI providers and offers one Run again for after the fix", () => {
+    for (const [error, fix] of [
+      ["No model is set for Recaps and world. Pick one.", /^Pick a model for recaps\.$/],
+      ["This model's maximum context length is 32768 tokens", /longer context window/],
+      ["No object generated: response did not match schema", /Switch the recaps model/],
+    ] as const) {
+      const view = toProblemView(problem({ error }), now);
+      expect(view.fix).toEqual({
+        text: expect.stringMatching(fix),
+        href: "/admin/ai",
+        label: "AI providers",
+      });
+      expect(view.retry).toMatchObject({ action: "regenerate", label: "Run again" });
+      // The fix is a link in the reason, not a hold's "Fix in AI providers".
+      expect(view.fixHref).toBeNull();
+    }
+  });
+
+  it("never labels an action as a plain retry", () => {
+    const views = [
+      problem({}),
+      problem({ hasTranscript: false }),
+      problem({ failedClips: 1 }),
+      problem({ error: "Audio file not found", hasTranscript: false, lostClips: 2 }),
+      problem({ kind: "partial", sessionStatus: "done", failedClips: 1 }),
+    ].map((p) => toProblemView(p, now));
+    for (const view of views) {
+      expect(["Run again", "Finish without lost clips"]).toContain(view.retry?.label);
+    }
+  });
+
+  it("finishes a session that lost audio without the lost clips", () => {
+    const view = toProblemView(
+      problem({ error: "Audio file not found", hasTranscript: false, lostClips: 2 }),
+      now,
+    );
+    expect(view.retry).toMatchObject({
+      action: "retryFailedTranscriptions",
+      label: "Finish without lost clips",
+    });
+    expect(view.fixHref).toBeNull();
+  });
+
+  it("offers nothing when none of the audio was saved", () => {
+    const view = toProblemView(
+      problem({
+        error: "No clip could be transcribed",
+        hasTranscript: false,
+        lostClips: 4,
+        transcribedClips: 0,
+      }),
+      now,
+    );
+    expect(view.retry).toBeNull();
+  });
+});
+
+describe("formatDuration", () => {
+  it("rounds to minutes and splits hours", () => {
+    expect(formatDuration(20)).toBe("under a minute");
+    expect(formatDuration(90)).toBe("2 minutes");
+    expect(formatDuration(3 * 3600 + 25 * 60)).toBe("3h 25m");
+  });
+});

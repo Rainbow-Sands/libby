@@ -1,0 +1,606 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => ({
+  SESSION_PROBLEM_KINDS: ["failed", "partial", "stuck"],
+  isAdmin: vi.fn(),
+  // As in @rainbot/db's domain.ts.
+  aiHeldJob: (reason: string) => reason.split("_")[0],
+  isAiOutageWait: (reason: string | null) => reason?.endsWith("_unreachable") ?? false,
+  isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
+  // The real rule, without its staleness (tested in @rainbot/db).
+  isAiBusyHolding: (busy: { heldSince: Date | null }) => busy.heldSince !== null,
+  listAiAssignments: vi.fn(),
+  listAiBusy: vi.fn(),
+  listAiOutages: vi.fn(),
+  listAiSettingsWaits: vi.fn(),
+  listFailedWorldUpdates: vi.fn(),
+  listHandledWorldUpdates: vi.fn(),
+  listSessionProblems: vi.fn(),
+  markSessionProblemHandled: vi.fn(),
+  markWorldUpdateHandled: vi.fn(),
+  reopenSessionProblem: vi.fn(),
+  reopenWorldUpdate: vi.fn(),
+}));
+const worker = vi.hoisted(() => ({ requestWorldUpdateRetry: vi.fn() }));
+
+vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/worker", () => worker);
+
+const { actions, load } = await import("./+page.server.ts");
+
+const ADMIN = "user-admin";
+const DM = "user-dm";
+const RUN = "aaaaaaaa-0000-0000-0000-000000000001";
+
+function event(userId: string | null, form: Record<string, string> = {}, search = "") {
+  return {
+    locals: { user: userId ? { id: userId } : null },
+    url: new URL(`http://localhost/admin/failures${search}`),
+    request: new Request("http://localhost/admin/failures", {
+      method: "POST",
+      body: new URLSearchParams(form),
+    }),
+  } as never;
+}
+
+async function outcome(run: () => unknown): Promise<{ status: number; location?: string }> {
+  try {
+    const result = (await run()) as { status?: number } | undefined;
+    return { status: result?.status ?? 200 };
+  } catch (thrown) {
+    const { status, location } = thrown as { status: number; location?: string };
+    return { status, location };
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  // Site admin is the only thing that counts; campaign roles never do.
+  db.isAdmin.mockImplementation(async (userId: string) => userId === ADMIN);
+  db.listSessionProblems.mockResolvedValue([]);
+  db.listAiSettingsWaits.mockResolvedValue([]);
+  db.listAiOutages.mockResolvedValue([]);
+  db.listAiBusy.mockResolvedValue([]);
+  db.listAiAssignments.mockResolvedValue([]);
+  db.listFailedWorldUpdates.mockResolvedValue([]);
+  db.listHandledWorldUpdates.mockResolvedValue([]);
+});
+
+describe("admin failures page", () => {
+  it("sends a signed-out visitor to sign in and refuses a campaign's DM", async () => {
+    expect((await outcome(() => load(event(null)))).status).toBe(303);
+    expect((await outcome(() => load(event(DM)))).status).toBe(403);
+    expect(db.listSessionProblems).not.toHaveBeenCalled();
+    expect(db.listAiSettingsWaits).not.toHaveBeenCalled();
+  });
+
+  it("refuses to mark or reopen a problem for anyone but a site admin", async () => {
+    const form = { runId: RUN, kind: "failed" };
+    expect((await outcome(() => actions.handle(event(DM, form)))).status).toBe(403);
+    expect((await outcome(() => actions.reopen(event(null, form)))).status).toBe(401);
+    expect(db.markSessionProblemHandled).not.toHaveBeenCalled();
+    expect(db.reopenSessionProblem).not.toHaveBeenCalled();
+  });
+
+  it("marks a problem handled by the admin and reopens it", async () => {
+    await actions.handle(event(ADMIN, { runId: RUN, kind: "partial" }));
+    expect(db.markSessionProblemHandled).toHaveBeenCalledWith(RUN, "partial", ADMIN);
+    await actions.reopen(event(ADMIN, { runId: RUN, kind: "partial" }));
+    expect(db.reopenSessionProblem).toHaveBeenCalledWith(RUN, "partial");
+  });
+
+  it("rejects an unknown kind", async () => {
+    const result = await outcome(() => actions.handle(event(ADMIN, { runId: RUN, kind: "x" })));
+    expect(result.status).toBe(400);
+  });
+
+  it("lists open problems by default and handled ones on request", async () => {
+    const base = {
+      runId: RUN,
+      runKind: "recording",
+      sessionId: "s1",
+      sessionTitle: "A",
+      sessionStatus: "failed",
+      sessionStartedAt: new Date(),
+      campaignId: "c1",
+      campaignName: "C",
+      at: new Date(),
+      step: "recapping",
+      error: null,
+      hasTranscript: true,
+      lostClips: 0,
+      failedClips: 0,
+      transcribedClips: 0,
+      missingSeconds: 0,
+      handledBy: null,
+    };
+    db.listSessionProblems.mockResolvedValue([
+      { ...base, kind: "failed", handledAt: null },
+      { ...base, kind: "stuck", handledAt: new Date() },
+    ]);
+    const open = (await load(event(ADMIN))) as { problems: { kind: string }[]; counts: unknown };
+    expect(open.problems.map((p) => p.kind)).toEqual(["failed"]);
+    expect(open.counts).toEqual({ open: 1, handled: 1, all: 2 });
+    const handled = (await load(event(ADMIN, {}, "?show=handled"))) as {
+      problems: { kind: string }[];
+    };
+    expect(handled.problems.map((p) => p.kind)).toEqual(["stuck"]);
+  });
+});
+
+describe("sessions on hold for the AI settings", () => {
+  const wait = {
+    stage: "run",
+    sessionId: "s2",
+    sessionTitle: null,
+    sessionStatus: "transcribing",
+    sessionStartedAt: new Date("2026-12-18T01:00:00Z"),
+    campaignId: "c1",
+    campaignName: "C",
+    reason: "transcription_refused",
+    cause: "settings",
+    detail: "Provider Whisper (whisper-1) answered 401: invalid key",
+    since: new Date("2026-12-18T02:00:00Z"),
+  };
+
+  it("lists each held session once, with the fix in AI providers and no Mark handled", async () => {
+    db.listAiSettingsWaits.mockResolvedValue([
+      { ...wait, stage: "world", reason: "recaps_no_model" },
+      wait,
+    ]);
+    const page = (await load(event(ADMIN))) as {
+      problems: { kind: string; reason: string; fixHref: string | null; retry: unknown }[];
+      counts: { open: number };
+    };
+    expect(page.problems).toHaveLength(1);
+    expect(page.problems[0]).toMatchObject({
+      kind: "on-hold",
+      fixHref: "/admin/ai",
+      retry: null,
+      reason: expect.stringMatching(/^Libby can't transcribe this session yet/),
+    });
+    expect(page.counts.open).toBe(1);
+  });
+
+  it("gives no run-again control to anything Libby resumes by herself", async () => {
+    db.listAiSettingsWaits.mockResolvedValue([
+      wait,
+      { ...wait, sessionId: "s3", reason: "transcription_unreachable", cause: "outage" },
+    ]);
+    const page = (await load(event(ADMIN))) as {
+      problems: { retry: unknown; worldRetry: boolean; fix: unknown }[];
+      outages: { held: Record<string, unknown>[] };
+    };
+    for (const view of page.problems) {
+      expect(view).toMatchObject({ retry: null, worldRetry: false, fix: null });
+    }
+    // Outage holds are listed by name only.
+    expect(page.outages.held).toHaveLength(1);
+    for (const hold of page.outages.held) {
+      expect(Object.keys(hold)).not.toEqual(expect.arrayContaining(["retry"]));
+    }
+  });
+
+  it("leaves out a held session that is already listed as failed", async () => {
+    db.listSessionProblems.mockResolvedValue([
+      {
+        kind: "failed",
+        runId: RUN,
+        runKind: "recording",
+        sessionId: "s2",
+        sessionTitle: null,
+        sessionStatus: "failed",
+        sessionStartedAt: new Date(),
+        campaignId: "c1",
+        campaignName: "C",
+        at: new Date(),
+        step: "recapping",
+        error: null,
+        hasTranscript: true,
+        lostClips: 0,
+        failedClips: 0,
+        transcribedClips: 0,
+        missingSeconds: 0,
+        handledAt: null,
+        handledBy: null,
+      },
+    ]);
+    db.listAiSettingsWaits.mockResolvedValue([
+      { ...wait, stage: "world", reason: "recaps_no_model" },
+    ]);
+    const page = (await load(event(ADMIN))) as { problems: { kind: string }[] };
+    expect(page.problems.map((p) => p.kind)).toEqual(["failed"]);
+  });
+
+  function failedProblem(kind: "failed" | "stuck", sessionId: string) {
+    return {
+      kind,
+      runId: RUN,
+      runKind: "recording",
+      sessionId,
+      sessionTitle: null,
+      sessionStatus: kind === "failed" ? "failed" : "transcribing",
+      sessionStartedAt: new Date(),
+      campaignId: "c1",
+      campaignName: "C",
+      at: new Date(),
+      step: "transcribing",
+      error: null,
+      hasTranscript: false,
+      lostClips: 0,
+      failedClips: 0,
+      transcribedClips: 0,
+      missingSeconds: 0,
+      handledAt: null,
+      handledBy: null,
+    };
+  }
+
+  const outage = {
+    providerId: "p1",
+    job: "transcription",
+    providerName: "Home GPU",
+    baseUrl: "http://10.0.0.2:8080/v1",
+    error: "connect ECONNREFUSED 10.0.0.2:8080",
+    startedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
+    probes: 6,
+    nextProbeAt: new Date(Date.now() + 5 * 60 * 1000),
+    probeStartedAt: null,
+    answeredAt: null,
+  };
+  const outageWait = {
+    ...wait,
+    sessionId: "s3",
+    reason: "transcription_unreachable",
+    cause: "outage",
+    detail: "connect ECONNREFUSED 10.0.0.2:8080",
+  };
+
+  it("shows an outage on its own, beside a settings hold, with no fix in AI providers", async () => {
+    db.listAiOutages.mockResolvedValue([outage]);
+    db.listAiSettingsWaits.mockResolvedValue([wait, outageWait]);
+    db.listAiAssignments.mockResolvedValue([
+      { campaignId: null, job: "transcription", providerId: "p1", model: "whisper" },
+    ]);
+    const page = (await load(event(ADMIN))) as {
+      problems: { kind: string; sessionId: string; fixHref: string | null }[];
+      outages: {
+        outages: { providerName: string; startedAt: Date; reason: string; nextCheck: unknown }[];
+        held: { sessionTitle: string; step: string }[];
+      };
+      counts: { open: number; all: number };
+    };
+    // The settings hold keeps its fix button; the outage-held session is not
+    // among the problems.
+    expect(page.problems).toEqual([
+      expect.objectContaining({ kind: "on-hold", sessionId: "s2", fixHref: "/admin/ai" }),
+    ]);
+    expect(page.outages.outages).toEqual([
+      expect.objectContaining({ providerName: "Home GPU", startedAt: outage.startedAt }),
+    ]);
+    expect(page.outages.outages[0]!.reason).toMatch(/picks it back up/);
+    // Read the way the admin AI page reads it (describeAiOutages).
+    expect(page.outages.outages[0]).toMatchObject({
+      nextCheck: { kind: "at", at: outage.nextProbeAt },
+      held: [{ job: "transcription", sessions: 1 }],
+    });
+    expect(page.outages.outages[0]).not.toHaveProperty("fixHref");
+    expect(page.outages.held).toEqual([expect.objectContaining({ step: "Transcribing" })]);
+    // One for the settings hold, one for the outage: the session held behind
+    // the outage adds nothing.
+    expect(page.counts).toMatchObject({ open: 2, all: 2 });
+  });
+
+  it("gives a provider down for two jobs one entry per job, each counted once", async () => {
+    db.listAiOutages.mockResolvedValue([outage, { ...outage, job: "recaps" }]);
+    db.listAiSettingsWaits.mockResolvedValue([
+      outageWait,
+      { ...outageWait, sessionId: "s4", reason: "recaps_unreachable" },
+      { ...outageWait, sessionId: "s5", reason: "recaps_unreachable" },
+    ]);
+    db.listAiAssignments.mockResolvedValue([
+      { campaignId: null, job: "transcription", providerId: "p1", model: "whisper" },
+      { campaignId: null, job: "recaps", providerId: "p1", model: "qwen" },
+    ]);
+    const page = (await load(event(ADMIN))) as {
+      outages: { outages: { key: string; job: string; held: unknown[] }[]; held: unknown[] };
+      counts: { open: number };
+    };
+    expect(page.outages.outages.map((o) => [o.key, o.held])).toEqual([
+      ["outage:p1:transcription", [{ job: "transcription", sessions: 1 }]],
+      ["outage:p1:recaps", [{ job: "recaps", sessions: 2 }]],
+    ]);
+    expect(page.outages.held).toHaveLength(3);
+    // One per provider and job; the held sessions add nothing.
+    expect(page.counts.open).toBe(2);
+  });
+
+  it("never lists a failed or stuck session under an outage", async () => {
+    db.listAiOutages.mockResolvedValue([outage]);
+    db.listSessionProblems.mockResolvedValue([
+      failedProblem("failed", "s3"),
+      failedProblem("stuck", "s4"),
+    ]);
+    db.listAiSettingsWaits.mockResolvedValue([
+      { ...outageWait, stage: "world", reason: "recaps_unreachable" },
+      { ...outageWait, sessionId: "s4" },
+      { ...wait, sessionId: "s4" },
+    ]);
+    const page = (await load(event(ADMIN))) as {
+      problems: { kind: string; sessionId: string }[];
+      outages: { held: unknown[] };
+      counts: { open: number };
+    };
+    expect(page.problems.map((p) => [p.kind, p.sessionId]).toSorted()).toEqual([
+      ["failed", "s3"],
+      ["stuck", "s4"],
+    ]);
+    expect(page.outages.held).toEqual([]);
+    expect(page.counts.open).toBe(3);
+  });
+
+  const busyProvider = {
+    providerId: "p2",
+    job: "recaps",
+    providerName: "Local llama",
+    baseUrl: "http://10.0.0.3:8080/v1",
+    error: "Local llama / qwen is busy (429): Too Many Requests",
+    strikes: 2,
+    holds: 3,
+    lastRejectedAt: new Date(Date.now() - 60 * 1000),
+    heldSince: new Date(Date.now() - 20 * 60 * 1000),
+    busyUntil: new Date(Date.now() + 60 * 1000),
+    releaseAt: null,
+    queuedUntil: null,
+  };
+  const busyWait = {
+    ...wait,
+    sessionId: "s5",
+    stage: "run",
+    reason: "recaps_busy",
+    cause: "busy",
+    detail: busyProvider.error,
+  };
+  type BusyPage = {
+    problems: { kind: string; sessionId: string; retry: unknown }[];
+    outages: {
+      outages: unknown[];
+      held: { key: string }[];
+      busy: {
+        providerName: string;
+        since: Date;
+        reason: string;
+        nextRequestAt: Date | null;
+        held: { job: string; sessions: number }[];
+      }[];
+      busyHeld: { key: string; step: string }[];
+    };
+    counts: { open: number; all: number };
+  };
+
+  it("shows a busy provider on its own, with the sessions it holds and no action", async () => {
+    db.listAiBusy.mockResolvedValue([
+      busyProvider,
+      // A single strike holds nothing and isn't listed.
+      { ...busyProvider, providerId: "p3", heldSince: null, busyUntil: null },
+    ]);
+    db.listAiOutages.mockResolvedValue([outage]);
+    db.listAiSettingsWaits.mockResolvedValue([wait, outageWait, busyWait]);
+    db.listAiAssignments.mockResolvedValue([
+      { campaignId: null, job: "transcription", providerId: "p1", model: "whisper" },
+      { campaignId: null, job: "recaps", providerId: "p2", model: "qwen" },
+    ]);
+    const page = (await load(event(ADMIN))) as BusyPage;
+    // Only the settings hold is a problem; the busy-held session is listed
+    // under the busy provider, with nothing to click.
+    expect(page.problems).toEqual([expect.objectContaining({ kind: "on-hold", sessionId: "s2" })]);
+    expect(page.outages.busy).toEqual([
+      expect.objectContaining({
+        providerName: "Local llama",
+        since: busyProvider.heldSince,
+        nextRequestAt: busyProvider.busyUntil,
+        held: [{ job: "recaps", sessions: 1 }],
+      }),
+    ]);
+    expect(page.outages.busy[0]!.reason).toMatch(
+      /^This provider has been too busy to take more of Libby's requests for 20 minutes\. .*as soon as the provider has room\.$/,
+    );
+    expect(page.outages.busy[0]).not.toHaveProperty("retry");
+    expect(page.outages.busy[0]).not.toHaveProperty("fixHref");
+    expect(page.outages.busyHeld).toEqual([
+      expect.objectContaining({ key: "busy-hold:run:s5", step: "Writing the recap" }),
+    ]);
+    expect(page.outages.held.map((hold) => hold.key)).toEqual(["outage-hold:run:s3"]);
+    // The settings hold, the outage and the busy provider, once each.
+    expect(page.counts).toMatchObject({ open: 3, all: 3 });
+  });
+
+  it("never lists a failed or stuck session under a busy provider", async () => {
+    db.listAiBusy.mockResolvedValue([busyProvider]);
+    db.listSessionProblems.mockResolvedValue([failedProblem("stuck", "s5")]);
+    db.listAiSettingsWaits.mockResolvedValue([busyWait]);
+    const page = (await load(event(ADMIN))) as BusyPage;
+    expect(page.problems.map((p) => [p.kind, p.sessionId])).toEqual([["stuck", "s5"]]);
+    expect(page.outages.busyHeld).toEqual([]);
+    // The stuck run and the busy provider.
+    expect(page.counts.open).toBe(2);
+  });
+
+  it("shows no outage on the handled view", async () => {
+    db.listAiOutages.mockResolvedValue([outage]);
+    db.listAiBusy.mockResolvedValue([busyProvider]);
+    const page = (await load(event(ADMIN, {}, "?show=handled"))) as {
+      outages: { outages: unknown[]; busy: unknown[] };
+      counts: { open: number; handled: number };
+    };
+    expect(page.outages.outages).toEqual([]);
+    expect(page.outages.busy).toEqual([]);
+    expect(page.counts).toMatchObject({ open: 2, handled: 0 });
+  });
+});
+
+describe("failed world updates", () => {
+  const update = {
+    sessionId: "manual-1797647341029-4d155592",
+    sessionTitle: null,
+    sessionStartedAt: new Date("2026-12-10T15:00:00Z"),
+    campaignId: "c1",
+    campaignName: "The Salt Crown",
+    error: "AI_NoObjectGeneratedError: No object generated: response did not match schema.",
+    attempts: 13,
+    failedAt: new Date("2026-12-11T02:00:00Z"),
+    retry: "available",
+  };
+  type View = {
+    key: string;
+    kind: string;
+    sessionTitle: string;
+    reason: string;
+    step: string;
+    worldRetry: boolean;
+    fixHref: string | null;
+    fix: { text: string; href: string | null } | null;
+    handledBy: string | null;
+  };
+  type Data = { problems: View[]; counts: Record<string, number> };
+
+  it("lists one as its own kind, named like everywhere else, with a retry only when it can work", async () => {
+    db.listFailedWorldUpdates.mockResolvedValue([
+      update,
+      {
+        ...update,
+        sessionId: "s-later",
+        sessionTitle: "The Drowned Bell",
+        retry: "later-sessions",
+      },
+      { ...update, sessionId: "s-unfinished", sessionTitle: "Ashes", retry: "session-unfinished" },
+    ]);
+    const data = (await load(event(ADMIN))) as Data;
+    const byKey = new Map(data.problems.map((view) => [view.key, view]));
+    const available = byKey.get(`world:${update.sessionId}`)!;
+    expect(available).toMatchObject({
+      kind: "world",
+      sessionTitle: "Dec 10",
+      step: "Updating the world",
+      worldRetry: true,
+      fixHref: null,
+    });
+    expect(available.reason).toMatch(
+      /^Libby gave up adding this session to the world after 13 attempts\. Libby couldn't use the AI model's answer\./,
+    );
+    expect(available.fix).toMatchObject({ href: "/admin/ai" });
+
+    const later = byKey.get("world:s-later")!;
+    expect(later.worldRetry).toBe(false);
+    expect(later.fix).toBeNull();
+    expect(later.reason).toMatch(/later session .* has been added to the world/);
+    expect(later.reason).toMatch(/Only rebuilding the world from this session can add it\./);
+
+    const unfinished = byKey.get("world:s-unfinished")!;
+    expect(unfinished.worldRetry).toBe(false);
+    expect(unfinished.reason).toMatch(/Libby is regenerating it, or it failed\./);
+
+    expect(data.counts).toEqual({ open: 3, handled: 0, all: 3 });
+  });
+
+  it("lists it beside a failure of the same session's run", async () => {
+    db.listFailedWorldUpdates.mockResolvedValue([{ ...update, sessionId: "s1" }]);
+    db.listSessionProblems.mockResolvedValue([
+      {
+        kind: "stuck",
+        runId: RUN,
+        runKind: "inference",
+        sessionId: "s1",
+        sessionTitle: "A",
+        sessionStatus: "summarizing",
+        sessionStartedAt: new Date(),
+        campaignId: "c1",
+        campaignName: "C",
+        at: new Date(),
+        step: "recapping",
+        error: null,
+        hasTranscript: true,
+        lostClips: 0,
+        failedClips: 0,
+        transcribedClips: 0,
+        missingSeconds: 0,
+        handledAt: null,
+        handledBy: null,
+      },
+    ]);
+    const data = (await load(event(ADMIN))) as Data;
+    expect(data.problems.map((view) => view.key).toSorted()).toEqual([`stuck:${RUN}`, "world:s1"]);
+    expect(data.counts.open).toBe(2);
+  });
+
+  it("moves one an admin marked handled to the handled view", async () => {
+    db.listFailedWorldUpdates.mockResolvedValue([update]);
+    db.listHandledWorldUpdates.mockResolvedValue([
+      { sessionId: update.sessionId, handledAt: new Date(), handledBy: "Mira" },
+    ]);
+    const open = (await load(event(ADMIN))) as Data;
+    expect(open.problems).toEqual([]);
+    expect(open.counts).toEqual({ open: 0, handled: 1, all: 1 });
+    const handled = (await load(event(ADMIN, {}, "?show=handled"))) as Data;
+    expect(handled.problems.map((view) => [view.key, view.handledBy])).toEqual([
+      [`world:${update.sessionId}`, "Mira"],
+    ]);
+  });
+
+  it("marks one handled and reopens it by session", async () => {
+    const form = { kind: "world", sessionId: update.sessionId };
+    expect(await actions.handle(event(ADMIN, form))).toEqual({
+      handled: `world:${update.sessionId}`,
+    });
+    expect(db.markWorldUpdateHandled).toHaveBeenCalledWith(update.sessionId, ADMIN);
+    await actions.reopen(event(ADMIN, form));
+    expect(db.reopenWorldUpdate).toHaveBeenCalledWith(update.sessionId);
+    expect(db.markSessionProblemHandled).not.toHaveBeenCalled();
+    const bad = await outcome(() =>
+      actions.handle(event(ADMIN, { kind: "world", sessionId: "../x" })),
+    );
+    expect(bad.status).toBe(400);
+  });
+
+  it("lets only a site admin retry one, or mark it handled", async () => {
+    const form = { kind: "world", sessionId: update.sessionId };
+    expect((await outcome(() => actions.retryWorldUpdate(event(DM, form)))).status).toBe(403);
+    expect((await outcome(() => actions.retryWorldUpdate(event(null, form)))).status).toBe(401);
+    expect((await outcome(() => actions.handle(event(DM, form)))).status).toBe(403);
+    expect((await outcome(() => actions.reopen(event(DM, form)))).status).toBe(403);
+    expect(worker.requestWorldUpdateRetry).not.toHaveBeenCalled();
+    expect(db.markWorldUpdateHandled).not.toHaveBeenCalled();
+    expect(db.reopenWorldUpdate).not.toHaveBeenCalled();
+  });
+
+  it("says what happened for every result of a retry", async () => {
+    const form = { sessionId: update.sessionId };
+    worker.requestWorldUpdateRetry.mockResolvedValueOnce({ kind: "queued", campaignId: "c1" });
+    expect(await actions.retryWorldUpdate(event(ADMIN, form))).toMatchObject({
+      worldRetried: update.sessionId,
+      notice: expect.stringMatching(/^Libby put the world update back in line\./),
+    });
+    expect(worker.requestWorldUpdateRetry).toHaveBeenCalledWith(update.sessionId);
+
+    const refusals = {
+      "later-sessions": /Only rebuilding the world from this session can add it\./,
+      "session-unfinished":
+        /A regeneration that finishes puts the world update back in line by itself\./,
+      "not-failed": /isn't failed any more/,
+    };
+    for (const [kind, message] of Object.entries(refusals)) {
+      worker.requestWorldUpdateRetry.mockResolvedValueOnce({ kind });
+      const result = (await actions.retryWorldUpdate(event(ADMIN, form))) as {
+        status: number;
+        data: { message: string };
+      };
+      expect(result.status).toBe(409);
+      expect(result.data.message).toMatch(message);
+    }
+
+    const bad = (await actions.retryWorldUpdate(event(ADMIN, { sessionId: "" }))) as {
+      status: number;
+    };
+    expect(bad.status).toBe(400);
+  });
+});

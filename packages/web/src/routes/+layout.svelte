@@ -56,7 +56,16 @@
         >
       {/if}
       {#if data.isAdmin}
-        <a class="navlink" href="/admin">Admin</a>
+        <a
+          class="navlink"
+          href={data.openFailures > 0 ? "/admin/failures" : "/admin"}
+          aria-label={data.openFailures > 0
+            ? `Admin, ${data.openFailures} unhandled ${data.openFailures === 1 ? "failure" : "failures"}`
+            : undefined}
+          >Admin{#if data.openFailures > 0}<span class="count" aria-hidden="true"
+              >{data.openFailures}</span
+            >{/if}</a
+        >
       {/if}
       {#if data.user}
         <span class="who">{data.user.username}</span>
@@ -176,6 +185,22 @@
     font-size: 0.85rem;
     letter-spacing: 0.05em;
     text-transform: uppercase;
+  }
+  .count {
+    display: inline-block;
+    min-width: 1.35em;
+    margin-left: 0.35em;
+    padding: 0 0.35em;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fbf4e3;
+    font-family: var(--font-body);
+    font-size: 0.8em;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: 0;
+    text-align: center;
+    vertical-align: 0.1em;
   }
   .navlink,
   .ask,

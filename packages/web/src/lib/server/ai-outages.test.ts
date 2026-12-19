@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AiAssignment, AiOutageSummary, AiSettingsWait } from "@rainbot/db";
-import { describeAiOutages } from "./ai-outages.ts";
+import type { AiAssignment, AiBusySummary, AiOutageSummary, AiSettingsWait } from "@rainbot/db";
+import { describeAiBusy, describeAiOutages } from "./ai-outages.ts";
 
 const GPU = "11111111-1111-4111-8111-111111111111";
 const CLOUD = "22222222-2222-4222-8222-222222222222";
@@ -44,10 +44,16 @@ function wait(reason: AiSettingsWait["reason"], campaignId = HARBOUR): AiSetting
     stage: "run",
     sessionId: crypto.randomUUID(),
     sessionTitle: null,
+    sessionStatus: "transcribing",
+    sessionStartedAt: startedAt,
     campaignId,
     campaignName: "",
     reason,
-    cause: reason.endsWith("_unreachable") ? "outage" : "settings",
+    cause: reason.endsWith("_unreachable")
+      ? "outage"
+      : reason.endsWith("_busy")
+        ? "busy"
+        : "settings",
     detail: null,
     since: startedAt,
   };
@@ -148,6 +154,57 @@ describe("describeAiOutages", () => {
     expect(views.map((view) => view.held)).toEqual([
       [{ job: "recaps", sessions: 1 }],
       [{ job: "diarization", sessions: 2 }],
+    ]);
+  });
+});
+
+describe("describeAiBusy", () => {
+  const now = new Date("2026-12-18T20:30:00Z");
+  const busy: AiBusySummary = {
+    providerId: GPU,
+    job: "recaps",
+    providerName: "Home GPU",
+    baseUrl: "http://gpu.local/v1",
+    error: "429 Too Many Requests",
+    strikes: 2,
+    holds: 1,
+    lastRejectedAt: new Date("2026-12-18T20:29:00Z"),
+    heldSince: new Date("2026-12-18T20:10:00Z"),
+    busyUntil: new Date("2026-12-18T20:31:00Z"),
+    releaseAt: null,
+    queuedUntil: null,
+  };
+
+  it("gives one entry per busy provider and job, each with its own held sessions", () => {
+    const views = describeAiBusy(
+      [
+        busy,
+        { ...busy, job: "diarization" },
+        // A single strike holds nothing and isn't listed.
+        { ...busy, providerId: CLOUD, heldSince: null, busyUntil: null },
+      ],
+      [assign("diarization", GPU), assign("recaps", GPU)],
+      [
+        wait("diarization_busy"),
+        wait("recaps_busy"),
+        wait("recaps_busy"),
+        wait("recaps_unreachable"),
+      ],
+      now,
+    );
+    expect(views).toEqual([
+      expect.objectContaining({
+        providerId: GPU,
+        job: "recaps",
+        since: busy.heldSince,
+        nextRequestAt: busy.busyUntil,
+        held: [{ job: "recaps", sessions: 2 }],
+      }),
+      expect.objectContaining({
+        providerId: GPU,
+        job: "diarization",
+        held: [{ job: "diarization", sessions: 1 }],
+      }),
     ]);
   });
 });

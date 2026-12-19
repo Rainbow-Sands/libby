@@ -33,6 +33,23 @@
 <Breadcrumbs items={[{ label: "Admin", href: "/admin" }, { label: "Members" }]} />
 <AdminTabs current="members" />
 
+{#if data.openFailures > 0}
+  <a class="alert" href="/admin/failures">
+    <span class="alert-count">{data.openFailures}</span>
+    <span>
+      <strong
+        >{data.openFailures === 1
+          ? "1 session needs a look"
+          : `${data.openFailures} sessions need a look`}</strong
+      >
+      <span class="muted"
+        >Libby couldn't finish them, left gaps in a transcript, or stopped making progress.</span
+      >
+    </span>
+    <span class="alert-go" aria-hidden="true">Review →</span>
+  </a>
+{/if}
+
 <div class="panel">
   <h1>Members</h1>
   <p class="muted">
@@ -143,6 +160,55 @@
 </div>
 
 <style>
+  .alert {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    margin: 0 0 1.25rem;
+    padding: 0.8rem 1rem;
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-left: 4px solid var(--accent);
+    border-radius: 6px;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .alert:hover {
+    border-color: var(--gold);
+    border-left-color: var(--accent-bright);
+    text-decoration: none;
+  }
+  .alert strong {
+    display: block;
+    font-family: var(--font-display);
+    font-size: 1rem;
+  }
+  .alert-count {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fbf4e3;
+    font-weight: 600;
+    font-size: 1.05rem;
+  }
+  .alert-go {
+    margin-left: auto;
+    flex: none;
+    font-family: var(--font-display);
+    font-size: 0.8rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--link);
+  }
+  @container (max-width: 560px) {
+    .alert-go {
+      display: none;
+    }
+  }
   .table {
     overflow-x: auto;
     margin-top: 1rem;

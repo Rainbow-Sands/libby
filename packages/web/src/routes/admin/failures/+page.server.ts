@@ -1,0 +1,151 @@
+import { fail } from "@sveltejs/kit";
+import {
+  SESSION_PROBLEM_KINDS,
+  listAiAssignments,
+  listAiBusy,
+  listAiOutages,
+  listAiSettingsWaits,
+  listFailedWorldUpdates,
+  listHandledWorldUpdates,
+  listSessionProblems,
+  markSessionProblemHandled,
+  markWorldUpdateHandled,
+  reopenSessionProblem,
+  reopenWorldUpdate,
+  type SessionProblemKind,
+} from "@rainbot/db";
+import { requestWorldUpdateRetry } from "@rainbot/worker";
+import { requireAdmin, requireAdminPage } from "$lib/server/admin";
+import { describeAiBusy, describeAiOutages } from "$lib/server/ai-outages";
+import { NO_OUTAGES, toFailureViews, toOutageViews } from "$lib/server/session-problems";
+import type { Actions, PageServerLoad } from "./$types";
+
+const VIEWS = ["open", "handled", "all"] as const;
+type View = (typeof VIEWS)[number];
+
+export const load: PageServerLoad = async ({ locals, url }) => {
+  await requireAdminPage(locals.user, url);
+  const requested = url.searchParams.get("show");
+  const view: View = VIEWS.includes(requested as View) ? (requested as View) : "open";
+  const now = new Date();
+  const [
+    sessionProblems,
+    waits,
+    aiOutages,
+    aiBusy,
+    assignments,
+    failedWorldUpdates,
+    handledWorldUpdates,
+  ] = await Promise.all([
+    listSessionProblems(),
+    listAiSettingsWaits(),
+    listAiOutages(),
+    listAiBusy(),
+    listAiAssignments(),
+    listFailedWorldUpdates(),
+    listHandledWorldUpdates(),
+  ]);
+  const problems = toFailureViews(sessionProblems, waits, now, {
+    failed: failedWorldUpdates,
+    handled: handledWorldUpdates,
+  });
+  // Outages and busy providers are listed apart from the problems, each
+  // counted once, the way the header's badge counts them
+  // (countOpenSessionProblems). They clear themselves, so they are never
+  // handled.
+  const outages = toOutageViews(
+    describeAiOutages(aiOutages, assignments, waits),
+    sessionProblems,
+    waits,
+    now,
+    describeAiBusy(aiBusy, assignments, waits, now),
+  );
+  const providers = outages.outages.length + outages.busy.length;
+  const open = problems.filter((problem) => !problem.handledAt);
+  const handled = problems.filter((problem) => problem.handledAt);
+  return {
+    view,
+    counts: {
+      open: open.length + providers,
+      handled: handled.length,
+      all: problems.length + providers,
+    },
+    problems: view === "open" ? open : view === "handled" ? handled : problems,
+    outages: view === "handled" ? NO_OUTAGES : outages,
+  };
+};
+
+const SESSION_ID = /^[\w-]{1,30}$/;
+
+type ProblemKey =
+  | { kind: SessionProblemKind; runId: string }
+  // A failed world update belongs to its session, not to a run.
+  | { kind: "world"; sessionId: string };
+
+function problemKey(formData: FormData): ProblemKey | null {
+  const kind = formData.get("kind");
+  if (kind === "world") {
+    const sessionId = String(formData.get("sessionId") ?? "");
+    return SESSION_ID.test(sessionId) ? { kind, sessionId } : null;
+  }
+  const runId = String(formData.get("runId") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(runId)) return null;
+  if (!SESSION_PROBLEM_KINDS.includes(kind as SessionProblemKind)) return null;
+  return { runId, kind: kind as SessionProblemKind };
+}
+
+function keyOf(key: ProblemKey): string {
+  return key.kind === "world" ? `world:${key.sessionId}` : `${key.kind}:${key.runId}`;
+}
+
+export const actions: Actions = {
+  handle: async ({ request, locals }) => {
+    const userId = await requireAdmin(locals.user);
+    const key = problemKey(await request.formData());
+    if (!key) return fail(400, { message: "That problem couldn't be found." });
+    if (key.kind === "world") await markWorldUpdateHandled(key.sessionId, userId);
+    else await markSessionProblemHandled(key.runId, key.kind, userId);
+    return { handled: keyOf(key) };
+  },
+  reopen: async ({ request, locals }) => {
+    await requireAdmin(locals.user);
+    const key = problemKey(await request.formData());
+    if (!key) return fail(400, { message: "That problem couldn't be found." });
+    if (key.kind === "world") await reopenWorldUpdate(key.sessionId);
+    else await reopenSessionProblem(key.runId, key.kind);
+    return { reopened: keyOf(key) };
+  },
+  // The same retry as the session page's manage menu, answered here so the
+  // admin stays on the list. Each refusal says why and what would fix it.
+  retryWorldUpdate: async ({ request, locals }) => {
+    await requireAdmin(locals.user);
+    const sessionId = String((await request.formData()).get("sessionId") ?? "");
+    if (!SESSION_ID.test(sessionId)) {
+      return fail(400, { message: "That session couldn't be found." });
+    }
+    const result = await requestWorldUpdateRetry(sessionId);
+    switch (result.kind) {
+      case "queued":
+        return {
+          worldRetried: sessionId,
+          notice:
+            "Libby put the world update back in line. It comes off this list now, and comes back if it fails again.",
+        };
+      case "later-sessions":
+        return fail(409, {
+          message:
+            "A later session of this campaign has been added to the world since, so this one can't be fitted in. Only rebuilding the world from this session can add it.",
+        });
+      case "session-unfinished":
+        return fail(409, {
+          message:
+            "This session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes puts the world update back in line by itself.",
+        });
+      case "not-failed":
+        return fail(409, {
+          message:
+            "This session's world update isn't failed any more, so there's nothing to retry. Refresh to see where it stands.",
+        });
+    }
+  },
+};

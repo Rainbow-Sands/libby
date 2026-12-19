@@ -183,6 +183,8 @@ function update(statement: string, params: unknown[]): unknown[][] {
   if (!set || !where) throw new Error(`Unsupported update: ${statement}`);
   const rows = tables[set[1] as keyof Tables].filter(predicate(where[1]!, params));
   for (const row of rows) {
+    // As in Postgres, a column on the right reads the row as it was.
+    const before = { ...row };
     for (const assignment of splitTopLevel(set[2]!, ", ")) {
       const equals = assignment.indexOf(" = ");
       const left = assignment.slice(0, equals);
@@ -202,16 +204,16 @@ function update(statement: string, params: unknown[]): unknown[][] {
       const caseWhen = /^case when (\S+) = '(\w+)' then (\S+) end$/.exec(right);
       if (caseWhen) {
         row[column(left)] =
-          row[column(caseWhen[1]!)] === caseWhen[2] ? row[column(caseWhen[3]!)] : null;
+          before[column(caseWhen[1]!)] === caseWhen[2] ? before[column(caseWhen[3]!)] : null;
         continue;
       }
       const coalesce = /^coalesce\((.+), (now\(\)|\$\d+)\)$/.exec(right);
       row[column(left)] = coalesce
-        ? (row[column(coalesce[1]!)] ??
-          (coalesce[2] === "now()" ? new Date() : timestamp(value(coalesce[2]!, params))))
+        ? (before[column(coalesce[1]!)] ??
+          (coalesce[2] === "now()" ? new Date() : timestamp(value(coalesce[2]!, params, before))))
         : right === "null"
           ? null
-          : value(right, params);
+          : value(right, params, before);
     }
   }
   const returning = where[2]?.split(", ").map(column) ?? [];
@@ -273,6 +275,11 @@ describe("storeAggregatedTranscript", () => {
     // The language model is down for longer than the retries last.
     await failProcessingRun("run-1", "Processing exhausted its retry limit: 503");
     expect(tables.sessions[0]).toMatchObject({ status: "failed", active_run_id: null });
+    // The admin failures page shows the step it failed in.
+    expect(tables.processing_runs[0]).toMatchObject({
+      status: "failed",
+      failed_step: "summarizing",
+    });
 
     const regenerationId = await startInferenceRegeneration("session-1");
     const transcript = tables.session_artifacts[0]!;

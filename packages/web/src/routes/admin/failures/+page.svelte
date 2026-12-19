@@ -1,0 +1,524 @@
+<script lang="ts">
+  import { enhance } from "$app/forms";
+  import AdminTabs from "$lib/components/AdminTabs.svelte";
+  import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
+  import LocalTime from "$lib/components/LocalTime.svelte";
+  import { formatDate } from "$lib/dates";
+  import type { ActionData, PageData } from "./$types";
+
+  let { data, form }: { data: PageData; form: ActionData } = $props();
+
+  const KIND_LABELS = {
+    failed: "Failed",
+    partial: "Gaps",
+    stuck: "Stuck",
+    "on-hold": "Waiting on AI settings",
+    world: "World update failed",
+  } as const;
+  // Each outage and busy period is one job's: "Home GPU · Transcription".
+  const JOB_TITLES = {
+    transcription: "Transcription",
+    recaps: "Recaps",
+    diarization: "Speaker detection",
+  } as const;
+  // What each held job is called in "Holding 1 session for …".
+  const HELD_JOB_LABELS = {
+    transcription: "transcription",
+    recaps: "recaps",
+    diarization: "speaker detection",
+  } as const;
+  const VIEW_LABELS = { open: "Needs a look", handled: "Handled", all: "All" } as const;
+
+  // "3 h ago", or the date once it's a month old; LocalTime gives the zone.
+  function ago(value: Date, timeZone: string | undefined): string {
+    const minutes = Math.floor((Date.now() - value.getTime()) / 60_000);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours} h ago`;
+    const days = Math.floor(hours / 24);
+    if (days === 1) return "yesterday";
+    if (days < 30) return `${days} days ago`;
+    return formatDate(value, "dateTime", timeZone);
+  }
+
+  // A confirmed retry posted with enhance, so the list updates in place.
+  function confirmEnhanced(message: string) {
+    return ({ cancel }: { cancel: () => void }) => {
+      if (!window.confirm(message)) cancel();
+    };
+  }
+
+  function confirmRetry(message: string) {
+    return (event: SubmitEvent) => {
+      if (!window.confirm(message)) event.preventDefault();
+    };
+  }
+</script>
+
+<svelte:head><title>Failures — Admin — Libby</title></svelte:head>
+
+<Breadcrumbs items={[{ label: "Admin", href: "/admin" }, { label: "Failures" }]} />
+<AdminTabs current="failures" />
+
+<div class="panel">
+  <h1>Failures</h1>
+  <p class="muted">
+    Sessions in every campaign that Libby couldn't finish, finished with gaps in the transcript,
+    couldn't add to the world, stopped making progress on (no change for 2 hours, or still recording 12 hours after it
+    started), or is holding until an AI setting is fixed or an AI service answers or has room again.
+    Mark one handled once you've dealt with it; it comes back if a later attempt fails too. A hold
+    clears itself once its setting is fixed, an outage once the service answers, and a busy service
+    once it has room.
+  </p>
+
+  <nav class="views" aria-label="Filter failures">
+    {#each Object.entries(VIEW_LABELS) as [value, label] (value)}
+      <a
+        href={value === "open" ? "?" : `?show=${value}`}
+        aria-current={data.view === value ? "page" : undefined}
+        >{label} <span class="num">{data.counts[value as keyof typeof data.counts]}</span></a
+      >
+    {/each}
+  </nav>
+
+  {#if form?.message}
+    <p class="form-error" role="alert">{form.message}</p>
+  {:else if form && "notice" in form && form.notice}
+    <p class="form-notice" role="status">{form.notice}</p>
+  {/if}
+
+  {#if data.outages.outages.length > 0}
+    <section class="outages" aria-labelledby="outages-heading">
+      <h2 id="outages-heading">AI service outage</h2>
+      <ul class="problems">
+        {#each data.outages.outages as outage (outage.key)}
+          <li class="problem kind-outage">
+            <div class="head">
+              <span class="pill kind">Can't reach</span>
+              <span class="when">Went down <LocalTime value={outage.startedAt} format={ago} /></span>
+            </div>
+            <h3>{outage.providerName} · {JOB_TITLES[outage.job]}</h3>
+            <p class="where muted">
+              <code class="url">{outage.baseUrl}</code> · since <LocalTime value={outage.startedAt} />
+            </p>
+            <p class="reason">{outage.reason}</p>
+            <p class="muted next-check">
+              {#if outage.nextCheck.kind === "answered"}
+                A check got an answer. Held work is trying again.
+              {:else if outage.nextCheck.kind === "at"}
+                Next check <LocalTime value={outage.nextCheck.at} /> · {outage.probes}
+                {outage.probes === 1 ? "check" : "checks"} so far
+              {:else}
+                Nothing is waiting on it; Libby checks when work next needs it.
+              {/if}
+            </p>
+            {#if outage.held.some((entry) => entry.sessions > 0)}
+              <p class="muted next-check">
+                Holding {outage.held
+                  .filter((entry) => entry.sessions > 0)
+                  .map(
+                    (entry) =>
+                      `${entry.sessions} ${entry.sessions === 1 ? "session" : "sessions"} for ${HELD_JOB_LABELS[entry.job]}`,
+                  )
+                  .join(" and ")}
+              </p>
+            {/if}
+            <details class="raw">
+              <summary>Raw error</summary>
+              <code>{outage.error}</code>
+            </details>
+          </li>
+        {/each}
+      </ul>
+      {#if data.outages.held.length > 0}
+        <h3 class="held-heading">
+          {data.outages.held.length === 1
+            ? "1 session waiting for a provider to answer"
+            : `${data.outages.held.length} sessions waiting for a provider to answer`}
+        </h3>
+        <ul class="held">
+          {#each data.outages.held as hold (hold.key)}
+            <li>
+              <a href={hold.sessionHref}>{hold.sessionTitle}</a>
+              <span class="muted">· {hold.campaignName} · {hold.step} · waiting since <LocalTime value={hold.since} format={ago} /></span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
+
+  {#if data.outages.busy.length > 0 || data.outages.busyHeld.length > 0}
+    <section class="outages" aria-labelledby="busy-heading">
+      <h2 id="busy-heading">Busy AI service</h2>
+      {#if data.outages.busy.length > 0}
+        <ul class="problems">
+          {#each data.outages.busy as busy (busy.key)}
+            <li class="problem kind-outage">
+              <div class="head">
+                <span class="pill kind">Busy</span>
+                <span class="when">Busy since <LocalTime value={busy.since} format={ago} /></span>
+              </div>
+              <h3>{busy.providerName} · {JOB_TITLES[busy.job]}</h3>
+              <p class="where muted">
+                <code class="url">{busy.baseUrl}</code> · since <LocalTime value={busy.since} />
+              </p>
+              <p class="reason">{busy.reason}</p>
+              <p class="muted next-check">
+                {#if busy.nextRequestAt}
+                  Next request goes <LocalTime value={busy.nextRequestAt} format="time" />
+                {:else}
+                  Letting requests through one at a time.
+                {/if}
+              </p>
+              {#if busy.held.some((entry) => entry.sessions > 0)}
+                <p class="muted next-check">
+                  Holding {busy.held
+                    .filter((entry) => entry.sessions > 0)
+                    .map(
+                      (entry) =>
+                        `${entry.sessions} ${entry.sessions === 1 ? "session" : "sessions"} for ${HELD_JOB_LABELS[entry.job]}`,
+                    )
+                    .join(" and ")}
+                </p>
+              {/if}
+              <details class="raw">
+                <summary>Raw error</summary>
+                <code>{busy.error}</code>
+              </details>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if data.outages.busyHeld.length > 0}
+        <h3 class="held-heading">
+          {data.outages.busyHeld.length === 1
+            ? "1 session waiting for a provider to have room"
+            : `${data.outages.busyHeld.length} sessions waiting for a provider to have room`}
+        </h3>
+        <ul class="held">
+          {#each data.outages.busyHeld as hold (hold.key)}
+            <li>
+              <a href={hold.sessionHref}>{hold.sessionTitle}</a>
+              <span class="muted">· {hold.campaignName} · {hold.step} · waiting since <LocalTime value={hold.since} format={ago} /></span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
+
+  {#if data.problems.length === 0 && (data.outages.outages.length > 0 || data.outages.busy.length > 0)}
+    <!-- The outage or busy service above is everything that needs a look. -->
+  {:else if data.problems.length === 0}
+    <p class="empty">
+      {data.view === "handled"
+        ? "Nothing has been marked handled yet."
+        : "Nothing needs a look. Every session Libby has worked on is finished."}
+    </p>
+  {:else}
+    <ul class="problems">
+      {#each data.problems as problem (problem.key)}
+        <li class="problem kind-{problem.kind}" class:handled={problem.handledAt}>
+          <div class="head">
+            <span class="pill kind">{KIND_LABELS[problem.kind]}</span>
+            {#if problem.handledAt}<span class="pill done">Handled</span>{/if}
+            <span class="when"
+              >{problem.kind === "stuck"
+                ? "Last progress"
+                : problem.kind === "on-hold"
+                  ? "Waiting since"
+                  : problem.kind === "partial"
+                    ? "Finished"
+                    : "Failed"}
+              <LocalTime value={problem.at} format={ago} /></span
+            >
+          </div>
+          <h2>
+            <a href={problem.sessionHref}>{problem.sessionTitle}</a>
+          </h2>
+          <p class="where muted">
+            {problem.campaignName} · session of <LocalTime value={problem.sessionStartedAt} format="dayMonth" />
+            {#if problem.step}· <span class="step">Step: {problem.step}</span>{/if}
+          </p>
+          <p class="reason">{problem.reason}</p>
+          {#if problem.fix && !problem.handledAt}
+            <p class="fix">
+              <strong>To fix:</strong>
+              {problem.fix.text}
+              {#if problem.fix.href}<a href={problem.fix.href}>{problem.fix.label}</a>{/if}
+            </p>
+          {/if}
+          {#if problem.error}
+            <details class="raw">
+              <summary>Raw error</summary>
+              <code>{problem.error}</code>
+            </details>
+          {/if}
+          <div class="actions">
+            {#if problem.fixHref && !problem.handledAt}
+              <a class="btn primary" href={problem.fixHref}>Fix in AI providers</a>
+            {/if}
+            {#if problem.worldRetry && !problem.handledAt}
+              <form
+                class="primary"
+                method="POST"
+                action="?/retryWorldUpdate"
+                use:enhance={confirmEnhanced(
+                  `Add "${problem.sessionTitle}" to ${problem.campaignName}'s world again?`,
+                )}
+              >
+                <input type="hidden" name="sessionId" value={problem.sessionId} />
+                <button class="btn" type="submit">Run again</button>
+              </form>
+            {/if}
+            {#if problem.retry && !problem.handledAt}
+              <form
+                class="primary"
+                method="POST"
+                action="{problem.sessionHref}?/{problem.retry.action}"
+                onsubmit={confirmRetry(problem.retry.confirm)}
+              >
+                <button class="btn" type="submit">{problem.retry.label}</button>
+              </form>
+            {/if}
+            <a class="btn quiet" href={problem.sessionHref}>Open session</a>
+            {#if problem.kind === "on-hold"}
+              <span class="muted handled-by">Clears itself once the AI setting is fixed.</span>
+            {:else if problem.handledAt}
+              <form method="POST" action="?/reopen" use:enhance>
+                <input type="hidden" name="runId" value={problem.runId} />
+                <input type="hidden" name="sessionId" value={problem.sessionId} />
+                <input type="hidden" name="kind" value={problem.kind} />
+                <button class="btn quiet" type="submit">Reopen</button>
+              </form>
+              <span class="muted handled-by"
+                >Handled{problem.handledBy ? ` by ${problem.handledBy}` : ""}
+                <LocalTime value={problem.handledAt} format={ago} /></span
+              >
+            {:else}
+              <form method="POST" action="?/handle" use:enhance>
+                <input type="hidden" name="runId" value={problem.runId} />
+                <input type="hidden" name="sessionId" value={problem.sessionId} />
+                <input type="hidden" name="kind" value={problem.kind} />
+                <button class="btn quiet" type="submit">Mark handled</button>
+              </form>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</div>
+
+<style>
+  .views {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 1rem 0 1.25rem;
+  }
+  .views a {
+    padding: 0.3rem 0.8rem;
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    color: var(--ink-soft);
+    text-decoration: none;
+    font-size: 0.95rem;
+  }
+  .views a[aria-current="page"] {
+    color: var(--ink);
+    border-color: var(--gold);
+    background: var(--surface-sunken);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .problems {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.9rem;
+  }
+  .problem {
+    padding: 0.9rem 1.1rem 1rem;
+    border: 1px solid var(--edge);
+    border-left: 4px solid var(--accent);
+    border-radius: 6px;
+    background: var(--surface);
+    min-width: 0;
+  }
+  .problem.kind-partial {
+    border-left-color: var(--warn);
+  }
+  .problem.kind-stuck {
+    border-left-color: var(--info);
+  }
+  .outages {
+    margin-bottom: 1.5rem;
+  }
+  .outages > h2 {
+    margin: 0 0 0.6rem;
+    font-size: 1.2rem;
+  }
+  .problem.kind-outage {
+    border-left-color: var(--warn);
+  }
+  .kind-outage .kind {
+    color: var(--warn);
+    background: var(--warn-soft);
+  }
+  h3 {
+    margin: 0.45rem 0 0.1rem;
+    font-size: 1.15rem;
+  }
+  .url {
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+  }
+  .next-check {
+    margin: 0.4rem 0 0;
+    font-size: 0.9rem;
+  }
+  .held-heading {
+    margin-top: 1rem;
+    font-size: 1rem;
+  }
+  .held {
+    margin: 0.4rem 0 0;
+    padding-left: 1.2rem;
+    display: grid;
+    gap: 0.3rem;
+  }
+  .problem.kind-on-hold {
+    border-left-color: var(--warn);
+  }
+  .problem.kind-world {
+    border-left-color: var(--accent);
+  }
+  .kind-world .kind {
+    color: var(--accent-bright);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .form-notice {
+    margin: 0 0 1rem;
+    padding: 0.5rem 0.75rem;
+    border-left: 3px solid var(--ok);
+    background: var(--ok-soft);
+    border-radius: 4px;
+  }
+  .problem.handled {
+    border-left-color: var(--edge);
+    background: var(--surface-sunken);
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .pill {
+    font-family: var(--font-display);
+    font-size: 0.62rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    border-radius: 3px;
+    padding: 0.1rem 0.45rem;
+  }
+  .kind-failed .kind {
+    color: var(--accent-bright);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .kind-partial .kind {
+    color: var(--warn);
+    background: var(--warn-soft);
+  }
+  .kind-stuck .kind {
+    color: var(--info);
+    background: var(--info-soft);
+  }
+  .kind-on-hold .kind {
+    color: var(--warn);
+    background: var(--warn-soft);
+  }
+  .pill.done {
+    color: var(--ok);
+    background: var(--ok-soft);
+  }
+  .when {
+    margin-left: auto;
+    color: var(--ink-soft);
+    font-size: 0.9rem;
+  }
+  h2 {
+    margin: 0.45rem 0 0.1rem;
+    font-size: 1.15rem;
+  }
+  .where {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+  .step {
+    white-space: nowrap;
+  }
+  .reason {
+    margin: 0.55rem 0 0;
+  }
+  .fix {
+    margin: 0.4rem 0 0;
+  }
+  .raw {
+    margin-top: 0.5rem;
+    font-size: 0.9rem;
+  }
+  .raw summary {
+    cursor: pointer;
+    color: var(--ink-soft);
+  }
+  .raw code {
+    display: block;
+    margin-top: 0.35rem;
+    padding: 0.5rem 0.65rem;
+    background: var(--surface-sunken);
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.85rem;
+  }
+  .handled-by {
+    font-size: 0.9rem;
+  }
+  /* Phones: the retry spans the row, the other two share one. */
+  @container (max-width: 560px) {
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    .actions .primary,
+    .handled-by {
+      grid-column: 1 / -1;
+    }
+    .actions .btn {
+      box-sizing: border-box;
+      width: 100%;
+      justify-content: center;
+      text-align: center;
+      white-space: nowrap;
+      font-size: 0.78rem;
+      padding-inline: 0.4rem;
+    }
+  }
+</style>

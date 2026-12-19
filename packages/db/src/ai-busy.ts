@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { AiHeldJob } from "./domain.ts";
 import { aiBusyProviders, aiProviders } from "./schema.ts";
@@ -19,6 +19,36 @@ export interface AiBusy {
   releaseAt: Date | null;
   queuedUntil: Date | null;
 }
+
+// How long a busy row nothing has touched stays meaningful, as the worker's
+// staleBusy (busy.ts, BUSY_STRIKE_WINDOW_SECONDS) counts it: after this, with
+// its hold and every turn it gave out long past, its work finished or gave
+// up, and the next request to the provider for that job drops the row.
+export const AI_BUSY_STALE_MS = 10 * 60 * 1000;
+
+// Whether a provider is busy for one job and holding the work that needs it now: past a
+// single strike (heldSince), and not stale. The admin failures page lists and
+// counts these (countOpenSessionProblems uses aiBusyHoldingSql, the same rule).
+export function isAiBusyHolding(busy: AiBusy, now: Date): boolean {
+  if (!busy.heldSince) return false;
+  const last = Math.max(
+    busy.lastRejectedAt.getTime(),
+    busy.busyUntil?.getTime() ?? 0,
+    busy.queuedUntil?.getTime() ?? 0,
+  );
+  return now.getTime() - last <= AI_BUSY_STALE_MS;
+}
+
+// isAiBusyHolding for a row of ai_busy_providers in SQL, on the database's
+// clock in UTC (see clock.ts).
+export const aiBusyHoldingSql: SQL<boolean> = sql<boolean>`(
+  ${aiBusyProviders.heldSince} is not null
+  and greatest(
+    ${aiBusyProviders.lastRejectedAt},
+    ${aiBusyProviders.busyUntil},
+    ${aiBusyProviders.queuedUntil}
+  ) >= (clock_timestamp() at time zone 'UTC') - make_interval(secs => ${AI_BUSY_STALE_MS / 1000})
+)`;
 
 function busyKey(providerId: string, job: AiHeldJob) {
   return and(eq(aiBusyProviders.providerId, providerId), eq(aiBusyProviders.job, job));

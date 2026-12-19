@@ -94,6 +94,43 @@ for workspace-wide conventions.
   reason now only fits runs that failed before outage holds, or dropped
   connections that used up their retries; work held through an outage or for
   a busy provider past `AI_OUTAGE_MAX_HOLD_HOURS` fails with its own reason.
+- `/admin/failures` lists failed, gappy and stuck sessions from every
+  campaign (`listSessionProblems`, shaped by `$lib/server/session-problems.ts`)
+  for site admins only, plus sessions held for the AI settings
+  (`listAiSettingsWaits`) as "Waiting on AI settings", each once, never
+  beside the same session's failure, with "Fix in AI providers". Holds clear
+  themselves and can't be marked handled. Nothing Libby resumes by herself
+  (holds, outages, world updates within their attempts) gets an action. A
+  failed run, gaps Libby couldn't transcribe and a failed world update are
+  real failures: the reason, "To fix" (the `fix` from
+  `describeSessionFailure`, linked to AI providers where that is the place)
+  and one "Run again" for after the fix; lost audio gets "Finish without
+  lost clips" instead. The session-run buttons post to the session page's
+  own actions, which check `users.is_admin`; "Mark handled"
+  hides a problem from the counts on the header's Admin link and the admin
+  tabs (root layout `openFailures`, which counts holds too). Providers Libby
+  can't reach (`listAiOutages`) show apart, under "AI service outage", with
+  the provider, since when and the next check, and the sessions held for an
+  outage (`cause: "outage"`) are listed there rather than as holds. An outage
+  has no "Fix in AI providers" (no setting fixes it) and clears itself when
+  the provider answers. The badge counts each outage once, not each session
+  it holds, and no session is listed under an outage and as failed or stuck.
+  Outages and busy periods are per provider and job (#130), so each entry is
+  titled with both ("Home GPU · Transcription"), a provider down for two jobs
+  shows two entries, and the badge counts one per provider and job.
+  Providers too busy to take more requests (`listAiBusy`, those
+  `isAiBusyHolding`) show the same way under "Busy AI service", with since
+  when, when the next request goes and the sessions each job holds, and the
+  sessions held for them (`cause: "busy"`) below; no action, counted once
+  each, and never beside the same session's failure or stuck run.
+  World updates that gave up (`listFailedWorldUpdates`) are their own kind,
+  "World update failed", listed even beside a failure of the same session's
+  run. "Run again" shows only when `retry` is `available` and posts
+  to the page's own `retryWorldUpdate` action (`requestWorldUpdateRetry`,
+  admin-checked), which says what happened for each result; for
+  `later-sessions` and `session-unfinished` the reason says why there is
+  nothing to run. "Mark handled" keys them by session and failure
+  (`markWorldUpdateHandled`), so one that fails again comes back.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
   `loginHref(url)` (`$lib/login`), which is Libby's login page

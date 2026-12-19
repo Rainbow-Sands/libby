@@ -511,6 +511,8 @@ export interface AiSettingsWait {
   stage: "run" | "world";
   sessionId: string;
   sessionTitle: string | null;
+  sessionStatus: SessionStatus;
+  sessionStartedAt: Date;
   campaignId: string;
   campaignName: string;
   reason: AiWaitReason;
@@ -532,6 +534,8 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
       .select({
         sessionId: sessions.id,
         sessionTitle: sessions.title,
+        sessionStatus: sessions.status,
+        sessionStartedAt: sessions.startedAt,
         campaignId: campaigns.id,
         campaignName: campaigns.name,
         reason: processingRuns.waitingFor,
@@ -546,6 +550,8 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
       .select({
         sessionId: sessions.id,
         sessionTitle: sessions.title,
+        sessionStatus: sessions.status,
+        sessionStartedAt: sessions.startedAt,
         campaignId: campaigns.id,
         campaignName: campaigns.name,
         reason: worldUpdates.waitingFor,
