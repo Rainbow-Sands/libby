@@ -268,7 +268,6 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
   const moments = (world.moments ?? []).map(clone);
   const changedMoments = new Set<EditMoment>();
   const spelling: SpellingCorrection[] = [];
-  const spellingChanges: number[] = [];
   const findRecap = (ref: string): EditRecap | undefined => {
     const number = Number(ref.replace(/^session\s*/i, ""));
     const id = Number.isInteger(number) ? (world.sessionOrder[number - 1] ?? ref) : ref;
@@ -378,7 +377,6 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
         moments: momentCount,
         left: [],
       });
-      spellingChanges.push(spelling.length - 1);
       return;
     }
     if (change.op === "replaceInRecaps") {
