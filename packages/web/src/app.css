@@ -16,11 +16,15 @@ html {
   --surface: #fbf4e3;
   --surface-sunken: #f1e6cd;
   --edge: #d2c09a;
+  /* Form field borders: at least 3:1 on every surface. */
+  --field-edge: #857154;
   --ink: #2b2018;
   --ink-soft: #6c5942;
   --accent: #58180d;
   --accent-bright: #922610;
-  --gold: #9c7a2b;
+  /* At least 4.5:1 on --bg and every surface, since small labels use it. */
+  --gold: #765a1a;
+  --focus-ring: var(--accent);
   --link: #7a200f;
   --link-hover: #922610;
   --shadow: rgba(70, 48, 22, 0.22);
@@ -43,11 +47,14 @@ html {
     --surface: #211a13;
     --surface-sunken: #1a140e;
     --edge: #3c2f20;
+    --field-edge: #8a7352;
     --ink: #ece0c8;
     --ink-soft: #b7a484;
     --accent: #c0392b;
     --accent-bright: #e0573f;
     --gold: #d4af6a;
+    /* Dark --accent is only about 3.2:1 here; candlelit gold stands out. */
+    --focus-ring: #d4af6a;
     --link: #e0a96d;
     --link-hover: #f3c98d;
     --shadow: rgba(0, 0, 0, 0.55);
@@ -68,11 +75,13 @@ html {
   --surface: #211a13;
   --surface-sunken: #1a140e;
   --edge: #3c2f20;
+  --field-edge: #8a7352;
   --ink: #ece0c8;
   --ink-soft: #b7a484;
   --accent: #c0392b;
   --accent-bright: #e0573f;
   --gold: #d4af6a;
+  --focus-ring: #d4af6a;
   --link: #e0a96d;
   --link-hover: #f3c98d;
   --shadow: rgba(0, 0, 0, 0.55);
@@ -140,7 +149,7 @@ p {
 }
 
 :focus-visible {
-  outline: 2px solid var(--gold);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -242,7 +251,7 @@ p {
   border-radius: 4px;
 }
 .input:focus-visible {
-  outline: 2px solid var(--gold);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .form-error {
