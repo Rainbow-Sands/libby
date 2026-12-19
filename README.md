@@ -94,21 +94,21 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 
 ### Audio and processing
 
-| Variable                     | Used by              | Description                                                                                               |
-| ---------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `EMPTY_CHANNEL_GRACE_SECONDS` | discord              | Seconds the voice channel may stay empty before recording ends (default: `120`) |
-| `S3_ACCESS_KEY_ID`           | discord, worker, web | Optional static access key; omit both credentials to use the AWS provider chain                           |
-| `S3_BUCKET_ARTIFACT`         | worker, web          | Private bucket for durable transcripts and session ledgers                                                |
-| `S3_BUCKET_AUDIO`            | discord, worker, web | Private, short-lived activation-audio bucket; web uses it for manual uploads                              |
-| `S3_ENDPOINT`                | discord, worker, web | Optional shared S3-compatible endpoint; omit for AWS S3                                                   |
-| `S3_FORCE_PATH_STYLE`        | discord, worker, web | Set to `true` when the storage provider requires path-style requests                                      |
-| `S3_REGION`                  | discord, worker, web | Object-storage region                                                                                     |
-| `S3_SECRET_ACCESS_KEY`       | discord, worker, web | Optional static secret; must be set with the access key                                                   |
-| `TRANSCRIPTION_CONCURRENCY`  | worker               | Simultaneous activation transcriptions (default: `4`)                                                     |
-| `PROCESSING_CONCURRENCY`     | worker               | Sessions processed concurrently by one worker (default: `2`)                                              |
-| `PROCESSING_MAX_ATTEMPTS`    | worker               | Maximum attempts for a session processing step before failure (default: `3`)                              |
-| `TRANSCRIPTION_MAX_ATTEMPTS` | worker               | Maximum attempts for an activation transcription before failure (default: `8`)                            |
-| `RECORDINGS_DIR`             | discord              | Where clips wait to be uploaded (default: `$TMPDIR/rainbot`); Compose mounts the `recordings` volume here |
+| Variable                      | Used by              | Description                                                                                               |
+| ----------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
+| `EMPTY_CHANNEL_GRACE_SECONDS` | discord              | Seconds the voice channel may stay empty before recording ends (default: `120`)                           |
+| `S3_ACCESS_KEY_ID`            | discord, worker, web | Optional static access key; omit both credentials to use the AWS provider chain                           |
+| `S3_BUCKET_ARTIFACT`          | worker, web          | Private bucket for durable transcripts and session ledgers                                                |
+| `S3_BUCKET_AUDIO`             | discord, worker, web | Private, short-lived activation-audio bucket; web uses it for manual uploads                              |
+| `S3_ENDPOINT`                 | discord, worker, web | Optional shared S3-compatible endpoint; omit for AWS S3                                                   |
+| `S3_FORCE_PATH_STYLE`         | discord, worker, web | Set to `true` when the storage provider requires path-style requests                                      |
+| `S3_REGION`                   | discord, worker, web | Object-storage region                                                                                     |
+| `S3_SECRET_ACCESS_KEY`        | discord, worker, web | Optional static secret; must be set with the access key                                                   |
+| `TRANSCRIPTION_CONCURRENCY`   | worker               | Simultaneous activation transcriptions (default: `4`)                                                     |
+| `PROCESSING_CONCURRENCY`      | worker               | Sessions processed concurrently by one worker (default: `2`)                                              |
+| `PROCESSING_MAX_ATTEMPTS`     | worker               | Maximum attempts for a session processing step before failure (default: `3`)                              |
+| `TRANSCRIPTION_MAX_ATTEMPTS`  | worker               | Maximum attempts for an activation transcription before failure (default: `8`)                            |
+| `RECORDINGS_DIR`              | discord              | Where clips wait to be uploaded (default: `$TMPDIR/rainbot`); Compose mounts the `recordings` volume here |
 
 Keep both buckets private. Transcript and session-ledger objects share the
 artifact bucket under separate session/run prefixes; recap and title stay in
