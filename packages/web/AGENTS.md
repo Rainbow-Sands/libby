@@ -110,7 +110,9 @@ for workspace-wide conventions.
   check `users.is_admin`; stuck ones post to the page's `restartStuck`
   ("Restart this step") or `stopRecording` ("Stop and process what was
   saved"), which call `restartStuckRun`/`stopLostRecording` and refuse a run
-  that moved since the page loaded. "Mark handled" hides a problem from the
+  that moved since the page loaded. A room recording stuck finding its
+  speakers gets "Restart this step" too, which reads the whole recording
+  again. "Mark handled" hides a problem from the
   counts on the header's Admin link and the admin tabs (root layout
   `openFailures`, which counts holds too). Providers Libby
   can't reach (`listAiOutages`) show apart, under "AI service outage", with

@@ -2,9 +2,16 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { ProcessingRunStatus } from "./domain.ts";
-import { JOB_QUEUES, enqueueJob, enqueueJobs, findRunJobs, startJobQueue } from "./jobs.ts";
+import {
+  JOB_QUEUES,
+  SPEAKER_DETECTION_QUEUES,
+  enqueueJob,
+  enqueueJobs,
+  findRunJobs,
+  startJobQueue,
+} from "./jobs.ts";
 import type { TranscribeSegmentJob } from "./jobs.ts";
-import { stuckRunRetryJobId } from "./processing-state.ts";
+import { stuckRunRetryJobId, stuckSpeakerDetectionRetryJobId } from "./processing-state.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { STUCK_PROCESSING_MS, STUCK_RECORDING_MS } from "./session-problems.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
@@ -25,6 +32,7 @@ export type StuckRunRestart =
 
 // Stuck processing statuses: the run is past recording and not finished.
 const PROCESSING_STATUSES: ProcessingRunStatus[] = [
+  "detecting",
   "transcribing",
   "aggregating",
   "summarizing",
@@ -45,6 +53,13 @@ const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
 // bot has closed the session, so they become gaps (their audio is lost), and
 // the barrier then moves the run on if every clip is done. Later steps get one
 // new advance job, with an id derived from the progress seen.
+//
+// A room recording still finding its speakers gets one new speaker-detection
+// job the same way, refused while a detection job is queued, retrying,
+// waiting in the dead-letter queue or running with a live heartbeat. A
+// detection job that turns up later anyway finds the run moved on
+// (completeSpeakerDetection locks the run and only acts while it is
+// detecting) and changes nothing; its clips are uploaded under the same keys.
 export async function restartStuckRun(
   runId: string,
   lastProgressMs: number,
@@ -71,7 +86,7 @@ export async function restartStuckRun(
           eq(processingRuns.id, runId),
           // A regeneration of a finished session leaves it done while its run
           // works (laterRunSessionStatus).
-          inArray(sessions.status, ["transcribing", "summarizing", "done"]),
+          inArray(sessions.status, ["detecting", "transcribing", "summarizing", "done"]),
           inArray(processingRuns.status, PROCESSING_STATUSES),
           // A run held for the AI settings, an AI service outage or a busy
           // provider carries on by itself, once the settings are fixed, the
@@ -84,13 +99,24 @@ export async function restartStuckRun(
     if (!run || !run.stuck) return { kind: "moved" };
     if (Math.floor(run.lastProgressMs) !== Math.floor(lastProgressMs)) return { kind: "moved" };
 
-    const jobs = await findRunJobs(tx, runId);
+    const detecting = run.status === "detecting";
+    const jobs = await findRunJobs(tx, runId, detecting ? SPEAKER_DETECTION_QUEUES : undefined);
     if (jobs.live > 0) return { kind: "live-job" };
 
     const now = new Date();
     // Touching the run makes it the newest change, so the same retry sent
     // again finds the progress moved and does nothing.
     await tx.update(processingRuns).set({ updatedAt: now }).where(eq(processingRuns.id, runId));
+
+    if (detecting) {
+      await enqueueJob(
+        tx,
+        JOB_QUEUES.detectSpeakers,
+        { sessionId: run.sessionId, runId },
+        stuckSpeakerDetectionRetryJobId(runId, lastProgressMs),
+      );
+      return { kind: "restarted", step: "detecting" };
+    }
 
     if (run.status === "transcribing") {
       await tx

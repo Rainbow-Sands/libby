@@ -22,7 +22,14 @@ import {
   markWorldUpdateHandled,
   reopenWorldUpdate,
 } from "./session-problems.ts";
-import { artifactWrite, recordClip, startRecording, transcribeClip } from "./testing/fixtures.ts";
+import { createRoomRecordingSession } from "./speakers.ts";
+import {
+  artifactWrite,
+  createCampaign,
+  recordClip,
+  startRecording,
+  transcribeClip,
+} from "./testing/fixtures.ts";
 import {
   listFailedWorldUpdates,
   recordWorldUpdateFailure,
@@ -138,6 +145,33 @@ describe("session problems and the failures badge", () => {
     expect((await listSessionProblems()).map((p) => [p.kind, p.sessionId])).toEqual([
       ["stuck", quiet.sessionId],
     ]);
+    expect(await countOpenSessionProblems()).toBe(1);
+  });
+
+  it("lists a room recording as stuck only once no speaker-detection job is left", async () => {
+    const campaignId = await createCampaign();
+    const runId = await createRoomRecordingSession({
+      id: "room-1",
+      campaignId,
+      startedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
+      recordingObjectKey: "uploads/room-1.ogg",
+      expectedSpeakers: 4,
+    });
+    await db
+      .update(processingRuns)
+      .set({ updatedAt: sql`now() - interval '3 hours'` })
+      .where(eq(processingRuns.id, runId));
+    // Its detection job is still queued: a long recording waiting its turn.
+    expect(await listSessionProblems()).toEqual([]);
+    expect(await countOpenSessionProblems()).toBe(0);
+
+    // The job finished without moving the run on.
+    await db.execute(
+      sql`update pgboss.job set state = 'completed', completed_on = now() where data->>'runId' = ${runId}`,
+    );
+    expect(
+      (await listSessionProblems()).map((p) => [p.kind, p.runId, p.step, p.sessionStatus]),
+    ).toEqual([["stuck", runId, "detecting", "detecting"]]);
     expect(await countOpenSessionProblems()).toBe(1);
   });
 

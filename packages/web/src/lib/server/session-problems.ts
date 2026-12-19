@@ -133,9 +133,15 @@ function problemReason(
       return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.`;
     }
     case "stuck":
-      return problem.step === "recording" || problem.step === "closing"
-        ? `Libby has been ${problem.step === "recording" ? "recording" : "closing"} this session for ${sinceLabel(problem.at, now)}. The Discord bot may have lost it.`
-        : `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
+      if (problem.step === "recording" || problem.step === "closing") {
+        return `Libby has been ${problem.step === "recording" ? "recording" : "closing"} this session for ${sinceLabel(problem.at, now)}. The Discord bot may have lost it.`;
+      }
+      // Listed only once no speaker-detection job is left alive: a long
+      // recording that is still being read is not stuck.
+      if (problem.step === "detecting") {
+        return `Libby started finding who is speaking in this recording ${sinceLabel(problem.at, now)} ago, and no job is working on it now. The worker may have stopped or lost its job.`;
+      }
+      return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
   }
 }
 
@@ -160,7 +166,10 @@ function stuckRetry(problem: SessionProblem, title: string): ProblemRetry {
     formAction: "?/restartStuck",
     fields,
     label: "Restart this step",
-    confirm: `Queue "${title}" again from ${stepLabel(problem).toLowerCase()}? This is refused if a job for it is still queued or running.`,
+    confirm:
+      problem.step === "detecting"
+        ? `Find who is speaking in "${title}" again? Libby reads the whole recording again from the start. This is refused if a job for it is still queued or running.`
+        : `Queue "${title}" again from ${stepLabel(problem).toLowerCase()}? This is refused if a job for it is still queued or running.`,
   };
 }
 

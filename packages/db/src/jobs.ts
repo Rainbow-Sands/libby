@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { PgBoss, fromDrizzle, type DrizzleTransactionLike, type Queue } from "pg-boss";
 import { AI_JOB_EXPIRY_SECONDS } from "./ai-timeouts.ts";
 import { pgConnectionString } from "./connection.ts";
@@ -330,27 +330,62 @@ export interface RunJobs {
   live: number;
 }
 
-// The run's advance and clip jobs, read inside the caller's transaction. Jobs
-// waiting in a dead-letter queue count too: their handler is about to mark the
-// run or clip failed, so starting it again would race it.
-export async function findRunJobs(tx: DrizzleTransactionLike, runId: string): Promise<RunJobs> {
+// The queues that work a run past speaker detection: its advance and clip jobs.
+export const RUN_JOB_QUEUES = [
+  JOB_QUEUES.advanceProcessingRun,
+  JOB_QUEUES.advanceProcessingRunDead,
+  JOB_QUEUES.transcribeSegment,
+  JOB_QUEUES.transcribeSegmentDead,
+] as const;
+
+// The queues that work a room recording's speaker detection.
+export const SPEAKER_DETECTION_QUEUES = [
+  JOB_QUEUES.detectSpeakers,
+  JOB_QUEUES.detectSpeakersDead,
+] as const;
+
+// The run's jobs in `queues` (its advance and clip jobs unless told otherwise),
+// read inside the caller's transaction. Jobs waiting in a dead-letter queue
+// count too: their handler is about to mark the run or clip failed, so
+// starting it again would race it.
+export async function findRunJobs(
+  tx: DrizzleTransactionLike,
+  runId: string,
+  queues: readonly string[] = RUN_JOB_QUEUES,
+): Promise<RunJobs> {
   const instance = await startJobQueue();
   const db = fromDrizzle(tx, sql);
   const jobs = (
-    await Promise.all(
-      [
-        JOB_QUEUES.advanceProcessingRun,
-        JOB_QUEUES.advanceProcessingRunDead,
-        JOB_QUEUES.transcribeSegment,
-        JOB_QUEUES.transcribeSegmentDead,
-      ].map((name) => instance.findJobs(name, { data: { runId }, db })),
-    )
+    await Promise.all(queues.map((name) => instance.findJobs(name, { data: { runId }, db })))
   ).flat();
   const now = new Date();
   return {
     ids: new Set(jobs.map((job) => job.id)),
     live: jobs.filter((job) => isLiveJob(job, now)).length,
   };
+}
+
+// Whether pg-boss has a live speaker-detection job for the run `runId` names,
+// by the same rule as isLiveJob, as SQL for the failures page's query.
+// Speaker detection writes nothing to its run while it works, and one attempt
+// may wait hours on the diarization server, so only the job's heartbeat tells
+// a long recording from a lost one. A job queued behind another recording
+// (one detection runs at a time) is live too.
+export function liveSpeakerDetectionJobSql(runId: SQLWrapper): SQL {
+  return sql`exists (
+    select 1 from ${sql.raw(PG_BOSS_SCHEMA)}.job j
+    where j.name in (${sql.join(
+      SPEAKER_DETECTION_QUEUES.map((name) => sql`${name}`),
+      sql`, `,
+    )})
+      and j.data->>'runId' = ${runId}::text
+      and (j.state in ('created', 'retry')
+        or (j.state = 'active' and (
+          j.heartbeat_seconds is null
+          or coalesce(j.heartbeat_on, j.started_on) is null
+          or coalesce(j.heartbeat_on, j.started_on) > now() - j.heartbeat_seconds * interval '2 seconds'
+        )))
+  )`;
 }
 
 // Many jobs in one statement, for loops that would otherwise enqueue one at a

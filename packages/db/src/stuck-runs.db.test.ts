@@ -57,6 +57,30 @@ async function runJobs(runId: string) {
   );
 }
 
+// A detection job in `state`, as pg-boss leaves it; an active one last
+// beat `beatMinutesAgo` minutes ago with a 60-second heartbeat.
+async function detectionJob(
+  runId: string,
+  state: "created" | "active" | "completed" | "failed",
+  options: { queue?: string; beatMinutesAgo?: number } = {},
+) {
+  const boss = await startJobQueue();
+  const id = await boss.send(options.queue ?? JOB_QUEUES.detectSpeakers, {
+    sessionId: "s",
+    runId,
+  });
+  const beat = sql`now() - make_interval(mins => ${options.beatMinutesAgo ?? 0})`;
+  await db.execute(sql`
+    update pgboss.job set state = ${state}::pgboss.job_state,
+      started_on = case when ${state} = 'created' then null else ${beat} end,
+      heartbeat_on = case when ${state} = 'active' then ${beat} else null end,
+      heartbeat_seconds = 60
+    where id = ${id}::uuid`);
+}
+
+const listed = async (runId: string) =>
+  (await listSessionProblems()).some((p) => p.runId === runId && p.kind === "stuck");
+
 describe("stuck run retries (Postgres)", () => {
   beforeEach(async () => {
     await db.execute(
@@ -245,6 +269,95 @@ describe("stuck run retries (Postgres)", () => {
     expect((await runJobs(runId)).map((job) => job.name)).toEqual([
       JOB_QUEUES.advanceProcessingRun,
     ]);
+  });
+
+  // A room recording's speaker detection writes nothing to its run while it
+  // works, so it is stuck only once no detection job is left alive.
+  describe("speaker detection", () => {
+    const detecting = (updatedHoursAgo = 3) =>
+      seedRun({
+        sessionStatus: "detecting",
+        runStatus: "detecting",
+        startedHoursAgo: updatedHoursAgo,
+        updatedHoursAgo,
+      });
+
+    it("is stuck with no job left, and a restart queues one detection job once", async () => {
+      const { sessionId, runId } = await detecting();
+      // The first job ran and finished without moving the run on.
+      await detectionJob(runId, "completed");
+      const problem = (await listSessionProblems()).find((p) => p.runId === runId);
+      expect(problem).toMatchObject({
+        kind: "stuck",
+        step: "detecting",
+        sessionStatus: "detecting",
+      });
+      const at = problem!.at.getTime();
+      expect(await restartStuckRun(runId, at)).toEqual({ kind: "restarted", step: "detecting" });
+      const queued = await db.execute<{ name: string; state: string; data: unknown }>(
+        sql`select name, state, data from pgboss.job
+          where data->>'runId' = ${runId} and state = 'created'`,
+      );
+      expect(queued).toEqual([
+        { name: JOB_QUEUES.detectSpeakers, state: "created", data: { sessionId, runId } },
+      ]);
+      // The new job is live, so the run comes off the list, and the same form
+      // sent again finds the run touched.
+      expect(await listed(runId)).toBe(false);
+      expect(await restartStuckRun(runId, at)).toEqual({ kind: "moved" });
+      expect(await runJobs(runId)).toHaveLength(2);
+    });
+
+    it("is not stuck while its job is queued, running or about to be failed", async () => {
+      const queued = await detecting();
+      await detectionJob(queued.runId, "created");
+      const running = await detecting(6);
+      await detectionJob(running.runId, "active", { beatMinutesAgo: 1 });
+      const dead = await detecting();
+      await detectionJob(dead.runId, "created", { queue: JOB_QUEUES.detectSpeakersDead });
+      for (const { runId } of [queued, running, dead]) {
+        expect(await listed(runId)).toBe(false);
+        const at = await row<{ at: number }>(
+          sql`select (extract(epoch from updated_at) * 1000)::float8 as at from processing_runs where id = ${runId}`,
+        );
+        expect(await restartStuckRun(runId, at.at)).toEqual({ kind: "live-job" });
+      }
+    });
+
+    it("is stuck when its running job's worker stopped beating", async () => {
+      const { runId } = await detecting();
+      await detectionJob(runId, "active", { beatMinutesAgo: 5 });
+      expect(await listed(runId)).toBe(true);
+      expect(await restartStuckRun(runId, await stuckAt(runId))).toEqual({
+        kind: "restarted",
+        step: "detecting",
+      });
+    });
+
+    it("is not stuck within two hours of its last change", async () => {
+      const { runId } = await detecting(1);
+      expect(await listed(runId)).toBe(false);
+    });
+
+    it.each([
+      "diarization_no_model",
+      "diarization_unsupported",
+      "diarization_refused",
+      "diarization_unreachable",
+      "diarization_busy",
+    ])("leaves detection held for %s alone", async (reason) => {
+      const { runId } = await detecting();
+      await db.execute(
+        sql`update processing_runs set waiting_for = ${reason}, waiting_since = now() - interval '3 hours'
+            where id = ${runId}`,
+      );
+      expect(await listed(runId)).toBe(false);
+      const at = await row<{ at: number }>(
+        sql`select (extract(epoch from updated_at) * 1000)::float8 as at from processing_runs where id = ${runId}`,
+      );
+      expect(await restartStuckRun(runId, at.at)).toEqual({ kind: "moved" });
+      expect(await runJobs(runId)).toHaveLength(0);
+    });
   });
 
   it("stops a recording the bot lost and processes what was saved", async () => {

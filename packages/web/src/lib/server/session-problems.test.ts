@@ -97,6 +97,37 @@ describe("toProblemView", () => {
     expect(stuck.retry?.confirm).toContain("from writing the recap");
   });
 
+  it("says a room recording's speaker detection has no job left, and offers to run it again", () => {
+    const detecting = toProblemView(
+      problem({
+        kind: "stuck",
+        sessionStatus: "detecting",
+        step: "detecting",
+        hasTranscript: false,
+        transcribedClips: 0,
+        error: null,
+        at: new Date("2026-12-18T17:00:00Z"),
+      }),
+      now,
+    );
+    expect(detecting.step).toBe("Finding who is speaking");
+    expect(detecting.reason).toBe(
+      "Libby started finding who is speaking in this recording 3 hours ago, and no job is working on it now. The worker may have stopped or lost its job.",
+    );
+    expect(detecting.retry).toMatchObject({
+      action: "restartStuck",
+      formAction: "?/restartStuck",
+      label: "Restart this step",
+      fields: {
+        runId: "aaaaaaaa-0000-0000-0000-000000000001",
+        lastProgress: String(new Date("2026-12-18T17:00:00Z").getTime()),
+      },
+    });
+    expect(detecting.retry?.confirm).toBe(
+      'Find who is speaking in "The Drowned Bell" again? Libby reads the whole recording again from the start. This is refused if a job for it is still queued or running.',
+    );
+  });
+
   it("offers to stop a recording the bot lost and process what was saved", () => {
     const recording = toProblemView(
       problem({
