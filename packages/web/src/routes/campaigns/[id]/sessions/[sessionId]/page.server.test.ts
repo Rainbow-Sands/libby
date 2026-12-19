@@ -1,0 +1,216 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => ({
+  countFailedTranscriptions: vi.fn(),
+  countSessionWorldChanges: vi.fn(),
+  getCampaignAccess: vi.fn(),
+  getCampaignMeta: vi.fn(),
+  canFinishWithGaps: vi.fn(),
+  getTranscriptGapSummary: vi.fn(),
+  getLatestRunError: vi.fn(),
+  getRoomProgress: vi.fn(),
+  getSessionDetail: vi.fn(),
+  getSessionRecapLinks: vi.fn(),
+  getSessionWorldChanges: vi.fn(),
+  getWorldSummary: vi.fn(),
+  isAdmin: vi.fn(),
+}));
+const worker = vi.hoisted(() => ({
+  requestFailedTranscriptionRetry: vi.fn(),
+  requestInferenceRegeneration: vi.fn(),
+  requestTranscriptRegeneration: vi.fn(),
+}));
+
+vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/worker", () => worker);
+vi.mock("@rainbot/storage", () => ({
+  loadDetailedRecordArtifact: vi.fn(),
+  loadSessionLedgerArtifact: vi.fn(),
+}));
+vi.mock("$lib/server/world", () => ({ toWorldLinkPages: () => [] }));
+
+const { actions, load } = await import("./+page.server.ts");
+
+const CAMPAIGN = "campaign-1";
+const SESSION = "session-1";
+const DM = "user-dm";
+const PLAYER = "user-player";
+const ADMIN = "user-admin";
+const OUTSIDER = "user-outsider";
+
+function access(userId: string) {
+  const isAdmin = userId === ADMIN;
+  const isMember = userId === DM || userId === PLAYER;
+  return { isAdmin, isMember, canAccess: isAdmin || isMember };
+}
+
+function event(userId: string | null, search = "") {
+  return {
+    params: { id: CAMPAIGN, sessionId: SESSION },
+    locals: { user: userId ? { id: userId } : null },
+    url: new URL(`http://localhost/campaigns/${CAMPAIGN}/sessions/${SESSION}${search}`),
+  } as never;
+}
+
+// What a SvelteKit action or load throws: an HttpError or Redirect.
+async function outcome(run: () => unknown): Promise<{ status: number; location?: string }> {
+  try {
+    const result = (await run()) as { status?: number } | undefined;
+    return { status: result?.status ?? 200 };
+  } catch (thrown) {
+    const { status, location } = thrown as { status: number; location?: string };
+    return { status, location };
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.getSessionDetail.mockResolvedValue({
+    id: SESSION,
+    campaignId: CAMPAIGN,
+    title: "The Long Road",
+    status: "failed",
+    startedAt: new Date("2026-01-01T00:00:00Z"),
+    recap: null,
+    recapSections: null,
+    transcriptArtifact: { key: "transcript" },
+    ledgerArtifact: null,
+    detailedRecordArtifact: null,
+  });
+  // Site admin is the only thing that counts for retries; the DM role never does.
+  db.isAdmin.mockImplementation(async (userId: string) => userId === ADMIN);
+  db.getCampaignAccess.mockImplementation(async (_campaignId: string, userId: string) =>
+    access(userId),
+  );
+  // Deleting a session is tested elsewhere (server.test.ts).
+  db.getCampaignMeta.mockResolvedValue(null);
+  // Not a single-mic upload.
+  db.getRoomProgress.mockResolvedValue(null);
+  db.countFailedTranscriptions.mockResolvedValue(2);
+  db.canFinishWithGaps.mockResolvedValue(false);
+  db.getTranscriptGapSummary.mockResolvedValue({ clips: 0, seconds: 0, unknownLength: 0 });
+  db.getLatestRunError.mockResolvedValue(
+    "Processing exhausted its retry limit: No model is set for Recaps and world.",
+  );
+  db.countSessionWorldChanges.mockResolvedValue(0);
+  db.getSessionRecapLinks.mockResolvedValue([]);
+  db.getSessionWorldChanges.mockResolvedValue([]);
+  db.getWorldSummary.mockResolvedValue([]);
+});
+
+const ACTIONS = [
+  ["regenerate", worker.requestInferenceRegeneration, "recap"],
+  ["regenerateTranscript", worker.requestTranscriptRegeneration, "transcript"],
+  ["retryFailedTranscriptions", worker.requestFailedTranscriptionRetry, "transcript"],
+] as const;
+
+describe.each(ACTIONS)("the %s action", (name, request, tab) => {
+  const action = actions[name] as (event: never) => Promise<unknown>;
+
+  it("lets a site admin run it", async () => {
+    const result = await outcome(() => action(event(ADMIN)));
+    expect(result.status).toBe(303);
+    expect(result.location).toContain(`tab=${tab}`);
+    expect(request).toHaveBeenCalledWith(SESSION);
+  });
+
+  it.each([DM, PLAYER, OUTSIDER])("refuses %s", async (userId) => {
+    expect(await outcome(() => action(event(userId)))).toEqual({ status: 403 });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses a signed-out visitor", async () => {
+    expect(await outcome(() => action(event(null)))).toEqual({ status: 401 });
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("the session page", () => {
+  async function loaded(userId: string) {
+    return (await load(event(userId))) as {
+      canRegenerate: boolean;
+      failedTranscriptions: number;
+      failure: {
+        reason: string;
+        next: string;
+        fix: { text: string; href: string | null } | null;
+        recoverable: boolean;
+        detail: string | null;
+      } | null;
+    };
+  }
+
+  it("shows a site admin what to fix, the run-again action and the raw error", async () => {
+    const page = await loaded(ADMIN);
+    expect(page).toMatchObject({ canRegenerate: true, failedTranscriptions: 2 });
+    expect(page.failure).toEqual({
+      reason: expect.stringMatching(/^Libby doesn't have an AI model/),
+      next: "Libby is aware of this and looking into it.",
+      fix: { text: "Pick a model for recaps.", href: "/admin/ai", label: "AI providers" },
+      recoverable: true,
+      detail: "Processing exhausted its retry limit: No model is set for Recaps and world.",
+    });
+  });
+
+  it("shows the DM and players the same panel: the reason and what happens next", async () => {
+    const dm = await loaded(DM);
+    const player = await loaded(PLAYER);
+    for (const page of [dm, player]) {
+      expect(page).toMatchObject({ canRegenerate: false, failedTranscriptions: 0 });
+      expect(page.failure).toMatchObject({
+        reason: expect.stringMatching(/^Libby doesn't have an AI model/),
+        next: "Libby is aware of this and looking into it.",
+        fix: null,
+        detail: null,
+      });
+    }
+    expect(dm.failure).toEqual(player.failure);
+  });
+
+  it.each([DM, PLAYER])(
+    "tells %s nothing can be retried when no clip has saved audio",
+    async (userId) => {
+      db.getLatestRunError.mockResolvedValue("No clip could be transcribed");
+      db.countFailedTranscriptions.mockResolvedValue(0);
+      expect((await loaded(userId)).failure).toMatchObject({
+        reason: expect.stringMatching(/^None of this session's audio was saved/),
+        recoverable: false,
+      });
+    },
+  );
+
+  it("lets an admin run it again when no clip was transcribed but some have audio", async () => {
+    db.getLatestRunError.mockResolvedValue("No clip could be transcribed");
+    expect((await loaded(ADMIN)).failure).toMatchObject({
+      fix: { href: "/admin/ai" },
+      recoverable: true,
+    });
+  });
+
+  it.each(
+    [DM, PLAYER, ADMIN].flatMap((userId) =>
+      (["transcription_unreachable", "recaps_busy"] as const).map((reason) => [userId, reason]),
+    ),
+  )("shows %s no failure panel for a session held for a provider (%s)", async (userId, reason) => {
+    const failed = await db.getSessionDetail(SESSION);
+    db.getSessionDetail.mockResolvedValue({
+      ...failed,
+      status: "transcribing",
+      waitingFor: reason,
+    });
+    const page = (await load(event(userId))) as {
+      failure: unknown;
+      session: { waitingFor: string | null };
+    };
+    expect(page.failure).toBeNull();
+    expect(page.session.waitingFor).toBe(reason);
+    expect(db.getLatestRunError).not.toHaveBeenCalled();
+  });
+
+  it("has no failure for a finished session", async () => {
+    const failed = await db.getSessionDetail(SESSION);
+    db.getSessionDetail.mockResolvedValue({ ...failed, status: "done" });
+    expect((await loaded(DM)).failure).toBeNull();
+    expect(db.getLatestRunError).not.toHaveBeenCalled();
+  });
+});

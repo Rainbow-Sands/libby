@@ -29,6 +29,7 @@
     waitingFor = null,
     step = null,
     recap = null,
+    failureShown = false,
     voices = $bindable(0),
     onstatus,
     onprogress,
@@ -46,6 +47,8 @@
     step?: SessionStep | null;
     // The finished session's recap, for epic moments and timeline markers.
     recap?: SessionRecap | null;
+    // The page's failure panel already says Libby couldn't finish.
+    failureShown?: boolean;
     // How many people have spoken, for the live page's banner.
     voices?: number;
     // The status, and why Libby is waiting for the AI settings, if it is.
@@ -110,7 +113,9 @@
   // Under the lines while more may come, and in place of them when none have.
   let liveNote = $derived(status ? transcriptNote({ status, waitingFor, step }, true) : null);
   let emptyNote = $derived(
-    status ? transcriptNote({ status, waitingFor, step }, false) : { text: "Not yet available.", listening: false },
+    status
+      ? transcriptNote({ status, waitingFor, step }, false, failureShown)
+      : { text: "Not yet available.", listening: false },
   );
   let loaded = $state(false);
   let failed = $state(false);

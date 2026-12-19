@@ -8,8 +8,9 @@ import {
   countFailedTranscriptions,
   countSessionWorldChanges,
   getCampaignAccess,
-  getFailedRegeneration,
   getCampaignMeta,
+  getFailedRegeneration,
+  getLatestRunError,
   getSessionDeletionPlan,
   getRoomProgress,
   getSessionDetail,
@@ -30,9 +31,10 @@ import {
   requestWorldUpdateRetry,
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
+import { requireCampaignManager } from "$lib/server/campaign-access";
+import { describeSessionFailure } from "$lib/server/session-failure";
 import { toWorldLinkPages } from "$lib/server/world";
 import { failedWorldNote, worldRetryBlockedMessage } from "$lib/sessions";
-import { requireCampaignManager } from "$lib/server/campaign-access";
 import { deleteSessionAndObjects } from "$lib/server/session-deletion";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -91,7 +93,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     description: recapExcerpt(session.recap),
   };
 
-  if (!access) {
+  if (!user || !access) {
     return {
       session: {
         id: session.id,
@@ -128,13 +130,17 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     };
   }
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
+  // Retrying and regenerating are for site admins only. A campaign's DM and
+  // players see the same failure panel: the reason and what happens next.
+  const canRegenerate = access.isAdmin;
 
   // The transcript tab loads its lines itself, a page at a time.
   // The record tab reads the session ledger, or the markdown detailed record
   // that sessions processed before the ledger existed still carry.
   // A finished session can still be missing clips that failed; they are gaps
   // in its transcript, and admins can retry those whose audio was saved.
-  const finished = session.status === "done" || session.status === "failed";
+  const failed = session.status === "failed";
+  const finished = session.status === "done" || failed;
   // The campaign's DM and application admins can delete a session; players cannot.
   const canDelete =
     meta != null &&
@@ -145,6 +151,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     worldUpdateRetry,
     finishWithGaps,
     failedRegeneration,
+    runError,
     transcriptGaps,
     ledger,
     detailedRecord,
@@ -152,14 +159,17 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     deletionPlan,
     roomProgress,
   ] = await Promise.all([
-    access.isAdmin && finished ? countFailedTranscriptions(session.id) : 0,
+    // Everyone who can view a failed session counts its retryable clips:
+    // with none, its failure reason says the audio was lost.
+    (canRegenerate && finished) || failed ? countFailedTranscriptions(session.id) : 0,
     // A failed world update can go back in the chain while nothing later
     // has been applied.
     access.isAdmin && session.status === "done" ? getWorldUpdateRetry(session.id) : null,
     // A session failed only by lost audio, from before lost audio was a gap.
-    access.isAdmin && session.status === "failed" ? canFinishWithGaps(session.id) : false,
+    canRegenerate && failed ? canFinishWithGaps(session.id) : false,
     // A failed regeneration leaves the session done with its old results.
     access.isAdmin && session.status === "done" ? getFailedRegeneration(session.id) : null,
+    failed ? getLatestRunError(session.id) : null,
     // A re-transcription moves the clips onto its own run until it publishes,
     // so the old transcript's gaps can't be counted meanwhile.
     session.status === "done" && session.regeneration?.kind !== "retranscription"
@@ -192,10 +202,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     detailedRecord: detailedRecord && correctSpellings(detailedRecord, spelling).text,
     hasTranscript: Boolean(session.transcriptArtifact),
     canViewDetails: true,
-    canRegenerate: access.isAdmin,
+    canRegenerate,
     canDelete,
     deletionPlan,
-    failedTranscriptions,
+    failedTranscriptions: canRegenerate ? failedTranscriptions : 0,
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: failedWorldNote(session.regeneration, worldAfterRegeneration),
@@ -206,9 +216,17 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
     roomProgress,
+    // Why a failed session failed, in plain words for everyone who can view
+    // it; what to fix and the raw error only for admins.
+    failure: failed ? sessionFailure(runError, failedTranscriptions, canRegenerate) : null,
     preview,
   };
 };
+
+function sessionFailure(runError: string | null, retryableClips: number, admin: boolean) {
+  const { fix, ...failure } = describeSessionFailure(runError, { retryableClips });
+  return { ...failure, fix: admin ? fix : null, detail: admin ? runError : null };
+}
 
 export const actions: Actions = {
   regenerate: async ({ params, locals }) => {

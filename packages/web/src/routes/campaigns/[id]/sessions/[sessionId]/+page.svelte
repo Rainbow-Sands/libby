@@ -322,7 +322,7 @@
             {/if}
             {#if data.canRetryWorldUpdate}
               <form method="POST" action="?/retryWorldUpdate">
-                <button type="submit" disabled={busy}>Retry world update</button>
+                <button type="submit" disabled={busy}>Run world update again</button>
               </form>
             {/if}
             {#if data.canRegenerate && data.failedTranscriptions > 0}
@@ -332,9 +332,9 @@
                 onsubmit={confirmFailedTranscriptionRetry}
               >
                 <button type="submit"
-                  >Retry {data.failedTranscriptions} failed {data.failedTranscriptions === 1
+                  >Transcribe {data.failedTranscriptions} failed {data.failedTranscriptions === 1
                     ? "clip"
-                    : "clips"}</button
+                    : "clips"} again</button
                 >
               </form>
             {:else if data.canRegenerate && data.finishWithGaps}
@@ -469,10 +469,11 @@
         {/if}
       {/if}
       {#if sessionStatus === "failed"}
+        <!-- The failure panel below says why; this only marks the step. -->
         <div class="failed">
           <span class="k">✕</span>{roomProgress.speakers === 0
             ? "Libby couldn't tell the voices apart in this recording, so it has no transcript or recap."
-            : "Libby couldn't finish this session, so it has no recap or world changes."}
+            : "No recap or world changes"}
         </div>
       {:else if writing}
         <div class="now"><span class="k">◐</span>Writing the recap and world updates</div>
@@ -484,10 +485,70 @@
         </div>
       {/if}
     </div>
-  {:else if progress.phase !== "done" && !inProgress && !regeneration}
+  {:else if progress.phase !== "done" && !inProgress && !regeneration && !data.failure}
+    <!-- Visitors who aren't logged in see only the state. -->
     <p class="status"><span class="pill status-{progress.phase}">{progress.label}</span></p>
   {:else if roomProgress && roomProgress.speakers > 0}
     <p class="muted room-note">Recorded at the table · <a href={speakersUrl}>Who's who</a></p>
+  {/if}
+  {#if data.failure}
+    <!-- Only a failed session has a failure, and sessionState never puts a
+         failed session on hold, so this panel and an On hold notice never
+         show together. -->
+    <section class="failure" aria-labelledby="failure-heading">
+      <h2 id="failure-heading">Libby couldn't finish this session</h2>
+      <p class="failure-reason">{data.failure.reason}</p>
+      <!-- What happens next: the same for the DM and players. -->
+      <p class="muted">{data.failure.next}</p>
+      {#if data.failure.fix}
+        <!-- Site admins only. A failed run's retries are used up, or retrying
+             can't fix it, and Libby doesn't restart it: the admin fixes the
+             cause, then runs it again once. -->
+        <p class="failure-fix">
+          <strong>To fix:</strong>
+          {data.failure.fix.text}
+          {#if data.failure.fix.href}<a href={data.failure.fix.href}>{data.failure.fix.label}</a>{/if}
+        </p>
+      {/if}
+      {#if data.canRegenerate && data.failure.recoverable}
+        <!-- Checked again by each action. -->
+        <div class="failure-actions">
+          {#if data.failedTranscriptions === 0 && data.finishWithGaps}
+            <form
+              method="POST"
+              action="?/retryFailedTranscriptions"
+              onsubmit={confirmFinishWithGaps}
+            >
+              <button class="btn" type="submit">Finish without lost clips</button>
+            </form>
+            <span class="muted">The lost clips stay as gaps in the transcript.</span>
+          {:else}
+            <form
+              method="POST"
+              action={data.failedTranscriptions > 0
+                ? "?/retryFailedTranscriptions"
+                : data.hasTranscript
+                  ? "?/regenerate"
+                  : "?/regenerateTranscript"}
+              onsubmit={data.failedTranscriptions > 0
+                ? confirmFailedTranscriptionRetry
+                : data.hasTranscript
+                  ? confirmRegeneration
+                  : confirmTranscriptRegeneration}
+            >
+              <button class="btn" type="submit">Run again</button>
+            </form>
+            <span class="muted">Once the cause is fixed. Nothing recorded is lost.</span>
+          {/if}
+        </div>
+      {/if}
+      {#if data.failure.detail}
+        <details class="failure-detail">
+          <summary>Technical details</summary>
+          <code>{data.failure.detail}</code>
+        </details>
+      {/if}
+    </section>
   {/if}
 
   {#if inProgress}
@@ -610,7 +671,8 @@
       {:else if data.session.recap}
         <div class="prose">{@html renderMarkdown(data.session.recap)}</div>
       {:else}
-        <p class="empty">{recapEmptyText(sessionStatus)}</p>
+        <!-- The failure panel above already says Libby couldn't finish. -->
+        <p class="empty">{recapEmptyText(sessionStatus, Boolean(data.failure))}</p>
       {/if}
     </div>
 
@@ -633,6 +695,7 @@
           sessionFailed={sessionStatus === "failed"}
           failedNote={data.failedWorldNote}
           adminNote={data.worldRetryNote}
+          failureShown={Boolean(data.failure)}
         />
       </div>
     {/if}
@@ -646,6 +709,7 @@
         {waitingFor}
         step={regeneration?.step ?? null}
         recap={data.session.recapSections}
+        failureShown={Boolean(data.failure)}
         onstatus={(status, waiting) => {
           streamedStatus = status;
           streamedWaitingFor = { value: waiting };
@@ -881,6 +945,55 @@
   }
   .live-banner.regenerating {
     margin-bottom: 1rem;
+  }
+  .failure {
+    margin: 0 0 1.25rem;
+    padding: 1rem 1.1rem;
+    background: color-mix(in srgb, var(--accent-bright) 8%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--accent-bright) 35%, transparent);
+    border-left-width: 4px;
+    border-radius: 4px;
+  }
+  .failure h2 {
+    margin: 0 0 0.35rem;
+    font-size: 1.15rem;
+    color: var(--accent-bright);
+  }
+  .failure p {
+    margin: 0.35rem 0 0;
+  }
+  .failure-reason {
+    color: var(--ink);
+  }
+  .failure-fix {
+    color: var(--ink);
+  }
+  .failure-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    align-items: center;
+    margin-top: 0.85rem;
+  }
+  .failure-actions form {
+    margin: 0;
+  }
+  .failure-detail {
+    margin-top: 0.85rem;
+    font-size: 0.92rem;
+    color: var(--ink-soft);
+  }
+  .failure-detail summary {
+    cursor: pointer;
+  }
+  .failure-detail code {
+    display: block;
+    margin-top: 0.4rem;
+    padding: 0.5rem 0.7rem;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    background: var(--surface-sunken);
+    border-radius: 4px;
   }
   .live-banner {
     display: flex;

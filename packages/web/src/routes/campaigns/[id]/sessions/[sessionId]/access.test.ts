@@ -260,7 +260,7 @@ describe("session header", () => {
 // regenerates it: the run puts the update back itself when it can.
 describe("failed world update during a regeneration", () => {
   const WORLD_TAB = `${BASE}?tab=world`;
-  const LOOKING = "Libby couldn't add this session to the world and is looking into it.";
+  const PLAIN = "Libby couldn't add this session to the world, so it hasn't changed the world.";
   const TRY_AGAIN =
     "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
 
@@ -304,9 +304,9 @@ describe("failed world update during a regeneration", () => {
     vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue("later-sessions");
     session.current = sessionRow({ status: "done", regeneration: REGENERATION });
 
-    expect(await notes(PLAYER)).toEqual({ failed: LOOKING, admin: null });
+    expect(await notes(PLAYER)).toEqual({ failed: PLAIN, admin: null });
     expect(await notes(ADMIN)).toEqual({
-      failed: LOOKING,
+      failed: PLAIN,
       admin:
         "A later session is already in the world, so adding this one needs a full world rebuild.",
     });
@@ -320,7 +320,7 @@ describe("failed world update during a regeneration", () => {
       regeneration: { ...REGENERATION, kind: "retranscription", step: "transcribing" },
     });
 
-    expect(await notes(PLAYER)).toEqual({ failed: LOOKING, admin: null });
+    expect(await notes(PLAYER)).toEqual({ failed: PLAIN, admin: null });
     expect((await notes(ADMIN)).admin).toBe(
       "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed.",
     );
@@ -328,8 +328,8 @@ describe("failed world update during a regeneration", () => {
 
   it("asks nothing when no regeneration runs", async () => {
     const db = await import("@rainbot/db");
-    expect(await notes(PLAYER)).toEqual({ failed: LOOKING, admin: null });
-    expect(await notes(ADMIN)).toEqual({ failed: LOOKING, admin: null });
+    expect(await notes(PLAYER)).toEqual({ failed: PLAIN, admin: null });
+    expect(await notes(ADMIN)).toEqual({ failed: PLAIN, admin: null });
     expect(db.getWorldUpdateAfterRegeneration).not.toHaveBeenCalled();
   });
 });
@@ -411,7 +411,8 @@ describe("action retryWorldUpdate", () => {
       kind: "fail",
       status: 409,
       data: {
-        message: "Libby is regenerating this session. Retry the world update once that finishes.",
+        message:
+          "Libby is regenerating this session. If the world update is still failed once that finishes, run it again from the session menu.",
       },
     });
   });
