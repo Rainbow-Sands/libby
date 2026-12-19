@@ -30,6 +30,8 @@ export async function getCampaignsForUser(userId: string) {
       id: campaigns.id,
       name: campaigns.name,
       role: sql<CampaignAccessRole>`case when ${admin} then 'admin' else ${campaignMembers.role} end`,
+      // False until the DM runs /link-campaign in a Discord server.
+      linked: sql<boolean>`${campaigns.guildId} is not null`,
     })
     .from(campaigns)
     .leftJoin(
@@ -142,6 +144,8 @@ export interface CampaignDetail {
   id: string;
   name: string;
   description: string | null;
+  // False until the DM runs /link-campaign in a Discord server.
+  linked: boolean;
   members: CampaignMember[];
   sessions: CampaignSessionSummary[];
 }
@@ -178,6 +182,7 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
     id: campaign.id,
     name: campaign.name,
     description: campaign.description,
+    linked: campaign.guildId !== null,
     members,
     sessions: sessionRows,
   };

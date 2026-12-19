@@ -62,6 +62,9 @@
             {campaign.sessionCount}
             {campaign.sessionCount === 1 ? "session" : "sessions"}{#if campaign.lastPlayedAt}&nbsp;· last played {formatDate(campaign.lastPlayedAt)}{/if}
           </span>
+          {#if !campaign.linked && campaign.role !== "player"}
+            <span class="unlinked">Not linked to Discord</span>
+          {/if}
         </a>
       </li>
     {/each}
@@ -126,6 +129,14 @@
   .meta {
     font-size: 0.95rem;
     color: var(--ink-soft);
+  }
+  .unlinked {
+    justify-self: start;
+    font-size: 0.85rem;
+    color: var(--warn);
+    background: var(--warn-soft);
+    border-radius: 4px;
+    padding: 0.05rem 0.5rem;
   }
   .role {
     font-family: var(--font-display);

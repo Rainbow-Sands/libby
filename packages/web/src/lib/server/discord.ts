@@ -13,6 +13,19 @@ export function getAuthorizeUrl(redirectUri: string, state: string): string {
   return `https://discord.com/oauth2/authorize?${params.toString()}`;
 }
 
+// Adds the bot to a server with the commands and what recording needs: view
+// channels, send messages, embed links and connect to voice.
+const BOT_PERMISSIONS = 1024n | 2048n | 16384n | 1048576n;
+
+export function getBotInviteUrl(): string {
+  const params = new URLSearchParams({
+    client_id: DISCORD_APPLICATION_ID,
+    scope: "bot applications.commands",
+    permissions: BOT_PERMISSIONS.toString(),
+  });
+  return `https://discord.com/oauth2/authorize?${params.toString()}`;
+}
+
 export async function exchangeCode(
   code: string,
   redirectUri: string,
