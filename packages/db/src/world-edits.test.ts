@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   WORLD_EDIT_REMEMBER_MAX_LENGTH,
   describeWorldEditPage,
+  finalMergeTarget,
   planWorldEdit,
   previewWorldEdit,
   worldEditPageRecords,
@@ -759,6 +760,108 @@ test("a page merged into one that merged on keeps its edits, and names itself wh
   ]);
   expect(alone.text).toBe(
     "A former member merged The Cellar into The Winery (on The Cellar, before it merged into The Winery)",
+  );
+});
+
+// One edit that merges Marla Ven into Ser Ott, then Ser Ott into the wine.
+function chainedMerge() {
+  const page = (id: string, slug: string, name: string): EditPage => ({
+    id,
+    slug,
+    kind: "character",
+    createdInSessionId: "s3",
+    removed: false,
+    mergedInto: null,
+    revisions: [{ sessionId: "s3", content: content({ name }) }],
+  });
+  const start: EditWorld = {
+    ...world,
+    pages: [wine, page("p2", "marla-ven", "Marla Ven"), page("p3", "ser-ott", "Ser Ott")],
+    links: [],
+  };
+  const changes: WorldEdit["changes"] = [
+    { op: "merge", page: "Marla Ven", into: "Ser Ott" },
+    { op: "merge", page: "Ser Ott", into: "champagne-de-l-estompe" },
+  ];
+  const records = applied(start, { summary: "One page.", remember: null, changes });
+  return {
+    planned: planWorldEdit(start, changes),
+    byPage: new Map(records.map((record) => [record.pageId, record])),
+  };
+}
+
+test("a page merged into one the same edit merges on ends up on the page kept", () => {
+  const { planned } = chainedMerge();
+  const bySlug = new Map(planned.pages.map((page) => [page.slug, page]));
+  expect(finalMergeTarget(planned.pages, bySlug.get("marla-ven")!)?.slug).toBe(
+    "champagne-de-l-estompe",
+  );
+  expect(finalMergeTarget(planned.pages, bySlug.get("ser-ott")!)?.slug).toBe(
+    "champagne-de-l-estompe",
+  );
+  expect(finalMergeTarget(planned.pages, bySlug.get("champagne-de-l-estompe")!)).toBeNull();
+});
+
+test("one edit that merges A into B and B into C still tells that A merged into B", () => {
+  const { byPage } = chainedMerge();
+  expect(byPage.get("p3")).toMatchObject({ change: "removed", merged: ["Marla Ven"] });
+  const row = {
+    editId: "e-merge",
+    createdAt: new Date("2026-12-02T10:00:00Z"),
+    appliedBy: "Lyra Player",
+    undoneAt: null,
+    undoneBy: null,
+    remembered: true,
+  };
+  // C's page: its own record, and the records of both pages merged into it.
+  const onKept = [
+    { ...row, record: byPage.get("p1")!, mergedAway: null },
+    {
+      ...row,
+      record: byPage.get("p2")!,
+      mergedAway: { name: "Marla Ven", mergedInto: "Ser Ott", editId: "e-merge" },
+    },
+    {
+      ...row,
+      record: byPage.get("p3")!,
+      mergedAway: { name: "Ser Ott", mergedInto: "Wizard of Wines", editId: "e-merge" },
+    },
+  ];
+  expect(worldPageEditEntries(onKept).map((entry) => [entry.pageId, entry.text])).toEqual([
+    ["p3", "Lyra Player merged Marla Ven into Ser Ott"],
+    [
+      "p1",
+      "Lyra Player merged Ser Ott into this page, added Marla Ven as another name, added a note for Libby to remember",
+    ],
+  ]);
+
+  // C later merges into D in another edit: D's page still tells both merges.
+  const later = { name: "Wizard of Wines", mergedInto: "The Winery", editId: "e-later" };
+  const onLater = worldPageEditEntries([
+    { ...onKept[0], mergedAway: later },
+    ...onKept.slice(1),
+  ]).map((entry) => entry.text);
+  expect(onLater).toEqual([
+    "Lyra Player merged Marla Ven into Ser Ott",
+    "Lyra Player merged Ser Ott into Wizard of Wines, added Marla Ven as another name, added a note for Libby to remember (on Wizard of Wines, before it merged into The Winery)",
+  ]);
+
+  // Undone, B is back, and its own page tells both sides of the edit.
+  const [appliedEntry, undoneEntry] = worldPageEditEntries([
+    {
+      ...row,
+      undoneAt: new Date("2026-12-02T11:00:00Z"),
+      undoneBy: "Thorin DM",
+      remembered: false,
+      record: byPage.get("p3")!,
+      mergedAway: null,
+    },
+  ]);
+  expect(appliedEntry.text).toBe(
+    "Lyra Player merged this page into Wizard of Wines, merged Marla Ven into this page",
+  );
+  expect(undoneEntry.text).toBe(
+    "Thorin DM undid the edit that merged this page into Wizard of Wines, merged Marla Ven into this page",
   );
 });
 

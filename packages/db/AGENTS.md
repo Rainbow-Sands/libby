@@ -7,6 +7,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 
 - `schema.ts` — table definitions; the single source of truth for the data model.
 - `client.ts` — the `db` instance.
+- `clock.ts` — `utcClockTimestamp`, the database's clock for timestamp columns.
 - `domain.ts` — shared literal values and types for persisted roles and states.
 - `campaigns.ts` — campaign/member mutations.
 - `reminders.ts` — per-campaign reminder channel/schedule, claiming, and the
@@ -169,10 +170,16 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   (`worldPageEditEntries`). Edits from before it was added have none.
   `worldPageTimeline` orders the history: each session at the time its world
   update wrote (`world_updates.updated_at`), so an edit made mid-session comes
-  first; a session comes before an edit at the same instant. Both times are
-  `clock_timestamp()` taken under the world lock. Edits on a page later merged
+  first; a session comes before an edit at the same instant. Those times, and
+  an edit's undo, are `utcClockTimestamp()` (`clock.ts`) taken under the world
+  lock: the database's clock converted to UTC, since timestamp columns hold
+  UTC without a time zone and a bare `clock_timestamp()` or `now()` would be
+  stored in the connection's `TimeZone`. (`defaultNow()` columns still assume
+  the database runs in UTC.) Edits on a page later merged
   away show on the page it merged into, found from the redirects leading there
-  and the merge edit's snapshot, naming the page they were made on. World
+  and the merge edit's snapshot, naming the page they were made on. An edit
+  that merged A into B and B into C moves A's rows straight to C
+  (`finalMergeTarget`), and C's history still says A merged into B. World
   updates and edits take the same per-campaign advisory lock.
   `world_corrections` holds the "Libby will remember" notes; ledger, recap and
   world update prompts include the active ones, so a rebuilt world follows

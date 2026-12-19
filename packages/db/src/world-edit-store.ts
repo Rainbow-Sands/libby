@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
+import { utcClockTimestamp } from "./clock.ts";
 import {
   sessions,
   worldCorrections,
@@ -24,6 +25,7 @@ import {
   type EditWorld,
   type WorldEdit,
   type WorldEditPreview,
+  finalMergeTarget,
   worldEditPageRecords,
   worldEditProposalRefusal,
   WORLD_EDIT_PROPOSAL_TTL_SECONDS,
@@ -367,7 +369,9 @@ async function applyWorldEditIn(
   const redirects: { id: string; pageId: string }[] = [];
   const createdRedirectIds: string[] = [];
   for (const page of planned.pages.filter((p) => p.removed && p.id !== null)) {
-    const intoId = ids.get(page.mergedInto!)!;
+    // A page merged into one the same edit merges on goes straight to the
+    // page kept, since the one in between is deleted.
+    const intoId = ids.get(finalMergeTarget(planned.pages, page)!.slug)!;
     const fromId = page.id!;
     const row = rows.find((r) => r.id === fromId)!;
     const intoRow = rows.find((r) => r.id === intoId);
@@ -476,7 +480,7 @@ async function applyWorldEditIn(
       pages: worldEditPageRecords(planned, preview, ids),
       // When it was applied, after the world lock was taken, so a world update
       // the edit waited for never sorts after it in a page's history.
-      createdAt: sql`clock_timestamp()`,
+      createdAt: utcClockTimestamp(),
     })
     .returning({ id: worldEdits.id });
   if (preview.remember) {
@@ -633,10 +637,7 @@ export async function undoWorldEdit(
     if (snapshot.moments.length) await tx.insert(worldPageMoments).values(snapshot.moments);
     await setRelated(tx, snapshot.links);
 
-    await tx
-      .update(worldEdits)
-      .set({ undoneAt: new Date(), undoneByUserId: userId })
-      .where(eq(worldEdits.id, editId));
+    await markWorldEditUndone(tx, editId, userId);
     await tx
       .update(worldCorrections)
       .set({ retiredAt: new Date() })
@@ -644,6 +645,16 @@ export async function undoWorldEdit(
     return Boolean(snapshot.recaps?.length);
   });
   if (restoredRecaps) await relinkRecaps(campaignId);
+}
+
+// Marks an edit undone by the database's clock, like the edit itself and the
+// world updates it is ordered against. Taken under the world lock, so the undo
+// always follows its edit in a page's history.
+export function markWorldEditUndone(tx: Queryable, editId: string, userId: string) {
+  return tx
+    .update(worldEdits)
+    .set({ undoneAt: utcClockTimestamp(), undoneByUserId: userId })
+    .where(eq(worldEdits.id, editId));
 }
 
 // The standing notes recaps and world updates follow, oldest first.

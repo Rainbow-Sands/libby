@@ -154,6 +154,22 @@ export interface PlannedEdit {
   errors: string[];
 }
 
+// The page a removed page's rows end up on: the page it merged into, or, when
+// the same edit merged that page on too (A into B, then B into C), the page
+// kept at the end of the chain. Null for a page removed without a merge.
+export function finalMergeTarget(pages: EditPage[], removed: EditPage): EditPage | null {
+  const bySlug = new Map(pages.map((candidate) => [candidate.slug, candidate]));
+  const seen = new Set<string>();
+  let target = removed;
+  while (target.removed && target.mergedInto && !seen.has(target.slug)) {
+    seen.add(target.slug);
+    const into = bySlug.get(target.mergedInto);
+    if (!into) return null;
+    target = into;
+  }
+  return target === removed || target.removed ? null : target;
+}
+
 const isQuestStatus = (status: string) => (QUEST_STATUSES as readonly string[]).includes(status);
 const clone = <T>(value: T): T => structuredClone(value);
 const latest = (target: EditPage) => target.revisions.at(-1)!.content;
@@ -878,27 +894,36 @@ export interface WorldPageEditRow {
 
 // The history entries hand edits left on a page, and on the pages merged into
 // it, oldest first. An edit on a merged page says which page it was on. The
-// edit that merged a page away is told once, by the page it merged into.
+// edit that merged a page away is told once, by the page it merged into. When
+// one edit merged a page into another that it then merged on, as A into B and
+// B into C, the merged page B still tells what was merged into it: C's entry
+// says B merged into it, and B's says A merged into B.
 export function worldPageEditEntries(rows: WorldPageEditRow[]): WorldPageEditEntry[] {
-  const entries = rows.flatMap((row): WorldPageEditEntry[] => {
+  const entries = rows.flatMap((row): (WorldPageEditEntry & { carried: boolean })[] => {
     const away = row.mergedAway;
-    if (
-      away &&
+    const carried =
+      away !== null &&
       away.editId === row.editId &&
-      rows.some((other) => other.editId === row.editId && other !== row)
-    ) {
-      return [];
+      rows.some((other) => other.editId === row.editId && other !== row);
+    let note: string;
+    if (carried) {
+      // The merge that removed this page is told by the page it went into;
+      // only the pages merged into it on the way are left to tell.
+      if (!row.record.merged.length) return [];
+      note = row.record.merged.map((name) => `merged ${name} into ${away.name}`).join(", ");
+    } else {
+      note =
+        describeWorldEditPage(row.record, row.remembered, away?.name) +
+        (away ? ` (on ${away.name}, before it merged into ${away.mergedInto})` : "");
     }
-    const note =
-      describeWorldEditPage(row.record, row.remembered, away?.name) +
-      (away ? ` (on ${away.name}, before it merged into ${away.mergedInto})` : "");
-    const applied: WorldPageEditEntry = {
+    const applied = {
       editId: row.editId,
       pageId: row.record.pageId,
-      action: "applied",
+      action: "applied" as const,
       at: row.createdAt,
       by: row.appliedBy,
       text: `${row.appliedBy ?? "A former member"} ${note}`,
+      carried,
     };
     if (!row.undoneAt) return [applied];
     return [
@@ -910,10 +935,14 @@ export function worldPageEditEntries(rows: WorldPageEditRow[]): WorldPageEditEnt
         at: row.undoneAt,
         by: row.undoneBy,
         text: `${row.undoneBy ?? "A former member"} undid the edit that ${note}`,
+        carried,
       },
     ];
   });
-  return entries.toSorted((a, b) => a.at.getTime() - b.at.getTime());
+  // Within one edit, a merge on the way comes before the merge it led into.
+  return entries
+    .toSorted((a, b) => a.at.getTime() - b.at.getTime() || Number(b.carried) - Number(a.carried))
+    .map(({ carried: _, ...entry }) => entry);
 }
 
 // One line of a page's history: a session's revision or a hand edit.
