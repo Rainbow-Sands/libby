@@ -1,5 +1,5 @@
 import { Events, type Client, type VoiceBasedChannel, type VoiceState } from "discord.js";
-import { joinVoiceChannel, EndBehaviorType } from "@discordjs/voice";
+import { EndBehaviorType } from "@discordjs/voice";
 import prism from "prism-media";
 import { mkdirSync, statSync } from "fs";
 import { rm } from "node:fs/promises";
@@ -9,6 +9,7 @@ import { getActiveSession, setActiveSession } from "./recording.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder } from "./clip-encoder.ts";
 import { OpusGapFiller } from "./gap-filler.ts";
+import { joinRecordingVoiceChannel, type RecordingVoiceConnection } from "./voice-connection.ts";
 import {
   beginSessionShutdown,
   completeAudioSegment,
@@ -46,7 +47,7 @@ export function hasMeaningfulAudio(filePath: string): boolean {
 function startActivation(
   sessionDir: string,
   ref: SegmentRef,
-  connection: ReturnType<typeof joinVoiceChannel>,
+  connection: RecordingVoiceConnection,
   onDone: () => Promise<void>,
   onDiscard: (reason: string) => Promise<void>,
 ): ActiveActivation {
@@ -201,12 +202,15 @@ export function attachRecordingSession(
 ): void {
   mkdirSync(path.join(sessionDir, "clips"), { recursive: true });
 
-  const connection = joinVoiceChannel({
-    channelId,
-    guildId,
-    adapterCreator: voiceChannel.guild.voiceAdapterCreator as any,
-    selfDeaf: false,
-  });
+  const connection = joinRecordingVoiceChannel(
+    {
+      channelId,
+      guildId,
+      adapterCreator: voiceChannel.guild.voiceAdapterCreator as any,
+      selfDeaf: false,
+    },
+    sessionId,
+  );
 
   let segmentCounter = initialSegmentCount;
   let ending: Promise<void> | null = null;
