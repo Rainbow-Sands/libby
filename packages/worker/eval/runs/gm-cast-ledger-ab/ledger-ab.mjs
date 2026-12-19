@@ -15,7 +15,6 @@ const OLD_RULE = "- The cast legend maps players to the characters they play. A 
 const CURRENT = /- The cast legend says who is at the table\..*\n- A player marked .*\n/;
 const NEW_ENTITIES = /- entities: every named character, NPC, place, faction and notable item involved, including [^\n]*?\.(?= Use)/;
 const target = evalTarget({ kind: "openai-compatible", baseUrl: "http://localhost:9292/v1", apiKey: null, model: "qwen4-35b-a3b", reasoningEffort: null });
-let systemUsed;
 const ledger = await createSessionLedger(material, async (prompt, system, schema, name) => {
   if (rule !== "current") {
     const text = rule === "old" ? OLD_RULE : readFileSync(rule, "utf8").trimEnd() + "\n";
@@ -32,7 +31,6 @@ const ledger = await createSessionLedger(material, async (prompt, system, schema
     if (!system.includes(before)) throw new Error("entities line not found");
     system = system.replace(before, process.env.LEDGER_ENTITIES);
   }
-  systemUsed = system;
   return (await completeObject(target, prompt, system, schema, name)).object;
 });
 const ents = ledger.entities.map((e) => e.name);
