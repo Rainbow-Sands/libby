@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import { and, count, eq, exists, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
+import type { AiWaitReason } from "./domain.ts";
 import {
   evaluateTranscriptionBarrier,
   summarizeTranscriptGaps,
+  waitingSegmentJobId,
   type TranscriptGapSummary,
 } from "./processing-state.ts";
+import { markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { failRun } from "./run-failure.ts";
 import { processingRuns, sessionArtifacts, sessionSegments, sessions } from "./schema.ts";
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
@@ -17,6 +20,9 @@ export interface SegmentForTranscription extends AudioSegmentRef {
   sessionId: string;
   runId: string;
   jobId: string;
+  // The run is paused for the AI settings, so a clip that transcribes should
+  // clear that (clearProcessingRunWait).
+  runWaiting: boolean;
 }
 
 export async function claimSegmentForTranscription(
@@ -57,6 +63,7 @@ export async function claimSegmentForTranscription(
       userId: sessionSegments.userId,
       username: sessionSegments.username,
       campaignId: sql<string>`(select ${sessions.campaignId} from ${sessions} where ${sessions.id} = ${sessionSegments.sessionId})`,
+      runWaiting: sql<boolean>`exists (select 1 from ${processingRuns} where ${processingRuns.id} = ${runId} and ${processingRuns.waitingFor} is not null)`,
     });
 
   if (!row) return null;
@@ -65,6 +72,7 @@ export async function claimSegmentForTranscription(
     sessionId,
     runId,
     jobId,
+    runWaiting: Boolean(row.runWaiting),
     segmentId,
     audioObjectKey: row.audioObjectKey,
     timestamp: row.timestamp,
@@ -133,6 +141,57 @@ export async function failSegmentTranscription(
       )
       .returning({ segmentId: sessionSegments.segmentId });
     if (failed.length > 0) await advanceTranscriptionBarrier(tx, runId);
+  });
+}
+
+// Puts a claimed clip back to pending under a new job that starts after a
+// delay, because the AI settings stop it from being transcribed (no model, or
+// one that cannot transcribe audio). Unlike a retry this spends none of the
+// job's attempts, so the clip waits as long as the settings stay wrong and is
+// transcribed once they are fixed. The run records why it is waiting for the
+// session page. A redelivered job finds the clip moved to the new job and
+// does nothing. Returns null when the clip is no longer this job's, else
+// whether this clip began the run's wait.
+export async function waitSegmentTranscription(
+  jobId: string,
+  runId: string,
+  sessionId: string,
+  segmentId: string,
+  reason: AiWaitReason,
+  message: string,
+  delaySeconds: number,
+): Promise<WaitResult> {
+  await startJobQueue();
+  const nextJobId = waitingSegmentJobId(jobId);
+  return db.transaction(async (tx) => {
+    const moved = await tx
+      .update(sessionSegments)
+      .set({
+        transcriptionStatus: "pending",
+        transcriptionJobId: nextJobId,
+        error: message,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          eq(sessionSegments.segmentId, segmentId),
+          eq(sessionSegments.transcriptionRunId, runId),
+          eq(sessionSegments.transcriptionJobId, jobId),
+          inArray(sessionSegments.transcriptionStatus, ["pending", "processing"]),
+        ),
+      )
+      .returning({ segmentId: sessionSegments.segmentId });
+    if (moved.length === 0) return null;
+    const result = await markProcessingRunWaiting(tx, runId, reason, message);
+    await enqueueJob(
+      tx,
+      JOB_QUEUES.transcribeSegment,
+      { jobId: nextJobId, sessionId, runId, segmentId },
+      nextJobId,
+      delaySeconds,
+    );
+    return result;
   });
 }
 

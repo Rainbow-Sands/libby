@@ -159,11 +159,27 @@ its whole history.
 
 Models are not configured by environment. Each call resolves its job's model
 for the campaign with `resolveAiModel` (`@rainbot/db`): the campaign's
-override, else the admin's default. A job with no model throws
-`ModelNotConfiguredError`: a processing run then stays at its stage and checks
-again every minute (`waitProcessingRun`) without spending retries, so picking
-a model lets it continue; other jobs retry it like an outage. Transcription posts to the provider's
-`<base URL>/audio/transcriptions`. A 408, 409, 425 or 429 response, or
-any failure outside 4xx, is retried with the queue's backoff; any other 4xx
-fails the clip at once (`transcription-http.ts`). The worker needs `SECRETS_KEY` to decrypt
+override, else the admin's default. Problems only the AI settings can fix
+throw `AiConfigurationError` with a reason (`AI_WAIT_REASONS` in `@rainbot/db`):
+no model for the job, a transcription model or provider that cannot transcribe
+audio, or a transcription provider that refuses the key. They spend no
+retries and drop no clips. A processing run stays at its stage and checks again
+(`waitProcessingRun`); a clip goes back to pending under a delayed job
+(`waitSegmentTranscription`); a world update is held without spending its
+attempts (`waitWorldUpdate`). Each records `waiting_for` so the session page
+can say why, and the first wait logs session, segment or run, provider and
+model. Missing models are checked every minute, provider refusals every five.
+A clip that transcribes, or a stage that completes, clears the wait
+(`clearProcessingRunWait`). `listAiSettingsWaits` lists everything waiting, for
+an admin view. Transcription posts to the provider's
+`<base URL>/audio/transcriptions` (`transcription-http.ts`):
+
+- 408, 409, 425, 429 or any failure outside 4xx except 501 is retried with the
+  queue's backoff.
+- 501 Not Implemented, 404 and 405 (no such model or endpoint), and a 400/422
+  whose body blames the model wait as `transcription_unsupported`; 401 and 403
+  wait as `transcription_refused`.
+- Any other 4xx is about the clip and fails it at once.
+
+The worker needs `SECRETS_KEY` to decrypt
 provider API keys.

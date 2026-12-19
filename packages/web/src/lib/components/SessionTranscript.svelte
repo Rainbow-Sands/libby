@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import type { SessionRecap, SessionStatus } from "@rainbot/db";
+  import type { AiWaitReason, SessionRecap, SessionStatus } from "@rainbot/db";
   import { speakerHue } from "$lib/speakers";
   import {
     formatDuration,
@@ -37,7 +37,8 @@
     recap?: SessionRecap | null;
     // How many people have spoken, for the live page's banner.
     voices?: number;
-    onstatus: (status: SessionStatus | null) => void;
+    // The status, and why Libby is waiting for the AI settings, if it is.
+    onstatus: (status: SessionStatus | null, waitingFor: AiWaitReason | null) => void;
     oncomplete: (status: SessionStatus | null) => void;
   } = $props();
 
@@ -569,8 +570,9 @@
     source.addEventListener("status", (event) => {
       const update = JSON.parse((event as MessageEvent<string>).data) as {
         status: SessionStatus | null;
+        waitingFor?: AiWaitReason | null;
       };
-      onstatus(update.status);
+      onstatus(update.status, update.waitingFor ?? null);
     });
     source.addEventListener("complete", (event) => {
       const update = JSON.parse((event as MessageEvent<string>).data) as {

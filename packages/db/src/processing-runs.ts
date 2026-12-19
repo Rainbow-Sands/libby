@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import type { SessionArtifactRef, SessionArtifactWrite } from "./artifacts.ts";
 import { db } from "./client.ts";
-import type { NotificationStatus, ProcessingRunKind, ProcessingRunStatus } from "./domain.ts";
+import type {
+  AiWaitReason,
+  NotificationStatus,
+  ProcessingRunKind,
+  ProcessingRunStatus,
+} from "./domain.ts";
 import { processingRuns, sessionArtifacts, sessionSegments, sessions } from "./schema.ts";
 import {
   JOB_QUEUES,
@@ -14,6 +19,7 @@ import {
 import { waitingRunJobId } from "./processing-state.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { failRun } from "./run-failure.ts";
+import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
 function toArtifactRef(
@@ -45,6 +51,8 @@ export interface ProcessingRunData {
   title: string | null;
   notificationChannelId: string | null;
   notificationStatus: NotificationStatus | null;
+  // Set while the run is paused until an admin fixes the AI settings.
+  waitingFor: AiWaitReason | null;
   startedAt: Date;
 }
 
@@ -61,6 +69,7 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
       title: processingRuns.title,
       notificationChannelId: processingRuns.notificationChannelId,
       notificationStatus: processingRuns.notificationStatus,
+      waitingFor: processingRuns.waitingFor,
       startedAt: sessions.startedAt,
     })
     .from(processingRuns)
@@ -100,6 +109,7 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
     title: run.title,
     notificationChannelId: run.notificationChannelId,
     notificationStatus: run.notificationStatus,
+    waitingFor: run.waitingFor ?? null,
     startedAt: run.startedAt,
   };
 }
@@ -307,12 +317,13 @@ export async function failProcessingRun(runId: string, message: string): Promise
 }
 
 // Keeps the latest retryable error on a run that is still going, so a run that
-// later runs out of retries can say what went wrong.
+// later runs out of retries can say what went wrong. A run that was waiting
+// for the AI settings got past that, so it stops waiting.
 // Returns false when the run has already finished.
 export async function recordProcessingRunError(runId: string, message: string): Promise<boolean> {
   const rows = await db
     .update(processingRuns)
-    .set({ error: message, updatedAt: new Date() })
+    .set({ error: message, waitingFor: null, waitingSince: null, updatedAt: new Date() })
     .where(and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])))
     .returning({ id: processingRuns.id });
   return rows.length > 0;
@@ -320,16 +331,18 @@ export async function recordProcessingRunError(runId: string, message: string): 
 
 // Leaves a run at its stage when it cannot go on yet (no model is set for its
 // job) and checks it again after a delay, instead of spending the job's
-// retries. The message is kept as the run's error, so the session page can say
-// what it is waiting for. A run that finished meanwhile stops waiting. The next job's id is derived from this one, so a
-// redelivered job does not start a second chain of checks.
+// retries. The reason is kept on the run (waiting_for) so the session page can
+// say what it is waiting for, and the message as its error. A run that
+// finished meanwhile stops waiting. The next job's id is derived from this
+// one, so a redelivered job does not start a second chain of checks.
 export async function waitProcessingRun(
   runId: string,
   jobId: string,
+  reason: AiWaitReason,
   message: string,
   delaySeconds: number,
 ): Promise<void> {
-  if (!(await recordProcessingRunError(runId, message))) return;
+  if (!(await markProcessingRunWaiting(db, runId, reason, message))) return;
   const boss = await startJobQueue();
   await boss.send(
     JOB_QUEUES.advanceProcessingRun,

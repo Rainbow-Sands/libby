@@ -94,3 +94,10 @@ export function failureNoticeJobId(runId: string): string {
 export function waitingRunJobId(jobId: string): string {
   return derivedJobId(`processing-run-wait:${jobId}`);
 }
+
+// A clip waiting for the AI settings is checked again under a job id derived
+// from the job that put it to wait, so a redelivered job never starts a second
+// chain of checks.
+export function waitingSegmentJobId(jobId: string): string {
+  return derivedJobId(`segment-wait:${jobId}`);
+}

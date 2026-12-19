@@ -36,7 +36,11 @@ import {
   storeRunRecap,
   storeRunTitle,
   waitProcessingRun,
+  waitSegmentTranscription,
+  waitWorldUpdate,
+  clearProcessingRunWait,
   type AdvanceProcessingRunJob,
+  type AiWaitReason,
   type BackfillCampaignRecapsJob,
   type LinkCampaignRecapsJob,
   type ProcessingRunData,
@@ -56,7 +60,7 @@ import {
   loadSessionLedgerArtifact,
   loadTranscriptArtifact,
 } from "@rainbot/storage";
-import { ModelNotConfiguredError, UnrecoverableTaskError } from "./errors.ts";
+import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
 import { postSessionLink } from "./notify.ts";
 import {
   generateTitle,
@@ -64,6 +68,7 @@ import {
   recap,
   summarize,
   transcribeSegment,
+  transcriptionModel,
   updateWorld,
 } from "./tasks.ts";
 
@@ -123,7 +128,30 @@ async function materializeAudio(
   };
 }
 
-async function transcribeOne(
+// How long work waits for the AI settings before it checks again. A missing
+// model costs one query to check; a provider that refused a clip is sent the
+// clip again, so those checks are spaced further apart.
+export const MODEL_WAIT_SECONDS = 60;
+export const PROVIDER_WAIT_SECONDS = 300;
+
+export function aiWaitSeconds(reason: AiWaitReason): number {
+  return reason === "transcription_no_model" || reason === "recaps_no_model"
+    ? MODEL_WAIT_SECONDS
+    : PROVIDER_WAIT_SECONDS;
+}
+
+// One line an admin can act on: what is waiting, why, and which provider and
+// model said so.
+function logAiWait(subject: string, failure: AiConfigurationError): void {
+  const target = failure.provider
+    ? `provider "${failure.provider}", model "${failure.model}"`
+    : "no provider or model set";
+  console.warn(
+    `[worker] ${subject} is waiting for the AI settings (${failure.reason}; ${target}): ${failure.message}`,
+  );
+}
+
+export async function transcribeOne(
   jobId: string,
   payload: TranscribeSegmentJob,
   signal?: AbortSignal,
@@ -141,9 +169,10 @@ async function transcribeOne(
 
   let cleanup: () => Promise<void> = noCleanup;
   try {
+    const target = await transcriptionModel(segment.campaignId);
     const materialized = await materializeAudio(segment);
     cleanup = materialized.cleanup;
-    const transcript = await transcribeSegment(materialized.audioPath, segment, signal);
+    const transcript = await transcribeSegment(materialized.audioPath, segment, target, signal);
     await completeSegmentTranscription(
       jobId,
       segment.runId,
@@ -151,8 +180,27 @@ async function transcribeOne(
       segment.segmentId,
       transcript,
     );
+    if (segment.runWaiting) await clearProcessingRunWait(segment.runId);
   } catch (error) {
     const failure = asError(error);
+    if (failure instanceof AiConfigurationError) {
+      // Every clip would fail the same way, so none is dropped: each waits and
+      // is tried again once the settings may have changed. The clip that
+      // begins the run's wait says so; later checks stay quiet.
+      const result = await waitSegmentTranscription(
+        jobId,
+        segment.runId,
+        segment.sessionId,
+        segment.segmentId,
+        failure.reason,
+        failure.message,
+        aiWaitSeconds(failure.reason),
+      );
+      if (result === "began") {
+        logAiWait(`session ${segment.sessionId} segment ${segment.segmentId}`, failure);
+      }
+      return;
+    }
     if (failure instanceof UnrecoverableTaskError) {
       await failSegmentTranscription(
         jobId,
@@ -276,14 +324,15 @@ async function notifyChannel(run: ProcessingRunData, outcome: "ready" | "failed"
   }
 }
 
-// How long a run with no model to call waits before it checks again.
-export const MODEL_WAIT_SECONDS = 60;
-
 export async function processRun(jobId: string, payload: AdvanceProcessingRunJob): Promise<void> {
+  let sessionId: string | null = null;
+  let waitingFor: AiWaitReason | null = null;
   try {
     while (true) {
       const run = await getProcessingRun(payload.runId);
       if (!run) return;
+      sessionId = run.sessionId;
+      waitingFor = run.waitingFor;
       if (run.status === "failed") {
         // failRun queues one job to post this; any other job that sees the
         // run failed would post the same nonce, which Discord drops.
@@ -295,6 +344,8 @@ export async function processRun(jobId: string, payload: AdvanceProcessingRunJob
         return;
       }
       await processCurrentStage(run);
+      // The stage got past what the run was waiting for.
+      if (run.waitingFor) await clearProcessingRunWait(run.id);
       if (run.status === "done") return;
     }
   } catch (error) {
@@ -303,11 +354,20 @@ export async function processRun(jobId: string, payload: AdvanceProcessingRunJob
       await failProcessingRun(payload.runId, errorMessage(failure));
       return;
     }
-    if (failure instanceof ModelNotConfiguredError) {
+    if (failure instanceof AiConfigurationError) {
       // Nothing an outage-sized retry window can fix: wait at this stage until
-      // an admin picks a model, however long that takes.
-      console.warn(`[worker] run ${payload.runId} is waiting for a model: ${failure.message}`);
-      await waitProcessingRun(payload.runId, jobId, failure.message, MODEL_WAIT_SECONDS);
+      // an admin fixes the settings, however long that takes.
+      // Said once when the wait begins; the checks after it stay quiet.
+      if (waitingFor !== failure.reason) {
+        logAiWait(`session ${sessionId ?? "?"} run ${payload.runId}`, failure);
+      }
+      await waitProcessingRun(
+        payload.runId,
+        jobId,
+        failure.reason,
+        failure.message,
+        aiWaitSeconds(failure.reason),
+      );
       return;
     }
     await recordProcessingRunError(payload.runId, errorMessage(failure)).catch((recordError) =>
@@ -357,7 +417,7 @@ const WORLD_UPDATE_ATTEMPTS = 3;
 // One step of a campaign's world: apply the oldest finished session the world
 // has not seen, then continue with the next. A live session finishing, or a
 // recap backfill completing, starts the chain.
-async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): Promise<void> {
+export async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): Promise<void> {
   const step = await nextWorldStep(payload.campaignId);
   switch (step.kind) {
     case "finished":
@@ -394,6 +454,19 @@ async function updateCampaignWorldStep(payload: UpdateCampaignWorldJob): Promise
         );
       } catch (error) {
         const failure = asError(error);
+        if (failure instanceof AiConfigurationError) {
+          // Not this session's fault, and no number of attempts fixes it: hold
+          // the world here until an admin picks a model.
+          const began = await waitWorldUpdate(
+            payload.campaignId,
+            step.sessionId,
+            failure.reason,
+            failure.message,
+          );
+          if (began) logAiWait(`world update for session ${step.sessionId}`, failure);
+          await enqueueWorldUpdate(payload, aiWaitSeconds(failure.reason));
+          return;
+        }
         const unrecoverable =
           failure instanceof UnrecoverableTaskError || failure instanceof ArtifactIntegrityError;
         const status = await recordWorldUpdateFailure(

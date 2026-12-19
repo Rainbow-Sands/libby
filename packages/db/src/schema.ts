@@ -20,6 +20,7 @@ import {
   AI_JOBS,
   AI_PROVIDER_KINDS,
   AI_REASONING_EFFORTS,
+  AI_WAIT_REASONS,
   AUDIO_STATUSES,
   WORLD_UPDATE_STATUSES,
   RECAP_LINK_STATUSES,
@@ -33,6 +34,7 @@ import {
   type AiJob,
   type AiProviderKind,
   type AiReasoningEffort,
+  type AiWaitReason,
   type AudioStatus,
   type CampaignMemberRole,
   type NotificationStatus,
@@ -218,6 +220,10 @@ export const processingRuns = pgTable(
     notificationChannelId: varchar("notification_channel_id", { length: 20 }),
     notificationStatus: varchar("notification_status", { length: 20 }).$type<NotificationStatus>(),
     error: text("error"),
+    // Set while the run is paused until an admin fixes the AI settings (see
+    // AI_WAIT_REASONS); `error` then holds the provider's details.
+    waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),
+    waitingSince: timestamp("waiting_since"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
     finishedAt: timestamp("finished_at"),
@@ -227,6 +233,7 @@ export const processingRuns = pgTable(
     index("processing_runs_session_idx").on(t.sessionId),
     check("processing_runs_kind_check", oneOf(t.kind, PROCESSING_RUN_KINDS)),
     check("processing_runs_status_check", oneOf(t.status, PROCESSING_RUN_STATUSES)),
+    check("processing_runs_waiting_for_check", oneOf(t.waitingFor, AI_WAIT_REASONS)),
     check(
       "processing_runs_notification_status_check",
       oneOf(t.notificationStatus, NOTIFICATION_STATUSES),
@@ -439,12 +446,16 @@ export const worldUpdates = pgTable(
     // compares whole revisions. Null for updates recorded before it was kept.
     changes: jsonb("changes").$type<StoredWorldPageChange[]>(),
     error: text("error"),
+    // Set while a pending update is paused until an admin picks a model.
+    waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),
+    waitingSince: timestamp("waiting_since"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (t) => [
     index("world_updates_campaign_idx").on(t.campaignId),
     check("world_updates_status_check", oneOf(t.status, WORLD_UPDATE_STATUSES)),
+    check("world_updates_waiting_for_check", oneOf(t.waitingFor, AI_WAIT_REASONS)),
   ],
 );
 

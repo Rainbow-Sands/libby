@@ -4,7 +4,7 @@ import {
   getCampaignAccess,
   getCampaignCast,
   getSessionDetail,
-  getSessionStatus,
+  getSessionProgress,
   listTranscribedSegments,
   transcriptLines,
   type TranscriptLine,
@@ -60,6 +60,7 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
       let all: TranscriptLine[] = [];
       let cursor: Date | undefined;
       let lastStatus: string | null = null;
+      let lastWaitingFor: string | null = null;
 
       // Lines not seen before, folded into the whole-session list.
       const take = (lines: TranscriptLine[]): TranscriptLine[] => {
@@ -96,17 +97,20 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
 
             await wait(1_000, request.signal);
             if (cancelled || request.signal.aborted) return;
-            const [segments, status] = await Promise.all([
+            const [segments, progress] = await Promise.all([
               listTranscribedSegments(session.id, cursor),
-              getSessionStatus(session.id),
+              getSessionProgress(session.id),
             ]);
+            const status = progress?.status ?? null;
+            const waitingFor = progress?.waitingFor ?? null;
             if (cancelled || request.signal.aborted) return;
             pending = take(transcriptLines(segments.segments, []));
             advance(segments.latestTranscribedAt);
 
-            if (status !== lastStatus) {
+            if (status !== lastStatus || waitingFor !== lastWaitingFor) {
               lastStatus = status;
-              controller.enqueue(event("status", { status }));
+              lastWaitingFor = waitingFor;
+              controller.enqueue(event("status", { status, waitingFor }));
             }
             if (!status || TERMINAL_STATUSES.has(status)) {
               if (pending.length > 0) {

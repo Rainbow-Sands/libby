@@ -16,7 +16,14 @@ export async function failRun(
 ): Promise<boolean> {
   const [run] = await tx
     .update(processingRuns)
-    .set({ status: "failed", error: message, updatedAt: new Date(), finishedAt: new Date() })
+    .set({
+      status: "failed",
+      error: message,
+      waitingFor: null,
+      waitingSince: null,
+      updatedAt: new Date(),
+      finishedAt: new Date(),
+    })
     .where(and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])))
     .returning({
       sessionId: processingRuns.sessionId,

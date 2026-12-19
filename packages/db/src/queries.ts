@@ -1,8 +1,16 @@
 import { and, desc, eq, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
-import type { CampaignMemberRole, SessionStatus } from "./domain.ts";
-import { campaigns, campaignMembers, sessionArtifacts, sessions, users } from "./schema.ts";
+import type { AiWaitReason, CampaignMemberRole, SessionStatus } from "./domain.ts";
+import {
+  campaigns,
+  campaignMembers,
+  processingRuns,
+  sessionArtifacts,
+  sessions,
+  users,
+  worldUpdates,
+} from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 
 export async function getCampaignsForGuild(guildId: string) {
@@ -202,6 +210,23 @@ export interface SessionDetail {
   ledgerArtifact: SessionArtifactRef | null;
   recap: string | null;
   recapSections: SessionRecap | null;
+  // Why Libby cannot go on with this session until an admin fixes the AI
+  // settings: its processing run's wait, else its world update's.
+  waitingFor: AiWaitReason | null;
+}
+
+// A session's wait for the AI settings, read in the same statement as the
+// session: the active run's while one is processing it, else a pending world
+// update's (the world update runs again after that run anyway).
+function sessionWaitingFor() {
+  return sql<AiWaitReason | null>`case
+    when ${sessions.activeRunId} is not null then
+      (select ${processingRuns.waitingFor} from ${processingRuns}
+        where ${processingRuns.id} = ${sessions.activeRunId})
+    else
+      (select ${worldUpdates.waitingFor} from ${worldUpdates}
+        where ${worldUpdates.sessionId} = ${sessions.id} and ${worldUpdates.status} = 'pending')
+  end`;
 }
 
 export async function getSessionDetail(sessionId: string): Promise<SessionDetail | null> {
@@ -216,6 +241,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         endedAt: sessions.endedAt,
         recap: sessions.recap,
         recapSections: sessions.recapSections,
+        waitingFor: sessionWaitingFor(),
       })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
@@ -290,11 +316,71 @@ export async function getPreviousSessionNotes(
   return previous ?? null;
 }
 
-export async function getSessionStatus(sessionId: string): Promise<SessionStatus | null> {
+export interface SessionProgress {
+  status: SessionStatus;
+  waitingFor: AiWaitReason | null;
+}
+
+// What the live session page polls: the status, and whether Libby is waiting
+// for the AI settings.
+export async function getSessionProgress(sessionId: string): Promise<SessionProgress | null> {
   const [session] = await db
-    .select({ status: sessions.status })
+    .select({ status: sessions.status, waitingFor: sessionWaitingFor() })
     .from(sessions)
     .where(eq(sessions.id, sessionId))
     .limit(1);
-  return session?.status ?? null;
+  return session ? { status: session.status, waitingFor: session.waitingFor ?? null } : null;
+}
+
+export interface AiSettingsWait {
+  // "run" while the session is being processed, "world" while its world
+  // update is held.
+  stage: "run" | "world";
+  sessionId: string;
+  sessionTitle: string | null;
+  campaignId: string;
+  campaignName: string;
+  reason: AiWaitReason;
+  // The provider's details, for admins: which provider and model said what.
+  detail: string | null;
+  since: Date | null;
+}
+
+// Every session Libby is holding until an admin fixes the AI settings, oldest
+// wait first, for an admin failures view.
+export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
+  const [runs, world] = await Promise.all([
+    db
+      .select({
+        sessionId: sessions.id,
+        sessionTitle: sessions.title,
+        campaignId: campaigns.id,
+        campaignName: campaigns.name,
+        reason: processingRuns.waitingFor,
+        detail: processingRuns.error,
+        since: processingRuns.waitingSince,
+      })
+      .from(processingRuns)
+      .innerJoin(sessions, eq(sessions.activeRunId, processingRuns.id))
+      .innerJoin(campaigns, eq(campaigns.id, sessions.campaignId))
+      .where(isNotNull(processingRuns.waitingFor)),
+    db
+      .select({
+        sessionId: sessions.id,
+        sessionTitle: sessions.title,
+        campaignId: campaigns.id,
+        campaignName: campaigns.name,
+        reason: worldUpdates.waitingFor,
+        detail: worldUpdates.error,
+        since: worldUpdates.waitingSince,
+      })
+      .from(worldUpdates)
+      .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
+      .innerJoin(campaigns, eq(campaigns.id, worldUpdates.campaignId))
+      .where(and(isNotNull(worldUpdates.waitingFor), eq(worldUpdates.status, "pending"))),
+  ]);
+  return [
+    ...runs.map((row) => ({ ...row, stage: "run" as const, reason: row.reason! })),
+    ...world.map((row) => ({ ...row, stage: "world" as const, reason: row.reason! })),
+  ].toSorted((a, b) => (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0));
 }

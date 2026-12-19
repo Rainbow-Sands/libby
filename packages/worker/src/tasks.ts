@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
-import { ModelNotConfiguredError, UnrecoverableTaskError } from "./errors.ts";
-import { isRetryableTranscriptionStatus } from "./transcription-http.ts";
+import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
+import { classifyTranscriptionFailure } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM, TITLE_SYSTEM } from "./prompts.ts";
 import { stripCodeFence, normalizeTitle } from "./text.ts";
@@ -48,23 +48,44 @@ interface WhisperResponse {
 
 const NO_SPEECH_THRESHOLD = 0.6;
 const LOGPROB_THRESHOLD = -1;
-const JOB_LABELS: Record<AiJob, string> = {
+const JOB_LABELS = {
   recaps: "Recaps and world",
-  chat: "Ask Libby",
   transcription: "Transcription",
-};
+} as const satisfies Partial<Record<AiJob, string>>;
 
-// The model an admin picked for this job and campaign. Without one, a
-// processing run waits at its stage (see processRun) and other work is retried
-// like an outage, so picking one on the admin page lets queued work continue.
-async function aiModel(job: AiJob, campaignId: string): Promise<ResolvedAiModel> {
+// The model an admin picked for this job and campaign. Without one the work
+// waits (see processRun and transcribeOne) rather than spending its retries,
+// so picking one on the admin page lets it continue.
+async function aiModel(job: keyof typeof JOB_LABELS, campaignId: string): Promise<ResolvedAiModel> {
   const target = await resolveAiModel(job, campaignId);
   if (!target) {
-    throw new ModelNotConfiguredError(
+    throw new AiConfigurationError(
+      job === "transcription" ? "transcription_no_model" : "recaps_no_model",
       `No model is set for ${JOB_LABELS[job]}. An admin can pick one under Admin › AI providers.`,
     );
   }
   return target;
+}
+
+// The transcription model for a campaign and the address to send audio to,
+// checked before a clip's audio is downloaded so a clip waiting for the
+// settings costs a single query.
+export async function transcriptionModel(campaignId: string): Promise<TranscriptionTarget> {
+  const target = await aiModel("transcription", campaignId);
+  try {
+    return { ...target, endpoint: transcriptionEndpoint(target.provider) };
+  } catch (error) {
+    throw new AiConfigurationError(
+      "transcription_unsupported",
+      `${(error as Error).message}. Pick another transcription provider.`,
+      { provider: target.provider.name, model: target.model },
+      { cause: error },
+    );
+  }
+}
+
+export interface TranscriptionTarget extends ResolvedAiModel {
+  endpoint: string;
 }
 
 function audioMimeType(audioPath: string): string {
@@ -90,20 +111,14 @@ function audioMimeType(audioPath: string): string {
 export async function transcribeSegment(
   audioPath: string,
   ref: SegmentForTranscription,
+  target: TranscriptionTarget,
   signal?: AbortSignal,
 ): Promise<TranscriptSegment | null> {
   if (!existsSync(audioPath)) {
     throw new UnrecoverableTaskError(`Audio file not found for segment ${ref.segmentId}`);
   }
-  const target = await aiModel("transcription", ref.campaignId);
-  let endpoint: string;
-  try {
-    endpoint = transcriptionEndpoint(target.provider);
-  } catch (error) {
-    throw new Error(`${(error as Error).message}. Pick another transcription provider.`, {
-      cause: error,
-    });
-  }
+  const provider = { provider: target.provider.name, model: target.model };
+  const endpoint = target.endpoint;
   const form = new FormData();
   // Put the routing field first so OpenAI-compatible proxies can select a
   // backend before consuming the potentially large file part.
@@ -133,12 +148,18 @@ export async function transcribeSegment(
     const responseBody = (await res.text()).trim();
     const detail = responseBody ? `: ${responseBody}` : "";
     const message = `Transcription server returned ${res.status} ${res.statusText} for model ${modelLabel(target)}${detail}`;
-    if (!isRetryableTranscriptionStatus(res.status)) {
-      throw new UnrecoverableTaskError(message);
+    switch (classifyTranscriptionFailure(res.status, responseBody)) {
+      case "unsupported":
+        throw new AiConfigurationError("transcription_unsupported", message, provider);
+      case "refused":
+        throw new AiConfigurationError("transcription_refused", message, provider);
+      case "unrecoverable":
+        throw new UnrecoverableTaskError(message);
+      case "retry":
+        // pg-boss retries with its queue backoff. It cannot delay a single retry
+        // by Retry-After, and waiting here would hold the whole transcription batch.
+        throw new Error(message);
     }
-    // pg-boss retries with its queue backoff. It cannot delay a single retry
-    // by Retry-After, and waiting here would hold the whole transcription batch.
-    throw new Error(message);
   }
 
   const result = (await res.json()) as WhisperResponse;

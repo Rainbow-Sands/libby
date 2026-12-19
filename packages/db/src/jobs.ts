@@ -51,8 +51,10 @@ function retryLimit(name: string, fallbackAttempts: number): number {
 
 // pg-boss waits retryDelay * 2^n to twice that before retry n (counting from
 // zero), capped at retryDelayMax. Both queues back off to five minutes between
-// retries so a provider outage, a cold model reload or a missing model has
-// about half an hour to clear before the work fails.
+// retries so a provider outage or a cold model reload has about half an hour
+// to clear before the work fails. Work that only an AI settings change can
+// unblock (no model, a model that cannot transcribe) waits instead of retrying;
+// see the worker's AGENTS.md.
 
 // The transcription server may unload its model when idle, and reloading it can
 // take minutes. Twelve attempts span 30 to 35 minutes, so a longer outage fails
@@ -218,21 +220,28 @@ export async function enqueueJob(
   name: typeof JOB_QUEUES.transcribeSegment,
   data: TranscribeSegmentJob,
   id: string,
+  startAfterSeconds?: number,
 ): Promise<void>;
 export async function enqueueJob(
   tx: DrizzleTransactionLike,
   name: typeof JOB_QUEUES.advanceProcessingRun,
   data: AdvanceProcessingRunJob,
   id: string,
+  startAfterSeconds?: number,
 ): Promise<void>;
 export async function enqueueJob(
   tx: DrizzleTransactionLike,
   name: string,
   data: object,
   id: string,
+  startAfterSeconds = 0,
 ): Promise<void> {
   const instance = await startJobQueue();
-  const jobId = await instance.send(name, data, { id, db: fromDrizzle(tx, sql) });
+  const jobId = await instance.send(name, data, {
+    id,
+    db: fromDrizzle(tx, sql),
+    ...(startAfterSeconds > 0 ? { startAfter: startAfterSeconds } : {}),
+  });
   if (jobId !== null && jobId !== id) {
     throw new Error(`pg-boss returned unexpected job id ${jobId} for ${id}`);
   }

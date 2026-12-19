@@ -8,7 +8,10 @@ import type { SessionArtifactWrite } from "./artifacts.ts";
 // these functions: single-table selects, inserts and updates whose WHERE is a
 // conjunction of equalities and NOT INs, and an EXISTS subquery column.
 type Row = Record<string, unknown>;
-type Tables = Record<"sessions" | "processing_runs" | "session_artifacts", Row[]>;
+type Tables = Record<
+  "sessions" | "processing_runs" | "session_artifacts" | "session_segments",
+  Row[]
+>;
 
 const fake = vi.hoisted(() => ({ db: null as unknown, sent: [] as unknown[] }));
 
@@ -18,7 +21,10 @@ vi.mock("./client.ts", () => ({
   },
 }));
 vi.mock("./jobs.ts", () => ({
-  JOB_QUEUES: { advanceProcessingRun: "advance-processing-run" },
+  JOB_QUEUES: {
+    advanceProcessingRun: "advance-processing-run",
+    transcribeSegment: "transcribe-segment",
+  },
   startJobQueue: async () => ({
     send: async (...args: unknown[]) => {
       fake.sent.push(args);
@@ -33,10 +39,14 @@ vi.mock("./jobs.ts", () => ({
 
 const {
   failProcessingRun,
+  recordProcessingRunError,
   startInferenceRegeneration,
   storeAggregatedTranscript,
   waitProcessingRun,
 } = await import("./processing-runs.ts");
+const { clearProcessingRunWait } = await import("./run-waiting.ts");
+const { waitSegmentTranscription } = await import("./transcription.ts");
+const { waitingSegmentJobId } = await import("./processing-state.ts");
 
 let tables: Tables;
 
@@ -88,10 +98,17 @@ function value(token: string, params: unknown[], outer?: Row): unknown {
 
 function predicate(where: string, params: unknown[], outer?: Row): (row: Row) => boolean {
   const conditions = splitTopLevel(unwrap(where), " and ").map((condition) => {
+    const notNull = /^(.+) is not null$/.exec(condition);
+    if (notNull) return (row: Row) => row[column(notNull[1]!)] != null;
     const notIn = /^(.+) not in \((.+)\)$/.exec(condition);
     if (notIn) {
       const values = notIn[2]!.split(",").map((token) => value(token, params));
       return (row: Row) => !values.includes(row[column(notIn[1]!)]);
+    }
+    const isIn = /^(.+) in \((.+)\)$/.exec(condition);
+    if (isIn) {
+      const values = isIn[2]!.split(",").map((token) => value(token, params));
+      return (row: Row) => values.includes(row[column(isIn[1]!)]);
     }
     const [left, right] = condition.split(" = ");
     const expected = value(right!, params, outer);
@@ -148,9 +165,15 @@ function update(statement: string, params: unknown[]): unknown[][] {
   if (!match) throw new Error(`Unsupported update: ${statement}`);
   const rows = tables[match[1] as keyof Tables].filter(predicate(match[3]!, params));
   for (const row of rows) {
-    for (const assignment of match[2]!.split(", ")) {
+    for (const assignment of splitTopLevel(match[2]!, ", ")) {
       const [left, right] = assignment.split(" = ");
-      row[column(left!)] = value(right!, params);
+      const coalesce = /^coalesce\((.+), (now\(\)|\$\d+)\)$/.exec(right!);
+      row[column(left!)] = coalesce
+        ? (row[column(coalesce[1]!)] ??
+          (coalesce[2] === "now()" ? new Date() : value(coalesce[2]!, params)))
+        : right === "null"
+          ? null
+          : value(right!, params);
     }
   }
   const returning = match[4]?.split(", ").map(column) ?? [];
@@ -192,6 +215,7 @@ beforeEach(() => {
     sessions: [{ id: "session-1", status: "transcribing", active_run_id: null }],
     processing_runs: [],
     session_artifacts: [],
+    session_segments: [],
   };
   fake.sent = [];
   fake.db = fakeDatabase();
@@ -269,13 +293,30 @@ describe("waitProcessingRun", () => {
     aggregatingRun("run-1", "recording");
     tables.processing_runs[0]!.status = "summarizing";
 
-    await waitProcessingRun("run-1", "job-1", "No model is set for Recaps and world.", 60);
-    await waitProcessingRun("run-1", "job-1", "No model is set for Recaps and world.", 60);
+    await waitProcessingRun(
+      "run-1",
+      "job-1",
+      "recaps_no_model",
+      "No model is set for Recaps and world.",
+      60,
+    );
+    const since = tables.processing_runs[0]!.waiting_since;
+    await waitProcessingRun(
+      "run-1",
+      "job-1",
+      "recaps_no_model",
+      "No model is set for Recaps and world.",
+      60,
+    );
 
     expect(tables.processing_runs[0]).toMatchObject({
       status: "summarizing",
       error: "No model is set for Recaps and world.",
+      waiting_for: "recaps_no_model",
     });
+    // A later check keeps when the wait began, for the admin list.
+    expect(since).toBeInstanceOf(Date);
+    expect(tables.processing_runs[0]!.waiting_since).toBe(since);
     const [first, second] = fake.sent as [string, object, { id: string; startAfter: number }][];
     expect(first![0]).toBe("advance-processing-run");
     expect(first![1]).toEqual({ runId: "run-1" });
@@ -288,9 +329,149 @@ describe("waitProcessingRun", () => {
     aggregatingRun("run-1", "recording");
     tables.processing_runs[0]!.status = "failed";
 
-    await waitProcessingRun("run-1", "job-1", "No model is set for Recaps and world.", 60);
+    await waitProcessingRun(
+      "run-1",
+      "job-1",
+      "recaps_no_model",
+      "No model is set for Recaps and world.",
+      60,
+    );
 
     expect(fake.sent).toEqual([]);
     expect(tables.processing_runs[0]!.error).toBeUndefined();
+  });
+});
+
+describe("clearing a wait", () => {
+  function waitingRun() {
+    aggregatingRun("run-1", "recording");
+    Object.assign(tables.processing_runs[0]!, {
+      status: "transcribing",
+      waiting_for: "transcription_no_model",
+      waiting_since: new Date(0),
+      error: "No model is set for Transcription.",
+    });
+  }
+
+  it("clears once the run gets past it", async () => {
+    waitingRun();
+    await clearProcessingRunWait("run-1");
+    expect(tables.processing_runs[0]).toMatchObject({
+      waiting_for: null,
+      waiting_since: null,
+      error: null,
+    });
+  });
+
+  it("clears when the run meets an ordinary outage instead", async () => {
+    waitingRun();
+    await recordProcessingRunError("run-1", "503 Service Unavailable");
+    expect(tables.processing_runs[0]).toMatchObject({
+      waiting_for: null,
+      error: "503 Service Unavailable",
+    });
+  });
+
+  it("clears when the run fails", async () => {
+    waitingRun();
+    await failProcessingRun("run-1", "No clip could be transcribed");
+    expect(tables.processing_runs[0]).toMatchObject({ status: "failed", waiting_for: null });
+  });
+});
+
+describe("waitSegmentTranscription", () => {
+  function claimedClip() {
+    aggregatingRun("run-1", "recording");
+    tables.processing_runs[0]!.status = "transcribing";
+    tables.session_segments.push({
+      session_id: "session-1",
+      segment_id: "segment-1",
+      transcription_run_id: "run-1",
+      transcription_job_id: "job-1",
+      transcription_status: "processing",
+    });
+  }
+  const NOT_IMPLEMENTED = "Transcription server returned 501 Not Implemented for model gemma3";
+
+  it("puts the clip back under a delayed job and marks the run waiting", async () => {
+    claimedClip();
+
+    expect(
+      await waitSegmentTranscription(
+        "job-1",
+        "run-1",
+        "session-1",
+        "segment-1",
+        "transcription_unsupported",
+        NOT_IMPLEMENTED,
+        300,
+      ),
+    ).toBe("began");
+
+    const nextJobId = waitingSegmentJobId("job-1");
+    expect(tables.session_segments[0]).toMatchObject({
+      transcription_status: "pending",
+      transcription_job_id: nextJobId,
+      error: NOT_IMPLEMENTED,
+    });
+    expect(tables.processing_runs[0]).toMatchObject({
+      status: "transcribing",
+      waiting_for: "transcription_unsupported",
+      error: NOT_IMPLEMENTED,
+    });
+    expect(fake.sent).toEqual([
+      [
+        "transcribe-segment",
+        { jobId: nextJobId, sessionId: "session-1", runId: "run-1", segmentId: "segment-1" },
+        nextJobId,
+        300,
+      ],
+    ]);
+  });
+
+  it("does nothing for a redelivered job whose clip has moved on", async () => {
+    claimedClip();
+    const args = [
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      "transcription_no_model",
+      "No model is set for Transcription.",
+      60,
+    ] as const;
+    await waitSegmentTranscription(...args);
+
+    expect(await waitSegmentTranscription(...args)).toBeNull();
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("reports only the first clip of a run as beginning the wait", async () => {
+    claimedClip();
+    tables.session_segments.push({
+      ...tables.session_segments[0]!,
+      segment_id: "segment-2",
+      transcription_job_id: "job-2",
+    });
+    const wait = (jobId: string, segmentId: string) =>
+      waitSegmentTranscription(
+        jobId,
+        "run-1",
+        "session-1",
+        segmentId,
+        "transcription_refused",
+        "401 Unauthorized",
+        300,
+      );
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-18T20:00:00Z"));
+      expect(await wait("job-1", "segment-1")).toBe("began");
+      vi.setSystemTime(new Date("2026-12-18T20:00:01Z"));
+      expect(await wait("job-2", "segment-2")).toBe("continued");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

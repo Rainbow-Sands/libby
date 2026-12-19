@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { ResolvedAiModel, SegmentForTranscription } from "@rainbot/db";
-import { ModelNotConfiguredError, UnrecoverableTaskError } from "./errors.ts";
+import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
 
-const models = vi.hoisted(() => ({ configured: true }));
+const models = vi.hoisted(() => ({ configured: true, target: null as ResolvedAiModel | null }));
 
 vi.mock("@rainbot/db", () => ({
-  resolveAiModel: async (): Promise<ResolvedAiModel | null> => (models.configured ? model : null),
+  resolveAiModel: async (): Promise<ResolvedAiModel | null> =>
+    models.configured ? (models.target ?? model) : null,
 }));
 
 const model: ResolvedAiModel = {
@@ -26,7 +27,8 @@ const model: ResolvedAiModel = {
   source: "default",
 };
 
-const { transcribeSegment } = await import("./tasks.ts");
+const { transcribeSegment, transcriptionModel } = await import("./tasks.ts");
+const target = { ...model, endpoint: "http://whisper.test/v1/audio/transcriptions" };
 
 const ref = {
   segmentId: "segment-1",
@@ -47,31 +49,64 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }));
 afterEach(() => {
   vi.unstubAllGlobals();
   models.configured = true;
+  models.target = null;
 });
 
-function respond(status: number) {
+function respond(status: number, body = "nope") {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response("nope", { status, statusText: "Error" })),
+    vi.fn(async () => new Response(body, { status, statusText: "Error" })),
   );
 }
 
 test.each([408, 429, 503])("a %i is thrown as a retryable error", async (status) => {
   respond(status);
-  const failure = await transcribeSegment(audioPath, ref).catch((error: unknown) => error);
+  const failure = await transcribeSegment(audioPath, ref, target).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(Error);
   expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+  expect(failure).not.toBeInstanceOf(AiConfigurationError);
   expect((failure as Error).message).toContain(String(status));
 });
 
-test.each([400, 401, 403, 404, 413, 422])("a %i is unrecoverable", async (status) => {
+test.each([400, 413, 422])("a %i about the clip is unrecoverable", async (status) => {
   respond(status);
-  await expect(transcribeSegment(audioPath, ref)).rejects.toBeInstanceOf(UnrecoverableTaskError);
+  await expect(transcribeSegment(audioPath, ref, target)).rejects.toBeInstanceOf(
+    UnrecoverableTaskError,
+  );
 });
 
-test("a missing model is a ModelNotConfiguredError, so pg-boss retries it", async () => {
+test.each([
+  [501, "transcription_unsupported"],
+  [404, "transcription_unsupported"],
+  [401, "transcription_refused"],
+  [403, "transcription_refused"],
+] as const)("a %i is a configuration problem (%s), not a lost clip", async (status, reason) => {
+  respond(status, "Not Implemented");
+  const failure = await transcribeSegment(audioPath, ref, target).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AiConfigurationError);
+  expect(failure).toMatchObject({ reason, provider: "Cloud Whisper", model: "whisper-1" });
+  expect((failure as Error).message).toContain(String(status));
+});
+
+test("a 400 that says the model cannot transcribe is a configuration problem", async () => {
+  respond(400, '{"error":{"message":"This model does not support audio transcription."}}');
+  await expect(transcribeSegment(audioPath, ref, target)).rejects.toMatchObject({
+    reason: "transcription_unsupported",
+  });
+});
+
+test("a provider that cannot transcribe at all is a configuration problem", async () => {
+  models.target = { ...model, provider: { ...model.provider, kind: "anthropic", name: "Claude" } };
+  await expect(transcriptionModel("campaign-1")).rejects.toMatchObject({
+    name: "AiConfigurationError",
+    reason: "transcription_unsupported",
+    provider: "Claude",
+  });
+});
+
+test("a missing model is a configuration problem, so the clip waits", async () => {
   models.configured = false;
-  const failure = await transcribeSegment(audioPath, ref).catch((error: unknown) => error);
-  expect(failure).toBeInstanceOf(ModelNotConfiguredError);
-  expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+  const failure = await transcriptionModel("campaign-1").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AiConfigurationError);
+  expect(failure).toMatchObject({ reason: "transcription_no_model", provider: null });
 });
