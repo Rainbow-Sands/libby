@@ -7,6 +7,7 @@ import {
   worldPageMoments,
   worldPageRedirects,
   worldPageRevisions,
+  worldEdits,
   worldPages,
   worldUpdates,
 } from "./schema.ts";
@@ -492,6 +493,73 @@ describe("a renamed page's address", () => {
     expect(await addresses(campaignId)).toEqual({
       pages: ["marla-venn", "north-pier"],
       redirects: { "marla-ven": "marla-venn", tidecors: "marla-venn" },
+    });
+  });
+
+  it("takes the slug of a duplicate the same edit merges in, and undo brings both back", async () => {
+    const campaignId = await seed();
+    const [duplicate] = await db
+      .insert(worldPages)
+      .values({ campaignId, slug: "marla-venn", kind: "npc", createdInSessionId: SESSION })
+      .returning({ id: worldPages.id });
+    await db.insert(worldPageRevisions).values({
+      pageId: duplicate.id,
+      sessionId: SESSION,
+      content: content("Marla Venn", "The barkeep.", ["Marla Venn pours a fair drink."]),
+    });
+    const before = await addresses(campaignId);
+
+    const { editId, proposed } = await apply(campaignId, {
+      ...edit,
+      changes: [{ op: "merge", page: "marla-venn", into: "marla-ven" }, edit.changes[0]],
+    });
+    const renamed = proposed.pages.find((page) => page.slug === "marla-ven");
+    expect(renamed).toMatchObject({ newSlug: "marla-venn" });
+    expect(renamed?.slugTaken).toBeUndefined();
+    expect(await addresses(campaignId)).toEqual({
+      pages: ["marla-venn", "north-pier", "tidecors"],
+      redirects: { "marla-ven": "marla-venn" },
+    });
+    // The merge's own redirect, which the move replaced, is neither undone
+    // nor put back.
+    const [{ snapshot }] = await db
+      .select({ snapshot: worldEdits.snapshot })
+      .from(worldEdits)
+      .where(eq(worldEdits.id, editId));
+    const removed = (snapshot.removedRedirects ?? []).map((redirect) => redirect.id);
+    expect(removed).toEqual([]);
+    expect(snapshot.createdRedirectIds).toHaveLength(1);
+
+    await undoWorldEdit(campaignId, editId, USER);
+    expect(await addresses(campaignId)).toEqual(before);
+  });
+
+  it("takes a merged page's slug when renamed to its name in the same edit", async () => {
+    const campaignId = await seed();
+    await apply(campaignId, {
+      summary: "Fold the Tidecors into Marla Ven and call her that.",
+      remember: null,
+      changes: [
+        { op: "merge", page: "Tidecors", into: "Marla Ven" },
+        { op: "rename", page: "Marla Ven", name: "Tidecors", keepOldName: true },
+      ],
+    });
+    expect(await addresses(campaignId)).toEqual({
+      pages: ["north-pier", "tidecors"],
+      redirects: { "marla-ven": "tidecors" },
+    });
+  });
+
+  it("lets a page left at a numbered slug take its name's slug once it is free", async () => {
+    const campaignId = await seed();
+    await db
+      .update(worldPages)
+      .set({ slug: "tidecors-2" })
+      .where(and(eq(worldPages.campaignId, campaignId), eq(worldPages.slug, "tidecors")));
+    await apply(campaignId, rename("Tidecors", "Tidecors"));
+    expect(await addresses(campaignId)).toEqual({
+      pages: ["marla-ven", "north-pier", "tidecors"],
+      redirects: { "tidecors-2": "tidecors" },
     });
   });
 

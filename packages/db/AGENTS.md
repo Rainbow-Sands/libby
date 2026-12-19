@@ -143,7 +143,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   preview): its old slug goes into `world_page_redirects`, and every
   revision's related list follows. It never takes a slug another page has
   or one redirecting to another page (it takes the next numbered one, and
-  the preview's `slugTaken` says so), but takes back an old slug of its own.
+  the preview's `slugTaken` says so), but takes back an old slug of its own
+  and the slug of a page the same edit merges into it. A rename to the name
+  a page already has moves it to that name's slug when it is free.
 - `spelling.ts` — whole-word, case-keeping spelling fixes (straight and
   curly apostrophes alike, unless the fix only changes the apostrophe; a
   hyphen between letters or a combining mark continues a word, and a

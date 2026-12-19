@@ -40,6 +40,24 @@ import {
 // The later groups are the attacks from PR #78's reviews, one per finding.
 
 describe("deleting a session", () => {
+  test("puts back a page merged in and the page that took its slug", async () => {
+    const world = await twoSessionWorld();
+    await applyEdit(world.campaignId, {
+      summary: "Fold the figure into the key and call it that",
+      remember: null,
+      changes: [
+        { op: "merge", page: "hooded-figure", into: "silver-key" },
+        { op: "rename", page: "silver-key", name: "Hooded Figure", keepOldName: true },
+      ],
+    });
+    const [moved] = await db.execute<{ slug: string }>(sql`
+      select slug from world_pages where id = ${world.keyId}`);
+    expect(moved.slug).toBe("hooded-figure");
+
+    await remove(world.campaignId, world.accident);
+    expect(await worldOf(world.campaignId)).toEqual(world.before);
+  });
+
   test("rolls the world back to exactly how it was before the newest session", async () => {
     const world = await twoSessionWorld();
     // Ask Libby changes made after the accident: a rename rewrites the key's

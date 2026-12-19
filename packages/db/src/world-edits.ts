@@ -305,6 +305,8 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
   const moments = (world.moments ?? []).map(clone);
   const changedMoments = new Set<EditMoment>();
   const spelling: SpellingCorrection[] = [];
+  // Pages a rename names, even to the name they have.
+  const renamedTargets = new Set<EditPage>();
   const spellingKeys = new Set<string>();
   const findRecap = (ref: string): EditRecap | undefined => {
     const id = recapSessionId(world, ref);
@@ -474,6 +476,7 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
       case "rename": {
         const name = change.name.trim();
         if (!name) return void errors.push(`${label}: the new name is empty.`);
+        renamedTargets.add(target);
         for (const content of all) {
           const previous = content.name;
           content.name = name;
@@ -709,7 +712,7 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
     }
   });
 
-  moveRenamedPages(world, pages, slugs);
+  moveRenamedPages(world, pages, slugs, renamedTargets);
 
   // What still has an old spelling once every change is in: a later change in
   // the same edit can write it again, and old block recaps cannot change.
@@ -732,21 +735,35 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
 // corrected address works and the old one redirects to it. An address another
 // page has, or that redirects to another page, is never taken: the page gets
 // the next free numbered one, as a new page would. An old address of the same
-// page is taken back, as when a rename is reversed.
-function moveRenamedPages(world: EditWorld, pages: EditPage[], slugs: Set<string>) {
+// page is taken back, as when a rename is reversed, and so is the address of a
+// page the same edit merges into it, with the old addresses leading there.
+// A page renamed to the name it already has takes its name's address when it
+// is free, so a page left at a numbered one can move.
+function moveRenamedPages(
+  world: EditWorld,
+  pages: EditPage[],
+  slugs: Set<string>,
+  renamedTargets: Set<EditPage>,
+) {
   const before = new Map(world.pages.map((candidate) => [candidate.slug, latest(candidate).name]));
   for (const target of pages) {
     if (target.removed || target.id === null) continue;
     const was = before.get(target.slug);
     const name = latest(target).name;
-    if (was === undefined || nameKey(was) === nameKey(name)) continue;
+    if (was === undefined) continue;
+    if (nameKey(was) === nameKey(name) && !renamedTargets.has(target)) continue;
     const base = slugify(name);
     if (base === target.slug) continue;
-    const own = new Set(
-      (world.redirects ?? [])
-        .filter((redirect) => redirect.pageId === target.id)
-        .map((redirect) => redirect.slug),
+    const folded = pages.filter(
+      (other) => other.removed && other.id !== null && finalMergeTarget(pages, other) === target,
     );
+    const foldedIds = new Set([target.id, ...folded.map((other) => other.id)]);
+    const own = new Set([
+      ...folded.map((other) => other.slug),
+      ...(world.redirects ?? [])
+        .filter((redirect) => foldedIds.has(redirect.pageId))
+        .map((redirect) => redirect.slug),
+    ]);
     const free = (slug: string) => slug === target.slug || own.has(slug) || !slugs.has(slug);
     let slug = base;
     for (let n = 2; !free(slug); n++) slug = `${base}-${n}`;
