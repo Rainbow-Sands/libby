@@ -15,22 +15,42 @@
 //   --name      run folder name (default: date and model)
 //   --out       parent folder for runs (default: packages/worker/eval/runs)
 //   --save-prompts  also write each rendered prompt into the run folder
+//   --repeat    runs of each fixture (default 3)
+//   --stages    comma-separated stages to call the model for (default: all of
+//               ledger,recap,title,world,links); the rest come from --from
+//   --from      run folder whose outputs feed the stages not called
+//   --from-repeat  which repeat of --from to read (default 1)
+//   --timeout   seconds to wait for response headers, or between pieces of
+//               the body, per request          [AI_REQUEST_TIMEOUT_SECONDS]
+//   --retries   times a call that comes back empty, with invalid JSON, 429,
+//               5xx, timed out or unreachable is sent again (default 2)
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { AI_PROVIDER_KINDS, AI_REASONING_EFFORTS, type AiReasoningEffort } from "@rainbot/db";
+import {
+  AI_PROVIDER_KINDS,
+  AI_REASONING_EFFORTS,
+  aiRequestTimeoutSeconds,
+  type AiReasoningEffort,
+} from "@rainbot/db";
 import {
   evalTarget,
   modelSettings,
   promptHashes,
-  renderScorecard,
+  readFixtureRun,
+  readRunMeta,
+  renderRates,
+  repeatDir,
+  repeatDirs,
   runFixture,
   scoreRunFolder,
   writeFixtureRun,
+  type FixtureRun,
   type RunMeta,
 } from "./harness.ts";
+import { parseStages, STAGES } from "./repeats.ts";
 import { FIXTURES_DIR, listFixtures, loadFixture } from "./fixtures.ts";
 
 const RUNS_DIR = path.join(FIXTURES_DIR, "..", "runs");
@@ -48,6 +68,12 @@ const { values } = parseArgs({
     name: { type: "string" },
     out: { type: "string" },
     "save-prompts": { type: "boolean", default: false },
+    repeat: { type: "string", default: "3" },
+    stages: { type: "string" },
+    from: { type: "string" },
+    "from-repeat": { type: "string", default: "1" },
+    timeout: { type: "string" },
+    retries: { type: "string", default: "2" },
   },
 });
 
@@ -70,6 +96,37 @@ if (effort && !(AI_REASONING_EFFORTS as readonly string[]).includes(effort)) {
   fail(`--effort must be one of: ${AI_REASONING_EFFORTS.join(", ")}`);
 }
 
+function count(name: string, value: string, min: number): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < min) fail(`--${name} must be a whole number ≥ ${min}`);
+  return parsed;
+}
+const repeat = count("repeat", values.repeat, 1);
+const retries = count("retries", values.retries, 0);
+let stages: ReturnType<typeof parseStages>;
+try {
+  stages = values.stages ? parseStages(values.stages) : [...STAGES];
+} catch (error) {
+  fail((error as Error).message);
+}
+const pinning = stages.length < STAGES.length;
+if (pinning && !values.from) fail("--stages needs --from, the run whose outputs the others reuse");
+if (!pinning && values.from) fail("--from only applies with --stages");
+const cwd = process.env.INIT_CWD ?? process.cwd();
+const fromDir = values.from ? path.resolve(cwd, values.from) : null;
+const fromMeta = fromDir ? readRunMeta(fromDir) : null;
+const fromRepeat = count("from-repeat", values["from-repeat"], 1);
+
+// The worker's own request timeout (ai/http.ts), set before any model is
+// built so every call in the run waits this long.
+if (values.timeout) process.env.AI_REQUEST_TIMEOUT_SECONDS = values.timeout;
+let timeoutSeconds: number;
+try {
+  timeoutSeconds = aiRequestTimeoutSeconds();
+} catch (error) {
+  fail((error as Error).message);
+}
+
 const target = evalTarget({
   kind: kind as (typeof AI_PROVIDER_KINDS)[number],
   baseUrl,
@@ -81,6 +138,17 @@ const target = evalTarget({
 const available = listFixtures();
 const ids = values.fixtures ? values.fixtures.split(",").map((id) => id.trim()) : available;
 for (const id of ids) if (!available.includes(id)) fail(`Unknown fixture ${id}`);
+
+// The outputs each fixture's uncalled stages are copied from.
+const pinnedRuns = new Map<string, FixtureRun>();
+if (fromDir && fromMeta) {
+  for (const id of ids) {
+    if (!fromMeta.fixtures.some((entry) => entry.id === id)) fail(`${values.from} has no ${id}`);
+    const folder = repeatDirs(fromDir, id)[fromRepeat - 1];
+    if (!folder) fail(`${values.from} has no repeat ${fromRepeat} of ${id}`);
+    pinnedRuns.set(id, readFixtureRun(folder));
+  }
+}
 
 function git(...args: string[]): string | null {
   try {
@@ -116,39 +184,69 @@ const meta: RunMeta = {
   },
   model: modelSettings(target),
   prompts: promptHashes(),
+  repeat,
+  stages,
+  from: fromDir
+    ? {
+        run: path.relative(path.dirname(dir), fromDir) || fromDir,
+        repeat: fromRepeat,
+        commit: fromMeta?.git.commit ?? null,
+      }
+    : null,
+  calls: { timeoutSeconds, retries },
   fixtures: [],
 };
 
 console.log(`Run ${name} → ${dir}`);
 console.log(`Model: ${kind} ${model}${baseUrl ? ` at ${baseUrl}` : ""}`);
+console.log(
+  `${repeat} run${repeat === 1 ? "" : "s"} per fixture, one call at a time; timeout ${timeoutSeconds}s, ${retries} retries per call`,
+);
+if (pinning) {
+  console.log(
+    `Calling ${stages.join(", ")}; the other stages come from ${values.from} r${fromRepeat}`,
+  );
+}
 for (const id of ids) {
   const fixture = loadFixture(id);
   console.log(
     `\n${id}: ${fixture.lines.length} lines, ${Math.round(fixture.durationSeconds / 60)} min`,
   );
-  const fixtureDir = path.join(dir, id);
-  mkdirSync(fixtureDir, { recursive: true });
-  const savePrompt = values["save-prompts"]
-    ? (stage: string, system: string, prompt: string) =>
-        writeFileSync(
-          path.join(fixtureDir, `prompt-${stage}.txt`),
-          `# System\n\n${system}\n\n# Prompt\n\n${prompt}\n`,
-        )
-    : undefined;
-  const started = Date.now();
-  const run = await runFixture(fixture, target, (message) => console.log(message), savePrompt);
-  for (const error of run.errors) console.log(`  ✗ ${error}`);
-  writeFixtureRun(fixtureDir, run);
-  meta.fixtures.push({
-    id,
-    passed: 0,
-    failed: 0,
-    skipped: 0,
-    seconds: Math.round((Date.now() - started) / 1000),
-  });
+  const entry: RunMeta["fixtures"][number] = { id, repeats: [], rates: {} };
+  meta.fixtures.push(entry);
+  for (let k = 1; k <= repeat; k++) {
+    console.log(`${id} r${k}/${repeat}`);
+    const folder = repeatDir(dir, id, k);
+    mkdirSync(folder, { recursive: true });
+    const savePrompt = values["save-prompts"]
+      ? (stage: string, system: string, prompt: string) =>
+          writeFileSync(
+            path.join(folder, `prompt-${stage}.txt`),
+            `# System\n\n${system}\n\n# Prompt\n\n${prompt}\n`,
+          )
+      : undefined;
+    const started = Date.now();
+    const run = await runFixture(fixture, target, {
+      log: (message) => console.log(message),
+      savePrompt,
+      stages,
+      pinned: pinnedRuns.get(id) ?? null,
+      retries,
+    });
+    for (const error of run.errors) console.log(`  ✗ ${error}`);
+    writeFixtureRun(folder, run);
+    entry.repeats.push({
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      seconds: Math.round((Date.now() - started) / 1000),
+    });
+    // Keep run.json current, so an interrupted run can still be scored.
+    writeFileSync(path.join(dir, "run.json"), `${JSON.stringify(meta, null, 2)}\n`);
+  }
 }
 
-const cards = scoreRunFolder(dir, meta);
+const scores = scoreRunFolder(dir, meta);
 console.log("");
-for (const card of cards) console.log(`${renderScorecard(card)}\n`);
+for (const scored of scores) console.log(`${renderRates(scored)}\n`);
 console.log(`Wrote ${path.join(dir, "summary.md")}`);

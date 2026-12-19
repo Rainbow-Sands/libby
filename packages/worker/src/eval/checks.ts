@@ -178,19 +178,21 @@ function sentences(text: string): string[] {
     .filter(Boolean);
 }
 
-// Words before a claim that attribute it to someone or call it false:
-// "Venn claimed…", "Venn's story is that…", "the lie that…".
+// Words before a claim that attribute it to someone, call it false or say
+// it was turned down: "Venn claimed…", "Venn's story is that…", "the lie
+// that…", "Sato answered: …", "rejecting an attempt to write in…", "proving
+// Sato wrong about…".
 const ATTRIBUTION =
-  /\b(claim\w*|said|says|say|saying|told|tells?|telling|insist\w*|lie|lies|lied|lying|liar|according|rumou?r\w*|alleged\w*|supposed\w*|swore|swears|swearing|assert\w*|false\w*|untrue|story|account|version|asked|ask(s|ing)?|jok\w*|suggest\w*|demand\w*|request\w*|urg\w*|wanted|wants|tried|tries|trying|pretend\w*|cover story|maintain\w*|reported|reports)\b/i;
+  /\b(claim\w*|said|says|say|saying|told|tells?|telling|insist\w*|lie|lies|lied|lying|liar|according|rumou?r\w*|alleged\w*|supposed\w*|swore|swears|swearing|assert\w*|false\w*|untrue|story|account|version|asked|ask(s|ing)?|answer\w*|repl(y|ies|ied|ying)|explain\w*|jok\w*|suggest\w*|demand\w*|request\w*|urg\w*|wanted|wants|tried|tries|trying|attempt\w*|pretend\w*|cover story|maintain\w*|reported|reports|reject\w*|refus\w*|den(y|ies|ied|ying|ial)|ignor\w*|overrul\w*|dismiss\w*|disprov\w*|contradict\w*|refut\w*|debunk\w*|wrong about|mistaken|incorrect\w*)\b/i;
 
 // Words just before a claim, or inside it, that deny it: "Oriel never went…".
 const NEGATION =
   /\b(not|never|no longer|didn'?t|wasn'?t|isn'?t|hasn'?t|hadn'?t|won'?t|doesn'?t)\b/i;
 
-// A clause after a claim that attributes it or calls it false: "…, Venn
-// claimed", "…, which was a lie".
+// A clause after a claim that attributes it, calls it false or turns it
+// down: "…, Venn claimed", "…, which was a lie", "… was rejected".
 const TRAILING_ATTRIBUTION =
-  /^\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b/i;
+  /^\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b|^[^.]{0,40}?\b(was|were|is|are|got|been)\s+(rejected|refused|denied|ignored|overruled|dismissed|disproved|disproven|refuted|struck)\b/i;
 
 // Whether a sentence attributes or denies the claim a trap pattern matched,
 // rather than stating it. Only words before the match or inside it, a

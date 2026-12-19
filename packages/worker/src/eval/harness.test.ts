@@ -6,6 +6,7 @@ import {
   modelDifferences,
   readFixtureRun,
   readRunMeta,
+  repeatDirs,
   scoreRunOutputs,
   worldAfterSession,
 } from "./harness.ts";
@@ -18,11 +19,13 @@ test("the committed baseline is scored with the current checks", () => {
   // changing a check.
   const meta = readRunMeta(BASELINE);
   const before = statSync(path.join(BASELINE, "run.json")).mtimeMs;
-  for (const card of scoreRunOutputs(BASELINE, meta)) {
-    const stored = JSON.parse(
-      readFileSync(path.join(BASELINE, card.fixture, "scorecard.json"), "utf8"),
-    );
-    expect(card).toEqual(stored);
+  for (const { fixture, cards } of scoreRunOutputs(BASELINE, meta)) {
+    const folders = repeatDirs(BASELINE, fixture);
+    expect(cards).toHaveLength(meta.repeat);
+    cards.forEach((card, index) => {
+      const stored = JSON.parse(readFileSync(path.join(folders[index]!, "scorecard.json"), "utf8"));
+      expect(card).toEqual(stored);
+    });
   }
   // Scoring for a comparison writes nothing.
   expect(statSync(path.join(BASELINE, "run.json")).mtimeMs).toBe(before);
@@ -50,7 +53,7 @@ test("a misheard name on an established page becomes an alias, not a rename", ()
   // as if it had used the misheard spelling, with the correction the right
   // way round (Fen was heard, Venn is meant).
   const fixture = loadFixture("hollowmere");
-  const run = readFixtureRun(path.join(BASELINE, "hollowmere"));
+  const run = readFixtureRun(repeatDirs(BASELINE, "hollowmere")[0]!);
   const update = structuredClone(run.worldUpdate!);
   const venn = update.pages.find((page) => page.page === "magister-venn")!;
   venn.name = "Magister Fen";
