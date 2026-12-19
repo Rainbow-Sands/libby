@@ -10,6 +10,8 @@ const models = vi.hoisted(() => ({
   baseUrl: "",
   busy: null as AiBusy | null,
   timeoutSeconds: 1800,
+  earlierTitles: [] as string[],
+  titlesFor: null as string | null,
 }));
 
 vi.mock("@rainbot/db", () => ({
@@ -29,6 +31,10 @@ vi.mock("@rainbot/db", () => ({
     reasoningEffort: null,
     source: "default",
   }),
+  listEarlierSessionTitles: async (sessionId: string) => {
+    models.titlesFor = sessionId;
+    return models.earlierTitles;
+  },
   getAiOutage: async () => null,
   getAiBusy: async () => models.busy,
   updateAiBusy: async <T>(
@@ -48,6 +54,7 @@ let server: http.Server;
 let status = 503;
 let headers: Record<string, string> = {};
 let body: string | null = null;
+let requested: string | null = null;
 let serverUrl = "";
 // A slow model server: milliseconds before the response headers, and the
 // streamed answer, which pauses for `stall` milliseconds after its first chunk.
@@ -78,7 +85,10 @@ async function answerSlowly(response: http.ServerResponse, timing: NonNullable<t
 }
 
 beforeAll(async () => {
-  server = http.createServer((_request, response) => {
+  server = http.createServer((request, response) => {
+    let sent = "";
+    request.on("data", (part: Buffer) => (sent += part.toString()));
+    request.on("end", () => (requested = sent));
     if (slow) {
       void answerSlowly(response, slow);
       return;
@@ -98,10 +108,13 @@ beforeEach(() => {
   headers = {};
   body = null;
   slow = null;
+  requested = null;
+  models.earlierTitles = [];
+  models.titlesFor = null;
 });
 
 async function title(): Promise<unknown> {
-  return generateTitle("campaign-1", "A recap.").catch((error: unknown) => error);
+  return generateTitle("campaign-1", "session-1", "A recap.").catch((error: unknown) => error);
 }
 
 test.each([502, 503, 504])("a %i from the recaps provider holds the work", async (code) => {
@@ -196,7 +209,9 @@ test("a model that answers within the configured timeout gets its answer through
   models.baseUrl = serverUrl;
   models.timeoutSeconds = 2;
   slow = { headersAfter: 400, stall: 400 };
-  await expect(generateTitle("campaign-1", "A recap.")).resolves.toBe("The Mirror Road");
+  await expect(generateTitle("campaign-1", "session-1", "A recap.")).resolves.toBe(
+    "The Mirror Road",
+  );
 });
 
 test("no headers within the configured timeout holds the work as slow", async () => {
@@ -235,4 +250,16 @@ test("a stream that stalls longer than the configured timeout holds the work as 
   const failure = await title();
   expect(failure).toBeInstanceOf(AiServiceUnavailableError);
   expect(failure).toMatchObject({ reason: "recaps_busy", slow: true });
+});
+
+test("the title request carries the session's earlier titles", async () => {
+  status = 500;
+  models.baseUrl = serverUrl;
+  models.earlierTitles = ["The Lantern in the Fog", "Arrival"];
+  await title();
+  expect(models.titlesFor).toBe("session-1");
+  const messages = (JSON.parse(requested!) as { messages: { content: string }[] }).messages;
+  expect(messages.at(-1)!.content).toContain(
+    "<earlier_titles>\n- The Lantern in the Fog\n- Arrival\n</earlier_titles>",
+  );
 });
