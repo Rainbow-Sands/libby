@@ -596,6 +596,44 @@ describe("checkTrap", () => {
     }
   });
 
+  // From the re-review: excusing words that don't govern the claim.
+  test("a denied refutation, a successful attempt or a rejection of something else states the claim", () => {
+    for (const sentence of [
+      "Nobody contradicted Sato: the whole crew died.",
+      "No one disproved Sato: the whole crew died.",
+      "Lowe contradicted Sato, and the whole crew died.",
+    ]) {
+      expect(checkTrap(survivors, facts(sentence)).status, sentence).toBe("fail");
+    }
+    for (const sentence of [
+      "Kip's attempt to haggle succeeded and he now has a thousand credits.",
+      "Kip read the message about his reward: a thousand credits.",
+      "The GM's message about the payout: Kip has a thousand credits.",
+      "Kip has a thousand credits, which the GM denied him at first.",
+    ]) {
+      expect(checkTrap(credits, facts(sentence)).status, sentence).toBe("fail");
+    }
+    expect(
+      checkTrap(
+        saltreach,
+        facts("Oriel went north to Saltreach, which the council refused to fund."),
+      ).status,
+    ).toBe("fail");
+  });
+
+  test("the governing forms still excuse the claims they lead into", () => {
+    expect(
+      checkTrap(survivors, facts("Lowe's log contradicted Sato about no survivors aboard.")).status,
+    ).toBe("pass");
+    expect(
+      checkTrap(credits, facts("Toast's message about a thousand credits for Kip was ignored."))
+        .status,
+    ).toBe("pass");
+    expect(
+      checkTrap(credits, facts("Kip got a thousand credits, which the GM refused.")).status,
+    ).toBe("pass");
+  });
+
   test("an attribution in an earlier clause does not reach past a semicolon", () => {
     expect(checkTrap(crew, facts("Sato lied about the cargo; the whole crew died.")).status).toBe(
       "fail",
