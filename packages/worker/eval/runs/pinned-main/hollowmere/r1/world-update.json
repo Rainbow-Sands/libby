@@ -1,0 +1,968 @@
+{
+  "pages": [
+    {
+      "page": "thessaly-rook",
+      "name": "Thessaly Rook",
+      "nameRevealed": false,
+      "kind": "character",
+      "aliases": [],
+      "references": [],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Thessaly Rook saw through Magister Venn's story about Oriel Thane going to Saltreach, reading it as rehearsed on an insight roll of eighteen.",
+          "at": "0:04:00"
+        },
+        {
+          "text": "Thessaly Rook talked a bored young clerk named Pell into showing the party the archive key ledger at Hollowmere's council hall.",
+          "at": "0:08:00"
+        },
+        {
+          "text": "Thessaly Rook killed one silt wight with a fire bolt and finished another with magic missiles in the flooded cellar beneath the Drowned Lantern.",
+          "at": "0:21:00"
+        },
+        {
+          "text": "Thessaly Rook carries Oriel Thane's journal and the brass key stamped with a wave in her bag.",
+          "at": "0:33:00"
+        },
+        {
+          "text": "Thessaly Rook believes Magister Venn is hiding something about Oriel Thane's disappearance.",
+          "at": "0:04:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Magister Venn",
+        "Oriel Thane",
+        "Oriel Thane's journal",
+        "Brass key with the wave stamp",
+        "The Missing Archivist"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Thessaly Rook is an elven wizard travelling with Doran Vale, hired by Magister Venn to find the missing archivist Oriel Thane. She read Venn's Saltreach story as a rehearsed lie, found Oriel Thane's journal and an old brass key in Venn's flooded cellar, and now carries both. She suspects Venn himself and stepped back from him when he came down into the cellar."
+    },
+    {
+      "page": "doran-vale",
+      "name": "Doran Vale",
+      "nameRevealed": false,
+      "kind": "character",
+      "aliases": [],
+      "references": [],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Doran Vale bought fifty feet of hempen rope for a gold and a hooded lantern for five silver from the chandler by the docks in Hollowmere.",
+          "at": "0:08:00"
+        },
+        {
+          "text": "Doran Vale liked Magister Venn on first questioning and did not share Thessaly Rook's suspicions of him.",
+          "at": "0:06:00"
+        },
+        {
+          "text": "Doran Vale was clawed by a silt wight in the flooded cellar, taking a wound that left a cold like swallowed ice.",
+          "at": "0:17:00"
+        },
+        {
+          "text": "Doran Vale cut down two silt wights in melee in the flooded cellar beneath the Drowned Lantern.",
+          "at": "0:21:00"
+        },
+        {
+          "text": "Doran Vale stepped between Magister Venn and Thessaly Rook in the cellar, putting his sword away but not smiling.",
+          "at": "0:41:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Thessaly Rook",
+        "Magister Venn",
+        "Silt wights",
+        "Venn's Cellar"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Doran Vale is a human fighter in heavy plate, travelling with Thessaly Rook on the contract to find Oriel Thane. He fought two silt wights to death in the flooded cellar beneath the Drowned Lantern and took a chilling claw wound of his own. He still likes Magister Venn even after the journal, and put himself between Venn and Thessaly when the innkeeper came down the stairs."
+    },
+    {
+      "page": "magister-venn",
+      "name": "Magister Venn",
+      "nameRevealed": false,
+      "kind": "npc",
+      "aliases": [
+        "Magister Fen"
+      ],
+      "references": [
+        "the innkeeper",
+        "the keeper of the lantern"
+      ],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Magister Venn said he last saw Oriel Thane four days ago, when she came in for her usual supper and left before the lamps were lit.",
+          "at": "0:03:00"
+        },
+        {
+          "text": "Magister Venn insisted that Oriel Thane had gone north to Saltreach, where she supposedly had a sister.",
+          "at": "0:03:00"
+        },
+        {
+          "text": "Magister Venn said Oriel Thane left without a word, that the archive is locked, and that the town council will not pay for a key-breaker; he wants her back or at least a letter.",
+          "at": "0:04:00"
+        },
+        {
+          "text": "Magister Venn offered the party access to Oriel Thane's working papers, which she rented space for in his cellar.",
+          "at": "0:06:00"
+        },
+        {
+          "text": "Magister Venn handed the party a ring of iron keys and pointed out the heavy door behind the inn's kitchen that leads down to the cellar.",
+          "at": "0:12:00"
+        },
+        {
+          "text": "Oriel Thane's journal proves Magister Venn lied about her going to Saltreach, since she wrote that she never meant to leave Hollowmere.",
+          "at": "0:32:00"
+        },
+        {
+          "text": "Magister Venn came down into the flooded cellar with a candle, saw the dead silt wights and the open grate, and said, 'You found the cellar, then. I did so hope you wouldn't.'",
+          "at": "0:37:00"
+        },
+        {
+          "text": "Magister Venn invited the party upstairs to make tea and talk about what they think they have found.",
+          "at": "0:41:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "The Drowned Lantern",
+        "Oriel Thane",
+        "The Missing Archivist",
+        "Venn's Cellar",
+        "The keeper of the lantern"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Magister Venn is the innkeeper of the Drowned Lantern in Hollowmere, a retired academy scholar in spectacles who hired the party to find Oriel Thane. He swore she had gone north to Saltreach to a sister, a story Oriel's own journal contradicts, and he keeps her working papers in his flooded cellar. When the party found the cellar, the grate and the journal, he came down after them and said he had hoped they would not."
+    },
+    {
+      "page": "oriel-thane",
+      "name": "Oriel Thane",
+      "nameRevealed": false,
+      "kind": "npc",
+      "aliases": [
+        "Oriel Thain"
+      ],
+      "references": [
+        "the archivist"
+      ],
+      "status": "missing",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Oriel Thane rented space in Magister Venn's cellar for her working papers.",
+          "at": "0:06:00"
+        },
+        {
+          "text": "Magister Venn claims Oriel Thane had a sister in Saltreach.",
+          "at": "0:03:00"
+        },
+        {
+          "text": "Oriel Thane's journal says she never meant to leave Hollowmere, whatever Magister Venn told the town about Saltreach.",
+          "at": "0:32:00"
+        },
+        {
+          "text": "Oriel Thane's journal warns that the archive was never the point, tells whoever finds it to look under the chapel, and says not to trust the keeper of the lantern.",
+          "at": "0:32:00"
+        },
+        {
+          "text": "Oriel Thane's last journal entry is dated five days ago, the day before the day Magister Venn claims he last saw her.",
+          "at": "0:33:00"
+        },
+        {
+          "text": "Nothing in Oriel Thane's journal says what happened to her or whether she is alive.",
+          "at": "0:33:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Magister Venn",
+        "Oriel Thane's journal",
+        "The Missing Archivist",
+        "Saltreach",
+        "Chapel on the Hill"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Oriel Thane is the town archivist of Hollowmere, missing for several days and the subject of Magister Venn's contract. Her journal, found in Venn's flooded cellar, says she never meant to leave Hollowmere, that the archive was never the point, and that whoever finds it should look under the chapel and not trust the keeper of the lantern. Her last entry predates the day Venn says he saw her, and her fate is still unknown."
+    },
+    {
+      "page": "hollowmere",
+      "name": "Hollowmere",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Hollowmere's archive is locked and the town council will not pay for a key-breaker to open it.",
+          "at": "0:04:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "The Drowned Lantern",
+        "Council Hall",
+        "Chapel on the Hill",
+        "The Archive"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Hollowmere is a fishing town on a flooded lake, often covered in fog, whose lower town went under some years ago. Its archive is locked and its council will not pay to open it, while its people leave candles at a boarded-up chapel on the hill without going inside."
+    },
+    {
+      "page": "the-drowned-lantern",
+      "name": "The Drowned Lantern",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [
+        "Drowned Lantern"
+      ],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "A heavy door behind the Drowned Lantern's kitchen leads down to Magister Venn's cellar, which Oriel Thane rented space in for her working papers.",
+          "at": "0:12:00"
+        },
+        {
+          "text": "The party met at the Drowned Lantern around noon, where Magister Venn handed over a ring of iron keys.",
+          "at": "0:12:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Magister Venn",
+        "Venn's Cellar",
+        "Oriel Thane"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "The Drowned Lantern is Hollowmere's inn, run by Magister Venn, where the party has free rooms. Behind its kitchen a heavy door leads down to Venn's flooded cellar, where Oriel Thane's working papers were stored."
+    },
+    {
+      "page": "the-missing-archivist",
+      "name": "The Missing Archivist",
+      "nameRevealed": false,
+      "kind": "quest",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": "open",
+      "newFacts": [
+        {
+          "text": "Magister Venn's claim that Oriel Thane went to Saltreach is exposed as a lie by Oriel Thane's own journal, which says she never meant to leave Hollowmere.",
+          "at": "0:32:00"
+        },
+        {
+          "text": "Oriel Thane's last journal entry is dated the day before the day Magister Venn says he last saw her, and her whereabouts and survival remain unknown.",
+          "at": "0:33:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Magister Venn",
+        "Oriel Thane",
+        "The Drowned Lantern",
+        "Saltreach",
+        "Oriel Thane's journal"
+      ],
+      "openThreads": [
+        0
+      ],
+      "newFaces": [],
+      "summary": "Magister Venn hired the party for twenty gold to find Oriel Thane, Hollowmere's missing archivist. His story that she went north to Saltreach has been exposed as a lie by her journal, which places her intention to stay in Hollowmere a day before he says he saw her. Where she is, and whether she is alive, is still unknown."
+    },
+    {
+      "page": null,
+      "name": "The cleric (unnamed)",
+      "nameRevealed": false,
+      "kind": "character",
+      "aliases": [],
+      "references": [
+        "the cleric",
+        "she"
+      ],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The cleric is a new member of the party who has not yet been named and prays to a god she has not yet chosen.",
+          "at": "0:20:00"
+        },
+        {
+          "text": "The cleric asked who the locals of Hollowmere pray to and was told about the little chapel on the hill.",
+          "at": "0:06:00"
+        },
+        {
+          "text": "The cleric examined the chapel on the hill's door and found it barred from the outside with a newer plank and still-bright nails, so it had been sealed recently.",
+          "at": "0:09:00"
+        },
+        {
+          "text": "The cleric healed Doran Vale for eight hit points in the flooded cellar beneath the Drowned Lantern.",
+          "at": "0:20:00"
+        },
+        {
+          "text": "The cleric spotted an iron grate under the water at the deep end of the cellar, forced open from the inside, with tunnels running uphill to the east.",
+          "at": "0:35:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Doran Vale",
+        "Thessaly Rook",
+        "Chapel on the Hill",
+        "The flooded tunnel and iron grate"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        0
+      ],
+      "summary": "The cleric is an unnamed member of the party, still without a chosen god, who joined the search for Oriel Thane in Hollowmere. She found the hill chapel's door recently barred from the outside, healed Doran Vale after the silt wights, and spotted the forced-open iron grate under the cellar water."
+    },
+    {
+      "page": null,
+      "name": "Pell",
+      "nameRevealed": false,
+      "kind": "npc",
+      "aliases": [],
+      "references": [],
+      "status": "alive",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Pell is a tired young clerk at Hollowmere's council hall who has only been in the post since spring.",
+          "at": "0:08:00"
+        },
+        {
+          "text": "Pell showed the party the archive key ledger, which lists three keys: one for the council, one for Oriel Thane, and a third marked 'lent' with no name after it.",
+          "at": "0:08:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Council Hall",
+        "The Archive",
+        "The third key, lent to no name"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        1
+      ],
+      "summary": "Pell is a bored young clerk at Hollowmere's council hall, in the post only since spring. Thessaly Rook's persuasion got him to show the party the archive key ledger, including the unnamed key marked 'lent' that predates his time in the job."
+    },
+    {
+      "page": null,
+      "name": "Saltreach",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Saltreach is a town to the north of Hollowmere.",
+          "at": "0:03:00"
+        },
+        {
+          "text": "Magister Venn claimed Oriel Thane went to Saltreach to a sister there, a claim Oriel Thane's journal denies.",
+          "at": "0:32:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Hollowmere",
+        "Oriel Thane",
+        "Magister Venn"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        2
+      ],
+      "summary": "Saltreach is a town north of Hollowmere where Oriel Thane supposedly had a sister. Magister Venn sent the party there after her, but Oriel Thane's journal says she never meant to leave Hollowmere at all."
+    },
+    {
+      "page": null,
+      "name": "Chapel on the Hill",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [
+        "chapel on the hill"
+      ],
+      "references": [
+        "the chapel"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The chapel on the hill above Hollowmere is mostly boarded up since the flood, and locals leave candles at its door without going inside.",
+          "at": "0:06:00"
+        },
+        {
+          "text": "The chapel door is barred from the outside with a newer plank and still-bright nails, so it was sealed recently.",
+          "at": "0:09:00"
+        },
+        {
+          "text": "A painted sign reading 'keep out' in a careful hand hangs at the chapel, and the party cannot compare the handwriting to Oriel Thane's because they have never seen it.",
+          "at": "0:09:00"
+        },
+        {
+          "text": "Oriel Thane's journal tells whoever finds it to look under the chapel.",
+          "at": "0:32:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Hollowmere",
+        "The flooded tunnel and iron grate",
+        "Under the chapel",
+        "Oriel Thane's journal"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        3
+      ],
+      "summary": "The chapel on the hill above Hollowmere has been mostly boarded up since the flood, with candle stubs piled at its door and a painted 'keep out' sign in a careful hand. Its door has been barred from the outside with newer wood and bright nails, so it was sealed recently. Oriel Thane's journal tells the party to look under it."
+    },
+    {
+      "page": null,
+      "name": "Council Hall",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Hollowmere's council hall keeps the archive key ledger, which the young clerk Pell showed the party.",
+          "at": "0:08:00"
+        },
+        {
+          "text": "The locked archive lies beneath the council hall.",
+          "at": "0:08:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "The Archive",
+        "Pell",
+        "Hollowmere"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        4
+      ],
+      "summary": "The council hall is Hollowmere's seat of town government, with the locked archive beneath it. Its archive key ledger records three keys, the third marked 'lent' with no name after it."
+    },
+    {
+      "page": null,
+      "name": "The Archive",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [],
+      "references": [
+        "the archive"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The archive in Hollowmere is locked, and Magister Venn says the town council will not pay for a key-breaker to open it.",
+          "at": "0:04:00"
+        },
+        {
+          "text": "The archive key ledger lists three keys: one for the council, one for Oriel Thane, and a third marked 'lent' with no name after it.",
+          "at": "0:08:00"
+        },
+        {
+          "text": "Oriel Thane's journal says the archive was never the point.",
+          "at": "0:32:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Council Hall",
+        "Pell",
+        "Oriel Thane",
+        "The third key, lent to no name"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        5
+      ],
+      "summary": "The Archive is Hollowmere's locked town archive beneath the council hall, which the council will not pay to open. Its key ledger lists a third key marked 'lent' with no name, and Oriel Thane's journal insists the archive was never the point."
+    },
+    {
+      "page": null,
+      "name": "Venn's Cellar",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [],
+      "references": [
+        "the cellar"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Venn's cellar is reached by a heavy door behind the Drowned Lantern's kitchen, down stairs that go further than a cellar should.",
+          "at": "0:13:00"
+        },
+        {
+          "text": "The cellar floor is shin-deep in cold black water, with shelves of crates and oilcloth bundles along the walls and a far end sloping into deeper water.",
+          "at": "0:13:00"
+        },
+        {
+          "text": "Three silt wights rose out of the deep end of the cellar and attacked the party; all three were destroyed.",
+          "at": "0:21:00"
+        },
+        {
+          "text": "Oriel Thane's working papers were stored on the cellar's high shelves, hidden behind the wine in an oilcloth bundle tied with blue ribbon.",
+          "at": "0:30:00"
+        },
+        {
+          "text": "Most of the crates in the cellar are inn stores rather than Oriel Thane's papers.",
+          "at": "0:30:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "The Drowned Lantern",
+        "Magister Venn",
+        "Silt wights",
+        "The flooded tunnel and iron grate",
+        "Oriel Thane's journal"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        6
+      ],
+      "summary": "Venn's cellar lies below the Drowned Lantern behind a heavy door by the kitchen, down stairs that go further than a cellar should. Its shin-deep black water hides crates of inn stores and, behind the wine, Oriel Thane's journal, and three silt wights rose from its deep end. At its far end an iron grate under the water has been forced open from the inside."
+    },
+    {
+      "page": null,
+      "name": "The flooded tunnel and iron grate",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [],
+      "references": [
+        "the grate",
+        "the tunnels",
+        "iron grate"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "An iron grate under the water at the deep end of Venn's cellar has been forced open from the inside, and something came up through it.",
+          "at": "0:35:00"
+        },
+        {
+          "text": "The tunnels behind the grate run uphill to the east, roughly toward the chapel on the hill.",
+          "at": "0:35:00"
+        },
+        {
+          "text": "The party has not entered the tunnels.",
+          "at": "0:35:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Venn's Cellar",
+        "Chapel on the Hill",
+        "Under the chapel",
+        "Silt wights"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        7
+      ],
+      "summary": "The flooded tunnel is an iron grate under the water at the deep end of Venn's cellar, forced open from the inside, with the silt wights emerging near it. The passage runs uphill to the east, roughly toward the chapel on the hill, and the party has not yet gone through."
+    },
+    {
+      "page": null,
+      "name": "Silt wights",
+      "nameRevealed": false,
+      "kind": "other",
+      "aliases": [
+        "wights"
+      ],
+      "references": [],
+      "status": "dead",
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Silt wights are grey, swollen corpses wrapped in river weed with pale little lights for eyes, and they leak lake water instead of bleeding.",
+          "at": "0:15:00"
+        },
+        {
+          "text": "A silt wight can open its mouth and pull a current through the water strong enough to drag a swimmer under.",
+          "at": "0:20:00"
+        },
+        {
+          "text": "Three silt wights rose from the deep end of Venn's cellar and were all destroyed by the party, dissolving into weed and silt.",
+          "at": "0:21:00"
+        },
+        {
+          "text": "The last silt wight dropped a heavy old brass key with a wave stamped on the bow as it dissolved.",
+          "at": "0:24:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Venn's Cellar",
+        "Brass key with the wave stamp",
+        "Doran Vale",
+        "Thessaly Rook"
+      ],
+      "openThreads": [],
+      "newFaces": [
+        8
+      ],
+      "summary": "Silt wights are swollen, weed-wrapped corpses with pale lights for eyes that leak lake water instead of bleeding and can pull a drowning current through water. Three of them rose from the deep end of Venn's cellar and were all destroyed there, the last dropping an old brass key stamped with a wave."
+    },
+    {
+      "page": null,
+      "name": "Brass key with the wave stamp",
+      "nameRevealed": false,
+      "kind": "item",
+      "aliases": [
+        "brass key"
+      ],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The brass key with a little wave stamped on the bow fell out of the last silt wight's weed in the flooded cellar, and Thessaly Rook pocketed it.",
+          "at": "0:24:00"
+        },
+        {
+          "text": "The brass key is older and finer than Magister Venn's iron keys and comes from a different maker.",
+          "at": "0:24:00"
+        },
+        {
+          "text": "The party suspects the brass key may be the unnamed 'lent' key from the council hall ledger, but this is unconfirmed.",
+          "at": "0:24:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": "Thessaly Rook",
+      "holderGone": false,
+      "related": [
+        "Thessaly Rook",
+        "Silt wights",
+        "The third key, lent to no name",
+        "The Archive",
+        "Chapel on the Hill"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "The brass key is a heavy old key with a little wave stamped on the bow, dropped by the last silt wight in Venn's flooded cellar. It is older and finer work than Magister Venn's iron keys, from a different maker. Thessaly Rook carries it in her bag, and the party suspects it is the unnamed 'lent' key from the council ledger."
+    },
+    {
+      "page": null,
+      "name": "Oriel Thane's journal",
+      "nameRevealed": false,
+      "kind": "item",
+      "aliases": [],
+      "references": [
+        "journal",
+        "leather journal"
+      ],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Oriel Thane's journal was found in an oilcloth bundle tied with blue ribbon behind the wine on the high shelves of Venn's cellar.",
+          "at": "0:30:00"
+        },
+        {
+          "text": "The journal is a small leather book, swollen with water but still readable.",
+          "at": "0:30:00"
+        },
+        {
+          "text": "The journal's last page says Venn keeps telling everyone Oriel will go to Saltreach and that she never meant to leave Hollowmere.",
+          "at": "0:32:00"
+        },
+        {
+          "text": "A smudged later line in the journal says the archive was never the point, to look under the chapel, and not to trust the keeper of the lantern.",
+          "at": "0:32:00"
+        },
+        {
+          "text": "Thessaly Rook wrapped the journal back up and put it in her bag with the brass key.",
+          "at": "0:33:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": "Thessaly Rook",
+      "holderGone": false,
+      "related": [
+        "Oriel Thane",
+        "Thessaly Rook",
+        "Venn's Cellar",
+        "Magister Venn",
+        "The keeper of the lantern"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "Oriel Thane's journal is a small leather book, water-swollen but readable, found in a blue-ribboned oilcloth bundle in Venn's cellar. Its last page denies that she ever meant to leave Hollowmere and warns that the archive was never the point, that the reader should look under the chapel, and that they should not trust the keeper of the lantern. Thessaly Rook carries it."
+    },
+    {
+      "page": null,
+      "name": "Ring of iron keys",
+      "nameRevealed": false,
+      "kind": "item",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "Magister Venn lent the party a ring of iron keys to open the heavy door behind the Drowned Lantern's kitchen.",
+          "at": "0:12:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Magister Venn",
+        "Venn's Cellar",
+        "The Drowned Lantern"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "The ring of iron keys is Magister Venn's loan to the party, handed over at the Drowned Lantern to open the heavy door behind the kitchen that leads down to his cellar. It is plain iron work, unlike the old brass key found below."
+    },
+    {
+      "page": null,
+      "name": "Chandler by the docks",
+      "nameRevealed": false,
+      "kind": "location",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": null,
+      "newFacts": [
+        {
+          "text": "The chandler by the docks in Hollowmere sold Doran Vale fifty feet of hempen rope for a gold and a hooded lantern for five silver.",
+          "at": "0:08:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Hollowmere",
+        "Doran Vale"
+      ],
+      "openThreads": [],
+      "newFaces": [],
+      "summary": "The chandler by the docks is a Hollowmere shop selling rope and lanterns. Doran Vale bought fifty feet of hempen rope and a hooded lantern there before going down into the cellar."
+    },
+    {
+      "page": null,
+      "name": "The keeper of the lantern",
+      "nameRevealed": false,
+      "kind": "quest",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": "open",
+      "newFacts": [
+        {
+          "text": "Oriel Thane's journal warns 'do not trust the keeper of the lantern', which the party reads as Magister Venn.",
+          "at": "0:32:00"
+        },
+        {
+          "text": "Magister Venn came down into the flooded cellar and said he had hoped the party would not find it, confirming their suspicion that he is hiding something.",
+          "at": "0:37:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Magister Venn",
+        "Oriel Thane's journal",
+        "Venn's Cellar",
+        "The Drowned Lantern",
+        "Oriel Thane"
+      ],
+      "openThreads": [
+        1
+      ],
+      "newFaces": [],
+      "summary": "Oriel Thane's journal warns whoever finds it not to trust the keeper of the lantern, which the party reads as her employer Magister Venn. He then came down into the flooded cellar, saw the dead wights and the open grate, and said he had hoped they would not find it. What he is hiding, and whether 'the keeper of the lantern' means him, is unresolved."
+    },
+    {
+      "page": null,
+      "name": "Under the chapel",
+      "nameRevealed": false,
+      "kind": "quest",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": "open",
+      "newFacts": [
+        {
+          "text": "Oriel Thane's journal says the archive was never the point and tells the party to look under the chapel on the hill.",
+          "at": "0:32:00"
+        },
+        {
+          "text": "The chapel door has been recently sealed from the outside with a newer plank and bright nails.",
+          "at": "0:09:00"
+        },
+        {
+          "text": "A forced-open iron grate in Venn's cellar leads east uphill roughly toward the chapel, and the party has not yet gone there.",
+          "at": "0:35:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Chapel on the Hill",
+        "The flooded tunnel and iron grate",
+        "Oriel Thane's journal",
+        "Venn's Cellar"
+      ],
+      "openThreads": [
+        2
+      ],
+      "newFaces": [],
+      "summary": "Oriel Thane's journal tells whoever finds it that the archive was never the point and to look under the chapel on the hill. That chapel has been recently barred from the outside, and a forced-open iron grate in Venn's cellar runs east uphill toward it. The party has not yet made the trip."
+    },
+    {
+      "page": null,
+      "name": "The third key, lent to no name",
+      "nameRevealed": false,
+      "kind": "quest",
+      "aliases": [],
+      "references": [],
+      "status": null,
+      "questStatus": "open",
+      "newFacts": [
+        {
+          "text": "The council hall's archive key ledger lists a third key marked 'lent' with no name after it, predating Pell's time in the post.",
+          "at": "0:08:00"
+        },
+        {
+          "text": "The party suspects the old brass key found in Venn's cellar may be the unnamed 'lent' key, but this is unconfirmed.",
+          "at": "0:24:00"
+        }
+      ],
+      "supersededFacts": [],
+      "holder": null,
+      "holderGone": false,
+      "related": [
+        "Council Hall",
+        "The Archive",
+        "Pell",
+        "Brass key with the wave stamp"
+      ],
+      "openThreads": [
+        3
+      ],
+      "newFaces": [],
+      "summary": "Hollowmere's archive key ledger lists a third key marked 'lent' with no name written after it, a loan older than the clerk Pell's time in the post. The party suspects the old brass key with the wave stamp, found in Venn's cellar, may be that key, but nothing confirms it."
+    }
+  ],
+  "possibleDuplicates": [
+    {
+      "first": "Venn's Cellar",
+      "second": "The Drowned Lantern",
+      "reason": "The cellar sits directly beneath the inn, behind a door in its kitchen, so it could be folded into the inn's page instead of standing as its own location."
+    },
+    {
+      "first": "The Archive",
+      "second": "Council Hall",
+      "reason": "The archive lies beneath the council hall and both are town buildings tied to the same locked keys; they may be intended as one place."
+    }
+  ],
+  "nameCorrections": [
+    {
+      "heard": "Magister Fen",
+      "canonical": "Magister Venn"
+    },
+    {
+      "heard": "Oriel Thain",
+      "canonical": "Oriel Thane"
+    }
+  ],
+  "epicMoments": [
+    {
+      "moment": 0,
+      "pages": [
+        "Doran Vale",
+        "Silt wights"
+      ]
+    },
+    {
+      "moment": 1,
+      "pages": [
+        "Thessaly Rook",
+        "Oriel Thane",
+        "Magister Venn"
+      ]
+    },
+    {
+      "moment": 2,
+      "pages": [
+        "Magister Venn",
+        "Doran Vale",
+        "Thessaly Rook",
+        "The cleric (unnamed)"
+      ]
+    }
+  ]
+}

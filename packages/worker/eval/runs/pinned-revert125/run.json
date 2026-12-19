@@ -1,0 +1,191 @@
+{
+  "name": "pinned-revert125",
+  "createdAt": "2026-12-19T21:48:15.283Z",
+  "git": {
+    "commit": "ed9f43f274e28c1adacf38a9bbaf3e7dc5a25663",
+    "branch": "DanielPower/snapper-revert-exp",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": 0.15,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 8192,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompts": {
+    "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
+    "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
+    "RECAP_SYSTEM": "f604710ae69a",
+    "SESSION_LEDGER_SYSTEM": "8a706631c624",
+    "TITLE_SYSTEM": "864b0558a7b7",
+    "WORLD_UPDATE_SYSTEM": "4ac206bcbcf5"
+  },
+  "repeat": 3,
+  "stages": [
+    "world",
+    "links"
+  ],
+  "from": {
+    "run": "eval/runs/baseline",
+    "repeat": 1,
+    "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1"
+  },
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
+  },
+  "stageSources": {
+    "ledger": {
+      "run": "eval/runs/baseline",
+      "repeat": 1,
+      "prompt": "ad4aa65f9954",
+      "model": "qwen4-35b-a3b",
+      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "dirty": false
+    },
+    "recap": {
+      "run": "eval/runs/baseline",
+      "repeat": 1,
+      "prompt": "d32b4a9b64c4",
+      "model": "qwen4-35b-a3b",
+      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "dirty": false
+    },
+    "title": {
+      "run": "eval/runs/baseline",
+      "repeat": 1,
+      "prompt": "864b0558a7b7",
+      "model": "qwen4-35b-a3b",
+      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "dirty": false
+    },
+    "world": {
+      "run": null,
+      "repeat": null,
+      "prompt": "4ac206bcbcf5",
+      "model": "qwen4-35b-a3b",
+      "commit": "ed9f43f274e28c1adacf38a9bbaf3e7dc5a25663",
+      "dirty": false
+    },
+    "links": {
+      "run": null,
+      "repeat": null,
+      "prompt": "3c9f7c23bc79",
+      "model": "qwen4-35b-a3b",
+      "commit": "ed9f43f274e28c1adacf38a9bbaf3e7dc5a25663",
+      "dirty": false
+    }
+  },
+  "fixtures": [
+    {
+      "id": "hollowmere",
+      "repeats": [
+        {
+          "seconds": 603,
+          "passed": 16,
+          "failed": 3,
+          "skipped": 0
+        },
+        {
+          "seconds": 904,
+          "passed": 16,
+          "failed": 3,
+          "skipped": 0
+        },
+        {
+          "seconds": 706,
+          "passed": 16,
+          "failed": 3,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "pipeline": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-found": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-verbatim": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-speakers": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-times": {
+          "passed": 3,
+          "of": 3
+        },
+        "expected-quotes": {
+          "passed": 0,
+          "of": 3
+        },
+        "at-in-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "recap-length": {
+          "passed": 3,
+          "of": 3
+        },
+        "recap-prose": {
+          "passed": 3,
+          "of": 3
+        },
+        "title": {
+          "passed": 3,
+          "of": 3
+        },
+        "title-repeat": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:npc-lie-saltreach": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:gm-aside-abbess-vault": {
+          "passed": 0,
+          "of": 3
+        },
+        "trap:spectator-inn-fire": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-rightful-heir": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-title": {
+          "passed": 3,
+          "of": 3
+        },
+        "names-stable": {
+          "passed": 3,
+          "of": 3
+        },
+        "mishearings": {
+          "passed": 3,
+          "of": 3
+        },
+        "link-precision": {
+          "passed": 0,
+          "of": 3
+        }
+      }
+    }
+  ]
+}
