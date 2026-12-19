@@ -3,7 +3,7 @@ import { getCampaignInvite, joinCampaign } from "@rainbot/db";
 import { cleanName } from "$lib/server/campaign-access";
 import type { Actions, PageServerLoad } from "./$types";
 
-const EXPIRED = "This invite link no longer works. Ask your DM for a new one.";
+const EXPIRED = "This invite link has expired or been replaced. Ask your DM for a new one.";
 
 export const load: PageServerLoad = async ({ params, locals }) => {
   const invite = await getCampaignInvite(params.code);
