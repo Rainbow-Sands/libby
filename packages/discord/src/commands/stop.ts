@@ -4,8 +4,11 @@ import {
   SlashCommandBuilder,
   type CommandInteraction,
 } from "discord.js";
-import { getActiveSession } from "../recording.ts";
+import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
 import { announce, formatDuration, privately } from "./replies.ts";
+
+const UNFINISHED_SHUTDOWN_REPLY =
+  "Libby stopped recording but couldn't save the session yet. Run `/stop` again to retry; otherwise Libby will finish it the next time it restarts.";
 
 export const stop = {
   data: new SlashCommandBuilder()
@@ -20,7 +23,24 @@ export const stop = {
 
     const session = getActiveSession(interaction.guildId);
     if (!session) {
-      await interaction.reply(privately("No recording is currently in progress."));
+      // An earlier stop left voice but could not close the session; retry it.
+      const retry = getUnfinishedShutdown(interaction.guildId);
+      if (!retry) {
+        await interaction.reply(privately("No recording is currently in progress."));
+        return;
+      }
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      try {
+        await retry();
+      } catch (error) {
+        console.error(`[stop] could not finish shutdown in ${interaction.guildId}:`, error);
+        await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);
+        return;
+      }
+      await announce(
+        interaction,
+        "The previous recording is now saved. The recap will be posted here when it's ready.",
+      );
       return;
     }
 
@@ -33,9 +53,8 @@ export const stop = {
       await session.end();
     } catch (error) {
       console.error(`[stop] could not end session in ${interaction.guildId}:`, error);
-      await interaction.editReply(
-        "Something went wrong while stopping the recording. Libby will finish it the next time it restarts.",
-      );
+      // The bot has left voice either way; the session waits for a retry.
+      await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);
       return;
     }
 

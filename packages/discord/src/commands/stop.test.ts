@@ -1,7 +1,10 @@
 import { MessageFlags } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const recording = vi.hoisted(() => ({ getActiveSession: vi.fn() }));
+const recording = vi.hoisted(() => ({
+  getActiveSession: vi.fn(),
+  getUnfinishedShutdown: vi.fn(),
+}));
 vi.mock("../recording.ts", () => recording);
 
 const { stop } = await import("./stop.ts");
@@ -22,6 +25,7 @@ function fakeInteraction(guildId: string | null = "guild-1") {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  recording.getUnfinishedShutdown.mockReturnValue(null);
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-18T23:02:30Z"));
 });
@@ -85,7 +89,43 @@ describe("/stop", () => {
 
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(interaction.editReply).toHaveBeenCalledWith(
-      expect.stringMatching(/^Something went wrong while stopping the recording/),
+      expect.stringMatching(
+        /^Libby stopped recording but couldn't save the session yet\. Run `\/stop` again/,
+      ),
+    );
+    expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
+  it("retries an unfinished shutdown and announces it once it succeeds", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    const retry = vi.fn(async () => {});
+    recording.getUnfinishedShutdown.mockReturnValue(retry);
+    const interaction = fakeInteraction();
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(retry).toHaveBeenCalledOnce();
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(interaction.followUp).toHaveBeenCalledWith({
+      content:
+        "The previous recording is now saved. The recap will be posted here when it's ready.",
+    });
+  });
+
+  it("says privately when retrying an unfinished shutdown fails again", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    recording.getUnfinishedShutdown.mockReturnValue(
+      vi.fn(async () => {
+        throw new Error("database still down");
+      }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const interaction = fakeInteraction();
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      expect.stringMatching(/^Libby stopped recording but couldn't save the session yet/),
     );
     expect(interaction.followUp).not.toHaveBeenCalled();
   });

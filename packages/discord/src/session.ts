@@ -6,7 +6,13 @@ import { mkdirSync } from "fs";
 import { rm } from "node:fs/promises";
 import path from "path";
 import { randomUUID } from "node:crypto";
-import { getActiveSession, setActiveSession } from "./recording.ts";
+import {
+  getActiveSession,
+  getUnfinishedShutdown,
+  setActiveSession,
+  setUnfinishedShutdown,
+} from "./recording.ts";
+import { createSessionEnder } from "./session-end.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder } from "./clip-encoder.ts";
 import { OpusGapFiller } from "./gap-filler.ts";
@@ -206,7 +212,6 @@ export function attachRecordingSession(
   );
 
   let segmentCounter = initialSegmentCount;
-  let ending: Promise<void> | null = null;
   // Activations still receiving audio, by user, and every activation that has
   // not finished uploading yet.
   const listening = new Map<string, ActiveActivation>();
@@ -217,39 +222,47 @@ export function attachRecordingSession(
   const uploads = new Set<Promise<void>>();
   const registrations = new Set<Promise<boolean>>();
 
-  const endSession = (): Promise<void> => {
-    if (ending) return ending;
-    if (!getActiveSession(guildId)) return Promise.resolve();
-
-    ending = (async () => {
+  // Set once shutdown starts: no new activations from then on.
+  let stopping = false;
+  const ender = createSessionEnder({
+    stopListening: () => {
+      stopping = true;
       channelWatch.stop();
       stopSupervising();
       connection.receiver.speaking.off("start", speakingStartHandler);
-
+    },
+    waitForRegistrations: async () => {
       await Promise.allSettled(registrations);
-      await beginSessionShutdown(sessionId, runId);
-      await finishActiveActivations(activeActivations.values());
-
+    },
+    beginShutdown: () => beginSessionShutdown(sessionId, runId),
+    finishActivations: () => finishActiveActivations(activeActivations.values()),
+    releaseVoice: () => {
       // The connection may already be gone (that is why some sessions end).
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       setActiveSession(guildId, null);
-      // An upload retries for longer than the finalize deadline, and closing
-      // the session while one is in progress would leave its clip behind.
+    },
+    waitForUploads: async () => {
       await Promise.allSettled(uploads);
-      try {
-        // Give clips whose upload failed during the session another chance
-        // before the session closes on them.
-        await saveUnsavedClips(sessionId, runId, sessionDir, { skip: pendingSegments }).catch(
-          (error: unknown) => console.error(`[session] could not save leftover clips:`, error),
-        );
-        await finishSessionShutdown(sessionId, runId);
-      } finally {
-        await removeSavedClips(sessionId, sessionDir);
-      }
-      console.log(`[session] ended — ${guildId}:${sessionId}`);
-    })();
+    },
+    saveLeftoverClips: async () => {
+      await saveUnsavedClips(sessionId, runId, sessionDir, { skip: pendingSegments });
+    },
+    finishShutdown: () => finishSessionShutdown(sessionId, runId),
+    removeSavedClips: () => removeSavedClips(sessionId, sessionDir),
+  });
 
-    return ending;
+  const endSession = async (): Promise<void> => {
+    try {
+      await ender.end();
+    } catch (error) {
+      // The bot has left voice; keep the session where /stop can retry it.
+      if (getUnfinishedShutdown(guildId) !== endSession) {
+        setUnfinishedShutdown(guildId, endSession);
+      }
+      throw error;
+    }
+    if (getUnfinishedShutdown(guildId) === endSession) setUnfinishedShutdown(guildId, null);
+    console.log(`[session] ended — ${guildId}:${sessionId}`);
   };
 
   const channelWatch = watchVoiceChannel(client, guildId, channelId, () => {
@@ -268,7 +281,7 @@ export function attachRecordingSession(
   // records from the first packet. The clip is registered in Postgres
   // alongside the recording rather than before it.
   const speakingStartHandler = (userId: string) => {
-    if (ending || listening.has(userId)) return;
+    if (stopping || listening.has(userId)) return;
     // Bots (music bots and the like) are not players. A member missing from
     // the cache is recorded, since we can't tell.
     if (voiceChannel.guild.members.cache.get(userId)?.user.bot) return;
