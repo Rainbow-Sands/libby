@@ -1,6 +1,7 @@
 import { MessageFlags } from "discord.js";
 
-const FALLBACK_MESSAGE = "Something went wrong while running that command.";
+const FALLBACK_MESSAGE =
+  "Libby ran into a problem with that command and is looking into it. Please try it again in a moment.";
 
 // The parts of a repliable interaction the fallback reply needs.
 export interface RepliableInteraction {

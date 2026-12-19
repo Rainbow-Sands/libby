@@ -35,7 +35,8 @@ describe("runCommand", () => {
     ).resolves.toBeUndefined();
 
     expect(interaction.reply).toHaveBeenCalledWith({
-      content: expect.any(String),
+      content:
+        "Libby ran into a problem with that command and is looking into it. Please try it again in a moment.",
       flags: MessageFlags.Ephemeral,
     });
     expect(interaction.editReply).not.toHaveBeenCalled();

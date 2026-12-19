@@ -8,7 +8,9 @@ import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
 import { announce, formatDuration, privately } from "./replies.ts";
 
 const UNFINISHED_SHUTDOWN_REPLY =
-  "Libby stopped recording but couldn't save the session yet. Run `/stop` again to retry; otherwise Libby will finish it the next time it restarts.";
+  "Libby stopped recording but couldn't save the session, and is looking into it. Run `/stop` again to retry; otherwise Libby will finish saving it the next time Libby restarts.";
+const SHUTDOWN_RETRIED_MESSAGE =
+  "Libby has saved the previous recording. The recap will be posted here when it's ready.";
 
 export const stop = {
   data: new SlashCommandBuilder()
@@ -37,10 +39,7 @@ export const stop = {
         await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);
         return;
       }
-      await announce(
-        interaction,
-        "The previous recording is now saved. The recap will be posted here when it's ready.",
-      );
+      await announce(interaction, SHUTDOWN_RETRIED_MESSAGE);
       return;
     }
 

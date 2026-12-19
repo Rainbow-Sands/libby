@@ -65,10 +65,19 @@ export interface VoiceConnectionSupervisor {
 }
 
 export const VOICE_LOST_WARNING =
-  "⚠️ Libby lost its voice connection and is trying to rejoin. Nothing is being recorded until it does.";
-export const VOICE_REJOINED_MESSAGE = "Libby rejoined the voice channel and is recording again.";
+  "⚠️ Libby lost the connection to the voice channel and is trying to rejoin. Nothing is being recorded until Libby is back.";
+export const VOICE_REJOINED_MESSAGE = "Libby is back in the voice channel and recording again.";
 
 const REMOVED_REASON = "Libby was disconnected from the voice channel";
+const CLOSED_REASON = "Libby lost the connection to the voice channel";
+
+// The notice posted once the connection is gone for good and the recording
+// has ended; `reason` is what onLost was given. Disconnecting Libby is a way
+// to stop recording, so only a lost connection suggests starting again.
+export function voiceLostNotice(reason: string): string {
+  const next = reason === REMOVED_REASON ? "" : " Use `/start` to record again.";
+  return `⚠️ ${reason}, so the recording has ended. Libby will still process what was recorded.${next}`;
+}
 
 const supervisors = new WeakMap<RecordingVoiceConnection, () => void>();
 
@@ -173,7 +182,7 @@ export function superviseVoiceConnection(
           if (stopped || isDestroyed()) return;
         }
       }
-      giveUp(`Libby could not rejoin the voice channel after ${t.maxRejoinAttempts} attempts`);
+      giveUp(`${CLOSED_REASON} and couldn't rejoin after ${t.maxRejoinAttempts} attempts`);
     } finally {
       recovering = false;
     }
@@ -184,7 +193,7 @@ export function superviseVoiceConnection(
       console.error(`[session] voice reconnect failed — ${label}:`, error);
     });
   };
-  const onDestroyed = () => giveUp("Libby's voice connection was closed");
+  const onDestroyed = () => giveUp(CLOSED_REASON);
   const notReadyStatuses = [
     VoiceConnectionStatus.Disconnected,
     VoiceConnectionStatus.Signalling,
