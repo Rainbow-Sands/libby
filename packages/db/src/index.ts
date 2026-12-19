@@ -183,6 +183,7 @@ export {
   recordProcessingRunError,
   waitProcessingRun,
   exhaustProcessingRun,
+  enqueueRecapLinkNotice,
   startInferenceRegeneration,
   storeAggregatedTranscript,
   storeRunLedger,

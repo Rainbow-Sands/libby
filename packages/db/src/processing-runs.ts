@@ -14,9 +14,10 @@ import {
   enqueueJob,
   enqueueJobs,
   startJobQueue,
+  type AdvanceProcessingRunJob,
   type TranscribeSegmentJob,
 } from "./jobs.ts";
-import { waitingRunJobId } from "./processing-state.ts";
+import { recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { failRun } from "./run-failure.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
@@ -351,13 +352,44 @@ export async function waitProcessingRun(
   );
 }
 
+// Queues the job that posts a finished run's recap link to the /start
+// channel. It has its own retries, so an outage that used up most of a run's
+// attempts does not leave the link a few short ones.
+export async function enqueueRecapLinkNotice(runId: string): Promise<void> {
+  const boss = await startJobQueue();
+  await boss.send(
+    JOB_QUEUES.advanceProcessingRun,
+    { runId, notice: "ready" },
+    { id: recapLinkJobId(runId) },
+  );
+}
+
 // Fails a run whose job used up its retries, keeping the last recorded error.
-export async function exhaustProcessingRun(runId: string, message: string): Promise<void> {
+// A finished run keeps its recap: if its recap link job used up its retries,
+// only the notification is marked failed; if another job died after the run
+// finished, the link still gets its own job.
+export async function exhaustProcessingRun(
+  job: AdvanceProcessingRunJob,
+  message: string,
+): Promise<void> {
   const [run] = await db
-    .select({ error: processingRuns.error })
+    .select({
+      status: processingRuns.status,
+      error: processingRuns.error,
+      notificationStatus: processingRuns.notificationStatus,
+    })
     .from(processingRuns)
-    .where(eq(processingRuns.id, runId));
-  await failProcessingRun(runId, run?.error ? `${message}: ${run.error}` : message);
+    .where(eq(processingRuns.id, job.runId));
+  if (run?.status === "done") {
+    if (run.notificationStatus !== "pending") return;
+    if (job.notice === "ready") {
+      await markNotificationFailed(job.runId, "Posting the recap link exhausted its retry limit");
+    } else {
+      await enqueueRecapLinkNotice(job.runId);
+    }
+    return;
+  }
+  await failProcessingRun(job.runId, run?.error ? `${message}: ${run.error}` : message);
 }
 
 export async function startInferenceRegeneration(sessionId: string): Promise<string> {
@@ -476,7 +508,7 @@ export async function markNotificationComplete(runId: string): Promise<void> {
   await db
     .update(processingRuns)
     .set({ notificationStatus: "completed", updatedAt: new Date() })
-    .where(eq(processingRuns.id, runId));
+    .where(and(eq(processingRuns.id, runId), eq(processingRuns.notificationStatus, "pending")));
 }
 
 // A failed run keeps the error that failed it, so its notice's own error is
@@ -489,5 +521,5 @@ export async function markNotificationFailed(runId: string, message: string | nu
       ...(message === null ? {} : { error: message }),
       updatedAt: new Date(),
     })
-    .where(eq(processingRuns.id, runId));
+    .where(and(eq(processingRuns.id, runId), eq(processingRuns.notificationStatus, "pending")));
 }

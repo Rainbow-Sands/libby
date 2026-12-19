@@ -38,6 +38,7 @@ vi.mock("./jobs.ts", () => ({
 }));
 
 const {
+  exhaustProcessingRun,
   failProcessingRun,
   recordProcessingRunError,
   startInferenceRegeneration,
@@ -46,7 +47,7 @@ const {
 } = await import("./processing-runs.ts");
 const { clearProcessingRunWait } = await import("./run-waiting.ts");
 const { waitSegmentTranscription } = await import("./transcription.ts");
-const { waitingSegmentJobId } = await import("./processing-state.ts");
+const { recapLinkJobId, waitingSegmentJobId } = await import("./processing-state.ts");
 
 let tables: Tables;
 
@@ -473,5 +474,76 @@ describe("waitSegmentTranscription", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("exhaustProcessingRun", () => {
+  it("marks only the notification failed when the recap link job ran out of retries", async () => {
+    aggregatingRun("run-1", "recording");
+    Object.assign(tables.processing_runs[0]!, {
+      status: "done",
+      notification_channel_id: "channel-1",
+      notification_status: "pending",
+    });
+
+    await exhaustProcessingRun(
+      { runId: "run-1", notice: "ready" },
+      "Processing exhausted its retry limit",
+    );
+
+    expect(tables.processing_runs[0]).toMatchObject({
+      status: "done",
+      notification_status: "failed",
+      error: "Posting the recap link exhausted its retry limit",
+    });
+    expect(fake.sent).toEqual([]);
+  });
+
+  it("still sends the link when another job died after the run finished", async () => {
+    aggregatingRun("run-1", "recording");
+    Object.assign(tables.processing_runs[0]!, {
+      status: "done",
+      notification_channel_id: "channel-1",
+      notification_status: "pending",
+    });
+
+    await exhaustProcessingRun({ runId: "run-1" }, "Processing exhausted its retry limit");
+
+    expect(tables.processing_runs[0]).toMatchObject({
+      status: "done",
+      notification_status: "pending",
+    });
+    const [[queue, data, options]] = fake.sent as [string, object, { id: string }][];
+    expect(queue).toBe("advance-processing-run");
+    expect(data).toEqual({ runId: "run-1", notice: "ready" });
+    expect(options.id).toBe(recapLinkJobId("run-1"));
+  });
+
+  it("leaves a link that was sent meanwhile alone", async () => {
+    aggregatingRun("run-1", "recording");
+    Object.assign(tables.processing_runs[0]!, {
+      status: "done",
+      notification_status: "completed",
+    });
+
+    await exhaustProcessingRun({ runId: "run-1" }, "Processing exhausted its retry limit");
+
+    expect(tables.processing_runs[0]).toMatchObject({
+      status: "done",
+      notification_status: "completed",
+    });
+    expect(tables.processing_runs[0]!.error).toBeUndefined();
+  });
+
+  it("still fails a run that had not finished", async () => {
+    aggregatingRun("run-1", "recording");
+    Object.assign(tables.processing_runs[0]!, { status: "summarizing", error: "503" });
+
+    await exhaustProcessingRun({ runId: "run-1" }, "Processing exhausted its retry limit");
+
+    expect(tables.processing_runs[0]).toMatchObject({
+      status: "failed",
+      error: "Processing exhausted its retry limit: 503",
+    });
   });
 });
