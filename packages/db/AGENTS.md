@@ -110,7 +110,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   misspelling joined by a hyphen is counted as left), and their
   read-time form for stored text that is never rewritten: session ledgers
   (`correctLedgerSpelling`) and World changes records
-  (`correctWorldChangeSpelling`).
+  (`correctSessionWorldChangesSpelling`: each page's change and the update's
+  report, whose name corrections keep what was heard and drop out once a fix
+  makes the name the same as it).
 - `world-edit-store.ts` — holds Libby's proposals (`world_edit_proposals`, purged a day
   after they are made, applied or not, each time a new one is held),
   applies a held proposal by id in one transaction with a snapshot for undo, undoes it while nothing newer has

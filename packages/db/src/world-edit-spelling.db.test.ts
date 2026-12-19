@@ -10,6 +10,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import { renderRecapMarkdown, type RecapSections } from "./session-notes.ts";
+import { correctSessionWorldChangesSpelling } from "./spelling.ts";
 import { createCampaign } from "./testing/fixtures.ts";
 import {
   applyWorldEditProposal,
@@ -19,6 +20,7 @@ import {
   undoWorldEdit,
 } from "./world-edit-store.ts";
 import type { WorldEdit } from "./world-edits.ts";
+import { getSessionWorldChanges } from "./world-store.ts";
 import type { WorldPageContent } from "./world.ts";
 
 const USER = "200000000000000001";
@@ -110,7 +112,21 @@ async function seed(): Promise<string> {
     { pageId: id("marla-ven"), sessionId: SESSION, position: 0, moment: sections.epicMoments[0] },
     { pageId: id("tidecors"), sessionId: SESSION, position: 0, moment: sections.epicMoments[0] },
   ]);
-  await db.insert(worldUpdates).values({ sessionId: SESSION, campaignId, status: "done" });
+  await db.insert(worldUpdates).values({
+    sessionId: SESSION,
+    campaignId,
+    status: "done",
+    report: {
+      possibleDuplicates: [
+        { first: "Marla Ven", second: "North Pier", reason: "Both were heard near Holomere." },
+      ],
+      nameCorrections: [
+        { heard: "Marla", canonical: "Marla Ven" },
+        { heard: "Hollow Mere", canonical: "Holomere" },
+        { heard: "Marla Venn", canonical: "Marla Ven" },
+      ],
+    },
+  });
   return campaignId;
 }
 
@@ -275,5 +291,51 @@ describe("a spelling fix", () => {
       .from(worldPageRevisions)
       .where(eq(worldPageRevisions.pageId, id("south-dock")));
     expect(dock.content.summary).toBe("Captain O\u2019Ruske docks here.");
+  });
+
+  it("shows the session's World changes, name corrections included, in the right spelling", async () => {
+    const campaignId = await seed();
+    const shown = async () =>
+      correctSessionWorldChangesSpelling(
+        await getSessionWorldChanges(SESSION),
+        await listSpellingFixes(campaignId),
+      );
+    expect((await shown()).report).toEqual({
+      possibleDuplicates: [
+        { first: "Marla Ven", second: "North Pier", reason: "Both were heard near Holomere." },
+      ],
+      nameCorrections: [
+        { heard: "Marla", canonical: "Marla Ven" },
+        { heard: "Hollow Mere", canonical: "Holomere" },
+        { heard: "Marla Venn", canonical: "Marla Ven" },
+      ],
+    });
+
+    const { proposalId } = await proposeWorldEdit(campaignId, USER, edit);
+    const applied = await applyWorldEditProposal(campaignId, USER, proposalId!);
+    const after = await shown();
+    // What was heard stays as heard; a correction the fix makes say nothing goes.
+    expect(after.report).toEqual({
+      possibleDuplicates: [
+        { first: "Marla Venn", second: "North Pier", reason: "Both were heard near Hollowmere." },
+      ],
+      nameCorrections: [
+        { heard: "Marla", canonical: "Marla Venn" },
+        { heard: "Hollow Mere", canonical: "Hollowmere" },
+      ],
+    });
+    expect(JSON.stringify(after.pages)).not.toMatch(/Marla Ven\b|Holomere/);
+    const [kept] = await db
+      .select({ report: worldUpdates.report })
+      .from(worldUpdates)
+      .where(eq(worldUpdates.sessionId, SESSION));
+    expect(kept.report?.nameCorrections[0]).toEqual({ heard: "Marla", canonical: "Marla Ven" });
+
+    await undoWorldEdit(campaignId, applied.editId, USER);
+    expect((await shown()).report?.nameCorrections).toEqual([
+      { heard: "Marla", canonical: "Marla Ven" },
+      { heard: "Hollow Mere", canonical: "Holomere" },
+      { heard: "Marla Venn", canonical: "Marla Ven" },
+    ]);
   });
 });

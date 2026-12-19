@@ -3,8 +3,8 @@ import {
   canFinishWithGaps,
   canManageCampaign,
   correctLedgerSpelling,
+  correctSessionWorldChangesSpelling,
   correctSpellings,
-  correctWorldChangeSpelling,
   countFailedTranscriptions,
   countSessionWorldChanges,
   getCampaignAccess,
@@ -79,10 +79,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     user ? countSessionWorldChanges(params.sessionId) : null,
     user && (recordTab || tab === "world") ? listSpellingFixes(params.id) : [],
   ]);
-  const worldChanges = storedWorldChanges && {
-    ...storedWorldChanges,
-    pages: storedWorldChanges.pages.map((change) => correctWorldChangeSpelling(change, spelling)),
-  };
+  const worldChanges =
+    storedWorldChanges && correctSessionWorldChangesSpelling(storedWorldChanges, spelling);
   if (!session || session.campaignId !== params.id) {
     throw error(404, "Session not found.");
   }

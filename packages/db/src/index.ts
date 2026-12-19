@@ -394,8 +394,10 @@ export { formatRecapFields, type RecapChange } from "./recap-edits.ts";
 export {
   correctLedgerSpelling,
   correctSpelling,
+  correctSessionWorldChangesSpelling,
   correctSpellings,
   correctWorldChangeSpelling,
+  correctWorldReportSpelling,
   countSpelling,
   type SpellingFix,
 } from "./spelling.ts";

@@ -1,5 +1,7 @@
 import type { SessionLedger } from "./session-notes.ts";
-import type { WorldPageDiff } from "./world.ts";
+import type { WorldPageDiff, WorldUpdateReport } from "./world.ts";
+import { nameKey } from "./world-links.ts";
+import type { SessionWorldChanges } from "./world-store.ts";
 
 // A misspelled name corrected everywhere it is written: "Marla Ven" becomes
 // "Marla Venn". Matching is by whole words and ignores case, and the
@@ -207,5 +209,42 @@ export function correctWorldChangeSpelling<T extends WorldPageDiff>(
       change.renamedFrom === null || fix(change.renamedFrom) === name
         ? change.renamedFrom
         : fix(change.renamedFrom),
+  };
+}
+
+// A world update's report as a reader sees it. A name correction keeps what
+// was heard, since that is what it is about, and drops out once the fix makes
+// the name it means the same as what was heard. Possible duplicates are about
+// pages, so their names and reasons take the fixes.
+export function correctWorldReportSpelling(
+  report: WorldUpdateReport,
+  fixes: readonly SpellingFix[],
+): WorldUpdateReport {
+  if (!fixes.length) return report;
+  const fix = (text: string) => correctSpellings(text, fixes).text;
+  return {
+    possibleDuplicates: report.possibleDuplicates.map((pair) => ({
+      first: fix(pair.first),
+      second: fix(pair.second),
+      reason: fix(pair.reason),
+    })),
+    nameCorrections: report.nameCorrections.flatMap((correction) => {
+      const canonical = fix(correction.canonical);
+      return nameKey(canonical) === nameKey(correction.heard) ? [] : [{ ...correction, canonical }];
+    }),
+  };
+}
+
+// A session's World changes, pages and report, with the campaign's spelling
+// fixes applied.
+export function correctSessionWorldChangesSpelling(
+  changes: SessionWorldChanges,
+  fixes: readonly SpellingFix[],
+): SessionWorldChanges {
+  if (!fixes.length) return changes;
+  return {
+    ...changes,
+    report: changes.report && correctWorldReportSpelling(changes.report, fixes),
+    pages: changes.pages.map((change) => correctWorldChangeSpelling(change, fixes)),
   };
 }
