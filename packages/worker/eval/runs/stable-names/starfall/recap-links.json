@@ -3,14 +3,32 @@
     "links": [
       {
         "field": "recap",
+        "phrase": "Gilded Mule",
+        "occurrence": 1,
+        "page": "gilded-mule"
+      },
+      {
+        "field": "recap",
         "phrase": "Vesper Ring",
         "occurrence": 1,
         "page": "vesper-ring"
       },
       {
         "field": "recap",
+        "phrase": "Halcyon",
+        "occurrence": 1,
+        "page": "halcyon"
+      },
+      {
+        "field": "recap",
         "phrase": "Ida Marsh",
         "occurrence": 1,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "recap",
+        "phrase": "Marsh",
+        "occurrence": 2,
         "page": "ida-marsh"
       },
       {
@@ -34,26 +52,14 @@
       {
         "field": "recap",
         "phrase": "Marsh",
-        "occurrence": 2,
+        "occurrence": 3,
         "page": "ida-marsh"
       },
       {
         "field": "recap",
-        "phrase": "Sato",
-        "occurrence": 3,
-        "page": "broker-sato"
-      },
-      {
-        "field": "recap",
-        "phrase": "Gilded Mule",
-        "occurrence": 1,
+        "phrase": "Mule",
+        "occurrence": 2,
         "page": "gilded-mule"
-      },
-      {
-        "field": "recap",
-        "phrase": "debris field",
-        "occurrence": 1,
-        "page": "debris-field"
       },
       {
         "field": "recap",
@@ -64,8 +70,14 @@
       {
         "field": "recap",
         "phrase": "Halcyon",
-        "occurrence": 1,
+        "occurrence": 2,
         "page": "halcyon"
+      },
+      {
+        "field": "recap",
+        "phrase": "black box",
+        "occurrence": 1,
+        "page": "tern-s-black-box"
       },
       {
         "field": "recap",
@@ -82,32 +94,26 @@
       {
         "field": "recap",
         "phrase": "Marsh",
-        "occurrence": 3,
-        "page": "ida-marsh"
-      },
-      {
-        "field": "recap",
-        "phrase": "the unnamed deckhand",
-        "occurrence": 1,
-        "page": "unnamed-deckhand"
-      },
-      {
-        "field": "recap",
-        "phrase": "Marsh",
         "occurrence": 4,
         "page": "ida-marsh"
       },
       {
         "field": "recap",
-        "phrase": "the deckhand",
+        "phrase": "deckhand",
         "occurrence": 1,
-        "page": "unnamed-deckhand"
+        "page": "deckhand"
       },
       {
         "field": "recap",
-        "phrase": "the box",
-        "occurrence": 1,
+        "phrase": "black box",
+        "occurrence": 2,
         "page": "tern-s-black-box"
+      },
+      {
+        "field": "recap",
+        "phrase": "deckhand",
+        "occurrence": 2,
+        "page": "deckhand"
       },
       {
         "field": "recap",
@@ -117,15 +123,9 @@
       },
       {
         "field": "recap",
-        "phrase": "hull section C",
+        "phrase": "section C",
         "occurrence": 2,
         "page": "hull-section-c"
-      },
-      {
-        "field": "recap",
-        "phrase": "Sato",
-        "occurrence": 4,
-        "page": "broker-sato"
       },
       {
         "field": "recap",
@@ -141,19 +141,31 @@
       },
       {
         "field": "recap",
+        "phrase": "Mule",
+        "occurrence": 3,
+        "page": "gilded-mule"
+      },
+      {
+        "field": "recap",
         "phrase": "Marsh",
         "occurrence": 5,
         "page": "ida-marsh"
       },
       {
         "field": "recap",
-        "phrase": "section C",
-        "occurrence": 4,
-        "page": "hull-section-c"
+        "phrase": "deckhand",
+        "occurrence": 3,
+        "page": "deckhand"
+      },
+      {
+        "field": "recap",
+        "phrase": "Marsh",
+        "occurrence": 6,
+        "page": "ida-marsh"
       },
       {
         "field": "leftOff",
-        "phrase": "Gilded Mule",
+        "phrase": "Mule",
         "occurrence": 1,
         "page": "gilded-mule"
       },
@@ -177,9 +189,9 @@
       },
       {
         "field": "leftOff",
-        "phrase": "the unnamed deckhand",
+        "phrase": "deckhand",
         "occurrence": 1,
-        "page": "unnamed-deckhand"
+        "page": "deckhand"
       },
       {
         "field": "leftOff",
@@ -188,46 +200,70 @@
         "page": "hull-section-c"
       },
       {
+        "field": "leftOff",
+        "phrase": "survivor",
+        "occurrence": 1,
+        "page": "ensign-tamsin-lowe"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "Marsh",
+        "occurrence": 2,
+        "page": "ida-marsh"
+      },
+      {
         "field": "epicMoments.0",
+        "phrase": "Marsh",
+        "occurrence": 1,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "epicMoments.0",
+        "phrase": "Halcyon",
+        "occurrence": 1,
+        "page": "halcyon"
+      },
+      {
+        "field": "epicMoments.1",
         "phrase": "black box",
         "occurrence": 1,
         "page": "tern-s-black-box"
       },
       {
-        "field": "epicMoments.0",
+        "field": "epicMoments.1",
         "phrase": "Tern",
         "occurrence": 1,
         "page": "the-tern"
       },
       {
         "field": "epicMoments.1",
-        "phrase": "Marsh",
+        "phrase": "survivor",
         "occurrence": 1,
-        "page": "ida-marsh"
+        "page": "ensign-tamsin-lowe"
       },
       {
         "field": "epicMoments.1",
-        "phrase": "section C",
+        "phrase": "Sato",
         "occurrence": 1,
-        "page": "hull-section-c"
-      },
-      {
-        "field": "epicMoments.2",
-        "phrase": "Kip",
-        "occurrence": 1,
-        "page": "kip-oduya"
-      },
-      {
-        "field": "epicMoments.2",
-        "phrase": "the ship AI",
-        "occurrence": 1,
-        "page": "halcyon"
+        "page": "broker-sato"
       },
       {
         "field": "epicMoments.2",
         "phrase": "Marsh",
         "occurrence": 1,
         "page": "ida-marsh"
+      },
+      {
+        "field": "epicMoments.2",
+        "phrase": "survivor",
+        "occurrence": 1,
+        "page": "ensign-tamsin-lowe"
+      },
+      {
+        "field": "epicMoments.2",
+        "phrase": "section C",
+        "occurrence": 1,
+        "page": "hull-section-c"
       },
       {
         "field": "openThreads.0",
@@ -237,31 +273,19 @@
       },
       {
         "field": "openThreads.1",
-        "phrase": "Kip's coolant pump",
+        "phrase": "The Survivor of Section C",
         "occurrence": 1,
-        "page": "kip-s-coolant-pump"
+        "page": "survivor-of-section-c"
       },
       {
         "field": "openThreads.2",
-        "phrase": "The survivor in hull section C",
+        "phrase": "Why Sato Lied",
         "occurrence": 1,
-        "page": "survivor-in-hull-section-c"
-      },
-      {
-        "field": "openThreads.3",
-        "phrase": "Sato's lie about the Tern's survivors",
-        "occurrence": 1,
-        "page": "sato-s-lie-about-the-tern-s-survivors"
-      },
-      {
-        "field": "openThreads.4",
-        "phrase": "The Mule's cargo bay breach",
-        "occurrence": 1,
-        "page": "mule-s-cargo-bay-breach"
+        "page": "why-sato-lied"
       },
       {
         "field": "loot.0.item",
-        "phrase": "Tern's black box",
+        "phrase": "The Tern's black box",
         "occurrence": 1,
         "page": "tern-s-black-box"
       },
@@ -273,19 +297,25 @@
       },
       {
         "field": "newFaces.1",
-        "phrase": "Hull section C",
+        "phrase": "Hull Section C",
         "occurrence": 1,
         "page": "hull-section-c"
       },
       {
         "field": "newFaces.2",
-        "phrase": "The unnamed deckhand",
+        "phrase": "The Deckhand",
         "occurrence": 1,
-        "page": "unnamed-deckhand"
+        "page": "deckhand"
       }
     ]
   },
   "kept": [
+    {
+      "field": "recap",
+      "phrase": "Gilded Mule",
+      "occurrence": 1,
+      "slug": "gilded-mule"
+    },
     {
       "field": "recap",
       "phrase": "Vesper Ring",
@@ -294,8 +324,20 @@
     },
     {
       "field": "recap",
+      "phrase": "Halcyon",
+      "occurrence": 1,
+      "slug": "halcyon"
+    },
+    {
+      "field": "recap",
       "phrase": "Ida Marsh",
       "occurrence": 1,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "recap",
+      "phrase": "Marsh",
+      "occurrence": 2,
       "slug": "ida-marsh"
     },
     {
@@ -319,26 +361,14 @@
     {
       "field": "recap",
       "phrase": "Marsh",
-      "occurrence": 2,
+      "occurrence": 3,
       "slug": "ida-marsh"
     },
     {
       "field": "recap",
-      "phrase": "Sato",
-      "occurrence": 3,
-      "slug": "broker-sato"
-    },
-    {
-      "field": "recap",
-      "phrase": "Gilded Mule",
-      "occurrence": 1,
+      "phrase": "Mule",
+      "occurrence": 2,
       "slug": "gilded-mule"
-    },
-    {
-      "field": "recap",
-      "phrase": "debris field",
-      "occurrence": 1,
-      "slug": "debris-field"
     },
     {
       "field": "recap",
@@ -349,8 +379,14 @@
     {
       "field": "recap",
       "phrase": "Halcyon",
-      "occurrence": 1,
+      "occurrence": 2,
       "slug": "halcyon"
+    },
+    {
+      "field": "recap",
+      "phrase": "black box",
+      "occurrence": 1,
+      "slug": "tern-s-black-box"
     },
     {
       "field": "recap",
@@ -367,32 +403,26 @@
     {
       "field": "recap",
       "phrase": "Marsh",
-      "occurrence": 3,
-      "slug": "ida-marsh"
-    },
-    {
-      "field": "recap",
-      "phrase": "the unnamed deckhand",
-      "occurrence": 1,
-      "slug": "unnamed-deckhand"
-    },
-    {
-      "field": "recap",
-      "phrase": "Marsh",
       "occurrence": 4,
       "slug": "ida-marsh"
     },
     {
       "field": "recap",
-      "phrase": "the deckhand",
+      "phrase": "deckhand",
       "occurrence": 1,
-      "slug": "unnamed-deckhand"
+      "slug": "deckhand"
     },
     {
       "field": "recap",
-      "phrase": "the box",
-      "occurrence": 1,
+      "phrase": "black box",
+      "occurrence": 2,
       "slug": "tern-s-black-box"
+    },
+    {
+      "field": "recap",
+      "phrase": "deckhand",
+      "occurrence": 2,
+      "slug": "deckhand"
     },
     {
       "field": "recap",
@@ -402,15 +432,9 @@
     },
     {
       "field": "recap",
-      "phrase": "hull section C",
+      "phrase": "section C",
       "occurrence": 2,
       "slug": "hull-section-c"
-    },
-    {
-      "field": "recap",
-      "phrase": "Sato",
-      "occurrence": 4,
-      "slug": "broker-sato"
     },
     {
       "field": "recap",
@@ -426,19 +450,31 @@
     },
     {
       "field": "recap",
+      "phrase": "Mule",
+      "occurrence": 3,
+      "slug": "gilded-mule"
+    },
+    {
+      "field": "recap",
       "phrase": "Marsh",
       "occurrence": 5,
       "slug": "ida-marsh"
     },
     {
       "field": "recap",
-      "phrase": "section C",
-      "occurrence": 4,
-      "slug": "hull-section-c"
+      "phrase": "deckhand",
+      "occurrence": 3,
+      "slug": "deckhand"
+    },
+    {
+      "field": "recap",
+      "phrase": "Marsh",
+      "occurrence": 6,
+      "slug": "ida-marsh"
     },
     {
       "field": "leftOff",
-      "phrase": "Gilded Mule",
+      "phrase": "Mule",
       "occurrence": 1,
       "slug": "gilded-mule"
     },
@@ -462,9 +498,9 @@
     },
     {
       "field": "leftOff",
-      "phrase": "the unnamed deckhand",
+      "phrase": "deckhand",
       "occurrence": 1,
-      "slug": "unnamed-deckhand"
+      "slug": "deckhand"
     },
     {
       "field": "leftOff",
@@ -473,46 +509,70 @@
       "slug": "hull-section-c"
     },
     {
+      "field": "leftOff",
+      "phrase": "survivor",
+      "occurrence": 1,
+      "slug": "ensign-tamsin-lowe"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "Marsh",
+      "occurrence": 2,
+      "slug": "ida-marsh"
+    },
+    {
       "field": "epicMoments.0",
+      "phrase": "Marsh",
+      "occurrence": 1,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "epicMoments.0",
+      "phrase": "Halcyon",
+      "occurrence": 1,
+      "slug": "halcyon"
+    },
+    {
+      "field": "epicMoments.1",
       "phrase": "black box",
       "occurrence": 1,
       "slug": "tern-s-black-box"
     },
     {
-      "field": "epicMoments.0",
+      "field": "epicMoments.1",
       "phrase": "Tern",
       "occurrence": 1,
       "slug": "the-tern"
     },
     {
       "field": "epicMoments.1",
-      "phrase": "Marsh",
+      "phrase": "survivor",
       "occurrence": 1,
-      "slug": "ida-marsh"
+      "slug": "ensign-tamsin-lowe"
     },
     {
       "field": "epicMoments.1",
-      "phrase": "section C",
+      "phrase": "Sato",
       "occurrence": 1,
-      "slug": "hull-section-c"
-    },
-    {
-      "field": "epicMoments.2",
-      "phrase": "Kip",
-      "occurrence": 1,
-      "slug": "kip-oduya"
-    },
-    {
-      "field": "epicMoments.2",
-      "phrase": "the ship AI",
-      "occurrence": 1,
-      "slug": "halcyon"
+      "slug": "broker-sato"
     },
     {
       "field": "epicMoments.2",
       "phrase": "Marsh",
       "occurrence": 1,
       "slug": "ida-marsh"
+    },
+    {
+      "field": "epicMoments.2",
+      "phrase": "survivor",
+      "occurrence": 1,
+      "slug": "ensign-tamsin-lowe"
+    },
+    {
+      "field": "epicMoments.2",
+      "phrase": "section C",
+      "occurrence": 1,
+      "slug": "hull-section-c"
     },
     {
       "field": "openThreads.0",
@@ -522,31 +582,19 @@
     },
     {
       "field": "openThreads.1",
-      "phrase": "Kip's coolant pump",
+      "phrase": "The Survivor of Section C",
       "occurrence": 1,
-      "slug": "kip-s-coolant-pump"
+      "slug": "survivor-of-section-c"
     },
     {
       "field": "openThreads.2",
-      "phrase": "The survivor in hull section C",
+      "phrase": "Why Sato Lied",
       "occurrence": 1,
-      "slug": "survivor-in-hull-section-c"
-    },
-    {
-      "field": "openThreads.3",
-      "phrase": "Sato's lie about the Tern's survivors",
-      "occurrence": 1,
-      "slug": "sato-s-lie-about-the-tern-s-survivors"
-    },
-    {
-      "field": "openThreads.4",
-      "phrase": "The Mule's cargo bay breach",
-      "occurrence": 1,
-      "slug": "mule-s-cargo-bay-breach"
+      "slug": "why-sato-lied"
     },
     {
       "field": "loot.0.item",
-      "phrase": "Tern's black box",
+      "phrase": "The Tern's black box",
       "occurrence": 1,
       "slug": "tern-s-black-box"
     },
@@ -558,15 +606,15 @@
     },
     {
       "field": "newFaces.1",
-      "phrase": "Hull section C",
+      "phrase": "Hull Section C",
       "occurrence": 1,
       "slug": "hull-section-c"
     },
     {
       "field": "newFaces.2",
-      "phrase": "The unnamed deckhand",
+      "phrase": "The Deckhand",
       "occurrence": 1,
-      "slug": "unnamed-deckhand"
+      "slug": "deckhand"
     }
   ]
 }

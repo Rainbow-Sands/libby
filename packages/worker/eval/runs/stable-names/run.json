@@ -1,10 +1,10 @@
 {
   "name": "stable-names",
-  "createdAt": "2026-12-19T03:13:46.850Z",
+  "createdAt": "2026-12-19T05:13:47.066Z",
   "git": {
-    "commit": "8ef2fdbaf0573d51aaac834e4542a2aa98d9baaf",
+    "commit": "365d3999cb3ceb3e76f9fbf8677230e024c7d0ca",
     "branch": "DanielPower/libby-stable-names",
-    "dirty": true
+    "dirty": false
   },
   "model": {
     "kind": "openai-compatible",
@@ -27,22 +27,22 @@
     "RECAP_SYSTEM": "d32b4a9b64c4",
     "SESSION_LEDGER_SYSTEM": "ad4aa65f9954",
     "TITLE_SYSTEM": "6bd5a3c9d617",
-    "WORLD_UPDATE_SYSTEM": "6786e71953c4"
+    "WORLD_UPDATE_SYSTEM": "4ac206bcbcf5"
   },
   "fixtures": [
     {
       "id": "hollowmere",
-      "passed": 11,
-      "failed": 6,
+      "passed": 12,
+      "failed": 5,
       "skipped": 0,
-      "seconds": 3602
+      "seconds": 2331
     },
     {
       "id": "starfall",
       "passed": 11,
       "failed": 5,
       "skipped": 0,
-      "seconds": 2399
+      "seconds": 2782
     }
   ]
 }
