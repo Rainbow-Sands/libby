@@ -146,6 +146,7 @@ describe("the session page", () => {
     expect(page.failure).toEqual({
       reason: expect.stringMatching(/^Libby doesn't have an AI model/),
       next: "Libby is aware of this and looking into it.",
+      summary: "Libby has no AI model for recaps",
       fix: { text: "Pick a model for recaps.", href: "/admin/ai", label: "AI providers" },
       recoverable: true,
       detail: "Processing exhausted its retry limit: No model is set for Recaps and world.",

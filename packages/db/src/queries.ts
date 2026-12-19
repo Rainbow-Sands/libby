@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import {
@@ -203,6 +203,9 @@ export interface CampaignSessionSummary {
   status: SessionStatus;
   startedAt: Date;
   endedAt: Date | null;
+  // Why Libby is holding the session, for the AI settings or an AI service
+  // outage, read the same way as the session page's (sessionWaitingFor).
+  waitingFor: AiWaitReason | null;
 }
 
 export interface CampaignDetail {
@@ -236,6 +239,7 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
         status: sessions.status,
         startedAt: sessions.startedAt,
         endedAt: sessions.endedAt,
+        waitingFor: sessionWaitingFor(),
       })
       .from(sessions)
       .where(eq(sessions.campaignId, campaignId))
@@ -392,6 +396,23 @@ export async function getLatestRunError(sessionId: string): Promise<string | nul
     .orderBy(desc(processingRuns.createdAt))
     .limit(1);
   return run?.error ?? null;
+}
+
+// getLatestRunError for several sessions at once, keyed by session id. A
+// session with no run is left out.
+export async function getLatestRunErrors(
+  sessionIds: string[],
+): Promise<Map<string, string | null>> {
+  if (sessionIds.length === 0) return new Map();
+  const runs = await db
+    .selectDistinctOn([processingRuns.sessionId], {
+      sessionId: processingRuns.sessionId,
+      error: processingRuns.error,
+    })
+    .from(processingRuns)
+    .where(inArray(processingRuns.sessionId, sessionIds))
+    .orderBy(processingRuns.sessionId, desc(processingRuns.createdAt));
+  return new Map(runs.map((run) => [run.sessionId, run.error]));
 }
 
 export interface PreviousSessionNotes {

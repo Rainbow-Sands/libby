@@ -130,6 +130,7 @@ export {
   getCampaignDetail,
   getSessionDetail,
   getLatestRunError,
+  getLatestRunErrors,
   getSessionProgress,
   getPreviousSessionNotes,
   getFailedRegeneration,
