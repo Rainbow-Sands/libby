@@ -48,6 +48,12 @@ function noLink(text: string): FailureFix {
   return { text, href: null, label: null };
 }
 
+// What to check when clips failed to transcribe, in a failed session or as
+// gaps in a finished one.
+export const CLIP_TRANSCRIPTION_FIX: FailureFix = inAiProviders(
+  "Check that the transcription provider and model work (Test connection), or switch model.",
+);
+
 interface KnownFailure {
   pattern: RegExp;
   reason: (match: RegExpMatchArray) => string;
@@ -126,20 +132,14 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /No clip could be transcribed/,
     reason: () => "Libby couldn't transcribe any of this session's audio.",
     summary: () => "Libby couldn't transcribe any of the audio",
-    fix: () =>
-      inAiProviders(
-        "Check that the transcription provider and model work (Test connection), or switch model.",
-      ),
+    fix: () => CLIP_TRANSCRIPTION_FIX,
   },
   {
     pattern:
       /Transcription failed for segment|transcription jobs failed|Transcription server returned/,
     reason: () => "Libby couldn't transcribe some of the audio clips.",
     summary: () => "Libby couldn't transcribe some clips",
-    fix: () =>
-      inAiProviders(
-        "Check that the transcription provider and model work (Test connection), or switch model.",
-      ),
+    fix: () => CLIP_TRANSCRIPTION_FIX,
   },
   {
     // worker/src/outage.ts outageGaveUpMessage: work held through an outage

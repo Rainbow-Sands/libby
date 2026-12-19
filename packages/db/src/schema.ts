@@ -33,6 +33,7 @@ import {
   PROCESSING_RUN_KINDS,
   PROCESSING_RUN_STATUSES,
   SESSION_SOURCES,
+  SESSION_PROBLEM_KINDS,
   SESSION_STATUSES,
   SUBSCRIPTION_STATUSES,
   TRANSCRIPTION_STATUSES,
@@ -51,6 +52,7 @@ import {
   type ProcessingRunKind,
   type ProcessingRunStatus,
   type SessionSource,
+  type SessionProblemKind,
   type SessionStatus,
   type SubscriptionStatus,
   type TranscriptionStatus,
@@ -310,6 +312,9 @@ export const processingRuns = pgTable(
     // AI_WAIT_REASONS); `error` then holds the provider's details.
     waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),
     waitingSince: timestamp("waiting_since"),
+    // The status a failed run was in when it failed: the step that failed.
+    // Null for runs that have not failed and for failures from before it was kept.
+    failedStep: varchar("failed_step", { length: 20 }).$type<ProcessingRunStatus>(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
     finishedAt: timestamp("finished_at"),
@@ -823,5 +828,41 @@ export const aiModelAssignments = pgTable(
       "ai_model_assignments_effort_check",
       sql`${t.reasoningEffort} is null or ${oneOf(t.reasoningEffort, AI_REASONING_EFFORTS)}`,
     ),
+  ],
+);
+
+// A failed world update an admin has marked handled on the failures page.
+// failed_at is the world update's updated_at when it was marked, so it is
+// handled only while that same failure stands: a retry that fails again
+// changes updated_at and opens it again.
+export const handledWorldUpdates = pgTable("handled_world_updates", {
+  sessionId: varchar("session_id", { length: 30 })
+    .references(() => worldUpdates.sessionId, { onDelete: "cascade" })
+    .primaryKey(),
+  failedAt: timestamp("failed_at").notNull(),
+  handledByUserId: varchar("handled_by_user_id", { length: 20 }).references(() => users.id, {
+    onDelete: "set null",
+  }),
+  handledAt: timestamp("handled_at").defaultNow().notNull(),
+});
+
+// A session problem on the admin failures page that a site admin marked
+// handled. A problem is one run's failure, gaps or stall, so a later run that
+// fails again shows up as new.
+export const handledSessionProblems = pgTable(
+  "handled_session_problems",
+  {
+    runId: uuid("run_id")
+      .references(() => processingRuns.id, { onDelete: "cascade" })
+      .notNull(),
+    kind: varchar("kind", { length: 20 }).$type<SessionProblemKind>().notNull(),
+    handledByUserId: varchar("handled_by_user_id", { length: 20 }).references(() => users.id, {
+      onDelete: "set null",
+    }),
+    handledAt: timestamp("handled_at").defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.kind] }),
+    check("handled_session_problems_kind_check", oneOf(t.kind, SESSION_PROBLEM_KINDS)),
   ],
 );

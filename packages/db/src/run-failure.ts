@@ -42,6 +42,8 @@ export async function failRun(
     .update(processingRuns)
     .set({
       status: "failed",
+      // An UPDATE reads the row as it was, so this keeps the step that failed.
+      failedStep: sql`${processingRuns.status}`,
       error: message,
       waitingFor: null,
       waitingSince: null,

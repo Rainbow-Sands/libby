@@ -60,6 +60,11 @@ export type ProcessingRunStatus = ValueOf<typeof PROCESSING_RUN_STATUSES>;
 export const SESSION_SOURCES = ["discord", "tracks", "room"] as const;
 export type SessionSource = ValueOf<typeof SESSION_SOURCES>;
 
+// What the admin failures page lists: a failed session, a finished session
+// whose transcript has gaps, and a run that stopped making progress.
+export const SESSION_PROBLEM_KINDS = ["failed", "partial", "stuck"] as const;
+export type SessionProblemKind = ValueOf<typeof SESSION_PROBLEM_KINDS>;
+
 export const NOTIFICATION_STATUSES = ["pending", "completed", "failed"] as const;
 export type NotificationStatus = ValueOf<typeof NOTIFICATION_STATUSES>;
 

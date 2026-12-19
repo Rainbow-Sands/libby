@@ -1,0 +1,441 @@
+import type {
+  AiSettingsWait,
+  FailedWorldUpdate,
+  HandledWorldUpdate,
+  SessionProblem,
+} from "@rainbot/db";
+import type { AiBusyView, AiOutageView } from "./ai-outages";
+import { sessionTitle, sessionWaitNotice } from "$lib/sessions";
+import {
+  CLIP_TRANSCRIPTION_FIX,
+  describeSessionFailure,
+  type FailureFix,
+  type SessionFailureReason,
+} from "./session-failure";
+
+// What the admin failures page shows for one problem: a plain-language reason,
+// the step it happened in, what to fix, and the one action the session page
+// would offer.
+//
+// Nothing Libby resumes by herself gets an action: holds for the AI settings
+// or an outage, and world updates still within their attempts, show only
+// their state. A failed run or world update is a real failure (its retries
+// are used up, or retrying can't fix it), so it shows the cause, what to
+// change, and one "Run again" for after the fix. Lost audio gets "Finish
+// without lost clips", and stuck runs their own actions.
+
+export interface ProblemRetry {
+  // The session page's form action the button posts to.
+  action: "retryFailedTranscriptions" | "regenerate" | "regenerateTranscript";
+  label: "Run again" | "Finish without lost clips";
+  confirm: string;
+}
+
+export interface ProblemView {
+  key: string;
+  // "on-hold": Libby is holding the session until the AI settings are fixed.
+  // It clears itself once they are, so it is never marked handled.
+  // "world": the session's world update gave up (listFailedWorldUpdates).
+  kind: SessionProblem["kind"] | "on-hold" | "world";
+  runId: string;
+  campaignId: string;
+  campaignName: string;
+  sessionId: string;
+  sessionTitle: string;
+  sessionHref: string;
+  sessionStartedAt: Date;
+  at: Date;
+  step: string | null;
+  reason: string;
+  error: string | null;
+  retry: ProblemRetry | null;
+  // A failed world update that requestWorldUpdateRetry can put back in its
+  // campaign's world chain (retry "available"): "Run again" after the fix.
+  worldRetry: boolean;
+  // What to change before running a real failure again.
+  fix: FailureFix | null;
+  // A hold's "Fix in AI providers" link: the hold clears itself once the
+  // setting is fixed, so it has no other action.
+  fixHref: string | null;
+  handledAt: Date | null;
+  handledBy: string | null;
+}
+
+const STEP_LABELS: Record<NonNullable<SessionProblem["step"]>, string> = {
+  recording: "Recording",
+  detecting: "Finding who is speaking",
+  closing: "Closing the recording",
+  transcribing: "Transcribing",
+  aggregating: "Assembling the transcript",
+  summarizing: "Writing the session notes",
+  recapping: "Writing the recap",
+  titling: "Choosing a title",
+  done: "Finished",
+  failed: "Failed",
+};
+
+const RUN_KIND_LABELS: Record<SessionProblem["runKind"], string> = {
+  recording: "Processing the recording",
+  retranscription: "Transcribing again",
+  inference: "Rewriting the recap",
+};
+
+export function stepLabel(problem: Pick<SessionProblem, "step" | "runKind">): string {
+  // Failures from before the step was kept still say which kind of run it was.
+  return problem.step ? STEP_LABELS[problem.step] : RUN_KIND_LABELS[problem.runKind];
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+export function formatDuration(totalSeconds: number): string {
+  const minutes = Math.round(totalSeconds / 60);
+  if (minutes < 1) return "under a minute";
+  if (minutes < 60) return plural(minutes, "minute", "minutes");
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours}h ${rest}m` : plural(hours, "hour", "hours");
+}
+
+function sinceLabel(at: Date, now: Date): string {
+  return formatDuration((now.getTime() - at.getTime()) / 1000);
+}
+
+function problemReason(
+  problem: SessionProblem,
+  failure: SessionFailureReason | null,
+  now: Date,
+): string {
+  switch (problem.kind) {
+    case "failed":
+      return failure?.reason ?? "";
+    case "partial": {
+      const clips = problem.lostClips + problem.failedClips;
+      const missing =
+        problem.missingSeconds > 0 ? `, about ${formatDuration(problem.missingSeconds)}` : "";
+      const parts = [
+        problem.lostClips > 0 && `${plural(problem.lostClips, "clip", "clips")} never saved`,
+        problem.failedClips > 0 &&
+          `${plural(problem.failedClips, "clip", "clips")} Libby couldn't transcribe`,
+      ].filter(Boolean);
+      return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.`;
+    }
+    case "stuck":
+      return problem.step === "recording" || problem.step === "closing"
+        ? `Libby has been ${problem.step === "recording" ? "recording" : "closing"} this session for ${sinceLabel(problem.at, now)}. The Discord bot may have lost it.`
+        : `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
+  }
+}
+
+// Same choice as the session page's failure panel: finish without clips
+// whose audio was lost when that is all that's wrong, else one "Run again"
+// that transcribes the failed clips again, reruns from the transcript, or
+// transcribes everything again. A stuck run has its own actions, and lost
+// audio alone in a finished session has nothing to run.
+function problemRetry(
+  problem: SessionProblem,
+  failure: SessionFailureReason | null,
+): ProblemRetry | null {
+  if (problem.kind === "stuck") return null;
+  const session = `"${problem.sessionTitle ?? "this session"}"`;
+  if (problem.failedClips > 0) {
+    const clips = plural(problem.failedClips, "failed clip", "failed clips");
+    return {
+      action: "retryFailedTranscriptions",
+      label: "Run again",
+      confirm: `Re-transcribe ${clips} in ${session} and rewrite its recap and title?`,
+    };
+  }
+  if (problem.kind === "partial" || !failure?.recoverable) return null;
+  if (problem.lostClips > 0 && problem.transcribedClips > 0 && !problem.hasTranscript) {
+    return {
+      action: "retryFailedTranscriptions",
+      label: "Finish without lost clips",
+      confirm: `Some clips of ${session} were never saved. Write its recap and title without them?`,
+    };
+  }
+  if (problem.hasTranscript) {
+    return {
+      action: "regenerate",
+      label: "Run again",
+      confirm: `Rewrite the recap and title of ${session} from its transcript?`,
+    };
+  }
+  return {
+    action: "regenerateTranscript",
+    label: "Run again",
+    confirm: `Re-transcribe every saved clip of ${session} and rewrite its recap and title?`,
+  };
+}
+
+// A failed session's fix, or for gaps Libby couldn't transcribe, what to check
+// before running the failed clips again. Lost audio and stuck runs have none.
+function problemFix(problem: SessionProblem, failure: SessionFailureReason | null) {
+  if (failure) return failure.fix;
+  return problem.kind === "partial" && problem.failedClips > 0 ? CLIP_TRANSCRIPTION_FIX : null;
+}
+
+export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
+  const failure =
+    problem.kind === "failed"
+      ? describeSessionFailure(problem.error, { retryableClips: problem.failedClips })
+      : null;
+  return {
+    key: `${problem.kind}:${problem.runId}`,
+    kind: problem.kind,
+    runId: problem.runId,
+    campaignId: problem.campaignId,
+    campaignName: problem.campaignName,
+    sessionId: problem.sessionId,
+    sessionTitle: problem.sessionTitle ?? "Untitled session",
+    sessionHref: `/campaigns/${problem.campaignId}/sessions/${problem.sessionId}`,
+    sessionStartedAt: problem.sessionStartedAt,
+    at: problem.at,
+    step: problem.kind === "partial" ? "Transcribing" : stepLabel(problem),
+    reason: problemReason(problem, failure, now),
+    error: problem.error,
+    retry: problemRetry(problem, failure),
+    worldRetry: false,
+    fix: problemFix(problem, failure),
+    fixHref: null,
+    handledAt: problem.handledAt,
+    handledBy: problem.handledBy,
+  };
+}
+
+const WAIT_STEPS: Record<AiSettingsWait["reason"], string> = {
+  transcription_no_model: "Transcribing",
+  transcription_unsupported: "Transcribing",
+  transcription_refused: "Transcribing",
+  transcription_unreachable: "Transcribing",
+  transcription_busy: "Transcribing",
+  recaps_no_model: "Writing the recap",
+  recaps_unreachable: "Writing the recap",
+  recaps_busy: "Writing the recap",
+  diarization_no_model: "Finding who is speaking",
+  diarization_unsupported: "Finding who is speaking",
+  diarization_refused: "Finding who is speaking",
+  diarization_unreachable: "Finding who is speaking",
+  diarization_busy: "Finding who is speaking",
+};
+
+function waitStep(wait: AiSettingsWait): string {
+  return wait.stage === "world" ? "Updating the world" : WAIT_STEPS[wait.reason];
+}
+
+// A session Libby is holding for the AI settings. The reason is the session
+// page's own On hold notice; every settings hold is fixed in AI providers.
+export function toHoldView(wait: AiSettingsWait, now: Date): ProblemView {
+  const world = wait.stage === "world";
+  return {
+    key: `on-hold:${wait.stage}:${wait.sessionId}`,
+    kind: "on-hold",
+    runId: "",
+    campaignId: wait.campaignId,
+    campaignName: wait.campaignName,
+    sessionId: wait.sessionId,
+    sessionTitle: wait.sessionTitle ?? "Untitled session",
+    sessionHref: `/campaigns/${wait.campaignId}/sessions/${wait.sessionId}`,
+    sessionStartedAt: wait.sessionStartedAt,
+    at: wait.since ?? now,
+    step: waitStep(wait),
+    reason: sessionWaitNotice(wait.reason, world ? "done" : wait.sessionStatus),
+    error: wait.detail,
+    retry: null,
+    worldRetry: false,
+    fix: null,
+    fixHref: "/admin/ai",
+    handledAt: null,
+    handledBy: null,
+  };
+}
+
+function worldUpdateReason(update: FailedWorldUpdate): string {
+  const gaveUp = `Libby gave up adding this session to the world after ${plural(update.attempts, "attempt", "attempts")}.`;
+  switch (update.retry) {
+    case "available":
+      return `${gaveUp} ${describeSessionFailure(update.error).reason} Nothing later has been added to the world since, so running it again once that's fixed puts it back in line.`;
+    case "later-sessions":
+      return `${gaveUp} A later session of this campaign has been added to the world since, so a retry can't fit this one in. Only rebuilding the world from this session can add it.`;
+    case "session-unfinished":
+      // A regeneration that publishes requeues the update itself
+      // (requeueFailedWorldUpdate in completeProcessingRun), under the same
+      // rule as a retry.
+      return `${gaveUp} The session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes puts the world update back in line by itself, unless a later session has been added to the world by then.`;
+  }
+}
+
+// A session whose world update gave up. It is a problem of its own, apart
+// from the session's runs, so it is listed even when the session is also
+// listed as failed or stuck. Marked handled per failure (handledWorldUpdates):
+// a retry that fails again opens it again.
+export function toWorldUpdateView(
+  update: FailedWorldUpdate,
+  handled: HandledWorldUpdate | undefined,
+): ProblemView {
+  return {
+    key: `world:${update.sessionId}`,
+    kind: "world",
+    runId: "",
+    campaignId: update.campaignId,
+    campaignName: update.campaignName,
+    sessionId: update.sessionId,
+    sessionTitle: sessionTitle({ title: update.sessionTitle, startedAt: update.sessionStartedAt }),
+    sessionHref: `/campaigns/${update.campaignId}/sessions/${update.sessionId}`,
+    sessionStartedAt: update.sessionStartedAt,
+    at: update.failedAt,
+    step: "Updating the world",
+    reason: worldUpdateReason(update),
+    error: update.error,
+    retry: null,
+    worldRetry: update.retry === "available",
+    // Its retries are used up: the same causes as a failed run, and the
+    // same fixes.
+    fix: update.retry === "available" ? describeSessionFailure(update.error).fix : null,
+    fixHref: null,
+    handledAt: handled?.handledAt ?? null,
+    handledBy: handled?.handledBy ?? null,
+  };
+}
+
+// Sessions already listed as failed or stuck. Their holds are left out, so no
+// session is listed twice (a failed session can still have a held world
+// update).
+function listedSessions(problems: SessionProblem[]): Set<string> {
+  return new Set(
+    problems
+      .filter((problem) => problem.kind === "failed" || problem.kind === "stuck")
+      .map((problem) => problem.sessionId),
+  );
+}
+
+// The holds of one cause, one per session (its run's hold before its world
+// update's), leaving out sessions already listed.
+function heldSessions(
+  waits: AiSettingsWait[],
+  cause: AiSettingsWait["cause"],
+  listed: Set<string>,
+): AiSettingsWait[] {
+  const held = new Map<string, AiSettingsWait>();
+  for (const wait of waits) {
+    if (wait.cause !== cause || listed.has(wait.sessionId)) continue;
+    const current = held.get(wait.sessionId);
+    if (!current || (current.stage === "world" && wait.stage === "run")) {
+      held.set(wait.sessionId, wait);
+    }
+  }
+  return [...held.values()];
+}
+
+// Every problem, failed world update and settings hold for the failures page,
+// newest first. A session held once per stage is listed once, and not at all
+// when it is listed as failed or stuck. Holds for an outage are listed under the outage
+// instead (toOutageViews).
+export function toFailureViews(
+  problems: SessionProblem[],
+  waits: AiSettingsWait[],
+  now: Date,
+  worldUpdates: { failed: FailedWorldUpdate[]; handled: HandledWorldUpdate[] } = {
+    failed: [],
+    handled: [],
+  },
+): ProblemView[] {
+  const handled = new Map(worldUpdates.handled.map((entry) => [entry.sessionId, entry]));
+  return [
+    ...problems.map((problem) => toProblemView(problem, now)),
+    ...worldUpdates.failed.map((update) =>
+      toWorldUpdateView(update, handled.get(update.sessionId)),
+    ),
+    ...heldSessions(waits, "settings", listedSessions(problems)).map((wait) =>
+      toHoldView(wait, now),
+    ),
+  ].toSorted((a, b) => b.at.getTime() - a.at.getTime());
+}
+
+// A provider Libby can't reach, as the admin AI page describes it
+// (describeAiOutages: when it went down, the next check and the work it
+// holds per job). Nothing in the AI settings fixes it, so it has no "Fix in AI
+// providers" link, and it clears itself: the worker probes the provider
+// (checkAiService in worker/src/outage.ts) and held work resumes once a probe
+// gets an answer.
+export interface OutageView extends AiOutageView {
+  key: string;
+  reason: string;
+}
+
+// A session held until a provider answers again.
+export interface OutageHoldView {
+  key: string;
+  campaignName: string;
+  sessionTitle: string;
+  sessionHref: string;
+  step: string;
+  since: Date;
+}
+
+// A provider too busy to take more requests (429), as describeAiBusy gives
+// it. Nothing in the AI settings fixes it either, and it clears itself: held
+// work wakes at its own turn (releaseFor in worker/src/busy.ts), checkBusy
+// lets one request through once the hold runs out, and any answer but
+// another 429 ends the busy period (busyAnswered).
+export interface BusyView extends AiBusyView {
+  key: string;
+  reason: string;
+}
+
+export interface OutagesView {
+  outages: OutageView[];
+  // Sessions held for an outage.
+  held: OutageHoldView[];
+  busy: BusyView[];
+  // Sessions held for a busy provider.
+  busyHeld: OutageHoldView[];
+}
+
+export const NO_OUTAGES: OutagesView = { outages: [], held: [], busy: [], busyHeld: [] };
+
+function toHeldViews(
+  waits: AiSettingsWait[],
+  cause: "outage" | "busy",
+  listed: Set<string>,
+  now: Date,
+): OutageHoldView[] {
+  return heldSessions(waits, cause, listed)
+    .map((wait) => ({
+      key: `${cause}-hold:${wait.stage}:${wait.sessionId}`,
+      campaignName: wait.campaignName,
+      sessionTitle: wait.sessionTitle ?? "Untitled session",
+      sessionHref: `/campaigns/${wait.campaignId}/sessions/${wait.sessionId}`,
+      step: waitStep(wait),
+      since: wait.since ?? now,
+    }))
+    .toSorted((a, b) => a.since.getTime() - b.since.getTime());
+}
+
+export function toOutageViews(
+  outages: AiOutageView[],
+  problems: SessionProblem[],
+  waits: AiSettingsWait[],
+  now: Date,
+  busy: AiBusyView[] = [],
+): OutagesView {
+  const listed = listedSessions(problems);
+  return {
+    outages: outages.map((outage) => ({
+      ...outage,
+      key: `outage:${outage.providerId}:${outage.job}`,
+      reason: `Libby hasn't been able to reach this provider for ${sinceLabel(outage.startedAt, now)}. Libby holds the work that needs it and picks it back up as soon as the provider answers.`,
+    })),
+    // Each session held for an outage, listed once below them all; the
+    // outage itself says how many each of its jobs holds.
+    held: toHeldViews(waits, "outage", listed, now),
+    busy: busy.map((provider) => ({
+      ...provider,
+      key: `busy:${provider.providerId}:${provider.job}`,
+      reason: `This provider has been too busy to take more of Libby's requests for ${sinceLabel(provider.since, now)}. Libby holds the work that needs it and sends it back one request at a time as soon as the provider has room.`,
+    })),
+    // Likewise each session held for a busy provider.
+    busyHeld: toHeldViews(waits, "busy", listed, now),
+  };
+}

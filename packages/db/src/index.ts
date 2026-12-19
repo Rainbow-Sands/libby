@@ -44,6 +44,7 @@ export {
   PROCESSING_RUN_STATUSES,
   RECOVERABLE_SESSION_STATUSES,
   SESSION_SOURCES,
+  SESSION_PROBLEM_KINDS,
   SESSION_STATUSES,
   SUBSCRIPTION_STATUSES,
   TRANSCRIPTION_STATUSES,
@@ -59,6 +60,7 @@ export {
   type ProcessingRunStatus,
   type RecoverableSessionStatus,
   type SessionSource,
+  type SessionProblemKind,
   type SessionStatus,
   type SubscriptionStatus,
   type TranscriptionStatus,
@@ -210,6 +212,19 @@ export {
   type SegmentForTranscription,
   type TranscribedSegments,
 } from "./transcription.ts";
+export {
+  STUCK_PROCESSING_MS,
+  STUCK_RECORDING_MS,
+  countOpenSessionProblems,
+  listHandledWorldUpdates,
+  listSessionProblems,
+  markSessionProblemHandled,
+  markWorldUpdateHandled,
+  reopenSessionProblem,
+  reopenWorldUpdate,
+  type HandledWorldUpdate,
+  type SessionProblem,
+} from "./session-problems.ts";
 export {
   summarizeTranscriptGaps,
   type TranscriptGapClip,
@@ -450,7 +465,15 @@ export {
   type AiOutage,
   type AiOutageSummary,
 } from "./ai-outages.ts";
-export { getAiBusy, listAiBusy, updateAiBusy, type AiBusy, type AiBusySummary } from "./ai-busy.ts";
+export {
+  AI_BUSY_STALE_MS,
+  getAiBusy,
+  isAiBusyHolding,
+  listAiBusy,
+  updateAiBusy,
+  type AiBusy,
+  type AiBusySummary,
+} from "./ai-busy.ts";
 export {
   createAiProvider,
   deleteAiProvider,

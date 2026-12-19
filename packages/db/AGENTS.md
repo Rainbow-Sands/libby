@@ -73,18 +73,33 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `ai-outages.ts` — providers Libby cannot reach (`ai_outages`, one row per
   provider and job, since each job asks a different endpoint): records an
   outage once, claims probes one worker at a time, ends it, and lists them
-  (`listAiOutages`, which no page reads yet); see the worker's AGENTS.md for
-  the probing rules. `listAiSettingsWaits` (`queries.ts`) lists every held
-  session, settings waits and outages alike, and feeds the admin failures
-  page.
+  (`listAiOutages`, read by the admin AI and failures pages); see the
+  worker's AGENTS.md for the probing rules. `listAiSettingsWaits`
+  (`queries.ts`) lists every held session, settings waits and outages alike,
+  and feeds the admin failures page.
 - `ai-busy.ts` — providers answering 429 Too Many Requests
   (`ai_busy_providers`, one row per provider and job): `updateAiBusy` applies
-  one change at a time under an advisory lock per provider and job, and `listAiBusy` lists them (no page reads it
-  yet). The worker's `busy.ts` owns the rules; `listAiSettingsWaits` lists
-  the sessions they hold with `cause: "busy"`.
+  one change at a time under an advisory lock per provider and job, and
+  `listAiBusy` lists them (read by the admin failures page). The worker's
+  `busy.ts` owns the rules; `listAiSettingsWaits` lists the sessions they
+  hold with `cause: "busy"`. `isAiBusyHolding` (and `aiBusyHoldingSql`, the
+  same rule for `countOpenSessionProblems`) says whether a provider's job is
+  holding work now: past a single strike, and not stale by the worker's
+  `staleBusy` (`AI_BUSY_STALE_MS`).
 - `discord-ask-answers.ts` — the Discord message ids of Libby's Ask Libby
   answers (`discord_ask_answers`), so the bot answers replies to them and
   nothing else of hers; pruned after 30 days whenever answers are recorded.
+- `session-problems.ts` — the admin failures page's one query over every
+  campaign: failed sessions, finished sessions with transcript gaps, and stuck
+  runs (no change for `STUCK_PROCESSING_MS`, or still recording
+  `STUCK_RECORDING_MS` after starting; a run held for the AI settings or an
+  AI service outage is not stuck; a stalled regeneration of a finished
+  session is, though the session stays `done`), plus marking them handled.
+  `countOpenSessionProblems` also counts sessions held for the AI settings,
+  once each and not when already failed or stuck, and each provider outage
+  (`ai_outages`) once, however many sessions it holds, each busy provider
+  holding work (`isAiBusyHolding`) once likewise, and each failed world
+  update (`listFailedWorldUpdates`) no admin has marked handled.
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the
@@ -314,5 +329,12 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
 - A ready audio segment and its `transcribe-segment` job are committed in the
   same transaction. Completing the last segment after session close advances
   the run and enqueues its `advance-processing-run` job atomically.
+- `processing_runs.failed_step` keeps the status a run was in when `failRun`
+  failed it. `handled_session_problems` holds the problems an admin marked
+  handled, keyed by run and kind (`failed`, `partial`, `stuck`), so a later
+  run that fails again is a new problem. `handled_world_updates` does the
+  same for failed world updates, keyed by session with the update's
+  `updated_at` at the time (`failed_at`): a retry that fails again moves
+  `updated_at`, so it is open again.
 - Processing writes use conditional transitions so expired or redelivered
   pg-boss jobs are safe.

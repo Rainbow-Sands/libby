@@ -348,7 +348,8 @@ provider and job, and the rules are pure functions
 - `AI_OUTAGE_MAX_HOLD_HOURS` bounds busy holds too, counted from when the
   provider became busy (`heldSince`). Held sessions show "On hold" with
   Libby's busy notice, and `listAiSettingsWaits` lists them with
-  `cause: "busy"`. `listAiBusy` lists the providers; no page reads it yet.
+  `cause: "busy"`. `listAiBusy` lists the providers, for the admin failures
+  page.
 
 ### Slow providers
 
