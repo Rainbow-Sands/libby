@@ -410,14 +410,18 @@ export function liveWorldJobSql(campaignId: SQLWrapper): SQL {
   return liveJobSql("campaignId", campaignId, WORLD_JOB_QUEUES);
 }
 
-function liveJobSql(field: string, value: SQLWrapper, queues: readonly string[]): SQL {
+function liveJobSql(
+  field: "runId" | "campaignId",
+  value: SQLWrapper,
+  queues: readonly string[],
+): SQL {
   return sql`exists (
     select 1 from ${sql.raw(PG_BOSS_SCHEMA)}.job j
     where j.name in (${sql.join(
       queues.map((name) => sql`${name}`),
       sql`, `,
     )})
-      and j.data->>${field}::text = ${value}::text
+      and j.data->>${sql.raw(`'${field}'`)} = ${value}::text
       and (j.state in ('created', 'retry')
         or (j.state = 'active' and (
           j.heartbeat_seconds is null

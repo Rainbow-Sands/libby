@@ -141,8 +141,33 @@ describe("stuck world updates", () => {
     await db.execute(sql`
       insert into processing_runs (id, session_id, kind, status)
       values (${runId}, ${other}, 'inference', 'recapping')`);
+    const at = await stuckAt(sessionId);
     await db.execute(sql`update sessions set active_run_id = ${runId} where id = ${other}`);
     expect(await listed(sessionId)).toBe(false);
+    // That run starts the chain again when it ends.
+    expect(await restartStuckWorldUpdate(sessionId, at)).toEqual({ kind: "waiting" });
+    expect(await worldJobs(campaignId)).toHaveLength(0);
+  });
+
+  // The chain takes an earlier session the world can still apply first, and
+  // may stop there on purpose (one that needs a recap backfill), so this
+  // update is not the one it is stuck on.
+  it("leaves one alone while an earlier session goes first", async () => {
+    const { campaignId, sessionId } = await heldWorld();
+    const at = await stuckAt(sessionId);
+    await session(campaignId, 3);
+    expect(await listed(sessionId)).toBe(false);
+    expect(await restartStuckWorldUpdate(sessionId, at)).toEqual({ kind: "waiting" });
+    expect(await worldJobs(campaignId)).toHaveLength(0);
+  });
+
+  it("lists one whose earlier sessions are all settled", async () => {
+    const { campaignId, sessionId } = await heldWorld();
+    const earlier = await session(campaignId, 3);
+    await db.execute(sql`
+      insert into world_updates (session_id, campaign_id, status)
+      values (${earlier}, ${campaignId}, 'skipped')`);
+    expect(await listed(sessionId)).toBe(true);
   });
 
   it("leaves out, and refuses to restart, one a later session has been applied past", async () => {

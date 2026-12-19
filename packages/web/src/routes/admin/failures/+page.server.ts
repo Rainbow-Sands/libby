@@ -164,6 +164,11 @@ export const actions: Actions = {
         };
       case "moved":
         return fail(409, { message: MOVED_MESSAGE });
+      case "waiting":
+        return fail(409, {
+          message:
+            "That campaign's world is waiting on another session first: one still being processed, or an earlier session Libby adds to the world before this one. It wasn't restarted.",
+        });
       case "live-job":
         return fail(409, {
           message:

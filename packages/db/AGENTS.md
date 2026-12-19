@@ -133,8 +133,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `listStuckWorldUpdates` lists world updates still pending (held or between
   attempts) with no change for `STUCK_PROCESSING_MS` and no live world job
   for their campaign (`liveWorldJobSql`, the same rule as `liveRunJobSql`),
-  only when the chain would apply them next (session done, no run of the
-  campaign in progress, no later session applied); each counts once, its
+  only when the chain would apply them next (session done, no later session
+  applied, and the chain not waiting elsewhere, `worldWaitingSql`: no run of
+  the campaign in progress, no earlier session it applies first); each counts once, its
   session's world hold not again, and none is marked handled.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run and session rows. `restartStuckRun` queues a
@@ -157,8 +158,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   counts from the first hold.
   `restartStuckWorldUpdate` wakes a stuck world update's campaign chain the
   same way: under the world lock, only while the update's last change is
-  still what the page showed, `worldUpdateRetry` says `available` and no
-  world job is live (`findWorldJobs`); dead world jobs are cancelled first
+  still what the page showed, `worldUpdateRetry` says `available`, the chain
+  is not waiting elsewhere (`waiting`) and no world job is live
+  (`findWorldJobs`); dead world jobs are cancelled first
   (`cancelUnfinishedWorldJobs`), and the update keeps its wait and attempts.
   `stuck-runs.db.test.ts` runs them against a real Postgres (`pnpm test:db`).
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.

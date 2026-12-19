@@ -18,7 +18,7 @@ import type { TranscribeSegmentJob } from "./jobs.ts";
 import { stuckRunRetryJobId, stuckSpeakerDetectionRetryJobId } from "./processing-state.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { processingRuns, sessionSegments, sessions, worldUpdates } from "./schema.ts";
-import { STUCK_PROCESSING_MS, STUCK_RECORDING_MS } from "./session-problems.ts";
+import { STUCK_PROCESSING_MS, STUCK_RECORDING_MS, worldWaitingSql } from "./session-problems.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
 
@@ -206,9 +206,12 @@ export async function restartStuckRun(
 export type StuckWorldUpdateRestart =
   // The campaign's world chain was queued again.
   | { kind: "restarted"; campaignId: string }
-  // The update moved since the page loaded, is no longer pending, or a run
-  // of the campaign is in progress (it starts the chain when it ends).
+  // The update moved since the page loaded, or is no longer pending.
   | { kind: "moved" }
+  // The chain is waiting on something else: a run of the campaign in
+  // progress (it starts the chain when it ends), or an earlier session the
+  // world applies first.
+  | { kind: "waiting" }
   // pg-boss still has a world job for the campaign queued, retrying or
   // running with a live heartbeat: the chain is alive.
   | { kind: "live-job" }
@@ -252,10 +255,7 @@ export async function restartStuckWorldUpdate(
         retry: worldUpdateRetry,
         lastProgressMs: sql<number>`(extract(epoch from ${worldUpdates.updatedAt}) * 1000)::float8`,
         stuck: sql<boolean>`${worldUpdates.updatedAt} < (now() at time zone 'UTC') - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})`,
-        activeRun: sql<boolean>`exists (
-          select 1 from ${sessions} active
-          where active.campaign_id = ${worldUpdates.campaignId} and active.active_run_id is not null
-        )`,
+        waiting: sql<boolean>`${worldWaitingSql}`,
       })
       .from(worldUpdates)
       .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
@@ -263,22 +263,24 @@ export async function restartStuckWorldUpdate(
       .for("update", { of: worldUpdates });
     if (!update || update.status !== "pending") return { kind: "moved" };
     if (update.retry !== "available") return { kind: update.retry };
-    if (update.activeRun || !update.stuck) return { kind: "moved" };
+    if (!update.stuck) return { kind: "moved" };
     if (Math.floor(update.lastProgressMs) !== Math.floor(lastProgressMs)) return { kind: "moved" };
+    if (update.waiting) return { kind: "waiting" };
 
     const jobs = await findWorldJobs(tx, campaignId);
     if (jobs.live > 0) return { kind: "live-job" };
 
+    await cancelUnfinishedWorldJobs(tx, campaignId);
+    // The queue keeps one queued world job per campaign. With none live and
+    // the dead ones cancelled this one is sent; if pg-boss still refuses it
+    // as a duplicate, a job is waiting after all.
+    if (!(await enqueueWorldUpdate({ campaignId }, 0, tx))) return { kind: "live-job" };
     // Touching the update makes it the newest change, so the same restart
     // sent again finds the progress moved and does nothing.
     await tx
       .update(worldUpdates)
       .set({ updatedAt: utcClockTimestamp() })
       .where(eq(worldUpdates.sessionId, sessionId));
-    await cancelUnfinishedWorldJobs(tx, campaignId);
-    // The queue keeps one queued world job per campaign; with none live, and
-    // the dead ones cancelled, this one is sent.
-    await enqueueWorldUpdate({ campaignId }, 0, tx);
     return { kind: "restarted", campaignId };
   });
 }

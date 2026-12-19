@@ -341,7 +341,15 @@ export async function markWorldUpdateSkipped(campaignId: string, sessionId: stri
     .values({ sessionId, campaignId, status: "skipped" })
     .onConflictDoUpdate({
       target: worldUpdates.sessionId,
-      set: { status: "skipped", updatedAt: utcClockTimestamp() },
+      // A skipped update is held for nothing, so a hold's time (kept through
+      // ordinary failures) goes with it.
+      set: {
+        status: "skipped",
+        waitingFor: null,
+        waitingSince: null,
+        waitingReasonSince: null,
+        updatedAt: utcClockTimestamp(),
+      },
       setWhere: eq(worldUpdates.status, "pending"),
     });
 }

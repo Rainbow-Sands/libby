@@ -339,7 +339,10 @@ export async function countOpenSessionProblems(): Promise<number> {
 // ordering rules (worldUpdateRetry "available"): its session done, with no
 // run in progress, and no later session applied. While any session of the
 // campaign has a run in progress the chain is waiting for it, and that run
-// starts the chain again when it ends.
+// starts the chain again when it ends. While an earlier session the world can
+// still apply is unsettled (worldWaitingSql), the chain goes there first: it
+// may stop there on purpose (one that needs a recap backfill), and if it is
+// stuck there, that session's own pending update is the one listed.
 export interface StuckWorldUpdate {
   sessionId: string;
   sessionTitle: string | null;
@@ -354,6 +357,34 @@ export interface StuckWorldUpdate {
   attempts: number;
 }
 
+// Whether the campaign's world chain is waiting on something other than the
+// world update in the outer query (a world_updates row joined to its
+// session): a run of the campaign in progress, or an earlier session the
+// world can still apply (done, not settled, and newer than every session
+// applied), which nextWorldStep takes first.
+export const worldWaitingSql = sql`(
+  exists (
+    select 1 from ${sessions} active
+    where active.campaign_id = ${worldUpdates.campaignId} and active.active_run_id is not null
+  )
+  or exists (
+    select 1 from ${sessions} earlier
+    where earlier.campaign_id = ${worldUpdates.campaignId}
+      and earlier.status = 'done'
+      and earlier.started_at < ${sessions.startedAt}
+      and not exists (
+        select 1 from ${worldUpdates} settled
+        where settled.session_id = earlier.id and settled.status <> 'pending'
+      )
+      and not exists (
+        select 1 from ${worldUpdates} applied
+        join ${sessions} applied_session on applied_session.id = applied.session_id
+        where applied.campaign_id = ${worldUpdates.campaignId} and applied.status = 'done'
+          and applied_session.started_at >= earlier.started_at
+      )
+  )
+)`;
+
 function stuckWorldUpdatesQuery() {
   const w = worldUpdates;
   const s = sessions;
@@ -364,10 +395,7 @@ function stuckWorldUpdatesQuery() {
     where ${w.status} = 'pending'
       and ${s.status} = 'done'
       and ${w.updatedAt} < (now() at time zone 'UTC') - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
-      and not exists (
-        select 1 from ${s} active
-        where active.campaign_id = ${w.campaignId} and active.active_run_id is not null
-      )
+      and not ${worldWaitingSql}
       and not ${laterSessionApplied}
       and not ${liveWorldJobSql(w.campaignId)}
   `;

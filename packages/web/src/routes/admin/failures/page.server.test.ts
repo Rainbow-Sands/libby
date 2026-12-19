@@ -837,6 +837,7 @@ describe("stuck world updates", () => {
   it("says why it was refused", async () => {
     for (const [kind, message] of [
       ["moved", /moved on since this page loaded/],
+      ["waiting", /waiting on another session first/],
       ["live-job", /^Libby still has a world job queued or running/],
       ["later-sessions", /later session of this campaign has been added/],
       ["session-unfinished", /isn't finished/],
