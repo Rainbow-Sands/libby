@@ -414,11 +414,12 @@ describe("clearing a wait", () => {
     });
   });
 
-  it("clears when the run meets an ordinary outage instead", async () => {
+  it("stops waiting when the run meets an ordinary outage instead, keeping the hold's time", async () => {
     waitingRun();
     await recordProcessingRunError("run-1", "503 Service Unavailable");
     expect(tables.processing_runs[0]).toMatchObject({
       waiting_for: null,
+      waiting_since: new Date(0),
       error: "503 Service Unavailable",
     });
   });

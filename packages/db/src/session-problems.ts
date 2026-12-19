@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
-import { liveSpeakerDetectionJobSql } from "./jobs.ts";
+import { RUN_JOB_QUEUES, SPEAKER_DETECTION_QUEUES, liveRunJobSql } from "./jobs.ts";
 import { AI_BUSY_WAIT_REASONS, AI_OUTAGE_WAIT_REASONS } from "./domain.ts";
 import type {
   ProcessingRunKind,
@@ -33,8 +33,15 @@ import {
 // one attempt may wait on the diarization server for hours (up to
 // AI_DIARIZATION_TIMEOUT_SECONDS, 4 hours by default and 8 at most). So a
 // detecting run counts as stuck only after the same quiet spell with no live
-// speaker-detection job in pg-boss (liveSpeakerDetectionJobSql): its worker
-// died, or its job finished or gave up without moving the run on.
+// speaker-detection job in pg-boss (liveRunJobSql): its worker died, or its
+// job finished or gave up without moving the run on.
+//
+// A run held for the AI settings, an outage or a busy provider is the other
+// exception: it carries on by itself, from a delayed job that wakes it (every
+// few minutes, or after a Retry-After of at most an hour). So it is stuck only
+// after the same quiet spell with no live job for it: its job was lost, and
+// nothing will wake it. Its wait (waiting_for, waiting_since) is left as it
+// is, so the worker's give-up clock (heldTooLong) keeps counting.
 export const STUCK_PROCESSING_MS = 2 * 60 * 60 * 1000;
 // A session still recording or closing this long after it started has lost
 // its bot: /stop or an empty channel ends a recording well before this.
@@ -110,8 +117,9 @@ function epochMs(column: unknown) {
 //   wrote the transcript (the same gaps the session page reports).
 // - stuck: the session's active run is past recording and neither it nor any
 //   of its clips has changed for STUCK_PROCESSING_MS (a regeneration of a
-//   finished session included; a room recording still finding its speakers
-//   only when no detection job is alive), or the session is still
+//   finished session included; a room recording still finding its speakers,
+//   or a run held for the AI settings or a provider, only when no job for it
+//   is alive), or the session is still
 //   recording or closing STUCK_RECORDING_MS after it started.
 function problemsQuery(options: { openOnly: boolean }) {
   const s = sessions;
@@ -158,13 +166,17 @@ function problemsQuery(options: { openOnly: boolean }) {
       -- works (laterRunSessionStatus), so done counts too.
       where ${s.status} in ('detecting', 'transcribing', 'summarizing', 'done')
         and ${r.status} not in ('recording', 'done', 'failed')
-        -- A run held for the AI settings, an AI service outage or a busy
-        -- provider is on hold, not stuck: it carries on by itself.
-        and ${r.waitingFor} is null
         and activity.at < now() - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
-        -- Speaker detection is quiet while it works: it is stuck only when
-        -- no job is left alive to finish it.
-        and not (${r.status} = 'detecting' and ${liveSpeakerDetectionJobSql(r.id)})
+        and not (case
+          -- Speaker detection is quiet while it works: it is stuck only when
+          -- no job is left alive to finish it, held or not.
+          when ${r.status} = 'detecting'
+            then ${liveRunJobSql(r.id, SPEAKER_DETECTION_QUEUES)}
+          -- A run held for the AI settings, an AI service outage or a busy
+          -- provider is on hold, not stuck, while a job is left to wake it.
+          when ${r.waitingFor} is not null then ${liveRunJobSql(r.id, RUN_JOB_QUEUES)}
+          else false
+        end)
       union all
       select 'stuck', ${s.id}, ${s.activeRunId}, ${s.startedAt}, ${s.status}
       from ${s}

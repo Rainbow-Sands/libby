@@ -42,10 +42,34 @@ export async function markProcessingRunWaiting(
 }
 
 // The run got past what it was waiting for: a clip transcribed, or a stage
-// completed with the model it was missing.
+// completed with the model it was missing. The hold is over, so its time
+// goes too, and a later hold starts the give-up clock again. A run whose
+// reason an ordinary failure cleared (interruptProcessingRunWait) still has
+// its time, so it is matched on waiting_since, which every wait sets.
 export async function clearProcessingRunWait(runId: string): Promise<void> {
   await db
     .update(processingRuns)
     .set({ waitingFor: null, waitingSince: null, error: null, updatedAt: new Date() })
-    .where(and(eq(processingRuns.id, runId), isNotNull(processingRuns.waitingFor)));
+    .where(and(eq(processingRuns.id, runId), isNotNull(processingRuns.waitingSince)));
+}
+
+// Held work met an ordinary failure instead (a 500, a lone 429, a slow answer
+// past its holds, a request the server refused): it is no longer held but
+// spending its attempts, so the run stops saying it waits, and shows that
+// error instead. The hold's time stays: the work has not got past the
+// trouble, so if it is held again the give-up clock (the worker's heldTooLong)
+// goes on from the first hold rather than starting over, and a provider that
+// mixes 429s or outages with the odd 500 still gives up in the end. It goes
+// once the work gets past (clearProcessingRunWait) or the run ends.
+export async function interruptProcessingRunWait(runId: string, message: string): Promise<void> {
+  await db
+    .update(processingRuns)
+    .set({ waitingFor: null, error: message, updatedAt: new Date() })
+    .where(
+      and(
+        eq(processingRuns.id, runId),
+        isNotNull(processingRuns.waitingFor),
+        notInArray(processingRuns.status, ["done", "failed"]),
+      ),
+    );
 }

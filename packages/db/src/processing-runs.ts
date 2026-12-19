@@ -364,13 +364,14 @@ export async function failProcessingRun(runId: string, message: string): Promise
 }
 
 // Keeps the latest retryable error on a run that is still going, so a run that
-// later runs out of retries can say what went wrong. A run that was waiting
-// for the AI settings got past that, so it stops waiting.
-// Returns false when the run has already finished.
+// later runs out of retries can say what went wrong. A run that was held is
+// now spending its attempts, so it stops saying it waits; the hold's time
+// stays, as in interruptProcessingRunWait, so a hold that comes back keeps
+// the give-up clock it had. Returns false when the run has already finished.
 export async function recordProcessingRunError(runId: string, message: string): Promise<boolean> {
   const rows = await db
     .update(processingRuns)
-    .set({ error: message, waitingFor: null, waitingSince: null, updatedAt: new Date() })
+    .set({ error: message, waitingFor: null, updatedAt: new Date() })
     .where(and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])))
     .returning({ id: processingRuns.id });
   return rows.length > 0;

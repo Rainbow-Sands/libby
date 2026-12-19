@@ -93,7 +93,7 @@ vi.mock("@rainbot/db", () => ({
       audioObjectKey: `${segmentId}.ogg`,
       timestamp: "2026-12-18T00:00:00.000Z",
       userId: "user-1",
-      runWaiting: state.runWaitingFor !== null,
+      runWaiting: state.runWaitingSince !== null,
       runWaitingSince: state.runWaitingSince,
     };
   },
@@ -131,6 +131,10 @@ vi.mock("@rainbot/db", () => ({
   },
   clearProcessingRunWait: async () => {
     state.runWaitingSince = null;
+    state.runWaitingFor = null;
+  },
+  // The reason goes; the hold's time stays (run-waiting.ts).
+  interruptProcessingRunWait: async () => {
     state.runWaitingFor = null;
   },
 }));

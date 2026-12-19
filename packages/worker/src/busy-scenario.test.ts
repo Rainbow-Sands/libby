@@ -14,7 +14,9 @@ const state = vi.hoisted(() => ({
   runWaitingSince: null as Date | null,
   runWaitingFor: null as string | null,
   queue: [] as { jobId: string; segmentId: string; runAt: number }[],
-  waits: [] as { segmentId: string; reason: string; delaySeconds: number }[],
+  waits: [] as { segmentId: string; reason: string; delaySeconds: number; since: number }[],
+  // The run's wait right after each ordinary failure ended it.
+  interrupted: [] as { waitingFor: string | null; since: number | null }[],
 }));
 
 const provider = {
@@ -67,7 +69,7 @@ vi.mock("@rainbot/db", () => ({
       audioObjectKey: `${segmentId}.ogg`,
       timestamp: "2026-12-18T00:00:00.000Z",
       userId: "user-1",
-      runWaiting: state.runWaitingFor !== null,
+      runWaiting: state.runWaitingSince !== null,
       runWaitingSince: state.runWaitingSince,
     };
   },
@@ -87,7 +89,7 @@ vi.mock("@rainbot/db", () => ({
     const began = state.runWaitingSince === null;
     state.runWaitingSince ??= new Date();
     state.runWaitingFor = reason;
-    state.waits.push({ segmentId, reason, delaySeconds });
+    state.waits.push({ segmentId, reason, delaySeconds, since: state.runWaitingSince.getTime() });
     state.queue.push({ jobId: nextJobId, segmentId, runAt: Date.now() + delaySeconds * 1000 });
     return began ? "began" : "continued";
   },
@@ -106,6 +108,15 @@ vi.mock("@rainbot/db", () => ({
   clearProcessingRunWait: async () => {
     state.runWaitingSince = null;
     state.runWaitingFor = null;
+  },
+  // The reason goes; the hold's time stays (run-waiting.ts).
+  interruptProcessingRunWait: async () => {
+    if (state.runWaitingFor === null) return;
+    state.runWaitingFor = null;
+    state.interrupted.push({
+      waitingFor: state.runWaitingFor,
+      since: state.runWaitingSince?.getTime() ?? null,
+    });
   },
 }));
 vi.mock("@rainbot/storage", () => ({
@@ -133,7 +144,16 @@ let attemptsSpent = 0;
 let warnings: ReturnType<typeof vi.spyOn>;
 let logs: ReturnType<typeof vi.spyOn>;
 
+// Statuses the server answers with first, before `refusals` applies.
+let script: number[] = [];
+
 async function fakeFetch(): Promise<Response> {
+  const scripted = script.shift();
+  if (scripted === 500) {
+    requests.push({ at: Date.now(), status: 500 });
+    return new Response("upstream model crashed", { status: 500 });
+  }
+  if (scripted === 429) refusals++;
   if (refusals > 0) {
     refusals--;
     requests.push({ at: Date.now(), status: 429 });
@@ -187,6 +207,7 @@ beforeEach(() => {
   warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
   logs = vi.spyOn(console, "log").mockImplementation(() => {});
   refusals = 0;
+  script = [];
   retryAfter = null;
   requests = [];
   attemptsSpent = 0;
@@ -194,6 +215,7 @@ beforeEach(() => {
   state.segments.clear();
   state.queue = [];
   state.waits = [];
+  state.interrupted = [];
   state.runWaitingSince = null;
   state.runWaitingFor = null;
   for (const segmentId of SEGMENTS) {
@@ -259,6 +281,32 @@ describe("a busy transcription server", () => {
     // Nothing went before Retry-After.
     expect(requests[1]!.at).toBe(T0 + 20_000);
     expect(state.busy).toBeNull();
+  });
+
+  // Held for a busy server, then a released request gets a 500: the clips
+  // are spending attempts now, so the run must stop saying it is busy. The
+  // hold's time stays, so when the server turns busy again the give-up clock
+  // goes on from the first hold; a clip that transcribes clears it all.
+  it("stops calling the run busy once a held clip fails with a 500, keeping the hold's time", async () => {
+    script = [429, 429, 500, 500, 429, 429];
+    await runJobsUntil(T0 + 60 * 60 * 1000);
+
+    expect(statuses()).toEqual(SEGMENTS.map(() => "done"));
+    const firstHold = state.waits[0]!.since;
+    expect(firstHold).toBeLessThan(T0 + 60_000);
+    // The first 500 ended the wait, but not its time. (The second 500, and
+    // the lone 429 that starts the second busy period, since the 500s
+    // answered and ended the first, found it ended already.)
+    expect(state.interrupted).toEqual([{ waitingFor: null, since: firstHold }]);
+    // Held again by the later 429s, under the same hold.
+    const later = state.waits.filter((wait) => wait.since !== firstHold);
+    expect(later).toEqual([]);
+    expect(state.waits.length).toBeGreaterThan(SEGMENTS.length);
+    // Each busy period's lone first 429 and the two 500s spent attempts;
+    // nothing else did.
+    expect(attemptsSpent).toBe(4);
+    expect(state.runWaitingFor).toBeNull();
+    expect(state.runWaitingSince).toBeNull();
   });
 
   it("gives up on the clips once the server has been busy for the upper bound", async () => {

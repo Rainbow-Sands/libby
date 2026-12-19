@@ -44,6 +44,7 @@ import {
   waitSegmentTranscription,
   waitWorldUpdate,
   clearProcessingRunWait,
+  interruptProcessingRunWait,
   type AdvanceProcessingRunJob,
   type AiWaitReason,
   type BackfillCampaignRecapsJob,
@@ -255,6 +256,14 @@ export async function transcribeOne(
       }
       return;
     }
+    // Not held: the clip fails, or spends an attempt. A run that was held
+    // stops saying so (a busy hold would otherwise stay on every page while
+    // the clips use up their attempts), keeping the hold's time.
+    if (segment.runWaiting) {
+      await interruptProcessingRunWait(segment.runId, errorMessage(failure)).catch((error) =>
+        console.error(`[worker] could not end the wait of run ${segment.runId}:`, error),
+      );
+    }
     if (failure instanceof UnrecoverableTaskError) {
       await failSegmentTranscription(
         jobId,
@@ -438,8 +447,9 @@ export async function processRun(
       }
       await processCurrentStage(run, payload);
       slowHoldsSoFar = 0;
-      // The stage got past what the run was waiting for.
-      if (run.waitingFor) await clearProcessingRunWait(run.id);
+      // The stage got past what the run was waiting for (or was held for
+      // until an ordinary failure, which keeps the hold's time).
+      if (run.waitingFor || run.waitingSince) await clearProcessingRunWait(run.id);
       if (run.status === "done") return;
     }
   } catch (error) {
@@ -802,6 +812,11 @@ export async function detectSpeakersOne(
       if (wait === "began") logAiWait(`session ${job.sessionId} speaker detection`, failure);
       return;
     }
+    // Not held: pg-boss retries it, spending an attempt. A run that was held
+    // stops saying so, keeping the hold's time.
+    await interruptProcessingRunWait(job.runId, errorMessage(failure)).catch((error) =>
+      console.error(`[speakers] could not end the wait of run ${job.runId}:`, error),
+    );
     throw failure;
   }
 }

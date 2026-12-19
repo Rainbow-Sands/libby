@@ -13,6 +13,7 @@ const db = vi.hoisted(() => ({
   waitProcessingRun: vi.fn(),
   storeRunLedger: vi.fn(),
   clearProcessingRunWait: vi.fn(),
+  interruptProcessingRunWait: vi.fn(),
   claimSegmentForTranscription: vi.fn(),
   completeSegmentTranscription: vi.fn(),
   failSegmentTranscription: vi.fn(),
@@ -128,6 +129,7 @@ beforeEach(() => {
   db.recordProcessingRunError.mockResolvedValue(undefined);
   db.waitProcessingRun.mockResolvedValue(undefined);
   db.clearProcessingRunWait.mockResolvedValue(undefined);
+  db.interruptProcessingRunWait.mockResolvedValue(undefined);
   db.waitSegmentTranscription.mockResolvedValue("began");
   db.waitWorldUpdate.mockResolvedValue({ began: true, since: new Date() });
   db.beginAiOutage.mockImplementation(async (input: { startedAt: Date; nextProbeAt: Date }) => ({
@@ -629,6 +631,56 @@ describe("transcribeOne", () => {
 
     expect(db.failSegmentTranscription).toHaveBeenCalled();
     expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
+    // The run was not held, so there is no wait to end.
+    expect(db.interruptProcessingRunWait).not.toHaveBeenCalled();
+  });
+
+  // A clip of a held run (a busy provider, say) meets an ordinary failure:
+  // it is spending attempts now, so the run stops saying it is held.
+  it("ends a held run's wait when a clip fails in an ordinary way", async () => {
+    db.claimSegmentForTranscription.mockResolvedValue({ ...claimed, runWaiting: true });
+    tasks.transcribeSegment.mockRejectedValue(new Error("500 Internal Server Error"));
+
+    await expect(transcribeOne("job-1", job)).rejects.toThrow("500");
+
+    expect(db.interruptProcessingRunWait).toHaveBeenCalledWith(
+      "run-1",
+      expect.stringContaining("500 Internal Server Error"),
+    );
+    expect(db.clearProcessingRunWait).not.toHaveBeenCalled();
+    expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
+  });
+
+  it("ends a held run's wait when a clip is rejected for its own sake", async () => {
+    db.claimSegmentForTranscription.mockResolvedValue({ ...claimed, runWaiting: true });
+    tasks.transcribeSegment.mockRejectedValue(new UnrecoverableTaskError("413 Content Too Large"));
+
+    await transcribeOne("job-1", job);
+
+    expect(db.interruptProcessingRunWait).toHaveBeenCalledWith(
+      "run-1",
+      expect.stringContaining("413 Content Too Large"),
+    );
+    expect(db.failSegmentTranscription).toHaveBeenCalled();
+  });
+
+  it("keeps a held run's wait when the clip is held again", async () => {
+    db.claimSegmentForTranscription.mockResolvedValue({ ...claimed, runWaiting: true });
+    tasks.transcribeSegment.mockRejectedValue(refused("transcription_unreachable"));
+
+    await transcribeOne("job-1", job);
+
+    expect(db.waitSegmentTranscription).toHaveBeenCalled();
+    expect(db.interruptProcessingRunWait).not.toHaveBeenCalled();
+  });
+
+  it("still throws the clip's own failure when ending the wait fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.claimSegmentForTranscription.mockResolvedValue({ ...claimed, runWaiting: true });
+    db.interruptProcessingRunWait.mockRejectedValue(new Error("db down"));
+    tasks.transcribeSegment.mockRejectedValue(new Error("500 Internal Server Error"));
+
+    await expect(transcribeOne("job-1", job)).rejects.toThrow("500");
   });
 });
 
