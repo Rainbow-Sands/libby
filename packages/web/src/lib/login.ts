@@ -26,18 +26,40 @@ export function discordLoginHref(url: Here | string, { withHash = false } = {}):
   return `/auth/discord?returnTo=${encodeURIComponent(returnPath(url, withHash))}`;
 }
 
-// The path to return to after sign-in, or null. Only same-site paths, so the
-// login flow cannot be used as an open redirect. `returnTo` has already been
-// decoded once (from the query string or cookie). Browsers drop tabs and
-// newlines from a URL and read `\` as `/`, so `/<TAB>/evil.example` or
-// `/\evil.example` would become `//evil.example`: any control character,
-// whitespace or backslash is refused, and so are their percent-encoded forms
-// and encoded slashes at the start. What is left is resolved against the site
-// and must stay on it; only its path, query and hash are returned.
+// The path to return to after sign-in, or null (callers then use "/"). Only
+// same-site paths, so the login flow cannot be used as an open redirect.
+// `returnTo` has already been decoded once (from the query string or cookie).
+//
+// A browser reads `//host` and `/\host` as another site, and gets there from
+// innocent-looking paths too: it drops tabs and newlines (`/<TAB>/host`),
+// reads `\` as `/`, and removes dot segments (`/.//host`, `/a/..//host`). So:
+// - the input may hold no control character, whitespace or backslash, plain
+//   or percent-encoded, no encoded slash at the start, and no `.` or `..`
+//   path segment, plain or encoded (Libby's own paths never have one);
+// - the result, re-serialised by the same URL parser browsers use, must start
+//   with exactly one `/` and resolve to this site, checked again on the way
+//   out so nothing the parser changed can slip past.
+// oxlint-disable-next-line no-control-regex
+const UNSAFE_CHARACTER = /[\u0000-\u0020\u007f-\u009f\s\\]/;
+
+function isSamePath(path: string, origin: string): boolean {
+  if (!path.startsWith("/") || path.startsWith("//") || UNSAFE_CHARACTER.test(path)) return false;
+  try {
+    return new URL(path, origin).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
 export function safeReturnTo(returnTo: string | null | undefined, origin: string): string | null {
-  if (!returnTo || !returnTo.startsWith("/") || returnTo.startsWith("//")) return null;
-  // oxlint-disable-next-line no-control-regex
-  if (/[\u0000-\u0020\u007f-\u009f\s\\]/.test(returnTo)) return null;
+  let siteOrigin: string;
+  try {
+    siteOrigin = new URL(origin).origin;
+  } catch {
+    return null;
+  }
+  if (!returnTo || !isSamePath(returnTo, siteOrigin)) return null;
+
   let decoded: string;
   try {
     decoded = decodeURIComponent(returnTo);
@@ -46,12 +68,11 @@ export function safeReturnTo(returnTo: string | null | undefined, origin: string
   }
   // oxlint-disable-next-line no-control-regex
   if (decoded.startsWith("//") || /[\u0000-\u001f\u007f-\u009f\\]/.test(decoded)) return null;
-  let url: URL;
-  try {
-    url = new URL(returnTo, origin);
-  } catch {
-    return null;
-  }
-  if (url.origin !== new URL(origin).origin) return null;
-  return url.pathname + url.search + url.hash;
+  // Dot segments in the path, however they are spelled (`%2e`, `.%2E`, ...).
+  const path = decodeURIComponent(returnTo.split(/[?#]/, 1)[0]);
+  if (path.split("/").some((segment) => segment === "." || segment === "..")) return null;
+
+  const url = new URL(returnTo, siteOrigin);
+  const result = url.pathname + url.search + url.hash;
+  return isSamePath(result, siteOrigin) ? result : null;
 }
