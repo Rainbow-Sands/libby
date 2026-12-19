@@ -302,11 +302,13 @@ per-provider advisory lock, and the rules are pure functions
   (`queuedUntil`, which only moves forward), so once the provider has room
   the held work comes back staggered, never all at once. A clip takes its
   turn just before its audio is sent, after the download.
-- Every request reads the row before it is sent (`checkBusy`). The first
-  answer other than 429 to a request sent after the last 429 deletes it and
-  logs once how long the provider was busy. Answers to requests sent before
-  it do not count: a concurrency-limited server finishes old requests while
-  it refuses new ones.
+- Every request reads the row before it is sent (`checkBusy`). An answer
+  other than 429 deletes it, logging once how long the provider was busy,
+  when the request was sent after the provider became busy (only released
+  requests go then), or, for a lone strike, after that 429. Answers to older
+  requests do not count: a concurrency-limited server finishes old requests
+  while it refuses new ones. For the same reason a late 429 to a request
+  sent before the hold ran out does not extend it.
 - A row nothing has touched for 10 minutes, with its hold and turns long
   past, is stale: the next request drops it, so a 429 days later is a strike
   again rather than a hold at the longest backoff.

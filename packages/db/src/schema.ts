@@ -710,10 +710,11 @@ export const aiOutages = pgTable("ai_outages", {
 // its concurrency limit. One 429 is only a strike (strikes, last_rejected_at);
 // a second in a row, or one with Retry-After, makes the provider busy
 // (held_since): work that needs it is held (waiting_for is a busy reason)
-// until busy_until, then let through one request at a time, release_at apart,
-// with held jobs woken in turn up to queued_until. A request sent after the
-// last 429 that gets any other answer deletes the row. The worker's busy.ts
-// owns these rules; every change goes through updateAiBusy, one at a time.
+// until busy_until; then one request is let through, and the next may go at
+// release_at if it has not been answered, with held jobs woken in turn up to
+// queued_until. Any other answer to a request sent since the provider became
+// busy deletes the row. The worker's busy.ts owns these rules; every change
+// goes through updateAiBusy, one at a time.
 export const aiBusyProviders = pgTable("ai_busy_providers", {
   providerId: uuid("provider_id")
     .primaryKey()

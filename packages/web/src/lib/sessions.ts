@@ -229,7 +229,9 @@ export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): 
     case "transcription_busy":
       return "Libby's transcription service is busy right now. She'll pick this back up as soon as it's free.";
     case "recaps_busy":
-      return "Libby's AI service is busy right now. She'll pick this back up as soon as it's free.";
+      return status === "done"
+        ? "Libby's AI service is busy right now. She'll add this session to the world as soon as it's free."
+        : "Libby's AI service is busy right now. She'll pick this back up as soon as it's free.";
   }
 }
 

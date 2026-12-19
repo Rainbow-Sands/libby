@@ -96,6 +96,16 @@ test("a second 429 in a row holds the clip as busy, spending no attempt", async 
   expect(second).toMatchObject({ reason: "transcription_busy", providerId: "p1" });
 });
 
+test("a clip held for a busy provider waits before it downloads its audio", async () => {
+  respond(429, "Too many requests", { "retry-after": "60" });
+  await transcribeSegment(audioPath, ref, target).catch(() => {});
+  const fetches = vi.mocked(fetch).mock.calls.length;
+  const failure = await transcriptionModel("campaign-1").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+  expect(failure).toMatchObject({ reason: "transcription_busy" });
+  expect(vi.mocked(fetch).mock.calls.length).toBe(fetches);
+});
+
 test.each([
   ["seconds", "120", 120],
   ["an HTTP date", new Date(Date.now() + 90_000).toUTCString(), 90],

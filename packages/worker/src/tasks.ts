@@ -74,8 +74,8 @@ async function aiModel(job: keyof typeof JOB_LABELS, campaignId: string): Promis
 
 // What a request learned before it was sent: whether its provider is coming
 // back from an outage (see outage.ts) or has a busy row (see busy.ts), so an
-// answer ends either, and when it was sent, since only an answer to a request
-// sent after the last 429 ends a busy period.
+// answer ends either, and when it was sent, since answers to requests sent
+// before the provider became busy do not end it (busy.ts).
 export interface ServiceCheck {
   recovering: boolean;
   busy: boolean;
@@ -138,7 +138,11 @@ async function inferenceFailure(
       target,
       "recaps_unreachable",
       `${modelLabel(target)} is busy (429): ${error.message}`,
-      { retryAfter: error.responseHeaders?.["retry-after"], body: error.responseBody },
+      {
+        retryAfter: error.responseHeaders?.["retry-after"],
+        body: error.responseBody,
+        sentAt: check?.sentAt,
+      },
       error,
     );
     if (busy) return busy;
@@ -162,9 +166,11 @@ export async function transcriptionModel(campaignId: string): Promise<Transcript
       { cause: error },
     );
   }
-  // Whether the provider is busy is checked just before the audio is sent
-  // (transcribeSegment), so a clip let through takes its turn then.
+  // A clip held for a busy provider waits before it downloads its audio; one
+  // that may go takes its turn just before the audio is sent
+  // (transcribeSegment).
   const recovering = await checkAiService(target, "transcription_unreachable");
+  await checkBusy(target, "transcription_unreachable", { onlyIfHeld: true });
   return { ...target, endpoint, recovering };
 }
 
@@ -271,6 +277,7 @@ export async function transcribeSegment(
         const busy = await providerRejected(target, "transcription_unreachable", message, {
           retryAfter: res.headers.get("retry-after"),
           body: responseBody,
+          sentAt: check.sentAt,
         });
         if (busy) throw busy;
         throw new Error(message);

@@ -30,10 +30,12 @@ import { formatDuration } from "./outage.ts";
 //   answer ends the busy period. Every held job was given its own turn to
 //   wake, BUSY_RELEASE_SPACING_SECONDS apart, so once the provider has room
 //   the held work comes back staggered rather than all at once.
-// - A request sent after the last 429 that gets any other answer ends the
-//   busy period, logged once with how long it lasted. A request sent before
-//   it does not: a concurrency-limited server finishes old requests while it
-//   refuses new ones.
+// - Any answer but a 429 ends the busy period, logged once with how long it
+//   lasted, if its request was sent after the provider became busy (only
+//   released requests go then); for a lone strike, after that 429. Answers to
+//   older requests do not: a concurrency-limited server finishes old requests
+//   while it refuses new ones. Nor does a late 429 to an old request extend
+//   the hold.
 // - Work held longer than AI_OUTAGE_MAX_HOLD_HOURS, while the provider has
 //   been busy at least that long, fails as it would have without the hold
 //   (outage.ts's heldTooLong).
@@ -135,6 +137,8 @@ export function busyAfterRejection(
     error: string;
     now: number;
     retryAfterSeconds: number | null;
+    // When the refused request was sent; now when not given.
+    sentAt?: number;
   },
 ): { next: AiBusy; held: boolean; began: boolean } {
   const { now, retryAfterSeconds } = rejection;
@@ -163,8 +167,10 @@ export function busyAfterRejection(
     return { next, held: false, began: false };
   }
   // A 429 to a request let through after the hold ran out extends it, with a
-  // longer backoff; 429s to requests sent while it was still on do not.
-  const expired = !base?.busyUntil || base.busyUntil.getTime() <= now;
+  // longer backoff. 429s to requests sent before then do not, even when they
+  // arrive late: they say nothing about the provider since.
+  const sentAt = rejection.sentAt ?? now;
+  const expired = !base?.busyUntil || base.busyUntil.getTime() <= Math.min(sentAt, now);
   const holds = (base?.holds ?? 0) + (expired ? 1 : 0);
   // Only a Retry-After lengthens a hold that is still on.
   const busyUntil = expired
@@ -192,6 +198,14 @@ export type Release =
   // Wait this long, for the job's turn.
   | { pass: false; delaySeconds: number; heldSince: Date };
 
+// Whether the next request to this provider would be let through now.
+export function wouldRelease(current: AiBusy, now: number): boolean {
+  if (!current.heldSince) return true;
+  const busyUntil = current.busyUntil?.getTime() ?? now;
+  const releaseAt = current.releaseAt?.getTime() ?? busyUntil;
+  return now >= busyUntil && now >= releaseAt;
+}
+
 // Whether a request may go to a busy provider now, and the row after it.
 // Once the hold has run out, one request goes and releaseAt moves
 // RELEASE_ANSWER_SECONDS on, until its answer ends the busy period (the row
@@ -202,16 +216,16 @@ export function releaseFor(current: AiBusy, now: number): { next: AiBusy; releas
   if (!current.heldSince) return { next: current, release: { pass: true } };
   const spacing = BUSY_RELEASE_SPACING_SECONDS * 1000;
   const busyUntil = current.busyUntil?.getTime() ?? now;
-  const releaseAt = current.releaseAt?.getTime() ?? busyUntil;
-  if (now >= busyUntil && now >= releaseAt) {
+  if (wouldRelease(current, now)) {
     return {
       next: { ...current, releaseAt: new Date(now + RELEASE_ANSWER_SECONDS * 1000) },
       release: { pass: true },
     };
   }
   // Not after releaseAt: that is only how long the released request has to
-  // answer, and it usually answers much sooner.
-  const turn = Math.max(current.queuedUntil?.getTime() ?? 0, busyUntil, now);
+  // answer, and it usually answers much sooner. At least the spacing out,
+  // so jobs waiting on an open release wake one per turn, not every second.
+  const turn = Math.max(current.queuedUntil?.getTime() ?? 0, busyUntil, now + spacing);
   return {
     next: { ...current, queuedUntil: new Date(turn + spacing) },
     release: {
@@ -222,14 +236,18 @@ export function releaseFor(current: AiBusy, now: number): { next: AiBusy; releas
   };
 }
 
-// A request sent at `sentAt` got an answer other than 429. It ends the busy
-// period, or clears a strike, only if it was sent after the last 429.
+// A request sent at `sentAt` got an answer other than 429. It clears a strike
+// only if it was sent after the last 429. It ends a busy period if it was
+// sent after the period began: requests then go out only when let through,
+// and a slow one that answers after a later release was refused still shows
+// the provider taking work.
 export function busyAfterAnswer(
   current: AiBusy | null,
   sentAt: number,
 ): { next: AiBusy | null; ended: AiBusy | null } {
   if (!current) return { next: null, ended: null };
-  if (current.lastRejectedAt.getTime() > sentAt) return { next: current, ended: null };
+  const since = current.heldSince ?? current.lastRejectedAt;
+  if (since.getTime() > sentAt) return { next: current, ended: null };
   return { next: null, ended: current };
 }
 
@@ -259,10 +277,14 @@ function hold(
 // Called before work sends a request, after the outage check. Returns whether
 // the provider has a busy row (a strike, or a hold this request was let
 // through), so an answer to the request can clear it (aiServiceAnswered);
-// throws a hold when the request must wait its turn.
+// throws a hold when the request must wait its turn. With `onlyIfHeld`, it
+// only throws a hold when the request would be held, and leaves the release
+// for a later checkBusy right before the request, as a clip does before it
+// downloads its audio.
 export async function checkBusy(
   target: ResolvedAiModel,
   reason: AiOutageWaitReason,
+  options: { onlyIfHeld?: boolean } = {},
 ): Promise<boolean> {
   const busy = await getAiBusy(target.provider.id);
   if (!busy) return false;
@@ -285,6 +307,7 @@ export async function checkBusy(
     return false;
   }
   if (!busy.heldSince) return true;
+  if (options.onlyIfHeld && wouldRelease(busy, Date.now())) return true;
   const release = await updateAiBusy(details.providerId, (current) => {
     if (!current?.heldSince) return { next: current, result: { pass: true } as Release };
     const turn = releaseFor(current, Date.now());
@@ -301,7 +324,11 @@ export async function providerRejected(
   target: ResolvedAiModel,
   reason: AiOutageWaitReason,
   message: string,
-  response: { retryAfter: string | null | undefined; body: string | null | undefined },
+  response: {
+    retryAfter: string | null | undefined;
+    body: string | null | undefined;
+    sentAt?: Date;
+  },
   cause?: unknown,
 ): Promise<AiServiceUnavailableError | null> {
   if (quotaExhausted(response.body)) return null;
@@ -317,6 +344,7 @@ export async function providerRejected(
         error: message,
         now,
         retryAfterSeconds,
+        sentAt: response.sentAt?.getTime(),
       });
       if (!rejected.held) return { next: rejected.next, result: { began: false, release: null } };
       const turn = releaseFor(rejected.next, now);

@@ -169,6 +169,33 @@ describe("releaseFor", () => {
     expect(releaseFor(busy, at(15.4 + RELEASE_ANSWER_SECONDS)).release).toEqual({ pass: true });
   });
 
+  it("does not let a late 429 to a request sent before the hold extend it", () => {
+    // Busy until 15 s; at 20 s an old request, sent at 2 s, is refused.
+    const late = busyAfterRejection(held, {
+      providerId: "p1",
+      baseUrl: "http://gpu.local/v1",
+      error: "late 429",
+      now: at(20),
+      sentAt: at(2),
+      retryAfterSeconds: null,
+    }).next;
+    expect(late.holds).toBe(1);
+    expect(late.busyUntil).toEqual(new Date(at(15)));
+    expect(releaseFor(late, at(20)).release).toEqual({ pass: true });
+  });
+
+  it("wakes jobs waiting on an open release one turn apart, not every second", () => {
+    const open = releaseFor(held, at(15)).next;
+    const waits: number[] = [];
+    let busy = open;
+    for (const seconds of [16, 16, 16]) {
+      const turn = releaseFor(busy, at(seconds));
+      busy = turn.next;
+      if (!turn.release.pass) waits.push(turn.release.delaySeconds);
+    }
+    expect(waits).toEqual([5, 10, 15]);
+  });
+
   it("starts the turns again from a hold its released request extended", () => {
     const released = releaseFor(held, at(15)).next;
     const extended = reject(released, 15).next;
@@ -196,13 +223,27 @@ describe("staleBusy", () => {
 describe("busyAfterAnswer", () => {
   const busy = reject(reject(null, 0).next, 10).next;
 
-  it("ends the busy period for an answer to a request sent after the last 429", () => {
+  it("ends the busy period for an answer to a request sent since it began", () => {
     expect(busyAfterAnswer(busy, at(10))).toEqual({ next: null, ended: busy });
     expect(busyAfterAnswer(busy, at(30)).ended).toBe(busy);
   });
 
   it("keeps it for an answer to a request sent before", () => {
     expect(busyAfterAnswer(busy, at(9))).toEqual({ next: busy, ended: null });
+  });
+
+  it("ends it for a slow released request even after a later release was refused", () => {
+    // Released at 25 s; another goes at 145 s and is refused; the first
+    // answers at 200 s. The provider was taking work all along.
+    const refusedLater = reject(releaseFor(busy, at(145)).next, 145).next;
+    expect(refusedLater.lastRejectedAt).toEqual(new Date(at(145)));
+    expect(busyAfterAnswer(refusedLater, at(25)).ended).toBe(refusedLater);
+  });
+
+  it("needs a strike's answer to come from a request sent after it", () => {
+    const strike = reject(null, 10).next;
+    expect(busyAfterAnswer(strike, at(9)).ended).toBeNull();
+    expect(busyAfterAnswer(strike, at(10)).ended).toBe(strike);
   });
 
   it("does nothing without a busy row", () => {

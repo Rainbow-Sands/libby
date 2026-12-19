@@ -41,7 +41,7 @@ describe("sessionWaitNotice", () => {
       "Libby's AI service is busy right now. She'll pick this back up as soon as it's free.",
     );
     expect(sessionWaitNotice("recaps_busy", "done")).toBe(
-      sessionWaitNotice("recaps_busy", "summarizing"),
+      "Libby's AI service is busy right now. She'll add this session to the world as soon as it's free.",
     );
     expect(sessionWaitNotice("transcription_busy", "transcribing")).toBe(
       "Libby's transcription service is busy right now. She'll pick this back up as soon as it's free.",
