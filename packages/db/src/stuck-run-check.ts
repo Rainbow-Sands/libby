@@ -77,26 +77,70 @@ export function runJobAliveSql(): SQL {
         end)`;
 }
 
-// A session still recording or closing this long after it started has lost
-// its bot: /stop or an empty channel ends a recording well before this.
+// A session still closing this long after it started has lost its bot:
+// closing takes the bot seconds, or minutes while it saves the last clips.
 export const STUCK_RECORDING_MS = 12 * 60 * 60 * 1000;
+
+// A session still recording is judged by evidence, not age: a game can run
+// all night. While the bot holds a recording and is in voice it beats about
+// once a minute (sessions.last_heartbeat_at, recordRecordingHeartbeat), and
+// every clip it hears is registered the moment it starts. A recording with
+// neither for this long has stopped reaching Libby: the bot crashed and has
+// not come back, or lost the session without closing it. However long a
+// recording runs, one the bot still holds keeps beating and is never stalled.
+// RECORDING_STALL_MINUTES changes it; at least 5 minutes, so a missed beat or
+// two, or a restart for a deploy, never reads as a stall.
+export const DEFAULT_RECORDING_STALL_MINUTES = 30;
+export const MIN_RECORDING_STALL_MINUTES = 5;
+
+export function recordingStallMs(): number {
+  const value = process.env.RECORDING_STALL_MINUTES?.trim();
+  if (!value) return DEFAULT_RECORDING_STALL_MINUTES * 60_000;
+  const minutes = Number(value);
+  if (!Number.isFinite(minutes) || minutes < MIN_RECORDING_STALL_MINUTES) {
+    throw new Error(
+      `RECORDING_STALL_MINUTES must be a number of minutes, at least ${MIN_RECORDING_STALL_MINUTES}`,
+    );
+  }
+  return minutes * 60_000;
+}
+
+// When the recording in scope as sessions last showed it was alive: when it
+// started, the bot's last heartbeat, or the newest clip it registered (a
+// clip's created_at, not updated_at, which transcription moves later).
+// Reads the session's clips by its primary key.
+export function recordingActivitySql(): SQL {
+  const s = sessions;
+  const seg = sessionSegments;
+  return sql`greatest(${s.startedAt}::timestamptz, ${s.lastHeartbeatAt}, (
+          select max(${seg.createdAt})::timestamptz from ${seg} where ${seg.sessionId} = ${s.id}
+        ))`;
+}
+
+// Whether the session in scope as sessions is recording but nothing has shown
+// it alive (recordingActivitySql) for recordingStallMs(). It goes back to
+// recording by itself once a clip or a heartbeat arrives.
+export function stalledRecordingSql(): SQL {
+  return sql`(${sessions.status} = 'recording'
+        and ${recordingActivitySql()} < now() - make_interval(secs => ${recordingStallMs() / 1000}))`;
+}
 
 // Whether the session in scope as sessions has stopped, as far as can be told
 // without pg-boss's job table, by the failures page's rules:
 // - 'stuck': its active run is quiet (quietActiveRunSql) and nothing but a
-//   lost job could explain it, or the session is still closing
-//   STUCK_RECORDING_MS after it started;
+//   lost job could explain it, the session is still closing
+//   STUCK_RECORDING_MS after it started, or it is recording and has stalled
+//   (stalledRecordingSql);
 // - 'check': its active run is quiet but speaker detection or a hold may
 //   still have a live job (runJobAliveSql), for runsWithoutLiveJob to say;
 // - null: it is moving, finished, or failed.
-// A session still recording that long is stuck on the failures page too, but
-// players see it as recording: the bot, not Libby's processing, has it.
 // Reads the run's clips only for a session with an active run.
 export function stallSql(): SQL<"stuck" | "check" | null> {
   const s = sessions;
   const r = processingRuns;
   return sql<"stuck" | "check" | null>`case
       when ${s.activeRunId} is null then null
+      when ${s.status} = 'recording' then case when ${stalledRecordingSql()} then 'stuck' end
       when ${s.status} = 'closing' then case
         when ${s.startedAt} < now() - make_interval(secs => ${STUCK_RECORDING_MS / 1000})
           then 'stuck' end

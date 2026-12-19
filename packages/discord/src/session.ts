@@ -1,6 +1,6 @@
 import type { Client, VoiceBasedChannel } from "discord.js";
 import { EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
-import { getProcessingRun } from "@rainbot/db";
+import { getProcessingRun, recordRecordingHeartbeat } from "@rainbot/db";
 import prism from "prism-media";
 import { mkdirSync } from "fs";
 import { rm } from "node:fs/promises";
@@ -14,6 +14,7 @@ import {
 } from "./recording.ts";
 import { createSessionEnder } from "./session-end.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
+import { startRecordingHeartbeat } from "./recording-heartbeat.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder } from "./clip-encoder.ts";
 import { OpusGapFiller } from "./gap-filler.ts";
@@ -243,6 +244,7 @@ export function attachRecordingSession(
     stopping = true;
     channelWatch.stop();
     stopSupervising();
+    stopHeartbeat();
     connection.receiver.speaking.off("start", speakingStartHandler);
   };
   const ender = createSessionEnder({
@@ -432,6 +434,20 @@ export function attachRecordingSession(
       await channel.send({ content: message, allowedMentions: { parse: [] } });
     }
   };
+
+  // Tells Postgres the recording is alive while the bot is in voice, so a
+  // long session is never taken for a lost one (stalledRecordingSql). A
+  // session closed elsewhere meanwhile is ended here too.
+  const stopHeartbeat = startRecordingHeartbeat({
+    label: `${guildId}:${sessionId}`,
+    inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
+    beat: () => recordRecordingHeartbeat(sessionId, runId),
+    onSessionGone: () => {
+      endSession().catch((err: unknown) =>
+        console.error("[session] closed-session end error:", err),
+      );
+    },
+  });
 
   // Started last: a connection that is already gone ends the session at once.
   const stopSupervising = superviseVoiceConnection(connection, `${guildId}:${sessionId}`, {

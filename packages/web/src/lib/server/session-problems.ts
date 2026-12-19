@@ -142,8 +142,13 @@ function problemReason(
       return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.`;
     }
     case "stuck":
-      if (problem.step === "recording" || problem.step === "closing") {
-        return `Libby has been ${problem.step === "recording" ? "recording" : "closing"} this session for ${sinceLabel(problem.at, now)}. The Discord bot may have lost it.`;
+      // Listed only once no clip and no bot heartbeat has arrived for a
+      // while; `at` is the last of them.
+      if (problem.step === "recording") {
+        return `Libby hasn't heard from this recording for ${sinceLabel(problem.at, now)}: no new clip and no heartbeat from the Discord bot. The bot may have crashed or lost it.`;
+      }
+      if (problem.step === "closing") {
+        return `Libby has been closing this session for ${sinceLabel(problem.at, now)}. The Discord bot may have lost it.`;
       }
       // Listed only once no speaker-detection job is left alive: a long
       // recording that is still being read is not stuck.
@@ -167,7 +172,7 @@ function stuckRetry(problem: SessionProblem, title: string): ProblemRetry {
       formAction: "?/stopRecording",
       fields,
       label: "Stop and process what was saved",
-      confirm: `Stop recording "${title}" and write its transcript and recap from the clips already saved? Clips that never finished saving become gaps.`,
+      confirm: `Stop recording "${title}" and write its transcript and recap from the clips already saved? Clips that never finished saving become gaps. This is refused if the Discord bot has sent a clip or a heartbeat since.`,
     };
   }
   return {

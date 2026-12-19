@@ -314,6 +314,11 @@ export const sessions = pgTable(
     // Set once someone confirms who each detected speaker is. A room
     // recording waits for it before its transcript is aggregated.
     speakersConfirmedAt: timestamp("speakers_confirmed_at", { withTimezone: true }),
+    // The Discord bot's last sign of life for a recording it holds: set about
+    // once a minute while it is in voice (recordRecordingHeartbeat). With the
+    // clips it registers, it tells a long recording from a lost one
+    // (stalledRecordingSql). Null until the first beat.
+    lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
   },
   (t) => [
     index("sessions_guild_status_idx").on(t.guildId, t.status),

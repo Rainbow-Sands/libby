@@ -285,6 +285,25 @@ export async function markSegmentDiscarded(
     );
 }
 
+// The bot's sign of life for a recording it holds and is in voice for,
+// sent about once a minute (see stalledRecordingSql). False when the session
+// is no longer recording under this run: closed, or stopped from the admin
+// failures page while the bot was away, so the bot ends its side too.
+export async function recordRecordingHeartbeat(sessionId: string, runId: string): Promise<boolean> {
+  const rows = await db
+    .update(sessions)
+    .set({ lastHeartbeatAt: sql`now()` })
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.activeRunId, runId),
+        eq(sessions.status, "recording"),
+      ),
+    )
+    .returning({ id: sessions.id });
+  return rows.length > 0;
+}
+
 export async function beginClosingSession(sessionId: string, runId: string): Promise<void> {
   await db
     .update(sessions)

@@ -24,6 +24,7 @@ const db = vi.hoisted(() => ({
   restartStuckRun: vi.fn(),
   restartStuckWorldUpdate: vi.fn(),
   stopLostRecording: vi.fn(),
+  recordingStallMs: vi.fn(() => 30 * 60_000),
 }));
 const worker = vi.hoisted(() => ({ requestWorldUpdateRetry: vi.fn() }));
 

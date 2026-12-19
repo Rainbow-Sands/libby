@@ -179,6 +179,14 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   Every way of ending stops the watch, which clears the timer. The channel is
   also checked once on attach, so a session resumed into an empty channel
   still ends.
+- While a recording is attached and its voice connection is Ready, the bot
+  beats once a minute (`recording-heartbeat.ts`, `recordRecordingHeartbeat`
+  in `@rainbot/db`), which with the clips it registers tells a long session
+  from a lost one (`stalledRecordingSql`). Every way of ending or suspending
+  stops it (`stopListening`). A failed beat is logged and retried next
+  minute; a beat answered false (the session was closed elsewhere, such as
+  "Stop and process what was saved" on `/admin/failures` while the bot was
+  away) ends the bot's side through the normal shutdown.
 - The transcript speaker label is the **account username** resolved from the
   guild member cache (`session.ts`), falling back to the user id. It is joined to
   campaign members by `userId` downstream, so keep the id flowing through.

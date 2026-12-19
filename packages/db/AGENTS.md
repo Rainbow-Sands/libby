@@ -22,6 +22,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `queries.ts` — read queries used by web and workers.
   `getCampaignAccess` resolves admin/member access in one database query.
 - `recording.ts` — recording lifecycle, clip registration, and crash recovery.
+  `recordRecordingHeartbeat` is the bot's once-a-minute sign of life for a
+  recording it holds (`sessions.last_heartbeat_at`); it answers false once
+  the session no longer records under that run, and the bot then ends its
+  side.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
@@ -133,8 +137,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   nothing else of hers; pruned after 30 days whenever answers are recorded.
 - `session-problems.ts` — the admin failures page's one query over every
   campaign: failed sessions, finished sessions with transcript gaps, and stuck
-  runs (no change for `STUCK_PROCESSING_MS`, or still recording
-  `STUCK_RECORDING_MS` after starting; a run held for the AI settings, an
+  runs (no change for `STUCK_PROCESSING_MS`, still closing
+  `STUCK_RECORDING_MS` after starting, or a stalled recording,
+  `stalledRecordingSql`; a run held for the AI settings, an
   AI service outage or a busy provider is not stuck while pg-boss has a live
   job to wake it, but is once that job was lost; a stalled regeneration of a finished
   session is, though the session stays `done`; a room recording still
@@ -177,15 +182,21 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   plans read the job table once at most.
 - `stuck-run-check.ts` — the one rule for when a session's active run is
   stuck (`STUCK_PROCESSING_MS`, `STUCK_RECORDING_MS`, `runActivitySql`,
-  `quietActiveRunSql`, `runJobAliveSql`), used by `problemsQuery`,
+  `quietActiveRunSql`, `runJobAliveSql`), and for when a recording has
+  stalled (`stalledRecordingSql`: status `recording`, and nothing has shown
+  it alive for `recordingStallMs()`, `RECORDING_STALL_MINUTES`, 30 by
+  default: `recordingActivitySql` is the latest of its start, the bot's
+  `sessions.last_heartbeat_at` and its newest clip's `created_at`; judged by
+  evidence, never by age, so a long session the bot still beats for is never
+  stalled, and one goes back to recording as soon as a clip or heartbeat
+  arrives), used by `problemsQuery`,
   `restartStuckRun` and the pages players and DMs see, plus
   `readWithoutJit`. `getCampaignDetail`, `getSessionDetail` and
   `getSessionProgress` read `stallSql` with the session (no job table) and
   pass the rows through `withStalls`, which gives each a `stalled` flag
   matching the failures page's stuck list. A quiet run with no hold is
   stalled outright, as is a session still closing `STUCK_RECORDING_MS`
-  after it started (one still recording that long is left to the
-  recording page). A quiet run that is held or finding speakers costs one
+  after it started and a stalled recording (`stalledRecordingSql`). A quiet run that is held or finding speakers costs one
   batched `runsWithoutLiveJob` read of the job table (JIT off), and is
   stalled when no job is live. A stalled session's `waitingFor` is null:
   nothing picks it back up until it is restarted. Pages with no such run
@@ -223,9 +234,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   the same way, checked against the detection queues
   (`SPEAKER_DETECTION_QUEUES`), after cancelling its old jobs whose worker
   stopped beating (`cancelUnfinishedRunJobs`), so one can't come back and
-  run beside the new one. `stopLostRecording` closes a session still recording
-  `STUCK_RECORDING_MS` after it started, refused while any clip changed in
-  the last `STUCK_PROCESSING_MS`, and starts processing what was saved.
+  run beside the new one. `stopLostRecording` closes a stalled recording
+  (or a session still closing `STUCK_RECORDING_MS` after it started, with no
+  clip changed in the last `STUCK_PROCESSING_MS`) and starts processing what
+  was saved. It locks the session row first, then reads the evidence again
+  in a statement of its own, so a heartbeat or clip that committed meanwhile
+  makes it refuse (`still-recording`); a second click finds it `moved`.
   A run held for the AI settings, an AI service outage or a busy provider is
   restarted only once its job was lost, and keeps its wait (`waiting_for`,
   `waiting_since`), so the worker's give-up clock (`heldTooLong`) still

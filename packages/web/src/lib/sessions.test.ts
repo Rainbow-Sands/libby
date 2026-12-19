@@ -2,6 +2,7 @@ import { AI_WAIT_REASONS, SESSION_STATUSES } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
 import {
   SESSION_STATUS_LABELS,
+  STALLED_RECORDING_NOTE,
   STALLED_SUMMARY,
   WORLD_STALLED_LABEL,
   WORLD_STALLED_NOTE,
@@ -657,14 +658,39 @@ describe("a stalled session", () => {
     ).toMatchObject({ phase: "processing", label: "Transcribing" });
   });
 
-  it("leaves failed, recording and finished sessions as they are", () => {
+  it("leaves failed and finished sessions as they are", () => {
     expect(sessionState({ status: "failed", waitingFor: null, stalled: true }).phase).toBe(
       "failed",
     );
-    expect(sessionState({ status: "recording", waitingFor: null, stalled: true }).phase).toBe(
-      "recording",
-    );
     expect(sessionState({ status: "done", waitingFor: null, stalled: true }).phase).toBe("done");
+  });
+
+  it("says Libby stopped hearing a stalled recording, and is looking into it", () => {
+    expect(
+      sessionState({ status: "recording", waitingFor: "transcription_busy", stalled: true }),
+    ).toEqual({
+      phase: "stalled",
+      label: "Stalled",
+      note: "Libby stopped hearing this session partway through. Libby is aware of this and looking into it.",
+      holdNotice: null,
+    });
+    expect(STALLED_RECORDING_NOTE).not.toMatch(
+      /pick|back up|soon|minute|hour|retry|try again|notif/i,
+    );
+  });
+
+  it("stops listening for a stalled recording, and goes back to recording once it moves", () => {
+    const input = { status: "recording", waitingFor: null, stalled: true } as const;
+    expect(transcriptNote(input, false)).toEqual({
+      text: "This session has no transcript yet.",
+      listening: false,
+    });
+    expect(transcriptNote(input, true)).toBeNull();
+    expect(sessionState({ ...input, stalled: false })).toMatchObject({
+      phase: "recording",
+      label: "Recording",
+    });
+    expect(transcriptNote({ ...input, stalled: false }, true)?.listening).toBe(true);
   });
 
   it("says the transcript has none yet, and nothing under lines", () => {

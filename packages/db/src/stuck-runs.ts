@@ -27,7 +27,7 @@ import {
   worldNeedsRecapSql,
   worldWaitingSql,
 } from "./session-problems.ts";
-import { runActivitySql } from "./stuck-run-check.ts";
+import { runActivitySql, stalledRecordingSql } from "./stuck-run-check.ts";
 import { waitingTracks } from "./tracks.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
@@ -385,26 +385,46 @@ async function restartWorldHead(
 
 export type LostRecordingStop =
   | { kind: "stopped" }
-  // The session is no longer recording, or belongs to another run now.
+  // The session is no longer recording or closing, or belongs to another run
+  // now (already stopped: a second click), or is closing but not long enough
+  // to be stuck.
   | { kind: "moved" }
-  // A clip was registered or saved within STUCK_PROCESSING_MS: the bot may
-  // still be recording it.
+  // The bot showed the recording alive within recordingStallMs() (a clip or
+  // a heartbeat), or a closing session saved a clip within
+  // STUCK_PROCESSING_MS: it may still be recording, so it is left running.
   | { kind: "still-recording" };
 
 // Closes a recording the bot lost and processes the clips it saved, the same
 // way the bot closes one (`beginClosingSession` then `finishClosingSession`).
-// Only a session still recording or closing STUCK_RECORDING_MS after it
-// started, with no clip activity for STUCK_PROCESSING_MS, can be stopped: a
-// bot still in voice registers clips while anyone talks. Clips whose audio
-// never finished saving become gaps. If the bot is in fact still connected,
-// its next clip is refused (the session no longer accepts clips) and its own
-// /stop finds the session closed and changes nothing.
+// Only a stalled recording (stalledRecordingSql: no clip and no heartbeat for
+// recordingStallMs()) or a session still closing STUCK_RECORDING_MS after it
+// started, with no clip activity for STUCK_PROCESSING_MS, can be stopped. The
+// evidence is read again after the session row is locked, in a statement of
+// its own, so it sees a heartbeat or clip committed while the lock was
+// awaited: a bot still in voice is never cut off. Clips whose audio never
+// finished saving become gaps. If the bot comes back afterwards, its
+// heartbeat and clips are refused (the session no longer records), the
+// refused heartbeat ends its side of the recording, and its /stop finds the
+// session closed and changes nothing.
 export async function stopLostRecording(runId: string): Promise<LostRecordingStop> {
   await startJobQueue();
   return db.transaction(async (tx): Promise<LostRecordingStop> => {
+    // The lock holds off the bot's heartbeat and clip registration (which
+    // takes a share lock on the session) until this commits.
+    const [locked] = await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(
+        and(eq(sessions.activeRunId, runId), inArray(sessions.status, ["recording", "closing"])),
+      )
+      .for("update");
+    if (!locked) return { kind: "moved" };
     const [session] = await tx
       .select({
         id: sessions.id,
+        status: sessions.status,
+        stalled: sql<boolean>`${stalledRecordingSql()}`,
+        oldEnough: sql<boolean>`${sessions.startedAt} < now() - make_interval(secs => ${STUCK_RECORDING_MS / 1000})`,
         recentClips: sql<boolean>`exists (
           select 1 from ${sessionSegments}
           where ${sessionSegments.sessionId} = ${sessions.id}
@@ -412,16 +432,13 @@ export async function stopLostRecording(runId: string): Promise<LostRecordingSto
         )`,
       })
       .from(sessions)
-      .where(
-        and(
-          eq(sessions.activeRunId, runId),
-          inArray(sessions.status, ["recording", "closing"]),
-          sql`${sessions.startedAt} < now() - make_interval(secs => ${STUCK_RECORDING_MS / 1000})`,
-        ),
-      )
-      .for("update");
+      .where(eq(sessions.id, locked.id));
     if (!session) return { kind: "moved" };
-    if (session.recentClips) return { kind: "still-recording" };
+    if (session.status === "recording" && !session.stalled) return { kind: "still-recording" };
+    if (session.status === "closing") {
+      if (!session.oldEnough) return { kind: "moved" };
+      if (session.recentClips) return { kind: "still-recording" };
+    }
 
     const now = new Date();
     await tx

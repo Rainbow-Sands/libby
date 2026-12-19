@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { EndBehaviorType } from "@discordjs/voice";
+import { EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
 import type { Client, VoiceBasedChannel } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -22,7 +22,7 @@ const worker = vi.hoisted(() => ({
   beginSessionShutdown: vi.fn(),
   finishSessionShutdown: vi.fn(),
 }));
-const db = vi.hoisted(() => ({ getProcessingRun: vi.fn() }));
+const db = vi.hoisted(() => ({ getProcessingRun: vi.fn(), recordRecordingHeartbeat: vi.fn() }));
 const clipFiles = vi.hoisted(() => ({
   hasMeaningfulAudio: vi.fn(),
   saveUnsavedClips: vi.fn(),
@@ -234,6 +234,7 @@ beforeEach(() => {
     events.push("removed saved clips");
   });
   db.getProcessingRun.mockResolvedValue({ notificationChannelId: "text-1" });
+  db.recordRecordingHeartbeat.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -782,5 +783,92 @@ describe("suspending a session for a process shutdown", () => {
     expect(events.slice(-2)).toEqual(["removed saved clips", "suspend settled"]);
     expect(worker.beginSessionShutdown).toHaveBeenCalledOnce();
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the recording heartbeat", () => {
+  const MINUTE = 60_000;
+
+  it("beats on attach and every minute while the bot is in voice", async () => {
+    attach();
+    await settle();
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(1);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledWith(SESSION, RUN);
+
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(4);
+  });
+
+  it("sends no beat while the voice connection is not ready", async () => {
+    const { connection } = attach();
+    await settle();
+    db.recordRecordingHeartbeat.mockClear();
+
+    connection.state = { status: VoiceConnectionStatus.Signalling };
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(db.recordRecordingHeartbeat).not.toHaveBeenCalled();
+
+    // Reconnected: it beats again.
+    connection.state = { status: VoiceConnectionStatus.Ready };
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops beating once the session ends or is suspended", async () => {
+    const first = attach();
+    await settle();
+    await first.session.end();
+    db.recordRecordingHeartbeat.mockClear();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(db.recordRecordingHeartbeat).not.toHaveBeenCalled();
+
+    const second = attach();
+    await settle();
+    await second.session.suspend();
+    db.recordRecordingHeartbeat.mockClear();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(db.recordRecordingHeartbeat).not.toHaveBeenCalled();
+  });
+
+  it("keeps recording through a failed beat and tries again next minute", async () => {
+    db.recordRecordingHeartbeat.mockRejectedValueOnce(new Error("database down"));
+    attach();
+    await settle();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+    expect(getActiveSession(GUILD)).not.toBeNull();
+  });
+
+  it("ends its side when the session was stopped elsewhere, keeping the clip in progress", async () => {
+    const { receiver, connection } = attach();
+    await settle();
+    receiver.speak("alice", packet("still talking"));
+    await settle();
+    events.length = 0;
+
+    // Stopped from the admin failures page while the bot was away.
+    db.recordRecordingHeartbeat.mockResolvedValue(false);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await settle();
+
+    expect(events).toEqual([
+      "stopped watching",
+      "stopped supervising",
+      "began shutdown",
+      "clip input ended",
+      "uploaded alice",
+      "left voice",
+      "saved leftover clips",
+      "finished shutdown",
+      "removed saved clips",
+    ]);
+    expect(connection.destroyCount).toBe(1);
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(notice.closeRecordingNotice).toHaveBeenCalledOnce();
+    db.recordRecordingHeartbeat.mockClear();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(db.recordRecordingHeartbeat).not.toHaveBeenCalled();
   });
 });
