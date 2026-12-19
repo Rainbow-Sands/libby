@@ -1,5 +1,5 @@
-import { cleanContent, MessageType, type Message } from "discord.js";
-import { getGuildChatCampaigns } from "@rainbot/db";
+import { cleanContent, type Message } from "discord.js";
+import { getGuildChatCampaigns, isAskAnswer, recordAskAnswers } from "@rainbot/db";
 import { answerCampaignQuestion } from "@rainbot/worker/chat";
 import { WEB_URL } from "../env.ts";
 import {
@@ -9,7 +9,6 @@ import {
   splitReply,
   stripBotMention,
   type ChainMessage,
-  type RepliedMessage,
 } from "./rules.ts";
 
 // How many earlier messages of a reply chain Libby reads.
@@ -23,15 +22,24 @@ const TYPING_INTERVAL_MS = 8000;
 export async function handleAskMessage(message: Message): Promise<void> {
   const bot = message.client.user;
   if (!message.inGuild() || !bot) return;
-  const trigger = askTrigger(
+  const repliedToId = message.reference?.messageId;
+  const repliedToAuthorId = message.mentions.repliedUser?.id;
+  const trigger = await askTrigger(
     {
       authorId: message.author.id,
       authorIsBot: message.author.bot || message.system || Boolean(message.webhookId),
       content: message.content,
-      repliedTo: await repliedMessage(message, bot.id),
+      repliedTo:
+        repliedToId && repliedToAuthorId
+          ? { messageId: repliedToId, authorId: repliedToAuthorId }
+          : null,
     },
     bot.id,
-  );
+    isAskAnswer,
+  ).catch((error: unknown) => {
+    console.error("[ask] couldn't tell whether a message asks Libby:", error);
+    return null;
+  });
   if (!trigger || !message.channel.isSendable()) return;
   const channel = message.channel;
 
@@ -69,10 +77,12 @@ export async function handleAskMessage(message: Message): Promise<void> {
     const chain = await readChain(message, bot.id);
     const conversation = chainToConversation(chain, bot.id);
     if (conversation.at(-1)?.role !== "user" || !chain.at(-1)?.text) {
-      await reply(
+      // An invitation to ask, so a reply to it is the question.
+      const prompt = await reply(
         message,
         `Yes? Ask me anything about **${campaign.name}** and I'll look it up in the stacks.`,
       );
+      await rememberAnswers([prompt]);
       return;
     }
 
@@ -86,10 +96,15 @@ export async function handleAskMessage(message: Message): Promise<void> {
     clearInterval(typing);
     typing = undefined;
 
+    // Only a real answer invites a follow-up; a reply to a refusal (no model,
+    // too many questions) isn't a new question.
+    const sent: Message[] = [];
     let previous: Message = message;
     for (const part of splitReply(answer.ok ? answer.text : answer.message)) {
       previous = await reply(previous, part, previous === message);
+      sent.push(previous);
     }
+    if (answer.ok) await rememberAnswers(sent);
   } catch (error) {
     console.error("[ask] failed to answer a message:", error);
     await reply(
@@ -103,14 +118,12 @@ export async function handleAskMessage(message: Message): Promise<void> {
   }
 }
 
-// The message this one replies to, when it is Libby's. Only then does it
-// matter whether it was one of her answers, so other replies cost no fetch.
-// Discord sends the replied-to message along, so the fetch is usually cached.
-async function repliedMessage(message: Message, botId: string): Promise<RepliedMessage | null> {
-  if (!message.reference?.messageId || message.mentions.repliedUser?.id !== botId) return null;
-  const parent = await message.fetchReference().catch(() => null);
-  if (!parent) return null;
-  return { authorId: parent.author.id, isReply: parent.type === MessageType.Reply };
+// Records sent answers so replies to them are follow-up questions, even after
+// a restart. The answer is already out, so a failure only costs follow-ups.
+async function rememberAnswers(messages: Message[]): Promise<void> {
+  await recordAskAnswers(messages.map((sent) => sent.id)).catch((error: unknown) => {
+    console.error("[ask] couldn't record an answer for follow-up replies:", error);
+  });
 }
 
 // Replies never ping anyone but, for the first part, the asker.

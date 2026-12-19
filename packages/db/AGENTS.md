@@ -33,6 +33,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   the probing rules. `listAiSettingsWaits` (`queries.ts`) lists every held
   session, settings waits and outages alike, and feeds the admin failures
   page.
+- `discord-ask-answers.ts` — the Discord message ids of Libby's Ask Libby
+  answers (`discord_ask_answers`), so the bot answers replies to them and
+  nothing else of hers; pruned after 30 days whenever answers are recorded.
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the

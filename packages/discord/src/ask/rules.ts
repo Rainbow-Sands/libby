@@ -11,13 +11,8 @@ export interface TriggerMessage {
 }
 
 export interface RepliedMessage {
+  messageId: string;
   authorId: string;
-  // Whether that message is itself a Discord reply. Libby sends her Ask Libby
-  // answers, and nothing else, as replies: reminders, session links, voice
-  // notices and slash command responses are plain messages. So a bot message
-  // that is a reply is one of her answers, and that holds across restarts
-  // without keeping any record of them.
-  isReply: boolean;
 }
 
 export type AskTrigger = "mention" | "reply";
@@ -27,15 +22,21 @@ function mentionPattern(botId: string): RegExp {
 }
 
 // Libby answers only when someone means to talk to her: an explicit mention of
-// the bot user, or a reply to one of her Ask Libby answers. A reply to her
-// other messages ("can't make it" to a reminder, "thanks!" to a recap link)
-// isn't a question. @everyone, @here, role mentions and her name in plain text
-// don't count, and bots (her included) are never answered.
-export function askTrigger(message: TriggerMessage, botId: string): AskTrigger | null {
+// the bot user, or a reply to one of her Ask Libby answers, which the handler
+// records as it sends them (isAskAnswer looks one up). A reply to anything
+// else of hers ("can't make it" to a reminder, "thanks!" to a recap link or a
+// refusal) isn't a question. @everyone, @here, role mentions and her name in
+// plain text don't count, and bots (her included) are never answered. The
+// lookup runs only for a reply to her that doesn't mention her.
+export async function askTrigger(
+  message: TriggerMessage,
+  botId: string,
+  isAskAnswer: (messageId: string) => Promise<boolean>,
+): Promise<AskTrigger | null> {
   if (message.authorIsBot || message.authorId === botId) return null;
   if (mentionPattern(botId).test(message.content)) return "mention";
-  if (message.repliedTo?.authorId === botId && message.repliedTo.isReply) return "reply";
-  return null;
+  if (message.repliedTo?.authorId !== botId) return null;
+  return (await isAskAnswer(message.repliedTo.messageId)) ? "reply" : null;
 }
 
 // The question without the mention that asked for Libby.
