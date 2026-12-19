@@ -9,29 +9,64 @@ export interface SegmentProcessingState {
 
 export type TranscriptionBarrier = "ready" | "waiting" | "failed";
 
+// A clip that will never be transcribed in this run: its audio was never
+// saved, or Whisper gave up on it. It is a gap in the transcript.
+export function isTranscriptGap(runId: string, segment: SegmentProcessingState): boolean {
+  return (
+    segment.audioStatus === "failed" ||
+    (segment.audioStatus === "ready" &&
+      segment.transcriptionRunId === runId &&
+      segment.transcriptionStatus === "failed")
+  );
+}
+
+// "ready" once every clip is terminal. Failed clips are gaps and do not stop
+// the recap; the run only fails when clips failed and none were transcribed,
+// since there is then nothing to recap.
 export function evaluateTranscriptionBarrier(
   runId: string,
   segments: SegmentProcessingState[],
 ): TranscriptionBarrier {
-  if (
-    segments.some(
-      (segment) =>
-        segment.audioStatus === "failed" ||
-        (segment.audioStatus === "ready" &&
-          segment.transcriptionRunId === runId &&
-          segment.transcriptionStatus === "failed"),
-    )
-  ) {
-    return "failed";
+  let gaps = 0;
+  let completed = 0;
+  for (const segment of segments) {
+    if (isTranscriptGap(runId, segment)) {
+      gaps++;
+    } else if (segment.audioStatus === "recording") {
+      return "waiting";
+    } else if (segment.audioStatus === "ready") {
+      if (segment.transcriptionRunId !== runId || segment.transcriptionStatus !== "completed") {
+        return "waiting";
+      }
+      completed++;
+    }
   }
+  return gaps > 0 && completed === 0 ? "failed" : "ready";
+}
 
-  const unfinished = segments.some(
-    (segment) =>
-      segment.audioStatus === "recording" ||
-      (segment.audioStatus === "ready" &&
-        (segment.transcriptionRunId !== runId || segment.transcriptionStatus !== "completed")),
-  );
-  return unfinished ? "waiting" : "ready";
+export interface TranscriptGapClip {
+  recordedAt: string;
+  endedAt: string | null;
+}
+
+export interface TranscriptGapSummary {
+  clips: number;
+  // Seconds of audio lost, summed over the clips whose length is known.
+  seconds: number;
+  // Clips recorded before clip lengths were kept, whose length is unknown.
+  unknownLength: number;
+}
+
+export function summarizeTranscriptGaps(clips: TranscriptGapClip[]): TranscriptGapSummary {
+  let seconds = 0;
+  let unknownLength = 0;
+  for (const clip of clips) {
+    const start = Date.parse(clip.recordedAt);
+    const end = clip.endedAt ? Date.parse(clip.endedAt) : Number.NaN;
+    if (Number.isNaN(start) || Number.isNaN(end) || end < start) unknownLength++;
+    else seconds += (end - start) / 1000;
+  }
+  return { clips: clips.length, seconds: Math.round(seconds), unknownLength };
 }
 
 // The job that tells Discord a run failed gets an id derived from the run, so

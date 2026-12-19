@@ -54,6 +54,7 @@ export {
   transcriptTableStats,
   transcriptTimeline,
   type Transcript,
+  type TranscriptGap,
   type TranscriptLine,
   type TranscriptLinePage,
   type TranscriptLineQuery,
@@ -150,9 +151,12 @@ export {
   claimSegmentForTranscription,
   claimAggregationIfReady,
   completeSegmentTranscription,
+  canFinishWithGaps,
   countFailedTranscriptions,
   failSegmentTranscription,
   getAudioSegmentRefs,
+  getTranscriptGapSummary,
+  getTranscriptGaps,
   getTranscriptSegments,
   listTranscribedSegments,
   startFailedTranscriptionRetry,
@@ -160,6 +164,11 @@ export {
   type SegmentForTranscription,
   type TranscribedSegments,
 } from "./transcription.ts";
+export {
+  summarizeTranscriptGaps,
+  type TranscriptGapClip,
+  type TranscriptGapSummary,
+} from "./processing-state.ts";
 export {
   completeProcessingRun,
   failProcessingRun,

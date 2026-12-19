@@ -33,6 +33,8 @@ import {
 } from "@rainbot/worker";
 
 const FRAME_SIZE = 960; // 20ms at 48kHz — Discord's standard Opus frame duration
+// A clip ends after this long without packets from its speaker.
+const CLIP_END_SILENCE_MS = 2000;
 // One 20ms frame of silence, substituted for a packet the decoder couldn't
 // parse so a single bad packet doesn't leave an audible gap or resync issue.
 const SILENT_FRAME = Buffer.alloc(FRAME_SIZE * CHANNELS * 2);
@@ -46,13 +48,13 @@ function startActivation(
   sessionDir: string,
   ref: SegmentRef,
   connection: RecordingVoiceConnection,
-  onDone: () => Promise<void>,
+  onDone: (endedAt: string) => Promise<void>,
   onDiscard: (reason: string) => Promise<void>,
 ): ActiveActivation {
   const outputPath = path.join(sessionDir, ref.audioFile);
 
   const audioStream = connection.receiver.subscribe(ref.userId, {
-    end: { behavior: EndBehaviorType.AfterSilence, duration: 2000 },
+    end: { behavior: EndBehaviorType.AfterSilence, duration: CLIP_END_SILENCE_MS },
   });
   // The receiver drops this user's subscription when the stream closes, so a
   // new activation can subscribe from then on.
@@ -66,6 +68,11 @@ function startActivation(
   ffmpegProcess.on("error", (err) => console.error(`ffmpeg error (${ref.userId}):`, err));
 
   let finishing = false;
+  // When the speaker's audio stopped, kept so a lost clip's length is known.
+  let endedAt: string | undefined;
+  const markEnded = (trailingSilenceMs = 0) => {
+    endedAt ??= new Date(Date.now() - trailingSilenceMs).toISOString();
+  };
   let stdinEnded = false;
   let resolveCompleted: () => void;
   const completed = new Promise<void>((resolve) => {
@@ -121,6 +128,7 @@ function startActivation(
   const finish = (): Promise<void> => {
     if (!finishing) {
       finishing = true;
+      markEnded();
       audioStream.pause();
       audioStream.unpipe(gapFiller);
       gapFiller.stopFilling();
@@ -149,6 +157,8 @@ function startActivation(
   });
   audioStream.on("end", () => {
     finishing = true;
+    // The stream ends only after the silence that closes a clip.
+    markEnded(CLIP_END_SILENCE_MS);
   });
   audioStream.on("close", () => {
     if (!finishing) void finish();
@@ -168,7 +178,8 @@ function startActivation(
   ffmpegProcess.on("close", async (code, signal) => {
     try {
       if (code === 0 && hasMeaningfulAudio(outputPath)) {
-        await onDone();
+        markEnded();
+        await onDone(endedAt!);
       } else {
         await onDiscard(
           code === 0
@@ -316,12 +327,15 @@ export function attachRecordingSession(
       sessionDir,
       ref,
       connection,
-      async () => {
+      async (endedAt) => {
         if (!(await registered)) {
           await rm(clipPath, { force: true });
           return;
         }
-        const upload = completeAudioSegment(sessionId, runId, clipPath, ref).finally(() => {
+        const upload = completeAudioSegment(sessionId, runId, clipPath, {
+          ...ref,
+          endedAt,
+        }).finally(() => {
           uploads.delete(upload);
           pendingSegments.delete(segmentId);
         });

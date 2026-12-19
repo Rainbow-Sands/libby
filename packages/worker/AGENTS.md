@@ -36,6 +36,9 @@ of truth for workflow state:
 - `session_segments` is the audio manifest and per-activation transcription checkpoint.
 - Each ready activation has one `transcribe-segment` job. The closing barrier
   creates one `advance-processing-run` job after every activation is terminal.
+  A clip whose audio was lost or that Whisper gave up on is a gap, not a
+  failure: a `done` run can have a partial transcript (`Transcript.gaps`).
+  The run fails only when no clip was transcribed.
 - Queue messages carry stable application IDs; handlers still claim conditional
   application state before making an external request.
 - Never hold a database transaction open while calling Whisper or an LLM.

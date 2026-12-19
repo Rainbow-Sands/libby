@@ -282,6 +282,9 @@ export const sessionSegments = pgTable(
     segmentId: varchar("segment_id", { length: 100 }).notNull(),
     audioObjectKey: text("audio_object_key").notNull(),
     recordedAt: text("recorded_at").notNull(),
+    // When the clip's audio closed (ISO). Null for clips recorded before it
+    // was kept and for clips recovered after a crash.
+    endedAt: text("ended_at"),
     userId: varchar("user_id", { length: 20 }).notNull(),
     username: text("username"),
     audioStatus: varchar("audio_status", { length: 20 }).$type<AudioStatus>().notNull(),

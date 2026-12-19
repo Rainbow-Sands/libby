@@ -1,11 +1,13 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
+  canFinishWithGaps,
   countFailedTranscriptions,
   countSessionWorldChanges,
   getCampaignAccess,
   getSessionDetail,
   getSessionRecapLinks,
   getSessionWorldChanges,
+  getTranscriptGapSummary,
   getWorldSummary,
   isAdmin,
 } from "@rainbot/db";
@@ -81,6 +83,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       canViewDetails: false,
       canRegenerate: false,
       failedTranscriptions: 0,
+      finishWithGaps: false,
+      transcriptGaps: null,
       preview,
     };
   }
@@ -89,13 +93,22 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   // The transcript tab loads its lines itself, a page at a time.
   // The record tab reads the session ledger, or the markdown detailed record
   // that sessions processed before the ledger existed still carry.
-  const [failedTranscriptions, ledger, detailedRecord] = await Promise.all([
-    access.isAdmin && session.status === "failed" ? countFailedTranscriptions(session.id) : 0,
-    recordTab && session.ledgerArtifact ? loadSessionLedgerArtifact(session.ledgerArtifact) : null,
-    recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
-      ? loadDetailedRecordArtifact(session.detailedRecordArtifact)
-      : null,
-  ]);
+  // A finished session can still be missing clips that failed; they are gaps
+  // in its transcript, and admins can retry those whose audio was saved.
+  const finished = session.status === "done" || session.status === "failed";
+  const [failedTranscriptions, finishWithGaps, transcriptGaps, ledger, detailedRecord] =
+    await Promise.all([
+      access.isAdmin && finished ? countFailedTranscriptions(session.id) : 0,
+      // A session failed only by lost audio, from before lost audio was a gap.
+      access.isAdmin && session.status === "failed" ? canFinishWithGaps(session.id) : false,
+      session.status === "done" ? getTranscriptGapSummary(session.id) : null,
+      recordTab && session.ledgerArtifact
+        ? loadSessionLedgerArtifact(session.ledgerArtifact)
+        : null,
+      recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
+        ? loadDetailedRecordArtifact(session.detailedRecordArtifact)
+        : null,
+    ]);
 
   return {
     session,
@@ -114,6 +127,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     canViewDetails: true,
     canRegenerate: access.isAdmin,
     failedTranscriptions,
+    finishWithGaps,
+    transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
     preview,
   };
 };
@@ -200,8 +215,8 @@ export const actions: Actions = {
     if (!admin) {
       throw error(403, "Only administrators can retry failed transcriptions.");
     }
-    if (session.status !== "failed") {
-      return fail(409, { message: "Only failed sessions can retry failed transcriptions." });
+    if (session.status !== "failed" && session.status !== "done") {
+      return fail(409, { message: "This session is still being processed." });
     }
 
     try {
@@ -210,13 +225,11 @@ export const actions: Actions = {
       if (err instanceof Error && err.message.includes("already being processed")) {
         return fail(409, { message: "Regeneration is already running for this session." });
       }
+      if (err instanceof Error && err.message.includes("waiting to be saved")) {
+        return fail(409, { message: "Some clips are still waiting to be saved." });
+      }
       if (err instanceof Error && err.message.includes("no failed transcriptions")) {
         return fail(409, { message: "This session has no failed transcriptions to retry." });
-      }
-      if (err instanceof Error && err.message.includes("audio was never saved")) {
-        return fail(409, {
-          message: "Some clips failed before their audio was saved and cannot be retried.",
-        });
       }
       throw err;
     }

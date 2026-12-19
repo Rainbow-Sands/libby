@@ -8,7 +8,6 @@ import {
 } from "./domain.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
-import { failRun } from "./run-failure.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
 export interface AudioSegmentRef {
@@ -140,6 +139,7 @@ export async function markSegmentReady(
   sessionId: string,
   runId: string,
   segmentId: string,
+  endedAt?: string,
 ): Promise<void> {
   await startJobQueue();
   const jobId = randomUUID();
@@ -148,6 +148,7 @@ export async function markSegmentReady(
       .update(sessionSegments)
       .set({
         audioStatus: "ready",
+        ...(endedAt ? { endedAt } : {}),
         transcriptionStatus: "pending",
         transcriptionJobId: jobId,
         transcript: null,
@@ -192,25 +193,33 @@ export async function markSegmentAudioFailed(
   runId: string,
   segmentId: string,
   message: string,
+  endedAt?: string,
 ): Promise<void> {
-  await db
-    .update(sessionSegments)
-    .set({
-      audioStatus: "failed",
-      transcriptionStatus: "failed",
-      transcribedAt: new Date(),
-      error: message,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(sessionSegments.sessionId, sessionId),
-        eq(sessionSegments.segmentId, segmentId),
-        eq(sessionSegments.transcriptionRunId, runId),
-        // Never undo a clip that was already saved or discarded.
-        inArray(sessionSegments.audioStatus, ["recording", "failed"]),
-      ),
-    );
+  await startJobQueue();
+  await db.transaction(async (tx) => {
+    const failed = await tx
+      .update(sessionSegments)
+      .set({
+        audioStatus: "failed",
+        ...(endedAt ? { endedAt } : {}),
+        transcriptionStatus: "failed",
+        transcribedAt: new Date(),
+        error: message,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          eq(sessionSegments.segmentId, segmentId),
+          eq(sessionSegments.transcriptionRunId, runId),
+          // Never undo a clip that was already saved or discarded.
+          inArray(sessionSegments.audioStatus, ["recording", "failed"]),
+        ),
+      )
+      .returning({ segmentId: sessionSegments.segmentId });
+    // A lost clip is a gap, so it may have been the last one the run awaited.
+    if (failed.length > 0) await advanceTranscriptionBarrier(tx, runId);
+  });
 }
 
 export async function markSegmentDiscarded(
@@ -268,22 +277,8 @@ export async function finishClosingSession(sessionId: string, runId: string): Pr
       .set({ status: "transcribing", updatedAt: new Date() })
       .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "recording")));
 
-    const [failedSegment] = await tx
-      .select({ segmentId: sessionSegments.segmentId })
-      .from(sessionSegments)
-      .where(
-        and(
-          eq(sessionSegments.sessionId, sessionId),
-          eq(sessionSegments.transcriptionRunId, runId),
-          eq(sessionSegments.transcriptionStatus, "failed"),
-        ),
-      )
-      .limit(1);
-    if (failedSegment) {
-      await failRun(tx, runId, `Transcription failed for segment ${failedSegment.segmentId}`);
-      return;
-    }
-
+    // Clips that failed are gaps in the transcript, not a reason to fail the
+    // whole session: the barrier decides once every clip is terminal.
     await advanceTranscriptionBarrier(tx, runId);
   });
 }

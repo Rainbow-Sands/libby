@@ -14,9 +14,22 @@ export interface TranscriptSegment {
   whisper: unknown; // raw response from the transcription server for this clip
 }
 
+// A clip that is missing from the transcript: its audio was never saved, or
+// it could not be transcribed. A transcript with gaps is partial.
+export interface TranscriptGap {
+  segmentId: string;
+  userId: string;
+  username?: string;
+  start: string; // ISO, when the clip started
+  end?: string; // ISO, when the clip's audio closed, when known
+  reason: "audio_missing" | "transcription_failed";
+}
+
 export interface Transcript {
   version: 1;
   segments: TranscriptSegment[];
+  // Absent on transcripts written before gaps were recorded.
+  gaps?: TranscriptGap[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -38,6 +51,18 @@ function isTranscriptSegment(value: unknown): value is TranscriptSegment {
   );
 }
 
+function isTranscriptGap(value: unknown): value is TranscriptGap {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.segmentId === "string" &&
+    typeof value.userId === "string" &&
+    (value.username === undefined || typeof value.username === "string") &&
+    typeof value.start === "string" &&
+    (value.end === undefined || typeof value.end === "string") &&
+    (value.reason === "audio_missing" || value.reason === "transcription_failed")
+  );
+}
+
 export function parseTranscript(value: unknown): Transcript {
   if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.segments)) {
     throw new TypeError("Invalid transcript");
@@ -46,7 +71,11 @@ export function parseTranscript(value: unknown): Transcript {
     if (!isTranscriptSegment(segment)) throw new TypeError("Invalid transcript");
     return segment;
   });
-  return { version: 1, segments };
+  if (value.gaps === undefined) return { version: 1, segments };
+  if (!Array.isArray(value.gaps) || !value.gaps.every(isTranscriptGap)) {
+    throw new TypeError("Invalid transcript");
+  }
+  return { version: 1, segments, gaps: value.gaps };
 }
 
 interface CastMember {

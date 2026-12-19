@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateTranscriptionBarrier,
   failureNoticeJobId,
+  summarizeTranscriptGaps,
   type SegmentProcessingState,
 } from "./processing-state.ts";
 
@@ -31,7 +32,7 @@ describe("transcription completion barrier", () => {
     ).toBe("waiting");
   });
 
-  it("ignores deliberately discarded clips and surfaces permanent failures", () => {
+  it("ignores deliberately discarded clips", () => {
     expect(
       evaluateTranscriptionBarrier("run-1", [
         completed,
@@ -42,12 +43,48 @@ describe("transcription completion barrier", () => {
         },
       ]),
     ).toBe("ready");
+  });
+
+  it("treats a failed clip as a gap and still reaches the recap", () => {
+    const lostAudio: SegmentProcessingState = {
+      audioStatus: "failed",
+      transcriptionRunId: "run-1",
+      transcriptionStatus: "failed",
+    };
+    const segments = [...Array.from({ length: 999 }, () => completed), lostAudio];
+    expect(evaluateTranscriptionBarrier("run-1", segments)).toBe("ready");
+    expect(
+      evaluateTranscriptionBarrier("run-1", [
+        completed,
+        { ...completed, transcriptionStatus: "failed" },
+      ]),
+    ).toBe("ready");
+    // Lost audio from an earlier run stays a gap after a retranscription.
+    expect(
+      evaluateTranscriptionBarrier("run-2", [
+        { ...completed, transcriptionRunId: "run-2" },
+        { ...lostAudio, transcriptionRunId: "run-1" },
+      ]),
+    ).toBe("ready");
+  });
+
+  it("still waits for unfinished clips alongside a failed one", () => {
+    expect(
+      evaluateTranscriptionBarrier("run-1", [
+        { ...completed, transcriptionStatus: "failed" },
+        { ...completed, transcriptionStatus: "processing" },
+      ]),
+    ).toBe("waiting");
+  });
+
+  it("fails only when clips failed and none were transcribed", () => {
     expect(
       evaluateTranscriptionBarrier("run-1", [{ ...completed, transcriptionStatus: "failed" }]),
     ).toBe("failed");
     expect(
       evaluateTranscriptionBarrier("run-1", [
         { ...completed, audioStatus: "failed", transcriptionStatus: "failed" },
+        { audioStatus: "discarded", transcriptionRunId: "run-1", transcriptionStatus: null },
       ]),
     ).toBe("failed");
   });
@@ -61,5 +98,26 @@ describe("failure notice job id", () => {
     expect(failureNoticeJobId(runId)).toBe(id);
     expect(id).not.toBe(runId);
     expect(failureNoticeJobId("6f1c2a7e-3b0d-4c8e-9a51-2d7f0b8e4c14")).not.toBe(id);
+  });
+});
+
+describe("transcript gap summary", () => {
+  it("sums the length of clips whose end is known", () => {
+    expect(
+      summarizeTranscriptGaps([
+        { recordedAt: "2026-01-01T20:00:00.000Z", endedAt: "2026-01-01T20:01:30.000Z" },
+        { recordedAt: "2026-01-01T20:05:00.000Z", endedAt: "2026-01-01T20:05:30.000Z" },
+      ]),
+    ).toEqual({ clips: 2, seconds: 120, unknownLength: 0 });
+  });
+
+  it("counts clips without an end separately", () => {
+    expect(
+      summarizeTranscriptGaps([
+        { recordedAt: "2026-01-01T20:00:00.000Z", endedAt: null },
+        { recordedAt: "2026-01-01T20:05:00.000Z", endedAt: "2026-01-01T20:05:10.000Z" },
+      ]),
+    ).toEqual({ clips: 2, seconds: 10, unknownLength: 1 });
+    expect(summarizeTranscriptGaps([])).toEqual({ clips: 0, seconds: 0, unknownLength: 0 });
   });
 });

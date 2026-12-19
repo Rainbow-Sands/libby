@@ -127,10 +127,12 @@ export const actions: Actions = {
         ),
       );
       await finishSessionShutdown(sessionId, runId);
+      // A file that failed to upload is a gap in the transcript, and the
+      // session goes on without it; only a session with nothing saved fails.
       const failedUpload = results.find(
         (result): result is PromiseRejectedResult => result.status === "rejected",
       );
-      if (failedUpload) {
+      if (failedUpload && results.every((result) => result.status === "rejected")) {
         throw failedUpload.reason;
       }
     } finally {

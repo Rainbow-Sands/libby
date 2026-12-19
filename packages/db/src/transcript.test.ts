@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatTranscriptForInference,
   pageTranscriptLines,
+  parseTranscript,
   searchTranscriptLines,
   transcriptLineKey,
   transcriptTimeline,
@@ -440,5 +441,46 @@ describe("transcriptTableStats", () => {
         { userId: "user-a", name: "Alice", characterName: "Thorin", words: 2 },
       ],
     });
+  });
+});
+
+describe("parseTranscript gaps", () => {
+  const segment = {
+    segmentId: "s1",
+    timestamp: "2026-01-01T20:00:00.000Z",
+    userId: "u1",
+    text: "Hello",
+    noSpeechProb: 0,
+    whisper: null,
+  };
+
+  it("keeps the clips a partial transcript is missing", () => {
+    const gaps = [
+      {
+        segmentId: "s2",
+        userId: "u2",
+        start: "2026-01-01T20:01:00.000Z",
+        end: "2026-01-01T20:01:20.000Z",
+        reason: "audio_missing",
+      },
+    ];
+    expect(parseTranscript({ version: 1, segments: [segment], gaps })).toEqual({
+      version: 1,
+      segments: [segment],
+      gaps,
+    });
+  });
+
+  it("reads transcripts written before gaps were recorded", () => {
+    expect(parseTranscript({ version: 1, segments: [segment] })).toEqual({
+      version: 1,
+      segments: [segment],
+    });
+  });
+
+  it("rejects malformed gaps", () => {
+    expect(() =>
+      parseTranscript({ version: 1, segments: [], gaps: [{ segmentId: "s2", reason: "?" }] }),
+    ).toThrow(TypeError);
   });
 });
