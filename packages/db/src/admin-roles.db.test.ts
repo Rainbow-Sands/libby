@@ -32,7 +32,7 @@ async function changes() {
 
 // Resolves once `count` other connections are waiting on a row lock.
 async function lockWaiters(count: number): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt++) {
+  for (let attempt = 0; attempt < 400; attempt++) {
     const [row] = await db.execute<{ waiting: number }>(sql`
       select count(*)::int as waiting from pg_stat_activity
       where datname = current_database() and wait_event_type = 'Lock'
@@ -136,17 +136,27 @@ describe("revokeAdmin", () => {
 
   it("keeps one admin when two admins remove each other at once", async () => {
     // Hold the admin rows so both revokes are queued behind the lock, then
-    // let them go together.
+    // let them go together. The revokes start only once the holder has the
+    // lock: otherwise one of them can take it first and finish before the
+    // other waits, and the holder then waits for a release that never comes.
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const acquired = new Promise<void>((resolve) => (locked = resolve));
     const holder = db.transaction(async (tx) => {
       await tx.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)).for("update");
+      locked();
       await held;
     });
-    const results = Promise.all([revokeAdmin(ADA.id, BEA.id), revokeAdmin(BEA.id, ADA.id)]);
-    await lockWaiters(2);
-    release();
-    await holder;
+    let results: Promise<string[]>;
+    try {
+      await Promise.race([acquired, holder]);
+      results = Promise.all([revokeAdmin(ADA.id, BEA.id), revokeAdmin(BEA.id, ADA.id)]);
+      await lockWaiters(2);
+    } finally {
+      release();
+      await holder;
+    }
 
     expect((await results).toSorted()).toEqual(["actor_not_admin", "revoked"]);
     expect(await adminIds()).toHaveLength(1);
