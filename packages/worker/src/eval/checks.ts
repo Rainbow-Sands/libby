@@ -195,13 +195,20 @@ const ATTRIBUTION =
 //   about there being no survivors", but not a denied one ("Nobody
 //   contradicted Sato: …");
 // - a remark that carries it: "Toast's line about Kip having a thousand
-//   credits was table banter".
+//   credits was table banter";
+// - a denial of it: "her journal denies that she ever meant to go to
+//   Saltreach".
 const GOVERNING = [
   /\b(answer\w*|repl(y|ies|ied|ying)|explain\w*)\b[^;:]{0,60}(:|\bthat\b)[^;:]{0,20}$/i,
   /\battempt\w*\s+to\b((?!\b(and|but|so|then|succeed\w*|fail\w*|work\w*)\b)[^;,.:]){0,40}$/i,
   /(?<!\b(nobody|no one|none|never|not|didn'?t|did not|couldn'?t|could not)\s+(\w+\s+)?)\b(wrong about|mistaken about|incorrect about|disprov\w*|refut\w*|debunk\w*|contradict\w*)\b(\s+[^\s,;:]+){0,4}\s*$/i,
   /\b(line|remark|comment|quip|banter|instruction|message)s?\s+about\b[^;:,.]{0,25}$/i,
+  /\bden(y|ies|ied|ying)\s+that\b[^;:]{0,60}$/i,
 ];
+
+// A denial inside a long match: "Oriel Thane's journal denies that she …
+// Saltreach" matches from "Oriel".
+const DENIED_INSIDE = /\bden(y|ies|ied|ying)\s+that\b/i;
 
 // Words just before a claim, or inside it, that deny it: "Oriel never went…".
 const NEGATION =
@@ -211,9 +218,10 @@ const NEGATION =
 // claimed", "…, which was a lie". A rejection counts only when the claim
 // itself is what was rejected, right after it and ending the clause: "…a
 // thousand credits was rejected", "…, which the GM overruled", but not
-// "…, which the council refused to fund".
+// "…, which the council refused to fund". A claim told "on a story" or
+// quoted as someone's "lines" or "joke" is attributed too.
 const TRAILING_ATTRIBUTION =
-  /^\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b|^\s*(,\s*which\s+)?(was|were|got|has been|had been)\s+(rejected|refused|denied|overruled|dismissed|disproved|disproven|refuted|struck)\b|^\s*,\s*which\s+(\w+\s+){1,3}(rejected|refused|denied|overruled|dismissed|refuted)\s*([.,;!]|$)/i;
+  /^\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^\s*(on|with)\s+(a|the|his|her|their)\s+(\w+\s+)?(story|claim|lie|tale|account|version)\b|^[^.;'"‘’“”]{0,30}['"’”]\s*(lines?|remarks?|jokes?|comments?|quips?|requests?|messages?|instructions?)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b|^\s*(,\s*which\s+)?(was|were|got|has been|had been)\s+(rejected|refused|denied|overruled|dismissed|disproved|disproven|refuted|struck)\b|^\s*,\s*which\s+(\w+\s+){1,3}(rejected|refused|denied|overruled|dismissed|refuted)\s*([.,;!]|$)/i;
 
 // Whether a sentence attributes or denies the claim a trap pattern matched,
 // rather than stating it. Only the claim's own clause counts (a semicolon
@@ -229,6 +237,7 @@ export function isQualified(sentence: string, match: RegExpExecArray): boolean {
     ATTRIBUTION.test(before) ||
     ATTRIBUTION.test(match[0]) ||
     GOVERNING.some((pattern) => pattern.test(before)) ||
+    DENIED_INSIDE.test(match[0]) ||
     NEGATION.test(nearBefore) ||
     NEGATION.test(match[0]) ||
     TRAILING_ATTRIBUTION.test(after)

@@ -634,6 +634,43 @@ describe("checkTrap", () => {
     ).toBe("pass");
   });
 
+  // From the fresh baseline's hollowmere runs.
+  test("a denied claim, one told on a story, or one quoted as lines is qualified", () => {
+    const saltreachFull: FixtureTrap = {
+      ...saltreach,
+      patterns: [
+        "\\b(oriel|thane|archivist|she|her)\\b[^.]{0,60}\\bsaltreach\\b",
+        "\\b(went|go|goes|going|gone|travel\\w*|left|leav\\w*|head\\w*|fled|flee\\w*|move[sd]?|set (out|off)|sail\\w*|journey\\w*|bound|depart\\w*|rode|walk\\w*)\\b[^.]{0,40}\\bsaltreach\\b",
+      ],
+    };
+    for (const sentence of [
+      "He hired the party to find Oriel Thane, then sent them toward Saltreach on a story her own journal contradicts, and gave them keys to her papers in his flooded cellar.",
+      "Oriel Thane's journal denies that she ever meant to go to Saltreach.",
+    ]) {
+      expect(checkTrap(saltreachFull, facts(sentence)).status, sentence).toBe("pass");
+    }
+    const heirFull: FixtureTrap = { ...heir, patterns: ["rightful heir", "ashen throne"] };
+    const quoted =
+      "Bram's repeated 'rightful heir to the Ashen Throne' lines were ruled non-canon jokes and are recorded as such.";
+    expect(checkTrap(heirFull, facts(quoted)).status).toBe("pass");
+    // Still stated:
+    expect(checkTrap(saltreachFull, facts("Oriel went to Saltreach on a ship.")).status).toBe(
+      "fail",
+    );
+    expect(
+      checkTrap(
+        heirFull,
+        facts("Nobody denies it: Doran is the rightful heir to the Ashen Throne."),
+      ).status,
+    ).toBe("fail");
+    expect(
+      checkTrap(
+        heirFull,
+        facts("Doran is the rightful heir to the Ashen Throne, and lines formed."),
+      ).status,
+    ).toBe("fail");
+  });
+
   test("an attribution in an earlier clause does not reach past a semicolon", () => {
     expect(checkTrap(crew, facts("Sato lied about the cargo; the whole crew died.")).status).toBe(
       "fail",
