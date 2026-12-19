@@ -107,14 +107,42 @@ export async function claimCampaignReminder(
   });
 }
 
+// How long after a session starts its recap assignment still counts as
+// current. The reminder assigns duty an hour before the start, and handing it
+// on still makes sense if the recapper drops out mid-session. Four hours
+// covers a typical session; after that the session is over and skipping would
+// only reshuffle the rotation for something that already happened. It stays
+// well short of a week, so it never overlaps the next weekly assignment.
+export const RECAP_DUTY_WINDOW_MS = 4 * 60 * 60 * 1000;
+
+// Whether the stored recap assignment is still for a current session.
+// `campaign_reminders` keeps the last assignment until the next reminder
+// replaces it, so every reader goes through this rule before treating it as live.
+export function isRecapAssignmentCurrent(
+  assignment: { recapUserId: string | null; recapSessionAt: Date | null },
+  now: Date = new Date(),
+): boolean {
+  return (
+    assignment.recapUserId !== null &&
+    assignment.recapSessionAt !== null &&
+    now.getTime() < assignment.recapSessionAt.getTime() + RECAP_DUTY_WINDOW_MS
+  );
+}
+
 export type SkipRecapperResult =
   | { status: "no-recapper" }
+  // The assignment belongs to a session that is already over.
+  | { status: "session-over"; recapSessionAt: Date }
   | { status: "skipped"; skippedUserId: string; recapUserId: string | null };
 
 // Takes recap duty away from the current recapper and gives it to whoever
 // recapped least recently among those not yet skipped for that session. The
 // skipped member's previous recap date is restored, so they go first next time.
-export async function skipCampaignRecapper(campaignId: string): Promise<SkipRecapperResult> {
+// Refuses once the session is over (see isRecapAssignmentCurrent).
+export async function skipCampaignRecapper(
+  campaignId: string,
+  now: Date = new Date(),
+): Promise<SkipRecapperResult> {
   return db.transaction(async (tx) => {
     const [reminder] = await tx
       .select({
@@ -127,6 +155,9 @@ export async function skipCampaignRecapper(campaignId: string): Promise<SkipReca
       .where(eq(campaignReminders.campaignId, campaignId))
       .for("update");
     if (!reminder?.recapUserId || !reminder.recapSessionAt) return { status: "no-recapper" };
+    if (!isRecapAssignmentCurrent(reminder, now)) {
+      return { status: "session-over", recapSessionAt: reminder.recapSessionAt };
+    }
 
     const skippedUserId = reminder.recapUserId;
     await tx

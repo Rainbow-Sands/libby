@@ -11,6 +11,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `campaigns.ts` — campaign/member mutations.
 - `reminders.ts` — per-campaign reminder channel/schedule, claiming, and the
   recap rotation (least recently recapped goes next; a skip restores the date).
+  `isRecapAssignmentCurrent` is the one rule for whether the stored recapper
+  is still on duty (until 4 hours after their session starts); readers and
+  `skipCampaignRecapper` check it rather than trusting `recapUserId` alone.
 - `schedule.ts` — pure, time-zone-aware weekly schedule math shared by the bot
   and the web app.
 - `queries.ts` — read queries used by web and workers.

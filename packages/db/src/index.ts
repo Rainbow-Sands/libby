@@ -182,6 +182,8 @@ export {
   getCampaignRemindersForChannel,
   getDueCampaignReminders,
   getRecapRotation,
+  isRecapAssignmentCurrent,
+  RECAP_DUTY_WINDOW_MS,
   setCampaignReminderChannel,
   setCampaignReminderSchedule,
   setRecapRotation,
