@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   markSegmentReady: vi.fn(),
   markSegmentAudioFailed: vi.fn(),
+  retryWorldUpdate: vi.fn(),
 }));
 const storage = vi.hoisted(() => ({ uploadFile: vi.fn() }));
 
@@ -17,7 +18,8 @@ vi.mock("@rainbot/storage", () => ({
   getAudioStorage: () => storage,
 }));
 
-const { CLIP_RETRY_DELAYS_MS, completeAudioSegment } = await import("./pipeline.ts");
+const { CLIP_RETRY_DELAYS_MS, completeAudioSegment, requestWorldUpdateRetry } =
+  await import("./pipeline.ts");
 
 function failTimes(fn: ReturnType<typeof vi.fn>, times: number) {
   for (let i = 0; i < times; i++) fn.mockRejectedValueOnce(new Error(`blip ${i + 1}`));
@@ -197,5 +199,16 @@ describe("completeAudioSegment", () => {
 
     expect(await complete()).toBeUndefined();
     expect(db.markSegmentReady).toHaveBeenCalledOnce();
+  });
+});
+
+describe("requestWorldUpdateRetry", () => {
+  it("passes on what the retry did", async () => {
+    db.retryWorldUpdate.mockResolvedValue({ kind: "later-sessions" });
+
+    await expect(requestWorldUpdateRetry("session-1")).resolves.toEqual({
+      kind: "later-sessions",
+    });
+    expect(db.retryWorldUpdate).toHaveBeenCalledWith("session-1");
   });
 });

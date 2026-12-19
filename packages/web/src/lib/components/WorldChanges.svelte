@@ -47,7 +47,7 @@
   {:else if changes.status === "pending"}
     <p class="empty">Libby is still updating the world from this session.</p>
   {:else if changes.status === "failed"}
-    <p class="empty">Libby could not update the world from this session.</p>
+    <p class="empty">Libby couldn't add this session to the world and is looking into it.</p>
   {:else if changes.status === "skipped"}
     <p class="empty">This session had no notes for Libby to update the world from.</p>
   {:else if changes.pages.length === 0 && duplicates.length === 0}
