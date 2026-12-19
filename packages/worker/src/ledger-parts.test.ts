@@ -10,7 +10,7 @@ import {
   WORLD_OUTPUT_MAX_TOKENS,
   type PromptLimits,
 } from "./context-budget.ts";
-import { OutputTruncatedError } from "./errors.ts";
+import { ContextOverflowError, OutputTruncatedError } from "./errors.ts";
 import {
   createRecap,
   createSessionLedger,
@@ -193,6 +193,24 @@ test("a second refusal is not retried again", async () => {
     "exceeds the available context size",
   );
   expect(calls).toBe(2);
+});
+
+test("the worker's ContextOverflowError is retried once, then goes through unchanged", async () => {
+  const thrown: ContextOverflowError[] = [];
+  const complete: CompleteObject = async () => {
+    const error = new ContextOverflowError(
+      "Home GPU/qwen",
+      { contextTokens: 16_384, requestTokens: 20_000 },
+      " (400): the request exceeds the available context size",
+    );
+    thrown.push(error);
+    throw error;
+  };
+  const failure = await createSessionLedger(material(transcript(10)), complete, LIMITS).catch(
+    (error: unknown) => error,
+  );
+  expect(thrown).toHaveLength(2);
+  expect(failure).toBe(thrown[1]);
 });
 
 test("other failures are not retried", async () => {
