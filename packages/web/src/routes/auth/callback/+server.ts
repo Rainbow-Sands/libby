@@ -1,5 +1,6 @@
 import { error, redirect } from "@sveltejs/kit";
 import { recordUserSignIn } from "@rainbot/db";
+import { safeReturnTo } from "$lib/login";
 import { exchangeCode, fetchDiscordUser } from "$lib/server/discord";
 import { ADMIN_DISCORD_IDS } from "$lib/server/env";
 import { SESSION_MAX_AGE_SECONDS, signSession } from "$lib/server/session";
@@ -28,7 +29,8 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
     maxAge: SESSION_MAX_AGE_SECONDS,
   });
 
-  const returnTo = cookies.get("oauth_return");
+  // Checked again here: the cookie is only as safe as whatever set it.
+  const returnTo = safeReturnTo(cookies.get("oauth_return"), url.origin);
   cookies.delete("oauth_return", { path: "/" });
   throw redirect(303, returnTo ?? "/");
 };

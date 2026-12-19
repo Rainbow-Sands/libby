@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { PageData } from "./$types";
   import { page } from "$app/state";
-  import { loginHref } from "$lib/login";
+  import { discordLoginHref } from "$lib/login";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
 
   let { data }: { data: PageData } = $props();
@@ -47,7 +47,7 @@
       Log in with Discord and let Libby draw your campaigns from the mirrorways —
       their sessions, transcripts, and recaps.
     </p>
-    <p><a class="btn" href={loginHref(page.url, { withHash: true })}>Log in with Discord</a></p>
+    <p><a class="btn" href={discordLoginHref(page.url, { withHash: true })}>Log in with Discord</a></p>
   </div>
 {:else}
   <p class="eyebrow">From the Mirrorways</p>

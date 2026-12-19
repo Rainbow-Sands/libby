@@ -103,6 +103,39 @@ describe("renderMarkdown", () => {
     expect(renderMarkdown("![a pic](javascript:alert(1))")).toBe("<p>a pic</p>\n");
   });
 
+  // img-src allows only 'self', https: and blob:, so any other image would
+  // show broken. Links keep http: and mailto:.
+  test.each([
+    ["![old map](http://example.com/map.png)", "<p>old map</p>\n"],
+    ["![old map](HTTP://example.com/map.png)", "<p>old map</p>\n"],
+    ["![old map](http&colon;//example.com/map.png)", "<p>old map</p>\n"],
+    ["![mail](mailto:dm@example.com)", "<p>mail</p>\n"],
+    ['![<b>"x"</b>](http://example.com/x.png)', "<p>&lt;b&gt;&quot;x&quot;&lt;/b&gt;</p>\n"],
+  ])("shows the alt text of an image the page could not load: %j", (markdown, expected) => {
+    expect(renderMarkdown(markdown)).toBe(expected);
+  });
+
+  test("keeps https and same-site images, and http links", () => {
+    expect(renderMarkdown("![map](HTTPS://example.com/map.png)")).toContain(
+      '<img src="HTTPS://example.com/map.png" alt="map">',
+    );
+    expect(renderMarkdown("![crest](/campaigns/1/avatars/abc)")).toContain(
+      '<img src="/campaigns/1/avatars/abc" alt="crest">',
+    );
+    expect(renderMarkdown("![rel](images/a.png)")).toContain('<img src="images/a.png" alt="rel">');
+    expect(renderMarkdown("[site](http://example.com)")).toContain(
+      '<a href="http://example.com">site</a>',
+    );
+    expect(renderMarkdown("[![map](http://example.com/m.png)](http://example.com)")).toBe(
+      '<p><a href="http://example.com">map</a></p>\n',
+    );
+  });
+
+  test("drops http images in blocks rendered for linked markdown", () => {
+    const blocks = linkMarkdown("- ![old map](http://example.com/map.png)", null);
+    expect(blocks).toEqual([{ type: "html", html: "<ul>\n<li>old map</li>\n</ul>\n" }]);
+  });
+
   test("keeps ordinary markdown", () => {
     const rendered = renderMarkdown(
       "## Recap\n\nThe party met **Magister Ven** and _lied_.\n\n- one\n- two\n\n> said `this`",

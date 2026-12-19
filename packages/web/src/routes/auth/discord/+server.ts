@@ -1,8 +1,12 @@
 import { redirect } from "@sveltejs/kit";
 import { randomBytes } from "node:crypto";
+import { safeReturnTo } from "$lib/login";
 import { getAuthorizeUrl } from "$lib/server/discord";
 import type { RequestHandler } from "./$types";
 
+// Sends the browser to Discord's OAuth screen. Only plain links point here
+// (see $lib/login): a form submission redirected here would end at
+// discord.com, which the policy's form-action 'self' blocks.
 export const GET: RequestHandler = ({ url, cookies }) => {
   const state = randomBytes(16).toString("hex");
   cookies.set("oauth_state", state, {
@@ -12,9 +16,8 @@ export const GET: RequestHandler = ({ url, cookies }) => {
     maxAge: 600,
   });
 
-  // Only same-site paths, so the login flow cannot be used as an open redirect.
-  const returnTo = url.searchParams.get("returnTo");
-  if (returnTo?.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\")) {
+  const returnTo = safeReturnTo(url.searchParams.get("returnTo"), url.origin);
+  if (returnTo) {
     cookies.set("oauth_return", returnTo, {
       path: "/",
       httpOnly: true,

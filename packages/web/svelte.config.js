@@ -10,13 +10,15 @@ const config = {
     // can. Allow only the origins the app really loads:
     // - Google Fonts: the stylesheet in app.html and the font files it names.
     // - img-src https: rendered markdown may show remote https images
-    //   ($lib/markdown already drops other schemes); blob: is the avatar
+    //   ($lib/markdown shows the alt text of any other image); blob: is the avatar
     //   uploader's preview of the picture being cropped.
     // - style-src-attr 'unsafe-inline': Svelte renders style={...} attributes
     //   (speaker colours, timeline positions). <style> elements still need
     //   'self' or SvelteKit's nonce.
-    // The OAuth login is a plain link that redirects to Discord, not a form,
-    // so form-action stays 'self'.
+    // form-action 'self' covers every redirect after a form submission, so
+    // nothing a form can reach may redirect to Discord: pages that need a
+    // login redirect to Libby's own /auth/login page, and only plain links go
+    // to /auth/discord, which redirects to Discord's OAuth screen.
     csp: {
       mode: "auto",
       directives: {

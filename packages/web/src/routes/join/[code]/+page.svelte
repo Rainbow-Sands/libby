@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from "$app/state";
-  import { loginHref } from "$lib/login";
+  import { discordLoginHref } from "$lib/login";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -39,7 +39,7 @@
     </form>
   {:else}
     <p>
-      <a class="btn" href={loginHref(page.url, { withHash: true })}
+      <a class="btn" href={discordLoginHref(page.url, { withHash: true })}
         >Sign in with Discord to join</a
       >
     </p>
