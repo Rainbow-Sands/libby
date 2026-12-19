@@ -10,7 +10,13 @@ import {
   WorldEditError,
 } from "./world-edit-store.ts";
 import type { WorldEdit } from "./world-edits.ts";
-import { getWorldSummary, recordWorldUpdate, worldVersion } from "./world-store.ts";
+import {
+  findWorldRedirect,
+  getWorldPage,
+  getWorldSummary,
+  recordWorldUpdate,
+  worldVersion,
+} from "./world-store.ts";
 import type { WorldUpdate } from "./world.ts";
 
 // Page history offers Undo on getUndoableWorldEditId's edit, and undoes it
@@ -133,5 +139,36 @@ describe("the edit page history can undo", () => {
     await recordSession("s1", "Marla Ven");
     await applyEdit(addFact("Keeps the cellar keys."));
     expect(await getUndoableWorldEditId(await createCampaign())).toBeNull();
+  });
+
+  test("names a split's new page, which undo deletes, and the page it came from", async () => {
+    await recordSession("s1", "Marla Ven");
+    const split: WorldEdit = {
+      summary: "Gorm is his own person.",
+      remember: null,
+      changes: [
+        {
+          op: "split",
+          page: "Marla Ven",
+          name: "Gorm",
+          kind: "npc",
+          facts: [],
+          aliases: [],
+          summary: "Gorm.",
+        },
+      ],
+    };
+    const editId = await applyEdit(split);
+    expect(await undoWorldEdit(campaignId, editId, "u-thorin")).toEqual({
+      removedPages: [{ slug: "gorm", source: "marla-ven" }],
+    });
+    expect(await getWorldPage(campaignId, "gorm", null)).toBeNull();
+    expect(await findWorldRedirect(campaignId, "gorm")).toBeNull();
+  });
+
+  test("names no page when the edit created none", async () => {
+    await recordSession("s1", "Marla Ven");
+    const editId = await applyEdit(addFact("Keeps the cellar keys."));
+    expect(await undoWorldEdit(campaignId, editId, "u-lyra")).toEqual({ removedPages: [] });
   });
 });

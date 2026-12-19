@@ -13,8 +13,9 @@
     worldPageHref,
     type WorldLinkPage,
   } from "$lib/world";
-  import { invalidateAll } from "$app/navigation";
-  import { undoEntryIndex, undoWorldEdit } from "$lib/world-history";
+  import { goto, invalidateAll } from "$app/navigation";
+  import { page as appPage } from "$app/state";
+  import { hasOlderEdits, undoAndRefresh, undoEntryIndex } from "$lib/world-history";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -33,17 +34,30 @@
 
   // Undo from the page's history, for the one edit that can still be undone.
   const undoIndex = $derived(undoEntryIndex(detail.timeline, data.undoableEditId));
+  const olderEdits = $derived(hasOlderEdits(detail.timeline, data.undoableEditId));
   let undoing = $state(false);
-  let undoFailure = $state<string | null>(null);
+  // Why the last undo was refused, kept for the page and the undoable edit it
+  // was refused on (as the reload after it left them), so it goes away once
+  // either changes.
+  let refused = $state<{ slug: string; undoableEditId: string | null; message: string } | null>(
+    null,
+  );
+  const undoFailure = $derived(
+    refused && refused.slug === detail.slug && refused.undoableEditId === data.undoableEditId
+      ? refused.message
+      : null,
+  );
 
   async function undo(editId: string) {
     undoing = true;
-    undoFailure = null;
+    refused = null;
+    const slug = detail.slug;
     try {
-      await undoWorldEdit(data.campaign.id, editId);
-      await invalidateAll();
-    } catch (err) {
-      undoFailure = err instanceof Error ? err.message : String(err);
+      const message = await undoAndRefresh(data.campaign.id, editId, appPage.url, {
+        goto,
+        invalidateAll,
+      });
+      if (message) refused = { slug, undoableEditId: data.undoableEditId, message };
     } finally {
       undoing = false;
     }
@@ -351,13 +365,18 @@
                           disabled={undoing}
                           onclick={() => undo(entry.editId)}>{undoing ? "Undoing…" : "Undo"}</button
                         >
-                        {#if undoFailure}<span class="undo-failure" role="alert">{undoFailure}</span>{/if}
                       {/if}
                     </span>
                   </li>
                 {/if}
               {/each}
             </ol>
+            {#if undoFailure}<p class="undo-failure" role="alert">{undoFailure}</p>{/if}
+            {#if olderEdits}
+              <p class="muted undo-note">
+                I can only undo my newest change, and only before the next session updates the world.
+              </p>
+            {/if}
           </div>
         {/if}
       </aside>
@@ -672,9 +691,12 @@
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
-  .history .undo-failure {
-    display: block;
+  .undo-failure,
+  .undo-note {
+    margin: 0.5rem 0 0;
     font-size: 0.85em;
+  }
+  .undo-failure {
     color: var(--accent-bright);
   }
   .history :global(time.when) {

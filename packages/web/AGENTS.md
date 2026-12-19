@@ -256,7 +256,11 @@ write access to that bucket.
   edit that still stands, while no world update has written since). It posts
   to the same `world/edits/[editId]/undo` endpoint as the card, so the
   restore, the checks and who may undo (any member) are the same, and it
-  outlives the chat card.
+  outlives the chat card. Pages whose older edits can't be undone say why.
+  Both go through `undoAndRefresh` (`$lib/world-history`): the endpoint
+  names the pages the undo deleted (a split's new page) with the page each
+  came from, so a reader on one goes there (or to the world index) instead
+  of a 404, and a refused undo reloads too, so a stale Undo goes away.
 - Avatars are cropped and resized in the browser (`AvatarUploader`), posted
   raw to `/campaigns/[id]/world/[slug]/avatar`, checked by magic bytes, and
   stored under a content-hash key. Any campaign member can change them.

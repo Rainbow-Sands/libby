@@ -581,7 +581,9 @@ describe("second review: the world version and old undo stamps", () => {
         to_jsonb((select max(updated_at)::text from world_updates where campaign_id = ${world.campaignId})))
       where e.campaign_id = ${world.campaignId}`);
     const [edit] = await editIds(world.campaignId);
-    await expect(undoWorldEdit(world.campaignId, edit!.id, DM)).resolves.toBeUndefined();
+    await expect(undoWorldEdit(world.campaignId, edit!.id, DM)).resolves.toEqual({
+      removedPages: [],
+    });
   });
 
   test("N5: an old-stamp edit still can't be undone once a world update settles after it", async () => {

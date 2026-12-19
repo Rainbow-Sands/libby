@@ -384,6 +384,7 @@ export {
   proposeWorldEdit,
   undoWorldEdit,
   worldEditUndoable,
+  type UndoneWorldEdit,
   type WorldEditSnapshot,
   type WorldPageHistory,
 } from "./world-edit-store.ts";

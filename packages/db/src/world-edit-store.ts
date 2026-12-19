@@ -699,8 +699,8 @@ export async function undoWorldEdit(
   campaignId: string,
   editId: string,
   userId: string,
-): Promise<void> {
-  const restoredRecaps = await db.transaction(async (tx) => {
+): Promise<UndoneWorldEdit> {
+  const { restoredRecaps, removedPages } = await db.transaction(async (tx) => {
     await lockWorld(tx, campaignId);
     const [edit] = await tx
       .select()
@@ -738,9 +738,45 @@ export async function undoWorldEdit(
       );
     }
 
-    return restoreWorldEditSnapshot(tx, edit, userId);
+    const removed = await pagesUndoRemoves(tx, edit.snapshot);
+    return {
+      restoredRecaps: await restoreWorldEditSnapshot(tx, edit, userId),
+      removedPages: removed,
+    };
   });
   if (restoredRecaps) await relinkRecaps(campaignId);
+  return { removedPages };
+}
+
+// What an undo changed that a reader may be looking at: the pages the edit
+// created, which undo deletes, each with the page it was split from when undo
+// leaves that one standing, so a reader on a deleted page can go there.
+export interface UndoneWorldEdit {
+  removedPages: { slug: string; source: string | null }[];
+}
+
+// Only a split creates a page, and its new page lists the page it came from
+// as related. Every page in the snapshot stands again once undo restores it.
+async function pagesUndoRemoves(
+  tx: Queryable,
+  snapshot: WorldEditSnapshot,
+): Promise<UndoneWorldEdit["removedPages"]> {
+  if (!snapshot.createdPageIds.length) return [];
+  const rows = await tx
+    .select({
+      slug: worldPages.slug,
+      related: sql<string[] | null>`${worldPageRevisions.content}->'related'`,
+    })
+    .from(worldPages)
+    .leftJoin(worldPageRevisions, eq(worldPageRevisions.pageId, worldPages.id))
+    .where(inArray(worldPages.id, snapshot.createdPageIds));
+  const standing = new Set(snapshot.pages.map((page) => page.slug));
+  const removed = new Map<string, string | null>();
+  for (const row of rows) {
+    const source = (row.related ?? []).find((slug) => standing.has(slug)) ?? null;
+    removed.set(row.slug, removed.get(row.slug) ?? source);
+  }
+  return [...removed].map(([slug, source]) => ({ slug, source }));
 }
 
 // Whether nothing has written to the world since an edit, so it can be undone:
