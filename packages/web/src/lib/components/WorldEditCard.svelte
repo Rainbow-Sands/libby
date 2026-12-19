@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { invalidateAll } from "$app/navigation";
+  import { goto, invalidateAll } from "$app/navigation";
+  import { page } from "$app/state";
+  import { undoAndRefresh } from "$lib/world-history";
   import { KIND_LABELS, worldPageHref } from "$lib/world";
   import { spellingPageCounts, type ProposedWorldEdit } from "$lib/world-edit";
 
@@ -63,13 +65,14 @@
   async function undo(editId: string, report: string | null) {
     failure = null;
     card = { kind: "working" };
-    try {
-      await post(`/campaigns/${campaignId}/world/edits/${editId}/undo`);
-      card = { kind: "undone" };
-      await invalidateAll();
-    } catch (err) {
-      failure = err instanceof Error ? err.message : String(err);
+    // Leaves a page the undo deleted (a split's new page) for the one it came
+    // from, as the page's own history does.
+    const refused = await undoAndRefresh(campaignId, editId, page.url, { goto, invalidateAll });
+    if (refused) {
+      failure = refused;
       card = { kind: "applied", editId, report };
+    } else {
+      card = { kind: "undone" };
     }
   }
 

@@ -13,6 +13,9 @@
     worldPageHref,
     type WorldLinkPage,
   } from "$lib/world";
+  import { goto, invalidateAll } from "$app/navigation";
+  import { page as appPage } from "$app/state";
+  import { hasOlderEdits, undoAndRefresh, undoEntryIndex } from "$lib/world-history";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -28,6 +31,37 @@
       .map((page) => ({ slug: page.slug, names: page.names })),
   );
   const linkPages = $derived(new Map(data.world.pages.map((page) => [page.slug, page])));
+
+  // Undo from the page's history, for the one edit that can still be undone.
+  const undoIndex = $derived(undoEntryIndex(detail.timeline, data.undoableEditId));
+  const olderEdits = $derived(hasOlderEdits(detail.timeline, data.undoableEditId));
+  let undoing = $state(false);
+  // Why the last undo was refused, kept for the page and the undoable edit it
+  // was refused on (as the reload after it left them), so it goes away once
+  // either changes.
+  let refused = $state<{ slug: string; undoableEditId: string | null; message: string } | null>(
+    null,
+  );
+  const undoFailure = $derived(
+    refused && refused.slug === detail.slug && refused.undoableEditId === data.undoableEditId
+      ? refused.message
+      : null,
+  );
+
+  async function undo(editId: string) {
+    undoing = true;
+    refused = null;
+    const slug = detail.slug;
+    try {
+      const message = await undoAndRefresh(data.campaign.id, editId, appPage.url, {
+        goto,
+        invalidateAll,
+      });
+      if (message) refused = { slug, undoableEditId: data.undoableEditId, message };
+    } finally {
+      undoing = false;
+    }
+  }
 
   // Sessions whose "+N more" is open, showing every sentence that mentions
   // the page rather than only the first.
@@ -303,7 +337,7 @@
           <div class="box">
             <h4>Page history</h4>
             <ol class="history">
-              {#each detail.timeline as item (item.edit ? `${item.edit.editId}:${item.edit.pageId}:${item.edit.action}` : item.revision.sessionId)}
+              {#each detail.timeline as item, index (item.edit ? `${item.edit.editId}:${item.edit.pageId}:${item.edit.action}` : item.revision.sessionId)}
                 {#if item.revision}
                   {@const entry = item.revision}
                   {@const current = entry.sessionId === detail.revisionSessionId}
@@ -322,11 +356,27 @@
                   {@const entry = item.edit}
                   <li class="edit">
                     <span class="n">{entry.action === "undone" ? "Undo" : "Edit"}</span>
-                    <span>{entry.text} {@render when(entry.at)}</span>
+                    <span
+                      >{entry.text} {@render when(entry.at)}
+                      {#if index === undoIndex}
+                        <button
+                          class="undo"
+                          type="button"
+                          disabled={undoing}
+                          onclick={() => undo(entry.editId)}>{undoing ? "Undoing…" : "Undo"}</button
+                        >
+                      {/if}
+                    </span>
                   </li>
                 {/if}
               {/each}
             </ol>
+            {#if undoFailure}<p class="undo-failure" role="alert">{undoFailure}</p>{/if}
+            {#if olderEdits}
+              <p class="muted undo-note">
+                I can only undo my newest change, and only before the next session updates the world.
+              </p>
+            {/if}
           </div>
         {/if}
       </aside>
@@ -621,6 +671,33 @@
   }
   .history li.current span {
     font-weight: 600;
+  }
+  .history .undo {
+    margin-top: 0.25rem;
+    padding: 0.1rem 0.6rem;
+    font: inherit;
+    font-size: 0.85em;
+    color: var(--ink);
+    background: none;
+    border: 1px solid var(--edge);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .history .undo:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+  .history .undo:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  .undo-failure,
+  .undo-note {
+    margin: 0.5rem 0 0;
+    font-size: 0.85em;
+  }
+  .undo-failure {
+    color: var(--accent-bright);
   }
   .history :global(time.when) {
     display: block;

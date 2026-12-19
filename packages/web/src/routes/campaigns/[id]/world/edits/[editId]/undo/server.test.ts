@@ -19,7 +19,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
   return {
     WorldEditError: actual.WorldEditError,
     getCampaignAccess: accessQueries.getCampaignAccess,
-    undoWorldEdit: vi.fn(async () => {}),
+    undoWorldEdit: vi.fn(async () => ({ removedPages: [] })),
   };
 });
 
@@ -38,14 +38,29 @@ async function undo(user: string | null) {
 beforeEach(() => {
   resetAccess();
   resetAccessQueries();
-  vi.mocked(undoWorldEdit).mockReset();
+  vi.mocked(undoWorldEdit).mockReset().mockResolvedValue({ removedPages: [] });
 });
 
 describe("POST /campaigns/[id]/world/edits/[editId]/undo", () => {
   // Asking Libby is the only way to edit the world, so any member may undo.
   it.each([DM, PLAYER, ADMIN])("undoes an edit for %s", async (user) => {
-    expect(await undo(user)).toEqual({ kind: "response", status: 200, body: { ok: true } });
+    expect(await undo(user)).toEqual({
+      kind: "response",
+      status: 200,
+      body: { ok: true, removedPages: [] },
+    });
     expect(undoWorldEdit).toHaveBeenCalledWith(CAMPAIGN, EDIT, user);
+  });
+
+  it("names the pages the undo deleted, with where each came from", async () => {
+    vi.mocked(undoWorldEdit).mockResolvedValue({
+      removedPages: [{ slug: "gorm", source: "marla-ven" }],
+    });
+    expect(await undo(PLAYER)).toEqual({
+      kind: "response",
+      status: 200,
+      body: { ok: true, removedPages: [{ slug: "gorm", source: "marla-ven" }] },
+    });
   });
 
   it.each([OUTSIDER, REMOVED])("refuses %s without touching the world", async (user) => {

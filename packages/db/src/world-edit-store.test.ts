@@ -1,8 +1,12 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import { getTableConfig, PgDialect } from "drizzle-orm/pg-core";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import * as schema from "./schema.ts";
-import { markWorldEditUndone, purgeExpiredWorldEditProposals } from "./world-edit-store.ts";
+import {
+  markWorldEditUndone,
+  purgeExpiredWorldEditProposals,
+  worldEditUndoable,
+} from "./world-edit-store.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { WORLD_EDIT_PROPOSAL_TTL_SECONDS } from "./world-edits.ts";
 
@@ -37,4 +41,38 @@ test("an undo is stamped by the database clock, like the edit it undoes", () => 
     'update "world_edits" set "undone_at" = (clock_timestamp() at time zone \'UTC\'), "undone_by_user_id" = $1 where "world_edits"."id" = $2',
   );
   expect(params).toEqual(["u1", "e1"]);
+});
+
+describe("worldEditUndoable", () => {
+  const state = {
+    stamped: "2026-12-19 01:00:00.123456+00",
+    worldUpdatedAt: "2026-12-19 01:00:00.123456+00",
+    worldUpdateRowAt: "2026-12-19 01:00:00.123456+00",
+    newerEdit: false,
+  };
+
+  test("while nothing has written since the edit", () => {
+    expect(worldEditUndoable(state)).toBe(true);
+    expect(
+      worldEditUndoable({ ...state, stamped: null, worldUpdatedAt: null, worldUpdateRowAt: null }),
+    ).toBe(true);
+  });
+
+  test("when an older edit stamped the world update row's time", () => {
+    expect(worldEditUndoable({ ...state, worldUpdatedAt: "2026-12-19 02:00:00+00" })).toBe(true);
+  });
+
+  test("not once a world update wrote since", () => {
+    expect(
+      worldEditUndoable({
+        ...state,
+        worldUpdatedAt: "2026-12-19 02:00:00+00",
+        worldUpdateRowAt: "2026-12-19 02:00:00+00",
+      }),
+    ).toBe(false);
+  });
+
+  test("not while a newer edit stands", () => {
+    expect(worldEditUndoable({ ...state, newerEdit: true })).toBe(false);
+  });
 });
