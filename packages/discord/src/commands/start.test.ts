@@ -1,3 +1,4 @@
+import { MessageFlags } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
@@ -33,6 +34,7 @@ function fakeInteraction() {
       voiceStates: { cache: new Map([["user-1", { channelId: "voice-1" }]]) },
       channels: { cache: new Map([["voice-1", voiceChannel]]) },
     },
+    commandName: "start",
     deferReply: vi.fn(async () => {
       calls.push("deferReply");
     }),
@@ -41,6 +43,12 @@ function fakeInteraction() {
     }),
     editReply: vi.fn(async (content: unknown) => {
       calls.push(`editReply:${String(content)}`);
+    }),
+    followUp: vi.fn(async (options: { content: string }) => {
+      calls.push(`followUp:${options.content}`);
+    }),
+    deleteReply: vi.fn(async () => {
+      calls.push("deleteReply");
     }),
   };
 }
@@ -65,23 +73,35 @@ beforeEach(() => {
 });
 
 describe("/start", () => {
-  it("defers before any database work and edits the deferred reply", async () => {
+  it("defers privately before any database work and announces success publicly", async () => {
     const interaction = fakeInteraction();
 
     await start.handler(interaction as unknown as StartInteraction);
 
     expect(calls[0]).toBe("deferReply");
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(calls.slice(1, 4)).toEqual([
       "hasOpenRecordingForGuild",
       "getCampaignsForGuild",
       "startRecordingSession",
     ]);
-    expect(calls.at(-1)).toMatch(/^editReply:Joined \*\*Tavern\*\*/);
+    expect(calls.slice(-3)).toEqual([
+      expect.stringMatching(/^editReply:Joined \*\*Tavern\*\*/),
+      expect.stringMatching(/^followUp:Joined \*\*Tavern\*\*/),
+      "deleteReply",
+    ]);
+    // A follow-up without flags is public.
+    expect(interaction.followUp).toHaveBeenCalledWith({
+      content:
+        "Joined **Tavern** and started recording. Session `" +
+        String(worker.startRecordingSession.mock.calls[0][0].id) +
+        "`.",
+    });
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
   });
 
-  it("answers a validation failure by editing the deferred reply", async () => {
+  it("answers a validation failure privately by editing the deferred reply", async () => {
     db.getCampaignsForGuild.mockResolvedValue([]);
     const interaction = fakeInteraction();
 
@@ -91,8 +111,21 @@ describe("/start", () => {
     expect(interaction.editReply).toHaveBeenCalledWith(
       "That campaign does not exist in this server.",
     );
+    expect(interaction.followUp).not.toHaveBeenCalled();
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("answers outside a server privately", async () => {
+    const interaction = { ...fakeInteraction(), guildId: null };
+
+    await start.handler(interaction as unknown as StartInteraction);
+
+    expect(interaction.reply).toHaveBeenCalledWith({
+      content: "This command can only be used in a server.",
+      flags: MessageFlags.Ephemeral,
+    });
+    expect(interaction.deferReply).not.toHaveBeenCalled();
   });
 
   it("closes the new session when joining the voice channel fails", async () => {

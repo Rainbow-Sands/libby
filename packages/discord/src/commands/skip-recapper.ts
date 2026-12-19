@@ -6,6 +6,7 @@ import {
   skipCampaignRecapper,
 } from "@rainbot/db";
 import { campaignAutocomplete } from "./autocomplete.ts";
+import { privately } from "./replies.ts";
 
 export const skipRecapper = {
   data: new SlashCommandBuilder()
@@ -20,7 +21,7 @@ export const skipRecapper = {
   autocomplete: campaignAutocomplete,
   handler: async (interaction: ChatInputCommandInteraction) => {
     if (!interaction.guildId) {
-      await interaction.reply("This command can only be used in a server.");
+      await interaction.reply(privately("This command can only be used in a server."));
       return;
     }
 
@@ -42,7 +43,7 @@ export const skipRecapper = {
 
     const meta = await getCampaignMeta(campaignId);
     if (!meta || meta.guildId !== interaction.guildId) {
-      await interaction.reply("That campaign does not exist in this server.");
+      await interaction.reply(privately("That campaign does not exist in this server."));
       return;
     }
     const access = await getCampaignAccess(campaignId, interaction.user.id);
@@ -59,7 +60,7 @@ export const skipRecapper = {
       result = await skipCampaignRecapper(campaignId);
     } catch (err) {
       console.error("[skip-recapper] failed to skip recapper:", err);
-      await interaction.reply("Failed to skip the recapper.");
+      await interaction.reply(privately("Failed to skip the recapper."));
       return;
     }
 

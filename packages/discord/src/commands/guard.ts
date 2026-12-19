@@ -1,5 +1,6 @@
 import type { ChatInputCommandInteraction } from "discord.js";
 import { getCampaignMeta } from "@rainbot/db";
+import { privately } from "./replies.ts";
 
 // Validates that the interaction targets a campaign in this guild that the
 // caller is the DM of. On failure it replies with the reason and returns null;
@@ -11,11 +12,11 @@ export async function requireDmOfCampaign(
 ): Promise<{ guildId: string | null; dmId: string | null } | null> {
   const meta = await getCampaignMeta(campaignId);
   if (!meta || meta.guildId !== interaction.guildId) {
-    await interaction.reply("That campaign does not exist in this server.");
+    await interaction.reply(privately("That campaign does not exist in this server."));
     return null;
   }
   if (meta.dmId !== interaction.user.id) {
-    await interaction.reply(`Only the campaign's DM can ${action}.`);
+    await interaction.reply(privately(`Only the campaign's DM can ${action}.`));
     return null;
   }
   return meta;
