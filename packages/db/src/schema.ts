@@ -247,6 +247,10 @@ export const sessions = pgTable(
   (t) => [
     index("sessions_guild_status_idx").on(t.guildId, t.status),
     index("sessions_active_run_idx").on(t.activeRunId),
+    // A session's number is its place in its campaign, oldest first, counted
+    // per row on the admin failures page and the campaign pages, and the
+    // world chain looks for earlier sessions of a campaign the same way.
+    index("sessions_campaign_started_idx").on(t.campaignId, t.startedAt, t.id),
     uniqueIndex("sessions_open_guild_unique")
       .on(t.guildId)
       .where(sql`${t.guildId} is not null and ${t.status} in ('recording', 'closing')`),
@@ -437,6 +441,12 @@ export const sessionSegments = pgTable(
     index("session_segments_run_status_idx").on(t.transcriptionRunId, t.transcriptionStatus),
     index("session_segments_live_transcript_idx").on(t.sessionId, t.transcribedAt),
     index("session_segments_session_audio_idx").on(t.sessionId, t.audioStatus),
+    // Clips that left a gap (audio never saved, or Whisper gave up), for the
+    // failures page's "partial" problems and its badge. Gaps are rare, so
+    // this stays small where a scan of every clip would not.
+    index("session_segments_gaps_idx")
+      .on(t.sessionId)
+      .where(sql`${t.audioStatus} = 'failed' or ${t.transcriptionStatus} = 'failed'`),
     check("session_segments_audio_status_check", oneOf(t.audioStatus, AUDIO_STATUSES)),
     check(
       "session_segments_transcription_status_check",
@@ -587,6 +597,10 @@ export const worldUpdates = pgTable(
   },
   (t) => [
     index("world_updates_campaign_idx").on(t.campaignId),
+    // Pending world updates, for listStuckWorldUpdates and the badge.
+    index("world_updates_pending_idx")
+      .on(t.campaignId)
+      .where(sql`${t.status} = 'pending'`),
     // Held world updates, likewise.
     index("world_updates_waiting_for_idx")
       .on(t.waitingFor)

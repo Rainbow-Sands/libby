@@ -149,6 +149,14 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   applied, and the chain not waiting elsewhere, `worldWaitingSql`: no run of
   the campaign in progress, no earlier session it applies first); each counts once, its
   session's world hold not again, and none is marked handled.
+  The live-job checks (`liveRunJobSql`, `liveWorldJobSql`) test the run or
+  campaign against an uncorrelated subquery, so the job table (which keeps
+  finished jobs for a week) is read once per query, never once per run. The
+  three queries run with JIT off (`readWithoutJit`: `set local jit = off`
+  in their own transaction), since their planned cost passes Postgres's JIT
+  thresholds on a large install and compiling took seconds.
+  `session-problems.plan.db.test.ts` seeds 50,000 sessions and checks their
+  plans read the job table once at most.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run and session rows. `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the

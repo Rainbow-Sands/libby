@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
@@ -134,7 +134,7 @@ function problemsQuery(options: { openOnly: boolean }) {
   const seg = sessionSegments;
   const a = sessionArtifacts;
   return sql`
-    with problems as (
+    with problems as materialized (
       select 'failed' as kind, ${s.id} as session_id, latest.id as run_id,
         coalesce(latest.finished_at, latest.updated_at) as at,
         latest.failed_step as step
@@ -170,8 +170,12 @@ function problemsQuery(options: { openOnly: boolean }) {
         )) as at
       ) activity
       -- A regeneration of a finished session leaves it done while its run
-      -- works (laterRunSessionStatus), so done counts too.
-      where ${s.status} in ('detecting', 'transcribing', 'summarizing', 'done')
+      -- works (laterRunSessionStatus), so done counts too. The join already
+      -- needs an active run; saying so lets Postgres start from the few
+      -- sessions that have one (sessions_active_run_idx) rather than read
+      -- every session.
+      where ${s.activeRunId} is not null
+        and ${s.status} in ('detecting', 'transcribing', 'summarizing', 'done')
         and ${r.status} not in ('recording', 'done', 'failed')
         and activity.at < now() - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
         and not (case
@@ -230,8 +234,30 @@ function problemsQuery(options: { openOnly: boolean }) {
   `;
 }
 
+// Runs one of the admin queries below with JIT compilation off. They join
+// many tables and correlated subqueries, so on a large install their planned
+// cost passes Postgres's JIT thresholds, and compiling them took seconds
+// against milliseconds of execution. SET LOCAL needs a transaction and lasts
+// only until it ends, so no other query on the connection is affected. The
+// two statements are sent together (pipelined) to save a round trip.
+export async function readWithoutJit<T extends Record<string, unknown>>(query: SQL): Promise<T[]> {
+  return db.transaction(async (tx) => {
+    const [, rows] = await Promise.all([
+      tx.execute(sql`set local jit = off`),
+      tx.execute<T>(query),
+    ]);
+    return [...rows] as T[];
+  });
+}
+
+// The failures page's problems, as SQL: listSessionProblems runs it, and
+// session-problems.plan.db.test.ts checks its plan.
+export function sessionProblemsQuery(): SQL {
+  return problemsQuery({ openOnly: false });
+}
+
 export async function listSessionProblems(): Promise<SessionProblem[]> {
-  const rows = await db.execute<ProblemRow>(problemsQuery({ openOnly: false }));
+  const rows = await readWithoutJit<ProblemRow>(sessionProblemsQuery());
   return rows.map((row) => ({
     kind: row.kind,
     runId: row.run_id,
@@ -281,6 +307,12 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 // Holds, outages and busy providers clear themselves, so they are never
 // marked handled.
 export async function countOpenSessionProblems(): Promise<number> {
+  const [row] = await readWithoutJit<{ count: number }>(openSessionProblemsCountQuery());
+  return row?.count ?? 0;
+}
+
+// countOpenSessionProblems as SQL, for it and for the test of its plan.
+export function openSessionProblemsCountQuery(): SQL {
   const r = processingRuns;
   const w = worldUpdates;
   const s = sessions;
@@ -290,7 +322,7 @@ export async function countOpenSessionProblems(): Promise<number> {
     [...AI_OUTAGE_WAIT_REASONS, ...AI_BUSY_WAIT_REASONS].map((reason) => sql`${reason}`),
     sql`, `,
   );
-  const [row] = await db.execute<{ count: number }>(sql`
+  return sql`
     with all_problems as (${problemsQuery({ openOnly: false })}),
     stuck_world as (${stuckWorldUpdatesQuery()}),
     listed as (
@@ -321,8 +353,7 @@ export async function countOpenSessionProblems(): Promise<number> {
       + (select count(*) from ${w}
           where ${w.status} = 'failed' and not ${worldUpdateHandled})
     )::int as count
-  `);
-  return row?.count ?? 0;
+  `;
 }
 
 // A world update still pending, held or retrying, whose campaign's world
@@ -401,21 +432,11 @@ function stuckWorldUpdatesQuery() {
   `;
 }
 
-export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
+// listStuckWorldUpdates as SQL, for it and for the test of its plan.
+export function stuckWorldUpdatesListQuery(): SQL {
   const w = worldUpdates;
   const s = sessions;
-  const rows = await db.execute<{
-    session_id: string;
-    session_title: string | null;
-    session_number: number;
-    started_ms: number;
-    campaign_id: string;
-    campaign_name: string;
-    at_ms: number;
-    waiting_for: AiWaitReason | null;
-    error: string | null;
-    attempts: number;
-  }>(sql`
+  return sql`
     select stuck.session_id, ${s.title} as session_title,
       (select count(*)::int from ${s} earlier
         where earlier.campaign_id = ${s.campaignId}
@@ -429,7 +450,22 @@ export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
     join ${s} on ${s.id} = stuck.session_id
     join ${campaigns} on ${campaigns.id} = stuck.campaign_id
     order by stuck.at desc
-  `);
+  `;
+}
+
+export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
+  const rows = await readWithoutJit<{
+    session_id: string;
+    session_title: string | null;
+    session_number: number;
+    started_ms: number;
+    campaign_id: string;
+    campaign_name: string;
+    at_ms: number;
+    waiting_for: AiWaitReason | null;
+    error: string | null;
+    attempts: number;
+  }>(stuckWorldUpdatesListQuery());
   return rows.map((row) => ({
     sessionId: row.session_id,
     sessionTitle: row.session_title,
