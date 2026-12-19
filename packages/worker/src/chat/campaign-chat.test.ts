@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import type { WorldSession } from "@rainbot/db";
+import { describe, expect, it, vi } from "vitest";
+import type { Transcript, WorldSession } from "@rainbot/db";
 import {
   buildCampaignSystem,
   campaignChatSystem,
@@ -9,6 +9,8 @@ import {
   type ChatTimes,
   proposalModelOutput,
   type ProposedWorldEdit,
+  type SearchMaterial,
+  type SessionViewMaterial,
 } from "./campaign-chat.ts";
 
 describe("campaignChatSystem", () => {
@@ -71,7 +73,7 @@ describe("session times in the prompt", () => {
     expect(content).toMatch(/played in real life, copy that session's timestamp exactly/);
     expect(content).toMatch(/Never make up or change a timestamp/);
     // Transcript citations and in-world dates are still Libby's to give.
-    expect(content).toContain('Transcript "[h:mm:ss]" markers are elapsed time');
+    expect(content).toContain("cite where it happened as (Session N, h:mm:ss)");
     expect(content).not.toMatch(/never write a date or time/i);
     expect(content).not.toMatch(/Dec 2\d, 2026/);
   });
@@ -91,6 +93,7 @@ describe("session times in the prompt", () => {
         detailedRecord: null,
         transcript: null,
       }),
+      loadSearchMaterial: async () => new Map(),
     });
     const read = await tools.readSession.execute!({ session: "2" }, {
       toolCallId: "t",
@@ -152,6 +155,160 @@ describe("proposalModelOutput", () => {
   it("reports problems whatever the status", () => {
     expect(proposalModelOutput({ ...proposal, errors: ["No page is called x."] })).toBe(
       "Problems, nothing was shown: No page is called x.",
+    );
+  });
+});
+
+describe("campaignChatSystem: grounding", () => {
+  it.each(["web", "discord"] as const)("keeps the persona out of the campaign (%s)", (surface) => {
+    const system = campaignChatSystem(surface);
+    expect(system).toContain("the librarian of the Mirrorways");
+    expect(system).toContain(
+      "Your persona is flavour; the Mirrorways are not part of this campaign.",
+    );
+    expect(system).not.toMatch(/spirit librarian|dwells in/i);
+  });
+
+  it.each(["web", "discord"] as const)("asks for a citation after each claim (%s)", (surface) => {
+    const system = campaignChatSystem(surface);
+    expect(system).toContain(
+      "After each factual claim about the campaign, cite where it happened as (Session N, h:mm:ss)",
+    );
+    expect(system).toContain("Never make up a time.");
+    expect(system).toContain("call searchCampaign");
+    expect(system).not.toMatch(/readTranscript\b/);
+  });
+});
+
+function worldSession(number: number): WorldSession {
+  return {
+    id: `s${number}`,
+    number,
+    title: `Night ${number}`,
+    startedAt: new Date(2026, 0, number),
+  };
+}
+
+function sessionMaterial(found: WorldSession, said: string): SessionViewMaterial {
+  const transcript: Transcript = {
+    version: 1,
+    segments: [0, 65].map((seconds, index) => ({
+      segmentId: `${found.id}-${index}`,
+      timestamp: new Date(Date.UTC(2026, 0, 1, 19, 0, seconds)).toISOString(),
+      userId: "u-gm",
+      username: "gm",
+      text: index === 0 ? "We begin." : said,
+      noSpeechProb: 0,
+      whisper: null,
+    })),
+  } as Transcript;
+  return {
+    session: found,
+    recap: null,
+    recapSections: null,
+    ledger: null,
+    detailedRecord: null,
+    transcript,
+  };
+}
+
+const call = { toolCallId: "call-1", messages: [], context: {} };
+
+describe("campaignReadTools", () => {
+  // Session 3 is after the as-of bound, so it is not among the sources.
+  const sessions = [worldSession(1), worldSession(2)];
+  const said: Record<string, string> = {
+    s1: "Venn pours the tea.",
+    s2: "Nobody mentions him.",
+    s3: "Venn betrays you.",
+  };
+  const loadSession = vi.fn(async (id: string) => {
+    const found = [...sessions, worldSession(3)].find((candidate) => candidate.id === id);
+    return found ? sessionMaterial(found, said[id]!) : null;
+  });
+  // Like load.ts, it reads whatever it is asked for; the tools must only ask
+  // for the sources' sessions.
+  const loadSearchMaterial = vi.fn(async (ids: string[]) => {
+    const all = [...sessions, worldSession(3)];
+    return new Map(
+      ids.flatMap((id) => {
+        const found = all.find((candidate) => candidate.id === id);
+        return found ? [[id, sessionMaterial(found, said[id]!)] as const] : [];
+      }),
+    );
+  });
+  const tools = campaignReadTools({
+    campaignId: "c1",
+    sessions,
+    loadSession,
+    loadSearchMaterial,
+    cast: [],
+    times: { timeZone: "UTC" },
+  });
+
+  it("replaces readTranscript with searchCampaign and readTranscriptWindow", () => {
+    expect(Object.keys(tools).toSorted()).toEqual([
+      "readPage",
+      "readSession",
+      "readTranscriptWindow",
+      "searchCampaign",
+    ]);
+  });
+
+  it("searches only the sessions the person may hear about, in one batch per turn", async () => {
+    loadSession.mockClear();
+    loadSearchMaterial.mockClear();
+    const result = await tools.searchCampaign.execute!({ query: "venn" }, call);
+    expect(result).toContain("- (Session 1, 0:01:05) gm: Venn pours the tea.");
+    expect(result).not.toContain("betrays");
+    await tools.searchCampaign.execute!({ query: "tea" }, call);
+    await tools.readTranscriptWindow.execute!({ session: "1", from: "0:01:00" }, call);
+    expect(loadSearchMaterial.mock.calls).toEqual([[["s1", "s2"]]]);
+    expect(loadSession).not.toHaveBeenCalled();
+  });
+
+  it("tries a failed batch again on the next search", async () => {
+    const flaky = vi
+      .fn<(ids: string[]) => Promise<Map<string, SearchMaterial>>>()
+      .mockRejectedValueOnce(new Error("storage is down"))
+      .mockImplementation(loadSearchMaterial);
+    const fresh = campaignReadTools({
+      campaignId: "c1",
+      sessions,
+      loadSession,
+      loadSearchMaterial: flaky,
+      cast: [],
+      times: { timeZone: "UTC" },
+    });
+    await expect(fresh.searchCampaign.execute!({ query: "venn" }, call)).rejects.toThrow(
+      "storage is down",
+    );
+    expect(await fresh.searchCampaign.execute!({ query: "venn" }, call)).toContain("Venn pours");
+    expect(flaky).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for h:mm:ss instead of reading from the start when a time doesn't parse", async () => {
+    expect(
+      await tools.readTranscriptWindow.execute!({ session: "1", from: "around 9 minutes" }, call),
+    ).toBe('I couldn\'t read the time "around 9 minutes". Give times as h:mm:ss, such as 0:09:10.');
+    expect(
+      await tools.readTranscriptWindow.execute!({ session: "1", from: "0:01:00", to: "9m" }, call),
+    ).toBe('I couldn\'t read the time "9m". Give times as h:mm:ss, such as 0:09:10.');
+  });
+
+  it("reads a window of one session", async () => {
+    const result = await tools.readTranscriptWindow.execute!(
+      { session: "s1", from: "1:00", to: "0:02:00" },
+      call,
+    );
+    expect(result).toBe(
+      "Session 1: Night 1, from 0:01:00 to 0:01:05 of 0:01:05.\n[0:01:05] gm: Venn pours the tea.",
+    );
+  });
+
+  it("won't read a session outside the sources", async () => {
+    expect(await tools.readTranscriptWindow.execute!({ session: "3", from: "0:00:00" }, call)).toBe(
+      'There is no transcript for "3".',
     );
   });
 });

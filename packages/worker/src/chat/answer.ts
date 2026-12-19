@@ -43,6 +43,7 @@ export async function answerCampaignQuestion(options: {
         campaignId: options.campaignId,
         sessions: chat.sessions,
         loadSession: chat.loadSession,
+        loadSearchMaterial: chat.loadSearchMaterial,
         cast: chat.cast,
         times: chat.times,
       }),

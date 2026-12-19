@@ -162,6 +162,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     userId,
     sessions: chat.sessions,
     loadSession: chat.loadSession,
+    loadSearchMaterial: chat.loadSearchMaterial,
     cast: chat.cast,
     times: chat.times,
   });
@@ -197,6 +198,9 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     },
   });
 
+  // Each answer carries the session ids by number, so the pane can link its
+  // "(Session N, h:mm:ss)" citations to the transcript.
+  const sessions = Object.fromEntries(chat.sessions.map((session) => [session.number, session.id]));
   return createUIMessageStreamResponse({
     stream: toUIMessageStream({
       stream: result.stream,
@@ -220,6 +224,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
         typeof cause === "object" && cause !== null && failed.has(cause)
           ? chatErrorMessage(cause)
           : "An error occurred.",
+      messageMetadata: ({ part }) => (part.type === "start" ? { sessions } : undefined),
     }),
   });
 };

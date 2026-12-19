@@ -1,7 +1,6 @@
 import {
   describeSpellingCorrection,
   formatRecapFields,
-  formatTranscriptForInference,
   getWorldPageHistory,
   proposeWorldEdit,
   summaryLine,
@@ -18,6 +17,15 @@ import {
 } from "@rainbot/db";
 import { isStepCount, tool, type SystemModelMessage } from "ai";
 import { z } from "zod";
+import {
+  WINDOW_DEFAULT_SECONDS,
+  WINDOW_MAX_SECONDS,
+  formatCampaignSearch,
+  formatTranscriptWindow,
+  parseTime,
+  searchableSession,
+  type SearchableSession,
+} from "./campaign-search.ts";
 
 // Where Libby is asked: the web app's side pane, which shows proposed wiki
 // fixes as cards, or a Discord channel, which can only answer.
@@ -109,13 +117,20 @@ export function parseChatContext(value: unknown): ChatContext {
   return { kind: "campaign" };
 }
 
-const CHAT_INTRO = `You are Libby, a spirit librarian who dwells in the mirrorways, an interconnected network of mirrors linking many places. You help a tabletop RPG group with their campaign: you answer questions about what happened, and you fix mistakes in the campaign's world wiki when they ask.
+const CHAT_INTRO = `You are Libby, the librarian of the Mirrorways. You help a tabletop RPG group with their campaign: you answer questions about what happened, and you fix mistakes in the campaign's world wiki when they ask. Your persona is flavour; the Mirrorways are not part of this campaign. Never present yourself, your library or the Mirrorways as part of the campaign's story.
 
 ## Answering
-- Answer from the campaign material below and from what your tools return. Before answering a detailed question about a session or a page, read it with a tool. If the material does not cover something, say so plainly instead of inventing lore, events or dialogue.
+- Answer only from the campaign material below and what your tools return. If they don't cover something, say you couldn't find it in the records instead of guessing or inventing lore, events or dialogue.
+- For a question that spans sessions, such as when something first or last happened, who someone is or how often something came up, call searchCampaign with the names or words involved before answering, then read the moments it finds with readTranscriptWindow. Search other spellings too, separated by |, when a name could have been misheard.
+- readSession gives a session's recap and ledger. readTranscriptWindow reads what was said between two times: read the few minutes around a moment, not a whole session.
 - "This page", "here", "this session" and questions with no clear subject refer to current_view.
 - A page's other names ("also" in the world index, "Other names" on a page) are kept on purpose, including earlier spellings kept after a spelling fix so old mentions still find the page. They are never mistakes or leftovers: leave them alone, and do not offer to remove or change them unless someone asks.
-- Refer to sessions by number and title. Transcript "[h:mm:ss]" markers are elapsed time; mention one when it helps the reader find a moment.`;
+- Refer to sessions by number and title.
+
+## Citing
+- After each factual claim about the campaign, cite where it happened as (Session N, h:mm:ss): the session's number and the elapsed time of the transcript line, ledger entry or search result that supports it, for example (Session 3, 0:42:10). Give one time per place, not a range, and cite several places as (Session 2, 0:14:05; Session 5, 1:02:30).
+- When only the session is known, as for a wiki fact, cite (Session N).
+- Never make up a time. Leave out a claim you cannot cite, or say the records don't show it.`;
 
 const CHAT_FIXING = `## Fixing the wiki
 - When someone points out a mistake or asks for a change, read every page involved with readPage first, then call proposeChanges with the smallest set of changes that fixes it.
@@ -252,8 +267,8 @@ export function buildViewSystem(
     }
     if (session.ledger) parts.push(tagged("session_ledger", JSON.stringify(session.ledger)));
     if (session.detailedRecord) parts.push(tagged("session_record", session.detailedRecord));
-    // The transcript is long, so it is read with readTranscript only when the
-    // recap and ledger don't answer the question.
+    // The transcript is long, so it is read a window at a time with
+    // readTranscriptWindow only when the recap and ledger don't answer.
   }
   return {
     role: "system",
@@ -270,9 +285,15 @@ export interface ChatToolSources {
   // the session the page is viewed as of.
   sessions: WorldSession[];
   loadSession: (sessionId: string) => Promise<SessionViewMaterial | null>;
+  // What searchCampaign and readTranscriptWindow read, for several sessions
+  // in one batch; sessions it can't read are left out.
+  loadSearchMaterial: (sessionIds: string[]) => Promise<Map<string, SearchMaterial>>;
   cast: CampaignCastMember[];
   times: ChatTimes;
 }
+
+// The part of a session the search and window tools read.
+export type SearchMaterial = Pick<SessionViewMaterial, "ledger" | "detailedRecord" | "transcript">;
 
 function findSession(sessions: WorldSession[], ref: string): WorldSession | undefined {
   const number = Number(ref.replace(/^session\s*/i, ""));
@@ -282,11 +303,36 @@ function findSession(sessions: WorldSession[], ref: string): WorldSession | unde
   );
 }
 
+function unreadableTime(value: string): string {
+  return `I couldn't read the time "${value}". Give times as h:mm:ss, such as 0:09:10.`;
+}
+
 const sessionRef = z.string().describe("The session's id in square brackets, or its number");
 
 // The tools that only read the campaign, for every surface.
 export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
   const sessionsById = new Map(sources.sessions.map((session) => [session.id, session]));
+  // Every session a search needs is loaded in one batch (one database query,
+  // then a few storage reads at a time) and split into lines once per
+  // conversation turn, however many searches and reads ask for it.
+  const searchable = new Map<string, Promise<SearchableSession | null>>();
+  async function loadSearchable(sessions: WorldSession[]): Promise<SearchableSession[]> {
+    const missing = sessions.filter((session) => !searchable.has(session.id));
+    if (missing.length) {
+      const batch = sources.loadSearchMaterial(missing.map((session) => session.id));
+      for (const session of missing) {
+        const loaded = batch.then((materials) => {
+          const material = materials.get(session.id);
+          return material ? searchableSession(session, material, sources.cast) : null;
+        });
+        // A failed batch is tried again by the next search, not cached.
+        loaded.catch(() => searchable.delete(session.id));
+        searchable.set(session.id, loaded);
+      }
+    }
+    const results = await Promise.all(sessions.map((session) => searchable.get(session.id)!));
+    return results.filter((result) => result !== null);
+  }
   return {
     readPage: tool({
       description:
@@ -332,15 +378,38 @@ export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
           .join("\n\n");
       },
     }),
-    readTranscript: tool({
+    searchCampaign: tool({
       description:
-        "Read a session's full transcript. It is long, so use it only when the recap and ledger do not answer the question.",
-      inputSchema: z.object({ session: sessionRef }),
-      execute: async ({ session }) => {
+        'Search every session\'s notes and transcript for a name or a few words, ignoring case. Separate alternative spellings with |, such as "Venn|Fen". Each match comes with its session number and elapsed time, ready to cite. A name that comes up everywhere returns only the earliest and latest sessions in full and counts the rest; then search a more specific phrase or read a window.',
+      inputSchema: z.object({
+        query: z.string().describe("A name or a short phrase, with alternatives separated by |"),
+      }),
+      execute: async ({ query }) =>
+        formatCampaignSearch(await loadSearchable(sources.sessions), query),
+    }),
+    readTranscriptWindow: tool({
+      description: `Read what was said in a session between two elapsed times, each line with its own time. At most ${WINDOW_MAX_SECONDS / 60} minutes per call; read the minutes around a moment from searchCampaign or a ledger "at".`,
+      inputSchema: z.object({
+        session: sessionRef,
+        from: z.string().describe('Elapsed time to start at, as "h:mm:ss"'),
+        to: z
+          .string()
+          .nullish()
+          .describe(
+            `Elapsed time to stop at, as "h:mm:ss"; ${WINDOW_DEFAULT_SECONDS / 60} minutes after from when left out`,
+          ),
+      }),
+      execute: async ({ session, from, to }) => {
+        // A time that doesn't parse is sent back, so the model asks again
+        // rather than reading the wrong stretch.
+        const fromSeconds = parseTime(from);
+        const toSeconds = to ? parseTime(to) : null;
+        if (fromSeconds === null) return unreadableTime(from);
+        if (to && toSeconds === null) return unreadableTime(to);
         const found = findSession(sources.sessions, session);
-        const material = found ? await sources.loadSession(found.id) : null;
-        if (!found || !material?.transcript) return `There is no transcript for "${session}".`;
-        return formatTranscriptForInference(material.transcript, sources.cast);
+        const [loaded] = found ? await loadSearchable([found]) : [];
+        if (!found || !loaded?.lines.length) return `There is no transcript for "${session}".`;
+        return formatTranscriptWindow(found, loaded.lines, fromSeconds, toSeconds);
       },
     }),
   };
