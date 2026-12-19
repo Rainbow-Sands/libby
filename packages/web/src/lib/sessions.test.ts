@@ -673,6 +673,7 @@ describe("a stalled session", () => {
       label: "Stalled",
       note: "Libby stopped hearing from this recording partway through. Libby is aware of this and looking into it.",
       holdNotice: null,
+      worldStallNotice: null,
     });
     expect(STALLED_RECORDING_NOTE).not.toMatch(
       /pick|back up|soon|minute|hour|retry|try again|notif/i,
