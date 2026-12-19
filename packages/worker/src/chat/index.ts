@@ -1,0 +1,30 @@
+// Ask Libby, shared by the web app's chat pane and the Discord bot. Free of
+// the worker's environment so importing it never asserts worker variables.
+export {
+  CHAT_STOP,
+  buildCampaignSystem,
+  buildViewSystem,
+  campaignChatSystem,
+  campaignChatTools,
+  campaignReadTools,
+  formatPageContent,
+  parseChatContext,
+  type CampaignChatMaterial,
+  type ChatContext,
+  type ChatSurface,
+  type ChatToolSources,
+  type ProposedWorldEdit,
+  type SessionViewMaterial,
+} from "./campaign-chat.ts";
+export {
+  NO_CHAT_MODEL_MESSAGE,
+  loadCampaignChat,
+  type CampaignChat,
+  type CampaignChatResult,
+} from "./load.ts";
+export {
+  CHAT_REPLIES,
+  answerCampaignQuestion,
+  chatErrorMessage,
+  type CampaignAnswer,
+} from "./answer.ts";

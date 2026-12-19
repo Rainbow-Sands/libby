@@ -13,3 +13,7 @@ export const S3_BUCKET_AUDIO = get("S3_BUCKET_AUDIO");
 export const S3_REGION = get("S3_REGION");
 // Optional: how long an empty voice channel waits before the session ends.
 export const EMPTY_CHANNEL_GRACE_MS = emptyChannelGraceMs(process.env.EMPTY_CHANNEL_GRACE_SECONDS);
+// Ask Libby in Discord reads session artifacts and decrypts the AI
+// provider's key, like the web app's chat pane.
+export const S3_BUCKET_ARTIFACT = get("S3_BUCKET_ARTIFACT");
+export const SECRETS_KEY = get("SECRETS_KEY");

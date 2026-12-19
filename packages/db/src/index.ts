@@ -102,6 +102,8 @@ export {
 } from "./campaign-overview.ts";
 export {
   getCampaignsForGuild,
+  getGuildChatCampaigns,
+  type GuildChatCampaign,
   getCampaignsForUser,
   listCampaigns,
   getCampaignAccess,

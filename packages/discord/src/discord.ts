@@ -6,6 +6,7 @@ import { addPlayer } from "./commands/add-player.ts";
 import { removePlayer } from "./commands/remove-player.ts";
 import { reminder } from "./commands/reminder.ts";
 import { skipRecapper } from "./commands/skip-recapper.ts";
+import { handleAskMessage } from "./ask/handler.ts";
 import { DISCORD_TOKEN, DISCORD_APPLICATION_ID } from "./env.ts";
 import { logClientErrors, runAutocomplete, runCommand } from "./interaction-errors.ts";
 
@@ -31,7 +32,16 @@ export const registerCommands = async () => {
 export const startBot = async () => {
   console.log("Starting the bot.");
   const bot = new Client({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
+    // GuildMessages and the privileged MessageContent intent let Libby see
+    // replies to her and read the messages of a reply chain. MessageContent
+    // must be switched on in the Discord developer portal (Bot › Privileged
+    // Gateway Intents) or login fails.
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildVoiceStates,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+    ],
   });
   logClientErrors(bot);
 
@@ -59,6 +69,10 @@ export const startBot = async () => {
       const command = commands[interaction.commandName as keyof typeof commands];
       await runCommand(interaction, command.handler);
     }
+  });
+
+  bot.on(Events.MessageCreate, (message) => {
+    void handleAskMessage(message);
   });
 
   bot.login(DISCORD_TOKEN);

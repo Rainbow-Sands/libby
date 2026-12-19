@@ -26,6 +26,13 @@ conventions.
 - `ai/` — exported as `@rainbot/worker/ai` for the web app too: builds AI SDK
   models from the admin's providers (`models.ts`) and lists a provider's
   models (`discovery.ts`). Free of worker env so the web app can import it.
+- `chat/` — exported as `@rainbot/worker/chat`: Ask Libby, shared by the web
+  app's chat pane and the Discord bot. `loadCampaignChat` resolves the "chat"
+  job's model and builds the system prompt (cast, sessions, world index,
+  corrections, current view); `campaignReadTools` read pages, sessions and
+  transcripts, and `campaignChatTools` adds `proposeChanges` for the web pane.
+  `answerCampaignQuestion` answers a conversation for Discord and turns
+  provider failures into short replies. Free of worker env like `ai/`.
 - `scripts/evaluate-inference.ts` — standalone ledger/recap/title pipeline harness.
 - `eval/` (code in `src/eval/`) — fixture sessions, a database-free runner and
   automatic checks for the ledger, recap, title, world update and recap links.

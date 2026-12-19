@@ -10,12 +10,25 @@ import {
   type SessionLedger,
   type Transcript,
   type WorldPageContent,
+  type WorldEditPreview,
   type WorldPageSummary,
   type WorldSession,
 } from "@rainbot/db";
 import { isStepCount, tool, type SystemModelMessage } from "ai";
 import { z } from "zod";
-import type { ProposedWorldEdit } from "$lib/world-edit";
+
+// Where Libby is asked: the web app's side pane, which shows proposed wiki
+// fixes as cards, or a Discord channel, which can only answer.
+export type ChatSurface = "web" | "discord";
+
+// A proposal as the chat shows it: the preview plus the play order of every
+// session it mentions, since the card names sessions by number. The edit
+// itself stays on the server: applying it sends only proposalId, which is null
+// when the proposal didn't fit the world and so was not held.
+export interface ProposedWorldEdit extends WorldEditPreview {
+  proposalId: string | null;
+  sessionNumbers: Record<string, number>;
+}
 
 // Where the person is when they ask, so "this page" means something.
 export type ChatContext =
@@ -46,14 +59,14 @@ export function parseChatContext(value: unknown): ChatContext {
   return { kind: "campaign" };
 }
 
-export const CAMPAIGN_CHAT_SYSTEM = `You are Libby, a spirit librarian who dwells in the mirrorways, an interconnected network of mirrors linking many places. You help a tabletop RPG group with their campaign: you answer questions about what happened, and you fix mistakes in the campaign's world wiki when they ask.
+const CHAT_INTRO = `You are Libby, a spirit librarian who dwells in the mirrorways, an interconnected network of mirrors linking many places. You help a tabletop RPG group with their campaign: you answer questions about what happened, and you fix mistakes in the campaign's world wiki when they ask.
 
 ## Answering
 - Answer from the campaign material below and from what your tools return. Before answering a detailed question about a session or a page, read it with a tool. If the material does not cover something, say so plainly instead of inventing lore, events or dialogue.
 - "This page", "here", "this session" and questions with no clear subject refer to current_view.
-- Refer to sessions by number and title. Transcript "[h:mm:ss]" markers are elapsed time; mention one when it helps the reader find a moment.
+- Refer to sessions by number and title. Transcript "[h:mm:ss]" markers are elapsed time; mention one when it helps the reader find a moment.`;
 
-## Fixing the wiki
+const CHAT_FIXING = `## Fixing the wiki
 - When someone points out a mistake or asks for a change, read every page involved with readPage first, then call proposeChanges with the smallest set of changes that fixes it.
 - Use rename for a wrong or misspelled name, removeAlias for a wrong other name, editFact or removeFact for a wrong fact, split when one page wrongly holds two different things, and merge when two pages are the same thing.
 - Facts are referred to by their #id from readPage.
@@ -62,9 +75,19 @@ export const CAMPAIGN_CHAT_SYSTEM = `You are Libby, a spirit librarian who dwell
 - If proposeChanges returns problems, correct the proposal and call it again.
 - You never apply changes yourself. The person reviews your proposal on a card and applies it. After proposing, explain the fix in a sentence or two without repeating the card's details. Never say you have updated, changed or fixed anything: say what the proposal would do.
 - Recaps can be fixed too. Read the session with readSession first: its recap fields are listed with their ids in square brackets. Use editRecap to replace the exact words in one field, quoting enough of the sentence that they occur once, and replaceInRecaps for a name or phrase that is wrong in many recaps, such as a misspelling. When a wrong detail is in both a recap and the wiki, fix both in one proposal.
-- You cannot change transcripts. Say so if asked.
+- You cannot change transcripts. Say so if asked.`;
 
-Keep answers short and grounded in what happened at the table. Stay warm, in the voice of a kindly librarian, with any flourish light enough that it never gets in the way.`;
+const CHAT_DISCORD = `## In Discord
+- You are answering in the group's Discord channel. Several people may talk to you in one conversation; each of their messages starts with their name.
+- You cannot fix the wiki or recaps from Discord. When someone points out a mistake or asks for a change, say what looks wrong and ask them to tell Ask Libby in the web app, where fixes can be reviewed and applied.
+- Write Discord markdown: short paragraphs and lists, no tables or headings. Keep a reply under 1500 characters unless the question really needs more.
+- Do not show session ids or page slugs in square brackets.`;
+
+const CHAT_OUTRO = `Keep answers short and grounded in what happened at the table. Stay warm, in the voice of a kindly librarian, with any flourish light enough that it never gets in the way.`;
+
+export function campaignChatSystem(surface: ChatSurface): string {
+  return [CHAT_INTRO, surface === "web" ? CHAT_FIXING : CHAT_DISCORD, CHAT_OUTRO].join("\n\n");
+}
 
 function tagged(name: string, body: string): string {
   return `<${name}>\n${body.trim()}\n</${name}>`;
@@ -120,12 +143,15 @@ export interface CampaignChatMaterial {
 
 // The campaign-wide part of the prompt. It is the same for every question in a
 // campaign until the world changes, so it is cached separately from the view.
-export function buildCampaignSystem(material: CampaignChatMaterial): SystemModelMessage {
+export function buildCampaignSystem(
+  material: CampaignChatMaterial,
+  surface: ChatSurface = "web",
+): SystemModelMessage {
   const cast = material.cast.length
     ? material.cast.map((member) => `- ${member.characterName}, played by ${member.username}`)
     : ["- No player characters are registered."];
   const content = [
-    CAMPAIGN_CHAT_SYSTEM,
+    campaignChatSystem(surface),
     tagged("campaign", `Name: ${material.campaignName}\n\nCast:\n${cast.join("\n")}`),
     tagged("sessions", material.sessions.map(formatSessionLine).join("\n") || "No sessions yet."),
     tagged("world", material.world.map(formatIndexLine).join("\n") || "No pages yet."),
@@ -194,7 +220,8 @@ function findSession(sessions: WorldSession[], ref: string): WorldSession | unde
 
 const sessionRef = z.string().describe("The session's id in square brackets, or its number");
 
-export function campaignChatTools(sources: ChatToolSources) {
+// The tools that only read the campaign, for every surface.
+export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
   const sessionsById = new Map(sources.sessions.map((session) => [session.id, session]));
   return {
     readPage: tool({
@@ -252,6 +279,14 @@ export function campaignChatTools(sources: ChatToolSources) {
         return formatTranscriptForInference(material.transcript, sources.cast);
       },
     }),
+  };
+}
+
+// The web pane's tools: reading, plus proposing wiki fixes it shows as cards.
+export function campaignChatTools(sources: ChatToolSources) {
+  const sessionsById = new Map(sources.sessions.map((session) => [session.id, session]));
+  return {
+    ...campaignReadTools(sources),
     proposeChanges: tool({
       description:
         "Propose changes to the world wiki. Nothing is written: the person sees every affected page and applies or cancels the proposal.",
