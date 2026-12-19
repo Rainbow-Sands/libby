@@ -9,7 +9,7 @@ import {
   getCampaignAccess,
   getFailedRegeneration,
   getCampaignMeta,
-  getSessionDeletionRefusal,
+  getSessionDeletionPlan,
   getSessionDetail,
   getSessionRecapLinks,
   getSessionWorldChanges,
@@ -116,7 +116,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       canViewDetails: false,
       canRegenerate: false,
       canDelete: false,
-      deletionRefusal: null,
+      deletionPlan: null,
       failedTranscriptions: 0,
       finishWithGaps: false,
       canRetryWorldUpdate: false,
@@ -146,7 +146,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     ledger,
     detailedRecord,
     worldAfterRegeneration,
-    deletionRefusal,
+    deletionPlan,
   ] = await Promise.all([
     access.isAdmin && finished ? countFailedTranscriptions(session.id) : 0,
     // A failed world update can go back in the chain while nothing later
@@ -169,7 +169,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     session.status === "done" && session.regeneration && worldChanges?.status === "failed"
       ? getWorldUpdateAfterRegeneration(session.id)
       : null,
-    canDelete ? getSessionDeletionRefusal(params.id, session.id) : null,
+    canDelete ? getSessionDeletionPlan(params.id, session.id) : null,
   ]);
 
   return {
@@ -189,7 +189,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     canViewDetails: true,
     canRegenerate: access.isAdmin,
     canDelete,
-    deletionRefusal,
+    deletionPlan,
     failedTranscriptions,
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
@@ -353,8 +353,9 @@ export const actions: Actions = {
       return fail(400, { message: "Confirm that you want to delete this session." });
     }
 
+    let deleted: { rolledBack: boolean };
     try {
-      await deleteSessionAndObjects(params.id, params.sessionId);
+      deleted = await deleteSessionAndObjects(params.id, params.sessionId, locals.user.id);
     } catch (err) {
       if (err instanceof SessionDeletionError) {
         if (err.status === 404) throw error(404, "Session not found.");
@@ -363,6 +364,6 @@ export const actions: Actions = {
       throw err;
     }
 
-    throw redirect(303, `/campaigns/${params.id}?deleted=1`);
+    throw redirect(303, `/campaigns/${params.id}?deleted=${deleted.rolledBack ? "world" : "1"}`);
   },
 };

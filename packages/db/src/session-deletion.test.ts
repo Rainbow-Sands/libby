@@ -1,57 +1,86 @@
 import { describe, expect, test } from "vitest";
-import { sessionDeletionRefusal, type SessionDeletionState } from "./session-deletion.ts";
+import { sessionDeletionRefusal, type SessionDeletionFacts } from "./session-deletion.ts";
 
 const CAMPAIGN = "11111111-1111-4111-8111-111111111111";
 
-function state(overrides: Partial<SessionDeletionState> = {}): SessionDeletionState {
+function facts(overrides: Partial<SessionDeletionFacts> = {}): SessionDeletionFacts {
   return {
     campaignId: CAMPAIGN,
     status: "failed",
     activeRunId: null,
-    worldRevisions: 0,
-    worldPagesCreated: 0,
-    worldMoments: 0,
-    worldRecapLinks: 0,
-    undoableEdits: 0,
+    worldUpdate: null,
+    revisions: 0,
+    pagesCreated: 0,
+    pagesRevised: 0,
+    moments: 0,
+    recapLinks: 0,
+    builtOnBy: null,
+    worldJobPending: false,
+    editsAfter: [],
+    otherEditsCiting: 0,
     ...overrides,
   };
 }
 
+const inWorld = {
+  status: "done" as const,
+  worldUpdate: { status: "done" as const, pagesBefore: [] },
+};
+
 describe("sessionDeletionRefusal", () => {
-  test("a failed or finished session that never reached the world can be deleted", () => {
-    expect(sessionDeletionRefusal(state(), CAMPAIGN)).toBeNull();
-    expect(sessionDeletionRefusal(state({ status: "done" }), CAMPAIGN)).toBeNull();
+  test("a failed session, or the newest one in the world, can be deleted", () => {
+    expect(sessionDeletionRefusal(facts(), CAMPAIGN)).toBeNull();
+    expect(sessionDeletionRefusal(facts({ ...inWorld, revisions: 3 }), CAMPAIGN)).toBeNull();
   });
 
   test("a missing session, or one from another campaign, is not found", () => {
     expect(sessionDeletionRefusal(undefined, CAMPAIGN)?.status).toBe(404);
-    expect(sessionDeletionRefusal(state({ campaignId: "other" }), CAMPAIGN)?.status).toBe(404);
+    expect(sessionDeletionRefusal(facts({ campaignId: "other" }), CAMPAIGN)?.status).toBe(404);
   });
 
   test("a session still recording or processing is refused", () => {
     for (const status of ["recording", "closing"] as const) {
-      expect(sessionDeletionRefusal(state({ status }), CAMPAIGN)?.message).toMatch(/\/stop/);
+      expect(sessionDeletionRefusal(facts({ status }), CAMPAIGN)?.message).toMatch(/\/stop/);
     }
     for (const status of ["transcribing", "summarizing"] as const) {
-      expect(sessionDeletionRefusal(state({ status }), CAMPAIGN)?.status).toBe(409);
+      expect(sessionDeletionRefusal(facts({ status }), CAMPAIGN)?.status).toBe(409);
     }
-    // A regeneration in flight on a finished session.
     expect(
-      sessionDeletionRefusal(state({ status: "done", activeRunId: "run-1" }), CAMPAIGN)?.status,
+      sessionDeletionRefusal(facts({ status: "done", activeRunId: "run-1" }), CAMPAIGN)?.status,
     ).toBe(409);
   });
 
-  test("a session the world cites is refused, whatever cites it", () => {
-    for (const key of [
-      "worldRevisions",
-      "worldPagesCreated",
-      "worldMoments",
-      "worldRecapLinks",
-      "undoableEdits",
-    ] as const) {
-      const refusal = sessionDeletionRefusal(state({ status: "done", [key]: 1 }), CAMPAIGN);
-      expect(refusal?.status, key).toBe(409);
-      expect(refusal?.message, key).toMatch(/world pages/);
-    }
+  test("a world update still being written, or queued for a finished session, is waited for", () => {
+    const pending = facts({
+      status: "done",
+      worldUpdate: { status: "pending", pagesBefore: null },
+    });
+    expect(sessionDeletionRefusal(pending, CAMPAIGN)?.message).toMatch(
+      /still writing this session/,
+    );
+    const queued = facts({ status: "done", worldJobPending: true });
+    expect(sessionDeletionRefusal(queued, CAMPAIGN)?.message).toMatch(/right now/);
+    // A failed session is never written into the world, so a queued job is no reason to wait.
+    expect(sessionDeletionRefusal(facts({ worldJobPending: true }), CAMPAIGN)).toBeNull();
+  });
+
+  test("an older session that a later one built on says which to delete first", () => {
+    const refusal = sessionDeletionRefusal(
+      facts({ ...inWorld, revisions: 2, builtOnBy: { number: 4, title: "The Hag of Gull Rock" } }),
+      CAMPAIGN,
+    );
+    expect(refusal?.status).toBe(409);
+    expect(refusal?.message).toContain("Session 4 · The Hag of Gull Rock");
+    expect(refusal?.message).toMatch(/Delete the newer sessions first/);
+  });
+
+  test("a session that never reached the world can go even when later ones did", () => {
+    expect(
+      sessionDeletionRefusal(facts({ builtOnBy: { number: 3, title: null } }), CAMPAIGN),
+    ).toBeNull();
+  });
+
+  test("an older Ask Libby change that names the session is refused", () => {
+    expect(sessionDeletionRefusal(facts({ otherEditsCiting: 1 }), CAMPAIGN)?.status).toBe(409);
   });
 });

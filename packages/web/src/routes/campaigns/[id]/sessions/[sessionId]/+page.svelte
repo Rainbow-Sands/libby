@@ -189,6 +189,29 @@
   }
 
   let deleteDialog = $state<HTMLDialogElement>();
+  const deletion = $derived(data.deletionPlan);
+  type Rollback = NonNullable<NonNullable<PageData["deletionPlan"]>["rollback"]>;
+
+  function count(n: number, one: string, many: string): string {
+    return `${n} ${n === 1 ? one : many}`;
+  }
+
+  // "…Libby will remove 2 pages it added and put 3 pages back as they were."
+  function describeRollback(rollback: Rollback): string {
+    const parts = [
+      rollback.pagesCreated ? `remove ${count(rollback.pagesCreated, "page", "pages")} it added` : "",
+      rollback.pagesRevised
+        ? `put ${count(rollback.pagesRevised, "page", "pages")} back as ${rollback.pagesRevised === 1 ? "it was" : "they were"}`
+        : "",
+    ].filter(Boolean);
+    return parts.length
+      ? `The world pages go back to exactly how they were before it: Libby will ${parts.join(" and ")}.`
+      : "Its mentions on the world pages go with it; no page changes otherwise.";
+  }
+
+  function formatShortDate(d: Date | string): string {
+    return new Date(d).toLocaleDateString("en-CA", { month: "short", day: "numeric" });
+  }
   function openDeleteDialog() {
     manageOpen = false;
     deleteDialog?.showModal();
@@ -312,10 +335,10 @@
   {#if data.canDelete}
     <dialog class="confirm-delete" bind:this={deleteDialog} aria-labelledby="delete-title">
       <h2 id="delete-title">
-        {data.deletionRefusal ? "Libby can't delete this session" : `Delete ${title}?`}
+        {deletion?.refusal ? "Libby can't delete this session" : `Delete ${title}?`}
       </h2>
-      {#if data.deletionRefusal}
-        <p>{data.deletionRefusal}</p>
+      {#if deletion?.refusal}
+        <p>{deletion.refusal}</p>
         <div class="dialog-actions">
           <button type="button" class="btn" onclick={() => deleteDialog?.close()}>Close</button>
         </div>
@@ -324,6 +347,29 @@
           Libby will remove this session's recording, transcript and recap for good. This can't be
           undone.
         </p>
+        {#if deletion?.rollback}
+          <div class="rollback" role="note">
+            <p>
+              <strong>Libby will also take this session out of the world.</strong>
+              {describeRollback(deletion.rollback)}
+            </p>
+            {#if deletion.rollback.edits.length}
+              <p>
+                {deletion.rollback.edits.length === 1
+                  ? "This Ask Libby change was made since, and Libby will undo it too:"
+                  : `These ${deletion.rollback.edits.length} Ask Libby changes were made since, and Libby will undo them too:`}
+              </p>
+              <ul>
+                {#each deletion.rollback.edits as edit (edit.id)}
+                  <li>
+                    {edit.summary}
+                    <span class="muted">— {edit.appliedBy}, {formatShortDate(edit.appliedAt)}</span>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        {/if}
         {#if data.sequence?.next}
           <p>
             Later sessions each move up one number, so Session {data.sequence.next.number} becomes
@@ -641,6 +687,19 @@
   .confirm-delete h2 {
     margin: 0 0 0.75rem;
     font-size: 1.25rem;
+  }
+  .rollback {
+    margin: 0 0 0.75rem;
+    padding: 0.7rem 0.9rem 0.2rem;
+    background: var(--warn-soft);
+    border-radius: 8px;
+  }
+  .rollback ul {
+    margin: 0 0 0.75rem;
+    padding-left: 1.2rem;
+  }
+  .rollback li {
+    margin: 0.2rem 0;
   }
   .confirm-delete p {
     margin: 0 0 0.75rem;

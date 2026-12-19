@@ -1,7 +1,15 @@
 import { sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
-import type { SessionStatus } from "./domain.ts";
+import type { SessionStatus, WorldUpdateStatus } from "./domain.ts";
+import { JOB_QUEUES } from "./jobs.ts";
+import {
+  relinkRecaps,
+  restoreWorldEditSnapshot,
+  WorldEditError,
+  type WorldEditSnapshot,
+} from "./world-edit-store.ts";
 import { lockWorld } from "./world-store.ts";
+import type { WorldPageBefore } from "./world.ts";
 
 export class SessionDeletionError extends Error {
   readonly status: 404 | 409;
@@ -11,138 +19,375 @@ export class SessionDeletionError extends Error {
   }
 }
 
-// What the session's world footprint looks like, read in the same transaction
-// that deletes it. Any of these means world pages cite the session.
-export interface SessionDeletionState {
+// An Ask Libby change that deleting the session would undo.
+export interface SessionDeletionEdit {
+  id: string;
+  summary: string;
+  appliedBy: string;
+  appliedAt: Date;
+}
+
+// Everything that decides whether a session can be deleted and what deleting
+// it takes back out of the world, read in one query.
+export interface SessionDeletionFacts {
   campaignId: string;
   status: SessionStatus;
   activeRunId: string | null;
-  worldRevisions: number;
-  worldPagesCreated: number;
-  worldMoments: number;
-  worldRecapLinks: number;
-  // Hand edits that could still be undone and whose snapshot names the session.
-  undoableEdits: number;
+  // The session's world update, if it has one.
+  worldUpdate: { status: WorldUpdateStatus; pagesBefore: WorldPageBefore[] | null } | null;
+  // What the session wrote into the world.
+  revisions: number;
+  pagesCreated: number;
+  pagesRevised: number;
+  moments: number;
+  recapLinks: number;
+  // The newest later session that is in the world, or whose recap links lead
+  // to a page this session created; either way it was built on this one.
+  builtOnBy: { number: number; title: string | null } | null;
+  // A world update job for the campaign is queued or running.
+  worldJobPending: boolean;
+  // Ask Libby changes applied after this session's world update, newest first.
+  editsAfter: SessionDeletionEdit[];
+  // Other changes that could still be undone and name this session.
+  otherEditsCiting: number;
 }
 
-// Only a session that has stopped processing and never reached the world can
-// go. World pages are built session by session, oldest first, with facts that
-// cite the session that taught them; removing one of those sessions would
-// leave facts with no source and later revisions built on top of them. A
-// failed or test session never gets that far, so it can be deleted cleanly.
+export interface SessionDeletionPlan {
+  // Why Libby can't delete the session right now, or null when it can.
+  refusal: string | null;
+  // What deleting it takes out of the world, or null when it never reached it.
+  rollback: {
+    pagesCreated: number;
+    pagesRevised: number;
+    edits: SessionDeletionEdit[];
+  } | null;
+}
+
+function sessionLabel(session: { number: number; title: string | null }): string {
+  return session.title
+    ? `Session ${session.number} · ${session.title}`
+    : `Session ${session.number}`;
+}
+
+export function inWorld(facts: SessionDeletionFacts): boolean {
+  return (
+    facts.revisions + facts.pagesCreated + facts.moments + facts.recapLinks > 0 ||
+    facts.worldUpdate?.status === "done"
+  );
+}
+
+// Whether Libby can delete the session. A session that reached the world can
+// only go while it is the newest one there: the world is built session by
+// session, and a later session's pages build on what this one wrote.
 export function sessionDeletionRefusal(
-  state: SessionDeletionState | undefined,
+  facts: SessionDeletionFacts | undefined,
   campaignId: string,
 ): SessionDeletionError | null {
-  if (!state || state.campaignId !== campaignId) {
+  if (!facts || facts.campaignId !== campaignId) {
     return new SessionDeletionError("Libby can't find that session.", 404);
   }
-  if (state.status === "recording" || state.status === "closing") {
+  if (facts.status === "recording" || facts.status === "closing") {
     return new SessionDeletionError(
       "Libby is still recording this session. Stop the recording with /stop in Discord, then delete it.",
     );
   }
-  if (state.activeRunId || (state.status !== "done" && state.status !== "failed")) {
+  if (facts.activeRunId || (facts.status !== "done" && facts.status !== "failed")) {
     return new SessionDeletionError(
       "Libby is still working on this session. Wait until it finishes or fails, then delete it.",
     );
   }
-  if (
-    state.worldRevisions > 0 ||
-    state.worldPagesCreated > 0 ||
-    state.worldMoments > 0 ||
-    state.worldRecapLinks > 0 ||
-    state.undoableEdits > 0
-  ) {
+  if (facts.worldUpdate?.status === "pending") {
     return new SessionDeletionError(
-      "Libby has already written this session into the campaign's world pages, so deleting it would leave facts with no source. If something it wrote there is wrong, ask Libby to correct those pages instead.",
+      "Libby is still writing this session into the world. Delete it once that's finished.",
+    );
+  }
+  // A finished session may be the one a queued update is about to write.
+  if (facts.worldJobPending && facts.status === "done") {
+    return new SessionDeletionError(
+      "Libby is writing to this campaign's world right now. Try again in a few minutes.",
+    );
+  }
+  if (inWorld(facts) && facts.builtOnBy) {
+    return new SessionDeletionError(
+      `Libby wrote ${sessionLabel(facts.builtOnBy)} into the world after this one, and it builds on what this session added. Delete the newer sessions first, starting with the newest, then this one.`,
+    );
+  }
+  if (facts.otherEditsCiting > 0) {
+    return new SessionDeletionError(
+      "An earlier Ask Libby change still refers to this session, so Libby can't take it out cleanly. Undo that change from the page it touched first, then delete the session.",
     );
   }
   return null;
 }
 
-async function readDeletionState(
+function deletionPlan(
+  facts: SessionDeletionFacts | undefined,
+  campaignId: string,
+): SessionDeletionPlan {
+  const refusal = sessionDeletionRefusal(facts, campaignId);
+  return {
+    refusal: refusal?.message ?? null,
+    rollback:
+      facts && inWorld(facts)
+        ? {
+            pagesCreated: facts.pagesCreated,
+            pagesRevised: facts.pagesRevised,
+            edits: facts.editsAfter,
+          }
+        : null,
+  };
+}
+
+async function readDeletionFacts(
   queryable: typeof db | DatabaseTransaction,
   sessionId: string,
   lock: boolean,
-): Promise<SessionDeletionState | undefined> {
+): Promise<SessionDeletionFacts | undefined> {
+  // Edits count as after the session's world update when the newest update
+  // they saw (snapshot.worldUpdatedAt, read from the same column) was at least
+  // this session's, so the two clocks never mix.
   const [row] = await queryable.execute<{
     campaign_id: string;
     status: SessionStatus;
     active_run_id: string | null;
-    world_revisions: number;
-    world_pages_created: number;
-    world_moments: number;
-    world_recap_links: number;
-    undoable_edits: number;
+    world_status: WorldUpdateStatus | null;
+    pages_before: WorldPageBefore[] | null;
+    revisions: number;
+    pages_created: number;
+    pages_revised: number;
+    moments: number;
+    recap_links: number;
+    built_on_by: { number: number; title: string | null } | null;
+    world_job_pending: boolean;
+    edits_after:
+      | { id: string; summary: string; appliedBy: string; appliedAt: string; cites: boolean }[]
+      | null;
+    other_edits_citing: number;
   }>(sql`
+    with
+      s as (
+        select id, campaign_id, status, active_run_id, started_at
+        from sessions where id = ${sessionId}
+        ${lock ? sql`for update` : sql``}
+      ),
+      u as (select status, updated_at, pages_before from world_updates where session_id = ${sessionId}),
+      after_edits as (
+        select e.id, e.summary, e.created_at, coalesce(usr.username, 'someone') as applied_by,
+          strpos(e.snapshot::text, ${sessionId}) > 0 as cites
+        from world_edits e
+        join s on e.campaign_id = s.campaign_id
+        join u on u.status <> 'pending'
+        left join users usr on usr.id = e.user_id
+        where e.undone_at is null
+          and e.snapshot->>'worldUpdatedAt' is not null
+          and (e.snapshot->>'worldUpdatedAt')::timestamp >= u.updated_at
+      )
     select
       s.campaign_id,
       s.status,
       s.active_run_id,
-      (select count(*)::int from world_page_revisions r where r.session_id = s.id) as world_revisions,
-      (select count(*)::int from world_pages p where p.created_in_session_id = s.id) as world_pages_created,
-      (select count(*)::int from world_page_moments m where m.session_id = s.id) as world_moments,
-      (select count(*)::int from world_recap_links l where l.session_id = s.id) as world_recap_links,
+      u.status as world_status,
+      u.pages_before,
+      (select count(*)::int from world_page_revisions r where r.session_id = s.id) as revisions,
+      (select count(*)::int from world_pages p where p.created_in_session_id = s.id) as pages_created,
+      (select count(*)::int from world_page_revisions r
+        join world_pages p on p.id = r.page_id
+        where r.session_id = s.id and p.created_in_session_id <> s.id) as pages_revised,
+      (select count(*)::int from world_page_moments m where m.session_id = s.id) as moments,
+      (select count(*)::int from world_recap_links l where l.session_id = s.id) as recap_links,
+      (select json_build_object(
+          'number', (select count(*)::int from sessions n
+            where n.campaign_id = s.campaign_id and n.started_at <= later.started_at),
+          'title', later.title)
+        from sessions later
+        where later.campaign_id = s.campaign_id
+          and later.id <> s.id
+          and (
+            (later.started_at > s.started_at and (
+              exists (select 1 from world_page_revisions r where r.session_id = later.id)
+              or exists (select 1 from world_pages p where p.created_in_session_id = later.id)
+              or exists (select 1 from world_page_moments m where m.session_id = later.id)
+              or exists (select 1 from world_recap_links l where l.session_id = later.id)
+              or exists (select 1 from world_updates w where w.session_id = later.id and w.status = 'done')
+            ))
+            or exists (
+              select 1 from world_recap_links l
+              join world_pages p on p.id = l.page_id
+              where l.session_id = later.id and p.created_in_session_id = s.id
+            )
+          )
+        order by later.started_at desc
+        limit 1) as built_on_by,
+      exists (
+        select 1 from pgboss.job j
+        where j.name = ${JOB_QUEUES.updateCampaignWorld}
+          and j.data->>'campaignId' = s.campaign_id::text
+          and j.state in ('created', 'retry', 'active')
+      ) as world_job_pending,
+      (select json_agg(json_build_object(
+          'id', a.id, 'summary', a.summary, 'appliedBy', a.applied_by, 'appliedAt', a.created_at,
+          'cites', a.cites)
+          order by a.created_at desc)
+        from after_edits a) as edits_after,
       (select count(*)::int from world_edits e
         where e.campaign_id = s.campaign_id and e.undone_at is null
-          and strpos(e.snapshot::text, s.id) > 0) as undoable_edits
-    from sessions s
-    where s.id = ${sessionId}
-    ${lock ? sql`for update of s` : sql``}
+          and e.id not in (select id from after_edits)
+          and strpos(e.snapshot::text, s.id) > 0) as other_edits_citing
+    from s
+    left join u on true
   `);
-  return (
-    row && {
-      campaignId: row.campaign_id,
-      status: row.status,
-      activeRunId: row.active_run_id,
-      worldRevisions: row.world_revisions,
-      worldPagesCreated: row.world_pages_created,
-      worldMoments: row.world_moments,
-      worldRecapLinks: row.world_recap_links,
-      undoableEdits: row.undoable_edits,
-    }
-  );
+  if (!row) return undefined;
+  const editsAfter = row.edits_after ?? [];
+  const facts: SessionDeletionFacts = {
+    campaignId: row.campaign_id,
+    status: row.status,
+    activeRunId: row.active_run_id,
+    worldUpdate: row.world_status
+      ? { status: row.world_status, pagesBefore: row.pages_before }
+      : null,
+    revisions: row.revisions,
+    pagesCreated: row.pages_created,
+    pagesRevised: row.pages_revised,
+    moments: row.moments,
+    recapLinks: row.recap_links,
+    builtOnBy: row.built_on_by,
+    worldJobPending: row.world_job_pending,
+    editsAfter: editsAfter.map(({ cites: _cites, ...edit }) => ({
+      ...edit,
+      appliedAt: new Date(edit.appliedAt),
+    })),
+    otherEditsCiting: row.other_edits_citing,
+  };
+  // Changes after an update that wrote nothing don't build on the session;
+  // they stay, unless they name it.
+  if (!inWorld(facts)) {
+    facts.otherEditsCiting += editsAfter.filter((edit) => edit.cites).length;
+    facts.editsAfter = [];
+  }
+  return facts;
 }
 
-// Why the session cannot be deleted right now, or null if it can. The page
-// asks before offering the delete button; deleteSession checks again under lock.
-export async function getSessionDeletionRefusal(
+// What deleting the session would do, for the confirmation dialog:
+// deleteSession checks again under lock.
+export async function getSessionDeletionPlan(
   campaignId: string,
   sessionId: string,
-): Promise<string | null> {
-  const state = await readDeletionState(db, sessionId, false);
-  return sessionDeletionRefusal(state, campaignId)?.message ?? null;
+): Promise<SessionDeletionPlan> {
+  return deletionPlan(await readDeletionFacts(db, sessionId, false), campaignId);
 }
 
 export interface DeletedSessionObjects {
+  // Whether the session was taken back out of the world first.
+  rolledBack: boolean;
   // Activation audio keys, in the audio bucket.
   audioObjectKeys: string[];
-  // Transcript, ledger and detailed-record objects, with the bucket each was written to.
+  // Transcript, ledger and detailed-record objects, and the avatars of pages
+  // the session created, with the bucket each was written to.
   artifactObjects: { bucket: string; objectKey: string }[];
 }
 
+// Takes the session back out of the world, as it stood before its world
+// update: first the Ask Libby changes applied since, newest first, from their
+// own snapshots, then everything the update wrote. The caller holds the world
+// lock and has checked that no later session built on it. Returns the avatar
+// objects of the pages it removed and whether any recap was restored.
+async function rollBackWorldUpdate(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  facts: SessionDeletionFacts,
+  userId: string,
+): Promise<{ avatars: { bucket: string; objectKey: string }[]; restoredRecaps: boolean }> {
+  let restoredRecaps = false;
+  if (facts.editsAfter.length) {
+    const ids = facts.editsAfter.map((edit) => edit.id);
+    const edits = await tx.execute<{ id: string; snapshot: WorldEditSnapshot }>(sql`
+      select id, snapshot from world_edits
+      where id in (${sql.join(
+        ids.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})
+      order by created_at desc
+    `);
+    for (const edit of edits) {
+      try {
+        if (await restoreWorldEditSnapshot(tx, edit, userId)) restoredRecaps = true;
+      } catch (error) {
+        if (!(error instanceof WorldEditError)) throw error;
+        throw new SessionDeletionError(
+          "A recap that an Ask Libby change fixed has been rewritten since, so Libby can't undo the changes made after this session. Nothing was deleted.",
+        );
+      }
+    }
+  }
+
+  const pagesBefore = facts.worldUpdate?.pagesBefore ?? [];
+  if (pagesBefore.length) {
+    const values = sql.join(
+      pagesBefore.map(
+        (page) =>
+          sql`(${page.id}::uuid, ${page.kind}::text, ${page.memberUserId}::text, ${page.updatedAt}::timestamp)`,
+      ),
+      sql`, `,
+    );
+    await tx.execute(sql`
+      update world_pages as p
+      set kind = v.kind, member_user_id = v.member_user_id, updated_at = v.updated_at
+      from (values ${values}) as v(id, kind, member_user_id, updated_at)
+      where p.id = v.id`);
+  }
+
+  // Data-modifying CTEs run on one snapshot, so each reads the pages the
+  // session created before any of them is gone; foreign keys are checked at
+  // the end of the statement, once every dependent row is deleted.
+  const avatars = await tx.execute<{ bucket: string; objectKey: string }>(sql`
+    with
+      created as (select id from world_pages where created_in_session_id = ${sessionId}),
+      moments as (
+        delete from world_page_moments
+        where session_id = ${sessionId} or page_id in (select id from created)
+      ),
+      links as (
+        delete from world_recap_links
+        where session_id = ${sessionId} or page_id in (select id from created)
+      ),
+      revisions as (
+        delete from world_page_revisions
+        where session_id = ${sessionId} or page_id in (select id from created)
+      ),
+      redirects as (delete from world_page_redirects where page_id in (select id from created)),
+      avatars as (
+        delete from world_page_avatars where page_id in (select id from created)
+        returning bucket, object_key
+      ),
+      pages as (delete from world_pages where id in (select id from created))
+    select bucket, object_key as "objectKey" from avatars
+  `);
+  return { avatars: [...avatars], restoredRecaps };
+}
+
 // Deletes a finished or failed session and every row that belongs to it, in one
-// transaction under the campaign's world lock (so no world update or edit can
-// write about it meanwhile). Processing runs, artifacts and segments go by
-// cascade; the session's world update and recap-link bookkeeping are removed
-// explicitly. Returns the object keys so the caller can remove the stored
-// audio and artifacts once the rows are gone.
+// transaction under the campaign's world lock. A session in the world is first
+// rolled back out of it (see rollBackWorldUpdate). Processing runs, artifacts
+// and segments go by cascade. Returns the object keys so the caller can remove
+// the stored audio, artifacts and avatars once the rows are gone.
 export async function deleteSession(
   campaignId: string,
   sessionId: string,
+  userId: string,
 ): Promise<DeletedSessionObjects> {
-  return db.transaction(async (tx) => {
+  const { objects, restoredRecaps } = await db.transaction(async (tx) => {
     await lockWorld(tx, campaignId);
-    const refusal = sessionDeletionRefusal(
-      await readDeletionState(tx, sessionId, true),
-      campaignId,
-    );
+    const facts = await readDeletionFacts(tx, sessionId, true);
+    const refusal = sessionDeletionRefusal(facts, campaignId);
     if (refusal) throw refusal;
+
+    const rollback = inWorld(facts!)
+      ? await rollBackWorldUpdate(tx, sessionId, facts!, userId)
+      : { avatars: [], restoredRecaps: false };
 
     // The selects read the statement's starting snapshot, so they still see
     // the segments and artifacts the session's cascade removes.
-    const objects = await tx.execute<{
+    const rows = await tx.execute<{
       kind: "audio" | "artifact";
       bucket: string | null;
       key: string;
@@ -162,10 +407,20 @@ export async function deleteSession(
       select * from audio union all select * from artifact
     `);
     return {
-      audioObjectKeys: objects.filter((row) => row.kind === "audio").map((row) => row.key),
-      artifactObjects: objects
-        .filter((row) => row.kind === "artifact")
-        .map((row) => ({ bucket: row.bucket!, objectKey: row.key })),
+      objects: {
+        rolledBack: inWorld(facts!),
+        audioObjectKeys: rows.filter((row) => row.kind === "audio").map((row) => row.key),
+        artifactObjects: [
+          ...rows
+            .filter((row) => row.kind === "artifact")
+            .map((row) => ({ bucket: row.bucket!, objectKey: row.key })),
+          ...rollback.avatars,
+        ],
+      },
+      restoredRecaps: rollback.restoredRecaps,
     };
   });
+  // An undone change put a recap back, so its links follow the restored text.
+  if (restoredRecaps) await relinkRecaps(campaignId);
+  return objects;
 }

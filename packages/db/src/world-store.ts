@@ -53,6 +53,7 @@ import {
   type StoredWorldPageChange,
   type WorldPageDiff,
   type WorldMoment,
+  type WorldPageBefore,
   type WorldPageContent,
   type WorldPageKind,
   type WorldPageState,
@@ -624,6 +625,23 @@ export async function recordWorldUpdate(
       : [];
     for (const row of created) pageIds.set(row.slug, row.id);
 
+    // The rewritten pages' rows as they stand, so deleting this session can
+    // put back what the statements below change.
+    const rewrittenIds = plan.pages.flatMap((page) =>
+      before.has(page.slug) ? [pageIds.get(page.slug)!] : [],
+    );
+    const pagesBefore: WorldPageBefore[] = rewrittenIds.length
+      ? await tx
+          .select({
+            id: worldPages.id,
+            kind: worldPages.kind,
+            memberUserId: worldPages.memberUserId,
+            updatedAt: sql<string>`${worldPages.updatedAt}::text`,
+          })
+          .from(worldPages)
+          .where(inArray(worldPages.id, rewrittenIds))
+      : [];
+
     // Kinds only change from "other" to something specific, which is rare, so
     // one statement per page is fine here.
     const kinds = new Map(existing.map((page) => [page.slug, page.kind]));
@@ -641,14 +659,11 @@ export async function recordWorldUpdate(
         .where(eq(worldPages.id, id));
     }
 
-    const touchedIds = plan.pages.flatMap((page) =>
-      before.has(page.slug) ? [pageIds.get(page.slug)!] : [],
-    );
-    if (touchedIds.length) {
+    if (rewrittenIds.length) {
       await tx
         .update(worldPages)
         .set({ updatedAt: new Date() })
-        .where(inArray(worldPages.id, touchedIds));
+        .where(inArray(worldPages.id, rewrittenIds));
     }
 
     for (const page of plan.pages) {
@@ -692,6 +707,7 @@ export async function recordWorldUpdate(
         status: "done",
         report: plan.report,
         changes,
+        pagesBefore,
         error: null,
         waitingFor: null,
         waitingSince: null,

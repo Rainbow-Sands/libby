@@ -624,7 +624,7 @@ async function applyWorldEditIn(
 
 // A fixed recap has new text, so its links to the world are worked out again.
 // The fix stands either way; the links catch up on the next world update.
-async function relinkRecaps(campaignId: string): Promise<void> {
+export async function relinkRecaps(campaignId: string): Promise<void> {
   try {
     await enqueueRecapLinks({ campaignId });
   } catch (error) {
@@ -670,111 +670,7 @@ export async function undoWorldEdit(
       );
     }
 
-    const snapshot = edit.snapshot;
-    for (const recap of snapshot.recaps ?? []) {
-      const [current] = await tx
-        .select({ hash: sql<string | null>`md5(${sessions.recapSections}::text)` })
-        .from(sessions)
-        .where(eq(sessions.id, recap.sessionId));
-      if (current?.hash !== recap.writtenHash) {
-        throw new WorldEditError(
-          "A recap this fixed has been rewritten since, so it can't be undone. Ask Libby for a new fix instead.",
-        );
-      }
-    }
-    for (const recap of snapshot.recaps ?? []) {
-      await tx
-        .update(sessions)
-        .set({
-          recapSections: recap.recapSections,
-          recap: recap.recap,
-          ...(recap.title !== undefined ? { title: recap.title } : {}),
-        })
-        .where(eq(sessions.id, recap.sessionId));
-    }
-    const touched = [...snapshot.pages.map((page) => page.id), ...snapshot.createdPageIds];
-    if (touched.length) {
-      await tx.delete(worldPageMoments).where(inArray(worldPageMoments.pageId, touched));
-      await tx.delete(worldPageRevisions).where(inArray(worldPageRevisions.pageId, touched));
-    }
-    if (snapshot.pages.length) {
-      await tx
-        .insert(worldPages)
-        .values(
-          snapshot.pages.map((page) => ({
-            ...page,
-            createdAt: new Date(page.createdAt),
-            updatedAt: new Date(page.updatedAt),
-          })),
-        )
-        .onConflictDoUpdate({
-          target: worldPages.id,
-          set: {
-            slug: sql`excluded.slug`,
-            kind: sql`excluded.kind`,
-            avatarId: sql`excluded.avatar_id`,
-            memberUserId: sql`excluded.member_user_id`,
-            createdInSessionId: sql`excluded.created_in_session_id`,
-            updatedAt: new Date(),
-          },
-        });
-    }
-    if (snapshot.avatars.length) {
-      const values = sql.join(
-        snapshot.avatars.map((avatar) => sql`(${avatar.id}::uuid, ${avatar.pageId}::uuid)`),
-        sql`, `,
-      );
-      await tx.execute(sql`
-        update ${worldPageAvatars} as a set page_id = v.page_id
-        from (values ${values}) as v(id, page_id)
-        where a.id = v.id`);
-    }
-    if (snapshot.createdRedirectIds?.length) {
-      await tx
-        .delete(worldPageRedirects)
-        .where(inArray(worldPageRedirects.id, snapshot.createdRedirectIds));
-    }
-    if (snapshot.redirects?.length) {
-      const values = sql.join(
-        snapshot.redirects.map((redirect) => sql`(${redirect.id}::uuid, ${redirect.pageId}::uuid)`),
-        sql`, `,
-      );
-      await tx.execute(sql`
-        update ${worldPageRedirects} as r set page_id = v.page_id
-        from (values ${values}) as v(id, page_id)
-        where r.id = v.id`);
-    }
-    if (snapshot.createdPageIds.length) {
-      await tx.delete(worldPages).where(inArray(worldPages.id, snapshot.createdPageIds));
-    }
-    if (snapshot.recapLinks?.length) {
-      const values = sql.join(
-        snapshot.recapLinks.map((link) => sql`(${link.id}::uuid, ${link.pageId}::uuid)`),
-        sql`, `,
-      );
-      await tx.execute(sql`
-        update ${worldRecapLinks} as l set page_id = v.page_id
-        from (values ${values}) as v(id, page_id)
-        where l.id = v.id`);
-    }
-    if (snapshot.revisions.length) {
-      await tx.insert(worldPageRevisions).values(
-        snapshot.revisions.map((revision) => ({
-          ...revision,
-          // Saved before pages had references.
-          content: { ...revision.content, references: revision.content.references ?? [] },
-        })),
-      );
-    }
-    if (snapshot.moments.length) await tx.insert(worldPageMoments).values(snapshot.moments);
-    await setRelated(tx, snapshot.links);
-
-    await markWorldEditUndone(tx, editId, userId);
-    await tx
-      .update(worldCorrections)
-      .set({ retiredAt: new Date() })
-      .where(eq(worldCorrections.editId, editId));
-    return Boolean(snapshot.recaps?.length);
+    return restoreWorldEditSnapshot(tx, edit, userId);
   });
   if (restoredRecaps) await relinkRecaps(campaignId);
 }
@@ -787,6 +683,123 @@ export function markWorldEditUndone(tx: Queryable, editId: string, userId: strin
     .update(worldEdits)
     .set({ undoneAt: utcClockTimestamp(), undoneByUserId: userId })
     .where(eq(worldEdits.id, editId));
+}
+
+// Puts back every row an edit touched, as its snapshot holds them, and marks
+// the edit undone by userId. The caller holds the world lock and has checked
+// that nothing newer depends on the edit. Refuses, writing nothing more, when a
+// recap the edit fixed has been rewritten since. Returns whether it restored
+// any recap, so the caller can have recaps linked again after commit.
+export async function restoreWorldEditSnapshot(
+  tx: DatabaseTransaction,
+  edit: { id: string; snapshot: WorldEditSnapshot },
+  userId: string,
+): Promise<boolean> {
+  const snapshot = edit.snapshot;
+  for (const recap of snapshot.recaps ?? []) {
+    const [current] = await tx
+      .select({ hash: sql<string | null>`md5(${sessions.recapSections}::text)` })
+      .from(sessions)
+      .where(eq(sessions.id, recap.sessionId));
+    if (current?.hash !== recap.writtenHash) {
+      throw new WorldEditError(
+        "A recap this fixed has been rewritten since, so it can't be undone. Ask Libby for a new fix instead.",
+      );
+    }
+  }
+  for (const recap of snapshot.recaps ?? []) {
+    await tx
+      .update(sessions)
+      .set({
+        recapSections: recap.recapSections,
+        recap: recap.recap,
+        ...(recap.title !== undefined ? { title: recap.title } : {}),
+      })
+      .where(eq(sessions.id, recap.sessionId));
+  }
+  const touched = [...snapshot.pages.map((page) => page.id), ...snapshot.createdPageIds];
+  if (touched.length) {
+    await tx.delete(worldPageMoments).where(inArray(worldPageMoments.pageId, touched));
+    await tx.delete(worldPageRevisions).where(inArray(worldPageRevisions.pageId, touched));
+  }
+  if (snapshot.pages.length) {
+    await tx
+      .insert(worldPages)
+      .values(
+        snapshot.pages.map((page) => ({
+          ...page,
+          createdAt: new Date(page.createdAt),
+          updatedAt: new Date(page.updatedAt),
+        })),
+      )
+      .onConflictDoUpdate({
+        target: worldPages.id,
+        set: {
+          slug: sql`excluded.slug`,
+          kind: sql`excluded.kind`,
+          avatarId: sql`excluded.avatar_id`,
+          memberUserId: sql`excluded.member_user_id`,
+          createdInSessionId: sql`excluded.created_in_session_id`,
+          updatedAt: new Date(),
+        },
+      });
+  }
+  if (snapshot.avatars.length) {
+    const values = sql.join(
+      snapshot.avatars.map((avatar) => sql`(${avatar.id}::uuid, ${avatar.pageId}::uuid)`),
+      sql`, `,
+    );
+    await tx.execute(sql`
+      update ${worldPageAvatars} as a set page_id = v.page_id
+      from (values ${values}) as v(id, page_id)
+      where a.id = v.id`);
+  }
+  if (snapshot.createdRedirectIds?.length) {
+    await tx
+      .delete(worldPageRedirects)
+      .where(inArray(worldPageRedirects.id, snapshot.createdRedirectIds));
+  }
+  if (snapshot.redirects?.length) {
+    const values = sql.join(
+      snapshot.redirects.map((redirect) => sql`(${redirect.id}::uuid, ${redirect.pageId}::uuid)`),
+      sql`, `,
+    );
+    await tx.execute(sql`
+      update ${worldPageRedirects} as r set page_id = v.page_id
+      from (values ${values}) as v(id, page_id)
+      where r.id = v.id`);
+  }
+  if (snapshot.createdPageIds.length) {
+    await tx.delete(worldPages).where(inArray(worldPages.id, snapshot.createdPageIds));
+  }
+  if (snapshot.recapLinks?.length) {
+    const values = sql.join(
+      snapshot.recapLinks.map((link) => sql`(${link.id}::uuid, ${link.pageId}::uuid)`),
+      sql`, `,
+    );
+    await tx.execute(sql`
+      update ${worldRecapLinks} as l set page_id = v.page_id
+      from (values ${values}) as v(id, page_id)
+      where l.id = v.id`);
+  }
+  if (snapshot.revisions.length) {
+    await tx.insert(worldPageRevisions).values(
+      snapshot.revisions.map((revision) => ({
+        ...revision,
+        // Saved before pages had references.
+        content: { ...revision.content, references: revision.content.references ?? [] },
+      })),
+    );
+  }
+  if (snapshot.moments.length) await tx.insert(worldPageMoments).values(snapshot.moments);
+  await setRelated(tx, snapshot.links);
+
+  await markWorldEditUndone(tx, edit.id, userId);
+  await tx
+    .update(worldCorrections)
+    .set({ retiredAt: new Date() })
+    .where(eq(worldCorrections.editId, edit.id));
+  return Boolean(snapshot.recaps?.length);
 }
 
 // The standing notes recaps and world updates follow, oldest first.

@@ -1,15 +1,18 @@
 import { deleteSession } from "@rainbot/db";
 import { getArtifactStorage, getAudioStorage } from "@rainbot/storage";
 
-// Deletes the session's rows, then its stored audio and artifacts. The rows go
+// Deletes the session's rows (taking it out of the world first when it is the
+// newest session there), then its stored audio, artifacts and the avatars of
+// pages it created. The rows go
 // first, in one transaction, so a storage outage never leaves a session that
 // points at missing objects; objects S3 fails to remove are only orphaned
 // (private, unreferenced) and logged for cleanup.
 export async function deleteSessionAndObjects(
   campaignId: string,
   sessionId: string,
-): Promise<void> {
-  const objects = await deleteSession(campaignId, sessionId);
+  userId: string,
+): Promise<{ rolledBack: boolean }> {
+  const objects = await deleteSession(campaignId, sessionId, userId);
 
   const byBucket = new Map<string, string[]>();
   for (const { bucket, objectKey } of objects.artifactObjects) {
@@ -32,4 +35,5 @@ export async function deleteSessionAndObjects(
       left,
     );
   }
+  return { rolledBack: objects.rolledBack };
 }

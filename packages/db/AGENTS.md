@@ -25,12 +25,18 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
 - `session-deletion.ts` — `deleteSession`, the one way a session is deleted
-  (campaign DM or admin, from the session page). Only a finished or failed
-  session that no world page, moment, recap link or undoable edit cites can
-  go; world pages are built on each session in turn, so a session in the
-  world stays. Runs, artifacts and segments go by cascade; it returns their
-  object keys for the caller to remove from storage. Session numbers are
-  positions, so later sessions renumber themselves.
+  (campaign DM or admin, from the session page). A session in the world can
+  go only while no later session builds on it: in one transaction under the
+  world lock it undoes every Ask Libby change applied after its world update
+  (newest first, from their snapshots), then removes what the update wrote
+  (revisions, pages it created with their avatars, moments, recap links) and
+  puts the rewritten pages' kind, player and timestamp back from
+  `world_updates.pages_before`. It waits while the session's world update is
+  pending or an `update-campaign-world` job is queued or running.
+  `getSessionDeletionPlan` gives the confirmation dialog the same answer. Session
+  numbers are positions, so later sessions renumber themselves.
+  `*.db.test.ts` tests run against `TEST_DATABASE_URL` (a migrated database)
+  and are skipped without it.
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
   queues the run's single Discord failure notice when /start asked for one.
   Only a recording run posts one; a later run that fails stays quiet.

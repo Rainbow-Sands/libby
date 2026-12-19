@@ -59,6 +59,7 @@ import {
   WORLD_PAGE_KINDS,
   type StoredWorldPageChange,
   type WorldMoment,
+  type WorldPageBefore,
   type WorldPageContent,
   type WorldPageKind,
   type WorldUpdateReport,
@@ -470,6 +471,10 @@ export const worldUpdates = pgTable(
     // What the update changed on each page, kept so the session page never
     // compares whole revisions. Null for updates recorded before it was kept.
     changes: jsonb("changes").$type<StoredWorldPageChange[]>(),
+    // The pages the update rewrote, as they stood before it (kind, player,
+    // last change), so deleting the session can put them back. Pages it
+    // created are not listed. Null for updates recorded before it was kept.
+    pagesBefore: jsonb("pages_before").$type<WorldPageBefore[]>(),
     error: text("error"),
     // Set while a pending update is paused until an admin picks a model.
     waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),

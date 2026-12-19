@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const store = vi.hoisted(() => ({
   deleted: [] as string[],
   refusal: null as null | { message: string; status: 404 | 409 },
+  rolledBack: false,
 }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
@@ -28,6 +29,7 @@ vi.mock("$lib/server/session-deletion", () => ({
       throw new SessionDeletionError(store.refusal.message, store.refusal.status);
     }
     store.deleted.push(sessionId);
+    return { rolledBack: store.rolledBack };
   }),
 }));
 vi.mock("$lib/server/world", () => ({ toWorldLinkPages: vi.fn() }));
@@ -60,6 +62,7 @@ async function remove(userId: string | null, confirm: string | null = "delete") 
 beforeEach(() => {
   store.deleted.length = 0;
   store.refusal = null;
+  store.rolledBack = false;
 });
 
 describe("deleting a session", () => {
@@ -67,6 +70,11 @@ describe("deleting a session", () => {
     const response = await remove("dm");
     expect(response).toMatchObject({ status: 303, location: `/campaigns/${CAMPAIGN}?deleted=1` });
     expect(store.deleted).toEqual([SESSION]);
+  });
+
+  it("tells the campaign page when the world was rolled back", async () => {
+    store.rolledBack = true;
+    expect(await remove("dm")).toMatchObject({ location: `/campaigns/${CAMPAIGN}?deleted=world` });
   });
 
   it("lets a site admin who is not in the campaign delete", async () => {

@@ -55,7 +55,8 @@ for workspace-wide conventions.
   Retrying failed clips and regenerating are in the manage menu, for site
   admins only (`canRegenerate`, and each action checks `isAdmin`).
 - The session page's ⋯ menu offers the campaign's DM and admins "Delete
-  session…": a dialog confirms (or says why Libby can't), and the `delete`
+  session…": a dialog confirms, listing the world rollback and the Ask Libby
+  changes it undoes (or says why Libby can't), and the `delete`
   action checks `requireCampaignManager` itself, then removes the rows and the
   stored audio and artifacts (`$lib/server/session-deletion`).
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,

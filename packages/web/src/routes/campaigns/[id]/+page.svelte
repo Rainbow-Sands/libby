@@ -118,7 +118,9 @@
       </div>
       {#if page.url.searchParams.has("deleted")}
         <p class="notice" role="status">
-          Libby deleted that session and its recording. Later sessions have each moved up one number.
+          {page.url.searchParams.get("deleted") === "world"
+            ? "Libby deleted that session and put the world pages back as they were before it. Later sessions have each moved up one number."
+            : "Libby deleted that session and its recording. Later sessions have each moved up one number."}
         </p>
       {/if}
       {#if sessions.length === 0}

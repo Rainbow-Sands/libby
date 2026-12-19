@@ -255,6 +255,7 @@ export {
   type WorldFact,
   type WorldMoment,
   type StoredWorldPageChange,
+  type WorldPageBefore,
   type WorldPageContent,
   type WorldPageDiff,
   type WorldPageKind,
@@ -332,10 +333,12 @@ export {
 export {
   SessionDeletionError,
   deleteSession,
-  getSessionDeletionRefusal,
+  getSessionDeletionPlan,
   sessionDeletionRefusal,
   type DeletedSessionObjects,
-  type SessionDeletionState,
+  type SessionDeletionEdit,
+  type SessionDeletionFacts,
+  type SessionDeletionPlan,
 } from "./session-deletion.ts";
 export {
   WorldEditError,
