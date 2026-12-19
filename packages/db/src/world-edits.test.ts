@@ -1,8 +1,11 @@
 import { expect, test } from "vitest";
 import {
   WORLD_EDIT_REMEMBER_MAX_LENGTH,
+  describeWorldEditPage,
   planWorldEdit,
   previewWorldEdit,
+  worldEditPageRecords,
+  worldPageEditEntries,
   worldEditProposalRefusal,
   worldEditSchema,
   type EditPage,
@@ -512,4 +515,131 @@ test("a remember note may be one short sentence", () => {
 test("a remember note longer than the cap is refused", () => {
   const note = "x".repeat(WORLD_EDIT_REMEMBER_MAX_LENGTH + 1);
   expect(worldEditSchema.safeParse({ ...fix, remember: note }).success).toBe(false);
+});
+
+function applied(target: EditWorld, edit: WorldEdit) {
+  const planned = planWorldEdit(target, edit.changes);
+  expect(planned.errors).toEqual([]);
+  const preview = previewWorldEdit(target, edit, planned);
+  const ids = new Map(target.pages.map((page) => [page.slug, page.id!]));
+  for (const page of planned.pages) if (page.id === null) ids.set(page.slug, "p-new");
+  return worldEditPageRecords(planned, preview, ids);
+}
+
+test("an applied edit records what it did to each page it touched", () => {
+  const records = applied(world, {
+    summary: "Fix the wine's name and facts.",
+    remember: null,
+    changes: [
+      { op: "rename", page: "Wizard of Wines", name: "Wizard of Vines", keepOldName: false },
+      { op: "editFact", page: "champagne-de-l-estompe", fact: 1, text: "A dusty bottle." },
+      { op: "addFact", page: "champagne-de-l-estompe", text: "Drunk at the feast." },
+      { op: "setHolder", page: "champagne-de-l-estompe", holder: null },
+    ],
+  });
+  expect(records.map((record) => record.pageId)).toEqual(["p1"]);
+  expect(describeWorldEditPage(records[0], false)).toBe(
+    "renamed Wizard of Wines to Wizard of Vines, changed 1 fact, added 1 fact, cleared the holder",
+  );
+  expect(describeWorldEditPage(records[0], true)).toMatch(/, added a note for Libby to remember$/);
+});
+
+test("a merge is recorded on both pages, and a split on the page it creates", () => {
+  const duplicate: EditPage = {
+    id: "p2",
+    slug: "the-vintner",
+    kind: "location",
+    createdInSessionId: "s3",
+    removed: false,
+    mergedInto: null,
+    revisions: [{ sessionId: "s3", content: content({ name: "The Vintner" }) }],
+  };
+  const merged = applied(
+    { ...world, pages: [wine, duplicate], links: [] },
+    {
+      summary: "One winery.",
+      remember: null,
+      changes: [{ op: "merge", page: "The Vintner", into: "champagne-de-l-estompe" }],
+    },
+  );
+  const byPage = new Map(merged.map((record) => [record.pageId, record]));
+  expect(describeWorldEditPage(byPage.get("p1")!, false)).toBe("merged The Vintner into this page");
+  expect(describeWorldEditPage(byPage.get("p2")!, false)).toBe(
+    "merged this page into Wizard of Wines",
+  );
+
+  const split = applied(world, {
+    summary: "Separate the winery from the wine.",
+    remember: null,
+    changes: [
+      {
+        op: "split",
+        page: "Wizard of Wines",
+        name: "The Wizard's Winery",
+        kind: "location",
+        facts: [2],
+        aliases: [],
+        summary: "The region's winery.",
+      },
+    ],
+  });
+  const created = split.find((record) => record.pageId === "p-new")!;
+  expect(describeWorldEditPage(created, false)).toBe("created this page");
+  expect(describeWorldEditPage(split.find((r) => r.pageId === "p1")!, false)).toContain(
+    "removed 1 fact",
+  );
+});
+
+test("applying and undoing an edit each leave a history entry naming who did it", () => {
+  const [record] = applied(world, {
+    summary: "Fix the wine's name.",
+    remember: "It is the Wizard of Vines.",
+    changes: [
+      { op: "rename", page: "Wizard of Wines", name: "Wizard of Vines", keepOldName: false },
+    ],
+  });
+  const row = {
+    editId: "e1",
+    createdAt: new Date("2026-12-01T10:00:00Z"),
+    appliedBy: "Lyra Player",
+    undoneAt: null,
+    undoneBy: null,
+    remembered: true,
+    record,
+  };
+  expect(worldPageEditEntries([row])).toEqual([
+    {
+      editId: "e1",
+      action: "applied",
+      at: row.createdAt,
+      by: "Lyra Player",
+      text: "Lyra Player renamed Wizard of Wines to Wizard of Vines, added a note for Libby to remember",
+    },
+  ]);
+
+  const undoneAt = new Date("2026-12-02T09:00:00Z");
+  const entries = worldPageEditEntries([
+    { ...row, undoneAt, undoneBy: "Thorin DM" },
+    {
+      ...row,
+      editId: "e0",
+      createdAt: new Date("2026-11-30T10:00:00Z"),
+      appliedBy: null,
+      remembered: false,
+    },
+  ]);
+  expect(entries.map((entry) => [entry.editId, entry.action, entry.text])).toEqual([
+    ["e0", "applied", "A former member renamed Wizard of Wines to Wizard of Vines"],
+    [
+      "e1",
+      "applied",
+      "Lyra Player renamed Wizard of Wines to Wizard of Vines, added a note for Libby to remember",
+    ],
+    [
+      "e1",
+      "undone",
+      "Thorin DM undid the edit that renamed Wizard of Wines to Wizard of Vines, added a note for Libby to remember",
+    ],
+  ]);
+  expect(entries[2].at).toBe(undoneAt);
 });

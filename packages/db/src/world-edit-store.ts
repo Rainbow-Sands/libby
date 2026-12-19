@@ -24,6 +24,7 @@ import {
   type EditWorld,
   type WorldEdit,
   type WorldEditPreview,
+  worldEditPageRecords,
   worldEditProposalRefusal,
   WORLD_EDIT_PROPOSAL_TTL_SECONDS,
 } from "./world-edits.ts";
@@ -466,7 +467,14 @@ async function applyWorldEditIn(
   };
   const [saved] = await tx
     .insert(worldEdits)
-    .values({ campaignId, userId, summary: edit.summary, changes: edit.changes, snapshot })
+    .values({
+      campaignId,
+      userId,
+      summary: edit.summary,
+      changes: edit.changes,
+      snapshot,
+      pages: worldEditPageRecords(planned, preview, ids),
+    })
     .returning({ id: worldEdits.id });
   if (preview.remember) {
     await tx.insert(worldCorrections).values({

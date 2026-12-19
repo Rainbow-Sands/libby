@@ -47,7 +47,7 @@ import {
 import type { SessionRecap } from "./session-notes.ts";
 import type { TranscriptSegment } from "./transcript.ts";
 import type { WorldEditSnapshot } from "./world-edit-store.ts";
-import type { WorldEdit, WorldEditChange } from "./world-edits.ts";
+import type { WorldEdit, WorldEditChange, WorldEditPageRecord } from "./world-edits.ts";
 import type { MentionSentence } from "./world-links.ts";
 import {
   WORLD_PAGE_KINDS,
@@ -515,6 +515,9 @@ export const worldEdits = pgTable(
     summary: text("summary").notNull(),
     changes: jsonb("changes").$type<WorldEditChange[]>().notNull(),
     snapshot: jsonb("snapshot").$type<WorldEditSnapshot>().notNull(),
+    // What the edit did to each page it touched, for those pages' history.
+    // Null for edits applied before history recorded them.
+    pages: jsonb("pages").$type<WorldEditPageRecord[]>(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     undoneAt: timestamp("undone_at"),
     undoneByUserId: varchar("undone_by_user_id", { length: 20 }).references(() => users.id),
