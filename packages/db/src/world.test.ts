@@ -7,6 +7,7 @@ import {
   type WorldUpdate,
 } from "./world.ts";
 import {
+  nameKey,
   recapFieldLinker,
   linkPageNames,
   recapLinkFields,
@@ -382,46 +383,75 @@ test("a page corrected before retired names were kept is never renamed back", ()
   }
 });
 
-test("a reveal that only respells the name renames nothing", () => {
-  const reveal = (page: WorldPageState, name: string) =>
-    planWorldUpdate(
-      [page],
-      {
-        ...empty,
-        pages: [
-          entry({
-            page: page.slug,
-            name,
-            nameRevealed: true,
-            newFacts: [{ text: "Gave her name at last.", at: null }],
-          }),
-        ],
-      },
-      "s5",
-      noRecap,
-    );
-  // A shared word or a near spelling is a mishearing, not a reveal; the new
-  // name waits for a person.
-  for (const name of ["Magister Fen", "Magistr Venn", "Magister Vennick", "Magistor Ven"]) {
-    const plan = reveal(venn, name);
-    expect(plan.pages[0].content.name).toBe("Magister Venn");
-    expect(plan.report.proposedRenames).toEqual([
-      { page: "magister-venn", from: "Magister Venn", to: name },
-    ]);
-  }
-  const named = (name: string) => ({
+// Each pair is a page's name and the name a session says it revealed.
+const reveals: [string, string][] = [
+  // A name that extends the old one, titles dropped or not.
+  ["Marla", "Marla Venn"],
+  ["Lord Kaine", "Lord Kaine Ashford"],
+  ["Mister Grey", "Grey Hallow"],
+  // A description or a title.
+  ["Stranger", "Marla Venn"],
+  ["Captain", "Captain Rusk"],
+  ["the Captain", "Captain Rusk"],
+  ["the Captain", "Captain Marla Venn"],
+  ["hooded figure", "Marla"],
+  ["hooded figure", "Hooded Marla"],
+  ["Hooded Woman", "Vess the Hooded"],
+  ["Kid", "Kai"],
+  ["Boy", "Bo"],
+  ["Elf", "Eli"],
+  // Names that share nothing.
+  ["Grimble", "Marla Venn"],
+];
+const respellings: [string, string][] = [
+  ["Magister Venn", "Magister Fen"],
+  ["Magister Venn", "Magistr Venn"],
+  ["Magister Venn", "Magister Vennick"],
+  ["Magister Venn", "Magistor Ven"],
+  ["Xyra", "Zaira"],
+  ["Siobhan", "Shivon"],
+  ["Venn", "Fen"],
+  ["the Captan", "The Captain"],
+  // A shorter form, or a title swapped, is no reveal either.
+  ["Marla Venn", "Marla"],
+  ["Lord Kaine", "Kaine"],
+  ["Lord Kaine", "Lady Kaine"],
+];
+
+test.each([
+  ...reveals.map(([from, to]) => [from, to, true] as const),
+  // The other way round, a respelling of as many words still sounds alike.
+  ...respellings.flatMap(([from, to]) => [
+    [from, to, false] as const,
+    ...(nameKey(to).split(" ").length === nameKey(from).split(" ").length
+      ? [[to, from, false] as const]
+      : []),
+  ]),
+])("a reveal from %s to %s renames the page: %s", (from, to, renamed) => {
+  const page: WorldPageState = {
     ...venn,
     slug: "page",
-    content: { ...venn.content, name, aliases: [] },
-  });
-  // A description or a title gives way to the name, even one it shares a word with.
-  expect(reveal(named("Stranger"), "Marla Venn").pages[0].content.name).toBe("Marla Venn");
-  expect(reveal(named("the Captain"), "Captain Marla Venn").pages[0].content.name).toBe(
-    "Captain Marla Venn",
+    content: { ...venn.content, name: from, aliases: [] },
+  };
+  const plan = planWorldUpdate(
+    [page],
+    {
+      ...empty,
+      pages: [
+        entry({
+          page: "page",
+          name: to,
+          nameRevealed: true,
+          newFacts: [{ text: "Gave her name at last.", at: null }],
+        }),
+      ],
+    },
+    "s5",
+    noRecap,
   );
-  expect(reveal(named("hooded figure"), "Hooded Marla").pages[0].content.name).toBe("Hooded Marla");
-  // Even a description is not renamed to its own near spelling.
-  expect(reveal(named("the Captan"), "The Captain").pages[0].content.name).toBe("the Captan");
+  expect(plan.pages[0].content.name).toBe(renamed ? to : from);
+  // A refused reveal waits for a person.
+  expect(plan.report.proposedRenames).toEqual(renamed ? [] : [{ page: "page", from, to }]);
 });
 
 test("a reveal never makes one of the page's references its name", () => {

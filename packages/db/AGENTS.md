@@ -335,7 +335,11 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   and its report (possible duplicates, name corrections, and renames it
   proposed but did not apply); sessions are applied oldest first. An
   established page keeps its name unless the session reveals its real name
-  (`nameRevealed`, ignored when the new name `looksLikeRespelling` the old)
+  (`nameRevealed`, ignored when the new name `looksLikeRespelling` the old:
+  a near spelling, or a word that sounds like one of the old name's, unless
+  the new name extends the old one or the old one is a description or title;
+  a partial guard, so the prompt still tells the model a respelling is no
+  reveal)
   or its nameCorrections lists the current name as misheard;
   otherwise the new name becomes an alias and a proposed rename, which the
   session page shows only while the world still needs it
@@ -343,7 +347,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   answers to, one a person took off it (`removed.names`), or one a person
   renamed or respelled it away from (`retired`, kept by `rename` and
   `correctSpelling`; for edits from before `retired`,
-  `listEarlierRetiredNames` reads them from the edits each time), or one of
+  `listEarlierRetiredNames` reads them from the edits each time, and a page
+  merged away passes them on), or one of
   its references. A session rename keeps the page's slug: only hand edits
   move slugs, since a session deletion's rollback would otherwise have to
   move it back, and a rename by hand to the name it has moves it.

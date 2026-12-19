@@ -336,6 +336,21 @@ export interface EarlierRetiredNames {
   bySlug?: Map<string, string[]>;
 }
 
+// Words that describe or title someone rather than name them, so a page
+// called only by these is known by a description ("Captain", "Hooded Woman",
+// "Kid") and any name revealed for it counts.
+const DESCRIPTION_WORDS = new Set(
+  `abbess abbot admiral apprentice archivist baron baroness bartender barkeep beggar bishop
+  blacksmith boss boy bride brother captain chief child cloaked commander count countess
+  crone dame doctor dr duchess duke dwarf earl elder elf emperor empress father figure
+  general giant girl gnome goblin guard guardsman halfling healer hermit hooded human
+  innkeeper keeper kid king knight lad lady lass lieutenant lord mage magister maid man
+  masked master mayor merchant miss mister mistress monk mother mr mrs ms old orc page
+  priest priestess prince princess professor queen ranger sage scholar sergeant servant
+  sheriff sir sister smith soldier squire stranger thief tiefling traveler traveller
+  warden watchman widow witch wizard woman young`.split(/\s+/),
+);
+
 function editDistance(a: string, b: string): number {
   let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
@@ -352,18 +367,66 @@ function editDistance(a: string, b: string): number {
   return previous[b.length];
 }
 
-// Whether a session's "revealed" name could just be the old one misheard:
-// spelled within a couple of letters of it, or, unless the old name is a
-// description such as "the Stranger" or "hooded figure", sharing a word with
-// it ("Magister Venn" and "Magister Fen"). Such a reveal waits for a person.
+// Within a third of the longer spelling's letters of each other.
+function nearSpelling(a: string, b: string): boolean {
+  return editDistance(a, b) * 3 < Math.max(a.length, b.length);
+}
+
+// Soundex-style consonant groups, with vowels, h, w and y left out, so names
+// that sound alike match: Xyra and Zaira, Siobhan and Shivon, Venn and Fen.
+const SOUND_GROUPS: Record<string, string> = Object.fromEntries(
+  ["bfpv", "cgjkqsxz", "dt", "l", "mn", "r"].flatMap((letters, group) =>
+    [...letters].map((letter) => [letter, String(group)]),
+  ),
+);
+
+function soundKey(word: string): string {
+  let key = "";
+  for (const letter of word) {
+    const group = SOUND_GROUPS[letter];
+    if (group !== undefined && !key.endsWith(group)) key += group;
+  }
+  return key;
+}
+
+function soundsLike(a: string, b: string): boolean {
+  if (a === b || nearSpelling(a, b)) return true;
+  const short = a.length < b.length ? a : b;
+  const long = short === a ? b : a;
+  if (short.length >= 3 && long.startsWith(short)) return true;
+  const key = soundKey(a);
+  return key.length >= 2 && key === soundKey(b);
+}
+
+// Whether a session's "revealed" name could just be the old one misheard, so
+// the reveal waits for a person. A partial guard: the prompt and schema still
+// tell the model a respelling is no reveal.
+// - A near spelling of the whole name is a mishearing ("the Captan").
+// - A name that keeps every word of the old one and adds more extends it
+//   ("Marla" to "Marla Venn", "Lord Kaine" to "Lord Kaine Ashford"); titles
+//   may go ("Mister Grey" to "Grey Hallow").
+// - A description or title gives way to any name ("Stranger", "the Captain",
+//   "hooded figure", "Kid").
+// - Otherwise a word of the old name that sounds like, or starts, a word of
+//   the new one makes it a respelling ("Magister Venn" to "Magister Fen",
+//   "Xyra" to "Zaira").
 export function looksLikeRespelling(previous: string, name: string): boolean {
   const a = nameKey(previous);
   const b = nameKey(name);
-  if (editDistance(a, b) <= Math.max(2, Math.floor(Math.max(a.length, b.length) / 4))) return true;
-  const description = /^(the|a|an)\s/i.test(previous.trim()) || !/\p{Lu}/u.test(previous);
+  if (nearSpelling(a, b)) return true;
+  const oldWords = a.split(" ").filter(Boolean);
+  const newWords = b.split(" ").filter(Boolean);
+  const core = oldWords.filter((word) => !DESCRIPTION_WORDS.has(word));
+  const extended =
+    core.length > 0 &&
+    core.every((word) => newWords.includes(word)) &&
+    newWords.some((word) => !oldWords.includes(word));
+  if (extended) return false;
+  const description =
+    core.length === 0 || /^(the|a|an)\s/i.test(previous.trim()) || !/\p{Lu}/u.test(previous);
   if (description) return false;
-  const words = new Set(a.split(" ").filter((word) => word.length >= 3));
-  return b.split(" ").some((word) => words.has(word));
+  const named = newWords.filter((word) => !DESCRIPTION_WORDS.has(word));
+  return core.some((word) => named.some((other) => soundsLike(word, other)));
 }
 
 export function isRemovedName(content: WorldPageContent, name: string): boolean {

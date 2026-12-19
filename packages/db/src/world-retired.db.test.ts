@@ -1,10 +1,13 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { db } from "./client.ts";
+import { listEarlierRetiredNames } from "./spelling-fixes.ts";
+import { undoWorldEdit } from "./world-edit-store.ts";
 import { getWorldState } from "./world-store.ts";
 import {
   applyEdit,
   campaign,
+  DM,
   noRecap,
   page,
   record,
@@ -121,4 +124,83 @@ describe("a page corrected before retired names were kept", () => {
       "Magister Fen",
     );
   });
+
+  test("an undone edit retires nothing", async () => {
+    const campaignId = await campaign();
+    const first = await session(campaignId, 3);
+    await record(
+      campaignId,
+      first,
+      update([page("Hooded Figure", "npc", null, ["Watched the party."], "A watcher.")]),
+      noRecap,
+    );
+    const { editId } = await applyEdit(campaignId, {
+      summary: "Name the figure.",
+      remember: null,
+      changes: [{ op: "rename", page: "Hooded Figure", name: "Marla Venn", keepOldName: true }],
+    });
+    await forgetRetired(campaignId, "dropped");
+    expect((await earlierRetired(campaignId)).bySlug).toEqual(
+      new Map([["marla-venn", ["Hooded Figure"]]]),
+    );
+
+    await undoWorldEdit(campaignId, editId, DM);
+    expect(await earlierRetired(campaignId)).toEqual({ everywhere: [], bySlug: new Map() });
+  });
+
+  test("retires only the name the page had when it was renamed", async () => {
+    const campaignId = await campaign();
+    const first = await session(campaignId, 4);
+    await record(
+      campaignId,
+      first,
+      update([page("Stranger", "other", null, ["Watched the party."], "A watcher.")]),
+      noRecap,
+    );
+    const second = await session(campaignId, 3);
+    const reveal = page("Marla", "npc", "stranger", ["Gave her name."], "A watcher.");
+    await record(campaignId, second, update([{ ...reveal, nameRevealed: true }]), noRecap);
+    await applyEdit(campaignId, {
+      summary: "Give Marla her surname.",
+      remember: null,
+      changes: [{ op: "rename", page: "Marla", name: "Marla Venn", keepOldName: true }],
+    });
+    await forgetRetired(campaignId, "dropped");
+
+    expect((await earlierRetired(campaignId)).bySlug).toEqual(new Map([["marla-venn", ["Marla"]]]));
+  });
+
+  test("a page merged away passes its names to the page it merged into", async () => {
+    const campaignId = await campaign();
+    const first = await session(campaignId, 3);
+    await record(
+      campaignId,
+      first,
+      update([
+        page("Hooded Figure", "npc", null, ["Watched the party."], "A watcher."),
+        page("Marla of Saltreach", "npc", null, ["Sells rope."], "A rope seller."),
+      ]),
+      noRecap,
+    );
+    await applyEdit(campaignId, {
+      summary: "Name the figure.",
+      remember: null,
+      changes: [{ op: "rename", page: "Hooded Figure", name: "Marla Venn", keepOldName: true }],
+    });
+    await applyEdit(campaignId, {
+      summary: "They are the same person.",
+      remember: null,
+      changes: [{ op: "merge", page: "marla-venn", into: "marla-of-saltreach" }],
+    });
+    await forgetRetired(campaignId, "kept");
+
+    expect(
+      await backward(campaignId, "marla-of-saltreach", "Marla of Saltreach", "Hooded Figure"),
+    ).toBe("Marla of Saltreach");
+  });
 });
+
+async function earlierRetired(campaignId: string) {
+  const state = await getWorldState(campaignId);
+  return listEarlierRetiredNames(campaignId, new Map(state.map((each) => [each.id, each.slug])));
+}
