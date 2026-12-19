@@ -292,9 +292,7 @@
     {#if form?.message}
       <p class="error" role="alert">{form.message}</p>
     {/if}
-    <!-- A session that loads as summarizing takes the live branch above, so
-         only the transcript tab's stream can report it here. -->
-    {#if page.url.searchParams.has("regenerating") || streamedStatus === "summarizing"}
+    {#if page.url.searchParams.has("regenerating") || sessionStatus === "summarizing"}
       <p class="muted">Regeneration is running. Refresh this page to see its progress.</p>
     {/if}
     {#if page.url.searchParams.has("regeneratingTranscript")}
