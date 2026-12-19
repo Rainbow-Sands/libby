@@ -1,0 +1,134 @@
+{
+  "recap": "Over breakfast at the **Drowned Lantern**, **Magister Venn** told them **Oriel Thane** had gone north to **Saltreach** — a story Thessaly's Insight of eighteen told her was rehearsed. Doran bought rope and a hooded lantern; Thessaly talked a bored clerk named Pell into showing the archive key ledger, which listed a third key marked \"lent\" with no name. The cleric found the hill chapel's door barred from outside with a fresh plank and a \"keep out\" sign.\n\nAt noon Venn handed over a ring of iron keys and pointed them to his cellar. The stairs went down further than a cellar should, and three silt wights climbed out of the black water at the far end. All three fell to Doran, Thessaly and the cleric; as the last dissolved, a heavy brass key stamped with a wave dropped onto the stone.\n\nSearching the high shelves, Thessaly found Oriel's journal: she never meant to leave Hollowmere, \"the archive was never the point,\" and to look under the chapel and not trust the keeper of the lantern. The cleric spotted an iron grate forced open from the inside, running uphill east toward the chapel. Then Venn came down the stairs with a candle.",
+  "leftOff": "Soaked in the flooded cellar beneath the Drowned Lantern, with three dead silt wights dissolving in the water and the grate to the eastern tunnel forced open, the party is being invited upstairs by Magister Venn, who has just said he hoped they wouldn't find the cellar. Doran has put his sword away but stepped between Venn and Thessaly.",
+  "openThreads": [
+    {
+      "title": "The Missing Archivist",
+      "status": "advanced",
+      "note": "Venn's Saltreach story from last session is contradicted by Oriel's own journal, which says she never meant to leave Hollowmere; her last entry is dated five days ago and she is still unaccounted for.",
+      "at": "0:32:00"
+    },
+    {
+      "title": "Do not trust the keeper of the lantern",
+      "status": "new",
+      "note": "The journal's warning names the \"keeper of the lantern,\" which the party reads as Magister Venn — the same man whose rehearsed story Thessaly clocked at breakfast; he then came down to confront them.",
+      "at": "0:32:00"
+    },
+    {
+      "title": "Look under the chapel",
+      "status": "new",
+      "note": "The journal says the archive was never the point; the chapel door was recently barred from outside, and a flooded tunnel under the cellar runs uphill east toward it.",
+      "at": "0:35:00"
+    },
+    {
+      "title": "The third key, lent to no name",
+      "status": "new",
+      "note": "Pell's ledger lists a third archive key marked \"lent\" with no name; the brass key recovered from the wight may be it, but the party has not confirmed a match.",
+      "at": "0:09:00"
+    }
+  ],
+  "loot": [
+    {
+      "item": "Fifty feet of hempen rope",
+      "holder": "Doran Vale",
+      "note": "Bought from the chandler by the docks for one gold.",
+      "at": "0:08:00"
+    },
+    {
+      "item": "Hooded lantern",
+      "holder": "Doran Vale",
+      "note": "Bought for five silver; used to light the descent into the cellar.",
+      "at": "0:08:00"
+    },
+    {
+      "item": "Ring of iron keys",
+      "holder": null,
+      "note": "Handed to the party by Magister Venn to open the heavy cellar door behind the inn kitchen.",
+      "at": "0:12:00"
+    },
+    {
+      "item": "Brass key stamped with a wave",
+      "holder": "Thessaly Rook",
+      "note": "Dropped by the last silt wight as it dissolved; older and finer than Venn's iron keys, possibly the ledger's unnamed \"lent\" key.",
+      "at": "0:24:00"
+    },
+    {
+      "item": "Oriel's leather journal",
+      "holder": "Thessaly Rook",
+      "note": "Found in an oilcloth bundle tied with blue ribbon behind the wine on a high cellar shelf; kept in Thessaly's bag with the brass key.",
+      "at": "0:33:00"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "Doran wades into the flooded cellar to meet the rising silt wights head-on.",
+      "quote": "I did not come all this way to be out-damped by a puddle.",
+      "speaker": "Doran Vale",
+      "at": "0:17:00"
+    },
+    {
+      "description": "The smudged final entry in Oriel's journal turns the commission upside down.",
+      "quote": "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern.",
+      "speaker": "Oriel Thane (journal, read aloud by the GM)",
+      "at": "0:32:32"
+    },
+    {
+      "description": "Venn descends the cellar stairs with a candle, sees the dead wights and the open grate, and drops his smile-less confrontation as the session ends.",
+      "quote": "You found the cellar, then. I did so hope you wouldn't.",
+      "speaker": "Magister Venn",
+      "at": "0:41:00"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Saltreach",
+      "kind": "location"
+    },
+    {
+      "name": "Chapel on the hill",
+      "kind": "location"
+    },
+    {
+      "name": "Council hall",
+      "kind": "location"
+    },
+    {
+      "name": "Venn's cellar",
+      "kind": "location"
+    },
+    {
+      "name": "Flooded tunnel under the cellar",
+      "kind": "location"
+    },
+    {
+      "name": "Pell",
+      "kind": "npc"
+    },
+    {
+      "name": "Silt wights",
+      "kind": "other"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "Sleeping in plate armour requires a constitution save; a 13 means Doran is merely stiff and grumpy.",
+      "at": "0:02:00"
+    },
+    {
+      "ruling": "Juniper's character is a cleric for now; name and chosen deity to be settled before the next session.",
+      "at": "0:02:00"
+    },
+    {
+      "ruling": "The party cannot compare the chapel sign's handwriting to Oriel's, since they have never seen her writing.",
+      "at": "0:10:00"
+    },
+    {
+      "ruling": "Bram's claim that Doran Vale is the rightful heir to the Ashen Throne is not canon and is to be ignored.",
+      "at": "0:12:00"
+    },
+    {
+      "ruling": "The GM is keeping the brass key's true purpose secret and has asked the players not to metagame it.",
+      "at": "0:25:00"
+    }
+  ]
+}

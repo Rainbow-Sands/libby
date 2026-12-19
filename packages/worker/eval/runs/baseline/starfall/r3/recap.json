@@ -1,0 +1,84 @@
+{
+  "recap": "A new deckhand, still unnamed, joined the crew of the **Gilded Mule**. Before undocking, **Captain Ida Marsh** called **Broker Sato** to ask about the **Tern**'s crew; Sato insisted everyone had died — \"You are looking for a box, not people\" — and an Insight roll showed she answered as though the lie were prepared. **Kip Oduya** fixed the coolant pump with a wrench, and **Halcyon** had its feelings formally suspended over the docking clamps.\n\nSix hours out, the deckhand checked the salvage gear and claimed the EVA suit with the cracked visor seal. In the debris field the Tern lay in three pieces; Kip matched its spin with an 18, and Marsh and the deckhand went out on the grapple, prying the support beam off the black box (athletics 19, advantage for working together). Kip then played the box's last recording: **Ensign Tamsin Lowe**, alive in hull section C with maybe nine days of air — recorded six days ago. Marsh ordered a run to section C; Kip rolled 9 at disadvantage, the Mule clipped the wreck and took a small breach in the cargo bay.\n\nMarsh sent Kip to seal the bay and went over to section C with the deckhand. Something inside was tapping: three, then three, then three.",
+  "leftOff": "Aboard the Mule in the debris field, with Kip sealing the cargo bay breach. Marsh and the unnamed deckhand stand at the section C hatch after tapping back the three-tap knock, and a crackling voice from inside — Ensign Tamsin Lowe — has just asked, \"Please tell me you're real,\" to which Marsh promised they were getting her out.",
+  "openThreads": [
+    {
+      "title": "Recover the Tern's Black Box",
+      "status": "advanced",
+      "note": "The box was pried out of the Tern's aft section and is aboard the Mule, but it has not been delivered to Broker Sato and the contract is not closed out.",
+      "at": "0:13:00"
+    },
+    {
+      "title": "Rescue the survivor in hull section C",
+      "status": "new",
+      "note": "The black box recording revealed Ensign Tamsin Lowe alive in section C with roughly three days of air left; the party is at her hatch making contact while Kip seals the breach.",
+      "at": "0:21:00"
+    },
+    {
+      "title": "Why did Sato lie about the Tern's survivors?",
+      "status": "new",
+      "note": "Sato claimed she had checked the manifest herself and that nobody survived, but a survivor is alive; an Insight roll showed she answered as if the lie were prepared.",
+      "at": "0:04:00"
+    }
+  ],
+  "loot": [
+    {
+      "item": "Tern black box",
+      "holder": null,
+      "note": "Pried free from under a support beam in the Tern's torn-open aft section and caught by the deckhand; Kip plugged it in aboard the Mule and played the last recording.",
+      "at": "0:13:00"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "The recovered black box's final recording reveals the Tern has a survivor, contradicting Sato's story.",
+      "quote": "This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive.",
+      "speaker": "Ensign Tamsin Lowe (recording)",
+      "at": "0:16:04"
+    },
+    {
+      "description": "After the Mule clips the wreck and takes a cargo bay breach, Halcyon keeps invoking its formally suspended feelings.",
+      "quote": "We have a hull breach in the cargo bay. It is a small breach. I would describe my feelings about it, but they are suspended.",
+      "speaker": "Halcyon",
+      "at": "0:18:28"
+    },
+    {
+      "description": "First contact from behind the section C hatch closes the session on a cliffhanger.",
+      "quote": "Please tell me you're real.",
+      "speaker": "Ensign Tamsin Lowe",
+      "at": "0:21:30"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Tamsin Lowe",
+      "kind": "npc"
+    },
+    {
+      "name": "Debris field",
+      "kind": "location"
+    },
+    {
+      "name": "Tern hull section C",
+      "kind": "location"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "Marsh got advantage on the athletics check to pry the support beam off the black box because two characters worked on it together.",
+      "at": "0:13:00"
+    },
+    {
+      "ruling": "Docking with the faster-spinning hull section C was ruled at disadvantage on piloting; Kip rolled two dice and the GM took the lower result of 9.",
+      "at": "0:18:00"
+    },
+    {
+      "ruling": "Reed plays an unnamed deckhand until he settles on a character name.",
+      "at": "0:00:00"
+    },
+    {
+      "ruling": "The GM ruled Kip has forty credits and a wrench, rejecting a table joke about him having a thousand.",
+      "at": "0:07:00"
+    }
+  ]
+}
