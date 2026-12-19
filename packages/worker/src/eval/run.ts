@@ -11,13 +11,14 @@
 //   --model     model id                                 [EVAL_MODEL]
 //   --effort    none|minimal|low|medium|high|xhigh|max   [EVAL_REASONING_EFFORT]
 //   --api-key   (prefer the environment variable)        [EVAL_API_KEY]
-//   --fixtures  comma-separated fixture ids (default: all)
+//   --fixtures  comma-separated fixture ids (default: all but on-demand ones)
 //   --name      run folder name (default: date and model)
 //   --out       parent folder for runs (default: packages/worker/eval/runs)
 //   --save-prompts  also write each rendered prompt into the run folder
 //   --repeat    runs of each fixture (default 3)
 //   --stages    comma-separated stages to call the model for (default: all of
-//               ledger,recap,title,world,links); the rest come from --from
+//               ledger,recap,title,world,links); the rest come from --from,
+//               or without it, for the first stages only, are left out
 //   --from      run folder whose outputs feed the stages not called
 //   --from-repeat  which repeat of --from to read (default 1)
 //   --timeout   seconds to wait for response headers, or between pieces of
@@ -45,6 +46,7 @@ import {
   promptHashes,
   readFixtureRun,
   readRunMeta,
+  renderFixtureCoverage,
   renderRates,
   repeatDir,
   calledSource,
@@ -58,8 +60,8 @@ import {
   type FixtureRun,
   type RunMeta,
 } from "./harness.ts";
-import { parseStages, stageGaps, STAGES } from "./repeats.ts";
-import { FIXTURES_DIR, listFixtures, loadFixture } from "./fixtures.ts";
+import { leadingStages, parseStages, stageGaps, STAGES } from "./repeats.ts";
+import { defaultFixtures, FIXTURES_DIR, listFixtures, loadFixture } from "./fixtures.ts";
 
 const RUNS_DIR = path.join(FIXTURES_DIR, "..", "runs");
 
@@ -120,10 +122,17 @@ try {
 } catch (error) {
   fail((error as Error).message);
 }
-const pinning = stages.length < STAGES.length;
-if (pinning && !values.from) fail("--stages needs --from, the run whose outputs the others reuse");
+const pinning = stages.length < STAGES.length && Boolean(values.from);
+// Without --from, --stages may name the first stages only: the rest are left
+// out (not called, not copied), and the checks that read them are skipped.
+const leftOut = stages.length < STAGES.length && !values.from;
+if (leftOut && !leadingStages(stages)) {
+  fail(
+    "--stages needs --from, the run whose outputs the others reuse, unless it names the first stages only (ledger, or ledger,recap)",
+  );
+}
 if (!pinning && values.from) fail("--from only applies with --stages");
-const gaps = stageGaps(stages);
+const gaps = pinning ? stageGaps(stages) : [];
 if (gaps.length) fail(`--stages ${stages.join(",")}: ${gaps.join("; ")}. Call those stages too.`);
 const cwd = process.env.INIT_CWD ?? process.cwd();
 const fromDir = values.from ? path.resolve(cwd, values.from) : null;
@@ -160,7 +169,7 @@ const target = evalTarget({
 });
 
 const available = listFixtures();
-const ids = values.fixtures ? values.fixtures.split(",").map((id) => id.trim()) : available;
+const ids = values.fixtures ? values.fixtures.split(",").map((id) => id.trim()) : defaultFixtures();
 for (const id of ids) if (!available.includes(id)) fail(`Unknown fixture ${id}`);
 
 // The outputs each fixture's uncalled stages are copied from.
@@ -261,6 +270,11 @@ if (pinning) {
     `Calling ${stages.join(", ")}; the other stages come from ${values.from} r${fromRepeat}`,
   );
 }
+if (leftOut) {
+  console.log(
+    `Calling ${stages.join(", ")}; leaving out ${STAGES.filter((stage) => !stages.includes(stage)).join(", ")}`,
+  );
+}
 for (const warning of provenanceWarnings(meta)) console.log(`Warning: ${warning}`);
 for (const id of ids) {
   const fixture = loadFixture(id);
@@ -311,5 +325,8 @@ for (const id of ids) {
 
 const scores = scoreRunFolder(dir, meta);
 console.log("");
-for (const scored of scores) console.log(`${renderRates(scored)}\n`);
+for (const scored of scores)
+  console.log(
+    `${[renderRates(scored), renderFixtureCoverage(scored)].filter(Boolean).join("\n\n")}\n`,
+  );
 console.log(`Wrote ${path.join(dir, "summary.md")}`);

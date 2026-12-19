@@ -9,6 +9,7 @@ import {
   fisherExact,
   parseStages,
   smallestFlaggable,
+  leadingStages,
   stageGaps,
   passedSpread,
   passRates,
@@ -117,6 +118,14 @@ test("smallestFlaggable gives the closest split compare can flag", () => {
   // 0/5 against 4/5 has p ≈ 0.048; 1/5 against 4/5 has p ≈ 0.21.
   expect(smallestFlaggable(5, 5)).toEqual({ a: 0, b: 4 });
   expect(smallestFlaggable(1, 1)).toBeNull();
+});
+
+test("leadingStages accepts the pipeline's first stages only", () => {
+  expect(leadingStages(["ledger"])).toBe(true);
+  expect(leadingStages(["ledger", "recap"])).toBe(true);
+  expect(leadingStages(["recap"])).toBe(false);
+  expect(leadingStages(["ledger", "title"])).toBe(false);
+  expect(leadingStages([])).toBe(false);
 });
 
 test("stageGaps refuses a called stage whose readers would be copied", () => {

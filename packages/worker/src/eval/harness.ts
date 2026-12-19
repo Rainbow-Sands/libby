@@ -32,6 +32,7 @@ import {
 import { completeObject, completeText } from "../summarization-inference.ts";
 import { stripCodeFence } from "../text.ts";
 import { scoreFixture, type PipelineOutput, type Scorecard } from "./checks.ts";
+import { renderCoverage } from "./coverage.ts";
 import {
   EMPTY_RESPONSE,
   passRates,
@@ -177,7 +178,7 @@ export async function runFixture(
     calls: [],
     rawFailures: {},
     modelOutput: {},
-    ...(stages.size < STAGES.length
+    ...(stages.size < STAGES.length && pinned
       ? { pinned: STAGES.filter((stage) => !stages.has(stage)) }
       : {}),
   };
@@ -847,6 +848,13 @@ export function renderRates({ fixture, cards }: FixtureScores): string {
   ].join("\n");
 }
 
+// The fixture's key events by hour, pooled over its repeats, or "" when it
+// lists none.
+export function renderFixtureCoverage({ fixture, cards }: FixtureScores): string {
+  const reports = cards.flatMap((card) => (card.coverage ? [card.coverage] : []));
+  return reports.length ? renderCoverage(fixture, reports) : "";
+}
+
 function renderCalls(calls: CallStats[]): string {
   return (
     calls
@@ -886,7 +894,8 @@ function renderSummary(dir: string, meta: RunMeta, scores: FixtureScores[]): str
         "</details>",
       ].join("\n");
     });
-    return [renderRates(scored), "", ...repeats].join("\n");
+    const coverage = renderFixtureCoverage(scored);
+    return [renderRates(scored), "", ...(coverage ? [coverage, ""] : []), ...repeats].join("\n");
   });
   const passed = scores.flatMap((s) => s.cards).reduce((sum, card) => sum + card.passed, 0);
   const total = scores
@@ -909,7 +918,9 @@ function renderSummary(dir: string, meta: RunMeta, scores: FixtureScores[]): str
       : []),
     ...(pinned.length
       ? [
-          `- Stages called: ${meta.stages.join(", ")}; copied from \`${meta.from?.run ?? "?"}\` r${meta.from?.repeat ?? 1}: ${pinned.join(", ")}`,
+          meta.from
+            ? `- Stages called: ${meta.stages.join(", ")}; copied from \`${meta.from.run}\` r${meta.from.repeat}: ${pinned.join(", ")}`
+            : `- Stages called: ${meta.stages.join(", ")}; left out: ${pinned.join(", ")}`,
         ]
       : []),
     ...(meta.calls
