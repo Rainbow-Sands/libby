@@ -13,6 +13,7 @@ import {
   getSessionWorldChanges,
   getTranscriptGapSummary,
   getWorldSummary,
+  getWorldUpdateAfterRegeneration,
   getWorldUpdateRetry,
   isAdmin,
   listSpellingFixes,
@@ -25,7 +26,7 @@ import {
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
 import { toWorldLinkPages } from "$lib/server/world";
-import { worldRetryBlockedMessage } from "$lib/sessions";
+import { failedWorldNote, worldRetryBlockedMessage } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
 
 function recapExcerpt(recap: string | null): string {
@@ -102,6 +103,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       failedTranscriptions: 0,
       finishWithGaps: false,
       canRetryWorldUpdate: false,
+      failedWorldNote: failedWorldNote(null, null),
+      worldRetryNote: null,
       failedRegeneration: null,
       transcriptGaps: null,
       preview,
@@ -123,6 +126,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     transcriptGaps,
     ledger,
     detailedRecord,
+    worldAfterRegeneration,
   ] = await Promise.all([
     access.isAdmin && finished ? countFailedTranscriptions(session.id) : 0,
     // A failed world update can go back in the chain while nothing later
@@ -140,6 +144,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     recordTab && session.ledgerArtifact ? loadSessionLedgerArtifact(session.ledgerArtifact) : null,
     recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
       ? loadDetailedRecordArtifact(session.detailedRecordArtifact)
+      : null,
+    // Whether the regeneration will put a failed world update back itself.
+    session.status === "done" && session.regeneration && worldChanges?.status === "failed"
+      ? getWorldUpdateAfterRegeneration(session.id)
       : null,
   ]);
 
@@ -162,6 +170,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedTranscriptions,
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
+    failedWorldNote: failedWorldNote(session.regeneration, worldAfterRegeneration),
+    worldRetryNote:
+      access.isAdmin && session.regeneration && worldChanges?.status === "failed"
+        ? worldRetryBlockedMessage(session, worldAfterRegeneration)
+        : null,
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
     preview,
@@ -259,7 +272,12 @@ export const actions: Actions = {
             "without rebuilding the world from here.",
         });
       case "session-unfinished":
-        return fail(409, { message: worldRetryBlockedMessage(session) });
+        return fail(409, {
+          message: worldRetryBlockedMessage(
+            session,
+            session.regeneration ? await getWorldUpdateAfterRegeneration(session.id) : null,
+          ),
+        });
       case "not-failed":
         return fail(409, { message: "This session's world update hasn't failed." });
       case "queued":

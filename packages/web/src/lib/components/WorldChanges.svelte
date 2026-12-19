@@ -8,12 +8,18 @@
     campaignId,
     sessionId,
     sessionFailed = false,
+    failedNote = "Libby couldn't add this session to the world and is looking into it.",
+    adminNote = null,
   }: {
     changes: SessionWorldChanges;
     campaignId: string;
     sessionId: string;
     // A failed session never reaches its world update, so "yet" would be untrue.
     sessionFailed?: boolean;
+    // What a failed update's note says (failedWorldNote in $lib/sessions).
+    failedNote?: string;
+    // For admins only: what happens to a failed update (worldRetryBlockedMessage).
+    adminNote?: string | null;
   } = $props();
 
   const created = $derived(changes.pages.filter((page) => page.created).length);
@@ -47,7 +53,10 @@
   {:else if changes.status === "pending"}
     <p class="empty">Libby is still updating the world from this session.</p>
   {:else if changes.status === "failed"}
-    <p class="empty">Libby couldn't add this session to the world and is looking into it.</p>
+    <p class="empty">{failedNote}</p>
+    {#if adminNote}
+      <p class="muted">{adminNote}</p>
+    {/if}
   {:else if changes.status === "skipped"}
     <p class="empty">This session had no notes for Libby to update the world from.</p>
   {:else if changes.pages.length === 0 && duplicates.length === 0}

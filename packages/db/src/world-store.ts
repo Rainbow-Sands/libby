@@ -391,6 +391,40 @@ export async function getWorldUpdateRetry(sessionId: string): Promise<WorldUpdat
   return row?.retry ?? null;
 }
 
+// What happens to a session's failed world update when the run regenerating
+// it publishes a new ledger (completeProcessingRun): "available" when the
+// run will put it back in the chain, as no later session's update is applied
+// or still pending; "later-sessions" when a later one has been applied, so
+// only rebuilding the world adds it; "later-pending" when a later one is
+// still pending and may be applied first, so neither is sure yet. Null when
+// the update has not failed. A run that writes no new ledger leaves it failed.
+export type WorldUpdateAfterRegeneration = "available" | "later-sessions" | "later-pending";
+
+const laterSessionPending = sql`exists (
+  select 1 from ${worldUpdates} later
+  join ${sessions} later_session on later_session.id = later.session_id
+  where later.campaign_id = ${worldUpdates.campaignId}
+    and later.status = 'pending'
+    and later_session.started_at > ${sessions.startedAt}
+)`;
+
+export async function getWorldUpdateAfterRegeneration(
+  sessionId: string,
+): Promise<WorldUpdateAfterRegeneration | null> {
+  const [row] = await db
+    .select({
+      after: sql<WorldUpdateAfterRegeneration>`case
+        when ${laterSessionApplied} then 'later-sessions'
+        when ${laterSessionPending} then 'later-pending'
+        else 'available'
+      end`,
+    })
+    .from(worldUpdates)
+    .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
+    .where(and(eq(worldUpdates.sessionId, sessionId), eq(worldUpdates.status, "failed")));
+  return row?.after ?? null;
+}
+
 export type RetryWorldUpdateResult =
   | { kind: "queued"; campaignId: string }
   | { kind: "not-failed" }

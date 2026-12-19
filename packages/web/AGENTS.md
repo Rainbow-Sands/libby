@@ -40,8 +40,13 @@ for workspace-wide conventions.
   `session.waitingFor`, and shows them in one banner (`regenerationBanner`
   in `$lib/sessions`, which updates from the stream); the transcript tab's
   note follows the run's step (`transcriptNote` with `step`), and a blocked
-  world-update retry says why (`worldRetryBlockedMessage`). The manage menu
-  waits.
+  world-update retry says why (`worldRetryBlockedMessage`). A run that
+  publishes a new ledger puts a failed world update back in the chain itself
+  while no later session is in the world, so for a failed update the World
+  changes tab reads `getWorldUpdateAfterRegeneration`: everyone sees
+  `failedWorldNote` (it promises a retry only for a recap rewrite, since a
+  re-transcription that hears nothing writes no ledger), and admins also see
+  `worldRetryBlockedMessage`. The manage menu waits.
   `transcript/events` sends `regeneration` in its status events and stays
   open until the run ends, so the page follows it and reloads when it does.
 - A session Libby is holding, for the AI settings or a provider it can't

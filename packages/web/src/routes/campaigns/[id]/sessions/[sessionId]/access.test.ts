@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionDetail } from "@rainbot/db";
 import {
   ADMIN,
@@ -42,6 +42,8 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     getFailedRegeneration: vi.fn(async () => null),
     getTranscriptGapSummary: vi.fn(async () => null),
     getWorldUpdateRetry: vi.fn(async () => "available"),
+    getWorldUpdateAfterRegeneration: vi.fn(async () => null),
+    listSpellingFixes: vi.fn(async () => []),
   };
 });
 
@@ -244,6 +246,84 @@ describe("session header", () => {
   });
 });
 
+// The World changes tab of a session whose world update failed, while a run
+// regenerates it: the run puts the update back itself when it can.
+describe("failed world update during a regeneration", () => {
+  const WORLD_TAB = `${BASE}?tab=world`;
+  const LOOKING = "Libby couldn't add this session to the world and is looking into it.";
+  const TRY_AGAIN =
+    "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
+
+  async function notes(user: string) {
+    const { value } = (await call(page.load, user, { url: WORLD_TAB })) as {
+      value: { failedWorldNote: string; worldRetryNote: string | null };
+    };
+    return { failed: value.failedWorldNote, admin: value.worldRetryNote };
+  }
+
+  beforeEach(async () => {
+    const db = await import("@rainbot/db");
+    vi.mocked(db.getSessionWorldChanges).mockResolvedValue({
+      status: "failed",
+      report: null,
+      pages: [],
+    });
+  });
+
+  afterEach(async () => {
+    const db = await import("@rainbot/db");
+    vi.mocked(db.getSessionWorldChanges).mockResolvedValue([] as never);
+    vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue(null);
+  });
+
+  it("promises a retry to everyone while no later session is in the world", async () => {
+    const db = await import("@rainbot/db");
+    vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue("available");
+    session.current = sessionRow({ status: "done", regeneration: REGENERATION });
+
+    expect(await notes(PLAYER)).toEqual({ failed: TRY_AGAIN, admin: null });
+    expect(await notes(DM)).toEqual({ failed: TRY_AGAIN, admin: null });
+    expect(await notes(ADMIN)).toEqual({
+      failed: TRY_AGAIN,
+      admin: "Libby will add this session to the world once the regeneration finishes.",
+    });
+  });
+
+  it("promises nothing once a later session is in the world", async () => {
+    const db = await import("@rainbot/db");
+    vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue("later-sessions");
+    session.current = sessionRow({ status: "done", regeneration: REGENERATION });
+
+    expect(await notes(PLAYER)).toEqual({ failed: LOOKING, admin: null });
+    expect(await notes(ADMIN)).toEqual({
+      failed: LOOKING,
+      admin:
+        "A later session is already in the world, so adding this one needs a full world rebuild.",
+    });
+  });
+
+  it("promises players nothing for a re-transcription, which may write no ledger", async () => {
+    const db = await import("@rainbot/db");
+    vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue("available");
+    session.current = sessionRow({
+      status: "done",
+      regeneration: { ...REGENERATION, kind: "retranscription", step: "transcribing" },
+    });
+
+    expect(await notes(PLAYER)).toEqual({ failed: LOOKING, admin: null });
+    expect((await notes(ADMIN)).admin).toBe(
+      "Libby will add this session to the world once the re-transcription finishes, if it hears any speech. If it hears none, the world update stays failed.",
+    );
+  });
+
+  it("asks nothing when no regeneration runs", async () => {
+    const db = await import("@rainbot/db");
+    expect(await notes(PLAYER)).toEqual({ failed: LOOKING, admin: null });
+    expect(await notes(ADMIN)).toEqual({ failed: LOOKING, admin: null });
+    expect(db.getWorldUpdateAfterRegeneration).not.toHaveBeenCalled();
+  });
+});
+
 // Reprocessing spends model time, so only site admins may ask for it.
 const adminActions = [
   { name: "regenerate", requested: () => worker.requestInferenceRegeneration },
@@ -322,6 +402,39 @@ describe("action retryWorldUpdate", () => {
       status: 409,
       data: {
         message: "Libby is regenerating this session. Retry the world update once that finishes.",
+      },
+    });
+  });
+
+  it("says Libby adds the session itself when the regeneration finishes", async () => {
+    const db = await import("@rainbot/db");
+    session.current = sessionRow({ status: "done", regeneration: REGENERATION });
+    vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({
+      kind: "session-unfinished",
+    });
+    vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValueOnce("available");
+    expect(await call(action, ADMIN)).toMatchObject({
+      kind: "fail",
+      status: 409,
+      data: {
+        message: "Libby will add this session to the world once the regeneration finishes.",
+      },
+    });
+  });
+
+  it("says a regenerated session needs a rebuild once a later session is in the world", async () => {
+    const db = await import("@rainbot/db");
+    session.current = sessionRow({ status: "done", regeneration: REGENERATION });
+    vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({
+      kind: "session-unfinished",
+    });
+    vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValueOnce("later-sessions");
+    expect(await call(action, ADMIN)).toMatchObject({
+      kind: "fail",
+      status: 409,
+      data: {
+        message:
+          "A later session is already in the world, so adding this one needs a full world rebuild.",
       },
     });
   });

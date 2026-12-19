@@ -441,6 +441,8 @@
           campaignId={data.session.campaignId}
           sessionId={data.session.id}
           sessionFailed={sessionStatus === "failed"}
+          failedNote={data.failedWorldNote}
+          adminNote={data.worldRetryNote}
         />
       </div>
     {/if}
