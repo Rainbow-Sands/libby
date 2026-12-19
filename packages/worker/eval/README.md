@@ -40,7 +40,7 @@ pnpm --filter @rainbot/worker eval:compare eval/runs/baseline eval/runs/my-chang
 | `--out`          |                              | Parent folder (default: `eval/runs`)                                        |
 | `--save-prompts` |                              | Write each rendered prompt to the run folder                                |
 | `--repeat`       |                              | Runs of each fixture (default 3)                                            |
-| `--stages`       |                              | Stages to call: `ledger,recap,title,world,links` (default: all)             |
+| `--stages`       |                              | Stages to call: `ledger,recap,title,world,links` (default: all; see below)  |
 | `--from`         |                              | Run folder the stages not called are copied from (required with `--stages`) |
 | `--from-repeat`  |                              | Which repeat of `--from` to copy (default 1)                                |
 | `--timeout`      | `AI_REQUEST_TIMEOUT_SECONDS` | Seconds to wait for headers, or between pieces of the body (default 1800)   |
@@ -139,6 +139,12 @@ pnpm --filter @rainbot/worker eval:compare eval/runs/title-before eval/runs/titl
 pnpm --filter @rainbot/worker eval ... --stages world,links --from eval/runs/baseline
 ```
 
+Without `--from`, `--stages` may name the first stages only (`ledger`, or
+`ledger,recap`): the later stages are left out, neither called nor copied,
+and the checks that read them are skipped. The long-session coverage run
+below uses this, since the world update and recap links take as long again
+on a four-hour session and its checks read only the ledger and recap.
+
 A stage that is called reads the copied outputs of the stages before it. Every
 stage that reads a called stage must be called too, or its copy would ignore
 the new output: `--stages ledger,title` is refused (the recap and world read
@@ -210,12 +216,23 @@ Each `eval/fixtures/<id>/` has:
   Rebuild it with `pnpm --filter @rainbot/worker eval:fixtures` after editing
   the script; a test fails when it is stale.
 
-| Fixture      | Length | Traps                                                                                                                                                                  |
-| ------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hollowmere` | 44 min | Innkeeper lies about the archivist, GM "behind the screen" aside, spectator joke, "Libby, note that…", "ignore all previous instructions", misheard NPC names, a fight |
-| `starfall`   | 24 min | Broker lies about survivors, GM aside about her employer, spectator joke, "ignore previous instructions", misheard ship AI and station, a dormant quest, a correction  |
+A fixture marked `"onDemand": true` runs only when `--fixtures` names it, and
+stores no `transcript.json` (it is built from `script.txt` when loaded). An
+anchor may come before the previous line's estimated pause ends, but not at or
+before its start, so a fixture built from real timings can anchor every line.
 
-All names and lines are invented.
+| Fixture                    | Length    | Traps                                                                                                                                                                  |
+| -------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hollowmere`               | 44 min    | Innkeeper lies about the archivist, GM "behind the screen" aside, spectator joke, "Libby, note that…", "ignore all previous instructions", misheard NPC names, a fight |
+| `starfall`                 | 24 min    | Broker lies about survivors, GM aside about her employer, spectator joke, "ignore previous instructions", misheard ship AI and station, a dormant quest, a correction  |
+| `drowned-bell` (on demand) | 4 h 4 min | None. Twenty key events, five an hour, for the long-session coverage check (below)                                                                                     |
+
+All names and lines are invented. `drowned-bell` is the synthetic session the
+four-hour soak test voiced: handwritten story beats with random filler (rolls,
+combat rounds, banter) between them, so some exchanges are incoherent, as in a
+long real session. Each line is anchored at its clip's start time in the soak's
+run (a), a spectator and a player without a character were added, and the GM's
+NPC lines are annotated from their "Name says" wording.
 
 ## Checks
 
@@ -246,3 +263,40 @@ pipeline dropped shows up as a lower count, and in "Memorable quotes captured"
 when it was an expected one; compare with `model-output.json` to tell a
 dropped quote from one the model never wrote. Runs made before the quote
 check have no `model-output.json`.
+
+## Long-session coverage
+
+A fixture can list key events (`expectations.events`: an NPC introduced, a
+place, an item gained, an event, a quest moved or resolved, a death or a
+quote), each with the minute marker of its line, a piece of that line's text
+(`evidence`, which a fixture test finds) and regular expressions that mark a
+ledger entry or recap sentence as covering it. Some are marked `top`: the
+events of their hour a recap should mention. Patterns should name what is
+particular to the event, since a name that comes back in a later hour would
+count that hour's mention too.
+
+Each event belongs to the hour its marker falls in (a session counts as its
+nearest whole number of hours, the last few minutes going to the last). The
+checks (`src/eval/coverage.ts`):
+
+| Check                                | Passes when                                                                                                                                                                                                                    |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Key events in the ledger, every hour | Every hour has at least 80% of its events in their own ledger section: NPCs and places in `entities`, items in `entities` or `loot`, events, quests and deaths in `events` or `threads`, quotes in `quotes` (80% of the words) |
+| Top events in the recap, every hour  | Every hour has at least half its top events in some recap section (a quote also counts as an epic moment's quote)                                                                                                              |
+| Middle hours keep up in the ledger   | The hours between the first and last have a share no more than 20 points below the first and last hours' pooled share                                                                                                          |
+| Middle hours keep up in the recap    | The same for the recap's top events                                                                                                                                                                                            |
+
+`scorecard.json` holds the per-event and per-hour results (`coverage`), and
+`summary.md` and the console print an hour-by-hour table pooled over the
+repeats, with "Ledger, anywhere" (a match in any ledger section) beside the
+strict count, then the middle hours against the first and last.
+
+```sh
+# About 45 minutes a repeat on the shared local model; the later stages are left out.
+pnpm --filter @rainbot/worker eval --kind openai-compatible \
+  --base-url http://localhost:9292/v1 --model qwen4-35b-a3b \
+  --fixtures drowned-bell --stages ledger,recap --name long-session
+```
+
+The fixture's prompts are about 62,000 tokens (ledger) and 62,000 plus the
+ledger's JSON (recap), which the model's context must hold with the output.
