@@ -23,6 +23,7 @@ import {
 } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { stallSql, withStalls } from "./stuck-run-check.ts";
+import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
 
 export async function getCampaignsForGuild(guildId: string) {
   return db
@@ -212,6 +213,10 @@ export interface CampaignSessionSummary {
   // Libby stopped partway through it, by the failures page's rule for a stuck
   // run (withStalls). False again once the run moves.
   stalled: boolean;
+  // Libby stopped partway through its world update, by the failures page's
+  // rule for a stuck one (withWorldStalls), so waitingFor is null. False
+  // again once the update moves or a world job is queued for it.
+  worldStalled: boolean;
 }
 
 export interface CampaignDetail {
@@ -247,11 +252,13 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
         endedAt: sessions.endedAt,
         waitingFor: sessionWaitingFor(),
         ...stallColumns,
+        ...worldStallColumns(),
       })
       .from(sessions)
       .where(eq(sessions.campaignId, campaignId))
       .orderBy(desc(sessions.startedAt))
-      .then(withStalls),
+      .then(withStalls)
+      .then(withWorldStalls),
   ]);
   if (!campaign) return null;
 
@@ -285,6 +292,9 @@ export interface SessionDetail {
   // Libby stopped partway through it, or through its regeneration, by the
   // failures page's rule for a stuck run (withStalls).
   stalled: boolean;
+  // Libby stopped partway through its world update, by the failures page's
+  // rule for a stuck one (withWorldStalls).
+  worldStalled: boolean;
   // A later run working on a finished session, which stays done meanwhile.
   regeneration: SessionRegeneration | null;
 }
@@ -334,7 +344,9 @@ function toRegeneration(row: {
 // stallColumns and pass the rows through withStalls: a stalled session (as
 // the failures page lists it stuck) is not on hold, even when its run was
 // held before its job was lost, since nothing picks it back up until it is
-// restarted.
+// restarted. A world update's hold is read the same way, with
+// worldStallColumns and withWorldStalls (the failures page's rule for a
+// stuck world update).
 function sessionWaitingFor() {
   return sql<AiWaitReason | null>`case
     when ${sessions.activeRunId} is not null then
@@ -426,13 +438,15 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
         ...stallColumns,
+        ...worldStallColumns(),
         ...regenerationColumns,
       })
       .from(sessions)
       .leftJoin(processingRuns, sessionRegenerationJoin)
       .where(eq(sessions.id, sessionId))
       .limit(1)
-      .then(withStalls),
+      .then(withStalls)
+      .then(withWorldStalls),
     db
       .select()
       .from(sessionArtifacts)
@@ -576,6 +590,7 @@ export interface SessionProgress {
   status: SessionStatus;
   waitingFor: AiWaitReason | null;
   stalled: boolean;
+  worldStalled: boolean;
   regeneration: SessionRegeneration | null;
 }
 
@@ -587,18 +602,21 @@ export async function getSessionProgress(sessionId: string): Promise<SessionProg
       status: sessions.status,
       waitingFor: sessionWaitingFor(),
       ...stallColumns,
+      ...worldStallColumns(),
       ...regenerationColumns,
     })
     .from(sessions)
     .leftJoin(processingRuns, sessionRegenerationJoin)
     .where(eq(sessions.id, sessionId))
     .limit(1)
-    .then(withStalls);
+    .then(withStalls)
+    .then(withWorldStalls);
   return session
     ? {
         status: session.status,
         waitingFor: session.waitingFor ?? null,
         stalled: session.stalled,
+        worldStalled: session.worldStalled,
         regeneration: toRegeneration(session),
       }
     : null;

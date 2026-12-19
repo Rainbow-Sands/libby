@@ -27,7 +27,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import { newestRunFailed } from "./run-failure.ts";
-import { laterSessionApplied } from "./world-store.ts";
+import { laterSessionApplied } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
   STUCK_RECORDING_MS,
@@ -452,6 +452,24 @@ export const worldNeedsRecapSql = sql<boolean>`(
 
 const stuckSince = sql`(now() at time zone 'UTC') - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})`;
 
+// Whether the world update in scope as world_updates, with its session in
+// scope as sessions, is a "pending" stop of its campaign's chain: pending
+// (held or between attempts) with no change for STUCK_PROCESSING_MS, its
+// session done, no later session applied, and the chain not waiting
+// elsewhere (worldWaitingSql). Such an update is stuck unless a world job is
+// live for its campaign (liveWorldJobSql). Reads no job table, so the pages
+// players and DMs see can ask it of every session they list
+// (world-stall-check.ts) and look at the job table only when it holds.
+export function quietPendingWorldUpdateSql(): SQL<boolean> {
+  const w = worldUpdates;
+  const s = sessions;
+  return sql<boolean>`(${w.status} = 'pending'
+        and ${s.status} = 'done'
+        and ${w.updatedAt} < ${stuckSince}
+        and not ${worldWaitingSql}
+        and not ${laterSessionApplied})`;
+}
+
 function stuckWorldUpdatesQuery() {
   const w = worldUpdates;
   const s = sessions;
@@ -465,11 +483,7 @@ function stuckWorldUpdatesQuery() {
         'pending' as stage
       from ${w}
       join ${s} on ${s.id} = ${w.sessionId}
-      where ${w.status} = 'pending'
-        and ${s.status} = 'done'
-        and ${w.updatedAt} < ${stuckSince}
-        and not ${worldWaitingSql}
-        and not ${laterSessionApplied}
+      where ${quietPendingWorldUpdateSql()}
       union all
       -- Only campaigns with a finished session that has no world update at
       -- all can stop at one, so the head is looked up for those alone (one

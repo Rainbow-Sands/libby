@@ -10,6 +10,7 @@
     roomStepRow,
     sessionState,
     sessionTitle,
+    WORLD_STALLED_LABEL,
   } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
   import { enhance } from "$app/forms";
@@ -50,6 +51,9 @@
   // the failures page lists it stuck. The live page streams changes.
   let streamedStalled = $state<boolean | null>(null);
   let stalled = $derived(streamedStalled ?? data.session.stalled);
+  // Libby stopped partway through its world update, by the same rule.
+  let streamedWorldStalled = $state<boolean | null>(null);
+  let worldStalled = $derived(streamedWorldStalled ?? data.session.worldStalled);
   // A regeneration of a finished session: the session stays done, with its
   // recap and transcript, and the run's step and hold show as notices. The
   // page follows the run over the transcript event stream and reloads once
@@ -69,10 +73,12 @@
         waitingFor?: WaitingFor;
         regeneration?: Regeneration;
         stalled?: boolean;
+        worldStalled?: boolean;
       };
       streamedWaitingFor = { value: update.waitingFor ?? null };
       streamedRegeneration = { value: update.regeneration ?? null };
       streamedStalled = update.stalled ?? false;
+      streamedWorldStalled = update.worldStalled ?? false;
     });
     source.addEventListener("complete", () => {
       source.close();
@@ -80,13 +86,22 @@
         streamedWaitingFor = null;
         streamedRegeneration = null;
         streamedStalled = null;
+        streamedWorldStalled = null;
       });
     });
     return () => source.close();
   });
   // The pill and live banner both read this, so they never disagree.
+  // A finished session's world update that stopped (the failures page lists
+  // it stuck) reads as stalled, not on hold.
   let progress = $derived(
-    sessionState({ status: sessionStatus, waitingFor, step: regeneration?.step ?? null, stalled }),
+    sessionState({
+      status: sessionStatus,
+      waitingFor,
+      step: regeneration?.step ?? null,
+      stalled,
+      worldStalled,
+    }),
   );
   let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor, stalled));
 
@@ -636,6 +651,13 @@
         <strong>On hold.</strong>
         {progress.holdNotice ?? progress.note}
       </p>
+    {:else if !regeneration && progress.worldStallNotice}
+      <!-- Its world update stopped, as /admin/failures lists it: Stalled, in
+        the On hold amber with a still dot, like a stalled run. -->
+      <div class="live-banner regenerating held" role="status">
+        <span class="live-state"><span class="live-dot" aria-hidden="true"></span>{WORLD_STALLED_LABEL}</span>
+        <span class="live-note">{progress.worldStallNotice}</span>
+      </div>
     {/if}
 
     {#if data.transcriptGaps}
@@ -709,6 +731,8 @@
           campaignId={data.session.campaignId}
           sessionId={data.session.id}
           sessionFailed={sessionStatus === "failed"}
+          {worldStalled}
+          worldStallShown={!regeneration && Boolean(progress.worldStallNotice)}
           failedNote={data.failedWorldNote}
           adminNote={data.worldRetryNote}
           failureShown={Boolean(data.failure)}

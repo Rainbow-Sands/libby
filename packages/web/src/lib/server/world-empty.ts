@@ -19,7 +19,7 @@ const AWARE = "Libby is aware of this and looking into it.";
 
 // What the world index and the campaign page's World card say while the world
 // has no pages, true to where the world chain is (getWorldProgress): writing
-// its first session, held, failed, or waiting for a session to be recapped. A
+// its first session, held, stalled, failed, or waiting for a session to be recapped. A
 // failed update doesn't stop the chain, so Libby says later sessions still
 // add pages. Like the World changes tab's WORLD_UPDATE_FAILED_TEXT, a failed
 // update says Libby is aware of it and looking into it (site admins see it on
@@ -46,9 +46,11 @@ export function emptyWorldNote(input: {
     lines.push(
       writing.blockedBy
         ? blockedLine(session(writing.sessionId), writing.sessionId, writing.blockedBy, session)
-        : writing.waitingFor
-          ? heldLine(session(writing.sessionId), writing.waitingFor)
-          : ["Libby is writing the first pages from ", session(writing.sessionId), " now."],
+        : writing.stalled
+          ? stalledLine(session(writing.sessionId))
+          : writing.waitingFor
+            ? heldLine(session(writing.sessionId), writing.waitingFor)
+            : ["Libby is writing the first pages from ", session(writing.sessionId), " now."],
     );
   }
   if (failed.length) {
@@ -112,6 +114,20 @@ function blockedLine(
   return blockedBy.reason === "active-run"
     ? [...lead, " once she finishes its recap."]
     : ["Libby needs a recap of ", first, " before she can write the first pages from it."];
+}
+
+// The first session's world update stopped, as /admin/failures lists it
+// stuck (getWorldProgress' stalled): nothing picks it back up until it is
+// restarted, so like a failed update it says Libby is aware of it and
+// looking into it and that the session's recap and transcript are safe, and
+// promises no time. The chain writes one session at a time, so only one
+// session is ever stalled here.
+function stalledLine(session: EmptyWorldPart): EmptyWorldPart[] {
+  return [
+    "Libby stopped partway through writing the first pages from ",
+    session,
+    `. ${AWARE} Its recap and transcript are safe.`,
+  ];
 }
 
 // The first session is held until the AI settings are fixed or its provider
