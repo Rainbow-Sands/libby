@@ -27,8 +27,9 @@ To add one:
    deploy step.
 
 Routing runs every handler through `runCommand` (`interaction-errors.ts`): a
-thrown error is logged and answered with an ephemeral fallback reply instead of
-crashing the bot. Discord drops an interaction not answered within 3 seconds,
+thrown error is logged and answered with a fallback reply (ephemeral, or an
+edit of the deferred response) instead of crashing the bot. Other unhandled
+rejections still exit the process so recovery runs on restart. Discord drops an interaction not answered within 3 seconds,
 so a handler that does slow work first (like `/start`) calls `deferReply()` and
 then answers with `editReply()`.
 

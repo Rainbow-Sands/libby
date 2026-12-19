@@ -4,12 +4,32 @@ import {
   type VoiceBasedChannel,
 } from "discord.js";
 import { getCampaignsForGuild, hasOpenRecordingForGuild } from "@rainbot/db";
-import { startRecordingSession } from "@rainbot/worker";
+import {
+  beginSessionShutdown,
+  finishSessionShutdown,
+  startRecordingSession,
+} from "@rainbot/worker";
 import { getActiveSession } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
 import { campaignAutocomplete } from "./autocomplete.ts";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "path";
+
+async function closeUnattachedSession(
+  sessionId: string,
+  runId: string,
+  sessionDir: string,
+): Promise<void> {
+  try {
+    await beginSessionShutdown(sessionId, runId);
+    await finishSessionShutdown(sessionId, runId);
+  } catch (error) {
+    console.error(`Could not close session ${sessionId} after a failed /start:`, error);
+  } finally {
+    await rm(sessionDir, { recursive: true, force: true });
+  }
+}
 
 export const start = {
   data: new SlashCommandBuilder()
@@ -80,15 +100,23 @@ export const start = {
       sessionDir,
     });
 
-    attachRecordingSession(
-      interaction.client,
-      voiceChannel,
-      guildId,
-      channelId,
-      sessionId,
-      runId,
-      sessionDir,
-    );
+    try {
+      attachRecordingSession(
+        interaction.client,
+        voiceChannel,
+        guildId,
+        channelId,
+        sessionId,
+        runId,
+        sessionDir,
+      );
+    } catch (error) {
+      // The session row is open but nothing is recording it. Close it now so
+      // the guild isn't stuck with a recording neither /start nor /stop can
+      // touch until the next restart.
+      await closeUnattachedSession(sessionId, runId, sessionDir);
+      throw error;
+    }
 
     await interaction.editReply(
       `Joined **${voiceChannel.name}** and started recording. Session \`${sessionId}\`.`,

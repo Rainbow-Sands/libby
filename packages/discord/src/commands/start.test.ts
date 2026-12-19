@@ -4,7 +4,11 @@ const db = vi.hoisted(() => ({
   hasOpenRecordingForGuild: vi.fn(),
   getCampaignsForGuild: vi.fn(),
 }));
-const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));
+const worker = vi.hoisted(() => ({
+  startRecordingSession: vi.fn(),
+  beginSessionShutdown: vi.fn(),
+  finishSessionShutdown: vi.fn(),
+}));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 
 vi.mock("@rainbot/db", () => db);
@@ -89,5 +93,25 @@ describe("/start", () => {
     );
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("closes the new session when joining the voice channel fails", async () => {
+    worker.beginSessionShutdown.mockImplementation(async () => {
+      calls.push("beginSessionShutdown");
+    });
+    worker.finishSessionShutdown.mockImplementation(async () => {
+      calls.push("finishSessionShutdown");
+    });
+    const failure = new Error("could not join");
+    session.attachRecordingSession.mockImplementation(() => {
+      throw failure;
+    });
+    const interaction = fakeInteraction();
+
+    await expect(start.handler(interaction as unknown as StartInteraction)).rejects.toBe(failure);
+
+    expect(calls.slice(-2)).toEqual(["beginSessionShutdown", "finishSessionShutdown"]);
+    expect(worker.beginSessionShutdown).toHaveBeenCalledWith(expect.any(String), "run-1");
+    expect(interaction.editReply).not.toHaveBeenCalled();
   });
 });

@@ -3,9 +3,12 @@ import { recoverSessions } from "./recovery.ts";
 import { startReminderScheduler } from "./reminders.ts";
 import { startJobQueue } from "@rainbot/db";
 
-// Log a stray rejection instead of letting it crash the bot mid-recording.
+// Command handlers can't reach here (runCommand catches them). Anything else
+// may have left session state half-finished, so log it and exit: the
+// container restarts and recoverSessions() repairs that state.
 process.on("unhandledRejection", (reason) => {
-  console.error("Unhandled promise rejection:", reason);
+  console.error("Unhandled promise rejection, exiting so recovery can run:", reason);
+  process.exit(1);
 });
 
 await startJobQueue();
