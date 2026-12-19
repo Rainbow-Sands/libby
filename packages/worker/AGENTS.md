@@ -175,6 +175,10 @@ update, then re-enqueues itself until none remain:
   outages hold it without spending attempts (below).
 - `listFailedWorldUpdates` lists the updates that gave up, for the admin
   failures view, each with `retry`: whether an admin can put it back.
+  `listStuckWorldUpdates` lists pending ones whose chain lost its job, which
+  an admin restarts there (`restartStuckWorldUpdate`). An ordinary failure
+  ends a world hold's reason but keeps `waiting_since`, as for runs, so
+  `heldTooLong` counts from the first hold until the update is applied.
 - An admin can retry one session's failed update from the session's manage
   menu (`requestWorldUpdateRetry`, `retryWorldUpdate` in `@rainbot/db`). It
   goes back to `pending` with fresh attempts and the chain applies it next,

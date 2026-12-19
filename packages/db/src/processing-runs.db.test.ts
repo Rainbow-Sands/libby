@@ -686,8 +686,14 @@ describe("waiting for the AI settings", () => {
     await interruptProcessingRunWait(runId, "another 500");
     expect((await run(runId)).error).toBe("500 Internal Server Error");
 
+    // Held again: a new wait (so a settings wait is logged again, once), on
+    // the first hold's clock.
+    expect(await markProcessingRunWaiting(db, runId, "recaps_busy", "429 again")).toBe("began");
+    const held = await run(runId);
+    expect(held).toMatchObject({ waitingFor: "recaps_busy", waitingSince: firstHold });
+    // The reason's own time starts with the new hold, for the failures page.
+    expect(held.waitingReasonSince!.getTime()).toBeGreaterThan(firstHold!.getTime());
     expect(await markProcessingRunWaiting(db, runId, "recaps_busy", "429 again")).toBe("continued");
-    expect(await run(runId)).toMatchObject({ waitingFor: "recaps_busy", waitingSince: firstHold });
 
     // Got past it after an ordinary failure: the kept time goes as well.
     await interruptProcessingRunWait(runId, "500 Internal Server Error");
@@ -696,6 +702,19 @@ describe("waiting for the AI settings", () => {
 
     expect(await markProcessingRunWaiting(db, runId, "recaps_busy", "429")).toBe("began");
     expect((await run(runId)).waitingSince!.getTime()).toBeGreaterThan(firstHold!.getTime());
+  });
+
+  // Clips of one run waiting at the same moment: the old reason is read
+  // from the row the statement locks, so only one reports the wait began.
+  it("begins a wait once when several mark it at the same moment", async () => {
+    const { runId } = await aggregatingSession();
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        markProcessingRunWaiting(db, runId, "transcription_no_model", "No model"),
+      ),
+    );
+    expect(results.filter((result) => result === "began")).toHaveLength(1);
+    expect(results.filter((result) => result === "continued")).toHaveLength(4);
   });
 
   it("does not wait, or check again, once the run has finished", async () => {

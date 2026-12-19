@@ -133,6 +133,11 @@ for workspace-wide conventions.
   when, when the next request goes and the sessions each job holds, and the
   sessions held for them (`cause: "busy"`) below; no action, counted once
   each, and never beside the same session's failure or stuck run.
+  A world update still pending with no world job left to wake it
+  (`listStuckWorldUpdates`) is "World update stuck", with "Restart this
+  step" (`restartStuckWorld`, calling `restartStuckWorldUpdate`, which says
+  why it refuses); it hides that session's world hold and is never marked
+  handled.
   World updates that gave up (`listFailedWorldUpdates`) are their own kind,
   "World update failed", listed even beside a failure of the same session's
   run. "Run again" shows only when `retry` is `available` and posts

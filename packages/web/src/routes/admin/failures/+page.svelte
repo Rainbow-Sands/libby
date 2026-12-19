@@ -16,6 +16,7 @@
     stuck: "Stuck",
     "on-hold": "Waiting on AI settings",
     world: "World update failed",
+    "world-stuck": "World update stuck",
   } as const;
   // Each outage, busy or slow period is one job's: "Home GPU · Transcription".
   const JOB_TITLES = {
@@ -279,7 +280,7 @@
             <span class="pill kind">{KIND_LABELS[problem.kind]}</span>
             {#if problem.handledAt}<span class="pill done">Handled</span>{/if}
             <span class="when"
-              >{problem.kind === "stuck"
+              >{problem.kind === "stuck" || problem.kind === "world-stuck"
                 ? "Last progress"
                 : problem.kind === "on-hold"
                   ? "Waiting since"
@@ -343,6 +344,8 @@
             <a class="btn quiet" href={problem.sessionHref}>Open session</a>
             {#if problem.kind === "on-hold"}
               <span class="muted handled-by">Clears itself once the AI setting is fixed.</span>
+            {:else if problem.kind === "world-stuck"}
+              <span class="muted handled-by">Comes off this list once Libby picks it up again.</span>
             {:else if problem.handledAt}
               <form method="POST" action="?/reopen" use:enhance>
                 <input type="hidden" name="runId" value={problem.runId} />
@@ -414,7 +417,8 @@
   .problem.kind-partial {
     border-left-color: var(--warn);
   }
-  .problem.kind-stuck {
+  .problem.kind-stuck,
+  .problem.kind-world-stuck {
     border-left-color: var(--info);
   }
   .outages {
@@ -490,7 +494,8 @@
     color: var(--warn);
     background: var(--warn-soft);
   }
-  .kind-stuck .kind {
+  .kind-stuck .kind,
+  .kind-world-stuck .kind {
     color: var(--info);
     background: var(--info-soft);
   }

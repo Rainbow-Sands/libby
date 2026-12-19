@@ -11,6 +11,7 @@ import {
   storeRunRecap,
   storeRunTitle,
 } from "./processing-runs.ts";
+import { interruptProcessingRunWait } from "./run-waiting.ts";
 import { users } from "./schema.ts";
 import { deleteSession } from "./session-deletion.ts";
 import type { SessionRecap } from "./session-notes.ts";
@@ -295,6 +296,29 @@ describe("room recordings", () => {
       await waitSpeakerDetection(room, "job-2", "diarization_unreachable", "Down", 30),
     ).toBeNull();
     expect((await run(room.runId)).waitingFor).toBeNull();
+  });
+
+  // A settings wait that follows an ordinary failure (which ended the last
+  // hold's reason but kept its time) is a new wait: logged again, once.
+  it("begin a settings wait again after an ordinary failure, on the first hold's clock", async () => {
+    const room = await uploadRoom();
+    expect(await waitSpeakerDetection(room, "job-1", "diarization_no_model", "No model", 60)).toBe(
+      "began",
+    );
+    const { waitingSince } = await run(room.runId);
+    await interruptProcessingRunWait(room.runId, "500 Internal Server Error");
+    expect(await run(room.runId)).toMatchObject({ waitingFor: null, waitingSince });
+
+    expect(await waitSpeakerDetection(room, "job-2", "diarization_no_model", "No model", 60)).toBe(
+      "began",
+    );
+    expect(await waitSpeakerDetection(room, "job-2", "diarization_no_model", "No model", 60)).toBe(
+      "continued",
+    );
+    expect(await run(room.runId)).toMatchObject({
+      waitingFor: "diarization_no_model",
+      waitingSince,
+    });
   });
 
   it("get a fresh detection job on restart when none is live", async () => {

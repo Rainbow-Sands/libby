@@ -20,7 +20,9 @@ const db = vi.hoisted(() => ({
   markWorldUpdateHandled: vi.fn(),
   reopenSessionProblem: vi.fn(),
   reopenWorldUpdate: vi.fn(),
+  listStuckWorldUpdates: vi.fn(),
   restartStuckRun: vi.fn(),
+  restartStuckWorldUpdate: vi.fn(),
   stopLostRecording: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({ requestWorldUpdateRetry: vi.fn() }));
@@ -66,6 +68,7 @@ beforeEach(() => {
   db.listAiAssignments.mockResolvedValue([]);
   db.listFailedWorldUpdates.mockResolvedValue([]);
   db.listHandledWorldUpdates.mockResolvedValue([]);
+  db.listStuckWorldUpdates.mockResolvedValue([]);
 });
 
 describe("admin failures page", () => {
@@ -756,5 +759,99 @@ describe("stuck session retries", () => {
     expect(db.stopLostRecording).toHaveBeenCalledWith(RUN);
     db.stopLostRecording.mockResolvedValue({ kind: "still-recording" });
     expect((await outcome(() => actions.stopRecording(event(ADMIN, form)))).status).toBe(409);
+  });
+});
+
+describe("stuck world updates", () => {
+  const stuck = {
+    sessionId: "manual-1797647341029-4d155592",
+    sessionTitle: "The Drowned Bell",
+    sessionNumber: 4,
+    sessionStartedAt: new Date("2026-12-10T15:00:00Z"),
+    campaignId: "c1",
+    campaignName: "The Salt Crown",
+    at: new Date("2026-12-11T02:00:00Z"),
+    waitingFor: "recaps_busy",
+    error: "Home GPU/qwen is busy (429)",
+    attempts: 2,
+  };
+  const form = { sessionId: stuck.sessionId, lastProgress: String(stuck.at.getTime()) };
+  type View = {
+    key: string;
+    kind: string;
+    reason: string;
+    step: string;
+    retry: { formAction: string; fields: Record<string, string>; label: string } | null;
+    worldRetry: boolean;
+  };
+  type Data = {
+    problems: View[];
+    counts: Record<string, number>;
+    outages: { busyHeld: unknown[] };
+  };
+
+  it("lists one with a restart, and not its world hold as well", async () => {
+    db.listStuckWorldUpdates.mockResolvedValue([stuck]);
+    db.listAiSettingsWaits.mockResolvedValue([
+      {
+        stage: "world",
+        sessionId: stuck.sessionId,
+        sessionTitle: stuck.sessionTitle,
+        sessionNumber: 4,
+        sessionStartedAt: stuck.sessionStartedAt,
+        sessionStatus: "done",
+        campaignId: "c1",
+        campaignName: "The Salt Crown",
+        reason: "recaps_busy",
+        cause: "busy",
+        since: new Date("2026-12-09T00:00:00Z"),
+        detail: stuck.error,
+      },
+    ]);
+    const data = (await load(event(ADMIN))) as Data;
+    expect(data.problems).toHaveLength(1);
+    const [view] = data.problems;
+    expect(view).toMatchObject({
+      key: `world-stuck:${stuck.sessionId}`,
+      kind: "world-stuck",
+      step: "Updating the world",
+      worldRetry: false,
+      retry: { formAction: "?/restartStuckWorld", fields: form, label: "Restart this step" },
+    });
+    expect(view!.reason).toMatch(/^Libby hasn't made progress adding this session to the world/);
+    expect(view!.reason).not.toMatch(/admin|Libby team|notified/i);
+    expect(data.outages.busyHeld).toEqual([]);
+    expect(data.counts.open).toBe(1);
+  });
+
+  it("restarts one with the progress the page showed, refused to all but a site admin", async () => {
+    expect((await outcome(() => actions.restartStuckWorld(event(DM, form)))).status).toBe(403);
+    expect(db.restartStuckWorldUpdate).not.toHaveBeenCalled();
+    db.restartStuckWorldUpdate.mockResolvedValue({ kind: "restarted", campaignId: "c1" });
+    expect(await actions.restartStuckWorld(event(ADMIN, form))).toMatchObject({
+      restarted: `world-stuck:${stuck.sessionId}`,
+    });
+    expect(db.restartStuckWorldUpdate).toHaveBeenCalledWith(stuck.sessionId, stuck.at.getTime());
+  });
+
+  it("says why it was refused", async () => {
+    for (const [kind, message] of [
+      ["moved", /moved on since this page loaded/],
+      ["live-job", /^Libby still has a world job queued or running/],
+      ["later-sessions", /later session of this campaign has been added/],
+      ["session-unfinished", /isn't finished/],
+    ] as const) {
+      db.restartStuckWorldUpdate.mockResolvedValue({ kind });
+      const result = (await actions.restartStuckWorld(event(ADMIN, form))) as {
+        status: number;
+        data: { message: string };
+      };
+      expect(result.status).toBe(409);
+      expect(result.data.message).toMatch(message);
+    }
+    const bad = await outcome(() =>
+      actions.restartStuckWorld(event(ADMIN, { sessionId: stuck.sessionId, lastProgress: "x" })),
+    );
+    expect(bad.status).toBe(400);
   });
 });

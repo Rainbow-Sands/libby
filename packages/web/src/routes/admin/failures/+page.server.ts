@@ -8,11 +8,13 @@ import {
   listFailedWorldUpdates,
   listHandledWorldUpdates,
   listSessionProblems,
+  listStuckWorldUpdates,
   markSessionProblemHandled,
   markWorldUpdateHandled,
   reopenSessionProblem,
   reopenWorldUpdate,
   restartStuckRun,
+  restartStuckWorldUpdate,
   stopLostRecording,
   type SessionProblemKind,
 } from "@rainbot/db";
@@ -43,6 +45,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     assignments,
     failedWorldUpdates,
     handledWorldUpdates,
+    stuckWorldUpdates,
   ] = await Promise.all([
     listSessionProblems(),
     listAiSettingsWaits(),
@@ -51,16 +54,18 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     listAiAssignments(),
     listFailedWorldUpdates(),
     listHandledWorldUpdates(),
+    listStuckWorldUpdates(),
   ]);
   const problems = toFailureViews(sessionProblems, waits, now, {
     failed: failedWorldUpdates,
     handled: handledWorldUpdates,
+    stuck: stuckWorldUpdates,
   });
   // Outages, busy providers and slow ones are listed apart from the
   // problems, each provider and job counted once, the way the header's badge counts them
   // (countOpenSessionProblems). They clear themselves, so they are never
   // handled.
-  const listed = listedSessions(sessionProblems);
+  const listed = listedSessions(sessionProblems, stuckWorldUpdates);
   const outages = toOutageViews(
     describeAiOutages(aiOutages, assignments, waits),
     sessionProblems,
@@ -74,6 +79,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       waits.filter((wait) => !listed.has(wait.sessionId)),
       now,
     ),
+    stuckWorldUpdates,
   );
   const providers = outages.outages.length + outages.busy.length + outages.slow.length;
   const open = problems.filter((problem) => !problem.handledAt);
@@ -140,6 +146,40 @@ export const actions: Actions = {
       });
     }
     return { restarted: `stuck:${key.runId}`, message: "Libby picked that session up again." };
+  },
+  restartStuckWorld: async ({ request, locals }) => {
+    await requireAdmin(locals.user);
+    const formData = await request.formData();
+    const sessionId = String(formData.get("sessionId") ?? "");
+    const lastProgress = Number(formData.get("lastProgress"));
+    if (!SESSION_ID.test(sessionId) || !Number.isFinite(lastProgress) || lastProgress <= 0) {
+      return fail(400, { message: "That problem couldn't be found." });
+    }
+    const result = await restartStuckWorldUpdate(sessionId, lastProgress);
+    switch (result.kind) {
+      case "restarted":
+        return {
+          restarted: `world-stuck:${sessionId}`,
+          message: "Libby picked that session's world update up again.",
+        };
+      case "moved":
+        return fail(409, { message: MOVED_MESSAGE });
+      case "live-job":
+        return fail(409, {
+          message:
+            "Libby still has a world job queued or running for that campaign, so it wasn't queued again. If it stays stuck, the worker may not be running.",
+        });
+      case "later-sessions":
+        return fail(409, {
+          message:
+            "A later session of this campaign has been added to the world since, so this one can't be fitted in. Only rebuilding the world from this session can add it.",
+        });
+      case "session-unfinished":
+        return fail(409, {
+          message:
+            "This session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes starts the world update again by itself.",
+        });
+    }
   },
   stopRecording: async ({ request, locals }) => {
     await requireAdmin(locals.user);
