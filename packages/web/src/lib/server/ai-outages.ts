@@ -1,6 +1,5 @@
 import {
   aiHeldJob,
-  isAiBusyHolding,
   isAiBusyWait,
   isAiOutageWait,
   type AiAssignment,
@@ -130,9 +129,9 @@ export interface AiBusyView {
   held: { job: HeldJob; sessions: number }[];
 }
 
-// Busy providers holding work now (isAiBusyHolding: not a single strike, not
-// stale), one per provider and job, each with the sessions it holds, as
-// describeAiOutages does.
+// Busy providers holding work now (listAiBusy's `holding`: past a single
+// strike, not stale, and with held work left), one per provider and job,
+// each with the sessions it holds, as describeAiOutages does.
 export function describeAiBusy(
   busy: AiBusySummary[],
   assignments: AiAssignment[],
@@ -141,7 +140,7 @@ export function describeAiBusy(
 ): AiBusyView[] {
   const heldFor = heldPerProviderJob(assignments, waits, "busy");
   return busy
-    .filter((provider) => isAiBusyHolding(provider, now))
+    .filter((provider) => provider.holding)
     .map((provider) => ({
       providerId: provider.providerId,
       job: provider.job,
