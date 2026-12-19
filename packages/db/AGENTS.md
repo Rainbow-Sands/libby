@@ -224,7 +224,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   and whether the session has a recap and a transcript.
   Like `lostHolds`, a world job that comes back without the update changing
   reaches the pages within a minute; a restart touches the update, so it
-  clears at once. Tests clear the memo in `db-setup.ts`.
+  clears at once. A restart at a head with no update touches nothing, so
+  `restartStuckWorldUpdate` forgets the campaign's memo entry once its job
+  commits (`LostHoldMemo.forget`). Tests clear the memo in `db-setup.ts`.
   `world-stall.db.test.ts` pins every
   path against `listStuckWorldUpdates`.
 - `world-chain-sql.ts` — `laterSessionApplied`, shared by `world-store.ts`

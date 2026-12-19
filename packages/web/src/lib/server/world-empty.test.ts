@@ -305,9 +305,8 @@ describe("emptyWorldNote", () => {
         ],
         admin: "You can use Rewrite old recaps on the [failures page](/admin/failures).",
       });
-      expect(note(stopped({ stage: "needs-recap" })).lines[0]).toContain(
-        "Its recap and transcript are safe.",
-      );
+      // An old recap the rewrite will replace is not called safe.
+      expect(note(stopped({ stage: "needs-recap" })).lines[0]).toMatch(/Its transcript is safe\.$/);
       expect(note(stopped({ hasTranscript: false })).lines[0]).toMatch(/Its recap is safe\.$/);
       expect(note(stopped({ hasRecap: false, hasTranscript: false })).lines[0]).toMatch(
         /looking into it\.$/,

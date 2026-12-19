@@ -36,6 +36,7 @@ import {
 import { runActivitySql, stalledRecordingSql } from "./stuck-run-check.ts";
 import { waitingTracks } from "./tracks.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { lostWorldJobs } from "./world-stall-check.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
 
 // Restarting a stuck run from the admin failures page. Both actions take the
@@ -268,7 +269,7 @@ export async function restartStuckWorldUpdate(
   lastProgressMs: number,
 ): Promise<StuckWorldUpdateRestart> {
   await startJobQueue();
-  return db.transaction(async (tx): Promise<StuckWorldUpdateRestart> => {
+  const result = await db.transaction(async (tx): Promise<StuckWorldUpdateRestart> => {
     const [current] = await tx
       .select({ campaignId: worldUpdates.campaignId })
       .from(worldUpdates)
@@ -316,6 +317,14 @@ export async function restartStuckWorldUpdate(
       .where(eq(worldUpdates.sessionId, sessionId));
     return { kind: "restarted", campaignId };
   });
+  // A restart at a session with no world update changes nothing the empty
+  // world's quiet check reads (getWorldProgress' stopped), so the memo's
+  // "no live job" would keep saying the chain stopped for up to a minute.
+  // Once the job is committed, the next reader asks the job table again.
+  if (result.kind === "restarted" || result.kind === "backfill-started") {
+    lostWorldJobs.forget(result.campaignId);
+  }
+  return result;
 }
 
 // Wakes a campaign's world chain that stopped at a session with no world

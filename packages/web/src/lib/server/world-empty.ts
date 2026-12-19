@@ -152,17 +152,18 @@ function stalledLine(session: EmptyWorldPart): EmptyWorldPart[] {
 // stalled update it says Libby is aware of it and looking into it, unless an
 // admin marked the stop handled (left as it is on purpose): then only that
 // she is aware. It says the recap and transcript are safe only when the
-// session has them: a session waiting for its recap to be rewritten may have
-// none.
+// session has them, and never the recap of a session that needs a new one:
+// rewriting it (the failures page's Rewrite old recaps) replaces it.
 function stoppedLine(session: EmptyWorldPart, stop: WorldHeadStop): EmptyWorldPart[] {
   const why = stop.stage === "needs-recap" ? ", which needs a new recap first." : ".";
   const aware = stop.handled ? "Libby is aware of this." : AWARE;
+  const hasRecap = stop.hasRecap && stop.stage !== "needs-recap";
   const safe =
-    stop.hasRecap && stop.hasTranscript
+    hasRecap && stop.hasTranscript
       ? " Its recap and transcript are safe."
       : stop.hasTranscript
         ? " Its transcript is safe."
-        : stop.hasRecap
+        : hasRecap
           ? " Its recap is safe."
           : "";
   return ["Libby stopped before writing the first pages from ", session, `${why} ${aware}${safe}`];

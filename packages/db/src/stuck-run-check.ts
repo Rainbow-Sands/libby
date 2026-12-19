@@ -216,6 +216,13 @@ export class LostHoldMemo {
   clear(): void {
     this.checked.clear();
   }
+
+  // Forgets one id's answer, so the next reader asks the job table again:
+  // for a restart that queued a job without changing anything the quiet
+  // check reads.
+  forget(id: string): void {
+    this.checked.delete(id);
+  }
 }
 
 // The memo every reader in the process shares. Tests clear it (db-setup.ts)

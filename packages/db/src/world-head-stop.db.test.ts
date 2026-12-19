@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { enqueueCampaignBackfill, enqueueWorldUpdate, startJobQueue } from "./jobs.ts";
 import { listStuckWorldUpdates, markWorldHeadHandled } from "./session-problems.ts";
+import { restartStuckWorldUpdate } from "./stuck-runs.ts";
 import { DM, campaign, unstartedSession } from "./testing/world-fixtures.ts";
 import { lostWorldJobs } from "./world-stall-check.ts";
 import { getWorldProgress } from "./world-store.ts";
@@ -124,5 +125,23 @@ describe("a world chain stopped at a session with no world update", () => {
       blockedBy: { sessionId, reason: "needs-recap" },
       stopped: null,
     });
+  });
+
+  // A restart at a session with no world update changes nothing the quiet
+  // check reads, so it forgets the memo's answer: the note stops saying the
+  // chain stopped at once, not a minute later.
+  it.each([
+    ["not-started", true, "restarted"],
+    ["needs-recap", false, "backfill-started"],
+  ] as const)("clears a %s stop as soon as an admin restarts it", async (stage, ledger, kind) => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2, { ledger });
+    expect((await getWorldProgress(campaignId)).writing?.stopped).toMatchObject({ stage });
+    const [stuck] = await listStuckWorldUpdates();
+    expect(await restartStuckWorldUpdate(sessionId, stuck!.at.getTime())).toEqual({
+      kind,
+      campaignId,
+    });
+    expect((await getWorldProgress(campaignId)).writing?.stopped).toBeNull();
   });
 });
