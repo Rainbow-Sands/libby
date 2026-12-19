@@ -33,8 +33,36 @@
     streamedWaitingFor ? streamedWaitingFor.value : (data.session.waitingFor ?? null),
   );
   // A regeneration of a finished session: the session stays done, with its
-  // recap and transcript, and the run's step and hold show as notices.
-  let regeneration = $derived(data.session.regeneration);
+  // recap and transcript, and the run's step and hold show as notices. The
+  // page follows the run over the transcript event stream and reloads once
+  // it publishes or fails.
+  type Regeneration = PageData["session"]["regeneration"];
+  let streamedRegeneration = $state<{ value: Regeneration } | null>(null);
+  let regeneration = $derived(
+    streamedRegeneration ? streamedRegeneration.value : data.session.regeneration,
+  );
+  $effect(() => {
+    if (!data.canViewDetails || !data.session.regeneration) return;
+    const source = new EventSource(
+      `/campaigns/${data.session.campaignId}/sessions/${data.session.id}/transcript/events`,
+    );
+    source.addEventListener("status", (event) => {
+      const update = JSON.parse((event as MessageEvent<string>).data) as {
+        waitingFor?: WaitingFor;
+        regeneration?: Regeneration;
+      };
+      streamedWaitingFor = { value: update.waitingFor ?? null };
+      streamedRegeneration = { value: update.regeneration ?? null };
+    });
+    source.addEventListener("complete", () => {
+      source.close();
+      void invalidateAll().then(() => {
+        streamedWaitingFor = null;
+        streamedRegeneration = null;
+      });
+    });
+    return () => source.close();
+  });
   // The pill and live banner both read this, so they never disagree.
   let progress = $derived(
     sessionState({ status: sessionStatus, waitingFor, step: regeneration?.step ?? null }),

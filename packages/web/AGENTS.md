@@ -36,6 +36,8 @@ for workspace-wide conventions.
   the run publishes. The page reads the run from `session.regeneration`
   (`kind`, `step`, `startedAt`; null otherwise) and its hold from
   `session.waitingFor`, and shows them as notices; the manage menu waits.
+  `transcript/events` sends `regeneration` in its status events and stays
+  open until the run ends, so the page follows it and reloads when it does.
 - A session Libby is holding, for the AI settings or a provider it can't
   reach, shows an "On hold" notice with the reason (`sessionWaitNotice` in
   `$lib/sessions`); the hold clears itself, so there is nothing to click.
