@@ -10,6 +10,7 @@ const worker = vi.hoisted(() => ({
   finishSessionShutdown: vi.fn(),
 }));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
+const discordVoice = vi.hoisted(() => ({ getVoiceConnection: vi.fn() }));
 const clipFiles = vi.hoisted(() => ({
   removeSavedClips: vi.fn(),
   saveUnsavedClips: vi.fn(),
@@ -19,8 +20,10 @@ vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("./session.ts", () => session);
 vi.mock("./clip-files.ts", () => clipFiles);
+vi.mock("@discordjs/voice", () => discordVoice);
 
 const { recoverSessions } = await import("./recovery.ts");
+const { setActiveSession } = await import("./recording.ts");
 
 function recoverable(id: string, status: "recording" | "closing" = "closing") {
   return {
@@ -33,12 +36,11 @@ function recoverable(id: string, status: "recording" | "closing" = "closing") {
   };
 }
 
-function voiceChannel(id: string) {
-  return {
-    id,
-    isVoiceBased: () => true,
-    members: new Map([["user-1", { user: { bot: false } }]]),
-  };
+function voiceChannel(
+  id: string,
+  members: [string, { user: { bot: boolean } }][] = [["user-1", { user: { bot: false } }]],
+) {
+  return { id, isVoiceBased: () => true, members: new Map(members) };
 }
 
 function fakeBot(guildIds: string[], channels: ReturnType<typeof voiceChannel>[] = []): Client {
@@ -52,6 +54,7 @@ function fakeBot(guildIds: string[], channels: ReturnType<typeof voiceChannel>[]
 
 beforeEach(() => {
   vi.resetAllMocks();
+  setActiveSession("guild-1", null);
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   clipFiles.saveUnsavedClips.mockResolvedValue(0);
@@ -165,5 +168,144 @@ describe("recoverSessions", () => {
     expect(worker.beginSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
     expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
     expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+  it("resumes a recording session in its voice channel with its clip count and start time", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    clipFiles.saveUnsavedClips.mockResolvedValue(42);
+    const channel = voiceChannel("channel-s1");
+    const bot = fakeBot(["guild-1"], [channel]);
+
+    await recoverSessions(bot, { retryDelaysMs: [0] });
+
+    expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith("s1", "run-s1", "/media/s1");
+    expect(session.attachRecordingSession).toHaveBeenCalledExactlyOnceWith(
+      bot,
+      channel,
+      "guild-1",
+      "channel-s1",
+      "s1",
+      "run-s1",
+      "/media/s1",
+      42,
+      new Date("2026-01-01T00:00:00.000Z"),
+    );
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+  });
+
+  it("finishes a closing session without marking it closing again, and removes its saved clips", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "closing")]);
+
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("s1", "/media/s1");
+  });
+
+  it("removes saved clips even when finishing the session fails", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "closing")]);
+    worker.finishSessionShutdown.mockRejectedValue(new Error("database down"));
+
+    await (
+      await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [] })
+    ).retries;
+
+    expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("s1", "/media/s1");
+  });
+
+  it.each([
+    ["its voice channel is gone", [] as ReturnType<typeof voiceChannel>[]],
+    [
+      "only bots are left in its voice channel",
+      [voiceChannel("channel-s1", [["bot-1", { user: { bot: true } }]])],
+    ],
+  ])("ends a recording session when %s", async (_case, channels) => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+
+    await recoverSessions(fakeBot(["guild-1"], channels));
+
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.beginSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("s1", "/media/s1");
+  });
+
+  it("lets a session that registered itself before failing to attach end itself", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    const end = vi.fn(async () => {});
+    session.attachRecordingSession.mockImplementation(() => {
+      setActiveSession("guild-1", {
+        segmentCount: 0,
+        startedAt: new Date(),
+        end,
+        suspend: async () => {},
+      });
+      throw new Error("voice adapter error");
+    });
+
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+
+    expect(end).toHaveBeenCalledOnce();
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    expect(discordVoice.getVoiceConnection).not.toHaveBeenCalled();
+  });
+
+  it("leaves voice when attaching failed before the session registered itself", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    const connection = { destroy: vi.fn() };
+    discordVoice.getVoiceConnection.mockReturnValue(connection);
+    session.attachRecordingSession.mockImplementation(() => {
+      throw new Error("voice adapter error");
+    });
+
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+
+    expect(discordVoice.getVoiceConnection).toHaveBeenCalledWith("guild-1");
+    expect(connection.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("does not rejoin voice on a retry after attaching failed once", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    session.attachRecordingSession.mockImplementation(() => {
+      throw new Error("voice adapter error");
+    });
+    worker.finishSessionShutdown.mockRejectedValueOnce(new Error("database restarting"));
+
+    await (
+      await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]), {
+        retryDelaysMs: [0],
+      })
+    ).retries;
+
+    expect(session.attachRecordingSession).toHaveBeenCalledTimes(1);
+    expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(2);
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("waits for the retry delays before trying again", async () => {
+    vi.useFakeTimers();
+    try {
+      db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1")]);
+      worker.finishSessionShutdown.mockRejectedValue(new Error("database down"));
+
+      const { retries } = await recoverSessions(fakeBot(["guild-1"]), {
+        retryDelaysMs: [5_000, 30_000],
+      });
+      expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await retries;
+      expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(3);
+      expect(db.failProcessingRun).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

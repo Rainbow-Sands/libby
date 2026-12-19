@@ -13,6 +13,8 @@ root `AGENTS.md` for workspace-wide conventions.
 - `recovery.ts` — rejoin/resume running sessions after a restart.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
 - `env.ts` — asserts Discord and S3-compatible storage configuration.
+- `testing/fake-voice.ts` — test doubles for the voice connection and receiver,
+  the ffmpeg clip encoder and the Opus decoder (see `session.test.ts`).
 
 ## Commands
 
