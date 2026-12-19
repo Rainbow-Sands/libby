@@ -46,9 +46,7 @@
     card = { kind: "working" };
     try {
       const result = await post(`/campaigns/${campaignId}/world/edits`, {
-        summary: proposal.summary,
-        remember: proposal.remember,
-        changes: proposal.changes,
+        proposalId: proposal.proposalId,
       });
       card = { kind: "applied", editId: String(result.editId) };
       await invalidateAll();

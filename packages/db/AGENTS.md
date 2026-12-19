@@ -32,8 +32,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `world-edits.ts` — hand edits to the world: the zod schema for a change
   set Libby proposes, and `planWorldEdit`, the pure function that applies it
   to the affected pages' whole history, plus the preview the card shows.
-- `world-edit-store.ts` — loads what an edit touches, applies it in one
-  transaction with a snapshot for undo, undoes it while nothing newer has
+- `world-edit-store.ts` — holds Libby's proposals (`world_edit_proposals`),
+  applies a held proposal by id in one transaction with a snapshot for undo, undoes it while nothing newer has
   written to the world, and lists the standing correction notes.
 - `world-links.ts` — name matching and text linking. Free of database
   imports and exported as `@rainbot/db/world-links` so browser code can use it.

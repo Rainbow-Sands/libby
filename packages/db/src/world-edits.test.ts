@@ -1,7 +1,9 @@
 import { expect, test } from "vitest";
 import {
+  WORLD_EDIT_PROPOSAL_TTL_MS,
   planWorldEdit,
   previewWorldEdit,
+  worldEditProposalRefusal,
   type EditPage,
   type EditWorld,
   type WorldEdit,
@@ -465,4 +467,42 @@ test("a name is replaced as whole words across every recap", () => {
     planWorldEdit({ ...world, recaps }, [{ op: "replaceInRecaps", find: "Strahd", replace: "S" }])
       .errors,
   ).toEqual(['Change 1 (replaceInRecaps): no recap mentions "Strahd".']);
+});
+
+const held = {
+  campaignId: "c1",
+  userId: "u1",
+  createdAt: new Date("2026-01-01T12:00:00Z"),
+  appliedEditId: null,
+  appliedAt: null,
+};
+const asker = { campaignId: "c1", userId: "u1", now: new Date("2026-01-01T12:05:00Z") };
+
+test("a held proposal can be applied by the person it was proposed to", () => {
+  expect(worldEditProposalRefusal(held, asker)).toBeNull();
+});
+
+test("an unknown proposal is refused as not found", () => {
+  expect(worldEditProposalRefusal(undefined, asker)?.status).toBe(404);
+});
+
+test("a proposal from another campaign reads as not found", () => {
+  expect(worldEditProposalRefusal({ ...held, campaignId: "c2" }, asker)?.status).toBe(404);
+});
+
+test("a proposal made to someone else reads as not found", () => {
+  expect(worldEditProposalRefusal(held, { ...asker, userId: "u2" })?.status).toBe(404);
+});
+
+test("a proposal is applied only once", () => {
+  const refusal = worldEditProposalRefusal(
+    { ...held, appliedEditId: "e1", appliedAt: asker.now },
+    asker,
+  );
+  expect(refusal?.status).toBe(409);
+});
+
+test("an old proposal expires", () => {
+  const later = new Date(held.createdAt.getTime() + WORLD_EDIT_PROPOSAL_TTL_MS + 1);
+  expect(worldEditProposalRefusal(held, { ...asker, now: later })?.status).toBe(409);
 });

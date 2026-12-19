@@ -47,7 +47,7 @@ import {
 import type { SessionRecap } from "./session-notes.ts";
 import type { TranscriptSegment } from "./transcript.ts";
 import type { WorldEditSnapshot } from "./world-edit-store.ts";
-import type { WorldEditChange } from "./world-edits.ts";
+import type { WorldEdit, WorldEditChange } from "./world-edits.ts";
 import type { MentionSentence } from "./world-links.ts";
 import {
   WORLD_PAGE_KINDS,
@@ -517,6 +517,29 @@ export const worldEdits = pgTable(
     undoneByUserId: varchar("undone_by_user_id", { length: 20 }).references(() => users.id),
   },
   (t) => [index("world_edits_campaign_idx").on(t.campaignId, t.createdAt)],
+);
+
+// A change set Libby proposed in Ask Libby, held here so applying it can only
+// ever write what the server itself proposed: the browser sends back the id,
+// never the edit. Only the person it was proposed to can apply it, once.
+export const worldEditProposals = pgTable(
+  "world_edit_proposals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    campaignId: uuid("campaign_id")
+      .references(() => campaigns.id)
+      .notNull(),
+    userId: varchar("user_id", { length: 20 })
+      .references(() => users.id)
+      .notNull(),
+    edit: jsonb("edit").$type<WorldEdit>().notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    appliedEditId: uuid("applied_edit_id").references(() => worldEdits.id, {
+      onDelete: "set null",
+    }),
+    appliedAt: timestamp("applied_at"),
+  },
+  (t) => [index("world_edit_proposals_campaign_idx").on(t.campaignId, t.createdAt)],
 );
 
 // Short notes from applied edits that every later recap and world update reads,

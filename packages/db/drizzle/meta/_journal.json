@@ -218,6 +218,13 @@
       "when": 1796434540495,
       "tag": "0030_ai_providers",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797640759395,
+      "tag": "0031_world_edit_proposals",
+      "breakpoints": true
     }
   ]
 }
