@@ -9,7 +9,7 @@ export function sessionUrl(webUrl: string, campaignId: string, sessionId: string
 export function sessionMessage(outcome: SessionOutcome, url: string): string {
   return outcome === "ready"
     ? `The session recap is ready: ${url}`
-    : `Libby couldn't produce the recap for this session. See what went wrong: ${url}`;
+    : `Libby couldn't finish transcribing or writing up this session and is looking into it.\nSession page: ${url}`;
 }
 
 // Discord drops a repeated message with the same nonce for a few minutes, which
