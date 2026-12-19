@@ -166,6 +166,143 @@ describe("ingest action (a file per player)", () => {
     expect([...storage.received.values()]).toEqual([big, "player audio"]);
   });
 
+  // The browser closes the tab mid-upload, or the body goes over
+  // BODY_SIZE_LIMIT (adapter-node errors the body stream either way). The
+  // file being stored must fail with it, rather than wait forever.
+  it.each([
+    ["the browser disconnects", new Error("aborted")],
+    [
+      "the body goes over BODY_SIZE_LIMIT",
+      Object.assign(new Error("request body size exceeded BODY_SIZE_LIMIT"), { status: 413 }),
+    ],
+  ])("stops and removes the stored audio when %s partway through a file", async (_case, cause) => {
+    const { body, contentType } = await multipart([
+      { userId: PLAYER, name: "1-player.ogg", audio: "player audio" },
+      { userId: DM, name: "2-dm.flac", audio: "x".repeat(64 * 1024) },
+    ]);
+    // Send the first file and part of the second, then fail once the bucket
+    // has started on the second one.
+    const cut = new TextDecoder().decode(body).indexOf("2-dm.flac") + 32 * 1024;
+    let chunks = 0;
+    const secondFileStarted = new Promise<void>((resolve) => {
+      storage.onChunk = () => {
+        if (storage.received.size === 1 && ++chunks === 1) resolve();
+      };
+    });
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(body.slice(0, cut));
+        await secondFileStarted;
+        controller.error(cause);
+      },
+    });
+    const uploads = storage.uploadStream.mock.results;
+
+    await expect(
+      submit(
+        PLAYER,
+        new Request("http://localhost/", {
+          method: "POST",
+          headers: { "content-type": contentType },
+          body: stream,
+          duplex: "half",
+        } as RequestInit),
+      ),
+    ).rejects.toBe(cause);
+    // The second upload saw the failure (a real upload aborts on it).
+    await expect(uploads[1]!.value).rejects.toBe(cause);
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    const keys = storage.uploadStream.mock.calls.map((call) => (call as unknown[])[0]);
+    expect(keys).toHaveLength(2);
+    expect(storage.deleteObjects).toHaveBeenCalledWith(keys);
+  });
+
+  it("stops at a rejected file while it is still arriving, and still answers", async () => {
+    const { body, contentType } = await multipart([
+      { userId: DM, name: "notes.txt", audio: "x".repeat(64 * 1024) },
+      TRACKS[1]!,
+    ]);
+    // Libby sees the bad file's name before the rest of it has arrived.
+    const cut = new TextDecoder().decode(body).indexOf("notes.txt") + 1024;
+    let sendRest!: () => void;
+    const rest = new Promise<void>((resolve) => (sendRest = resolve));
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(body.slice(0, cut));
+        await rest;
+        controller.enqueue(body.slice(cut));
+        controller.close();
+      },
+    });
+    const result = submit(
+      DM,
+      new Request("http://localhost/", {
+        method: "POST",
+        headers: { "content-type": contentType },
+        body: stream,
+        duplex: "half",
+      } as RequestInit),
+    );
+    sendRest();
+
+    await expect(result).resolves.toMatchObject({
+      kind: "fail",
+      status: 400,
+      data: { message: /not a supported/ },
+    });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+  });
+
+  it("turns down more recordings than Libby takes, rather than dropping some", async () => {
+    const tracks = Array.from({ length: 51 }, (_, index) => ({
+      userId: PLAYER,
+      name: `${index}.ogg`,
+      audio: "audio",
+    }));
+    const result = await upload(PLAYER, tracks);
+
+    expect(result).toMatchObject({
+      kind: "fail",
+      status: 400,
+      data: { message: "Libby can take up to 50 recordings in one upload." },
+    });
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    // Whatever was stored before Libby saw the 51st file is removed.
+    const removed = storage.deleteObjects.mock.calls.flat(2);
+    expect(removed).toEqual(expect.arrayContaining([...storage.received.keys()]));
+  });
+
+  it("turns down a field too long to read, rather than cutting it short", async () => {
+    const result = await upload(PLAYER, [
+      { userId: "x".repeat(5000), name: "1.ogg", audio: "audio" },
+    ]);
+    expect(result).toMatchObject({ kind: "fail", status: 400, data: { message: /couldn't read/ } });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+  });
+
+  it("turns down a body that is not a form", async () => {
+    const result = await submit(
+      PLAYER,
+      new Request("http://localhost/", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+    );
+    expect(result).toMatchObject({ kind: "fail", status: 400, data: { message: /couldn't read/ } });
+  });
+
+  it.each(["startRecordingSession", "registerAudioSegment"] as const)(
+    "removes the stored audio when %s fails",
+    async (step) => {
+      worker[step].mockRejectedValueOnce(new Error("database down"));
+
+      await expect(upload(DM, TRACKS)).rejects.toThrow("database down");
+      expect(storage.deleteObjects).toHaveBeenCalledWith([...storage.received.keys()]);
+      expect(storage.received.size).toBe(2);
+    },
+  );
+
   it.each([
     ["an unsupported file", [{ userId: DM, name: "notes.txt", audio: "hello" }], /not a supported/],
     [
@@ -181,6 +318,8 @@ describe("ingest action (a file per player)", () => {
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
     const kept = [...storage.received.keys()];
     expect(storage.deleteObjects).toHaveBeenCalledWith(kept);
+    // Libby stopped at the problem: the recording after it was never stored.
+    expect([...storage.received.values()]).not.toContain("player audio");
   });
 
   it("turns down a form with no recordings", async () => {

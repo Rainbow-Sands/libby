@@ -5,6 +5,7 @@ import { getAudioStorage } from "@rainbot/storage";
 import busboy from "busboy";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
+import { finished as streamFinished } from "node:stream/promises";
 
 const AUDIO_EXTENSIONS = new Set([
   ".aac",
@@ -51,33 +52,61 @@ export type MultipartPart =
   | { kind: "field"; name: string; value: string }
   | { kind: "file"; name: string; filename: string; mimeType: string; stream: Readable };
 
+export const MULTIPART_LIMITS = { fields: 200, fieldSize: 4096, files: 50 } as const;
+
+// A form Libby can't take as sent: over a limit or not well-formed. The
+// message is for the person who sent it, and the request is a 400.
+export class MultipartFormError extends Error {}
+
 // Reads a multipart/form-data request one part at a time, in the order the
 // browser sent them, without buffering it the way request.formData() does.
 // A file part must be read (or left alone, and it is drained) before the
 // next part comes, so a file can stream on to storage as it arrives.
+//
+// If the request body fails (the browser disconnects, or the body goes over
+// BODY_SIZE_LIMIT), the file being read fails with it, so whatever is
+// streaming it to storage stops and aborts. If the caller stops early, the
+// rest of the body is read past without parsing it, so the browser still
+// gets the response.
 export async function* multipartParts(
   request: Request,
-  limits: busboy.Limits = { fields: 200, fieldSize: 4096, files: 50 },
+  limits: busboy.Limits = MULTIPART_LIMITS,
 ): AsyncGenerator<MultipartPart> {
-  if (!request.body) throw new Error("The request has no body.");
-  const parser = busboy({
-    headers: { "content-type": request.headers.get("content-type") ?? "" },
-    limits,
-  });
+  if (!request.body) throw new MultipartFormError("Libby didn't receive any recordings.");
+  let parser: busboy.Busboy;
+  try {
+    parser = busboy({
+      headers: { "content-type": request.headers.get("content-type") ?? "" },
+      limits,
+    });
+  } catch {
+    throw new MultipartFormError("Libby couldn't read that upload. Reload the page and try again.");
+  }
   const queue: MultipartPart[] = [];
   let finished = false;
+  let sourceFailed = false;
   let failure: unknown = null;
   let wake: (() => void) | null = null;
   const notify = () => {
     wake?.();
     wake = null;
   };
+  const fail = (error: unknown) => {
+    failure ??= error;
+    notify();
+  };
+  const unreadable = () =>
+    fail(new MultipartFormError("Libby couldn't read that upload. Reload the page and try again."));
 
-  parser.on("field", (name, value) => {
+  parser.on("field", (name, value, info) => {
+    if (info.nameTruncated || info.valueTruncated) return unreadable();
     queue.push({ kind: "field", name, value });
     notify();
   });
   parser.on("file", (name, stream, info) => {
+    // Tearing the parser down errors the file being read. Whoever streams
+    // it listens for that; a file nobody reads must not crash the process.
+    stream.on("error", () => undefined);
     queue.push({
       kind: "file",
       name,
@@ -87,21 +116,30 @@ export async function* multipartParts(
     });
     notify();
   });
+  parser.on("filesLimit", () =>
+    fail(new MultipartFormError(`Libby can take up to ${limits.files} recordings in one upload.`)),
+  );
+  parser.on("fieldsLimit", unreadable);
+  parser.on("partsLimit", unreadable);
   parser.on("close", () => {
     finished = true;
     notify();
   });
-  const fail = (error: unknown) => {
-    failure ??= error;
-    notify();
-  };
-  parser.on("error", fail);
+  parser.on("error", () => {
+    if (!sourceFailed) unreadable();
+  });
   const source = Readable.fromWeb(request.body as WebStream);
-  source.on("error", fail);
+  source.on("error", (error) => {
+    sourceFailed = true;
+    fail(error);
+    // Ends the file being read with the same error, so its upload aborts.
+    parser.destroy(error);
+  });
   source.pipe(parser);
 
   try {
     for (;;) {
+      if (failure) throw failure;
       const part = queue.shift();
       if (part) {
         yield part;
@@ -109,14 +147,21 @@ export async function* multipartParts(
         if (part.kind === "file") part.stream.resume();
         continue;
       }
-      if (failure) throw failure;
       if (finished) return;
       await new Promise<void>((resolve) => (wake = resolve));
     }
   } finally {
     if (!finished) {
       source.unpipe(parser);
-      source.destroy();
+      parser.destroy();
+      if (sourceFailed) {
+        source.destroy();
+      } else {
+        // Read past the rest unparsed: closing the connection now would show
+        // the browser a reset instead of Libby's answer.
+        source.resume();
+        await streamFinished(source).catch(() => undefined);
+      }
     }
   }
 }

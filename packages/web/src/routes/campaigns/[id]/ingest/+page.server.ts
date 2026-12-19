@@ -10,7 +10,12 @@ import {
   startRecordingSession,
 } from "@rainbot/worker";
 import { randomUUID } from "node:crypto";
-import { audioExtension, multipartParts, streamToAudioBucket } from "$lib/server/audio-upload";
+import {
+  audioExtension,
+  MultipartFormError,
+  multipartParts,
+  streamToAudioBucket,
+} from "$lib/server/audio-upload";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals }) => {
@@ -56,7 +61,7 @@ export const actions: Actions = {
           if (part.name === "userId") speakerId = part.value;
           continue;
         }
-        if (part.name !== "audio" || problem) continue;
+        if (part.name !== "audio") continue;
 
         const userId = speakerId;
         speakerId = null;
@@ -64,30 +69,30 @@ export const actions: Actions = {
         const speaker = campaign.members.find((campaignMember) => campaignMember.id === userId);
         if (!part.filename || userId === null) {
           problem = "Every recording must include a non-empty audio file and speaker.";
-          continue;
-        }
-        if (!extension) {
+        } else if (!extension) {
           problem = `${part.filename} is not a supported audio format.`;
-          continue;
-        }
-        if (!speaker) {
+        } else if (!speaker) {
           problem = "Each recording's speaker must belong to this campaign.";
-          continue;
+        } else {
+          const segmentId = `${segments.length}-${randomUUID()}`;
+          const audioFile = `clips/${segmentId}${extension}`;
+          const objectKey = audioObjectKey(sessionId, segmentId, audioFile);
+          uploadedKeys.push(objectKey);
+          const bytes = await streamToAudioBucket(objectKey, part.stream, audioMimeType(audioFile));
+          if (bytes === 0) {
+            problem = "Every recording must include a non-empty audio file and speaker.";
+          } else {
+            segments.push({ segmentId, audioFile, timestamp, userId, username: speaker.username });
+          }
         }
-
-        const segmentId = `${segments.length}-${randomUUID()}`;
-        const audioFile = `clips/${segmentId}${extension}`;
-        const objectKey = audioObjectKey(sessionId, segmentId, audioFile);
-        uploadedKeys.push(objectKey);
-        const bytes = await streamToAudioBucket(objectKey, part.stream, audioMimeType(audioFile));
-        if (bytes === 0) {
-          problem = "Every recording must include a non-empty audio file and speaker.";
-          continue;
-        }
-        segments.push({ segmentId, audioFile, timestamp, userId, username: speaker.username });
+        // Libby stops parsing and storing at the first problem. The rest of
+        // the body is still read past, unparsed, so the browser gets the
+        // message rather than a dropped connection.
+        if (problem) break;
       }
     } catch (err) {
       await removeUploads(uploadedKeys);
+      if (err instanceof MultipartFormError) return fail(400, { message: err.message });
       throw err;
     }
 
@@ -98,15 +103,21 @@ export const actions: Actions = {
       });
     }
 
-    const runId = await startRecordingSession({
-      id: sessionId,
-      channelId: "manual",
-      campaignId: params.id,
-      source: "tracks",
-      sessionDir: "",
-    });
-
-    await Promise.all(segments.map((segment) => registerAudioSegment(sessionId, runId, segment)));
+    let runId: string;
+    try {
+      runId = await startRecordingSession({
+        id: sessionId,
+        channelId: "manual",
+        campaignId: params.id,
+        source: "tracks",
+        sessionDir: "",
+      });
+      await Promise.all(segments.map((segment) => registerAudioSegment(sessionId, runId, segment)));
+    } catch (err) {
+      // No clip is ready yet, so nothing will ever read this audio.
+      await removeUploads(uploadedKeys);
+      throw err;
+    }
     await beginSessionShutdown(sessionId, runId);
     const results = await Promise.allSettled(
       segments.map((segment) =>
