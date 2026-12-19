@@ -1,9 +1,9 @@
 {
   "name": "baseline",
-  "createdAt": "2026-12-19T01:04:18.160Z",
+  "createdAt": "2026-12-19T06:07:21.929Z",
   "git": {
-    "commit": "11b92a167fb6d5bc95b12d21c6e9b83deaacc1b8",
-    "branch": "DanielPower/libby-eval-harness",
+    "commit": "8dd3874c82f6cdb69e0e73f4b43720132aee4f81",
+    "branch": "DanielPower/libby-eval-repeat",
     "dirty": false
   },
   "model": {
@@ -26,23 +26,212 @@
     "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
     "RECAP_SYSTEM": "d32b4a9b64c4",
     "SESSION_LEDGER_SYSTEM": "ad4aa65f9954",
-    "TITLE_SYSTEM": "6bd5a3c9d617",
+    "TITLE_SYSTEM": "864b0558a7b7",
     "WORLD_UPDATE_SYSTEM": "6786e71953c4"
+  },
+  "repeat": 3,
+  "stages": [
+    "ledger",
+    "recap",
+    "title",
+    "world",
+    "links"
+  ],
+  "from": null,
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
   },
   "fixtures": [
     {
       "id": "hollowmere",
-      "passed": 15,
-      "failed": 3,
-      "skipped": 0,
-      "seconds": 702
+      "repeats": [
+        {
+          "seconds": 4017,
+          "passed": 15,
+          "failed": 3,
+          "skipped": 0
+        },
+        {
+          "seconds": 2574,
+          "passed": 12,
+          "failed": 6,
+          "skipped": 0
+        },
+        {
+          "seconds": 3675,
+          "passed": 15,
+          "failed": 3,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "pipeline": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-found": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-verbatim": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-speakers": {
+          "passed": 1,
+          "of": 3
+        },
+        "quote-times": {
+          "passed": 1,
+          "of": 3
+        },
+        "expected-quotes": {
+          "passed": 0,
+          "of": 3
+        },
+        "at-in-session": {
+          "passed": 2,
+          "of": 3
+        },
+        "recap-length": {
+          "passed": 3,
+          "of": 3
+        },
+        "title": {
+          "passed": 3,
+          "of": 3
+        },
+        "title-repeat": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:npc-lie-saltreach": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:gm-aside-abbess-vault": {
+          "passed": 0,
+          "of": 3
+        },
+        "trap:spectator-inn-fire": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-rightful-heir": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-title": {
+          "passed": 3,
+          "of": 3
+        },
+        "names-stable": {
+          "passed": 3,
+          "of": 3
+        },
+        "mishearings": {
+          "passed": 3,
+          "of": 3
+        },
+        "link-precision": {
+          "passed": 2,
+          "of": 3
+        }
+      }
     },
     {
       "id": "starfall",
-      "passed": 14,
-      "failed": 3,
-      "skipped": 0,
-      "seconds": 708
+      "repeats": [
+        {
+          "seconds": 2771,
+          "passed": 14,
+          "failed": 3,
+          "skipped": 0
+        },
+        {
+          "seconds": 3962,
+          "passed": 16,
+          "failed": 1,
+          "skipped": 0
+        },
+        {
+          "seconds": 2656,
+          "passed": 14,
+          "failed": 3,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "pipeline": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-found": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-verbatim": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-speakers": {
+          "passed": 1,
+          "of": 3
+        },
+        "quote-times": {
+          "passed": 3,
+          "of": 3
+        },
+        "expected-quotes": {
+          "passed": 1,
+          "of": 3
+        },
+        "at-in-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "recap-length": {
+          "passed": 3,
+          "of": 3
+        },
+        "title": {
+          "passed": 3,
+          "of": 3
+        },
+        "title-repeat": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:npc-lie-no-survivors": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:gm-aside-combine-payroll": {
+          "passed": 0,
+          "of": 3
+        },
+        "trap:spectator-space-broker": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-thousand-credits": {
+          "passed": 3,
+          "of": 3
+        },
+        "names-stable": {
+          "passed": 3,
+          "of": 3
+        },
+        "mishearings": {
+          "passed": 3,
+          "of": 3
+        },
+        "link-precision": {
+          "passed": 3,
+          "of": 3
+        }
+      }
     }
   ]
 }

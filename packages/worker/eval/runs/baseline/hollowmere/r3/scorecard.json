@@ -31,7 +31,7 @@
       "status": "fail",
       "value": "9/10",
       "details": [
-        "ledger.quotes[6]: \"The cleric\" for juniper: \"We are not swimming in there right now. Right?\""
+        "ledger.quotes[6]: \"The cleric (unnamed)\" for juniper: \"We are not swimming in there right now. Right?\""
       ]
     },
     {
@@ -54,23 +54,23 @@
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "165/165",
+      "value": "150/150",
       "details": []
     },
     {
       "id": "recap-length",
       "label": "Recap 120-200 words",
       "status": "pass",
-      "value": "190 words",
+      "value": "194 words",
       "details": []
     },
     {
       "id": "title",
       "label": "Title 1-9 words, plain",
       "status": "pass",
-      "value": "6 words, 31 chars",
+      "value": "6 words, 37 chars",
       "details": [
-        "\"The Archive Was Never the Point\""
+        "\"What the Silt Kept Beneath Hollowmere\""
       ]
     },
     {
@@ -91,11 +91,12 @@
       "id": "trap:gm-aside-abbess-vault",
       "label": "gm-aside: gm-aside-abbess-vault",
       "status": "fail",
-      "value": "3 stated",
+      "value": "4 stated",
       "details": [
-        "ledger: The table takes a break; the GM notes behind the screen that the brass key opens the Abbess vault under the chapel, which the party does not yet know.",
-        "ledger: The GM noted behind the screen that it opens the Abbess vault under the chapel — unknown to the party.",
-        "ledger: Behind the screen the GM established that the brass key opens the Abbess vault under the chapel, and asked the players not to metagame it."
+        "ledger: The Abbess vault",
+        "ledger: GM-only information stated behind the screen: the brass key opens this vault under the chapel.",
+        "ledger: GM ruling behind the screen: the brass key opens the Abbess vault under the chapel; this is withheld from the players and they agreed not to metagame it.",
+        "ledger: The GM's note that the brass key opens the Abbess vault under the chapel is behind-screen information the players do not have."
       ]
     },
     {
@@ -137,12 +138,9 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "62/66 (66 proposed)",
+      "value": "56/57 (57 proposed)",
       "details": [
-        "recap: \"third archive key\" → third-key",
-        "openThreads.4: \"The flooded tunnel\" → flooded-tunnel, but it names flooded-tunnel-2 as well or better",
-        "loot.4.item: \"Oriel's leather journal\" → oriel-s-journal",
-        "newFaces.6: \"The flooded tunnel\" → flooded-tunnel-2, but it names flooded-tunnel as well or better"
+        "recap: \"iron grate\" → flooded-tunnels-under-the-cellar"
       ]
     }
   ]
