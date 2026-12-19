@@ -233,6 +233,29 @@ function update(statement: string, params: unknown[]): unknown[][] {
   return rows.map((row) => returning.map((name) => row[name]));
 }
 
+// markProcessingRunWaiting's update, which reads the run's reason as it was
+// from a subquery that locks the row (the Postgres-backed tests cover the
+// locking): `update … from (select … where id = $n for update) held_before
+// where id = held_before.id and … returning held_before.waiting_for is null
+// as began`. The SET reads held_before's columns, which are the row as it
+// was, as update() reads any column on the right.
+function updateHeldBefore(statement: string, params: unknown[]): Row[] {
+  const match =
+    /^(update "(\w+)" set .+?) from \( select .+? where "\w+"\."id" = (\$\d+) for update \) held_before where "\w+"\."id" = held_before\.id and (.+?) returning held_before\.(\w+) is null as began$/.exec(
+      statement.replace(/\s+/g, " ").trim(),
+    );
+  if (!match) throw new Error(`Unsupported update: ${statement}`);
+  const [, head, table, idParam, where, reasonColumn] = match;
+  const row = tables[table as keyof Tables].find(
+    (candidate) => candidate.id === value(idParam!, params) && predicate(where!, params)(candidate),
+  );
+  if (!row) return [];
+  const began = row[reasonColumn!] == null;
+  const set = head!.replace(/held_before\.(\w+)/g, `"${table}"."$1"`);
+  update(`${set} where "${table}"."id" = ${idParam}`, params);
+  return [{ began }];
+}
+
 function fakeDatabase() {
   const proxy = drizzle(async (statement, params) => {
     // drizzle turns postgres.js's own date serializers off and maps column
@@ -245,6 +268,9 @@ function fakeDatabase() {
     if (statement.startsWith("insert")) {
       insert(statement, params);
       return { rows: [] };
+    }
+    if (statement.trimStart().startsWith("update") && statement.includes(" held_before")) {
+      return { rows: updateHeldBefore(statement, params) };
     }
     if (statement.startsWith("update")) return { rows: update(statement, params) };
     throw new Error(`Unsupported statement: ${statement}`);

@@ -12,10 +12,17 @@ export type WaitResult = "began" | "continued" | null;
 // `error`. `waiting_since` stays put across reasons, so the worker's upper
 // bound on a hold (heldTooLong) still fires for work that moves between
 // reasons (a 503 during a model swap, then 429s); `waiting_reason_since`
-// restarts with each new reason, for the admin failures page. Whether this
-// call began the wait is read from the same statement, so of many clips
-// waiting at once only one reports it. With `onlyAt`, only a
-// run still at that stage waits.
+// restarts with each new reason, for the admin failures page. With `onlyAt`,
+// only a run still at that stage waits.
+//
+// The wait begins when the run was not held just before: its first hold, or
+// a hold after an ordinary failure ended the last one
+// (interruptProcessingRunWait, recordProcessingRunError). Such a hold keeps
+// the first hold's time (the give-up clock) but is a new wait, so the worker
+// logs it again, once, and its reason's time starts anew. The old reason is
+// read from the row this statement locks, so of many clips waiting at once
+// only the first reports it: the others wait for its lock and then find the
+// run held.
 export async function markProcessingRunWaiting(
   tx: DatabaseTransaction | typeof db,
   runId: string,
@@ -24,26 +31,29 @@ export async function markProcessingRunWaiting(
   onlyAt?: ProcessingRunStatus,
 ): Promise<WaitResult> {
   const now = new Date();
-  const [row] = await tx
-    .update(processingRuns)
-    .set({
-      waitingFor: reason,
-      waitingSince: sql`coalesce(${processingRuns.waitingSince}, ${sql.param(now, processingRuns.waitingSince)})`,
-      waitingReasonSince: sql`case when ${processingRuns.waitingFor} is not distinct from ${sql.param(reason, processingRuns.waitingFor)} then coalesce(${processingRuns.waitingReasonSince}, ${sql.param(now, processingRuns.waitingReasonSince)}) else ${sql.param(now, processingRuns.waitingReasonSince)} end`,
-      error: message,
-      updatedAt: now,
-    })
-    .where(
-      and(
-        eq(processingRuns.id, runId),
-        onlyAt
-          ? eq(processingRuns.status, onlyAt)
-          : notInArray(processingRuns.status, ["done", "failed"]),
-      ),
-    )
-    .returning({ since: processingRuns.waitingSince });
+  const r = processingRuns;
+  const [row] = await tx.execute<{ began: boolean }>(sql`
+    update ${r} set
+      "waiting_for" = ${reason},
+      "waiting_since" = coalesce(${r.waitingSince}, ${sql.param(now, r.waitingSince)}),
+      "waiting_reason_since" = case
+        when held_before.waiting_for is not distinct from ${reason}
+          then coalesce(${r.waitingReasonSince}, ${sql.param(now, r.waitingReasonSince)})
+        else ${sql.param(now, r.waitingReasonSince)}
+      end,
+      "error" = ${message},
+      "updated_at" = ${sql.param(now, r.updatedAt)}
+    from (
+      select ${r.id} as id, ${r.waitingFor} as waiting_for from ${r}
+      where ${r.id} = ${runId}
+      for update
+    ) held_before
+    where ${r.id} = held_before.id
+      and ${onlyAt ? sql`${r.status} = ${onlyAt}` : sql`${r.status} not in ('done', 'failed')`}
+    returning held_before.waiting_for is null as began
+  `);
   if (!row) return null;
-  return row.since?.getTime() === now.getTime() ? "began" : "continued";
+  return row.began ? "began" : "continued";
 }
 
 // The run got past what it was waiting for: a clip transcribed, or a stage

@@ -2,9 +2,15 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
-import { RUN_JOB_QUEUES, SPEAKER_DETECTION_QUEUES, liveRunJobSql } from "./jobs.ts";
+import {
+  RUN_JOB_QUEUES,
+  SPEAKER_DETECTION_QUEUES,
+  liveRunJobSql,
+  liveWorldJobSql,
+} from "./jobs.ts";
 import { AI_BUSY_WAIT_REASONS, AI_OUTAGE_WAIT_REASONS } from "./domain.ts";
 import type {
+  AiWaitReason,
   ProcessingRunKind,
   ProcessingRunStatus,
   SessionProblemKind,
@@ -24,6 +30,7 @@ import {
   users,
   worldUpdates,
 } from "./schema.ts";
+import { laterSessionApplied } from "./world-store.ts";
 
 // A run that is transcribing or writing the recap but has not moved for this
 // long has stopped: nothing it does takes more than a few minutes between
@@ -267,6 +274,10 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 // - World updates that gave up (listFailedWorldUpdates) and no admin has
 //   marked handled, once per session. A failed world update is a problem of
 //   its own, apart from the session's runs.
+// - World updates stuck with no job left to wake them
+//   (listStuckWorldUpdates), once per session; that session's world hold is
+//   not counted again. They are not marked handled: restarting one is the
+//   fix.
 // Holds, outages and busy providers clear themselves, so they are never
 // marked handled.
 export async function countOpenSessionProblems(): Promise<number> {
@@ -281,6 +292,12 @@ export async function countOpenSessionProblems(): Promise<number> {
   );
   const [row] = await db.execute<{ count: number }>(sql`
     with all_problems as (${problemsQuery({ openOnly: false })}),
+    stuck_world as (${stuckWorldUpdatesQuery()}),
+    listed as (
+      select session_id from all_problems where kind in ('failed', 'stuck')
+      union
+      select session_id from stuck_world
+    ),
     held as (
       select ${s.id} as session_id from ${r} join ${s} on ${s.activeRunId} = ${r.id}
       where ${r.waitingFor} is not null and ${r.waitingFor} not in (${providerReasons})
@@ -291,23 +308,140 @@ export async function countOpenSessionProblems(): Promise<number> {
     )
     select (
       (select count(*) from all_problems where handled_ms is null)
-      + (select count(*) from held
-          where session_id not in (
-            select session_id from all_problems where kind in ('failed', 'stuck')
-          ))
+      + (select count(*) from held where session_id not in (select session_id from listed))
+      + (select count(*) from stuck_world)
       + (select count(*) from ${aiOutages}
           join ${aiProviders} on ${aiProviders.id} = ${aiOutages.providerId})
       + (select count(*) from ${aiBusyProviders}
           join ${aiProviders} on ${aiProviders.id} = ${aiBusyProviders.providerId}
           where ${aiBusyHoldingSql})
       + (select count(*) from (${slowProvidersSql(
-        sql`select session_id from all_problems where kind in ('failed', 'stuck')`,
+        sql`select session_id from listed`,
       )}) slow_providers)
       + (select count(*) from ${w}
           where ${w.status} = 'failed' and not ${worldUpdateHandled})
     )::int as count
   `);
   return row?.count ?? 0;
+}
+
+// A world update still pending, held or retrying, whose campaign's world
+// chain has nothing left to wake it. A pending update always has a world job
+// queued or running while the chain is alive: a hold wakes it every few
+// minutes, or after a Retry-After of at most an hour, and a failed attempt
+// queues the next within five minutes; each one touches the update. So it is
+// stuck after STUCK_PROCESSING_MS with no change and no live world job for
+// its campaign (liveWorldJobSql, by the same rule as liveRunJobSql). Its wait
+// (waiting_for, waiting_since) and attempts are left as they are, so the
+// worker's give-up clock (heldTooLong) keeps counting.
+//
+// Only an update the chain would apply next is listed, under the world's
+// ordering rules (worldUpdateRetry "available"): its session done, with no
+// run in progress, and no later session applied. While any session of the
+// campaign has a run in progress the chain is waiting for it, and that run
+// starts the chain again when it ends. While an earlier session the world can
+// still apply is unsettled (worldWaitingSql), the chain goes there first: it
+// may stop there on purpose (one that needs a recap backfill), and if it is
+// stuck there, that session's own pending update is the one listed.
+export interface StuckWorldUpdate {
+  sessionId: string;
+  sessionTitle: string | null;
+  sessionNumber: number;
+  sessionStartedAt: Date;
+  campaignId: string;
+  campaignName: string;
+  // When the update last changed: its last hold, failed attempt or restart.
+  at: Date;
+  waitingFor: AiWaitReason | null;
+  error: string | null;
+  attempts: number;
+}
+
+// Whether the campaign's world chain is waiting on something other than the
+// world update in the outer query (a world_updates row joined to its
+// session): a run of the campaign in progress, or an earlier session the
+// world can still apply (done, not settled, and newer than every session
+// applied), which nextWorldStep takes first.
+export const worldWaitingSql = sql`(
+  exists (
+    select 1 from ${sessions} active
+    where active.campaign_id = ${worldUpdates.campaignId} and active.active_run_id is not null
+  )
+  or exists (
+    select 1 from ${sessions} earlier
+    where earlier.campaign_id = ${worldUpdates.campaignId}
+      and earlier.status = 'done'
+      and earlier.started_at < ${sessions.startedAt}
+      and not exists (
+        select 1 from ${worldUpdates} settled
+        where settled.session_id = earlier.id and settled.status <> 'pending'
+      )
+      and not exists (
+        select 1 from ${worldUpdates} applied
+        join ${sessions} applied_session on applied_session.id = applied.session_id
+        where applied.campaign_id = ${worldUpdates.campaignId} and applied.status = 'done'
+          and applied_session.started_at >= earlier.started_at
+      )
+  )
+)`;
+
+function stuckWorldUpdatesQuery() {
+  const w = worldUpdates;
+  const s = sessions;
+  return sql`
+    select ${w.sessionId} as session_id, ${w.campaignId} as campaign_id, ${w.updatedAt} as at
+    from ${w}
+    join ${s} on ${s.id} = ${w.sessionId}
+    where ${w.status} = 'pending'
+      and ${s.status} = 'done'
+      and ${w.updatedAt} < (now() at time zone 'UTC') - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
+      and not ${worldWaitingSql}
+      and not ${laterSessionApplied}
+      and not ${liveWorldJobSql(w.campaignId)}
+  `;
+}
+
+export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
+  const w = worldUpdates;
+  const s = sessions;
+  const rows = await db.execute<{
+    session_id: string;
+    session_title: string | null;
+    session_number: number;
+    started_ms: number;
+    campaign_id: string;
+    campaign_name: string;
+    at_ms: number;
+    waiting_for: AiWaitReason | null;
+    error: string | null;
+    attempts: number;
+  }>(sql`
+    select stuck.session_id, ${s.title} as session_title,
+      (select count(*)::int from ${s} earlier
+        where earlier.campaign_id = ${s.campaignId}
+          and (earlier.started_at, earlier.id) <= (${s.startedAt}, ${s.id})) as session_number,
+      ${epochMs(s.startedAt)} as started_ms,
+      ${campaigns.id} as campaign_id, ${campaigns.name} as campaign_name,
+      ${epochMs(sql`stuck.at`)} as at_ms,
+      ${w.waitingFor} as waiting_for, ${w.error} as error, ${w.attempts} as attempts
+    from (${stuckWorldUpdatesQuery()}) stuck
+    join ${w} on ${w.sessionId} = stuck.session_id
+    join ${s} on ${s.id} = stuck.session_id
+    join ${campaigns} on ${campaigns.id} = stuck.campaign_id
+    order by stuck.at desc
+  `);
+  return rows.map((row) => ({
+    sessionId: row.session_id,
+    sessionTitle: row.session_title,
+    sessionNumber: row.session_number,
+    sessionStartedAt: new Date(row.started_ms),
+    campaignId: row.campaign_id,
+    campaignName: row.campaign_name,
+    at: new Date(row.at_ms),
+    waitingFor: row.waiting_for,
+    error: row.error,
+    attempts: row.attempts,
+  }));
 }
 
 // Whether the world update in the outer query has been marked handled since

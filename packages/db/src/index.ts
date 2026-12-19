@@ -224,18 +224,22 @@ export {
   countOpenSessionProblems,
   listHandledWorldUpdates,
   listSessionProblems,
+  listStuckWorldUpdates,
   markSessionProblemHandled,
   markWorldUpdateHandled,
   reopenSessionProblem,
   reopenWorldUpdate,
   type HandledWorldUpdate,
   type SessionProblem,
+  type StuckWorldUpdate,
 } from "./session-problems.ts";
 export {
   restartStuckRun,
+  restartStuckWorldUpdate,
   stopLostRecording,
   type LostRecordingStop,
   type StuckRunRestart,
+  type StuckWorldUpdateRestart,
 } from "./stuck-runs.ts";
 export {
   summarizeTranscriptGaps,

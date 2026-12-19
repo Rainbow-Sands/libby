@@ -75,6 +75,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   and only getting past the hold (`clearProcessingRunWait`) or the run ending
   clears it. It also stays put when the reason changes, so work moving
   between reasons (a 503 during a model swap, then 429s) still gives up.
+  A world update keeps it the same way (`recordWorldUpdateFailure` ends the
+  reason only; applying the update or its giving up clears it). A hold
+  reports `began` (`markProcessingRunWaiting`, `waitWorldUpdate`) when the
+  work was not held just before, read from the old row in the same
+  statement, so a settings wait after an ordinary failure is logged again,
+  once, on the first hold's clock.
   `waiting_reason_since` (on both tables) restarts with each new reason and
   is cleared with the reason; `listAiSettingsWaits` gives it as `since`
   (falling back to `waiting_since` for holds from before it), for the
@@ -129,6 +135,13 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`ai_outages`) once, however many sessions it holds, each busy provider
   holding work (`aiBusyHoldingSql`) once likewise, and each failed world
   update (`listFailedWorldUpdates`) no admin has marked handled.
+  `listStuckWorldUpdates` lists world updates still pending (held or between
+  attempts) with no change for `STUCK_PROCESSING_MS` and no live world job
+  for their campaign (`liveWorldJobSql`, the same rule as `liveRunJobSql`),
+  only when the chain would apply them next (session done, no later session
+  applied, and the chain not waiting elsewhere, `worldWaitingSql`: no run of
+  the campaign in progress, no earlier session it applies first); each counts once, its
+  session's world hold not again, and none is marked handled.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run and session rows. `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the
@@ -148,6 +161,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   restarted only once its job was lost, and keeps its wait (`waiting_for`,
   `waiting_since`), so the worker's give-up clock (`heldTooLong`) still
   counts from the first hold.
+  `restartStuckWorldUpdate` wakes a stuck world update's campaign chain the
+  same way: under the world lock, only while the update's last change is
+  still what the page showed, `worldUpdateRetry` says `available`, the chain
+  is not waiting elsewhere (`waiting`) and no world job is live
+  (`findWorldJobs`); dead world jobs are cancelled first
+  (`cancelUnfinishedWorldJobs`), and the update keeps its wait and attempts.
   `stuck-runs.db.test.ts` runs them against a real Postgres (`pnpm test:db`).
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.

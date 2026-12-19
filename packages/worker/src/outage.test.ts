@@ -152,6 +152,7 @@ const {
   OUTAGE_MAX_HOLD_SECONDS,
   PROBE_SETTLE_SECONDS,
   SLOW_HOLD_LIMIT,
+  heldTooLong,
   slowHoldsInARow,
 } = await import("./outage.ts");
 
@@ -398,5 +399,34 @@ describe("slowHoldsInARow", () => {
   it("keeps a used-up count on a retry, so the work keeps spending attempts", () => {
     expect(slowHoldsInARow(SLOW_HOLD_LIMIT, 1)).toBe(SLOW_HOLD_LIMIT);
     expect(slowHoldsInARow(3, 2, 3)).toBe(3);
+  });
+});
+
+// The give-up clock: work fails only once it has been held (waiting_since,
+// kept through ordinary failures) and the provider down or busy (its own
+// period, which any answer ends) for longer than the bound. An old hold
+// whose provider answered in between, so its period is fresh, keeps waiting.
+function ago(seconds: number): Date {
+  return new Date(Date.now() - seconds * 1000);
+}
+
+describe("heldTooLong", () => {
+  const old = () => ago(OUTAGE_MAX_HOLD_SECONDS + 60);
+  const fresh = () => ago(60);
+
+  it("keeps an old hold waiting while the outage or busy period is fresh", () => {
+    expect(heldTooLong(old(), fresh())).toBe(false);
+  });
+
+  it("keeps a fresh hold waiting through an old outage or busy period", () => {
+    expect(heldTooLong(fresh(), old())).toBe(false);
+  });
+
+  it("gives up once both the hold and the period are past the bound", () => {
+    expect(heldTooLong(old(), old())).toBe(true);
+  });
+
+  it("never gives up on work with no hold recorded", () => {
+    expect(heldTooLong(null, old())).toBe(false);
   });
 });

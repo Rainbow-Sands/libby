@@ -365,6 +365,29 @@ export async function findRunJobs(
   };
 }
 
+// The queue that works a campaign's world chain, one session at a time.
+export const WORLD_JOB_QUEUES = [JOB_QUEUES.updateCampaignWorld] as const;
+
+// The campaign's world jobs, read inside the caller's transaction, by the
+// same rule as findRunJobs.
+export async function findWorldJobs(
+  tx: DrizzleTransactionLike,
+  campaignId: string,
+): Promise<RunJobs> {
+  const instance = await startJobQueue();
+  const db = fromDrizzle(tx, sql);
+  const jobs = (
+    await Promise.all(
+      WORLD_JOB_QUEUES.map((name) => instance.findJobs(name, { data: { campaignId }, db })),
+    )
+  ).flat();
+  const now = new Date();
+  return {
+    ids: new Set(jobs.map((job) => job.id)),
+    live: jobs.filter((job) => isLiveJob(job, now)).length,
+  };
+}
+
 // Whether pg-boss has a live job in `queues` for the run `runId` names, by
 // the same rule as isLiveJob, as SQL for the failures page's query. Jobs
 // waiting in a dead-letter queue count, as in findRunJobs.
@@ -375,13 +398,30 @@ export async function findRunJobs(
 // (one detection runs at a time) is live too. A held run always keeps a
 // delayed job to wake it, so a held run with none has lost it.
 export function liveRunJobSql(runId: SQLWrapper, queues: readonly string[] = RUN_JOB_QUEUES): SQL {
+  return liveJobSql("runId", runId, queues);
+}
+
+// Whether pg-boss has a live world job for the campaign `campaignId` names,
+// by the same rule as liveRunJobSql. A campaign's world chain is one job at a
+// time (a stately queue keyed by campaign), so a pending world update, held
+// or retrying, always has a queued or running world job to wake it while the
+// chain is alive. The world queue has no dead-letter queue.
+export function liveWorldJobSql(campaignId: SQLWrapper): SQL {
+  return liveJobSql("campaignId", campaignId, WORLD_JOB_QUEUES);
+}
+
+function liveJobSql(
+  field: "runId" | "campaignId",
+  value: SQLWrapper,
+  queues: readonly string[],
+): SQL {
   return sql`exists (
     select 1 from ${sql.raw(PG_BOSS_SCHEMA)}.job j
     where j.name in (${sql.join(
       queues.map((name) => sql`${name}`),
       sql`, `,
     )})
-      and j.data->>'runId' = ${runId}::text
+      and j.data->>${sql.raw(`'${field}'`)} = ${value}::text
       and (j.state in ('created', 'retry')
         or (j.state = 'active' and (
           j.heartbeat_seconds is null
@@ -403,14 +443,32 @@ export async function cancelUnfinishedRunJobs(
   runId: string,
   queues: readonly string[],
 ): Promise<number> {
+  return cancelUnfinishedJobs(tx, "runId", runId, queues);
+}
+
+// The same for a campaign's world jobs, for restarting a stuck world update:
+// a world job whose worker died would otherwise come back beside the new one.
+export async function cancelUnfinishedWorldJobs(
+  tx: DrizzleTransactionLike,
+  campaignId: string,
+): Promise<number> {
+  return cancelUnfinishedJobs(tx, "campaignId", campaignId, WORLD_JOB_QUEUES);
+}
+
+async function cancelUnfinishedJobs(
+  tx: DrizzleTransactionLike,
+  field: "runId" | "campaignId",
+  value: string,
+  queues: readonly string[],
+): Promise<number> {
   const instance = await startJobQueue();
   const db = fromDrizzle(tx, sql);
   const result = await db.executeSql(
     `SELECT id, name FROM ${PG_BOSS_SCHEMA}.job
      WHERE name = ANY($1::text[])
        AND state < '${LIVE_JOB_STATE_BOUND}'
-       AND data->>'runId' = $2`,
-    [[...queues], runId],
+       AND data->>$2 = $3`,
+    [[...queues], field, value],
   );
   const rows = result.rows as { id: string; name: string }[];
   for (const name of new Set(rows.map((row) => row.name))) {

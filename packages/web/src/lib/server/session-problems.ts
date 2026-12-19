@@ -3,6 +3,7 @@ import type {
   FailedWorldUpdate,
   HandledWorldUpdate,
   SessionProblem,
+  StuckWorldUpdate,
 } from "@rainbot/db";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
 import { sessionTitle, sessionWaitNotice, type SessionName } from "$lib/sessions";
@@ -32,6 +33,7 @@ export interface ProblemRetry {
     | "regenerate"
     | "regenerateTranscript"
     | "restartStuck"
+    | "restartStuckWorld"
     | "stopRecording";
   formAction: string;
   // Hidden fields the action needs.
@@ -45,7 +47,10 @@ export interface ProblemView {
   // "on-hold": Libby is holding the session until the AI settings are fixed.
   // It clears itself once they are, so it is never marked handled.
   // "world": the session's world update gave up (listFailedWorldUpdates).
-  kind: SessionProblem["kind"] | "on-hold" | "world";
+  // "world-stuck": its world update is pending with no job left to wake it
+  // (listStuckWorldUpdates). Restarting it is the fix, so it is never marked
+  // handled.
+  kind: SessionProblem["kind"] | "on-hold" | "world" | "world-stuck";
   runId: string;
   campaignId: string;
   campaignName: string;
@@ -362,15 +367,59 @@ export function toWorldUpdateView(
   };
 }
 
-// Sessions already listed as failed or stuck. Their holds are left out, so no
-// session is listed twice (a failed session can still have a held world
-// update).
-export function listedSessions(problems: SessionProblem[]): Set<string> {
-  return new Set(
-    problems
+// A session whose world update is stuck: pending, held or retrying, with no
+// world job left to wake it. The failures page restarts the campaign's world
+// chain (restartStuckWorldUpdate), refused if the update moved since the page
+// loaded, a world job is alive, or the world's ordering rules say no.
+export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): ProblemView {
+  const session = {
+    title: update.sessionTitle,
+    number: update.sessionNumber,
+    startedAt: update.sessionStartedAt,
+  };
+  const title = sessionTitle(session);
+  return {
+    key: `world-stuck:${update.sessionId}`,
+    kind: "world-stuck",
+    runId: "",
+    campaignId: update.campaignId,
+    campaignName: update.campaignName,
+    sessionId: update.sessionId,
+    session,
+    sessionHref: `/campaigns/${update.campaignId}/sessions/${update.sessionId}`,
+    sessionStartedAt: update.sessionStartedAt,
+    at: update.at,
+    step: "Updating the world",
+    reason: `Libby hasn't made progress adding this session to the world for ${sinceLabel(update.at, now)}, and no job is working on it now. The worker may have stopped or lost its job. Later sessions of ${update.campaignName} wait behind it.`,
+    error: update.error,
+    retry: {
+      action: "restartStuckWorld",
+      formAction: "?/restartStuckWorld",
+      fields: { sessionId: update.sessionId, lastProgress: String(update.at.getTime()) },
+      label: "Restart this step",
+      confirm: `Pick up adding "${title}" to ${update.campaignName}'s world again? This is refused if a world job for the campaign is still queued or running.`,
+    },
+    worldRetry: false,
+    fix: null,
+    fixHref: null,
+    handledAt: null,
+    handledBy: null,
+  };
+}
+
+// Sessions already listed as failed or stuck (a run, or a world update).
+// Their holds are left out, so no session is listed twice (a failed session
+// can still have a held world update).
+export function listedSessions(
+  problems: SessionProblem[],
+  stuckWorldUpdates: StuckWorldUpdate[] = [],
+): Set<string> {
+  return new Set([
+    ...problems
       .filter((problem) => problem.kind === "failed" || problem.kind === "stuck")
       .map((problem) => problem.sessionId),
-  );
+    ...stuckWorldUpdates.map((update) => update.sessionId),
+  ]);
 }
 
 // The holds of one cause, one per session (its run's hold before its world
@@ -391,7 +440,7 @@ function heldSessions(
   return [...held.values()];
 }
 
-// Every problem, failed world update and settings hold for the failures page,
+// Every problem, failed or stuck world update and settings hold for the failures page,
 // newest first. A session held once per stage is listed once, and not at all
 // when it is listed as failed or stuck. Holds for an outage are listed under the outage
 // instead (toOutageViews).
@@ -399,18 +448,24 @@ export function toFailureViews(
   problems: SessionProblem[],
   waits: AiSettingsWait[],
   now: Date,
-  worldUpdates: { failed: FailedWorldUpdate[]; handled: HandledWorldUpdate[] } = {
+  worldUpdates: {
+    failed: FailedWorldUpdate[];
+    handled: HandledWorldUpdate[];
+    stuck?: StuckWorldUpdate[];
+  } = {
     failed: [],
     handled: [],
   },
 ): ProblemView[] {
   const handled = new Map(worldUpdates.handled.map((entry) => [entry.sessionId, entry]));
+  const stuck = worldUpdates.stuck ?? [];
   return [
     ...problems.map((problem) => toProblemView(problem, now)),
     ...worldUpdates.failed.map((update) =>
       toWorldUpdateView(update, handled.get(update.sessionId)),
     ),
-    ...heldSessions(waits, "settings", listedSessions(problems)).map((wait) =>
+    ...stuck.map((update) => toStuckWorldUpdateView(update, now)),
+    ...heldSessions(waits, "settings", listedSessions(problems, stuck)).map((wait) =>
       toHoldView(wait, now),
     ),
   ].toSorted((a, b) => b.at.getTime() - a.at.getTime());
@@ -506,8 +561,9 @@ export function toOutageViews(
   now: Date,
   busy: AiBusyView[] = [],
   slow: AiSlowView[] = [],
+  stuckWorldUpdates: StuckWorldUpdate[] = [],
 ): OutagesView {
-  const listed = listedSessions(problems);
+  const listed = listedSessions(problems, stuckWorldUpdates);
   return {
     outages: outages.map((outage) => ({
       ...outage,

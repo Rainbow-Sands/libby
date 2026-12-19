@@ -341,12 +341,21 @@ export async function markWorldUpdateSkipped(campaignId: string, sessionId: stri
     .values({ sessionId, campaignId, status: "skipped" })
     .onConflictDoUpdate({
       target: worldUpdates.sessionId,
-      set: { status: "skipped", updatedAt: utcClockTimestamp() },
+      // A skipped update is held for nothing, so a hold's time (kept through
+      // ordinary failures) goes with it.
+      set: {
+        status: "skipped",
+        waitingFor: null,
+        waitingSince: null,
+        waitingReasonSince: null,
+        updatedAt: utcClockTimestamp(),
+      },
       setWhere: eq(worldUpdates.status, "pending"),
     });
 }
 
-// Counts a failed attempt. After maxAttempts the session is marked failed and
+// Counts a failed attempt, ending a hold's reason but not its time (see
+// interruptProcessingRunWait for runs). After maxAttempts the session is marked failed and
 // the world moves on without it, so one bad session cannot stall a campaign;
 // an admin can retry it (retryWorldUpdate). Returns the status and the
 // attempts spent so far, or null when the update was already settled (another
@@ -372,8 +381,13 @@ export async function recordWorldUpdateFailure(
         attempts: sql`${worldUpdates.attempts} + 1`,
         status: sql`case when ${worldUpdates.attempts} + 1 >= ${maxAttempts} then 'failed' else 'pending' end`,
         error: message,
+        // No longer held but spending attempts, so it stops saying it waits.
+        // The hold's time stays while the update is still pending: it has not
+        // got past the trouble, so if it is held again the give-up clock (the
+        // worker's heldTooLong) goes on from the first hold. Only applying the
+        // update (recordWorldUpdate), or its giving up, clears it.
         waitingFor: null,
-        waitingSince: null,
+        waitingSince: sql`case when ${worldUpdates.attempts} + 1 >= ${maxAttempts} then null else ${worldUpdates.waitingSince} end`,
         waitingReasonSince: null,
         updatedAt: utcClockTimestamp(),
       },
@@ -396,7 +410,7 @@ export type WorldUpdateRetry = "available" | "later-sessions" | "session-unfinis
 // still lack them; only rebuilding the world from that session can fix it.
 // Later updates that were skipped or failed wrote nothing and do not count.
 // The session is the one world_updates row in the outer query.
-const laterSessionApplied = sql`exists (
+export const laterSessionApplied = sql`exists (
   select 1 from ${worldUpdates} later
   join ${sessions} later_session on later_session.id = later.session_id
   where later.campaign_id = ${worldUpdates.campaignId}
@@ -404,7 +418,7 @@ const laterSessionApplied = sql`exists (
     and later_session.started_at > ${sessions.startedAt}
 )`;
 
-const worldUpdateRetry = sql<WorldUpdateRetry>`case
+export const worldUpdateRetry = sql<WorldUpdateRetry>`case
   when ${sessions.status} <> 'done' or ${sessions.activeRunId} is not null then 'session-unfinished'
   when ${laterSessionApplied} then 'later-sessions'
   else 'available'
@@ -634,39 +648,45 @@ const SESSION_UNFINISHED: SessionStatus[] = ["recording", "closing", "transcribi
 // once that is fixed. The campaign's later sessions wait behind it, as they
 // always do. Returns whether this call began the wait and when the wait began,
 // or null when the update is no longer pending.
+//
+// The wait begins when the update was not held before this call: its first
+// hold, or a hold after an ordinary failure ended the last one
+// (recordWorldUpdateFailure). A hold after a failure keeps the first hold's
+// time (the give-up clock), but is a new wait, so the worker logs it again,
+// once. The old reason is read in the same statement; the campaign's world
+// chain runs one job at a time, so nothing else holds this update meanwhile.
 export async function waitWorldUpdate(
   campaignId: string,
   sessionId: string,
   reason: AiWaitReason,
   message: string,
 ): Promise<{ began: boolean; since: Date } | null> {
-  const now = new Date();
-  const [row] = await db
-    .insert(worldUpdates)
-    .values({
-      sessionId,
-      campaignId,
-      status: "pending",
-      error: message,
-      waitingFor: reason,
-      waitingSince: now,
-      waitingReasonSince: now,
-    })
-    .onConflictDoUpdate({
-      target: worldUpdates.sessionId,
-      set: {
-        error: message,
-        waitingFor: reason,
-        waitingSince: sql`coalesce(${worldUpdates.waitingSince}, ${sql.param(now, worldUpdates.waitingSince)})`,
-        // Restarts with each new reason, as markProcessingRunWaiting's does.
-        waitingReasonSince: sql`case when ${worldUpdates.waitingFor} is not distinct from ${sql.param(reason, worldUpdates.waitingFor)} then coalesce(${worldUpdates.waitingReasonSince}, ${sql.param(now, worldUpdates.waitingReasonSince)}) else ${sql.param(now, worldUpdates.waitingReasonSince)} end`,
-        updatedAt: utcClockTimestamp(),
-      },
-      setWhere: eq(worldUpdates.status, "pending"),
-    })
-    .returning({ since: worldUpdates.waitingSince });
-  if (!row?.since) return null;
-  return { began: row.since.getTime() === now.getTime(), since: row.since };
+  const now = sql.param(new Date(), worldUpdates.waitingSince);
+  const w = worldUpdates;
+  const [row] = await db.execute<{ since_ms: number | null; began: boolean }>(sql`
+    with held_before as (
+      select ${w.waitingFor} as waiting_for from ${w} where ${w.sessionId} = ${sessionId}
+    )
+    insert into ${w} (session_id, campaign_id, status, error, waiting_for, waiting_since,
+      waiting_reason_since)
+    values (${sessionId}, ${campaignId}, 'pending', ${message}, ${reason}, ${now}, ${now})
+    on conflict (session_id) do update set
+      error = excluded.error,
+      waiting_for = excluded.waiting_for,
+      waiting_since = coalesce(${w.waitingSince}, excluded.waiting_since),
+      -- Restarts with each new reason, as markProcessingRunWaiting's does.
+      waiting_reason_since = case
+        when ${w.waitingFor} is not distinct from excluded.waiting_for
+          then coalesce(${w.waitingReasonSince}, excluded.waiting_reason_since)
+        else excluded.waiting_reason_since
+      end,
+      updated_at = ${utcClockTimestamp()}
+    where ${w.status} = 'pending'
+    returning (extract(epoch from ${w.waitingSince}) * 1000)::float8 as since_ms,
+      (select waiting_for from held_before) is null as began
+  `);
+  if (row?.since_ms == null) return null;
+  return { began: row.began, since: new Date(row.since_ms) };
 }
 
 function characterOwner(name: string, cast: CampaignCastMember[]): string | null {
