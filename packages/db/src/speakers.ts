@@ -377,7 +377,7 @@ export async function saveSpeakerAssignments(
   return db.transaction(async (tx) => {
     // The session and run lock order (AGENTS.md): the active run first, then
     // the session no stronger than FOR NO KEY UPDATE, since confirming may
-    // advance that run's barrier. A run that changed meanwhile is read again.
+    // advance that run's barrier.
     let session: { source: SessionSource; activeRunId: string | null } | undefined;
     // Each attempt is a savepoint: when the active run changed, rolling it
     // back releases that attempt's run and session locks, so the next one
