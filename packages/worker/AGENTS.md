@@ -184,8 +184,9 @@ relays as a 503 is not held, and covers errors from inside the stream too. Its m
 and is what the web app's `describeSessionFailure` reads to tell admins to
 pick a model with a larger context, then run it again.
 
-The ledger's and recap's times are normalized to "h:mm:ss". Every marker
-ends in ":00", so "17:00" is 0:17:00 and "1:23" is 1:23:00. After each of
+The ledger's and recap's times are normalized to "h:mm:ss". Every time in
+the transcript has its seconds, so a two-part time has lost its hours:
+"17:00" is 0:17:00 and "12:34" is 0:12:34. After each of
 those calls, `quotes.ts` checks the quotes against the transcript
 (`verifyLedgerQuotes`, `verifyRecapQuotes`; no model call):
 
@@ -200,8 +201,8 @@ those calls, `quotes.ts` checks the quotes against the transcript
   (each within 20 seconds of the last, skipping one interjection of three
   words or fewer by someone else) only when no single line qualifies, or
   when a run from the best line matches with fewer edits. Fewest edits win,
-  then the line nearest the cited minute (a marker covers the minute after
-  it), then the shortest. A quote split between two speakers is dropped.
+  then the line nearest the cited time (a time covers the same speaker's
+  lines in the minute after it), then the shortest. A quote split between two speakers is dropped.
 - A kept quote is replaced by the transcript's own words for the matched
   stretch (filler and the commas around it removed, a closing quotation mark
   it opened kept, capitalized), so it is always verbatim, and takes that

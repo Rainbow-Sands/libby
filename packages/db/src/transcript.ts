@@ -389,8 +389,9 @@ export function pageTranscriptLines(
   if ("after" in query) from = boundary(lines, query.after, false);
   else if ("end" in query) from = turnStart(lines, Math.max(0, lines.length - limit));
   else if ("atSeconds" in query && lines.length > 0) {
-    const targetMs = new Date(lines[0].timestamp).getTime() + query.atSeconds * 1000;
-    const cited = lines.findLastIndex((line) => new Date(line.timestamp).getTime() <= targetMs);
+    // Whole seconds, as citations count them: a line 12.6 s in is cited as
+    // 0:00:12, so it must count as started by second 12.
+    const cited = lines.findLastIndex((line) => elapsedSeconds(lines, line) <= query.atSeconds);
     from = turnStart(lines, Math.max(0, cited - Math.floor(limit / 4)));
   } else if ("around" in query) {
     const cited = boundary(lines, query.around, true);
@@ -515,9 +516,11 @@ function orderedUtterances(transcript: Transcript): Utterance[] {
 }
 
 // Preserve utterance-level speaker boundaries and chronological ordering for
-// inference. Instead of a timestamp on every line, a "[h:mm:ss]" marker of
-// elapsed time since the first utterance opens each new minute, so the model
-// can cite where something happened without much extra context. The stored
+// inference. A line where a new speaker starts opens with its elapsed time
+// since the first utterance, "h:mm:ss name: words", so the model can cite the
+// exact second something was said; the transcript page jumps to a speaker's
+// turn, so that is as precise as a citation needs. A speaker who keeps talking
+// gets a time again once a minute has passed since the last one. The stored
 // transcript remains the lossless source for display and future formatting
 // improvements.
 //
@@ -532,20 +535,21 @@ export function formatTranscriptForInference(
   const utterances = orderedUtterances(transcript).filter((utterance) => utterance.text.trim());
   const labelByUserId = new Map<string, string>();
   const startMs = utterances.length > 0 ? new Date(utterances[0].timestamp).getTime() : NaN;
-  let lastMinute = -1;
+  let lastSpeaker: string | null = null;
+  let lastStamp = -Infinity;
 
-  const lines = utterances.flatMap((utterance) => {
+  const lines = utterances.map((utterance) => {
     const name = utterance.username ?? utterance.userId;
     if (!labelByUserId.has(utterance.userId)) labelByUserId.set(utterance.userId, name);
     const line = `${name}: ${utterance.text.trim()}`;
 
     const elapsedMs = new Date(utterance.timestamp).getTime() - startMs;
-    const minute = Number.isNaN(elapsedMs)
-      ? lastMinute
-      : Math.floor(Math.max(0, elapsedMs) / 60_000);
-    if (minute <= lastMinute) return [line];
-    lastMinute = minute;
-    return [`[${formatElapsed(minute * 60)}]`, line];
+    const seconds = Number.isNaN(elapsedMs) ? null : Math.floor(Math.max(0, elapsedMs) / 1000);
+    const newSpeaker = utterance.userId !== lastSpeaker;
+    lastSpeaker = utterance.userId;
+    if (seconds === null || (!newSpeaker && seconds - lastStamp < 60)) return line;
+    lastStamp = seconds;
+    return `${formatElapsed(seconds)} ${line}`;
   });
 
   const speakers = [...labelByUserId].map(([userId, name]) => ({ userId, name }));

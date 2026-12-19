@@ -8,6 +8,7 @@ import {
   checkRecapLength,
   checkRecapProse,
   checkTimes,
+  checkTimesOnLines,
   checkTitle,
   checkTitleNotReused,
   checkTrap,
@@ -336,6 +337,50 @@ test("checkExpectedQuotes does not count fragments, needs every line, and reads 
     ],
   };
   expect(checkExpectedQuotes(output({ recap }), context).status).toBe("pass");
+});
+
+test("checkTimesOnLines fails times rounded to the minute and passes exact ones", () => {
+  const recap: RecapSections = {
+    recap: "",
+    leftOff: "",
+    openThreads: [],
+    loot: [],
+    epicMoments: [
+      // A kept quote's time is the pipeline's, so it is not counted.
+      { description: "Doran's puddle line", quote: "puddle", speaker: "Doran Vale", at: "0:01:20" },
+      { description: "The fire bolt", quote: null, speaker: null, at: "0:01:10" },
+    ],
+    newFaces: [],
+    rulings: [],
+  };
+  const exact: SessionLedger = {
+    ...emptyLedger,
+    events: [
+      { at: "0:00:10", summary: "Venn lied about Saltreach" },
+      { at: "0:01:15", summary: "Doran complained" },
+      { at: "0:10:00", summary: "The key's secret" },
+    ],
+  };
+  const passed = checkTimesOnLines(output({ ledger: exact, recap }), context);
+  expect(passed).toMatchObject({ id: "at-on-line", status: "pass", value: "4/4" });
+
+  // The same moments cited by their minute, as minute markers allowed.
+  const minutes: SessionLedger = {
+    ...emptyLedger,
+    events: [
+      { at: "0:00:00", summary: "Venn lied about Saltreach" },
+      { at: "0:01:00", summary: "Doran complained" },
+      { at: "0:10:00", summary: "The key's secret" },
+    ],
+  };
+  const rounded = {
+    ...recap,
+    epicMoments: [{ ...recap.epicMoments[1], at: "0:01:00" }],
+  };
+  const failed = checkTimesOnLines(output({ ledger: minutes, recap: rounded }), context);
+  expect(failed).toMatchObject({ status: "fail", value: "1/4" });
+  expect(failed.details[0]).toBe("ledger.events[0]: no line starts at 0:00:00");
+  expect(checkTimesOnLines(output({}), context).status).toBe("skip");
 });
 
 test("checkTimes rejects malformed times and times after the session", () => {

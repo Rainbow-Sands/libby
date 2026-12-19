@@ -343,8 +343,9 @@ function candidates<Line extends MatchableLine>(
   return { single, runs };
 }
 
-// Seconds between a line and the time the model cited. A cited time is a
-// minute marker, which covers the minute after it, so a line inside that
+// Seconds between a line and the time the model cited. The transcript times
+// the line where a speaker starts and then once a minute, so a cited time
+// covers the same speaker's lines in the minute after it: a line inside that
 // minute is no distance away.
 function away(seconds: number, near: number | null): number {
   if (near === null) return 0;
@@ -556,7 +557,7 @@ function playedCharacters(table: QuoteTableMember[]): CampaignCastMember[] {
 }
 
 // What a quote is checked against: the transcript's lines with their elapsed
-// seconds (as the inference transcript's markers count them), the session's
+// seconds (as the inference transcript's times count them), the session's
 // length and the people at the table.
 export interface QuoteSource {
   lines: QuoteLine[];

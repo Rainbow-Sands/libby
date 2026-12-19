@@ -486,8 +486,9 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
 - A transcript artifact is JSON typed as `Transcript` (see `transcript.ts`):
   every recorded segment, lossless (timestamp, userId, username, text,
   whisper's own per-segment metadata). LLM-facing formatting prepends the cast
-  legend and replaces per-line timestamps with an elapsed `[h:mm:ss]` marker
-  each minute, which the model cites and the recap links back to. It happens in
+  legend and replaces timestamps with elapsed `h:mm:ss` times, to the second,
+  on each line where a new speaker starts (and once a minute in a long
+  speech), which the model cites and the recap links back to. It happens in
   `formatTranscriptForInference`, not at write time — so improving that
   formatting later can be re-run over already-recorded sessions without
   re-transcribing. Both it and the display-oriented

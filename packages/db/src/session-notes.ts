@@ -5,12 +5,13 @@ import { z } from "zod";
 // sectioned summary stored on the session row. Both are validated with the same
 // schemas the worker hands to the model, so a stored value always parses.
 //
-// Every `at` is an elapsed "h:mm:ss" offset copied from the transcript's minute
-// markers (see formatTranscriptForInference). Parse it with parseElapsed.
+// Every `at` is an elapsed "h:mm:ss" offset copied from the times on the
+// transcript's lines (see formatTranscriptForInference). Parse it with
+// parseElapsed.
 
 const at = z
   .string()
-  .describe('Elapsed time in the transcript as "h:mm:ss", taken from the nearest marker');
+  .describe('Elapsed time in the transcript as "h:mm:ss", copied from the line it is about');
 
 export const ENTITY_KINDS = ["character", "npc", "location", "faction", "item", "other"] as const;
 // "open" is a thread carried forward from an earlier session that this session

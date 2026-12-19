@@ -9,6 +9,7 @@
   import {
     formatDuration,
     formatElapsed,
+    lastStartedBy,
     lineKey,
     parseElapsed,
     splitMatches,
@@ -223,8 +224,10 @@
   // really did is outside the loaded window.
   function turnAt(seconds: number): Turn | null {
     if (turns.length === 0) return null;
-    if (hasBefore && turns[0].seconds > seconds) return null;
-    const index = turns.findLastIndex((turn) => turn.seconds <= seconds);
+    const index = lastStartedBy(
+      turns.map((turn) => turn.seconds),
+      seconds,
+    );
     if (index === -1) return null;
     if (hasAfter && index === turns.length - 1) return null;
     return turns[index];

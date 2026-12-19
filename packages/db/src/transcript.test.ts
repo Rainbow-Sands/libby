@@ -168,6 +168,15 @@ describe("pageTranscriptLines", () => {
     expect(page).toMatchObject({ hasBefore: true, hasAfter: true });
   });
 
+  it("counts a line started partway through a second as started by that second", () => {
+    // Line 4 starts at 40.6 s, which a citation writes as 0:00:40.
+    const late = lines.map((line, index) =>
+      index === 4 ? { ...line, timestamp: "2026-01-01T00:00:40.600Z" } : line,
+    );
+    const page = pageTranscriptLines(late, { atSeconds: 40 }, 4);
+    expect(texts(page)).toEqual(["line 3", "line 4", "line 5", "line 6"]);
+  });
+
   it("numbers the turn the first line belongs to", () => {
     // Lines 0-1 are turn 1, 2-4 turn 2, 5 turn 3, 6-9 turn 4.
     const speakers = ["a", "a", "b", "b", "b", "a", "b", "b", "b", "b"];
@@ -347,7 +356,7 @@ describe("formatTranscriptForInference", () => {
     expect(result).not.toContain("[background noise]");
   });
 
-  it("preserves utterance boundaries with minute markers instead of timestamps", () => {
+  it("preserves utterance boundaries with elapsed times instead of timestamps", () => {
     const segment = makeSegment({
       whisper: {
         segments: [
@@ -359,7 +368,7 @@ describe("formatTranscriptForInference", () => {
 
     const result = formatTranscriptForInference(transcriptOf(segment), []);
 
-    expect(result).toBe("[0:00:00]\nAlice: first part\nAlice: second part\n");
+    expect(result).toBe("0:00:00 Alice: first part\nAlice: second part\n");
     expect(result).not.toContain(segment.timestamp);
   });
 
@@ -437,27 +446,56 @@ describe("formatTranscriptForInference", () => {
     expect(result).toContain("Bob: the only real line");
   });
 
-  it("opens each new elapsed minute with a marker", () => {
+  it("times a speaker's lines again once a minute has passed", () => {
     const early = makeSegment({
       timestamp: "2026-01-01T00:00:00.000Z",
       whisper: {
         segments: [
           { start: 0, text: "opening", no_speech_prob: 0.1 },
-          { start: 30, text: "same minute", no_speech_prob: 0.1 },
+          { start: 59.9, text: "same minute", no_speech_prob: 0.1 },
+          { start: 61, text: "a minute on", no_speech_prob: 0.1 },
         ],
       },
     });
     const late = makeSegment({
       segmentId: "late",
       timestamp: "2026-01-01T01:02:10.000Z",
-      whisper: { segments: [{ start: 5, text: "much later", no_speech_prob: 0.1 }] },
+      whisper: { segments: [{ start: 5.7, text: "much later", no_speech_prob: 0.1 }] },
     });
 
     const result = formatTranscriptForInference(transcriptOf(early, late), []);
 
     expect(result).toBe(
-      "[0:00:00]\nAlice: opening\nAlice: same minute\n[1:02:00]\nAlice: much later\n",
+      "0:00:00 Alice: opening\nAlice: same minute\n0:01:01 Alice: a minute on\n1:02:15 Alice: much later\n",
     );
+  });
+
+  it("times every line where a new speaker starts, to the second", () => {
+    const alice = makeSegment({
+      segmentId: "a",
+      userId: "user-a",
+      username: "Alice",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      whisper: {
+        segments: [
+          { start: 0, text: "hello", no_speech_prob: 0.1 },
+          { start: 23.4, text: "and then", no_speech_prob: 0.1 },
+        ],
+      },
+    });
+    const bob = makeSegment({
+      segmentId: "b",
+      userId: "user-b",
+      username: "Bob",
+      timestamp: "2026-01-01T00:00:12.000Z",
+      whisper: { segments: [{ start: 0.6, text: "hi", no_speech_prob: 0.1 }] },
+    });
+
+    const result = formatTranscriptForInference(transcriptOf(alice, bob), []);
+
+    // Bob speaks 12.6 s in, so 0:00:12; Alice again at 23.4 s, so 0:00:23,
+    // never rounded to the minute.
+    expect(result).toBe("0:00:00 Alice: hello\n0:00:12 Bob: hi\n0:00:23 Alice: and then\n");
   });
 
   it("prepends the cast legend, derived from the finer-grained utterances", () => {
