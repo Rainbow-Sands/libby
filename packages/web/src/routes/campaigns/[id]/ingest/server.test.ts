@@ -46,10 +46,15 @@ const route = await import("./+page.server.ts");
 
 type Track = { userId: string; name: string; audio: string };
 
+// When the session was played, as the browser sends it.
+const PLAYED_AT = "2026-12-12T23:30:00.000Z";
+
 async function multipart(
   tracks: Track[],
+  playedAt: string | null = PLAYED_AT,
 ): Promise<{ body: Uint8Array<ArrayBuffer>; contentType: string }> {
   const form = new FormData();
+  if (playedAt !== null) form.append("playedAt", playedAt);
   for (const track of tracks) {
     form.append("userId", track.userId);
     form.append("audio", new File([track.audio], track.name));
@@ -70,8 +75,8 @@ function submit(user: string | null, request: Request) {
   );
 }
 
-async function upload(user: string | null, tracks: Track[]) {
-  const { body, contentType } = await multipart(tracks);
+async function upload(user: string | null, tracks: Track[], playedAt?: string | null) {
+  const { body, contentType } = await multipart(tracks, playedAt);
   return submit(
     user,
     new Request("http://localhost/", {
@@ -132,6 +137,33 @@ describe("ingest action (a file per player)", () => {
     expect(worker.beginSessionShutdown).toHaveBeenCalledTimes(1);
     expect(worker.completeUploadedAudioSegment).toHaveBeenCalledTimes(2);
     expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it("dates the session and every recording from when it was played", async () => {
+    await upload(DM, TRACKS);
+
+    expect(worker.startRecordingSession).toHaveBeenCalledWith(
+      expect.objectContaining({ startedAt: new Date(PLAYED_AT) }),
+    );
+    const timestamps = worker.registerAudioSegment.mock.calls.map(
+      (call) => ((call as unknown[])[2] as { timestamp: string }).timestamp,
+    );
+    expect(timestamps).toEqual([PLAYED_AT, PLAYED_AT]);
+  });
+
+  it.each([
+    ["missing", null],
+    ["not a time", "next Thursday"],
+  ])("asks when the session was played when the date is %s", async (_case, playedAt) => {
+    const result = await upload(DM, TRACKS, playedAt);
+
+    expect(result).toEqual({
+      kind: "fail",
+      status: 400,
+      data: { message: "Choose when the session was played." },
+    });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });
 
   it("starts storing the first file before the rest of the form has arrived", async () => {

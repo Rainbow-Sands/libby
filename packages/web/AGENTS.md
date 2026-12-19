@@ -151,8 +151,10 @@ for workspace-wide conventions.
   "One recording of the table" streams the file as the raw body of a POST to
   `ingest/recording` (XHR, for the progress bar) straight into the audio
   bucket, with the date played and a hint of how many people talk. "A file
-  per player" is the multipart Craig form; its action reads the form a part
-  at a time (`multipartParts` in `$lib/server/audio-upload`, never
+  per player" is the multipart Craig form, with the same date played (sent
+  first, as an ISO time from the browser's zone, and required before any
+  recording is kept). Its action reads the form a part at a time
+  (`multipartParts` in `$lib/server/audio-upload`, never
   `request.formData()`, which would hold the whole upload in memory) and
   streams each file to the audio bucket as it arrives.
 - `campaigns/[id]/sessions/[sessionId]/speakers` — Who's who for a room
