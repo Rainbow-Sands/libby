@@ -168,6 +168,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `ask-libby-conversations.ts` — each person's Ask Libby conversation per
   campaign (`ask_libby_conversations`, the web pane's UI messages capped by
   `capAskLibbyConversation`), and where each restored proposal card stands.
+  Only its owner reads it: every read takes the signed-in person's id, and no
+  page, admin view or export lists the table. A save is kept only while the
+  person is a member (or a site admin); `removeCampaignMember` deletes it in
+  the same transaction, and the save locks the membership row so an answer
+  finishing during a removal is not saved after it. Deleting the campaign or
+  the person cascades to it.
 - `world-store.ts` — world reads (snapshots as of a session, page detail,
   a session's changes), the ordered world update step, and avatars. Pages
   that only list or link world pages use `getWorldSummary`, which leaves out

@@ -540,11 +540,65 @@ describe("GET /campaigns/[id]/chat: the saved conversation", () => {
   });
 });
 
+describe("GET /campaigns/[id]/chat: nobody reads another person's conversation", () => {
+  // Saved conversations by campaign and person, as the database keeps them.
+  const saved = new Map<string, unknown[]>([
+    [
+      `${CAMPAIGN}:${PLAYER}`,
+      [{ id: "p0", role: "user", parts: [{ type: "text", text: "Mine" }] }],
+    ],
+  ]);
+
+  beforeEach(() => {
+    vi.mocked(db.getAskLibbyConversation).mockImplementation(async (campaign, user) => ({
+      messages: (saved.get(`${campaign}:${user}`) ?? []) as never,
+      proposals: {},
+      updatedAt: null,
+    }));
+  });
+
+  async function read(user: string, url = `http://localhost/campaigns/${CAMPAIGN}/chat`) {
+    const result = await outcome(() =>
+      GET(routeEvent(GET, { user, url, params: { id: CAMPAIGN } }) as never),
+    );
+    expect(result.kind).toBe("ok");
+    return (await (result as { value: Response }).value.json()).messages;
+  }
+
+  it.each([DM, ADMIN])("gives %s nothing of the player's conversation", async (user) => {
+    expect(await read(user)).toEqual([]);
+    expect(db.getAskLibbyConversation).toHaveBeenCalledExactlyOnceWith(CAMPAIGN, user);
+  });
+
+  it("reads the signed-in person's conversation, whoever the URL names", async () => {
+    expect(await read(DM, `http://localhost/campaigns/${CAMPAIGN}/chat?userId=${PLAYER}`)).toEqual(
+      [],
+    );
+    expect(await read(PLAYER)).toEqual(saved.get(`${CAMPAIGN}:${PLAYER}`));
+  });
+});
+
+describe("POST /campaigns/[id]/chat: saves only the asker's conversation", () => {
+  it("saves under the asker even when the body names someone else", async () => {
+    script.steps = [answer("Hello.")];
+    await parts(await ask({ messages: [question("Hi")], userId: PLAYER, user: PLAYER }, DM));
+    expect(db.saveAskLibbyConversation).toHaveBeenCalled();
+    for (const [campaign, user] of vi.mocked(db.saveAskLibbyConversation).mock.calls) {
+      expect([campaign, user]).toEqual([CAMPAIGN, DM]);
+    }
+  });
+});
+
 describe("DELETE /campaigns/[id]/chat: starting a new conversation", () => {
   it("clears only the person's own conversation", async () => {
     const result = await call(DELETE, PLAYER);
     expect((result as { value: Response }).value.status).toBe(204);
     expect(db.clearAskLibbyConversation).toHaveBeenCalledExactlyOnceWith(CAMPAIGN, PLAYER);
+  });
+
+  it.each([DM, ADMIN])("lets %s clear only their own, never a player's", async (user) => {
+    await call(DELETE, user);
+    expect(db.clearAskLibbyConversation).toHaveBeenCalledExactlyOnceWith(CAMPAIGN, user);
   });
 
   it("needs a login", async () => {

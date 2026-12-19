@@ -692,15 +692,17 @@ export const discordAskAnswers = pgTable(
 // Each person's Ask Libby conversation in a campaign, so it is still there
 // after a reload or on another device. `messages` holds the AI SDK's UI
 // messages as the web pane shows them, capped by capAskLibbyConversation.
-// Starting a new conversation deletes the row.
+// Starting a new conversation deletes the row. Only its owner ever reads it.
+// Removing them from the campaign deletes it (removeCampaignMember), and
+// deleting the campaign or the person deletes it with them.
 export const askLibbyConversations = pgTable(
   "ask_libby_conversations",
   {
     campaignId: uuid("campaign_id")
-      .references(() => campaigns.id)
+      .references(() => campaigns.id, { onDelete: "cascade" })
       .notNull(),
     userId: varchar("user_id", { length: 20 })
-      .references(() => users.id)
+      .references(() => users.id, { onDelete: "cascade" })
       .notNull(),
     messages: jsonb("messages").$type<AskLibbyMessage[]>().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

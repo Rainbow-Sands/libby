@@ -1,6 +1,12 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "./client.ts";
-import { askLibbyConversations, worldEditProposals, worldEdits } from "./schema.ts";
+import {
+  askLibbyConversations,
+  campaignMembers,
+  users,
+  worldEditProposals,
+  worldEdits,
+} from "./schema.ts";
 import { WORLD_EDIT_PROPOSAL_TTL_SECONDS } from "./world-edits.ts";
 
 // One message of an Ask Libby conversation, in the AI SDK's UI message shape.
@@ -183,7 +189,10 @@ function isUuid(value: string): boolean {
   return UUID.test(value);
 }
 
-// Replaces the person's conversation with the newest messages that fit.
+// Replaces the person's conversation with the newest messages that fit, while
+// they can still open the campaign. An answer still streaming when the DM
+// removes them is not saved: the membership row is locked, so the removal
+// either waits for this save and then deletes it, or has already happened.
 export async function saveAskLibbyConversation(
   campaignId: string,
   userId: string,
@@ -191,13 +200,22 @@ export async function saveAskLibbyConversation(
 ): Promise<void> {
   const kept = capAskLibbyConversation(messages);
   if (!kept.length) return clearAskLibbyConversation(campaignId, userId);
-  await db
-    .insert(askLibbyConversations)
-    .values({ campaignId, userId, messages: kept })
-    .onConflictDoUpdate({
-      target: [askLibbyConversations.campaignId, askLibbyConversations.userId],
-      set: { messages: kept, updatedAt: sql`now()` },
-    });
+  // One statement: the membership row is locked FOR SHARE, so a removal in
+  // progress is waited for and then seen as gone.
+  await db.execute(sql`
+    with member as (
+      select 1 from ${campaignMembers}
+      where ${campaignMembers.campaignId} = ${campaignId}
+        and ${campaignMembers.userId} = ${userId}
+      for share
+    )
+    insert into ${askLibbyConversations} (campaign_id, user_id, messages)
+    select ${campaignId}::uuid, ${userId}, ${JSON.stringify(kept)}::jsonb
+    where exists (select 1 from member)
+      or exists (select 1 from ${users} where ${users.id} = ${userId} and ${users.isAdmin})
+    on conflict (campaign_id, user_id)
+    do update set messages = excluded.messages, updated_at = now()
+  `);
 }
 
 // Starts a new conversation. Proposals already made stay held until they
