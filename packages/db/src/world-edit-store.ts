@@ -27,7 +27,13 @@ import {
 } from "./schema.ts";
 import { enqueueRecapLinks } from "./jobs.ts";
 import { renderRecapMarkdown, type SessionRecap } from "./session-notes.ts";
-import type { SpellingFix } from "./spelling.ts";
+import {
+  carryRecapLinksOver,
+  currentRecapLinks,
+  restoreRecapLinks,
+  type RecapLinkSnapshot,
+} from "./recap-link-store.ts";
+import { correctSpellings, type SpellingFix } from "./spelling.ts";
 import { nameKey } from "./world-links.ts";
 import {
   bindWorldEditSessions,
@@ -86,6 +92,10 @@ export interface WorldEditSnapshot {
     title?: string | null;
     writtenHash: string;
   }[];
+  // Recap links a spelling fix carried over to the recap it wrote, as they
+  // were, so undo puts them back with the recap. Missing from edits saved
+  // before links were carried over.
+  carriedRecapLinks?: RecapLinkSnapshot[];
   createdPageIds: string[];
   // The campaign's newest applied world update time (worldVersion) when the
   // edit was applied, read from the same column it is compared with so clocks
@@ -564,6 +574,15 @@ async function applyWorldEditIn(
     [...planned.links].map(([revisionId, related]) => ({ revisionId, related })),
   );
 
+  // A spelling fix rewrites recaps the same way every time, so their links
+  // can follow it; read them before the text they match changes.
+  const linksBefore = planned.spelling.length
+    ? await currentRecapLinks(
+        tx,
+        planned.recaps.map((recap) => recap.sessionId),
+      )
+    : new Map<string, RecapLinkSnapshot>();
+  const toCarry: Parameters<typeof carryRecapLinksOver>[2] = [];
   const recapSnapshots: NonNullable<WorldEditSnapshot["recaps"]> = [];
   for (const fixed of planned.recaps) {
     const [before] = await tx
@@ -591,7 +610,23 @@ async function applyWorldEditIn(
       ...(fixed.title !== undefined ? { title: before.title } : {}),
       writtenHash: written.hash,
     });
+    const links = linksBefore.get(fixed.sessionId);
+    if (links) {
+      toCarry.push({
+        links,
+        before: before.recapSections.sections,
+        after: fixed.sections,
+        writtenHash: written.hash,
+      });
+    }
   }
+  const fixes = planned.spelling.map(({ wrong, right }) => ({ wrong, right }));
+  const carriedRecapLinks = await carryRecapLinksOver(
+    tx,
+    campaignId,
+    toCarry,
+    (text) => correctSpellings(text, fixes).text,
+  );
 
   const snapshot: WorldEditSnapshot = {
     pages: rows,
@@ -602,6 +637,7 @@ async function applyWorldEditIn(
     redirects,
     createdRedirectIds,
     recaps: recapSnapshots,
+    carriedRecapLinks,
     links: world.links
       .filter((link) => planned.links.has(link.revisionId))
       .map((link) => ({ revisionId: link.revisionId, related: link.related })),
@@ -819,6 +855,12 @@ export async function restoreWorldEditSnapshot(
   if (snapshot.createdPageIds.length) {
     await tx.delete(worldPages).where(inArray(worldPages.id, snapshot.createdPageIds));
   }
+  const restored = new Set(unchanged.map((recap) => recap.sessionId));
+  await restoreRecapLinks(
+    tx,
+    (snapshot.carriedRecapLinks ?? []).filter((links) => restored.has(links.sessionId)),
+    new Map((snapshot.recapLinks ?? []).map((link) => [link.id, link.pageId])),
+  );
   if (snapshot.recapLinks?.length) {
     const values = sql.join(
       snapshot.recapLinks.map((link) => sql`(${link.id}::uuid, ${link.pageId}::uuid)`),

@@ -640,7 +640,7 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
       step.sessionId,
       step.recapSections,
     );
-    await recordRecapLinks(
+    const outcome = await recordRecapLinks(
       payload.campaignId,
       step.sessionId,
       step.recapHash,
@@ -651,7 +651,7 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
       }),
     );
     console.log(
-      `[links] campaign ${payload.campaignId}: linked ${step.sessionId} (${links.length} links)`,
+      `[links] campaign ${payload.campaignId}: ${outcome} ${step.sessionId} (${links.length} links)`,
     );
     linkWaitsLogged.delete(payload.campaignId);
   } catch (error) {

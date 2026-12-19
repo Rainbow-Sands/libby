@@ -314,3 +314,54 @@ export function recapLinkSentences(
     return cleaned.filter((part) => part.text);
   });
 }
+
+// The links of a recap that a deterministic rewrite of its text changed, as
+// they read in the new text: each phrase is rewritten the way its field was
+// (so "Marla Ven" becomes "Marla Venn"), its occurrence is counted again, and
+// it keeps its page. Null when some field of `after` is not `correct` applied
+// to the same field of `before`, since then the text changed in a way only
+// the linking model can read. A link whose phrase the old text did not hold,
+// or that the rewrite split, is dropped.
+export function carryRecapLinks<T extends RecapLink>(
+  before: RecapSections,
+  after: RecapSections,
+  links: readonly T[],
+  correct: (text: string) => string,
+): T[] | null {
+  const oldFields = recapLinkFields(before);
+  const newFields = new Map(recapLinkFields(after).map((entry) => [entry.field, entry.text]));
+  if (oldFields.length !== newFields.size) return null;
+  if (oldFields.some((entry) => newFields.get(entry.field) !== correct(entry.text))) return null;
+  const oldTexts = new Map(oldFields.map((entry) => [entry.field, entry.text]));
+  return links.flatMap((link) => {
+    const text = oldTexts.get(link.field);
+    const index = text === undefined ? -1 : recapLinkIndex(text, link.phrase, link.occurrence);
+    if (text === undefined || index < 0) return [];
+    const now = newFields.get(link.field)!;
+    // Where the phrase starts and ends once the text before it, and through
+    // it, is rewritten. A rewrite that reaches across either edge would give
+    // a prefix the new text does not start with.
+    const head = correct(text.slice(0, index));
+    const through = correct(text.slice(0, index + link.phrase.length));
+    if (!now.startsWith(head) || !now.startsWith(through) || through.length <= head.length) {
+      return [];
+    }
+    const phrase = now.slice(head.length, through.length);
+    const occurrence = phraseIndexes(now, phrase).indexOf(head.length) + 1;
+    return occurrence > 0 ? [{ ...link, phrase, occurrence }] : [];
+  });
+}
+
+// The links worked out for an older text of a recap that still hold in the
+// text it has now: the field is still there and still has the phrase as many
+// times as the link counts.
+export function rebaseRecapLinks<T extends RecapLink>(
+  sections: RecapSections,
+  links: readonly T[],
+): T[] {
+  const fields = new Map(recapLinkFields(sections).map((entry) => [entry.field, entry.text]));
+  return links.filter((link) => {
+    const text = fields.get(link.field);
+    return text !== undefined && recapLinkIndex(text, link.phrase, link.occurrence) >= 0;
+  });
+}

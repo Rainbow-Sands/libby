@@ -255,7 +255,14 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   forward and for loot holders). `world_recap_link_runs` records which version
   of the recap (`md5(recap_sections::text)`) was linked; links of a recap that
   changed since are ignored until it is linked again. Merges move links to the
-  page kept, and undo moves them back.
+  page kept, and undo moves them back. A spelling fix carries a recap's links
+  over at once (`carryRecapLinks`: each phrase respelled, its occurrence
+  counted again, its page kept) when it is the only thing that changed the
+  recap, and undo puts the old links back. A linking run that finishes after
+  its recap changed keeps the links that still hold in the current text and
+  whose page still exists (`rebaseRecapLinks`), as a `rebased` run the next
+  step links again, unless the current text already has links of its own; a
+  late failure is not recorded.
 - `world_edits` records each applied hand edit with a snapshot of every row
   it touched. Undo restores the snapshot and is refused once a world update
   or a later edit has written. `world_edits.pages` keeps what the edit did to
