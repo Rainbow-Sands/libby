@@ -79,6 +79,11 @@ overrides (`campaigns/[campaignId]`). API keys are write-only: the browser
 only ever sees whether one is saved and its last four characters. Ask Libby
 resolves its model per request with `resolveAiModel("chat", campaignId)` and
 builds it with `languageModel` from `@rainbot/worker/ai`.
+`AiModelPicker` sorts a provider's models by `modelFitsJob` (`$lib/ai-settings`,
+a name-based guess: embedding, speech and image models aren't text models),
+lists the unsuitable ones under "Probably won't work here", and only fills in a
+model on its own when exactly one suits the job. Saving a provider right after
+a passing Test connection with the same details records that check.
 
 The web service needs `S3_BUCKET_AUDIO` for manual ingestion and
 `S3_BUCKET_ARTIFACT` to read transcript/detailed-record tabs and Ask Libby

@@ -39,3 +39,38 @@ export function effortLabel(effort: AiReasoningEffort | null): string {
 export function providerFitsJob(kind: AiProviderKind, job: AiJob): boolean {
   return job !== "transcription" || kind !== "anthropic";
 }
+
+// What a model ID says it does, going by the names providers commonly use.
+// "text" covers chat and completion models, and anything we can't place.
+export type AiModelKind = "text" | "speech-to-text" | "embedding" | "other";
+
+const MODEL_KIND_PATTERNS: [AiModelKind, RegExp][] = [
+  ["speech-to-text", /whisper|transcri|parakeet|canary|\bstt\b|speech to text|\basr\b/i],
+  ["embedding", /embed|\bbge\b|\be5\b|\bgte\b|minilm|mpnet|colbert|rerank/i],
+  [
+    "other",
+    /\btts\b|text to speech|dall e|gpt image|stable diffusion|\bsdxl\b|flux|moderation|kokoro/i,
+  ],
+];
+
+export function modelKind(model: string): AiModelKind {
+  // Treat separators as word breaks so "qwen3-embedding-4b" and "bge_m3" match.
+  const words = model.replace(/[-_./:]+/g, " ");
+  for (const [kind, pattern] of MODEL_KIND_PATTERNS) if (pattern.test(words)) return kind;
+  return "text";
+}
+
+// Whether a model looks right for a job. Transcription needs a speech-to-text
+// model; the other jobs need a text model.
+export function modelFitsJob(model: string, job: AiJob): boolean {
+  const kind = modelKind(model);
+  return job === "transcription" ? kind === "speech-to-text" : kind === "text";
+}
+
+// Finishes "<model> looks like …".
+export const MODEL_KIND_LABELS: Record<AiModelKind, string> = {
+  text: "a text model",
+  "speech-to-text": "a speech-to-text model",
+  embedding: "an embedding model",
+  other: "an image, voice or moderation model",
+};
