@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
@@ -26,7 +26,13 @@ import {
   finishClosingSession,
   registerRecordingSegment,
 } from "./recording.ts";
-import { processingRuns, sessionSegments, sessions, worldUpdates } from "./schema.ts";
+import {
+  processingRuns,
+  sessionArtifacts,
+  sessionSegments,
+  sessions,
+  worldUpdates,
+} from "./schema.ts";
 import { nextBackfillStep } from "./backfill.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import {
@@ -49,7 +55,7 @@ import {
   startFailedTranscriptionRetry,
   startTranscriptRegeneration,
 } from "./transcription.ts";
-import { waitWorldUpdate } from "./world-store.ts";
+import { nextWorldStep, waitWorldUpdate } from "./world-store.ts";
 import { getFailedRegeneration, getPreviousSessionNotes, listAiSettingsWaits } from "./queries.ts";
 
 const recapSections = {
@@ -377,11 +383,25 @@ describe("a failed regeneration of a finished session", () => {
   it("is passed over by the recap backfill instead of retried forever", async () => {
     const recording = await aggregatingSession();
     await finishRun(recording.runId, "first");
-    // A session from before recaps were sectioned, which the backfill redoes.
+    // A session from before the ledger and sectioned recaps, which the
+    // backfill redoes.
     await db
       .update(sessions)
       .set({ recapSections: null })
       .where(eq(sessions.id, recording.sessionId));
+    await db
+      .update(sessionArtifacts)
+      .set({ isCurrent: false })
+      .where(
+        and(
+          eq(sessionArtifacts.sessionId, recording.sessionId),
+          eq(sessionArtifacts.kind, "session_ledger"),
+        ),
+      );
+    expect(await nextWorldStep(recording.campaignId)).toEqual({
+      kind: "needs-recap",
+      sessionId: recording.sessionId,
+    });
     expect(await nextBackfillStep(recording.campaignId)).toEqual({
       kind: "next",
       sessionId: recording.sessionId,
@@ -394,6 +414,11 @@ describe("a failed regeneration of a finished session", () => {
 
     expect(await session(recording.sessionId)).toMatchObject({ status: "done" });
     expect(await nextBackfillStep(recording.campaignId)).toEqual({ kind: "finished" });
+    // The world chain the backfill then starts skips it rather than stop on it.
+    expect(await nextWorldStep(recording.campaignId)).toEqual({
+      kind: "skip",
+      sessionId: recording.sessionId,
+    });
   });
 
   it("lets the session be regenerated again", async () => {

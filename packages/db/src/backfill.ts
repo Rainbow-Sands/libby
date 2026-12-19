@@ -1,6 +1,20 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  not,
+  sql,
+} from "drizzle-orm";
 import { db } from "./client.ts";
-import { processingRuns, sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
+import { newestRunFailed } from "./run-failure.ts";
+import { sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
 
 export type BackfillStep =
   | { kind: "waiting"; sessionId: string }
@@ -32,12 +46,7 @@ export async function nextBackfillStep(campaignId: string): Promise<BackfillStep
         eq(sessions.campaignId, campaignId),
         eq(sessions.status, "done"),
         isNull(sessions.recapSections),
-        sql`(
-          select ${processingRuns.status} from ${processingRuns}
-          where ${processingRuns.sessionId} = ${sessions.id}
-          order by ${processingRuns.createdAt} desc
-          limit 1
-        ) is distinct from 'failed'`,
+        not(newestRunFailed()),
         exists(
           db
             .select({ id: sessionArtifacts.id })

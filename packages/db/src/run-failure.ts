@@ -4,6 +4,20 @@ import { JOB_QUEUES, enqueueJob } from "./jobs.ts";
 import { failureNoticeJobId } from "./processing-state.ts";
 import { processingRuns, sessions } from "./schema.ts";
 
+// Whether a session's newest run failed: a regeneration of a finished session
+// that Libby couldn't finish. The session stays done with its old results, and
+// the recap backfill and the world chain pass over it rather than ask for its
+// recap again. For a query on `sessions`; the outer session id is qualified
+// by hand, since drizzle leaves table names off columns in a select list.
+export function newestRunFailed() {
+  return sql<boolean>`(
+    select ${processingRuns.status} from ${processingRuns}
+    where ${processingRuns.sessionId} = ${sessions}.${sql.identifier(sessions.id.name)}
+    order by ${processingRuns.createdAt} desc
+    limit 1
+  ) is not distinct from 'failed'`;
+}
+
 // Marks a run failed and, when /start asked for a notification, queues one job
 // that tells the channel the recap could not be made. The update only matches
 // a run that has not finished, so a retried or redelivered failure changes
