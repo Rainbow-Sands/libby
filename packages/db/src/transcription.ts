@@ -177,6 +177,7 @@ export async function waitSegmentTranscription(
   reason: AiWaitReason,
   message: string,
   delaySeconds: number,
+  slowHolds?: number,
 ): Promise<WaitResult> {
   await startJobQueue();
   const nextJobId = waitingSegmentJobId(jobId);
@@ -204,7 +205,7 @@ export async function waitSegmentTranscription(
     await enqueueJob(
       tx,
       JOB_QUEUES.transcribeSegment,
-      { jobId: nextJobId, sessionId, runId, segmentId },
+      { jobId: nextJobId, sessionId, runId, segmentId, ...(slowHolds ? { slowHolds } : {}) },
       nextJobId,
       delaySeconds,
     );

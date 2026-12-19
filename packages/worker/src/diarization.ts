@@ -3,12 +3,18 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
-import { resolveAiModel, type DetectedTurn, type ResolvedAiModel } from "@rainbot/db";
+import {
+  aiRequestTimeoutSeconds,
+  resolveAiModel,
+  type DetectedTurn,
+  type ResolvedAiModel,
+} from "@rainbot/db";
 import { diarizationEndpoints, modelLabel } from "./ai/models.ts";
 import { isConnectionFailure, OUTAGE_STATUSES } from "./ai/reachability.ts";
+import { isSlowResponse, responseTimeoutError } from "./ai/http.ts";
 import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
 import { busyAnswered, checkBusy, providerRejected } from "./busy.ts";
-import { aiServiceAnswered, checkAiService, unreachable } from "./outage.ts";
+import { aiServiceAnswered, checkAiService, tooSlow, unreachable } from "./outage.ts";
 import { classifyTranscriptionFailure } from "./transcription-http.ts";
 
 // Speaker detection for a single-microphone upload: the "diarization" model
@@ -195,8 +201,9 @@ interface DiarizationResponse {
 // One POST of the recording. The WAV is streamed, never held in memory, and
 // only once the server asks for it (Expect: 100-continue), so a route that
 // isn't there, a refused key or a busy server costs no upload. A server that
-// doesn't answer the Expect within a second gets the file anyway. There is
-// no timeout: a long session can take a while on a CPU.
+// doesn't answer the Expect within a second gets the file anyway. A long
+// session can take a while on a CPU, so the connection may sit idle for
+// AI_DIARIZATION_TIMEOUT_SECONDS (4 hours) before the request counts as slow.
 function postRecording(
   endpoint: string,
   wavPath: string,
@@ -262,7 +269,15 @@ function postRecording(
       },
     );
     const fallback = setTimeout(send, 1000);
-    request.setTimeout(0);
+    const timeoutSeconds = aiRequestTimeoutSeconds("diarization");
+    request.setTimeout(timeoutSeconds * 1000, () => {
+      const error = responseTimeoutError(
+        `No answer from ${endpoint} for ${timeoutSeconds} seconds (AI_DIARIZATION_TIMEOUT_SECONDS)`,
+      );
+      clearTimeout(fallback);
+      reject(error);
+      request.destroy(error);
+    });
     request.on("continue", send);
     request.on("error", (error) => {
       clearTimeout(fallback);
@@ -293,6 +308,15 @@ export async function requestDiarization(
     try {
       response = await postRecording(candidate, wavPath, size, target, signal);
     } catch (error) {
+      if (!signal?.aborted && isSlowResponse(error)) {
+        throw tooSlow(
+          "diarization_busy",
+          target,
+          `The speaker detection server at ${candidate} was slow to answer for model ${label}`,
+          error,
+          aiRequestTimeoutSeconds("diarization"),
+        );
+      }
       if (!signal?.aborted && isConnectionFailure(error)) {
         throw unreachable(
           "diarization_unreachable",

@@ -11,12 +11,17 @@ import {
   UnrecoverableTaskError,
 } from "./errors.ts";
 
-const models = vi.hoisted(() => ({ target: null as ResolvedAiModel | null }));
+const models = vi.hoisted(() => ({
+  target: null as ResolvedAiModel | null,
+  diarizationTimeoutSeconds: 4 * 60 * 60,
+}));
 // The provider's busy row (ai_busy_providers), in memory.
 const busy = vi.hoisted(() => ({ row: null as unknown }));
 
 vi.mock("@rainbot/db", () => ({
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
+  aiRequestTimeoutSeconds: (kind?: string) =>
+    kind === "diarization" ? models.diarizationTimeoutSeconds : 1800,
   resolveAiModel: async () => models.target,
   getAiOutage: async () => null,
   getAiBusy: async () => busy.row,
@@ -164,6 +169,7 @@ describe("requestDiarization", () => {
   });
   afterEach(() => {
     models.target = null;
+    models.diarizationTimeoutSeconds = 4 * 60 * 60;
     busy.row = null;
     missing = never;
     uploads.length = 0;
@@ -222,6 +228,35 @@ describe("requestDiarization", () => {
     await expect(requestDiarization(wav, target())).rejects.toMatchObject({
       reason: "diarization_refused",
     });
+  });
+
+  it("waits as long as its timeout allows for a slow server's answer", async () => {
+    models.diarizationTimeoutSeconds = 2;
+    reply = (_req, _body, res) => {
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          'data: {"type":"diarization.done","speaker_turns":[{"start_sample":0,"end_sample":16000,"speaker_id":"speaker_0"}],"sample_rate":16000}\n\ndata: [DONE]\n\n',
+        );
+      }, 500);
+    };
+    await expect(requestDiarization(wav, target())).resolves.toHaveLength(1);
+  });
+
+  it("holds a recording the server takes longer than the timeout over as slow", async () => {
+    models.diarizationTimeoutSeconds = 0.3;
+    // Reads the upload, then says nothing.
+    reply = () => {};
+    const failure = await requestDiarization(wav, target()).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+    expect(failure).toMatchObject({
+      reason: "diarization_busy",
+      slow: true,
+      delaySeconds: 60,
+    });
+    expect((failure as Error).message).toContain("slow to answer");
+    // A slow server is not a busy one: nothing is recorded for other work.
+    expect(busy.row).toBeNull();
   });
 
   it("holds for an outage and fails a refused recording", async () => {

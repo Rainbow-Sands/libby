@@ -352,6 +352,35 @@ describe("processRun stage loop", () => {
     expect(db.enqueueWorldUpdate).not.toHaveBeenCalled();
   });
 
+  it("starts the slow count again for the next stage once one completes", async () => {
+    // The ledger was held for slowness before; this job finishes it, then the
+    // recap is slow too.
+    state.run = baseRun({
+      status: "summarizing",
+      generatedTranscriptArtifact: artifactRef("transcript"),
+    });
+    tasks.recap.mockRejectedValue(
+      new AiServiceUnavailableError(
+        "recaps_busy",
+        "slow to answer",
+        { providerId: "p1", baseUrl: "http://gpu.test/v1", provider: "Home GPU", model: "qwen" },
+        { slow: true, delaySeconds: 60 },
+      ),
+    );
+
+    await processRun("job-12", { runId: "run-1", slowHolds: 5 });
+
+    expect(state.run.status).toBe("recapping");
+    expect(db.waitProcessingRun).toHaveBeenCalledWith(
+      "run-1",
+      "job-12",
+      "recaps_busy",
+      "slow to answer",
+      60,
+      1,
+    );
+  });
+
   it("clears a run's wait once a stage completes", async () => {
     state.run = baseRun({ status: "titling", recap: "# Recap", waitingFor: "recaps_no_model" });
 
@@ -920,6 +949,40 @@ describe("speaker detection", () => {
       "run-1",
       expect.stringContaining("stopped waiting"),
     );
+  });
+
+  it("holds for a slow server twice in a row without spending attempts, then retries", async () => {
+    const slow = () =>
+      new AiServiceUnavailableError("diarization_busy", "slow to answer", target, {
+        slow: true,
+        delaySeconds: 60,
+      });
+    speakers.detectSpeakers.mockRejectedValue(slow());
+    await detectSpeakersOne("job-1", job);
+    await detectSpeakersOne("job-2", { ...job, slowHolds: 1 });
+    expect(db.waitSpeakerDetection).toHaveBeenNthCalledWith(
+      1,
+      { ...job, slowHolds: 1 },
+      "job-1",
+      "diarization_busy",
+      "slow to answer",
+      60,
+    );
+    expect(db.waitSpeakerDetection).toHaveBeenNthCalledWith(
+      2,
+      { ...job, slowHolds: 2 },
+      "job-2",
+      "diarization_busy",
+      "slow to answer",
+      60,
+    );
+    expect(db.failSpeakerDetection).not.toHaveBeenCalled();
+
+    // Each try can take hours, so a third slow answer spends an attempt.
+    await expect(detectSpeakersOne("job-3", { ...job, slowHolds: 2 })).rejects.toThrow(
+      "slow to answer (3 times in a row)",
+    );
+    expect(db.waitSpeakerDetection).toHaveBeenCalledTimes(2);
   });
 
   it("fails at once on what retrying can't fix, and retries the rest", async () => {

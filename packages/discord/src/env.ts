@@ -1,3 +1,4 @@
+import { aiRequestTimeoutSeconds } from "@rainbot/db";
 import { emptyChannelGraceMs } from "./voice-channel-watch.ts";
 
 function get(name: string): string {
@@ -17,3 +18,6 @@ export const EMPTY_CHANNEL_GRACE_MS = emptyChannelGraceMs(process.env.EMPTY_CHAN
 // provider's key, like the web app's chat pane.
 export const S3_BUCKET_ARTIFACT = get("S3_BUCKET_ARTIFACT");
 export const SECRETS_KEY = get("SECRETS_KEY");
+// Optional: how long Ask Libby waits for the model (see @rainbot/db's
+// ai-timeouts.ts). Read here so a bad value stops the bot at startup.
+export const AI_CHAT_TIMEOUT_SECONDS = aiRequestTimeoutSeconds("chat");

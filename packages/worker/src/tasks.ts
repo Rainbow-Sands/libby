@@ -2,9 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APICallError, NoObjectGeneratedError, TypeValidationError, type FlexibleSchema } from "ai";
 import { AiConfigurationError, UnrecoverableTaskError } from "./errors.ts";
-import { aiServiceAnswered as outageAnswered, checkAiService, unreachable } from "./outage.ts";
+import {
+  aiServiceAnswered as outageAnswered,
+  checkAiService,
+  tooSlow,
+  unreachable,
+} from "./outage.ts";
 import { busyAnswered, checkBusy, providerRejected } from "./busy.ts";
 import { isConnectionFailure, OUTAGE_STATUSES } from "./ai/reachability.ts";
+import { aiFetch, answeredThenStalled, isSlowResponse } from "./ai/http.ts";
 import { classifyTranscriptionFailure } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM } from "./prompts.ts";
@@ -134,9 +140,15 @@ async function inferenceFailure(
   check: ServiceCheck | null,
 ): Promise<unknown> {
   const outage = outageError(error, target);
-  const status = answeredStatus(error);
+  // A stream that stalled after its headers was still an answer.
+  const status = answeredStatus(error) ?? (answeredThenStalled(error) ? 200 : undefined);
   if (!outage && check && status !== undefined) await aiServiceAnswered(target, check, status);
   if (outage) return outage;
+  // Connected, but no headers, or a gap in the stream, longer than the
+  // timeout: the provider is working, only slowly. Held, not an attempt.
+  if (isSlowResponse(error)) {
+    return tooSlow("recaps_busy", target, `${modelLabel(target)} was slow to answer`, error);
+  }
   if (APICallError.isInstance(error) && error.statusCode === 429) {
     const busy = await providerRejected(
       target,
@@ -237,9 +249,18 @@ export async function transcribeSegment(
     busy: await checkBusy(target, "transcription_unreachable"),
     sentAt: new Date(),
   };
+  const slow = (error: unknown) =>
+    !signal?.aborted && isSlowResponse(error)
+      ? tooSlow(
+          "transcription_busy",
+          target,
+          `The transcription server at ${endpoint} was slow to answer for model ${modelLabel(target)}`,
+          error,
+        )
+      : error;
   let res: Response;
   try {
-    res = await fetch(endpoint, {
+    res = await aiFetch()(endpoint, {
       method: "POST",
       body: form,
       headers: target.provider.apiKey
@@ -248,6 +269,7 @@ export async function transcribeSegment(
       signal,
     });
   } catch (error) {
+    if (!signal?.aborted && isSlowResponse(error)) throw slow(error);
     if (!signal?.aborted && isConnectionFailure(error)) {
       const cause = error instanceof Error ? (error.cause ?? error) : error;
       throw unreachable(
@@ -266,7 +288,7 @@ export async function transcribeSegment(
   }
 
   if (!res.ok) {
-    const responseBody = (await res.text()).trim();
+    const responseBody = (await res.text().catch((error) => Promise.reject(slow(error)))).trim();
     const detail = responseBody ? `: ${responseBody}` : "";
     const message = `Transcription server returned ${res.status} ${res.statusText} for model ${modelLabel(target)}${detail}`;
     switch (classifyTranscriptionFailure(res.status, responseBody)) {
@@ -295,7 +317,9 @@ export async function transcribeSegment(
     }
   }
 
-  const result = (await res.json()) as WhisperResponse;
+  const result = (await res
+    .json()
+    .catch((error) => Promise.reject(slow(error)))) as WhisperResponse;
 
   // A long imported track contains intentionally silent intervals. Whisper
   // considers a sub-segment silent only when no-speech probability is high and

@@ -29,6 +29,7 @@ const provider = {
 vi.mock("@rainbot/db", () => ({
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   JOB_QUEUES: {},
+  aiRequestTimeoutSeconds: () => 1800,
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
     job: "transcription",
     provider,

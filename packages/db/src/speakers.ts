@@ -205,7 +205,7 @@ export async function completeSpeakerDetection(
 // that is down, and tries it again after delaySeconds without spending the
 // job's attempts. Nothing is queued once detection is over.
 export async function waitSpeakerDetection(
-  job: { sessionId: string; runId: string },
+  job: { sessionId: string; runId: string; slowHolds?: number },
   jobId: string,
   reason: AiWaitReason,
   message: string,
@@ -216,7 +216,11 @@ export async function waitSpeakerDetection(
   const boss = await startJobQueue();
   await boss.send(
     JOB_QUEUES.detectSpeakers,
-    { sessionId: job.sessionId, runId: job.runId },
+    {
+      sessionId: job.sessionId,
+      runId: job.runId,
+      ...(job.slowHolds ? { slowHolds: job.slowHolds } : {}),
+    },
     { id: waitingSpeakerDetectionJobId(jobId), startAfter: delaySeconds },
   );
   return wait;

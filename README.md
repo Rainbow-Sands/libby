@@ -230,22 +230,25 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 
 ### Audio and processing
 
-| Variable                      | Used by              | Description                                                                                               |
-| ----------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `EMPTY_CHANNEL_GRACE_SECONDS` | discord              | Seconds the voice channel may stay empty before recording ends (default: `120`)                           |
-| `S3_ACCESS_KEY_ID`            | discord, worker, web | Optional static access key; omit both credentials to use the AWS provider chain                           |
-| `S3_BUCKET_ARTIFACT`          | discord, worker, web | Private bucket for durable transcripts and session ledgers                                                |
-| `S3_BUCKET_AUDIO`             | discord, worker, web | Private, short-lived activation-audio bucket; web uses it for manual uploads                              |
-| `S3_ENDPOINT`                 | discord, worker, web | Optional shared S3-compatible endpoint; omit for AWS S3                                                   |
-| `S3_FORCE_PATH_STYLE`         | discord, worker, web | Set to `true` when the storage provider requires path-style requests                                      |
-| `S3_REGION`                   | discord, worker, web | Object-storage region                                                                                     |
-| `S3_SECRET_ACCESS_KEY`        | discord, worker, web | Optional static secret; must be set with the access key                                                   |
-| `TRANSCRIPTION_CONCURRENCY`   | worker               | Simultaneous activation transcriptions (default: `4`)                                                     |
-| `PROCESSING_CONCURRENCY`      | worker               | Sessions processed concurrently by one worker (default: `2`)                                              |
-| `PROCESSING_MAX_ATTEMPTS`     | worker               | Maximum attempts for a session processing step before failure (default: `13`)                             |
-| `TRANSCRIPTION_MAX_ATTEMPTS`  | worker               | Maximum attempts for an activation transcription before failure (default: `12`)                           |
-| `AI_OUTAGE_MAX_HOLD_HOURS`    | worker               | How long work waits for an unreachable AI provider before it fails (default: `168`, 7 days)               |
-| `RECORDINGS_DIR`              | discord              | Where clips wait to be uploaded (default: `$TMPDIR/rainbot`); Compose mounts the `recordings` volume here |
+| Variable                         | Used by              | Description                                                                                                            |
+| -------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `EMPTY_CHANNEL_GRACE_SECONDS`    | discord              | Seconds the voice channel may stay empty before recording ends (default: `120`)                                        |
+| `S3_ACCESS_KEY_ID`               | discord, worker, web | Optional static access key; omit both credentials to use the AWS provider chain                                        |
+| `S3_BUCKET_ARTIFACT`             | discord, worker, web | Private bucket for durable transcripts and session ledgers                                                             |
+| `S3_BUCKET_AUDIO`                | discord, worker, web | Private, short-lived activation-audio bucket; web uses it for manual uploads                                           |
+| `S3_ENDPOINT`                    | discord, worker, web | Optional shared S3-compatible endpoint; omit for AWS S3                                                                |
+| `S3_FORCE_PATH_STYLE`            | discord, worker, web | Set to `true` when the storage provider requires path-style requests                                                   |
+| `S3_REGION`                      | discord, worker, web | Object-storage region                                                                                                  |
+| `S3_SECRET_ACCESS_KEY`           | discord, worker, web | Optional static secret; must be set with the access key                                                                |
+| `TRANSCRIPTION_CONCURRENCY`      | worker               | Simultaneous activation transcriptions (default: `4`)                                                                  |
+| `PROCESSING_CONCURRENCY`         | worker               | Sessions processed concurrently by one worker (default: `2`)                                                           |
+| `PROCESSING_MAX_ATTEMPTS`        | worker               | Maximum attempts for a session processing step before failure (default: `13`)                                          |
+| `TRANSCRIPTION_MAX_ATTEMPTS`     | worker               | Maximum attempts for an activation transcription before failure (default: `12`)                                        |
+| `AI_OUTAGE_MAX_HOLD_HOURS`       | worker               | How long work waits for an unreachable AI provider before it fails (default: `168`, 7 days)                            |
+| `AI_REQUEST_TIMEOUT_SECONDS`     | worker               | How long a background AI request waits for headers, or between pieces of its answer (default: `1800`, at most `10800`) |
+| `AI_CHAT_TIMEOUT_SECONDS`        | web, discord         | The same for Ask Libby, which someone is watching (default: `300`)                                                     |
+| `AI_DIARIZATION_TIMEOUT_SECONDS` | worker               | How long speaker detection may sit with no answer from its server (default: `14400`, at most `28800`)                  |
+| `RECORDINGS_DIR`                 | discord              | Where clips wait to be uploaded (default: `$TMPDIR/rainbot`); Compose mounts the `recordings` volume here              |
 
 Keep both buckets private. Transcript and session-ledger objects share the
 artifact bucket under separate session/run prefixes; recap and title stay in
@@ -329,6 +332,13 @@ notice saying why:
   minutes. Then one request tries; once the server takes it, the held work
   comes back 5 seconds apart, so the server is not met by the whole queue at
   once. The same `AI_OUTAGE_MAX_HOLD_HOURS` bound applies.
+- **A slow provider**: one that took the connection but sent no answer, or
+  stopped mid-answer, for `AI_REQUEST_TIMEOUT_SECONDS` (default 30 minutes),
+  such as a local model loading or reading a very long prompt. The work is
+  sent again a minute later without spending a retry, and shows the busy
+  notice. After 6 slow answers in a row (about three hours at the default)
+  each further one spends a retry, so a request that hangs the server still
+  fails in the end.
 
 A session that fails says Libby couldn't finish it. Only admins can retry
 failed work, from the session page's manage menu; members get no retry

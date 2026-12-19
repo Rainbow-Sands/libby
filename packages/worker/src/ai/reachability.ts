@@ -13,7 +13,8 @@ export const OUTAGE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504, 521,
 // one: a clip or prompt that crashes the server would otherwise be held
 // forever instead of spending its attempts. Nor is a slow response (undici's
 // headers or body timeout): a busy local GPU can take minutes over a long
-// clip while answering everything else.
+// clip while answering everything else. That is held as slow instead
+// (isSlowResponse in http.ts).
 const CONNECTION_ERROR_CODES = new Set([
   "ECONNREFUSED",
   "ENOTFOUND",

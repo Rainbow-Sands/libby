@@ -47,19 +47,24 @@ export class AiConfigurationError extends Error {
 // answering 429 is held the same way, with a busy reason (see busy.ts), and
 // `outageSince` is when it became busy. `job` is the job whose requests
 // failed: outages and busy periods are kept per provider and job, since
-// each job asks a different endpoint.
+// each job asks a different endpoint. A provider that was connected to but
+// took longer than its timeout (AI_REQUEST_TIMEOUT_SECONDS) to answer is
+// `slow`: up, working, just slower than the timeout. It is held with a busy
+// reason too, but with no shared state: the work tries again shortly, a few
+// times in a row at most (see outage.ts's slowHold).
 export class AiServiceUnavailableError extends AiConfigurationError {
   readonly job: AiHeldJob;
   readonly providerId: string;
   readonly baseUrl: string;
   readonly delaySeconds: number | null;
   readonly outageSince: Date | null;
+  readonly slow: boolean;
 
   constructor(
     reason: AiProviderWaitReason,
     message: string,
     target: { providerId: string; baseUrl: string; provider: string; model: string },
-    options?: ErrorOptions & { delaySeconds?: number; outageSince?: Date },
+    options?: ErrorOptions & { delaySeconds?: number; outageSince?: Date; slow?: boolean },
   ) {
     super(reason, message, target, options);
     this.name = "AiServiceUnavailableError";
@@ -68,5 +73,6 @@ export class AiServiceUnavailableError extends AiConfigurationError {
     this.baseUrl = target.baseUrl;
     this.delaySeconds = options?.delaySeconds ?? null;
     this.outageSince = options?.outageSince ?? null;
+    this.slow = options?.slow ?? false;
   }
 }

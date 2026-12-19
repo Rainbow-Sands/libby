@@ -55,6 +55,8 @@ conventions.
 - `ai/` — exported as `@rainbot/worker/ai` for the web app too: builds AI SDK
   models from the admin's providers (`models.ts`) and lists a provider's
   models (`discovery.ts`). Free of worker env so the web app can import it.
+  `http.ts` gives every request to a model server its timeout (`aiFetch`,
+  see "Slow providers"); use it for any new job that calls one.
 - `chat/` — exported as `@rainbot/worker/chat`: Ask Libby, shared by the web
   app's chat pane and the Discord bot. `loadCampaignChat` resolves the "chat"
   job's model and builds the system prompt (cast, sessions, world index,
@@ -282,7 +284,8 @@ world updates and recap links all wait this way.
 | Connection refused or reset, DNS failure (`ENOTFOUND`, `EAI_AGAIN`), unroutable host, connect timeout | outage                    |
 | 502, 503, 504, 521-524                                                                                | outage                    |
 | 429 Too Many Requests, sustained or with `Retry-After` (see "Busy providers")                         | busy hold                 |
-| 500, 408, 409, 425, a lone 429, a slow response (headers or body timeout)                             | ordinary retry            |
+| A slow response (no headers, or a gap in the body, for `AI_REQUEST_TIMEOUT_SECONDS`)                  | slow hold                 |
+| 500, 408, 409, 425, a lone 429                                                                        | ordinary retry            |
 | 501, 404, 405, 401, 403, model-blaming 400/422 (transcription)                                        | AI settings wait          |
 | Other 4xx                                                                                             | the clip or request fails |
 
@@ -346,6 +349,49 @@ provider and job, and the rules are pure functions
   provider became busy (`heldSince`). Held sessions show "On hold" with
   Libby's busy notice, and `listAiSettingsWaits` lists them with
   `cause: "busy"`. `listAiBusy` lists the providers; no page reads it yet.
+
+### Slow providers
+
+Node's fetch gives up after 5 minutes without response headers, or 5 minutes
+between pieces of the body, which a local model can spend loading or reading
+a long prompt. `ai/http.ts` sends every model request through an undici
+`Agent` whose headers and body timeouts are `aiRequestTimeoutSeconds`
+(`@rainbot/db`): `AI_REQUEST_TIMEOUT_SECONDS` (30 minutes) for background
+work, and `AI_CHAT_TIMEOUT_SECONDS` (5 minutes) for Ask Libby, which someone
+is watching. `languageModel` passes it to every AI SDK provider as `fetch`,
+and transcription calls `aiFetch()` itself. A new job that calls a model
+server should use `aiFetch()` too. Speaker detection streams its upload with
+`node:http`, so it sets the same limit as an idle timeout on the connection
+(`AI_DIARIZATION_TIMEOUT_SECONDS`, 4 hours, since the server says nothing
+until it has been through the whole recording) and reports it with
+`responseTimeoutError`. Voice memory keeps its own 60-second budget: it is
+optional and never spends an attempt. Streaming alone would not do: a server
+sends nothing before its first token, and a transcription is one request with
+no stream. The connect timeout stays at undici's 10
+seconds, so an unreachable server is still an outage.
+
+- A headers or body timeout (`isSlowResponse`) is a slow provider:
+  `AiServiceUnavailableError` with `slow` set and a busy reason
+  (`recaps_busy`, `transcription_busy`), so the session page shows the busy
+  notice. It records no outage or busy row; the work is sent again after
+  `SLOW_RETRY_SECONDS` (60) without spending an attempt.
+- That is a separate budget of `SLOW_HOLD_LIMIT` (6) slow holds in a row,
+  about three hours at the default timeout, counted in the job
+  (`slowHolds`, see `slowHold`). Any other outcome drops the count. Past it, a
+  slow answer is an ordinary failure that spends an attempt, so a request
+  that hangs the server still fails in the end. Speaker detection, whose
+  tries can each take hours, is held only twice
+  (`SPEAKER_DETECTION_SLOW_HOLD_LIMIT`).
+- Queues whose jobs call a model expire after `AI_JOB_EXPIRY_SECONDS`, a
+  day, the most pg-boss allows, and send heartbeats every minute, so a worker
+  that dies is still noticed in minutes. The timeouts are capped to fit in it
+  (`AI_REQUEST_TIMEOUT_SECONDS` at 3 hours, since a run step makes three
+  calls; `AI_DIARIZATION_TIMEOUT_SECONDS` at 8 hours), so a call still in
+  progress is never expired under its job. A larger value stops the service
+  at startup.
+- A run's slow holds count one stage's: a stage that completes starts the
+  next stage's count again. A stream that stalls after its headers counts as
+  an answer, so it still ends an outage or busy period.
 
 The worker needs `SECRETS_KEY` to decrypt
 provider API keys.

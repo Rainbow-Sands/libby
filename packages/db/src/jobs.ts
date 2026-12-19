@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { PgBoss, fromDrizzle, type DrizzleTransactionLike, type Queue } from "pg-boss";
+import { AI_JOB_EXPIRY_SECONDS } from "./ai-timeouts.ts";
 import { pgConnectionString } from "./connection.ts";
 
 export const JOB_QUEUES = {
@@ -18,6 +19,9 @@ export const JOB_QUEUES = {
 export interface DetectSpeakersJob {
   sessionId: string;
   runId: string;
+  // How many times in a row this work was held for a slow provider (see the
+  // worker's outage.ts, slowHold). Absent when it was not.
+  slowHolds?: number;
 }
 
 export interface TranscribeSegmentJob {
@@ -25,6 +29,9 @@ export interface TranscribeSegmentJob {
   sessionId: string;
   runId: string;
   segmentId: string;
+  // How many times in a row this work was held for a slow provider (see the
+  // worker's outage.ts, slowHold). Absent when it was not.
+  slowHolds?: number;
 }
 
 export interface AdvanceProcessingRunJob {
@@ -32,6 +39,9 @@ export interface AdvanceProcessingRunJob {
   // Set on the one job per run that posts the recap link, so it gets its own
   // retries and its dead letter marks only the notification failed.
   notice?: "ready";
+  // How many times in a row this work was held for a slow provider (see the
+  // worker's outage.ts, slowHold). Absent when it was not.
+  slowHolds?: number;
 }
 
 export interface BackfillCampaignRecapsJob {
@@ -40,10 +50,16 @@ export interface BackfillCampaignRecapsJob {
 
 export interface UpdateCampaignWorldJob {
   campaignId: string;
+  // How many times in a row this work was held for a slow provider (see the
+  // worker's outage.ts, slowHold). Absent when it was not.
+  slowHolds?: number;
 }
 
 export interface LinkCampaignRecapsJob {
   campaignId: string;
+  // How many times in a row this work was held for a slow provider (see the
+  // worker's outage.ts, slowHold). Absent when it was not.
+  slowHolds?: number;
 }
 
 interface StartJobQueueOptions {
@@ -75,7 +91,7 @@ export const TRANSCRIPTION_QUEUE_OPTIONS = {
   retryDelay: 5,
   retryBackoff: true,
   retryDelayMax: 300,
-  expireInSeconds: 24 * 60 * 60,
+  expireInSeconds: AI_JOB_EXPIRY_SECONDS,
   heartbeatSeconds: 60,
   deadLetter: JOB_QUEUES.transcribeSegmentDead,
   notify: true,
@@ -89,7 +105,7 @@ export const PROCESSING_QUEUE_OPTIONS = {
   retryDelay: 5,
   retryBackoff: true,
   retryDelayMax: 300,
-  expireInSeconds: 24 * 60 * 60,
+  expireInSeconds: AI_JOB_EXPIRY_SECONDS,
   heartbeatSeconds: 60,
   deadLetter: JOB_QUEUES.advanceProcessingRunDead,
   notify: true,
@@ -107,30 +123,37 @@ const BACKFILL_QUEUE_OPTIONS = {
 
 // World updates for a campaign must run one session at a time, oldest first,
 // so the queue is "stately" per campaign like the recap backfill. Each job
-// applies one session and re-enqueues itself while sessions remain.
+// applies one session and re-enqueues itself while sessions remain. Its one
+// model call can take as long as AI_REQUEST_TIMEOUT_SECONDS to start
+// answering, so it expires as late as the processing queues; a worker that
+// dies mid-call is noticed by its missed heartbeats instead.
 const WORLD_QUEUE_OPTIONS = {
   retryLimit: 3,
   retryDelay: 30,
   retryBackoff: true,
-  expireInSeconds: 30 * 60,
+  expireInSeconds: AI_JOB_EXPIRY_SECONDS,
+  heartbeatSeconds: 60,
 } as const satisfies QueueDefinition;
 
 // Recap linking also runs one session at a time per campaign, re-enqueueing
-// itself while recaps remain unlinked.
+// itself while recaps remain unlinked. Like world updates, it waits on one
+// long model call.
 const LINK_QUEUE_OPTIONS = {
   retryLimit: 3,
   retryDelay: 30,
   retryBackoff: true,
-  expireInSeconds: 15 * 60,
+  expireInSeconds: AI_JOB_EXPIRY_SECONDS,
+  heartbeatSeconds: 60,
 } as const satisfies QueueDefinition;
 
 // Speaker detection reads a whole room recording, which can take a long time
-// on a long session, so it gets few attempts and a long expiry.
+// on a long session, so it gets few attempts and pg-boss's longest expiry,
+// which AI_DIARIZATION_TIMEOUT_SECONDS is bounded to fit in.
 const DETECT_SPEAKERS_QUEUE_OPTIONS = {
   retryLimit: 2,
   retryDelay: 60,
   retryBackoff: true,
-  expireInSeconds: 12 * 60 * 60,
+  expireInSeconds: AI_JOB_EXPIRY_SECONDS,
   heartbeatSeconds: 60,
   deadLetter: JOB_QUEUES.detectSpeakersDead,
   notify: true,

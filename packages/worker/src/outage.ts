@@ -1,5 +1,6 @@
 import {
   aiHeldJob,
+  aiRequestTimeoutSeconds,
   beginAiOutage,
   claimAiOutageProbe,
   endAiOutage,
@@ -7,6 +8,7 @@ import {
   isAiBusyWait,
   markAiOutageAnswered,
   type AiHeldJob,
+  type AiBusyWaitReason,
   type AiOutageWaitReason,
   type ResolvedAiModel,
 } from "@rainbot/db";
@@ -90,6 +92,36 @@ export function unreachable(
   return new AiServiceUnavailableError(reason, message, outageTarget(target), { cause });
 }
 
+// How long work waits after a request timed out on a slow provider before
+// it sends it again. Short: the provider was working, only slower than the
+// timeout, and the wait already lasted that long.
+export const SLOW_RETRY_SECONDS = 60;
+// How many times in a row work is held for a slow provider before a slow
+// answer counts as an ordinary failure again: about three hours at the
+// default timeout. A request that hangs the server, rather than one that is
+// merely long, then spends its attempts and fails instead of being sent again
+// for a week.
+export const SLOW_HOLD_LIMIT = 6;
+
+// Builds the error for a request the provider was too slow to answer within
+// AI_REQUEST_TIMEOUT_SECONDS (undici's headers or body timeout). The work is
+// held and sent again, spending no attempt, up to SLOW_HOLD_LIMIT times in a
+// row (slowHold).
+export function tooSlow(
+  reason: AiBusyWaitReason,
+  target: ResolvedAiModel,
+  message: string,
+  cause: unknown,
+  timeoutSeconds = aiRequestTimeoutSeconds(),
+): AiServiceUnavailableError {
+  return new AiServiceUnavailableError(
+    reason,
+    `${message}: no answer within ${formatDuration(timeoutSeconds * 1000)}`,
+    outageTarget(target),
+    { cause, slow: true, delaySeconds: SLOW_RETRY_SECONDS },
+  );
+}
+
 // The address a probe for this work asks: the same endpoint its requests
 // use, so a gateway that serves other paths cannot pass for the service.
 function probeUrl(target: ResolvedAiModel, reason: AiOutageWaitReason): string | null {
@@ -167,12 +199,44 @@ export async function aiServiceAnswered(target: ResolvedAiModel, job: AiHeldJob)
   }
 }
 
+// Whether work that failed may be held for a slow provider again: the
+// failure to handle and, when it is held, the slowHolds its next job carries.
+// Past SLOW_HOLD_LIMIT holds in a row, the slow answer becomes an ordinary
+// error that spends an attempt. Any other failure is returned as it is, and
+// its next job carries no count, so the count is of holds in a row.
+export function slowHold(
+  failure: Error,
+  held = 0,
+  limit = SLOW_HOLD_LIMIT,
+): { failure: Error; slowHolds: number | undefined } {
+  if (!(failure instanceof AiServiceUnavailableError) || !failure.slow) {
+    return { failure, slowHolds: undefined };
+  }
+  if (held >= limit) {
+    return {
+      failure: new Error(`${failure.message} (${held + 1} times in a row)`, { cause: failure }),
+      slowHolds: held,
+    };
+  }
+  return { failure, slowHolds: held + 1 };
+}
+
 // How long held work waits before it looks again, and since when the
 // provider has been down. A request that just found the provider unreachable
-// records the outage, which the first job to see it logs.
+// records the outage, which the first job to see it logs. A slow provider has
+// no outage: slowHold bounds its holds, so it reports one starting now, which
+// heldTooLong never gives up on.
 export async function holdForOutage(
   failure: AiServiceUnavailableError,
 ): Promise<{ delaySeconds: number; outageSince: Date }> {
+  if (failure.slow) {
+    console.warn(
+      `[worker] provider "${failure.provider}" (${failure.baseUrl}) is slow to answer for ` +
+        `model "${failure.model}"; trying again in ${SLOW_RETRY_SECONDS}s without spending an attempt ` +
+        `(if it needs longer, raise its timeout; see ai-timeouts.ts): ${failure.message}`,
+    );
+    return { delaySeconds: failure.delaySeconds ?? SLOW_RETRY_SECONDS, outageSince: new Date() };
+  }
   if (failure.delaySeconds !== null && failure.outageSince) {
     return { delaySeconds: failure.delaySeconds, outageSince: failure.outageSince };
   }
