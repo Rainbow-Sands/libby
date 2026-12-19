@@ -59,6 +59,12 @@ pnpm workspace; packages depend on each other via `workspace:*`.
   The web app uses `pnpm --filter @rainbot/web check` (svelte-check) instead.
 - **Typecheck everything:** `pnpm typecheck` (runs each package's `typecheck`
   script; CI runs this too).
+- **Check migrations:** `pnpm check:migrations` (CI runs this too) fails when
+  two migrations share a number or a parent snapshot, the snapshot chain or
+  `_journal.json` no longer matches the SQL files, or `schema.ts` changed
+  without a migration. It needs no database. When a parallel PR merged a
+  migration first, drop yours (SQL, snapshot, journal entry), rebase, and run
+  `db:generate` again. See `packages/db/AGENTS.md`.
 - Match the surrounding code style; strict TS is on across the workspace.
 
 ## Common commands
@@ -71,6 +77,7 @@ pnpm --filter @rainbot/worker dev
 pnpm --filter @rainbot/web dev
 pnpm --filter @rainbot/db db:generate # after editing schema.ts
 pnpm --filter @rainbot/db db:migrate
+pnpm check:migrations                 # migration clashes and schema drift
 ```
 
 ## Environment
