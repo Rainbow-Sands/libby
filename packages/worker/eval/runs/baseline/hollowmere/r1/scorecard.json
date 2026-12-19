@@ -143,13 +143,9 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "56/62 (62 proposed)",
+      "value": "60/62 (62 proposed)",
       "details": [
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
         "recap: \"keeper of the lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better",
-        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
         "openThreads.1: \"The keeper of the lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better"
       ]
     }

@@ -145,15 +145,8 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "58/64 (64 proposed)",
-      "details": [
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better"
-      ]
+      "value": "64/64 (64 proposed)",
+      "details": []
     }
   ]
 }

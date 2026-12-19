@@ -152,7 +152,16 @@ function folded(words: string[]): string[] {
   return words.map((word) => (word.length > 3 ? word.replace(/(es|s)$/, "") : word));
 }
 
-export function nameScore(phrase: string, names: string[]): number {
+//
+// With { owned: true }, words naming an owner don't name the thing owned:
+// "Venn" is inside "Venn's cellar", but it names Venn, not the cellar. A
+// phrase then matches such a name's words only when it has one of the words
+// after the last possessive ("cellar", "Venn's cellar").
+export function nameScore(
+  phrase: string,
+  names: string[],
+  { owned = false }: { owned?: boolean } = {},
+): number {
   const key = folded(nameKey(phrase).split(" ").filter(Boolean)).join(" ");
   if (!key) return 0;
   if (names.some((name) => folded(nameKey(name).split(" ").filter(Boolean)).join(" ") === key)) {
@@ -161,10 +170,21 @@ export function nameScore(phrase: string, names: string[]): number {
   const words = folded(nameWords(phrase));
   return names.some((name) => {
     const own = folded(nameWords(name));
-    return words.every((word) => own.includes(word));
+    if (!words.every((word) => own.includes(word))) return false;
+    if (!owned) return true;
+    const head = ownedWords(name);
+    return head === null || words.some((word) => head.includes(word));
   })
     ? 1
     : 0;
+}
+
+// The words after a name's last possessive ("cellar" in "Venn's cellar"),
+// or null when it has none.
+function ownedWords(name: string): string[] | null {
+  const parts = name.split(/['\u2019]s\b/i);
+  if (parts.length < 2) return null;
+  return folded(nameWords(parts[parts.length - 1]));
 }
 
 export function wordCount(markdown: string): number {
@@ -744,6 +764,8 @@ function pageNameList(page: WorldPageSummary): string[] {
 // references, or words inside one, with no other page naming it as well. So
 // "the archivist" (Oriel Thane's reference) linked to the quest "The Missing
 // Archivist" is wrong, and so is a phrase two pages answer to equally.
+// A page named for its owner is no rival to the owner: "Venn" linked to
+// Magister Venn is right even beside a page called "Venn's cellar".
 export function checkLinks(output: PipelineOutput): CheckResult {
   const label = "Recap link precision";
   if (output.links === null || output.worldAfter === null) {
@@ -755,7 +777,9 @@ export function checkLinks(output: PipelineOutput): CheckResult {
     const target = pages.find((page) => page.slug === link.slug);
     const score = target ? nameScore(link.phrase, pageNameList(target)) : 0;
     const rival = pages.find(
-      (page) => page.slug !== link.slug && nameScore(link.phrase, pageNameList(page)) >= score,
+      (page) =>
+        page.slug !== link.slug &&
+        nameScore(link.phrase, pageNameList(page), { owned: true }) >= score,
     );
     if (score === 0) wrong.push(`${link.field}: "${link.phrase}" → ${link.slug}`);
     else if (rival) {
