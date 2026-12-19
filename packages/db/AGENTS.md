@@ -147,7 +147,10 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   page kept, and undo moves them back.
 - `world_edits` records each applied hand edit with a snapshot of every row
   it touched. Undo restores the snapshot and is refused once a world update
-  or a later edit has written. World updates and edits take the same
+  or a later edit has written. `world_edits.pages` keeps what the edit did to
+  each page it touched (`worldEditPageRecords`); a page's history lists the
+  edit, and its undo, from it beside the session revisions, naming the member
+  (`worldPageEditEntries`). Edits from before it was added have none. World updates and edits take the same
   per-campaign advisory lock. `world_corrections` holds the "Libby will
   remember" notes; ledger, recap and world update prompts include the active
   ones, so a rebuilt world follows them too.

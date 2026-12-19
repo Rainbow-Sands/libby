@@ -324,6 +324,8 @@ export {
   type WorldEditPreview,
   type WorldEditRecapPreview,
   type WorldEditRow,
+  type WorldEditPageRecord,
+  type WorldPageEditEntry,
 } from "./world-edits.ts";
 export { formatRecapFields, type RecapChange } from "./recap-edits.ts";
 export {

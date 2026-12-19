@@ -53,7 +53,7 @@
     return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
   }
 
-  function historyNote(entry: PageData["page"]["history"][number]): string {
+  function historyNote(entry: HistoryEntry): string {
     const parts: string[] = [];
     if (entry.created) parts.push("Created");
     if (!entry.created || entry.factsAdded > 1) {
@@ -64,6 +64,20 @@
     if (entry.factsSuperseded > 0) parts.push(`${entry.factsSuperseded} superseded`);
     return parts.join(", ") || "Updated";
   }
+
+  type HistoryEntry = PageData["page"]["history"][number];
+  type EditEntry = PageData["page"]["edits"][number];
+
+  // Session revisions and hand edits in one list, in the order they happened.
+  const timeline = $derived(
+    [
+      ...detail.history.map((entry) => ({ at: entry.startedAt, revision: entry, edit: null })),
+      ...detail.edits.map((entry) => ({ at: entry.at, revision: null, edit: entry })),
+    ].toSorted((a, b) => a.at.getTime() - b.at.getTime()) as (
+      | { at: Date; revision: HistoryEntry; edit: null }
+      | { at: Date; revision: null; edit: EditEntry }
+    )[],
+  );
 
   function submitOnChange(event: Event) {
     (event.currentTarget as HTMLSelectElement).form?.requestSubmit();
@@ -292,20 +306,31 @@
           </div>
         {/if}
 
-        {#if detail.history.length}
+        {#if timeline.length}
           <div class="box">
             <h4>Page history</h4>
             <ol class="history">
-              {#each detail.history as entry (entry.sessionId)}
-                {@const current = entry.sessionId === detail.revisionSessionId}
-                <li class:current>
-                  <a
-                    class="n"
-                    href={worldPageHref(data.campaign.id, detail.slug, entry.sessionId)}
-                    title={sessionLabel(entry.sessionId)}>{shortSession(entry.sessionId)}</a
-                  >
-                  <span>{historyNote(entry)}{#if current && data.asOf}&nbsp;· viewing{/if}</span>
-                </li>
+              {#each timeline as item (item.edit ? `${item.edit.editId}:${item.edit.action}` : item.revision.sessionId)}
+                {#if item.revision}
+                  {@const entry = item.revision}
+                  {@const current = entry.sessionId === detail.revisionSessionId}
+                  <li class:current>
+                    <a
+                      class="n"
+                      href={worldPageHref(data.campaign.id, detail.slug, entry.sessionId)}
+                      title={sessionLabel(entry.sessionId)}>{shortSession(entry.sessionId)}</a
+                    >
+                    <span>{historyNote(entry)}{#if current && data.asOf}&nbsp;· viewing{/if}</span>
+                  </li>
+                {:else if item.edit}
+                  {@const entry = item.edit}
+                  <li class="edit">
+                    <time class="n" datetime={entry.at.toISOString()}
+                      >{entry.action === "undone" ? "Undo" : "Edit"}</time
+                    >
+                    <span>{entry.text}</span>
+                  </li>
+                {/if}
               {/each}
             </ol>
           </div>
@@ -593,7 +618,7 @@
   }
   .history li {
     display: grid;
-    grid-template-columns: 2.2rem 1fr;
+    grid-template-columns: 3.1rem 1fr;
     gap: 0.4rem;
   }
   .history .n {

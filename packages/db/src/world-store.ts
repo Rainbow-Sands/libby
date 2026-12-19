@@ -12,12 +12,16 @@ import {
   lte,
   sql,
 } from "drizzle-orm";
+import { alias as aliasTable } from "drizzle-orm/pg-core";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { CampaignCastMember } from "./queries.ts";
 import {
   sessionArtifacts,
   sessions,
+  users,
+  worldCorrections,
+  worldEdits,
   worldPageAvatars,
   worldRecapLinkRuns,
   worldRecapLinks,
@@ -28,6 +32,11 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import type { RecapSections } from "./session-notes.ts";
+import {
+  worldPageEditEntries,
+  type WorldEditPageRecord,
+  type WorldPageEditEntry,
+} from "./world-edits.ts";
 import { nameKey, type MentionSentence } from "./world-links.ts";
 import {
   PERSON_KINDS,
@@ -499,6 +508,8 @@ export interface WorldPageDetail {
   isSnapshot: boolean;
   laterFacts: number;
   history: WorldPageRevisionSummary[];
+  // Hand edits applied through Ask Libby, and their undos, oldest first.
+  edits: WorldPageEditEntry[];
   related: WorldPageLink[];
   carries: WorldPageLink[];
   moments: (WorldMoment & { sessionId: string; sessionTitle: string | null })[];
@@ -548,8 +559,37 @@ export async function getWorldPage(
         ),
       )
       .orderBy(desc(sessions.startedAt), asc(worldRecapLinks.position));
+  // Hand edits that touched this page, by whom, and whether they were undone.
+  const undoer = aliasTable(users, "undoer");
+  const readEdits = () =>
+    db
+      .select({
+        editId: worldEdits.id,
+        createdAt: worldEdits.createdAt,
+        appliedBy: users.username,
+        undoneAt: worldEdits.undoneAt,
+        undoneBy: undoer.username,
+        remembered: sql<boolean>`exists (select 1 from ${worldCorrections} where ${worldCorrections.editId} = ${worldEdits.id})`,
+        record: sql<WorldEditPageRecord>`jsonb_path_query_first(
+            ${worldEdits.pages},
+            '$[*] ? (@.pageId == $page)',
+            jsonb_build_object('page', ${worldPages.id}::text)
+          )`,
+      })
+      .from(worldEdits)
+      .innerJoin(
+        worldPages,
+        and(
+          thisPage,
+          sql`${worldEdits.pages} @> jsonb_build_array(jsonb_build_object('pageId', ${worldPages.id}::text))`,
+        ),
+      )
+      .leftJoin(users, eq(worldEdits.userId, users.id))
+      .leftJoin(undoer, eq(worldEdits.undoneByUserId, undoer.id))
+      .where(eq(worldEdits.campaignId, campaignId))
+      .orderBy(asc(worldEdits.createdAt));
   // Everything is read at once.
-  const [[page], revisions, [shown], moments, world, mentionRows] = await Promise.all([
+  const [[page], revisions, [shown], moments, world, mentionRows, editRows] = await Promise.all([
     db.select().from(worldPages).where(thisPage).limit(1),
     // Every revision is listed in the history, but only the one shown is
     // read in full; the rest are summarized by Postgres.
@@ -594,6 +634,7 @@ export async function getWorldPage(
       .orderBy(desc(sessions.startedAt), asc(worldPageMoments.position)),
     knownWorld ?? getWorldSummary(campaignId, bound ? { through: bound } : {}),
     readMentions(),
+    readEdits(),
   ]);
   if (!page) return null;
   const visible = bound ? revisions.filter((revision) => revision.startedAt <= bound) : revisions;
@@ -676,6 +717,7 @@ export async function getWorldPage(
     isSnapshot,
     laterFacts,
     history,
+    edits: worldPageEditEntries(editRows),
     related: [...related.values()].toSorted((a, b) => a.name.localeCompare(b.name)),
     carries,
     moments: moments.map((row) => ({

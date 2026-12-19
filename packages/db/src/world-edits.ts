@@ -730,3 +730,160 @@ export function worldEditProposalRefusal(
   }
   return null;
 }
+
+// What an applied edit did to one page, kept on the edit so the page's
+// history can say so long after the preview is gone. Pages are named by id,
+// since a rename or merge changes their slug.
+export interface WorldEditPageRecord {
+  pageId: string;
+  change: "new" | "edited" | "removed";
+  // For a removed page, the name of the page it was folded into.
+  mergedInto: string | null;
+  // Names of the pages this edit folded into this one.
+  merged: string[];
+  rows: WorldEditRow[];
+}
+
+// The pages an applied edit touched and what it did to each, from its plan
+// and preview. ids maps every page's slug, old and new, to its row id.
+export function worldEditPageRecords(
+  planned: PlannedEdit,
+  preview: WorldEditPreview,
+  ids: Map<string, string>,
+): WorldEditPageRecord[] {
+  const mergedInto = new Map(
+    planned.pages.flatMap((candidate) =>
+      candidate.removed && candidate.mergedInto
+        ? [[candidate.slug, candidate.mergedInto] as const]
+        : [],
+    ),
+  );
+  return preview.pages.flatMap((touched) => {
+    const pageId = ids.get(touched.slug);
+    if (!pageId) return [];
+    return [
+      {
+        pageId,
+        change: touched.change,
+        mergedInto: touched.mergedInto,
+        merged: preview.pages
+          .filter(
+            (other) => other.change === "removed" && mergedInto.get(other.slug) === touched.slug,
+          )
+          .map((other) => other.name),
+        rows: touched.rows,
+      },
+    ];
+  });
+}
+
+const plural = (count: number, one: string, many = `${one}s`) =>
+  `${count} ${count === 1 ? one : many}`;
+
+// What an edit did to a page, as what the member did, such as "renamed Marla
+// Ven to Marla Venn, changed 1 fact".
+export function describeWorldEditPage(
+  record: Pick<WorldEditPageRecord, "change" | "mergedInto" | "merged" | "rows">,
+  remembered: boolean,
+): string {
+  const parts: string[] = [];
+  if (record.change === "new") parts.push("created this page");
+  if (record.change === "removed") {
+    parts.push(
+      record.mergedInto ? `merged this page into ${record.mergedInto}` : "removed this page",
+    );
+  }
+  for (const name of record.merged) parts.push(`merged ${name} into this page`);
+  if (record.change === "edited") {
+    for (const row of record.rows) {
+      const was = row.removed[0];
+      const now = row.added[0];
+      switch (row.label) {
+        case "Name":
+          parts.push(was && now ? `renamed ${was} to ${now}` : `renamed to ${now ?? "nothing"}`);
+          break;
+        case "Kind":
+          parts.push(`changed the kind to ${now}`);
+          break;
+        case "Status":
+          parts.push(now ? `set the status to ${now}` : "cleared the status");
+          break;
+        case "Holder":
+          parts.push(now ? `set the holder to ${now}` : "cleared the holder");
+          break;
+        case "Summary":
+          parts.push("rewrote the summary");
+          break;
+        case "Other names":
+          {
+            // A merged page's name comes along with it, which "merged" says.
+            const added = row.added.filter((name) => !record.merged.includes(name));
+            if (added.length) parts.push(`added ${added.join(", ")} as another name`);
+          }
+          if (row.removed.length) parts.push(`removed ${row.removed.join(", ")} as a name`);
+          break;
+        case "Facts": {
+          // A fact reworded shows as one removed and one added.
+          const changed = Math.min(row.added.length, row.removed.length);
+          const added = row.added.length - changed;
+          const removed = row.removed.length - changed;
+          if (changed) parts.push(`changed ${plural(changed, "fact")}`);
+          if (added) parts.push(`added ${plural(added, "fact")}`);
+          if (removed) parts.push(`removed ${plural(removed, "fact")}`);
+          break;
+        }
+      }
+    }
+  }
+  if (remembered) parts.push("added a note for Libby to remember");
+  return parts.join(", ") || "corrected this page";
+}
+
+// One line in a page's history for a hand edit: when it was applied, and
+// again when it was undone.
+export interface WorldPageEditEntry {
+  editId: string;
+  action: "applied" | "undone";
+  at: Date;
+  // The member's display name, or null if they have since left Libby.
+  by: string | null;
+  // The line as the history shows it, such as "Lyra renamed Marla Ven to
+  // Marla Venn" or "Lyra undid the edit that renamed Marla Ven to Marla Venn".
+  text: string;
+}
+
+export interface WorldPageEditRow {
+  editId: string;
+  createdAt: Date;
+  appliedBy: string | null;
+  undoneAt: Date | null;
+  undoneBy: string | null;
+  remembered: boolean;
+  record: WorldEditPageRecord;
+}
+
+// The history entries hand edits left on a page, oldest first.
+export function worldPageEditEntries(rows: WorldPageEditRow[]): WorldPageEditEntry[] {
+  const entries = rows.flatMap((row): WorldPageEditEntry[] => {
+    const note = describeWorldEditPage(row.record, row.remembered);
+    const applied: WorldPageEditEntry = {
+      editId: row.editId,
+      action: "applied",
+      at: row.createdAt,
+      by: row.appliedBy,
+      text: `${row.appliedBy ?? "A former member"} ${note}`,
+    };
+    if (!row.undoneAt) return [applied];
+    return [
+      applied,
+      {
+        editId: row.editId,
+        action: "undone",
+        at: row.undoneAt,
+        by: row.undoneBy,
+        text: `${row.undoneBy ?? "A former member"} undid the edit that ${note}`,
+      },
+    ];
+  });
+  return entries.toSorted((a, b) => a.at.getTime() - b.at.getTime());
+}
