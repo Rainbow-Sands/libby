@@ -10,7 +10,6 @@ import {
   isNull,
   lt,
   lte,
-  ne,
   sql,
 } from "drizzle-orm";
 import type { SessionArtifactRef } from "./artifacts.ts";
@@ -574,11 +573,11 @@ function characterOwner(name: string, cast: CampaignCastMember[]): string | null
   return cast.find((member) => nameKey(member.characterName) === key)?.userId ?? null;
 }
 
-// The newest time a campaign's world update settled (done, skipped or
-// failed), as Postgres prints it. Updates settle one at a time, oldest session
-// first, so it only moves back when a deleted session takes its update out of
-// the world. Pending rows are left out: they write nothing, and a failed
-// attempt or a wait restamps them.
+// The newest time one of a campaign's world updates was applied (done), as
+// Postgres prints it. Updates are applied one at a time, oldest session first,
+// so it only moves back when a deleted session takes its update out of the
+// world. Other rows are left out: they write nothing to the world, and a wait,
+// a failed attempt or an admin's retry restamps them.
 export async function worldVersion(
   queryable: typeof db | DatabaseTransaction,
   campaignId: string,
@@ -586,7 +585,7 @@ export async function worldVersion(
   const [row] = await queryable
     .select({ at: sql<string | null>`max(${worldUpdates.updatedAt})::text` })
     .from(worldUpdates)
-    .where(and(eq(worldUpdates.campaignId, campaignId), ne(worldUpdates.status, "pending")));
+    .where(and(eq(worldUpdates.campaignId, campaignId), eq(worldUpdates.status, "done")));
   return row?.at ?? null;
 }
 
@@ -620,16 +619,16 @@ export async function recordWorldUpdate(
     if (!session) return "stale";
     if (await settledWorldUpdate(tx, sessionId)) return "settled";
     if ((await worldVersion(tx, campaignId)) !== basedOn) return "stale";
+    await tx
+      .insert(worldUpdates)
+      .values({ sessionId, campaignId, status: "pending" })
+      .onConflictDoNothing();
     const [earlier] = await tx
       .select({ id: sessions.id })
       .from(sessions)
       .where(and(eligibleForWorld(campaignId), lt(sessions.startedAt, sessionStartedAt(sessionId))))
       .limit(1);
     if (earlier) return "earlier";
-    await tx
-      .insert(worldUpdates)
-      .values({ sessionId, campaignId, status: "pending" })
-      .onConflictDoNothing();
 
     const existing = await getWorldState(campaignId, {}, tx);
     const pageIds = new Map(existing.map((page) => [page.slug, page.id]));

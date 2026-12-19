@@ -87,12 +87,13 @@ export interface WorldEditSnapshot {
     writtenHash: string;
   }[];
   createdPageIds: string[];
-  // The campaign's newest settled world update time when the edit was
-  // applied, read from the same column it is compared with so clocks never mix.
+  // The campaign's newest applied world update time (worldVersion) when the
+  // edit was applied, read from the same column it is compared with so clocks
+  // never mix.
   worldUpdatedAt: string | null;
 }
 
-// The newest time a world update settled; see worldVersion.
+// The newest time a world update was applied; see worldVersion.
 function latestWorldUpdate(tx: DatabaseTransaction, campaignId: string): Promise<string | null> {
   return worldVersion(tx, campaignId);
 }

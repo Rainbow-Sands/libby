@@ -133,7 +133,7 @@ update, then re-enqueues itself until none remain:
 - `recordWorldUpdate` recomputes the plan with `planWorldUpdate` inside its
   transaction and writes new immutable page revisions, so redelivery is safe.
   It takes the world version `nextWorldStep` read (`worldVersion`, the newest
-  settled update time) and returns `stale`, writing nothing, when deleting a
+  applied update time) and returns `stale`, writing nothing, when deleting a
   session took the world back since, or the session itself is gone; the job
   then starts again without spending an attempt.
 - A session without a ledger stops the chain when it still needs a recap

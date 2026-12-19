@@ -16,6 +16,7 @@ import {
   recordWorldUpdateFailure,
   retryWorldUpdate,
   waitWorldUpdate,
+  worldVersion,
 } from "./world-store.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import { createCampaign, jobs } from "./testing/fixtures.ts";
@@ -33,6 +34,12 @@ const recap: RecapSections = {
   rulings: [],
 };
 const noRecap = { epicMoments: [], openThreads: [], newFaces: [] };
+
+// Writes a session's update as the worker does, from the world as it stands.
+async function record(sessionId: string, update: WorldUpdate) {
+  const version = await worldVersion(db, campaignId);
+  return recordWorldUpdate(campaignId, sessionId, update, noRecap, [], version);
+}
 
 function introduces(name: string): WorldUpdate {
   return {
@@ -88,9 +95,7 @@ beforeEach(async () => {
   await finishedSession(campaignId, "s1", "2026-12-01 20:00:00.123456");
   await finishedSession(campaignId, "s2", "2026-12-08 20:00:00.654321");
   await finishedSession(campaignId, "s3", "2026-12-15 20:00:00");
-  expect(await recordWorldUpdate(campaignId, "s1", introduces("Madam Eva"), noRecap, [])).toBe(
-    true,
-  );
+  expect(await record("s1", introduces("Madam Eva"))).toBe("recorded");
 });
 
 async function failS2() {
@@ -141,7 +146,7 @@ describe("listFailedWorldUpdates", () => {
 
   it("says when later sessions have already built on the world", async () => {
     await failS2();
-    expect(await recordWorldUpdate(campaignId, "s3", introduces("Ireena"), noRecap, [])).toBe(true);
+    expect(await record("s3", introduces("Ireena"))).toBe("recorded");
 
     expect(await listFailedWorldUpdates()).toMatchObject([
       { sessionId: "s2", retry: "later-sessions" },
@@ -183,9 +188,9 @@ describe("retryWorldUpdate", () => {
     await failS2();
     await retryWorldUpdate("s2");
 
-    expect(await recordWorldUpdate(campaignId, "s2", introduces("Ireena"), noRecap, [])).toBe(true);
+    expect(await record("s2", introduces("Ireena"))).toBe("recorded");
     expect(await nextWorldStep(campaignId)).toMatchObject({ sessionId: "s3" });
-    expect(await recordWorldUpdate(campaignId, "s3", introduces("Strahd"), noRecap, [])).toBe(true);
+    expect(await record("s3", introduces("Strahd"))).toBe("recorded");
 
     expect(names(await getWorldSummary(campaignId)).toSorted()).toEqual([
       "Ireena",
@@ -213,7 +218,7 @@ describe("retryWorldUpdate", () => {
 
   it("refuses once a later session has been applied, and changes nothing", async () => {
     await failS2();
-    await recordWorldUpdate(campaignId, "s3", introduces("Ireena"), noRecap, []);
+    await record("s3", introduces("Ireena"));
 
     expect(await retryWorldUpdate("s2")).toEqual({ kind: "later-sessions" });
     expect(await worldUpdate("s2")).toMatchObject({ status: "failed", error: "model fell over" });
@@ -294,9 +299,7 @@ describe("recordWorldUpdate after a retry", () => {
     // s3's update was being written by the chain when the admin retried s2.
     await retryWorldUpdate("s2");
 
-    expect(await recordWorldUpdate(campaignId, "s3", introduces("Strahd"), noRecap, [])).toBe(
-      false,
-    );
+    expect(await record("s3", introduces("Strahd"))).toBe("earlier");
 
     expect(await worldUpdate("s3")).toMatchObject({ status: "pending" });
     expect(names(await getWorldSummary(campaignId))).toEqual(["Madam Eva"]);
@@ -308,10 +311,10 @@ describe("recordWorldUpdate after a retry", () => {
     // chain moved past it.
     await waitWorldUpdate(campaignId, "s2", "recaps_no_model", "No model.");
     await db.update(sessions).set({ status: "summarizing" }).where(eq(sessions.id, "s2"));
-    expect(await recordWorldUpdate(campaignId, "s3", introduces("Strahd"), noRecap, [])).toBe(true);
+    expect(await record("s3", introduces("Strahd"))).toBe("recorded");
     await db.update(sessions).set({ status: "done" }).where(eq(sessions.id, "s2"));
 
     await finishedSession(campaignId, "s4", "2026-12-22 20:00:00");
-    expect(await recordWorldUpdate(campaignId, "s4", introduces("Ireena"), noRecap, [])).toBe(true);
+    expect(await record("s4", introduces("Ireena"))).toBe("recorded");
   });
 });
