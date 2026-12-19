@@ -341,6 +341,7 @@
     text-transform: uppercase;
     color: var(--warn);
     background: var(--warn-soft);
+    white-space: nowrap;
     border-radius: 999px;
     padding: 0.12rem 0.55rem;
   }
@@ -438,10 +439,18 @@
       gap: 0.2rem 0.7rem;
     }
     .session-title {
+      grid-column: 2 / -1;
       white-space: normal;
     }
+    /* The status shares the date's line so it never squeezes the title. */
+    .status {
+      grid-row: 2;
+      grid-column: 3;
+      justify-self: end;
+    }
     .session-date {
-      grid-column: 2 / -1;
+      grid-row: 2;
+      grid-column: 2;
     }
   }
 </style>

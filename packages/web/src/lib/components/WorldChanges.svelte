@@ -7,7 +7,14 @@
     changes,
     campaignId,
     sessionId,
-  }: { changes: SessionWorldChanges; campaignId: string; sessionId: string } = $props();
+    sessionFailed = false,
+  }: {
+    changes: SessionWorldChanges;
+    campaignId: string;
+    sessionId: string;
+    // A failed session never reaches its world update, so "yet" would be untrue.
+    sessionFailed?: boolean;
+  } = $props();
 
   const created = $derived(changes.pages.filter((page) => page.created).length);
   const updated = $derived(changes.pages.length - created);
@@ -33,7 +40,9 @@
 {/snippet}
 
 <div class="changes">
-  {#if changes.status === null}
+  {#if changes.status === null && sessionFailed}
+    <p class="empty">Libby couldn't finish this session, so it hasn't changed the world.</p>
+  {:else if changes.status === null}
     <p class="empty">The world has not been updated from this session yet.</p>
   {:else if changes.status === "pending"}
     <p class="empty">Libby is still updating the world from this session.</p>
