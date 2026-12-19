@@ -98,6 +98,16 @@
     }
   }
 
+  function confirmFinishWithGaps(event: SubmitEvent) {
+    if (
+      !window.confirm(
+        "Some clips' audio was never saved. Write the recap and title without them?",
+      )
+    ) {
+      event.preventDefault();
+    }
+  }
+
   function onTranscriptComplete(status: SessionStatus | null) {
     streamedStatus = status;
     // Leaving the live page, stay on the transcript you were reading.
@@ -188,6 +198,14 @@
                     ? "clip"
                     : "clips"}</button
                 >
+              </form>
+            {:else if data.finishWithGaps}
+              <form
+                method="POST"
+                action="?/retryFailedTranscriptions"
+                onsubmit={confirmFinishWithGaps}
+              >
+                <button type="submit">Finish without lost clips</button>
               </form>
             {/if}
           </div>

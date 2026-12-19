@@ -8,7 +8,7 @@ import {
   type TranscriptGapSummary,
 } from "./processing-state.ts";
 import { failRun } from "./run-failure.ts";
-import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import { processingRuns, sessionArtifacts, sessionSegments, sessions } from "./schema.ts";
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
 import type { AudioSegmentRef } from "./recording.ts";
 
@@ -248,10 +248,20 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Transc
     .where(
       and(
         eq(sessionSegments.sessionId, sessionId),
-        ne(sessionSegments.audioStatus, "discarded"),
         or(
           eq(sessionSegments.audioStatus, "failed"),
-          eq(sessionSegments.transcriptionStatus, "failed"),
+          // Whisper failures of the run whose transcript is current, the
+          // same clips that transcript lists as gaps.
+          and(
+            eq(sessionSegments.audioStatus, "ready"),
+            eq(sessionSegments.transcriptionStatus, "failed"),
+            sql`${sessionSegments.transcriptionRunId} = (
+              select ${sessionArtifacts.generatedByRunId} from ${sessionArtifacts}
+              where ${sessionArtifacts.sessionId} = ${sessionId}
+                and ${sessionArtifacts.kind} = 'transcript'
+                and ${sessionArtifacts.isCurrent}
+            )`,
+          ),
         ),
       ),
     );
@@ -435,35 +445,55 @@ function untranscribedSegment(sessionId: string) {
   );
 }
 
-// Clips whose audio was never saved, which can only stay gaps.
-function lostAudioSegment(sessionId: string) {
-  return and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.audioStatus, "failed"));
-}
-
-// The clips a retry acts on. A failed session also counts its lost audio:
-// before lost audio became a gap it failed the whole session, and retrying
-// such a session finishes it with those clips as gaps.
 export async function countFailedTranscriptions(sessionId: string): Promise<number> {
   const [row] = await db
     .select({ count: count() })
     .from(sessionSegments)
     .innerJoin(sessions, eq(sessionSegments.sessionId, sessions.id))
+    .where(and(untranscribedSegment(sessionId), isNull(sessions.activeRunId)));
+  return row?.count ?? 0;
+}
+
+function hasCompletedSegment(sessionId: string) {
+  return sql`exists (
+    select 1 from ${sessionSegments}
+    where ${sessionSegments.sessionId} = ${sessionId}
+      and ${sessionSegments.audioStatus} = 'ready'
+      and ${sessionSegments.transcriptionStatus} = 'completed'
+  )`;
+}
+
+function hasLostAudio(sessionId: string) {
+  return sql`exists (
+    select 1 from ${sessionSegments}
+    where ${sessionSegments.sessionId} = ${sessionId}
+      and ${sessionSegments.audioStatus} = 'failed'
+  )`;
+}
+
+// A session that failed only because some clips' audio was never saved, from
+// before lost audio became a gap. A retry finishes it with those clips as gaps.
+export async function canFinishWithGaps(sessionId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: sessions.id })
+    .from(sessions)
     .where(
       and(
+        eq(sessions.id, sessionId),
+        eq(sessions.status, "failed"),
         isNull(sessions.activeRunId),
-        or(
-          untranscribedSegment(sessionId),
-          and(lostAudioSegment(sessionId), eq(sessions.status, "failed")),
-        ),
+        hasLostAudio(sessionId),
+        hasCompletedSegment(sessionId),
       ),
     );
-  return row?.count ?? 0;
+  return Boolean(row);
 }
 
 // Starts a retranscription run that keeps every completed clip and re-enqueues
 // only the clips that failed. Clips whose audio was never saved cannot be
-// retried; they stay gaps in the transcript. Completed clips are moved onto the new run so the
-// transcription barrier and aggregation see the whole session.
+// retried; they stay gaps in the transcript. Completed clips are moved onto
+// the new run so the transcription barrier and aggregation see the whole
+// session.
 export async function startFailedTranscriptionRetry(sessionId: string): Promise<string> {
   await startJobQueue();
   const runId = randomUUID();
@@ -515,12 +545,13 @@ export async function startFailedTranscriptionRetry(sessionId: string): Promise<
     // re-transcribe; the run goes straight on with those clips as gaps.
     let lostAudioOnly = false;
     if (failed.length === 0 && session.status === "failed") {
-      const [lost] = await tx
-        .select({ segmentId: sessionSegments.segmentId })
-        .from(sessionSegments)
-        .where(lostAudioSegment(sessionId))
-        .limit(1);
-      lostAudioOnly = Boolean(lost);
+      const [row] = await tx
+        .select({
+          lost: sql<boolean>`${hasLostAudio(sessionId)}`,
+          completed: sql<boolean>`${hasCompletedSegment(sessionId)}`,
+        })
+        .from(sql`(select 1) as probe`);
+      lostAudioOnly = Boolean(row?.lost && row.completed);
     }
     // Throwing rolls back the run inserted above.
     if (failed.length === 0 && !lostAudioOnly) {
@@ -539,7 +570,11 @@ export async function startFailedTranscriptionRetry(sessionId: string): Promise<
       .update(sessions)
       .set({ activeRunId: runId, status: "transcribing" })
       .where(eq(sessions.id, sessionId));
-    if (lostAudioOnly) await advanceTranscriptionBarrier(tx, runId);
+    // With no jobs queued nothing else would advance this run, so it must
+    // reach aggregation now; throwing rolls it back.
+    if (lostAudioOnly && !(await advanceTranscriptionBarrier(tx, runId))) {
+      throw new Error(`Session ${sessionId} still has clips waiting to be saved`);
+    }
     return runId;
   });
 }

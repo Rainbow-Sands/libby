@@ -151,6 +151,7 @@ export {
   claimSegmentForTranscription,
   claimAggregationIfReady,
   completeSegmentTranscription,
+  canFinishWithGaps,
   countFailedTranscriptions,
   failSegmentTranscription,
   getAudioSegmentRefs,

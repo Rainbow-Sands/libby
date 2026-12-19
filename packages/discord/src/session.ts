@@ -27,10 +27,10 @@ import {
 } from "@rainbot/worker";
 
 const FRAME_SIZE = 960; // 20ms at 48kHz — Discord's standard Opus frame duration
-// One 20ms frame of silence, substituted for a packet the decoder couldn't
-// parse so a single bad packet doesn't leave an audible gap or resync issue.
 // A clip ends after this long without packets from its speaker.
 const CLIP_END_SILENCE_MS = 2000;
+// One 20ms frame of silence, substituted for a packet the decoder couldn't
+// parse so a single bad packet doesn't leave an audible gap or resync issue.
 const SILENT_FRAME = Buffer.alloc(FRAME_SIZE * CHANNELS * 2);
 interface ActiveActivation extends Required<FinalizableActivation> {
   // Settles once the clip stops receiving audio, before it is finalized.
