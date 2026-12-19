@@ -13,6 +13,7 @@ import {
   JOB_QUEUES,
   enqueueJob,
   enqueueJobs,
+  enqueueMissingRunJobs,
   startJobQueue,
   type AdvanceProcessingRunJob,
   type TranscribeSegmentJob,
@@ -490,11 +491,11 @@ export async function reconcilePendingJobs(): Promise<void> {
           inArray(processingRuns.status, ["aggregating", "summarizing", "recapping", "titling"]),
           and(eq(processingRuns.status, "done"), eq(processingRuns.notificationStatus, "pending")),
         ),
-      );
-    await enqueueJobs(
+      )
+      .for("update");
+    await enqueueMissingRunJobs(
       tx,
-      JOB_QUEUES.advanceProcessingRun,
-      runnableRuns.map((run) => ({ id: run.id, data: { runId: run.id } })),
+      runnableRuns.map((run) => run.id),
     );
 
     const transcribingRuns = await tx

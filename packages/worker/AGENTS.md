@@ -6,6 +6,9 @@ conventions.
 ## Layout
 
 - `worker.ts` — process entrypoint and graceful shutdown.
+- `job-shutdown.ts` — on SIGTERM, stops fetching, lets running handlers
+  finish for 15 seconds, then hands the rest back to the queue without
+  spending an attempt (`releaseActiveJobs`), so deploys never use up retries.
 - `session-worker.ts` — registers pg-boss handlers for segment and run jobs.
 - `pipeline.ts` — public recording/regeneration transitions used by Discord/web.
 - `tasks.ts` — whisper and inference calls.
@@ -53,6 +56,10 @@ of truth for workflow state:
 - Both queues back off to five minutes between retries: a run step gets 13
   attempts (35 to 40 minutes) and a clip 12 (30 to 35 minutes), so a provider
   outage of half an hour does not fail the work.
+- On startup, `reconcilePendingJobs` gives a run in progress with no live
+  job a new `advance-processing-run` job under a fresh id: the run id is
+  its first job's id, and pg-boss keeps that row after it finishes, so
+  sending it again would be skipped.
 
 Activation audio and durable session artifacts use `@rainbot/storage` with
 separate private buckets. Workers never depend on a shared filesystem. Store
