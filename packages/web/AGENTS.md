@@ -58,7 +58,9 @@ for workspace-wide conventions.
   session…": a dialog confirms, listing the world rollback and the Ask Libby
   changes it undoes (or says why Libby can't), and the `delete`
   action checks `requireCampaignManager` itself, then removes the rows and the
-  stored audio and artifacts (`$lib/server/session-deletion`).
+  stored audio and artifacts (`$lib/server/session-deletion`). The form sends
+  the ids of the changes it listed (`edit`), so a change applied while the
+  dialog was open stops the delete and the dialog shows the new list.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
   `loginHref(url)` (`$lib/login`), which is Libby's login page

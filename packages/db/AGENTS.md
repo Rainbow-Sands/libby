@@ -28,15 +28,23 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (campaign DM or admin, from the session page). A session in the world can
   go only while no later session builds on it: in one transaction under the
   world lock it undoes every Ask Libby change applied after its world update
-  (newest first, from their snapshots), then removes what the update wrote
+  (newest first, from their snapshots; the session's own recap and recaps
+  rewritten since are left as they are), then removes what the update wrote
   (revisions, pages it created with their avatars, moments, recap links) and
   puts the rewritten pages' kind, player and timestamp back from
-  `world_updates.pages_before`. It waits while the session's world update is
-  pending or an `update-campaign-world` job is queued or running.
-  `getSessionDeletionPlan` gives the confirmation dialog the same answer. Session
-  numbers are positions, so later sessions renumber themselves.
-  `*.db.test.ts` tests run against `TEST_DATABASE_URL` (a migrated database)
-  and are skipped without it.
+  `world_updates.pages_before` (updates from before it was kept leave kinds as
+  they are; the plan's `kindsKept` says so). Changes that fixed the session's
+  recap drop it from their snapshots. The caller passes the edit ids the
+  dialog listed, and nothing is deleted if they no longer match. Its stored
+  objects are listed in `orphaned_objects` in the same transaction. It waits
+  while the session's world update is pending, or while an
+  `update-campaign-world` job is queued or running and the session is a
+  finished one the world hasn't settled. `getSessionDeletionPlan` gives the
+  confirmation dialog the same answer. Session numbers are positions, so later
+  sessions renumber themselves.
+- `orphaned-objects.ts` — stored objects whose rows were deleted
+  (`orphaned_objects`), listed and forgotten here; `@rainbot/storage`'s
+  `removeOrphanedObjects`/`sweepOrphanedObjects` remove them.
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
   queues the run's single Discord failure notice when /start asked for one.
   Only a recording run posts one; a later run that fails stays quiet.
@@ -118,7 +126,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `secrets.ts` — AES-256-GCM encryption of provider API keys with
   `SECRETS_KEY`, read lazily.
 - `*.db.test.ts` — Postgres-backed tests of the recording, transcription and
-  processing-run transitions, and of world page history (in a non-UTC session
+  processing-run transitions, of deleting a session, and of world page history (in a non-UTC session
   time zone); `testing/` holds their setup and fixtures. See
   "Database tests" in the root `AGENTS.md`.
 - `index.ts` — the package's **public API**. Export anything other packages need

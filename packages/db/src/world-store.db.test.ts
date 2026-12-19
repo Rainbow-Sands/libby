@@ -13,6 +13,7 @@ import {
   getWorldSummary,
   listWorldSessions,
   recordWorldUpdate,
+  worldVersion,
 } from "./world-store.ts";
 import { createCampaign } from "./testing/fixtures.ts";
 
@@ -78,8 +79,22 @@ beforeEach(async () => {
   campaignId = await createCampaign();
   await finishedSession(campaignId, "session-first", FIRST_STARTED);
   await finishedSession(campaignId, "session-second", SECOND_STARTED);
-  await recordWorldUpdate(campaignId, "session-first", introduces("Madam Eva"), noRecap, []);
-  await recordWorldUpdate(campaignId, "session-second", introduces("Ireena"), noRecap, []);
+  await recordWorldUpdate(
+    campaignId,
+    "session-first",
+    introduces("Madam Eva"),
+    noRecap,
+    [],
+    await worldVersion(db, campaignId),
+  );
+  await recordWorldUpdate(
+    campaignId,
+    "session-second",
+    introduces("Ireena"),
+    noRecap,
+    [],
+    await worldVersion(db, campaignId),
+  );
 });
 
 const names = (pages: { content: { name: string } }[]) => pages.map((page) => page.content.name);

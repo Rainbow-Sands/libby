@@ -322,7 +322,7 @@ export async function markWorldUpdateSkipped(campaignId: string, sessionId: stri
     .values({ sessionId, campaignId, status: "skipped" })
     .onConflictDoUpdate({
       target: worldUpdates.sessionId,
-      set: { status: "skipped", updatedAt: sql`clock_timestamp()` },
+      set: { status: "skipped", updatedAt: utcClockTimestamp() },
       setWhere: eq(worldUpdates.status, "pending"),
     });
 }
@@ -355,7 +355,7 @@ export async function recordWorldUpdateFailure(
         error: message,
         waitingFor: null,
         waitingSince: null,
-        updatedAt: sql`clock_timestamp()`,
+        updatedAt: utcClockTimestamp(),
       },
       setWhere: eq(worldUpdates.status, "pending"),
     })
@@ -560,7 +560,7 @@ export async function waitWorldUpdate(
         error: message,
         waitingFor: reason,
         waitingSince: sql`coalesce(${worldUpdates.waitingSince}, ${sql.param(now, worldUpdates.waitingSince)})`,
-        updatedAt: sql`clock_timestamp()`,
+        updatedAt: utcClockTimestamp(),
       },
       setWhere: eq(worldUpdates.status, "pending"),
     })
@@ -699,7 +699,7 @@ export async function recordWorldUpdate(
     if (rewrittenIds.length) {
       await tx
         .update(worldPages)
-        .set({ updatedAt: sql`clock_timestamp()` })
+        .set({ updatedAt: utcClockTimestamp() })
         .where(inArray(worldPages.id, rewrittenIds));
     }
 
