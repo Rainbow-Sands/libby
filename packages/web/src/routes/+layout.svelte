@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import type { LayoutData } from "./$types";
   import { page } from "$app/state";
+  import { loginHref } from "$lib/login";
   import AskLibby from "$lib/components/AskLibby.svelte";
   import { askLibby } from "$lib/ask-libby.svelte";
   import ThemeToggle from "$lib/components/ThemeToggle.svelte";
@@ -41,7 +42,7 @@
         <span class="who">{data.user.username}</span>
         <a class="navlink" href="/auth/logout">Log out</a>
       {:else}
-        <a class="navlink" href="/auth/login">Log in</a>
+        <a class="navlink" href={loginHref(page.url, { withHash: true })}>Log in</a>
       {/if}
       <ThemeToggle />
     </nav>

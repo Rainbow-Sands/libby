@@ -1,10 +1,11 @@
 import { error, redirect } from "@sveltejs/kit";
 import { isAdmin } from "@rainbot/db";
+import { loginHref } from "$lib/login";
 
 // Pages under /admin: sends a signed-out visitor to sign in, refuses others.
 export async function requireAdminPage(user: App.Locals["user"], url: URL): Promise<string> {
   if (!user) {
-    throw redirect(303, `/auth/login?returnTo=${encodeURIComponent(url.pathname)}`);
+    throw redirect(303, loginHref(url));
   }
   await requireAdmin(user);
   return user.id;

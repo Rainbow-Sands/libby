@@ -2,6 +2,7 @@
   import { marked } from "marked";
   import type { ActionData, PageData } from "./$types";
   import { page } from "$app/state";
+  import { loginHref } from "$lib/login";
   import { goto, invalidateAll } from "$app/navigation";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
@@ -321,7 +322,7 @@
   {:else}
     <p class="preview-description">{data.preview.description}</p>
     <p class="empty">Log in with Discord to view the complete session.</p>
-    <p><a class="btn" href="/auth/login">Log in with Discord</a></p>
+    <p><a class="btn" href={loginHref(page.url, { withHash: true })}>Log in with Discord</a></p>
   {/if}
 
   {#if data.sequence && (data.sequence.previous || data.sequence.next)}
