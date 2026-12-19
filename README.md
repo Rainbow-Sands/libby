@@ -32,13 +32,36 @@ generated session artifacts.
 pnpm install
 ```
 
-Create a root `.env` and fill in the values needed by the services you run.
+Copy `.env.example` to a root `.env` and fill in the values needed by the
+services you run:
+
+```sh
+cp .env.example .env
+```
+
+Set `ADMIN_DISCORD_IDS` to your own Discord user ID (Discord settings ›
+Advanced › Developer Mode, then right-click your name › Copy User ID). Admins
+configure AI providers and models, retry failed sessions, see every campaign,
+and manage users on the admin page; nothing is processed until an admin has
+picked the models.
 
 Run database migrations:
 
 ```sh
 pnpm --filter @rainbot/db db:migrate
 ```
+
+### Admins and subscriptions
+
+Each sign-in to the web app marks the users listed in `ADMIN_DISCORD_IDS` as
+admins. It only grants admin: taking an ID out of the list leaves that user an
+admin until you clear it by hand
+(`UPDATE users SET is_admin = false WHERE id = '<discord id>'`).
+
+Creating a campaign takes an admin or a user whose subscription status is
+`active`. New users start at `none`, so after they sign in, an
+admin sets the status of each DM who should create campaigns on the
+**Admin** page. Players join campaigns a DM made and need no subscription.
 
 ## Development
 
@@ -64,6 +87,7 @@ Service names below match `docker-compose.yml`; `db-migrate` is the
 | `DISCORD_CLIENT_SECRET`                             | web                              | Discord OAuth client secret                                                       |
 | `SESSION_SECRET`                                    | web                              | Secret used to sign login sessions                                                |
 | `SECRETS_KEY`                                       | worker, web                      | Encrypts AI provider API keys saved on the admin page (`openssl rand -base64 32`) |
+| `ADMIN_DISCORD_IDS`                                 | web                              | Optional comma-separated Discord user IDs made admins when they sign in           |
 | `ORIGIN`                                            | web, Docker Compose              | Public web origin; Compose also passes it to discord and worker as `WEB_URL`      |
 | `WEB_URL`                                           | discord, worker                  | Public web origin used in Discord links; required when running locally            |
 | `BODY_SIZE_LIMIT`                                   | web                              | Maximum manual-upload request size; Compose defaults it to `10G`                  |

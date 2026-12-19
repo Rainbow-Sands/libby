@@ -41,15 +41,24 @@ async function upsertGuildIn(tx: Transaction, guild: DiscordGuild): Promise<void
 }
 
 // Records a web sign-in, so people who only use the web app have a user row
-// before any bot command has seen them.
-export async function recordUserSignIn(user: DiscordUser): Promise<void> {
+// before any bot command has seen them. `isAdmin` (from ADMIN_DISCORD_IDS)
+// only ever grants admin; it never takes it away from anyone.
+export async function recordUserSignIn(
+  user: DiscordUser,
+  { isAdmin = false }: { isAdmin?: boolean } = {},
+): Promise<void> {
   const now = new Date();
   await db
     .insert(users)
-    .values({ id: user.id, username: user.username, lastSeenAt: now })
+    .values({ id: user.id, username: user.username, lastSeenAt: now, isAdmin })
     .onConflictDoUpdate({
       target: users.id,
-      set: { username: user.username, lastSeenAt: now, updatedAt: now },
+      set: {
+        username: user.username,
+        lastSeenAt: now,
+        updatedAt: now,
+        ...(isAdmin ? { isAdmin: true } : {}),
+      },
     });
 }
 
