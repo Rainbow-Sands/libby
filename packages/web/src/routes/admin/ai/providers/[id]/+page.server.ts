@@ -124,17 +124,23 @@ export const actions: Actions = {
       discoveredModels: modelList(formData, "discoveredModels"),
       enabledModels: modelList(formData, "enabledModels"),
     };
+    let savedId = id;
     try {
       if (id) {
         if (!(await updateAiProvider(id, input))) throw error(404, "Provider not found.");
       } else {
-        await createAiProvider(input);
+        savedId = await createAiProvider(input);
       }
     } catch (failure) {
       if (isUniqueViolation(failure)) {
         return fail(400, { message: "Another provider already has that name." });
       }
       throw failure;
+    }
+    // The page passed a connection test with exactly these details just
+    // before saving; keep that result rather than showing "Not tested".
+    if (savedId && formData.get("tested") === "on") {
+      await recordAiProviderCheck(savedId, { models: input.discoveredModels });
     }
     throw redirect(303, "/admin/ai");
   },

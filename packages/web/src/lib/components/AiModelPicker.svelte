@@ -1,6 +1,14 @@
 <script lang="ts">
   import type { AiJob, AiProviderKind, AiReasoningEffort } from "@rainbot/db";
-  import { AI_JOB_LABELS, effortLabel, effortsFor, providerFitsJob } from "$lib/ai-settings";
+  import {
+    AI_JOB_LABELS,
+    MODEL_KIND_LABELS,
+    effortLabel,
+    effortsFor,
+    modelFitsJob,
+    modelKind,
+    providerFitsJob,
+  } from "$lib/ai-settings";
 
   // Provider, model and thinking for one job. Field names are prefixed with
   // the job ("recaps.provider", "recaps.model", "recaps.effort").
@@ -28,10 +36,21 @@
   } = $props();
 
   const choices = $derived(providers.filter((provider) => providerFitsJob(provider.kind, job)));
+
+  // A new pick only fills in the model when exactly one listed model suits
+  // the job; otherwise the admin chooses. Never fall back to whatever sorts
+  // first, which is often an embedding or speech model.
+  function suggestedModel(choice: ProviderChoice | undefined): string {
+    const suited = choice?.enabledModels.filter((id) => modelFitsJob(id, job)) ?? [];
+    return suited.length === 1 ? suited[0]! : "";
+  }
+
   // svelte-ignore state_referenced_locally
   let providerId = $state(initial?.providerId ?? (allowNone ? "" : (choices[0]?.id ?? "")));
   // svelte-ignore state_referenced_locally
-  let model = $state(initial?.model ?? choices.find((p) => p.id === providerId)?.enabledModels[0] ?? "");
+  let model = $state(
+    initial?.model ?? suggestedModel(choices.find((choice) => choice.id === providerId)),
+  );
   // svelte-ignore state_referenced_locally
   let effort = $state(initial?.reasoningEffort ?? "");
 
@@ -41,12 +60,15 @@
     const listed = provider?.enabledModels ?? [];
     return model && !listed.includes(model) ? [model, ...listed] : listed;
   });
+  const suited = $derived(models.filter((id) => modelFitsJob(id, job)));
+  const unsuited = $derived(models.filter((id) => !modelFitsJob(id, job)));
   const efforts = $derived(provider ? effortsFor(provider.kind) : []);
+  const needs = $derived(MODEL_KIND_LABELS[job === "transcription" ? "speech-to-text" : "text"]);
 
   function pickProvider(id: string) {
     providerId = id;
     const next = choices.find((choice) => choice.id === id);
-    model = next?.enabledModels[0] ?? "";
+    model = suggestedModel(next);
     if (next && effort && !effortsFor(next.kind).includes(effort as AiReasoningEffort)) {
       effort = "";
     }
@@ -78,8 +100,17 @@
         aria-label="Model for {label}"
         bind:value={model}
         {disabled}
+        required={!disabled}
       >
-        {#each models as id (id)}<option value={id}>{id}</option>{/each}
+        <option value="">Choose a model…</option>
+        {#each suited as id (id)}<option value={id}>{id}</option>{/each}
+        {#if unsuited.length}
+          <optgroup label="Probably won't work here">
+            {#each unsuited as id (id)}
+              <option value={id}>{id}</option>
+            {/each}
+          </optgroup>
+        {/if}
       </select>
     {:else}
       <input
@@ -105,6 +136,12 @@
         {#each efforts as value (value)}<option {value}>{effortLabel(value)}</option>{/each}
       </select>
     {/if}
+    {#if model && !modelFitsJob(model, job)}
+      <span class="warn note" role="status">
+        <code>{model}</code> looks like {MODEL_KIND_LABELS[modelKind(model)]}. {label} needs
+        {needs}.
+      </span>
+    {/if}
   {:else if !choices.length}
     <span class="muted note">
       {job === "transcription" ? "Add an OpenAI-compatible provider first." : "Add a provider first."}
@@ -128,5 +165,9 @@
   }
   .note {
     font-size: 0.9rem;
+  }
+  .warn {
+    flex-basis: 100%;
+    color: var(--warn);
   }
 </style>

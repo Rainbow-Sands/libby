@@ -44,10 +44,24 @@
 
   // Test connection stays on the page and fills in the model list; saving and
   // deleting behave as plain form posts.
-  const submit: SubmitFunction = ({ action }) => {
-    if (!action.search.includes("/test")) return;
+  // The connection details a passing test used. Saving with the same details
+  // tells the server to keep that result, so a new provider doesn't show
+  // "Not tested" right after a passing test.
+  let testedWith: string | null = null;
+  const connection = (formData: FormData) =>
+    JSON.stringify(["kind", "baseUrl", "apiKey", "removeKey"].map((key) => formData.get(key)));
+
+  const submit: SubmitFunction = ({ action, formData }) => {
+    if (!action.search.includes("/test")) {
+      if (action.search.includes("/save") && testedWith === connection(formData)) {
+        formData.set("tested", "on");
+      }
+      return;
+    }
     testing = true;
     test = null;
+    testedWith = null;
+    const details = connection(formData);
     return async ({ result }) => {
       testing = false;
       if (result.type === "success" && Array.isArray(result.data?.models)) {
@@ -56,6 +70,7 @@
         // A first test enables everything it finds.
         if (!enabled.length) enabled = [...found];
         test = { ok: true, count: found.length };
+        testedWith = details;
       } else if (result.type === "failure") {
         test = { ok: false, message: String(result.data?.testError ?? "The test failed.") };
       } else {
