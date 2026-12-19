@@ -170,8 +170,9 @@ export function eventCoverage(
   if (output.ledger) {
     const window = hourWindow(hour, hours);
     const section = EVENT_SECTION[event.kind];
-    const texts = ledgerEntries(output)
-      [section].filter((entry) => {
+    const entries = ledgerEntries(output)[section];
+    const texts = entries
+      .filter((entry) => {
         const seconds = parseElapsed(entry.at);
         return seconds !== null && seconds >= window.from && seconds <= window.to;
       })

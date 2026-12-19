@@ -218,8 +218,8 @@ describe("coverageReport", () => {
       patterns: ["manta[^.]{0,40}pip"],
     };
     const covered = (out: PipelineOutput) => coverageReport([item], out, 3600).events[0]!.ledger;
-    const loot = (item: string, holder: string | null, note: string) =>
-      output({ ledger: ledger({ loot: [{ item, holder, note, at: "0:20:00" }] }) });
+    const loot = (name: string, holder: string | null, note: string) =>
+      output({ ledger: ledger({ loot: [{ item: name, holder, note, at: "0:20:00" }] }) });
     expect(covered(loot("Cloak of the Manta Ray", "Pip Tanglefoot", ""))).toBe(true);
     // The false positive the earlier "pip…cloak" pattern had.
     expect(covered(loot("Rope", null, "Brannoc caught Pip by the cloak."))).toBe(false);
