@@ -264,9 +264,11 @@ describe("a busy transcription server", () => {
       MAX_BUSY_HOLD_SECONDS + BUSY_RELEASE_SPACING_SECONDS,
     );
 
-    // The busy period is logged once when it begins and once when it ends.
+    // The busy period is logged once when it begins and once when it ends,
+    // and the lone first 429's spent attempt once.
     expect(lines(warnings, "is busy")).toHaveLength(1);
-    expect(warnings).toHaveBeenCalledTimes(1);
+    expect(lines(warnings, "transcription attempt 1 failed (status 429)")).toHaveLength(1);
+    expect(warnings).toHaveBeenCalledTimes(2);
     const ended = lines(logs, "has room again");
     expect(ended).toHaveLength(1);
     expect(ended[0]).toMatch(/after being busy for \d+(s|m)/);
@@ -322,7 +324,9 @@ describe("a busy transcription server", () => {
     await runJobsUntil(T0 + (OUTAGE_MAX_HOLD_SECONDS + 60 * 60) * 1000);
     expect(statuses()).toEqual(SEGMENTS.map(() => "failed"));
     expect(state.segments.get("segment-0")!.error).toContain("too busy to take this for 7d");
-    expect(warnings).toHaveBeenCalledTimes(1);
+    // The busy period, and the lone first 429's spent attempt.
+    expect(lines(warnings, "transcription attempt 1 failed (status 429)")).toHaveLength(1);
+    expect(warnings).toHaveBeenCalledTimes(2);
     // A week of three-minute holds is a lot of simulated wake-ups.
   }, 60_000);
 });

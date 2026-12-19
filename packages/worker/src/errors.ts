@@ -12,6 +12,19 @@ export class UnrecoverableTaskError extends Error {
   }
 }
 
+// The transcription server answered with a status worth trying again (a 5xx
+// that is not an outage, 408, 409, 425, or a lone 429). pg-boss retries it;
+// the status is kept for the retry's log line.
+export class TranscriptionServerError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "TranscriptionServerError";
+    this.status = status;
+  }
+}
+
 // ffmpeg failing on a per-player track for a reason other than the file being
 // unreadable: finding the silences or cutting a clip, or a decode that was
 // killed or ran out of disk. This is about the attempt, not the file, and

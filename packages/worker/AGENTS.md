@@ -124,6 +124,12 @@ of truth for workflow state:
 - Both queues back off to five minutes between retries: a run step gets 13
   attempts (35 to 40 minutes) and a clip 12 (30 to 35 minutes). A provider
   that is down altogether does not spend them: see "Provider outages" below.
+- Each clip attempt that spends a retry logs one warning (session, segment,
+  attempt of the job's own attempts, the server's status when it answered,
+  and the error's message on one line), and a clip that transcribes after
+  retries logs one line, so a flaky transcription server shows in the worker
+  log. A job handed back by a shutdown spends no attempt and logs nothing.
+  Clips from room and per-player uploads go through the same `transcribeOne`.
 - On startup, and hourly, the worker removes stored objects whose rows were
   deleted (`orphaned_objects`; `sweepOrphanedObjects` in `@rainbot/storage`),
   which the web app could not remove itself when a session was deleted.
