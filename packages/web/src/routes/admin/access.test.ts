@@ -15,6 +15,8 @@ import { formRequest, outcome, routeEvent, type Outcome } from "../../test/route
 
 const PROVIDER = "44444444-4444-4444-8444-444444444444";
 
+vi.mock("$lib/server/env", () => ({ ADMIN_DISCORD_IDS: new Set<string>() }));
+
 vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
   const { accessQueries } = await import("../../test/campaign-access.ts");
@@ -32,6 +34,8 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     ...accessQueries,
     listUsersForAdmin: vi.fn(async () => []),
     setSubscriptionStatus: vi.fn(async () => true),
+    listAdminRoleChanges: vi.fn(async () => []),
+    revokeAdmin: vi.fn(async () => "revoked"),
     listAiProviders: vi.fn(async () => [provider]),
     listAiAssignments: vi.fn(async () => []),
     listAiOutages: vi.fn(async () => []),
@@ -92,6 +96,12 @@ const gates: Gate[] = [
     handler: users.actions.subscription,
     request: () => formRequest({ userId: PLAYER, status: "active" }),
     writes: () => [vi.mocked(db.setSubscriptionStatus)],
+  },
+  {
+    name: "users: remove admin",
+    handler: users.actions.revokeAdmin,
+    request: () => formRequest({ userId: ADMIN }),
+    writes: () => [vi.mocked(db.revokeAdmin)],
   },
   {
     name: "AI page",

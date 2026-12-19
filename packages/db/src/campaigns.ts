@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
+import { grantAdminAtSignIn } from "./admin-roles.ts";
 import { db } from "./client.ts";
+import type { AdminRoleSource } from "./domain.ts";
 import { guilds, users, campaigns, campaignMembers } from "./schema.ts";
 
 interface DiscordUser {
@@ -41,25 +43,25 @@ async function upsertGuildIn(tx: Transaction, guild: DiscordGuild): Promise<void
 }
 
 // Records a web sign-in, so people who only use the web app have a user row
-// before any bot command has seen them. `isAdmin` (from ADMIN_DISCORD_IDS)
-// only ever grants admin; it never takes it away from anyone.
+// before any bot command has seen them. `isAdmin` (from ADMIN_DISCORD_IDS, or
+// the dev sign-in's admin box) only ever grants admin; it never takes it away
+// from anyone. A grant is recorded in admin_role_changes.
 export async function recordUserSignIn(
   user: DiscordUser,
-  { isAdmin = false }: { isAdmin?: boolean } = {},
+  {
+    isAdmin = false,
+    source = "env",
+  }: { isAdmin?: boolean; source?: Extract<AdminRoleSource, "env" | "dev_sign_in"> } = {},
 ): Promise<void> {
   const now = new Date();
   await db
     .insert(users)
-    .values({ id: user.id, username: user.username, lastSeenAt: now, isAdmin })
+    .values({ id: user.id, username: user.username, lastSeenAt: now })
     .onConflictDoUpdate({
       target: users.id,
-      set: {
-        username: user.username,
-        lastSeenAt: now,
-        updatedAt: now,
-        ...(isAdmin ? { isAdmin: true } : {}),
-      },
+      set: { username: user.username, lastSeenAt: now, updatedAt: now },
     });
+  if (isAdmin) await grantAdminAtSignIn(user.id, source);
 }
 
 export interface CreateCampaignInput {

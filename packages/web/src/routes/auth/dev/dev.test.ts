@@ -111,7 +111,10 @@ describe("/auth/dev when dev sign-in is on", () => {
     expect(await result).toEqual({ kind: "redirect", status: 303, location: "/campaigns/abc" });
 
     const id = devUserId("Mira");
-    expect(db.recordUserSignIn).toHaveBeenCalledWith({ id, username: "Mira" }, { isAdmin: false });
+    expect(db.recordUserSignIn).toHaveBeenCalledWith(
+      { id, username: "Mira" },
+      { isAdmin: false, source: "dev_sign_in" },
+    );
     expect(db.setSubscriptionStatus).toHaveBeenCalledWith(id, "active");
 
     const write = cookies.writes.find((entry) => entry.name === "session");
@@ -128,7 +131,7 @@ describe("/auth/dev when dev sign-in is on", () => {
     expect(await result).toEqual({ kind: "redirect", status: 303, location: "/" });
     expect(db.recordUserSignIn).toHaveBeenCalledWith(
       { id: "100000000000000001", username: "Ada" },
-      { isAdmin: true },
+      { isAdmin: true, source: "dev_sign_in" },
     );
     expect(db.setSubscriptionStatus).not.toHaveBeenCalled();
     expect(verifySessionToken(cookies.jar.get("session") ?? "", SECRET)?.id).toBe(

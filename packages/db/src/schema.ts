@@ -17,6 +17,8 @@ import {
 import { sql, type SQLWrapper } from "drizzle-orm";
 import { SESSION_ARTIFACT_KINDS, type SessionArtifactKind } from "./artifacts.ts";
 import {
+  ADMIN_ROLE_ACTIONS,
+  ADMIN_ROLE_SOURCES,
   AI_JOBS,
   AI_PROVIDER_KINDS,
   AI_REASONING_EFFORTS,
@@ -31,6 +33,8 @@ import {
   SESSION_STATUSES,
   SUBSCRIPTION_STATUSES,
   TRANSCRIPTION_STATUSES,
+  type AdminRoleAction,
+  type AdminRoleSource,
   type AiJob,
   type AiProviderKind,
   type AiReasoningEffort,
@@ -90,6 +94,27 @@ export const users = pgTable(
   },
   (t) => [
     check("users_subscription_status_check", oneOf(t.subscriptionStatus, SUBSCRIPTION_STATUSES)),
+  ],
+);
+
+// Every time someone became or stopped being a site admin: whom, who did it
+// (null for a sign-in), what, where from, and when. Rows are only ever added.
+export const adminRoleChanges = pgTable(
+  "admin_role_changes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: varchar("user_id", { length: 20 })
+      .notNull()
+      .references(() => users.id),
+    actorUserId: varchar("actor_user_id", { length: 20 }).references(() => users.id),
+    action: varchar("action", { length: 10 }).$type<AdminRoleAction>().notNull(),
+    source: varchar("source", { length: 20 }).$type<AdminRoleSource>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("admin_role_changes_created_idx").on(t.createdAt),
+    check("admin_role_changes_action_check", oneOf(t.action, ADMIN_ROLE_ACTIONS)),
+    check("admin_role_changes_source_check", oneOf(t.source, ADMIN_ROLE_SOURCES)),
   ],
 );
 

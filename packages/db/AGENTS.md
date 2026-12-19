@@ -75,6 +75,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   campaign and decrypts the provider's key.
 - `admin-ids.ts` — parses `ADMIN_DISCORD_IDS`, the Discord users the web app
   makes admins at sign-in.
+- `admin-roles.ts` — site admin grants at sign-in and removals from the
+  Members page, recorded in `admin_role_changes`, and their listing.
 - `secrets.ts` — AES-256-GCM encryption of provider API keys with
   `SECRETS_KEY`, read lazily.
 - `*.db.test.ts` — Postgres-backed tests of the recording, transcription and
@@ -207,8 +209,12 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
 - `users.is_admin` grants application-wide visibility into every campaign,
   the admin pages (AI providers and models, users), retries, and campaign
   creation. Web sign-in sets it for the Discord IDs in `ADMIN_DISCORD_IDS`
-  (`parseAdminDiscordIds` in `admin-ids.ts`); it never clears it, so removing
-  an ID or revoking admin is a manual `UPDATE users SET is_admin = false`.
+  (`parseAdminDiscordIds` in `admin-ids.ts`); it never clears it. A site
+  admin removes admin on the Members page (`revokeAdmin` in `admin-roles.ts`),
+  which refuses their own and the last admin's: it locks every admin row in
+  id order first, so two admins removing each other at once can't leave none.
+  Every grant and removal adds a row to `admin_role_changes` (whom, actor,
+  action, source: `env`, `dev_sign_in` or `admin_page`, time).
 - `users.subscription_status` gates campaign creation for non-admins
   (`canCreateCampaigns`: admin or `active`); admins set it on the admin page.
 - A clip whose audio was never saved, or that Whisper gave up on, is a gap,

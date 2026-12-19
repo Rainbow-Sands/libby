@@ -23,6 +23,8 @@ export {
   type SessionArtifactWrite,
 } from "./artifacts.ts";
 export {
+  ADMIN_ROLE_ACTIONS,
+  ADMIN_ROLE_SOURCES,
   AUDIO_STATUSES,
   CAMPAIGN_MEMBER_ROLES,
   NOTIFICATION_STATUSES,
@@ -33,6 +35,8 @@ export {
   SUBSCRIPTION_STATUSES,
   TRANSCRIPTION_STATUSES,
   WORLD_UPDATE_STATUSES,
+  type AdminRoleAction,
+  type AdminRoleSource,
   type AudioStatus,
   type CampaignAccessRole,
   type CampaignMemberRole,
@@ -89,6 +93,12 @@ export {
   type LinkCampaignResult,
 } from "./campaigns.ts";
 export { parseAdminDiscordIds } from "./admin-ids.ts";
+export {
+  listAdminRoleChanges,
+  revokeAdmin,
+  type AdminRoleChange,
+  type RevokeAdminResult,
+} from "./admin-roles.ts";
 export { canManageCampaign } from "./campaign-roles.ts";
 export {
   canCreateCampaigns,
