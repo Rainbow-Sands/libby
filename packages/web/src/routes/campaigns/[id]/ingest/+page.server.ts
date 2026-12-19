@@ -1,14 +1,12 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { getCampaignAccess, getCampaignDetail } from "@rainbot/db";
-import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
 import {
-  audioMimeType,
-  beginSessionShutdown,
-  completeUploadedAudioSegment,
-  finishSessionShutdown,
-  registerAudioSegment,
-  startRecordingSession,
-} from "@rainbot/worker";
+  createTrackUploadSession,
+  getCampaignAccess,
+  getCampaignDetail,
+  type UploadedTrack,
+} from "@rainbot/db";
+import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
+import { audioMimeType } from "@rainbot/worker";
 import { randomUUID } from "node:crypto";
 import {
   audioExtension,
@@ -48,13 +46,7 @@ export const actions: Actions = {
     // When the session was played: the recordings all start then. The
     // browser sends it as an ISO time, from its own time zone.
     let startedAt: Date | null = null;
-    const segments: {
-      segmentId: string;
-      audioFile: string;
-      timestamp: string;
-      userId: string;
-      username: string;
-    }[] = [];
+    const tracks: UploadedTrack[] = [];
     const uploadedKeys: string[] = [];
     let speakerId: string | null = null;
     let problem: string | null = null;
@@ -83,18 +75,17 @@ export const actions: Actions = {
         } else if (!speaker) {
           problem = "Each recording's speaker must belong to this campaign.";
         } else {
-          const segmentId = `${segments.length}-${randomUUID()}`;
-          const audioFile = `clips/${segmentId}${extension}`;
+          const segmentId = `track-${String(tracks.length + 1).padStart(2, "0")}`;
+          const audioFile = `${segmentId}${extension}`;
           const objectKey = audioObjectKey(sessionId, segmentId, audioFile);
           uploadedKeys.push(objectKey);
           const bytes = await streamToAudioBucket(objectKey, part.stream, audioMimeType(audioFile));
           if (bytes === 0) {
             problem = "Every recording must include a non-empty audio file and speaker.";
           } else {
-            segments.push({
+            tracks.push({
               segmentId,
-              audioFile,
-              timestamp: startedAt.toISOString(),
+              audioObjectKey: objectKey,
               userId,
               username: speaker.username,
             });
@@ -113,45 +104,27 @@ export const actions: Actions = {
 
     // A file is only kept once the date played has arrived, so a session
     // with recordings always has its date.
-    if (problem || segments.length === 0 || !startedAt) {
+    if (problem || tracks.length === 0 || !startedAt) {
       await removeUploads(uploadedKeys);
       return fail(400, {
         message: problem ?? "Add an audio file and speaker for every recording.",
       });
     }
 
-    let runId: string;
     try {
-      runId = await startRecordingSession({
+      // The worker cuts each track into clips at the speech and transcribes
+      // them, dated by where they start, so players' lines interleave in the
+      // order they were said.
+      await createTrackUploadSession({
         id: sessionId,
-        channelId: "manual",
         campaignId: params.id,
-        source: "tracks",
-        sessionDir: "",
         startedAt,
+        tracks,
       });
-      await Promise.all(segments.map((segment) => registerAudioSegment(sessionId, runId, segment)));
     } catch (err) {
-      // No clip is ready yet, so nothing will ever read this audio.
+      // Nothing refers to the stored tracks without the session.
       await removeUploads(uploadedKeys);
       throw err;
-    }
-    await beginSessionShutdown(sessionId, runId);
-    const results = await Promise.allSettled(
-      segments.map((segment) =>
-        // The audio is already stored, so only a database outage can fail
-        // this; a short retry budget keeps the request from hanging on one.
-        completeUploadedAudioSegment(sessionId, runId, segment, { retryDelaysMs: [1_000, 2_000] }),
-      ),
-    );
-    await finishSessionShutdown(sessionId, runId);
-    // A clip that failed is a gap in the transcript, and the session goes on
-    // without it; only a session with nothing saved fails.
-    const failed = results.find(
-      (result): result is PromiseRejectedResult => result.status === "rejected",
-    );
-    if (failed && results.every((result) => result.status === "rejected")) {
-      throw failed.reason;
     }
 
     throw redirect(303, `/campaigns/${params.id}`);

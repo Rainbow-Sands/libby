@@ -21,6 +21,7 @@ import {
   enqueueJobs,
   enqueueMissingRunJobs,
   enqueueMissingSpeakerDetectionJobs,
+  enqueueMissingTrackSplitJobs,
   startJobQueue,
   type AdvanceProcessingRunJob,
   type TranscribeSegmentJob,
@@ -31,6 +32,7 @@ import { failRun } from "./run-failure.ts";
 import { laterRunNotification } from "./run-notification.ts";
 import { laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
+import { waitingTracks } from "./tracks.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lockWorld, requeueFailedWorldUpdate } from "./world-store.ts";
 
@@ -556,6 +558,9 @@ export async function reconcilePendingJobs(): Promise<void> {
       tx,
       detectingRuns.map((run) => ({ sessionId: run.sessionId, runId: run.id })),
     );
+
+    // Per-player tracks still waiting to be cut into clips.
+    await enqueueMissingTrackSplitJobs(tx, await waitingTracks(tx));
 
     const transcribingRuns = await tx
       .select({ id: processingRuns.id })

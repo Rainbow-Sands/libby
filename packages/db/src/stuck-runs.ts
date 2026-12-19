@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { ProcessingRunStatus } from "./domain.ts";
 import {
@@ -19,6 +19,7 @@ import { stuckRunRetryJobId, stuckSpeakerDetectionRetryJobId } from "./processin
 import { utcClockTimestamp } from "./clock.ts";
 import { processingRuns, sessionSegments, sessions, worldUpdates } from "./schema.ts";
 import { STUCK_PROCESSING_MS, STUCK_RECORDING_MS, worldWaitingSql } from "./session-problems.ts";
+import { waitingTracks } from "./tracks.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
 
@@ -131,6 +132,14 @@ export async function restartStuckRun(
     }
 
     if (run.status === "transcribing") {
+      // A per-player track still waiting to be cut into clips is stored
+      // whole, so it is split again rather than lost.
+      const tracks = await waitingTracks(tx, runId);
+      await enqueueJobs(
+        tx,
+        JOB_QUEUES.splitTrack,
+        tracks.map((track) => ({ id: randomUUID(), data: track })),
+      );
       await tx
         .update(sessionSegments)
         .set({
@@ -145,6 +154,10 @@ export async function restartStuckRun(
             eq(sessionSegments.sessionId, run.sessionId),
             eq(sessionSegments.transcriptionRunId, runId),
             eq(sessionSegments.audioStatus, "recording"),
+            notInArray(
+              sessionSegments.segmentId,
+              tracks.map((track) => track.segmentId),
+            ),
           ),
         );
       // Each waiting clip gets a new job at once, so none is held any more:

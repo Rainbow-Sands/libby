@@ -1,0 +1,236 @@
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { db, type DatabaseTransaction } from "./client.ts";
+import { JOB_QUEUES, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
+import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import { advanceTranscriptionBarrier } from "./transcription.ts";
+
+// Per-player ("tracks") uploads: one long recording per speaker, all starting
+// together, such as a Craig export. Each track is stored whole, then the
+// worker cuts it into speech clips (split-track jobs) that transcribe like
+// any other clip, each dated by where it starts in the track. Whisper would
+// otherwise join a speaker's lines across long silences and date the joined
+// text by its first line.
+//
+// A track waiting to be split is a segment whose audio is still "recording",
+// which holds the transcription barrier; once split it is "discarded" and its
+// clips take its place.
+
+export interface UploadedTrack {
+  segmentId: string;
+  audioObjectKey: string;
+  userId: string;
+  username: string;
+}
+
+export interface CreateTrackUploadInput {
+  id: string;
+  campaignId: string;
+  // When the recordings start; every clip is dated from it.
+  startedAt: Date;
+  tracks: UploadedTrack[];
+}
+
+// The session, its run, a row per track and the jobs that split them, in one
+// transaction, after every track is stored.
+export async function createTrackUploadSession(input: CreateTrackUploadInput): Promise<string> {
+  await startJobQueue();
+  const runId = randomUUID();
+  const recordedAt = input.startedAt.toISOString();
+  await db.transaction(async (tx) => {
+    await tx.insert(sessions).values({
+      id: input.id,
+      campaignId: input.campaignId,
+      channelId: "manual",
+      sessionDir: "",
+      activeRunId: runId,
+      status: "transcribing",
+      source: "tracks",
+      startedAt: input.startedAt,
+      endedAt: new Date(),
+    });
+    await tx.insert(processingRuns).values({
+      id: runId,
+      sessionId: input.id,
+      kind: "recording",
+      status: "transcribing",
+    });
+    await tx.insert(sessionSegments).values(
+      input.tracks.map((track) => ({
+        sessionId: input.id,
+        segmentId: track.segmentId,
+        audioObjectKey: track.audioObjectKey,
+        recordedAt,
+        userId: track.userId,
+        username: track.username,
+        audioStatus: "recording" as const,
+        transcriptionRunId: runId,
+      })),
+    );
+    await enqueueJobs(
+      tx,
+      JOB_QUEUES.splitTrack,
+      input.tracks.map((track) => ({
+        id: randomUUID(),
+        data: { sessionId: input.id, runId, segmentId: track.segmentId },
+      })),
+    );
+  });
+  return runId;
+}
+
+export interface TrackSplitTarget {
+  sessionId: string;
+  runId: string;
+  segmentId: string;
+  audioObjectKey: string;
+  // When the track starts.
+  recordedAt: string;
+  userId: string;
+  username: string | null;
+}
+
+// The track to split, while it still waits for it.
+export async function getTrackSplitTarget(job: SplitTrackJob): Promise<TrackSplitTarget | null> {
+  const [row] = await db
+    .select({
+      audioObjectKey: sessionSegments.audioObjectKey,
+      recordedAt: sessionSegments.recordedAt,
+      userId: sessionSegments.userId,
+      username: sessionSegments.username,
+    })
+    .from(sessionSegments)
+    .innerJoin(sessions, eq(sessions.id, sessionSegments.sessionId))
+    .innerJoin(processingRuns, eq(processingRuns.id, sessions.activeRunId))
+    .where(
+      and(
+        eq(sessionSegments.sessionId, job.sessionId),
+        eq(sessionSegments.segmentId, job.segmentId),
+        eq(sessionSegments.transcriptionRunId, job.runId),
+        eq(sessionSegments.audioStatus, "recording"),
+        eq(sessions.activeRunId, job.runId),
+        eq(sessions.source, "tracks"),
+        eq(processingRuns.status, "transcribing"),
+      ),
+    )
+    .limit(1);
+  if (!row) return null;
+  return { ...job, ...row };
+}
+
+export interface TrackClip {
+  segmentId: string;
+  audioObjectKey: string;
+  // Where the clip's speech starts and ends, as times.
+  timestamp: string;
+  endedAt: string;
+}
+
+// Replaces a track with its clips and queues their transcription, in one
+// transaction: a retried job finds the track already split and changes
+// nothing. A track with no speech in it just stops holding the run.
+export async function completeTrackSplit(job: SplitTrackJob, clips: TrackClip[]): Promise<boolean> {
+  await startJobQueue();
+  return db.transaction(async (tx) => {
+    const [run] = await tx
+      .select({ status: processingRuns.status })
+      .from(processingRuns)
+      .where(and(eq(processingRuns.id, job.runId), eq(processingRuns.sessionId, job.sessionId)))
+      .for("update");
+    if (run?.status !== "transcribing") return false;
+
+    const [track] = await tx
+      .update(sessionSegments)
+      .set({ audioStatus: "discarded", error: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, job.sessionId),
+          eq(sessionSegments.segmentId, job.segmentId),
+          eq(sessionSegments.transcriptionRunId, job.runId),
+          eq(sessionSegments.audioStatus, "recording"),
+        ),
+      )
+      .returning({ userId: sessionSegments.userId, username: sessionSegments.username });
+    if (!track) return false;
+
+    const segments = clips.map((clip) => ({
+      sessionId: job.sessionId,
+      segmentId: clip.segmentId,
+      audioObjectKey: clip.audioObjectKey,
+      recordedAt: clip.timestamp,
+      endedAt: clip.endedAt,
+      userId: track.userId,
+      username: track.username,
+      audioStatus: "ready" as const,
+      transcriptionRunId: job.runId,
+      transcriptionStatus: "pending" as const,
+      transcriptionJobId: randomUUID(),
+    }));
+    for (let start = 0; start < segments.length; start += 500) {
+      await tx
+        .insert(sessionSegments)
+        .values(segments.slice(start, start + 500))
+        .onConflictDoNothing();
+    }
+    await enqueueJobs(
+      tx,
+      JOB_QUEUES.transcribeSegment,
+      segments.map(({ segmentId, transcriptionJobId: jobId }) => ({
+        id: jobId,
+        data: { jobId, sessionId: job.sessionId, runId: job.runId, segmentId },
+      })),
+    );
+    await advanceTranscriptionBarrier(tx, job.runId);
+    return true;
+  });
+}
+
+// A track Libby couldn't split is a gap, like a clip whose audio was lost; the
+// session goes on with the other tracks.
+export async function failTrackSplit(job: SplitTrackJob, message: string): Promise<void> {
+  await startJobQueue();
+  await db.transaction(async (tx) => {
+    const failed = await tx
+      .update(sessionSegments)
+      .set({ audioStatus: "failed", error: message, updatedAt: new Date() })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, job.sessionId),
+          eq(sessionSegments.segmentId, job.segmentId),
+          eq(sessionSegments.transcriptionRunId, job.runId),
+          eq(sessionSegments.audioStatus, "recording"),
+        ),
+      )
+      .returning({ segmentId: sessionSegments.segmentId });
+    if (failed.length > 0) await advanceTranscriptionBarrier(tx, job.runId);
+  });
+}
+
+// Tracks of transcribing runs that still wait to be split, so a restart, or
+// a stuck run's retry, can queue them again.
+export async function waitingTracks(
+  tx: DatabaseTransaction,
+  runId?: string,
+): Promise<SplitTrackJob[]> {
+  const rows = await tx
+    .select({
+      sessionId: sessionSegments.sessionId,
+      runId: processingRuns.id,
+      segmentId: sessionSegments.segmentId,
+    })
+    .from(sessionSegments)
+    .innerJoin(processingRuns, eq(processingRuns.id, sessionSegments.transcriptionRunId))
+    .innerJoin(
+      sessions,
+      and(eq(sessions.id, sessionSegments.sessionId), eq(sessions.activeRunId, processingRuns.id)),
+    )
+    .where(
+      and(
+        eq(sessionSegments.audioStatus, "recording"),
+        eq(sessions.source, "tracks"),
+        eq(processingRuns.status, "transcribing"),
+        ...(runId ? [eq(processingRuns.id, runId)] : []),
+      ),
+    );
+  return rows;
+}

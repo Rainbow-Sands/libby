@@ -168,7 +168,8 @@ for workspace-wide conventions.
   Its action reads the form a part at a time (`multipartParts` in
   `$lib/server/audio-upload`, never `request.formData()`, which would hold
   the whole upload in memory) and streams each file to the audio bucket as
-  it arrives.
+  it arrives, then registers the tracks with `createTrackUploadSession`; the
+  worker cuts each into clips.
 - `campaigns/[id]/sessions/[sessionId]/speakers` — Who's who for a room
   upload: each detected voice with its talk time, samples (served from the
   artifact bucket by `speakers/[segmentId]`, only for sample clips) and a
