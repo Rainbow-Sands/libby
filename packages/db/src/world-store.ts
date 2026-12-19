@@ -54,7 +54,7 @@ import {
   type WorldRecap,
   type WorldUpdateReport,
 } from "./world.ts";
-import type { WorldUpdateStatus } from "./domain.ts";
+import type { AiWaitReason, WorldUpdateStatus } from "./domain.ts";
 
 type Queryable = typeof db | DatabaseTransaction;
 
@@ -344,12 +344,49 @@ export async function recordWorldUpdateFailure(
         attempts: sql`${worldUpdates.attempts} + 1`,
         status: sql`case when ${worldUpdates.attempts} + 1 >= ${maxAttempts} then 'failed' else 'pending' end`,
         error: message,
+        waitingFor: null,
+        waitingSince: null,
         updatedAt: new Date(),
       },
       setWhere: eq(worldUpdates.status, "pending"),
     })
     .returning({ status: worldUpdates.status });
   return row?.status ?? "failed";
+}
+
+// Holds a session's world update while no model is set for it, without
+// spending its attempts, so it carries on once an admin picks one. The
+// campaign's later sessions wait behind it, as they always do. Returns true
+// when this call began the wait.
+export async function waitWorldUpdate(
+  campaignId: string,
+  sessionId: string,
+  reason: AiWaitReason,
+  message: string,
+): Promise<boolean> {
+  const now = new Date();
+  const [row] = await db
+    .insert(worldUpdates)
+    .values({
+      sessionId,
+      campaignId,
+      status: "pending",
+      error: message,
+      waitingFor: reason,
+      waitingSince: now,
+    })
+    .onConflictDoUpdate({
+      target: worldUpdates.sessionId,
+      set: {
+        error: message,
+        waitingFor: reason,
+        waitingSince: sql`coalesce(${worldUpdates.waitingSince}, ${now})`,
+        updatedAt: now,
+      },
+      setWhere: eq(worldUpdates.status, "pending"),
+    })
+    .returning({ since: worldUpdates.waitingSince });
+  return row?.since?.getTime() === now.getTime();
 }
 
 function characterOwner(name: string, cast: CampaignCastMember[]): string | null {
@@ -468,7 +505,15 @@ export async function recordWorldUpdate(
 
     await tx
       .update(worldUpdates)
-      .set({ status: "done", report: plan.report, changes, error: null, updatedAt: new Date() })
+      .set({
+        status: "done",
+        report: plan.report,
+        changes,
+        error: null,
+        waitingFor: null,
+        waitingSince: null,
+        updatedAt: new Date(),
+      })
       .where(eq(worldUpdates.sessionId, sessionId));
     return true;
   });

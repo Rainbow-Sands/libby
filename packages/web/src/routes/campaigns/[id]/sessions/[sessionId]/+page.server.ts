@@ -71,6 +71,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         startedAt: session.startedAt,
         recap: null,
         recapSections: null,
+        waitingFor: null,
       },
       world: null,
       recapLinks: [],

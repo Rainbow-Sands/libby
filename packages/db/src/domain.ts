@@ -52,6 +52,18 @@ export type TranscriptionStatus = ValueOf<typeof TRANSCRIPTION_STATUSES>;
 export const WORLD_UPDATE_STATUSES = ["pending", "done", "skipped", "failed"] as const;
 export type WorldUpdateStatus = ValueOf<typeof WORLD_UPDATE_STATUSES>;
 
+// Why work is paused until an admin fixes the AI settings, rather than
+// retried like an outage: no model is set for its job, the transcription model
+// cannot transcribe audio (or does not exist), or the transcription provider
+// refuses Libby's key. The work continues by itself once the setting is fixed.
+export const AI_WAIT_REASONS = [
+  "transcription_no_model",
+  "transcription_unsupported",
+  "transcription_refused",
+  "recaps_no_model",
+] as const;
+export type AiWaitReason = ValueOf<typeof AI_WAIT_REASONS>;
+
 export const RECAP_LINK_STATUSES = ["done", "failed"] as const;
 export type RecapLinkStatus = ValueOf<typeof RECAP_LINK_STATUSES>;
 

@@ -23,6 +23,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
   queues the run's single Discord failure notice when /start asked for one.
+- `run-waiting.ts` — marks and clears a run's wait for the AI settings
+  (`processing_runs.waiting_for`, also on `world_updates`); see the worker's
+  AGENTS.md for when work waits instead of retrying.
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the

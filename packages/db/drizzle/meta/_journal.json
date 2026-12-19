@@ -239,6 +239,13 @@
       "when": 1797642676745,
       "tag": "0033_world_edit_page_history",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797643515385,
+      "tag": "0034_ai_waits",
+      "breakpoints": true
     }
   ]
 }

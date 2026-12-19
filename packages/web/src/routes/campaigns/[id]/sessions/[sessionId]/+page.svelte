@@ -3,7 +3,7 @@
   import type { ActionData, PageData } from "./$types";
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
-  import { SESSION_STATUS_LABELS, sessionTitle } from "$lib/sessions";
+  import { SESSION_STATUS_LABELS, sessionTitle, sessionWaitNotice } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
@@ -21,6 +21,12 @@
 
   let streamedStatus = $state<SessionStatus | null>(null);
   let sessionStatus = $derived(streamedStatus ?? data.session.status);
+  // Why Libby is waiting for the AI settings; the live page streams changes.
+  type WaitingFor = PageData["session"]["waitingFor"];
+  let streamedWaitingFor = $state<{ value: WaitingFor } | null>(null);
+  let waitingFor = $derived(
+    streamedWaitingFor ? streamedWaitingFor.value : (data.session.waitingFor ?? null),
+  );
 
   function sessionTab(value: string | null): SessionTab {
     // "summary" is the Detailed Record tab's name before the session ledger.
@@ -243,6 +249,12 @@
     {#if form?.message}
       <p class="error" role="alert">{form.message}</p>
     {/if}
+    {#if waitingFor && sessionStatus}
+      <p class="partial" role="status">
+        <strong>On hold.</strong>
+        {sessionWaitNotice(waitingFor, sessionStatus)}
+      </p>
+    {/if}
     <div class="live-banner" class:recording={sessionStatus === "recording"}>
       <span class="live-state"
         ><span class="live-dot" aria-hidden="true"></span>{SESSION_STATUS_LABELS[sessionStatus]}</span
@@ -264,7 +276,10 @@
       active
       status={sessionStatus}
       bind:voices
-      onstatus={(status) => (streamedStatus = status)}
+      onstatus={(status, waiting) => {
+        streamedStatus = status;
+        streamedWaitingFor = { value: waiting };
+      }}
       oncomplete={onTranscriptComplete}
     />
   {:else if data.canViewDetails}
@@ -277,6 +292,13 @@
     {#if page.url.searchParams.has("regeneratingTranscript")}
       <p class="muted">
         Transcript regeneration is running. Refresh this page to see its progress.
+      </p>
+    {/if}
+
+    {#if waitingFor && sessionStatus}
+      <p class="partial" role="status">
+        <strong>On hold.</strong>
+        {sessionWaitNotice(waitingFor, sessionStatus)}
       </p>
     {/if}
 
@@ -360,7 +382,10 @@
         active={activeTab === "transcript"}
         status={sessionStatus}
         recap={data.session.recapSections}
-        onstatus={(status) => (streamedStatus = status)}
+        onstatus={(status, waiting) => {
+          streamedStatus = status;
+          streamedWaitingFor = { value: waiting };
+        }}
         oncomplete={onTranscriptComplete}
       />
     </div>

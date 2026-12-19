@@ -107,8 +107,11 @@ export {
   getCampaignCast,
   getCampaignDetail,
   getSessionDetail,
-  getSessionStatus,
+  getSessionProgress,
   getPreviousSessionNotes,
+  listAiSettingsWaits,
+  type AiSettingsWait,
+  type SessionProgress,
   type CampaignMember,
   type CampaignAccess,
   type CampaignCastMember,
@@ -161,6 +164,7 @@ export {
   listTranscribedSegments,
   startFailedTranscriptionRetry,
   startTranscriptRegeneration,
+  waitSegmentTranscription,
   type SegmentForTranscription,
   type TranscribedSegments,
 } from "./transcription.ts";
@@ -186,6 +190,7 @@ export {
   storeRunTitle,
   type ProcessingRunData,
 } from "./processing-runs.ts";
+export { clearProcessingRunWait, type WaitResult } from "./run-waiting.ts";
 export {
   claimCampaignReminder,
   getCampaignReminder,
@@ -282,6 +287,7 @@ export {
   nextWorldStep,
   recordWorldUpdate,
   recordWorldUpdateFailure,
+  waitWorldUpdate,
   setWorldPageAvatar,
   type SessionWorldChanges,
   type WorldAvatarObject,
@@ -332,9 +338,11 @@ export {
   AI_JOBS,
   AI_PROVIDER_KINDS,
   AI_REASONING_EFFORTS,
+  AI_WAIT_REASONS,
   type AiJob,
   type AiProviderKind,
   type AiReasoningEffort,
+  type AiWaitReason,
 } from "./domain.ts";
 export {
   createAiProvider,

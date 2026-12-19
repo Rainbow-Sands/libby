@@ -1,4 +1,4 @@
-import type { SessionStatus } from "@rainbot/db";
+import type { AiWaitReason, SessionStatus } from "@rainbot/db";
 
 // Status words people see. A failed session is Libby's problem to fix, in
 // Libby's voice; "closing" is the bot finishing the last clips.
@@ -25,4 +25,23 @@ export function sessionTitle(session: {
     day: "numeric",
   });
   return session.number ? `Session ${session.number} · ${date}` : date;
+}
+
+// Why Libby has paused a session until the AI settings are fixed, for the
+// session page. Libby carries on by itself once they are, so each says so.
+// A finished session can only be waiting on its world update.
+export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): string {
+  const resume = "Libby will pick it back up as soon as";
+  switch (reason) {
+    case "transcription_no_model":
+      return `Libby can't transcribe this session yet: no transcription model is set up. ${resume} one is.`;
+    case "transcription_unsupported":
+      return `Libby can't transcribe this session yet: the transcription model Libby was given can't turn audio into text. ${resume} it has one that can.`;
+    case "transcription_refused":
+      return `Libby can't transcribe this session yet: the transcription service won't accept Libby's key. ${resume} it does.`;
+    case "recaps_no_model":
+      return status === "done"
+        ? `Libby can't add this session to the world yet: no model is set up for recaps. ${resume} one is.`
+        : `Libby can't write this session's recap yet: no model is set up for recaps. ${resume} one is.`;
+  }
 }
