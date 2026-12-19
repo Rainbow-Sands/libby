@@ -217,7 +217,12 @@ describe("searchTranscriptLines", () => {
     const result = searchTranscriptLines(lines, "flour", 2);
     expect(result).toMatchObject({ total: 3, offset: 0 });
     expect(result.matches).toHaveLength(2);
-    expect(searchTranscriptLines(lines, "  ", 2)).toEqual({ matches: [], total: 0, offset: 0 });
+    expect(searchTranscriptLines(lines, "  ", 2)).toEqual({
+      matches: [],
+      total: 0,
+      offset: 0,
+      current: 0,
+    });
   });
 
   it("returns a later chunk of matches, so every match can be reached", () => {
@@ -228,11 +233,33 @@ describe("searchTranscriptLines", () => {
     expect(searchTranscriptLines(lines, "flour", 2, { offset: 9 }).offset).toBe(0);
   });
 
-  it("starts at the first match from a line's key, or the first match after the last", () => {
-    const from = searchTranscriptLines(lines, "flour", 2, { from: transcriptLineKey(lines[1]) });
-    expect(from.offset).toBe(1);
+  it("goes to the first match from a line's key, or the first match after the last", () => {
+    const from = searchTranscriptLines(lines, "flour", 2, { from: transcriptLineKey(lines[3]) });
+    expect(from).toMatchObject({ offset: 1, current: 2 });
     expect(from.matches.map((match) => match.text)).toEqual(["FLOUR sacks", "flour"]);
-    expect(searchTranscriptLines(lines, "flour", 2, { from: "9999" }).offset).toBe(0);
+    expect(searchTranscriptLines(lines, "flour", 2, { from: "9999" })).toMatchObject({
+      offset: 0,
+      current: 0,
+    });
+  });
+
+  it("sends the matches before the reading position too, when they fit in one chunk", () => {
+    const from = searchTranscriptLines(lines, "flour", 10, { from: transcriptLineKey(lines[2]) });
+    expect(from).toMatchObject({ total: 3, offset: 0, current: 1 });
+    expect(from.matches).toHaveLength(3);
+  });
+
+  it("centres a chunk on the match it goes to when there are more", () => {
+    const many = Array.from({ length: 20 }, (_, index) => ({
+      ...lines[0],
+      id: `m${String(index).padStart(2, "0")}:0000`,
+      timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+      text: "flour",
+    }));
+    const middle = searchTranscriptLines(many, "flour", 4, { from: transcriptLineKey(many[10]) });
+    expect(middle).toMatchObject({ total: 20, offset: 8, current: 10 });
+    const end = searchTranscriptLines(many, "flour", 4, { from: transcriptLineKey(many[19]) });
+    expect(end).toMatchObject({ offset: 16, current: 19 });
   });
 });
 

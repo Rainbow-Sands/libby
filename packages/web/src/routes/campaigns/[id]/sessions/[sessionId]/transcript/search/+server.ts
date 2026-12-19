@@ -11,7 +11,7 @@ const MAX_QUERY_LENGTH = 200;
 
 // Lines of the session containing `q`, so the find bar can count and step
 // through matches outside the loaded window: a chunk from the `offset`th
-// match, or from the first match at or after the line key `from`.
+// match, or around the first match at or after the line key `from`.
 export const GET: RequestHandler = async ({ params, locals, url }) => {
   if (!locals.user) throw error(401, "Please log in to search this transcript.");
 
@@ -25,14 +25,12 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
 
   const { lines } = await sessionTranscriptLines(session);
   const from = url.searchParams.get("from");
-  const offset = Number(url.searchParams.get("offset"));
-  const {
-    matches,
-    total,
-    offset: start,
-  } = searchTranscriptLines(lines, query, MATCH_LIMIT, {
+  // A match number is plain digits; anything else starts at the first.
+  const offsetParam = url.searchParams.get("offset") ?? "";
+  const offset = /^\d{1,9}$/.test(offsetParam) ? Number(offsetParam) : 0;
+  const result = searchTranscriptLines(lines, query, MATCH_LIMIT, {
     ...(from !== null ? { from } : {}),
-    ...(Number.isInteger(offset) && offset > 0 ? { offset } : {}),
+    ...(offset > 0 ? { offset } : {}),
   });
-  return json({ query, matches, total, offset: start } satisfies TranscriptSearchResponse);
+  return json({ query, ...result } satisfies TranscriptSearchResponse);
 };

@@ -344,31 +344,37 @@ export interface TranscriptSearchMatch {
   text: string;
 }
 
-// Where a chunk of search matches starts: at the `offset`th match, or at the
-// first match whose key is at least `from` (the first match when none is).
+// Which chunk of search matches to send: the one starting at the `offset`th
+// match, or the one around the first match whose key is at least `from`
+// (the first match when none is), which then becomes `current`.
 export interface TranscriptSearchStart {
   offset?: number;
   from?: string;
 }
 
 // Lines whose text contains `query`, ignoring case, in transcript order. At
-// most `limit` are returned, from `start` (the first match by default);
-// `total` counts them all and `offset` is the index of the first returned.
+// most `limit` are returned (all of them when there are no more): `total`
+// counts them all, `offset` is the index of the first returned and
+// `current` the index of the match to show, `offset` itself unless `from`
+// picked it. A chunk around `from` keeps the matches before it too, so a
+// search begun mid-session still marks them.
 export function searchTranscriptLines(
   lines: TranscriptLine[],
   query: string,
   limit: number,
   start: TranscriptSearchStart = {},
-): { matches: TranscriptSearchMatch[]; total: number; offset: number } {
+): { matches: TranscriptSearchMatch[]; total: number; offset: number; current: number } {
   const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return { matches: [], total: 0, offset: 0 };
+  if (!needle) return { matches: [], total: 0, offset: 0, current: 0 };
   const found = lines.filter((line) => line.text.toLocaleLowerCase().includes(needle));
   let offset = Math.max(0, Math.min(Math.floor(start.offset ?? 0), found.length));
+  if (offset >= found.length) offset = 0;
+  let current = offset;
   if (start.from !== undefined) {
     const at = found.findIndex((line) => transcriptLineKey(line).localeCompare(start.from!) >= 0);
-    offset = at === -1 ? 0 : at;
+    current = at === -1 ? 0 : at;
+    offset = Math.max(0, Math.min(current - Math.floor(limit / 2), found.length - limit));
   }
-  if (offset >= found.length) offset = 0;
   return {
     matches: found.slice(offset, offset + limit).map((line) => ({
       key: transcriptLineKey(line),
@@ -378,6 +384,7 @@ export function searchTranscriptLines(
     })),
     total: found.length,
     offset,
+    current,
   };
 }
 

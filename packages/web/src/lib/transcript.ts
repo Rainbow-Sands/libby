@@ -42,6 +42,8 @@ export interface TranscriptSearchResponse {
   // Every match, when there are more than were sent.
   total: number;
   offset: number;
+  // The match to go to: the first at or after `from`, else `offset`.
+  current: number;
 }
 
 // "lines" events on transcript/events

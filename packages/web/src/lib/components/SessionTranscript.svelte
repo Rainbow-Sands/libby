@@ -172,6 +172,8 @@
 
   let list = $state<HTMLOListElement>();
   let layout = $state<HTMLElement>();
+  // Where the reader last pressed a pointer, for Ctrl+F.
+  let lastPointer: Node | null = null;
   let findBar = $state<HTMLElement>();
   let topSentinel = $state<HTMLElement>();
   let bottomSentinel = $state<HTMLElement>();
@@ -423,14 +425,22 @@
 
   // Dropping the turn that holds focus (a Copy link button you clicked or
   // tabbed to, then scrolled far from) would leave focus on nothing, so it
-  // moves to the list first: Tab then goes on from the turns still there.
+  // moves first to the turn at the reading line, where you are: a screen
+  // reader that follows focus stays there, and Tab goes on from it.
   function keepFocus(dropping: Turn[]) {
     const focused = document.activeElement;
     if (!list || !(focused instanceof HTMLElement) || !list.contains(focused)) return;
     const turn = focused.closest<HTMLElement>("[data-turn]")?.dataset.turn;
-    if (turn && dropping.some((candidate) => candidate.id === turn)) {
-      list.focus({ preventScroll: true });
-    }
+    if (!turn || !dropping.some((candidate) => candidate.id === turn)) return;
+    const gone = new Set(dropping.map((candidate) => candidate.id));
+    const line = readingLine();
+    const kept = [...list.querySelectorAll<HTMLElement>("[data-turn]")].filter(
+      (element) => !gone.has(element.dataset.turn ?? ""),
+    );
+    const reading =
+      kept.find((element) => element.getBoundingClientRect().bottom > line) ?? kept.at(-1);
+    const target = reading?.querySelector<HTMLElement>("a.time") ?? list;
+    target.focus({ preventScroll: true });
   }
 
   // How many lines of whole turns, from the start (or the end), lie far
@@ -749,7 +759,7 @@
       const result = await fetchMatches(query, `from=${encodeURIComponent(from)}`);
       if (run !== searchRun) return;
       search = result;
-      matchIndex = result.matches.length === 0 ? -1 : 0;
+      matchIndex = result.matches.length === 0 ? -1 : result.current - result.offset;
       if (matchIndex >= 0) await goToMatch(matchIndex);
     } catch (error) {
       console.error(error);
@@ -837,6 +847,16 @@
     if (!input || focused === input) return;
     const onPage = !focused || focused === document.body || focused === document.documentElement;
     if (!onPage && !(layout.contains(focused) && focused !== input)) return;
+    // Text clicked or selected in Ask Libby (or another side panel) leaves
+    // focus on the page; find there is the browser's.
+    if (onPage) {
+      const selected = document.getSelection()?.anchorNode ?? null;
+      for (const node of [lastPointer, selected]) {
+        const element = node instanceof Element ? node : (node?.parentElement ?? null);
+        if (!element?.isConnected || layout.contains(element)) continue;
+        if (element.closest("aside, [role='dialog'], [role='complementary']")) return;
+      }
+    }
     if (focused instanceof HTMLElement && focused.matches("input, textarea, select")) return;
     if (document.querySelector("dialog[open]")) return;
     // Something drawn over the bar (Ask Libby full screen) hides it.
@@ -893,8 +913,13 @@
     window.addEventListener("touchmove", unpin, { passive: true });
     window.addEventListener("keydown", unpin);
     window.addEventListener("keydown", onFindShortcut);
+    const onPointer = (event: PointerEvent) => {
+      lastPointer = event.target instanceof Node ? event.target : null;
+    };
+    window.addEventListener("pointerdown", onPointer, { capture: true, passive: true });
     return () => {
       window.removeEventListener("keydown", onFindShortcut);
+      window.removeEventListener("pointerdown", onPointer, { capture: true });
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
       window.removeEventListener("wheel", unpin);

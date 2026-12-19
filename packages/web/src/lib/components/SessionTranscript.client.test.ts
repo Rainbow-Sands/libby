@@ -30,6 +30,8 @@ const TURNS = LINES.length / 3;
 let requests: string[] = [];
 // How many matches a search sends at a time (the route sends 1,000).
 let matchLimit = 1000;
+// Whether the transcript has a timeline rail (where search matches show).
+let withTimeline = false;
 // Requests starting with `holding` wait until the test releases them.
 let holding: string | null = null;
 let held: (() => void)[] = [];
@@ -70,7 +72,7 @@ async function fakeServer(input: RequestInfo | URL): Promise<Response> {
     startedAt: LINES[0].timestamp,
     durationSeconds: (LINES.length - 1) * 10,
     dmUserId: null,
-    timeline: null,
+    timeline: withTimeline ? [{ userId: "user-0", from: 0, to: (LINES.length - 1) * 10 }] : null,
     live: false,
     cursor: null,
   });
@@ -183,6 +185,7 @@ beforeEach(() => {
   requests = [];
   scrollY = 0;
   matchLimit = 1000;
+  withTimeline = false;
   holding = null;
   held = [];
   vi.stubGlobal("fetch", vi.fn(fakeServer));
@@ -320,7 +323,7 @@ describe("SessionTranscript windowing", () => {
     expect(anchor.getBoundingClientRect().top).toBe(anchorTop);
   });
 
-  it("keeps the window bounded when a turn far behind holds focus, and keeps focus on the list", async () => {
+  it("keeps the window bounded when a turn far behind holds focus, and moves focus to where you read", async () => {
     await open();
     const copy = rows()[1].querySelector<HTMLButtonElement>("button.copy")!;
     // Clicking Copy link focuses it, then the reader scrolls on.
@@ -334,8 +337,13 @@ describe("SessionTranscript windowing", () => {
     }
     expect(most).toBeLessThanOrEqual(200);
     expect(copy.isConnected).toBe(false);
-    // Focus is on the list, not lost to the page.
-    expect(document.activeElement).toBe(target.querySelector("ol.transcript-list"));
+    // Focus moved to the time link of the turn at the reading line, not to
+    // the page or the top of the list.
+    const focused = document.activeElement as HTMLElement;
+    expect(focused.matches("a.time")).toBe(true);
+    const row = focused.closest("li")!.getBoundingClientRect();
+    expect(row.bottom).toBeGreaterThan(readingTop());
+    expect(row.top).toBeLessThanOrEqual(readingTop() + 4);
   });
 
   it("keeps a turn that holds focus while it is near the viewport", async () => {
@@ -480,6 +488,56 @@ describe("SessionTranscript find", () => {
     expect(current()!.textContent).toContain("line 1007 aboard");
   });
 
+  it("keeps the earlier matches of a search begun mid-session, starting at the next one", async () => {
+    withTimeline = true;
+    await open(`${SESSION_URL}#at-6000`);
+    const input = await find("grey widow");
+    // Reading at 1:40:00 (line 600), the next match is line 757, the 4th.
+    expect(count()).toBe("4 of 5");
+    expect(current()!.textContent).toContain("line 757 aboard");
+    // All five show on the timeline, the earlier three included.
+    expect(target.querySelectorAll(".match-dot")).toHaveLength(5);
+    // Going back reaches them without asking again.
+    const searches = requests.filter((request) => request.startsWith("search")).length;
+    for (const [expected, line] of [
+      ["3 of 5", 507],
+      ["2 of 5", 257],
+      ["1 of 5", 7],
+      ["5 of 5", 1007],
+    ] as const) {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }),
+      );
+      await settle();
+      expect(count()).toBe(expected);
+      expect(current()!.textContent).toContain(`line ${line} aboard`);
+    }
+    expect(requests.filter((request) => request.startsWith("search"))).toHaveLength(searches);
+  });
+
+  it("goes to the next match mid-session in a chunk around it when there are more", async () => {
+    matchLimit = 2;
+    withTimeline = true;
+    await open(`${SESSION_URL}#at-6000`);
+    const input = await find("grey widow");
+    expect(count()).toBe("4 of 5");
+    expect(target.querySelectorAll(".match-dot")).toHaveLength(2);
+    // The chunk holds the match before too.
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }),
+    );
+    await settle();
+    expect(count()).toBe("3 of 5");
+    expect(current()!.textContent).toContain("line 507 aboard");
+    // And wraps forward past the last to the first.
+    for (let i = 0; i < 3; i++) {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await settle();
+    }
+    expect(count()).toBe("1 of 5");
+    expect(current()!.textContent).toContain("line 7 aboard");
+  });
+
   it("says when nothing matches", async () => {
     await open();
     await find("kraken");
@@ -521,6 +579,28 @@ describe("SessionTranscript find", () => {
     dialog.querySelector("button")!.blur();
     expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
     expect(document.activeElement).not.toBe(target.querySelector("#transcript-find"));
+  });
+
+  it("leaves Ctrl+F to the browser after a click or selection in Ask Libby's answer", async () => {
+    await open();
+    const pane = document.createElement("aside");
+    pane.innerHTML = "<p>Libby says the bell rang at 2:13.</p>";
+    document.body.append(pane);
+    const answer = pane.querySelector("p")!;
+    // Clicking text that can't take focus leaves focus on the page.
+    answer.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(document.activeElement).toBe(document.body);
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+
+    // A click back in the transcript gives Ctrl+F to the find bar again.
+    rows()[0].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(true);
+    target.querySelector<HTMLInputElement>("#transcript-find")!.blur();
+
+    // Text selected in the answer does the same as a click there.
+    document.getSelection()!.selectAllChildren(answer);
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+    document.getSelection()!.removeAllRanges();
   });
 
   it("leaves Ctrl+F to the browser from Ask Libby, or with it drawn over the find bar", async () => {
