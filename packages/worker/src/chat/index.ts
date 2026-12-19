@@ -1,6 +1,7 @@
 // Ask Libby, shared by the web app's chat pane and the Discord bot. Free of
 // the worker's environment so importing it never asserts worker variables.
 export {
+  CHAT_MAX_RETRIES,
   CHAT_STOP,
   buildCampaignSystem,
   buildViewSystem,

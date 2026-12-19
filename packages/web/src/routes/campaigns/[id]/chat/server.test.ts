@@ -469,6 +469,25 @@ describe("POST /campaigns/[id]/chat: errors", () => {
     expect(JSON.stringify(streamed)).not.toContain("sk-ant-secret-value");
   });
 
+  it("doesn't try a slow model again, and says it was too slow", async () => {
+    // The AI SDK retries a retryable failure twice by default, each waiting
+    // out the chat timeout again.
+    script.error = new APICallError({
+      message: "Cannot connect to API: Headers Timeout Error",
+      url: "https://example.test/v1/messages",
+      requestBodyValues: {},
+      cause: new TypeError("fetch failed", {
+        cause: Object.assign(new Error("Headers Timeout Error"), {
+          code: "UND_ERR_HEADERS_TIMEOUT",
+        }),
+      }),
+      isRetryable: true,
+    });
+    const streamed = await parts(await ask({ messages: [question("Hello?")] }));
+    expect(streamed.find((part) => part.type === "error")?.errorText).toBe(CHAT_REPLIES.slow);
+    expect(script.prompts).toHaveLength(1);
+  });
+
   it("keeps a tool failure inside the conversation", async () => {
     vi.mocked(db.proposeWorldEdit).mockRejectedValueOnce(new Error("database is down"));
     script.steps = [callTool("proposeChanges", edit), answer("Libby couldn't hold that change.")];

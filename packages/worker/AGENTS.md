@@ -359,8 +359,13 @@ a long prompt. `ai/http.ts` sends every model request through an undici
 `Agent` whose headers and body timeouts are `aiRequestTimeoutSeconds`
 (`@rainbot/db`): `AI_REQUEST_TIMEOUT_SECONDS` (30 minutes) for background
 work, and `AI_CHAT_TIMEOUT_SECONDS` (5 minutes) for Ask Libby, which someone
-is watching. `languageModel` passes it to every AI SDK provider as `fetch`,
-and transcription calls `aiFetch()` itself. A new job that calls a model
+is watching; Ask Libby also never retries a failed call (`CHAT_MAX_RETRIES`),
+and a timeout gets her `slow` reply. `languageModel` passes it to every AI SDK
+provider as `fetch`. Transcription calls `fetchWithTimeout` itself with
+`transcriptionTimeoutSeconds`: `AI_TRANSCRIPTION_TIMEOUT_SECONDS` (5 minutes)
+plus the clip's length, read from an Ogg Opus clip's last page
+(`clip-length.ts`); a clip in another format (an uploaded track) waits as
+long as background work. A new job that calls a model
 server should use `aiFetch()` too. Speaker detection streams its upload with
 `node:http`, so it sets the same limit as an idle timeout on the connection
 (`AI_DIARIZATION_TIMEOUT_SECONDS`, 4 hours, since the server says nothing
@@ -378,11 +383,17 @@ seconds, so an unreachable server is still an outage.
   `SLOW_RETRY_SECONDS` (60) without spending an attempt.
 - That is a separate budget of `SLOW_HOLD_LIMIT` (6) slow holds in a row,
   about three hours at the default timeout, counted in the job
-  (`slowHolds`, see `slowHold`). Any other outcome drops the count. Past it, a
+  (`slowHolds`, see `slowHold`). Any other outcome drops the count: a stage
+  that completes, and an ordinary failure, whose pg-boss retry carries the
+  same payload, so a retry (`retryCount` above 0) starts from zero unless the
+  count was already used up (`slowHoldsInARow`). Past it, a
   slow answer is an ordinary failure that spends an attempt, so a request
   that hangs the server still fails in the end. Speaker detection, whose
   tries can each take hours, is held only twice
-  (`SPEAKER_DETECTION_SLOW_HOLD_LIMIT`).
+  (`SPEAKER_DETECTION_SLOW_HOLD_LIMIT`), and a clip three times
+  (`TRANSCRIPTION_SLOW_HOLD_LIMIT`): with its few-minute timeout, a whisper
+  server that never answers makes a live session's clips gaps within about
+  two hours rather than nine or more.
 - Queues whose jobs call a model expire after `AI_JOB_EXPIRY_SECONDS`, a
   day, the most pg-boss allows, and send heartbeats every minute, so a worker
   that dies is still noticed in minutes. The timeouts are capped to fit in it

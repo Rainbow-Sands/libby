@@ -58,18 +58,18 @@ describe("sessionWaitNotice", () => {
     expect(sessionWaitNotice("recaps_unreachable", "done")).toContain("adds sessions to the world");
   });
 
-  it("says Libby waits for a busy service to be free", () => {
+  it("says Libby waits for a busy or slow service, since a slow hold uses the same reason", () => {
     expect(sessionWaitNotice("recaps_busy", "summarizing")).toBe(
-      "Libby's AI service is busy right now. She'll pick this back up as soon as it's free.",
+      "Libby's AI service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.",
     );
     expect(sessionWaitNotice("recaps_busy", "done")).toBe(
-      "Libby's AI service is busy right now. She'll add this session to the world as soon as it's free.",
+      "Libby's AI service is busy or answering slowly right now. She'll keep trying and add this session to the world as soon as it answers.",
     );
     expect(sessionWaitNotice("transcription_busy", "transcribing")).toBe(
-      "Libby's transcription service is busy right now. She'll pick this back up as soon as it's free.",
+      "Libby's transcription service is busy or answering slowly right now. She'll keep trying for a while and pick this back up as soon as it answers.",
     );
     expect(sessionWaitNotice("diarization_busy", "detecting")).toBe(
-      "Libby's speaker detection service is busy right now. She'll pick this back up as soon as it's free.",
+      "Libby's speaker detection service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.",
     );
   });
 
@@ -518,7 +518,7 @@ describe("sessionWaitSummary", () => {
     }
     expect(sessionWaitSummary("recaps_no_model", "done")).toContain("world");
     expect(sessionWaitSummary("recaps_busy", "summarizing")).toBe(
-      "Libby is waiting on its busy AI service to have room",
+      "Libby is waiting on her busy or slow AI service",
     );
     expect(sessionWaitSummary("transcription_unreachable", "transcribing")).toBe(
       "Libby is waiting on the transcription service to answer",

@@ -368,3 +368,8 @@ export function campaignChatTools(sources: ChatToolSources) {
 }
 
 export const CHAT_STOP = isStepCount(12);
+// Someone is waiting on the answer, so a failed model call is not tried
+// again: the AI SDK's two retries would each wait out the chat timeout on a
+// slow model, a quarter of an hour in all, before Libby said anything. Her
+// reply says to ask again instead.
+export const CHAT_MAX_RETRIES = 0;

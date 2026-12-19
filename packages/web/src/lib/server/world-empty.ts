@@ -124,7 +124,7 @@ function heldLine(session: EmptyWorldPart, reason: AiWaitReason): EmptyWorldPart
     case "recaps_busy":
       return [
         ...lead,
-        ": her AI service is busy right now. She'll pick this back up as soon as it's free.",
+        ": her AI service is busy or answering slowly right now. She'll keep trying and pick this back up as soon as it answers.",
       ];
     default:
       return [...lead, ". She'll pick it back up by herself."];

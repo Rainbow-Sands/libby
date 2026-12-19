@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -13,11 +15,18 @@ const models = vi.hoisted(() => ({
   configured: true,
   target: null as ResolvedAiModel | null,
   busy: null as AiBusy | null,
+  // The clip length transcribeSegment measured, and the timeout it gets.
+  clipSeconds: undefined as number | null | undefined,
+  timeoutSeconds: 1800,
 }));
 
 vi.mock("@rainbot/db", () => ({
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   aiRequestTimeoutSeconds: () => 1800,
+  transcriptionTimeoutSeconds: (clipSeconds: number | null) => {
+    models.clipSeconds = clipSeconds;
+    return models.timeoutSeconds;
+  },
   resolveAiModel: async (): Promise<ResolvedAiModel | null> =>
     models.configured ? (models.target ?? model) : null,
   getAiOutage: async () => null,
@@ -48,6 +57,7 @@ const model: ResolvedAiModel = {
   source: "default",
 };
 
+const { oggCrc } = await import("./clip-length.ts");
 const { transcribeSegment, transcriptionModel } = await import("./tasks.ts");
 const target = { ...model, endpoint: "http://whisper.test/v1/audio/transcriptions" };
 
@@ -72,6 +82,8 @@ afterEach(() => {
   models.configured = true;
   models.target = null;
   models.busy = null;
+  models.clipSeconds = undefined;
+  models.timeoutSeconds = 1800;
 });
 
 function respond(status: number, body = "nope", headers: Record<string, string> = {}) {
@@ -233,3 +245,58 @@ test("a transcription server slower than the timeout holds the clip as slow", as
   expect(failure).toBeInstanceOf(AiServiceUnavailableError);
   expect(failure).toMatchObject({ reason: "transcription_busy", slow: true, delaySeconds: 60 });
 });
+
+// A minimal Ogg Opus file of the given length: an OpusHead page and one audio
+// page whose granule position (48 kHz samples) ends there.
+function oggPage(granule: bigint, packet: Buffer): Buffer {
+  const header = Buffer.alloc(27);
+  header.write("OggS", 0, "latin1");
+  header.writeBigInt64LE(granule, 6);
+  header[26] = 1;
+  const page = Buffer.concat([header, Buffer.from([packet.length]), packet]);
+  page.writeUInt32LE(oggCrc(page), 22);
+  return page;
+}
+
+function oggOpus(seconds: number): Buffer {
+  const head = Buffer.alloc(19);
+  head.write("OpusHead", 0, "latin1");
+  head[8] = 1;
+  head[9] = 1;
+  return Buffer.concat([oggPage(0n, head), oggPage(BigInt(seconds * 48_000), Buffer.alloc(40, 1))]);
+}
+
+test("a clip's timeout comes from its own length, and an unknown length is passed on", async () => {
+  respond(200, JSON.stringify({ text: "hi", segments: [{ no_speech_prob: 0.01 }] }));
+  const opus = path.join(directory, "twelve-seconds.ogg");
+  writeFileSync(opus, oggOpus(12));
+  await transcribeSegment(opus, ref, target);
+  expect(models.clipSeconds).toBe(12);
+
+  await transcribeSegment(audioPath, ref, target);
+  expect(models.clipSeconds).toBeNull();
+});
+
+test("a whisper server that takes the clip and never answers is slow after the clip's timeout", async () => {
+  // Before clips had their own timeout this waited background work's half
+  // hour, and the test would time out.
+  const sockets = new Set<import("node:net").Socket>();
+  const server: Server = createServer(() => {});
+  server.on("connection", (socket) => sockets.add(socket));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    models.timeoutSeconds = 0.3;
+    const started = Date.now();
+    const failure = await transcribeSegment(audioPath, ref, {
+      ...target,
+      endpoint: `http://127.0.0.1:${port}/v1/audio/transcriptions`,
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AiServiceUnavailableError);
+    expect(failure).toMatchObject({ reason: "transcription_busy", slow: true });
+    expect(Date.now() - started).toBeLessThan(5_000);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}, 10_000);

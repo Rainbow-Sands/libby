@@ -985,6 +985,23 @@ describe("speaker detection", () => {
     expect(db.waitSpeakerDetection).toHaveBeenCalledTimes(2);
   });
 
+  it("drops the slow count after an ordinary failure", async () => {
+    speakers.detectSpeakers.mockRejectedValue(
+      new AiServiceUnavailableError("diarization_busy", "slow to answer", target, {
+        slow: true,
+        delaySeconds: 60,
+      }),
+    );
+    await detectSpeakersOne("job-1", { ...job, slowHolds: 1 }, undefined, 1);
+    expect(db.waitSpeakerDetection).toHaveBeenCalledWith(
+      { ...job, slowHolds: 1 },
+      "job-1",
+      "diarization_busy",
+      "slow to answer",
+      60,
+    );
+  });
+
   it("fails at once on what retrying can't fix, and retries the rest", async () => {
     speakers.detectSpeakers.mockRejectedValue(new UnrecoverableTaskError("ffmpeg failed"));
     await detectSpeakersOne("job-1", job);

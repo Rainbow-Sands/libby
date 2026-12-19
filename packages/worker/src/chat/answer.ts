@@ -1,6 +1,7 @@
 import { getCampaignAccess } from "@rainbot/db";
 import { APICallError, RetryError, generateText, type ModelMessage } from "ai";
-import { CHAT_STOP, campaignReadTools } from "./campaign-chat.ts";
+import { isSlowResponse } from "../ai/http.ts";
+import { CHAT_MAX_RETRIES, CHAT_STOP, campaignReadTools } from "./campaign-chat.ts";
 import { tidyDiscordTimestamps } from "./discord-times.ts";
 import { loadCampaignChat } from "./load.ts";
 import { CHAT_REPLIES } from "./replies.ts";
@@ -46,6 +47,7 @@ export async function answerCampaignQuestion(options: {
         times: chat.times,
       }),
       stopWhen: CHAT_STOP,
+      maxRetries: CHAT_MAX_RETRIES,
       providerOptions: chat.model.providerOptions,
       temperature: chat.model.temperature,
     });
@@ -67,6 +69,7 @@ export async function answerCampaignQuestion(options: {
 // A short reply for a failed model call; the details go to the log.
 export function chatErrorMessage(error: unknown): string {
   const cause = RetryError.isInstance(error) ? error.lastError : error;
+  if (isSlowResponse(cause)) return CHAT_REPLIES.slow;
   if (APICallError.isInstance(cause)) {
     if (cause.statusCode === 429) return CHAT_REPLIES.rateLimited;
     if (cause.statusCode === 401 || cause.statusCode === 403) return CHAT_REPLIES.refused;

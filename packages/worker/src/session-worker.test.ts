@@ -73,7 +73,8 @@ const {
   updateCampaignWorldStep,
   worldUpdateRetrySeconds,
 } = await import("./session-worker.ts");
-const { OUTAGE_MAX_HOLD_SECONDS, SLOW_HOLD_LIMIT } = await import("./outage.ts");
+const { OUTAGE_MAX_HOLD_SECONDS, SLOW_HOLD_LIMIT, TRANSCRIPTION_SLOW_HOLD_LIMIT } =
+  await import("./outage.ts");
 
 const DAY = 24 * 60 * 60 * 1000;
 const OUTAGE_TARGET = {
@@ -307,6 +308,33 @@ describe("processRun", () => {
       expect.stringContaining("slow to answer"),
     );
     expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("drops the slow count after an ordinary failure: pg-boss's retry starts again from zero", async () => {
+    // The job carried two slow holds, then its first delivery failed with a
+    // 500; this is pg-boss's retry of the same payload.
+    tasks.summarize.mockRejectedValue(slow());
+
+    await processRun("job-1", { runId: "run-1", slowHolds: 2 }, 1);
+
+    expect(db.waitProcessingRun).toHaveBeenCalledWith(
+      "run-1",
+      "job-1",
+      "recaps_busy",
+      "Home GPU/gemma3 was slow to answer",
+      60,
+      1,
+    );
+  });
+
+  it("keeps spending attempts on retries once the slow holds are used up", async () => {
+    tasks.summarize.mockRejectedValue(slow());
+
+    await expect(
+      processRun("job-1", { runId: "run-1", slowHolds: SLOW_HOLD_LIMIT }, 3),
+    ).rejects.toThrow("times in a row");
+
+    expect(db.waitProcessingRun).not.toHaveBeenCalled();
   });
 
   it("a run waiting a week for its settings is not failed by its first slow answer", async () => {
@@ -543,6 +571,34 @@ describe("transcribeOne", () => {
     );
     expect(db.failSegmentTranscription).not.toHaveBeenCalled();
     expect(db.beginAiOutage).not.toHaveBeenCalled();
+  });
+
+  it("holds a clip for a slow server only three times in a row", async () => {
+    tasks.transcribeSegment.mockRejectedValue(slow("transcription_busy"));
+
+    await expect(
+      transcribeOne("job-1", { ...job, slowHolds: TRANSCRIPTION_SLOW_HOLD_LIMIT }),
+    ).rejects.toThrow(`(${TRANSCRIPTION_SLOW_HOLD_LIMIT + 1} times in a row)`);
+
+    expect(TRANSCRIPTION_SLOW_HOLD_LIMIT).toBe(3);
+    expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
+  });
+
+  it("drops a clip's slow count after an ordinary failure", async () => {
+    tasks.transcribeSegment.mockRejectedValue(slow("transcription_busy"));
+
+    await transcribeOne("job-1", { ...job, slowHolds: 2 }, undefined, 1);
+
+    expect(db.waitSegmentTranscription).toHaveBeenCalledWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+      "transcription_busy",
+      "Home GPU/gemma3 was slow to answer",
+      60,
+      1,
+    );
   });
 
   it("gives up on a clip held through a week-long outage", async () => {
@@ -858,6 +914,17 @@ describe("linkCampaignRecapsStep", () => {
     ).rejects.toThrow("times in a row");
 
     expect(db.enqueueRecapLinks).not.toHaveBeenCalled();
+  });
+
+  it("drops the slow count after an ordinary failure", async () => {
+    tasks.linkRecap.mockRejectedValue(slow());
+
+    await linkCampaignRecapsStep({ campaignId: "campaign-4", slowHolds: 4 }, 1);
+
+    expect(db.enqueueRecapLinks).toHaveBeenCalledWith(
+      { campaignId: "campaign-4", slowHolds: 1 },
+      60,
+    );
   });
 
   it("drops the slow count once a recap is linked", async () => {
