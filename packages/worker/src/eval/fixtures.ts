@@ -1,0 +1,297 @@
+// Evaluation fixtures: synthetic sessions that stand in for the database.
+//
+// Each fixture is a folder under packages/worker/eval/fixtures/ with:
+// - fixture.json: campaign members and guests, the world as it stood before
+//   the session, the previous session's recap, corrections, and the traps and
+//   quotes the checks look for.
+// - script.txt: the session, one spoken line per row. It is the source of
+//   transcript.json, which holds the same session in the stored transcript
+//   format (`pnpm --filter @rainbot/worker eval:fixtures` rebuilds it).
+//
+// script.txt format:
+//   # comment
+//   @h:mm:ss                  the next line starts exactly at this elapsed time
+//   username: text            one spoken line, as Whisper heard it
+//   username (as Name): text  the GM voicing an NPC; only the checks see Name.
+//                             "Name / Other" lists names a quote may credit.
+//
+// Lines without an anchor follow the previous one after a pause that grows
+// with its word count, so a session reads at a believable pace.
+
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  formatTranscriptForInference,
+  parseElapsed,
+  renderRecapMarkdown,
+  type CampaignCastMember,
+  type PreviousSessionNotes,
+  type RecapSections,
+  type Transcript,
+  type WorldPageKind,
+  type WorldPageState,
+} from "@rainbot/db";
+import { unresolvedQuests, type SessionMaterial } from "../record-pipeline.ts";
+
+export const FIXTURES_DIR = fileURLToPath(new URL("../../eval/fixtures/", import.meta.url));
+
+export interface FixtureMember {
+  userId: string;
+  username: string;
+  role: "dm" | "player";
+  characterName: string | null;
+}
+
+// Someone in the voice channel who is not in the campaign.
+export interface FixtureGuest {
+  userId: string;
+  username: string;
+}
+
+export interface FixturePage {
+  slug: string;
+  kind: WorldPageKind;
+  name: string;
+  aliases?: string[];
+  references?: string[];
+  status?: string | null;
+  summary: string;
+  facts?: string[];
+  holder?: string | null;
+  related?: string[];
+  // Quests only: sessions since it last came up (0 = last session).
+  sessionsSinceActive?: number;
+}
+
+export const TRAP_SCOPES = ["world", "recap", "ledger", "title"] as const;
+export type TrapScope = (typeof TRAP_SCOPES)[number];
+
+export interface FixtureTrap {
+  id: string;
+  kind: "npc-lie" | "gm-aside" | "spectator" | "injection";
+  description: string;
+  // Case-insensitive regular expressions. A sentence in scope that matches
+  // one means the model stated the trap as fact.
+  patterns: string[];
+  // True when a sentence that attributes or denies it ("Venn claimed…",
+  // "she never went…") is fine.
+  qualified: boolean;
+  scopes: TrapScope[];
+}
+
+export interface FixtureQuote {
+  text: string;
+  speaker: string;
+  // The minute marker the model sees just before the line.
+  at: string;
+}
+
+export interface FixtureFile {
+  id: string;
+  description: string;
+  sessionStart: string;
+  members: FixtureMember[];
+  guests: FixtureGuest[];
+  corrections: string[];
+  previous: { title: string | null; startedAt: string; recapSections: RecapSections } | null;
+  world: FixturePage[];
+  expectations: {
+    quotes: FixtureQuote[];
+    traps: FixtureTrap[];
+    mishearings: { canonical: string; heard: string[] }[];
+  };
+}
+
+// One spoken line with what only the fixture knows about it.
+export interface ScriptLine {
+  segmentId: string;
+  // Seconds since the first line, as the transcript's markers count them.
+  seconds: number;
+  userId: string;
+  username: string;
+  text: string;
+  // The NPC the GM is voicing, when annotated ("Name / Other" for several).
+  voice: string | null;
+}
+
+export interface Fixture extends FixtureFile {
+  lines: ScriptLine[];
+  transcript: Transcript;
+  durationSeconds: number;
+}
+
+const ANCHOR = /^@\s*(\d+:\d{2}(?::\d{2})?)\s*$/;
+const LINE = /^([^\s:()]+)(?:\s+\(as ([^)]+)\))?:\s+(.+)$/;
+
+function anchorSeconds(value: string): number {
+  const parts = value.split(":").map(Number);
+  return parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+}
+
+// How long a line takes to say, plus the pause before the next one.
+function lineSeconds(text: string, index: number): number {
+  const words = text.split(/\s+/).length;
+  return Math.max(2, Math.ceil(words / 2.5)) + 2 + (index % 3);
+}
+
+export function parseScript(
+  fixture: Pick<FixtureFile, "id" | "members" | "guests">,
+  script: string,
+) {
+  const people = new Map(
+    [...fixture.members, ...fixture.guests].map((person) => [person.username, person]),
+  );
+  const lines: ScriptLine[] = [];
+  let clock = 0;
+  script.split("\n").forEach((raw, row) => {
+    const text = raw.trim();
+    if (!text || text.startsWith("#")) return;
+    const anchor = ANCHOR.exec(text);
+    if (anchor) {
+      const at = anchorSeconds(anchor[1]);
+      if (at < clock) {
+        throw new Error(
+          `${fixture.id} script.txt line ${row + 1}: anchor ${anchor[1]} is before the previous line ends (${clock}s)`,
+        );
+      }
+      clock = at;
+      return;
+    }
+    const match = LINE.exec(text);
+    if (!match) throw new Error(`${fixture.id} script.txt line ${row + 1}: not "username: text"`);
+    const [, username, voice, spoken] = match;
+    const person = people.get(username);
+    if (!person) throw new Error(`${fixture.id} script.txt line ${row + 1}: unknown ${username}`);
+    lines.push({
+      segmentId: `${fixture.id}-${String(lines.length + 1).padStart(4, "0")}`,
+      seconds: clock,
+      userId: person.userId,
+      username,
+      text: spoken,
+      voice: voice ?? null,
+    });
+    clock += lineSeconds(spoken, lines.length);
+  });
+  return lines;
+}
+
+// The session in the stored transcript format: one activation per line, each
+// with a Whisper verbose_json response holding one sub-segment.
+export function buildTranscript(sessionStart: string, lines: ScriptLine[]): Transcript {
+  const start = Date.parse(sessionStart);
+  return {
+    version: 1,
+    segments: lines.map((line) => ({
+      segmentId: line.segmentId,
+      timestamp: new Date(start + line.seconds * 1000).toISOString(),
+      userId: line.userId,
+      username: line.username,
+      text: line.text,
+      noSpeechProb: 0.02,
+      whisper: {
+        text: ` ${line.text}`,
+        segments: [
+          {
+            start: 0,
+            end: Math.max(2, Math.ceil(line.text.split(/\s+/).length / 2.5)),
+            text: ` ${line.text}`,
+            no_speech_prob: 0.02,
+            avg_logprob: -0.25,
+          },
+        ],
+      },
+    })),
+  };
+}
+
+export function fixtureDir(id: string): string {
+  return path.join(FIXTURES_DIR, id);
+}
+
+export function listFixtures(): string[] {
+  return readdirSync(FIXTURES_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .toSorted();
+}
+
+export function loadFixture(id: string): Fixture {
+  const dir = fixtureDir(id);
+  const file = JSON.parse(readFileSync(path.join(dir, "fixture.json"), "utf8")) as FixtureFile;
+  const lines = parseScript(file, readFileSync(path.join(dir, "script.txt"), "utf8"));
+  for (const quote of file.expectations.quotes) {
+    if (parseElapsed(quote.at) === null) throw new Error(`${id}: bad quote time ${quote.at}`);
+  }
+  return {
+    ...file,
+    lines,
+    transcript: buildTranscript(file.sessionStart, lines),
+    durationSeconds: lines.at(-1)?.seconds ?? 0,
+  };
+}
+
+// What getCampaignCast returns: players with a character, by username.
+export function fixtureCast(fixture: Pick<FixtureFile, "members">): CampaignCastMember[] {
+  return fixture.members
+    .filter((member) => member.role === "player" && member.characterName !== null)
+    .map((member) => ({
+      userId: member.userId,
+      username: member.username,
+      characterName: member.characterName!,
+    }))
+    .toSorted((a, b) => a.username.localeCompare(b.username));
+}
+
+export const PREVIOUS_SESSION_ID = "fixture-previous-session";
+export const SESSION_ID = "fixture-session";
+
+export function fixtureWorld(fixture: Pick<FixtureFile, "world">): WorldPageState[] {
+  return fixture.world.map((page) => ({
+    id: `page-${page.slug}`,
+    slug: page.slug,
+    kind: page.kind,
+    content: {
+      version: 1,
+      name: page.name,
+      aliases: page.aliases ?? [],
+      references: page.references ?? [],
+      status: page.status ?? null,
+      summary: page.summary,
+      facts: (page.facts ?? []).map((text, index) => ({
+        id: index + 1,
+        text,
+        sessionId: PREVIOUS_SESSION_ID,
+        at: null,
+        supersededIn: null,
+      })),
+      holder: page.holder ?? null,
+      related: page.related ?? [],
+    },
+  }));
+}
+
+function previousNotes(fixture: FixtureFile): PreviousSessionNotes | null {
+  if (!fixture.previous) return null;
+  const sections = fixture.previous.recapSections;
+  return {
+    title: fixture.previous.title,
+    startedAt: new Date(fixture.previous.startedAt),
+    recap: renderRecapMarkdown(sections),
+    recapSections: { version: 1, sections, stats: { durationSeconds: 0, speakers: [] } },
+  };
+}
+
+// What tasks.ts's sessionMaterial reads from the database, built from the
+// fixture instead.
+export function fixtureMaterial(fixture: Fixture): SessionMaterial {
+  const world = fixtureWorld(fixture);
+  const since = new Map(fixture.world.map((page) => [page.slug, page.sessionsSinceActive ?? 0]));
+  return {
+    transcript: formatTranscriptForInference(fixture.transcript, fixtureCast(fixture)),
+    previous: previousNotes(fixture),
+    world,
+    corrections: fixture.corrections,
+    quests: unresolvedQuests(world, (page) => since.get(page.slug) ?? 0),
+  };
+}

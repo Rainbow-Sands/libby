@@ -1,4 +1,8 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": ["packages/db/drizzle/meta/**"]
+  "ignorePatterns": [
+    "packages/db/drizzle/meta/**",
+    "packages/worker/eval/runs/**",
+    "packages/worker/eval/fixtures/*/transcript.json"
+  ]
 }

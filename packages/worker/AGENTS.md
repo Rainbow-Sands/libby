@@ -27,6 +27,9 @@ conventions.
   models from the admin's providers (`models.ts`) and lists a provider's
   models (`discovery.ts`). Free of worker env so the web app can import it.
 - `scripts/evaluate-inference.ts` — standalone ledger/recap/title pipeline harness.
+- `eval/` (code in `src/eval/`) — fixture sessions, a database-free runner and
+  automatic checks for the ledger, recap, title, world update and recap links.
+  See `eval/README.md`. Prompt changes should include `eval:compare` output.
 - `scripts/backfill-recaps.ts` — queues a campaign recap backfill, which then
   builds the campaign's world.
 - `scripts/link-recaps.ts` — queues recap linking, optionally after sorting

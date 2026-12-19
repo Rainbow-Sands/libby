@@ -140,3 +140,25 @@ reasoning effort, or a llama.cpp thinking budget for OpenAI-compatible servers
 (`none` is 0 tokens, `low` 2048, `medium` 8192, `high` 16384, `xhigh` 32768,
 `max` unlimited). Work that runs while a job has no model fails and can be
 retried from the session page once one is set.
+
+## Evaluating recaps
+
+`packages/worker/eval/` holds synthetic sessions and a harness that runs the
+real recap pipeline over them (session ledger, recap, title, world update and
+recap links) without a database. Use it to show before-and-after output for
+any prompt or model change.
+
+```sh
+pnpm --filter @rainbot/worker eval --kind openai-compatible \
+  --base-url http://localhost:9292/v1 --model qwen4-35b-a3b --name my-change
+pnpm --filter @rainbot/worker eval:compare eval/runs/baseline eval/runs/my-change
+```
+
+The provider can also come from `EVAL_PROVIDER_KIND`, `EVAL_BASE_URL`,
+`EVAL_MODEL`, `EVAL_REASONING_EFFORT` and `EVAL_API_KEY` (read from the root
+`.env` when present). Each run writes a folder under
+`packages/worker/eval/runs/` with every stage's output, the model settings, the
+commit and system-prompt hashes, a `scorecard.json` per fixture and a readable
+`summary.md`. `eval:score <run>` re-scores a saved run after the checks
+change, without calling a model. See `packages/worker/eval/README.md` for the
+fixtures and the checks.
