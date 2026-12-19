@@ -1,5 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { and, count, eq, exists, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import type { AiWaitReason } from "./domain.ts";
@@ -260,10 +273,32 @@ export async function advanceTranscriptionBarrier(
 // placeholder or wrong name never reaches the recap.
 async function speakersPending(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
   const [session] = await tx
-    .select({ source: sessions.source, confirmedAt: sessions.speakersConfirmedAt })
+    .select({ pending: speakersPendingSql() })
     .from(sessions)
     .where(eq(sessions.id, sessionId));
-  return session?.source === "room" && session.confirmedAt === null;
+  return session?.pending ?? false;
+}
+
+// speakersPending as SQL, for the session in scope as sessions: the
+// barrier holds its run until Who's who names the voices.
+export function speakersPendingSql(): SQL<boolean> {
+  return sql<boolean>`(${sessions.source} = 'room' and ${sessions.speakersConfirmedAt} is null)`;
+}
+
+// Whether the run in scope as processing_runs, of the session in scope as
+// sessions, still waits on a clip: evaluateTranscriptionBarrier saying
+// "waiting", as SQL. A clip still recording, or saved but not yet completed
+// or given up on (a gap) in this run, holds it; lost audio is a gap.
+export function barrierWaitingOnClipsSql(): SQL<boolean> {
+  const seg = sessionSegments;
+  return sql<boolean>`exists (
+    select 1 from ${seg}
+    where ${seg.sessionId} = ${sessions.id}
+      and (${seg.audioStatus} = 'recording'
+        or (${seg.audioStatus} = 'ready' and not coalesce(
+          ${seg.transcriptionRunId} = ${processingRuns.id}
+            and ${seg.transcriptionStatus} in ('completed', 'failed'), false)))
+  )`;
 }
 
 export async function getSpeakerAssignments(sessionId: string): Promise<SpeakerAssignment[]> {

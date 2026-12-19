@@ -71,6 +71,17 @@ for workspace-wide conventions.
 - A session Libby is holding, for the AI settings or a provider it can't
   reach, shows an "On hold" notice with the reason (`sessionWaitNotice` in
   `$lib/sessions`); the hold clears itself, so there is nothing to click.
+- A session whose run `/admin/failures` lists as stuck comes with `stalled`
+  from `@rainbot/db` (`withStalls`) on the session page, the campaign list
+  and the status stream alike, with `waitingFor` null (a held run whose job
+  was lost is stalled, not on hold). `sessionState` makes it "Stalled" in
+  the On hold amber with a static dot, with a note by step
+  (`STALLED_NOTES`: Libby stopped partway through, and "Libby is aware of
+  this and looking into it."); the campaign list says `STALLED_SUMMARY`
+  under the title. A stalled regeneration says so in its banner
+  (`regenerationBanner`), keeping what was there before. The transcript tab
+  says only that there is no transcript yet. Nothing promises Libby picks it
+  back up, and it goes back to the step by itself once the run moves.
 - The session page's ⋯ menu offers the campaign's DM and admins "Delete
   session…": a dialog confirms, listing the world rollback and the Ask Libby
   changes it undoes (or says why Libby can't), and the `delete`

@@ -5,7 +5,7 @@
   import WorldEmptyNote from "$lib/components/WorldEmptyNote.svelte";
   import CampaignStanding from "$lib/components/CampaignStanding.svelte";
   import { avatarHref, worldPageHref } from "$lib/world";
-  import { sessionState, sessionTitle, sessionWaitSummary } from "$lib/sessions";
+  import { STALLED_SUMMARY, sessionState, sessionTitle, sessionWaitSummary } from "$lib/sessions";
   import { page } from "$app/state";
   import LocalTime from "$lib/components/LocalTime.svelte";
   import { formatDate } from "$lib/dates";
@@ -134,6 +134,9 @@
                   {#if state.phase === "failed"}
                     <!-- Why, in place of the "Libby couldn't finish" status word. -->
                     <span class="failure">{data.failures[session.id] ?? state.label}</span>
+                  {:else if state.phase === "stalled"}
+                    <!-- Libby stopped partway, as the session page says. -->
+                    <span class="on-hold">{STALLED_SUMMARY}</span>
                   {:else if session.waitingFor && (state.phase === "on_hold" || state.holdNotice)}
                     <!-- On hold for the AI settings or an AI service outage, like the session page says. -->
                     <span class="on-hold">{sessionWaitSummary(session.waitingFor, session.status)}</span>

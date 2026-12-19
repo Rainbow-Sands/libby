@@ -121,6 +121,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     recap: "The party found the **drowned index**.",
     recapSections: null,
     waitingFor: null,
+    stalled: false,
     regeneration: null,
     ...overrides,
   };

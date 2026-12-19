@@ -27,6 +27,7 @@ import {
   worldNeedsRecapSql,
   worldWaitingSql,
 } from "./session-problems.ts";
+import { runActivitySql } from "./stuck-run-check.ts";
 import { waitingTracks } from "./tracks.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
@@ -95,14 +96,8 @@ export async function restartStuckRun(
       .select({
         sessionId: processingRuns.sessionId,
         status: processingRuns.status,
-        lastProgressMs: sql<number>`(extract(epoch from greatest(${processingRuns.updatedAt}, (
-          select max(${sessionSegments.updatedAt}) from ${sessionSegments}
-          where ${sessionSegments.transcriptionRunId} = ${processingRuns.id}
-        ))) * 1000)::float8`,
-        stuck: sql<boolean>`greatest(${processingRuns.updatedAt}, (
-          select max(${sessionSegments.updatedAt}) from ${sessionSegments}
-          where ${sessionSegments.transcriptionRunId} = ${processingRuns.id}
-        )) < now() - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})`,
+        lastProgressMs: sql<number>`(extract(epoch from ${runActivitySql()}) * 1000)::float8`,
+        stuck: sql<boolean>`${runActivitySql()} < now() - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})`,
       })
       .from(processingRuns)
       .innerJoin(sessions, eq(sessions.activeRunId, processingRuns.id))
