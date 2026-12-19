@@ -1,7 +1,7 @@
-import { and, eq, isNotNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, isNotNull, ne, notExists, notInArray, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { AiWaitReason, ProcessingRunStatus } from "./domain.ts";
-import { processingRuns } from "./schema.ts";
+import { processingRuns, sessionSegments } from "./schema.ts";
 
 // "began" when this call started the wait, "continued" when the run was
 // already waiting, null when the run has finished and does not wait.
@@ -42,10 +42,57 @@ export async function markProcessingRunWaiting(
 }
 
 // The run got past what it was waiting for: a clip transcribed, or a stage
-// completed with the model it was missing.
+// completed with the model it was missing. The hold is over, so its time
+// goes too, and a later hold starts the give-up clock again. A run whose
+// reason an ordinary failure cleared (interruptProcessingRunWait) still has
+// its time, so it is matched on waiting_since, which every wait sets.
 export async function clearProcessingRunWait(runId: string): Promise<void> {
   await db
     .update(processingRuns)
     .set({ waitingFor: null, waitingSince: null, error: null, updatedAt: new Date() })
-    .where(and(eq(processingRuns.id, runId), isNotNull(processingRuns.waitingFor)));
+    .where(and(eq(processingRuns.id, runId), isNotNull(processingRuns.waitingSince)));
+}
+
+// Held work met an ordinary failure instead (a 500, a lone 429, a slow answer
+// past its holds, a request the server refused): it is no longer held but
+// spending its attempts, so the run stops saying it waits, and shows that
+// error instead. The hold's time stays: the work has not got past the
+// trouble, so if it is held again the give-up clock (the worker's heldTooLong)
+// goes on from the first hold rather than starting over. It goes once the
+// work gets past (clearProcessingRunWait) or the run ends.
+//
+// For a clip (`segmentId`), the run stays held while another of its clips is
+// still held: waiting again under a delayed job (pending, with the hold's
+// message, as waitSegmentTranscription leaves it; the two must stay in step).
+// The last held clip to fail in an ordinary way ends the wait.
+export async function interruptProcessingRunWait(
+  runId: string,
+  message: string,
+  segmentId?: string,
+): Promise<void> {
+  await db
+    .update(processingRuns)
+    .set({ waitingFor: null, error: message, updatedAt: new Date() })
+    .where(
+      and(
+        eq(processingRuns.id, runId),
+        isNotNull(processingRuns.waitingFor),
+        notInArray(processingRuns.status, ["done", "failed"]),
+        segmentId === undefined
+          ? undefined
+          : notExists(
+              db
+                .select({ one: sql`1` })
+                .from(sessionSegments)
+                .where(
+                  and(
+                    eq(sessionSegments.transcriptionRunId, runId),
+                    ne(sessionSegments.segmentId, segmentId),
+                    eq(sessionSegments.transcriptionStatus, "pending"),
+                    isNotNull(sessionSegments.error),
+                  ),
+                ),
+            ),
+      ),
+    );
 }

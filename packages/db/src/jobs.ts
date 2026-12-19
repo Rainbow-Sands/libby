@@ -365,17 +365,20 @@ export async function findRunJobs(
   };
 }
 
-// Whether pg-boss has a live speaker-detection job for the run `runId` names,
-// by the same rule as isLiveJob, as SQL for the failures page's query.
+// Whether pg-boss has a live job in `queues` for the run `runId` names, by
+// the same rule as isLiveJob, as SQL for the failures page's query. Jobs
+// waiting in a dead-letter queue count, as in findRunJobs.
+//
 // Speaker detection writes nothing to its run while it works, and one attempt
 // may wait hours on the diarization server, so only the job's heartbeat tells
 // a long recording from a lost one. A job queued behind another recording
-// (one detection runs at a time) is live too.
-export function liveSpeakerDetectionJobSql(runId: SQLWrapper): SQL {
+// (one detection runs at a time) is live too. A held run always keeps a
+// delayed job to wake it, so a held run with none has lost it.
+export function liveRunJobSql(runId: SQLWrapper, queues: readonly string[] = RUN_JOB_QUEUES): SQL {
   return sql`exists (
     select 1 from ${sql.raw(PG_BOSS_SCHEMA)}.job j
     where j.name in (${sql.join(
-      SPEAKER_DETECTION_QUEUES.map((name) => sql`${name}`),
+      queues.map((name) => sql`${name}`),
       sql`, `,
     )})
       and j.data->>'runId' = ${runId}::text

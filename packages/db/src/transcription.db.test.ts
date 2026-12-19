@@ -13,7 +13,7 @@ import {
   markSegmentAudioFailed,
   registerRecordingSegment,
 } from "./recording.ts";
-import { clearProcessingRunWait } from "./run-waiting.ts";
+import { clearProcessingRunWait, interruptProcessingRunWait } from "./run-waiting.ts";
 import {
   artifactWrite,
   clipRef,
@@ -302,6 +302,59 @@ describe("waiting for the AI settings", () => {
     );
     expect(waiting?.data).toMatchObject({ jobId: waiting?.id, segmentId: "clip-1" });
     expect(waiting!.startAfter.getTime()).toBeGreaterThanOrEqual(before + 299_000);
+  });
+
+  // Two clips held for a busy provider. One wakes and meets a 500: the run
+  // stays held while the other clip is still held, and stops saying so once
+  // the other one also fails in an ordinary way. The hold's time stays.
+  it("ends a run's wait on a clip's ordinary failure only once no other clip is held", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1", 0);
+    await recordClip(recording, "clip-2", 1);
+    const hold = async (segmentId: string) => {
+      const { jobId } = await claim(recording.sessionId, segmentId);
+      await waitSegmentTranscription(
+        jobId,
+        recording.runId,
+        recording.sessionId,
+        segmentId,
+        "transcription_busy",
+        "429 Too Many Requests",
+        30,
+      );
+    };
+    await hold("clip-1");
+    await hold("clip-2");
+    const { waitingSince } = await run(recording.runId);
+
+    // clip-1's delayed job wakes it, and its request gets a 500.
+    const woke = await claim(recording.sessionId, "clip-1");
+    expect(woke.claimed).toMatchObject({ runWaiting: true });
+    await interruptProcessingRunWait(recording.runId, "500 Internal Server Error", "clip-1");
+    expect(await run(recording.runId)).toMatchObject({
+      waitingFor: "transcription_busy",
+      error: "429 Too Many Requests",
+    });
+
+    await claim(recording.sessionId, "clip-2");
+    await interruptProcessingRunWait(recording.runId, "500 Internal Server Error", "clip-2");
+    expect(await run(recording.runId)).toMatchObject({
+      waitingFor: null,
+      waitingSince,
+      error: "500 Internal Server Error",
+    });
+
+    // The run still counts as having been held, so the clip that transcribes
+    // next clears the hold's time too.
+    const retried = await claimSegmentForTranscription(
+      woke.jobId,
+      recording.runId,
+      recording.sessionId,
+      "clip-1",
+    );
+    expect(retried).toMatchObject({ runWaiting: true, runWaitingSince: waitingSince });
+    await clearProcessingRunWait(recording.runId);
+    expect(await run(recording.runId)).toMatchObject({ waitingFor: null, waitingSince: null });
   });
 
   it("does nothing for a redelivered job, and the clip's new job claims it", async () => {

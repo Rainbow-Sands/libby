@@ -30,8 +30,9 @@ export interface SegmentForTranscription extends AudioSegmentRef {
   sessionId: string;
   runId: string;
   jobId: string;
-  // The run is paused for the AI settings, so a clip that transcribes should
-  // clear that (clearProcessingRunWait).
+  // The run is held, or was until an ordinary failure (its hold's time is
+  // kept), so a clip that transcribes should clear that
+  // (clearProcessingRunWait).
   runWaiting: boolean;
   // When the run's wait began, so work held through a long outage can give up.
   runWaitingSince: Date | null;
@@ -75,7 +76,7 @@ export async function claimSegmentForTranscription(
       userId: sessionSegments.userId,
       username: sessionSegments.username,
       campaignId: sql<string>`(select ${sessions.campaignId} from ${sessions} where ${sessions.id} = ${sessionSegments.sessionId})`,
-      runWaiting: sql<boolean>`exists (select 1 from ${processingRuns} where ${processingRuns.id} = ${runId} and ${processingRuns.waitingFor} is not null)`,
+      runWaiting: sql<boolean>`exists (select 1 from ${processingRuns} where ${processingRuns.id} = ${runId} and ${processingRuns.waitingSince} is not null)`,
       runWaitingSince:
         sql<Date | null>`(select ${processingRuns.waitingSince} from ${processingRuns} where ${processingRuns.id} = ${runId})`.mapWith(
           processingRuns.waitingSince,
@@ -185,6 +186,9 @@ export async function waitSegmentTranscription(
     const moved = await tx
       .update(sessionSegments)
       .set({
+        // Pending with the hold's message is what marks a clip as held:
+        // interruptProcessingRunWait (run-waiting.ts) keeps the run held
+        // while another clip looks like this, and a claim clears the error.
         transcriptionStatus: "pending",
         transcriptionJobId: nextJobId,
         error: message,

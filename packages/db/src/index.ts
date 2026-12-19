@@ -260,7 +260,11 @@ export {
   storeRunTitle,
   type ProcessingRunData,
 } from "./processing-runs.ts";
-export { clearProcessingRunWait, type WaitResult } from "./run-waiting.ts";
+export {
+  clearProcessingRunWait,
+  interruptProcessingRunWait,
+  type WaitResult,
+} from "./run-waiting.ts";
 export {
   claimCampaignReminder,
   getCampaignReminder,

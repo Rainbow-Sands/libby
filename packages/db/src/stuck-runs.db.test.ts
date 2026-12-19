@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "./client.ts";
+import type { AiWaitReason } from "./domain.ts";
 import { JOB_QUEUES, startJobQueue } from "./jobs.ts";
+import { waitProcessingRun } from "./processing-runs.ts";
 import { listSessionProblems } from "./session-problems.ts";
+import { waitSpeakerDetection } from "./speakers.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
 
 // The stuck-run retries against a real Postgres (`pnpm test:db`), since they
@@ -82,6 +85,66 @@ async function detectionJob(
 
 const listed = async (runId: string) =>
   (await listSessionProblems()).some((p) => p.runId === runId && p.kind === "stuck");
+
+const updatedAt = async (runId: string) =>
+  (
+    await row<{ at: number }>(
+      sql`select (extract(epoch from updated_at) * 1000)::float8 as at from processing_runs where id = ${runId}`,
+    )
+  ).at;
+
+// What the run waits for, since when (in ms, the give-up clock) and why.
+const waitOf = (runId: string) =>
+  row<{ waiting_for: string | null; since: number | null; error: string | null }>(
+    sql`select waiting_for, (extract(epoch from waiting_since) * 1000)::float8 as since, error
+      from processing_runs where id = ${runId}`,
+  );
+
+// A run held at `status` the way the worker holds it: the wait recorded and a
+// delayed job queued to wake it (a clip's, while transcribing). Then its last
+// change is put three hours back and its hold eight days back.
+async function heldRun(status: "detecting" | "transcribing" | "recapping", reason: AiWaitReason) {
+  const seeded = await seedRun({
+    sessionStatus: status === "recapping" ? "summarizing" : status,
+    runStatus: status,
+    startedHoursAgo: 6,
+    updatedHoursAgo: 3,
+    clips:
+      status === "transcribing"
+        ? [{ audio: "ready", transcription: "pending", updatedHoursAgo: 3 }]
+        : [],
+  });
+  const { sessionId, runId } = seeded;
+  if (status === "detecting") {
+    await waitSpeakerDetection({ sessionId, runId }, randomUUID(), reason, "held", 300);
+  } else if (status === "recapping") {
+    await waitProcessingRun(runId, randomUUID(), reason, "held", 300);
+  } else {
+    const boss = await startJobQueue();
+    await boss.send(
+      JOB_QUEUES.transcribeSegment,
+      { jobId: randomUUID(), sessionId, runId, segmentId: "clip-0" },
+      { startAfter: 300 },
+    );
+    await db.execute(
+      sql`update processing_runs set waiting_for = ${reason}, waiting_since = now(), error = 'held'
+        where id = ${runId}`,
+    );
+  }
+  await db.execute(
+    sql`update processing_runs set updated_at = ${hoursAgo(3)},
+      waiting_since = now() - interval '8 days' where id = ${runId}`,
+  );
+  return seeded;
+}
+
+// The run's jobs end without moving it on: a worker that died during the
+// released attempt, or a job pg-boss no longer has.
+async function loseJobs(runId: string) {
+  await db.execute(
+    sql`update pgboss.job set state = 'failed', completed_on = now() where data->>'runId' = ${runId}`,
+  );
+}
 
 describe("stuck run retries (Postgres)", () => {
   beforeEach(async () => {
@@ -166,35 +229,55 @@ describe("stuck run retries (Postgres)", () => {
     expect(await runJobs(runId)).toHaveLength(0);
   });
 
-  // A held run carries on by itself: once the settings are fixed, once a
-  // provider Libby can't reach answers its probe (worker outage.ts), or once
-  // a busy provider has room (worker busy.ts). It is never stuck, however
-  // long ago it last changed, and never restarted.
+  // A held run carries on by itself, from the delayed job that wakes it:
+  // once the settings are fixed, once a provider Libby can't reach answers
+  // its probe (worker outage.ts), or once a busy provider has room (worker
+  // busy.ts). While that job is alive it is never stuck, however long ago it
+  // last changed, and never restarted.
   it.each([
-    "transcription_refused",
-    "transcription_unreachable",
-    "recaps_unreachable",
-    "transcription_busy",
-    "recaps_busy",
-  ])("leaves a run held for %s alone", async (reason) => {
-    const { runId } = await seedRun({
-      sessionStatus: "transcribing",
-      runStatus: "transcribing",
-      startedHoursAgo: 6,
-      updatedHoursAgo: 3,
-      clips: [{ audio: "ready", transcription: "pending", updatedHoursAgo: 3 }],
-    });
-    await db.execute(
-      sql`update processing_runs set waiting_for = ${reason}, waiting_since = now() - interval '3 hours'
-          where id = ${runId}`,
-    );
-    expect((await listSessionProblems()).some((p) => p.runId === runId)).toBe(false);
-    const at = await row<{ at: number }>(
-      sql`select (extract(epoch from updated_at) * 1000)::float8 as at from processing_runs where id = ${runId}`,
-    );
-    expect(await restartStuckRun(runId, at.at)).toEqual({ kind: "moved" });
-    expect(await runJobs(runId)).toHaveLength(0);
+    ["transcribing", "transcription_refused"],
+    ["transcribing", "transcription_unreachable"],
+    ["transcribing", "transcription_busy"],
+    ["recapping", "recaps_unreachable"],
+    ["recapping", "recaps_busy"],
+    ["recapping", "recaps_no_model"],
+  ] as const)("leaves a %s run held for %s alone while its job waits", async (status, reason) => {
+    const { runId } = await heldRun(status, reason);
+    expect(await listed(runId)).toBe(false);
+    expect(await restartStuckRun(runId, await updatedAt(runId))).toEqual({ kind: "live-job" });
+    expect((await runJobs(runId)).map((job) => job.state)).toEqual(["created"]);
   });
+
+  // A held run whose job was lost has nothing left to wake it: it is stuck
+  // like any other, and a restart keeps its wait, so the session page still
+  // says why it is held and the worker's give-up clock keeps counting from
+  // the first hold.
+  it.each([
+    ["transcribing", "transcription_refused"],
+    ["transcribing", "transcription_busy"],
+    ["recapping", "recaps_unreachable"],
+    ["recapping", "recaps_no_model"],
+  ] as const)(
+    "lists a %s run held for %s whose job was lost, and restarts it",
+    async (status, reason) => {
+      const { runId } = await heldRun(status, reason);
+      const wait = await waitOf(runId);
+      await loseJobs(runId);
+      const problem = (await listSessionProblems()).find((p) => p.runId === runId);
+      expect(problem).toMatchObject({ kind: "stuck", step: status });
+      expect(await restartStuckRun(runId, problem!.at.getTime())).toEqual({
+        kind: "restarted",
+        step: status,
+      });
+      expect(await waitOf(runId)).toEqual(wait);
+      expect(
+        (await runJobs(runId)).filter((job) => job.state === "created").map((job) => job.name),
+      ).toEqual([
+        status === "transcribing" ? JOB_QUEUES.transcribeSegment : JOB_QUEUES.advanceProcessingRun,
+      ]);
+      expect(await listed(runId)).toBe(false);
+    },
+  );
 
   it("refuses a run that is not stuck", async () => {
     const { runId } = await seedRun({
@@ -369,24 +452,65 @@ describe("stuck run retries (Postgres)", () => {
       expect(await listed(runId)).toBe(false);
     });
 
-    it.each([
+    const reasons = [
       "diarization_no_model",
       "diarization_unsupported",
       "diarization_refused",
       "diarization_unreachable",
       "diarization_busy",
-    ])("leaves detection held for %s alone", async (reason) => {
-      const { runId } = await detecting();
-      await db.execute(
-        sql`update processing_runs set waiting_for = ${reason}, waiting_since = now() - interval '3 hours'
-            where id = ${runId}`,
-      );
+    ] as const;
+
+    it.each(reasons)("leaves detection held for %s alone while its job waits", async (reason) => {
+      const { runId } = await heldRun("detecting", reason);
       expect(await listed(runId)).toBe(false);
-      const at = await row<{ at: number }>(
-        sql`select (extract(epoch from updated_at) * 1000)::float8 as at from processing_runs where id = ${runId}`,
-      );
-      expect(await restartStuckRun(runId, at.at)).toEqual({ kind: "moved" });
-      expect(await runJobs(runId)).toHaveLength(0);
+      expect(await restartStuckRun(runId, await updatedAt(runId))).toEqual({ kind: "live-job" });
+      expect((await runJobs(runId)).map((job) => job.state)).toEqual(["created"]);
+    });
+
+    // Held once (the settings, an outage or a busy provider), then its job
+    // lost, for instance by a worker that died during the released attempt:
+    // nothing would ever wake it.
+    it.each(reasons)(
+      "lists detection held for %s whose job was lost, and restarts it",
+      async (reason) => {
+        const { sessionId, runId } = await heldRun("detecting", reason);
+        const wait = await waitOf(runId);
+        await loseJobs(runId);
+        const problem = (await listSessionProblems()).find((p) => p.runId === runId);
+        expect(problem).toMatchObject({ kind: "stuck", step: "detecting" });
+        expect(await restartStuckRun(runId, problem!.at.getTime())).toEqual({
+          kind: "restarted",
+          step: "detecting",
+        });
+        expect(await waitOf(runId)).toEqual(wait);
+        const queued = await db.execute<{ name: string; data: unknown }>(
+          sql`select name, data from pgboss.job
+            where data->>'runId' = ${runId} and state = 'created'`,
+        );
+        expect(queued).toEqual([{ name: JOB_QUEUES.detectSpeakers, data: { sessionId, runId } }]);
+        expect(await listed(runId)).toBe(false);
+      },
+    );
+
+    // The restarted job meets the same answer: the wait goes on from where
+    // it was. It is not a new wait, so the worker logs nothing again and
+    // the session page never stops showing the hold, and the give-up clock
+    // still reads the first hold's time.
+    it("keeps the first hold's time when the restarted detection is held again", async () => {
+      const { sessionId, runId } = await heldRun("detecting", "diarization_busy");
+      const wait = await waitOf(runId);
+      await loseJobs(runId);
+      await restartStuckRun(runId, await stuckAt(runId));
+      expect(
+        await waitSpeakerDetection(
+          { sessionId, runId },
+          randomUUID(),
+          "diarization_busy",
+          "429 Too Many Requests",
+          180,
+        ),
+      ).toBe("continued");
+      expect(await waitOf(runId)).toEqual({ ...wait, error: "429 Too Many Requests" });
     });
   });
 

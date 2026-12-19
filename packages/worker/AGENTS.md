@@ -262,7 +262,16 @@ attempts (`waitWorldUpdate`). Each records `waiting_for` so the session page
 can say why, and the first wait logs session, segment or run, provider and
 model. Missing models are checked every minute, provider refusals every five.
 A clip that transcribes, or a stage that completes, clears the wait
-(`clearProcessingRunWait`). These waits never time out. The session page shows
+(`clearProcessingRunWait`). Held work that then fails in an ordinary way (a
+500, a lone 429, slow holds used up, a request refused for its own sake) is
+spending attempts, not held: a clip or speaker detection ends the run's wait
+(`interruptProcessingRunWait`) as a run stage does (`recordProcessingRunError`),
+so no page calls it held. Both keep `waiting_since`, so a hold that comes back
+before the work gets past it keeps its give-up clock (`heldTooLong`); a clip
+or stage that gets past it clears that too. So a run held again after its
+provider has already been busy or down for `AI_OUTAGE_MAX_HOLD_HOURS` fails on
+that first re-hold, as intended: it has waited the whole bound without getting
+past the trouble. These waits never time out. The session page shows
 an "On hold" notice with the reason (`sessionWaitNotice` in the web app), and
 `listAiSettingsWaits` feeds the admin failures page. Transcription posts to the
 provider's

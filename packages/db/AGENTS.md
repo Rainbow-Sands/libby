@@ -69,7 +69,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   do runs started while a recap link or the failure notice is still queued.
 - `run-waiting.ts` — marks and clears a run's wait for the AI settings
   (`processing_runs.waiting_for`, also on `world_updates`); see the worker's
-  AGENTS.md for when work waits instead of retrying.
+  AGENTS.md for when work waits instead of retrying. `waiting_since` is the
+  hold's give-up clock: an ordinary failure ends the wait's reason
+  (`interruptProcessingRunWait`, `recordProcessingRunError`) but keeps it,
+  and only getting past the hold (`clearProcessingRunWait`) or the run ending
+  clears it.
 - `ai-outages.ts` — providers Libby cannot reach (`ai_outages`, one row per
   provider and job, since each job asks a different endpoint): records an
   outage once, claims probes one worker at a time, ends it, and lists them
@@ -104,10 +108,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   campaign: failed sessions, finished sessions with transcript gaps, and stuck
   runs (no change for `STUCK_PROCESSING_MS`, or still recording
   `STUCK_RECORDING_MS` after starting; a run held for the AI settings, an
-  AI service outage or a busy provider is not stuck; a stalled regeneration of a finished
+  AI service outage or a busy provider is not stuck while pg-boss has a live
+  job to wake it, but is once that job was lost; a stalled regeneration of a finished
   session is, though the session stays `done`; a room recording still
   finding its speakers is stuck only when pg-boss also has no live
-  speaker-detection job, `liveSpeakerDetectionJobSql`, since detection writes
+  speaker-detection job, `liveRunJobSql`, since detection writes
   nothing while one attempt can take hours), plus marking them handled.
   `countOpenSessionProblems` also counts sessions held for the AI settings,
   once each and not when already failed or stuck, and each provider outage
@@ -130,7 +135,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `STUCK_RECORDING_MS` after it started, refused while any clip changed in
   the last `STUCK_PROCESSING_MS`, and starts processing what was saved.
   A run held for the AI settings, an AI service outage or a busy provider is
-  never restarted.
+  restarted only once its job was lost, and keeps its wait (`waiting_for`,
+  `waiting_since`), so the worker's give-up clock (`heldTooLong`) still
+  counts from the first hold.
   `stuck-runs.db.test.ts` runs them against a real Postgres (`pnpm test:db`).
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.

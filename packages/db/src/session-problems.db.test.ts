@@ -22,7 +22,7 @@ import {
   markWorldUpdateHandled,
   reopenWorldUpdate,
 } from "./session-problems.ts";
-import { createRoomRecordingSession } from "./speakers.ts";
+import { createRoomRecordingSession, waitSpeakerDetection } from "./speakers.ts";
 import {
   artifactWrite,
   createCampaign,
@@ -173,6 +173,57 @@ describe("session problems and the failures badge", () => {
       (await listSessionProblems()).map((p) => [p.kind, p.runId, p.step, p.sessionStatus]),
     ).toEqual([["stuck", runId, "detecting", "detecting"]]);
     expect(await countOpenSessionProblems()).toBe(1);
+  });
+
+  // Held once, then its delayed job lost: nothing will wake it, so it is
+  // stuck, and counted once, as stuck rather than also as a settings hold.
+  it("lists a room recording held for the settings whose job was lost as stuck, once", async () => {
+    const campaignId = await createCampaign();
+    const runId = await createRoomRecordingSession({
+      id: "room-held",
+      campaignId,
+      startedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
+      recordingObjectKey: "uploads/room-held.ogg",
+      expectedSpeakers: 4,
+    });
+    await waitSpeakerDetection(
+      { sessionId: "room-held", runId },
+      "job-1",
+      "diarization_refused",
+      "401 Unauthorized",
+      300,
+    );
+    await db
+      .update(processingRuns)
+      .set({ updatedAt: sql`now() - interval '3 hours'` })
+      .where(eq(processingRuns.id, runId));
+    // Its first job finished into the hold; the hold's delayed job waits.
+    await db.execute(
+      sql`update pgboss.job set state = 'completed', completed_on = now()
+        where data->>'runId' = ${runId} and start_after <= now()`,
+    );
+    expect(await listSessionProblems()).toEqual([]);
+    expect(await countOpenSessionProblems()).toBe(1);
+
+    await db.execute(
+      sql`update pgboss.job set state = 'failed', completed_on = now() where data->>'runId' = ${runId}`,
+    );
+    expect((await listSessionProblems()).map((p) => [p.kind, p.runId, p.step])).toEqual([
+      ["stuck", runId, "detecting"],
+    ]);
+    expect(await countOpenSessionProblems()).toBe(1);
+  });
+
+  it("lists a run held for a busy provider whose jobs were lost as stuck", async () => {
+    const quiet = await quietTranscribingSession();
+    await holdRun(quiet.runId, "transcription_busy");
+    expect(await listSessionProblems()).toEqual([]);
+    await db.execute(
+      sql`update pgboss.job set state = 'failed', completed_on = now() where data->>'runId' = ${quiet.runId}`,
+    );
+    expect((await listSessionProblems()).map((p) => [p.kind, p.runId, p.step])).toEqual([
+      ["stuck", quiet.runId, "transcribing"],
+    ]);
   });
 
   it("never calls a run held through an outage stuck, and counts the outage once", async () => {

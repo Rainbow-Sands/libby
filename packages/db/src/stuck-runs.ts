@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { ProcessingRunStatus } from "./domain.ts";
 import {
@@ -62,6 +62,15 @@ const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
 // each clip under its position (turn-00001…), so an old job brought back by
 // pg-boss's supervisor and run beside the new one on another worker could
 // overwrite the new job's clips with audio cut from a different speaker plan.
+//
+// A run held for the AI settings, an AI service outage or a busy provider
+// carries on by itself from the delayed job that wakes it, so while that job
+// is alive the restart is refused like any other live job. A held run whose
+// job was lost is restarted the same way, and keeps its wait: waiting_for
+// still tells the session page why it is held, and waiting_since keeps the
+// worker's give-up clock (heldTooLong) counting from the first hold, so a
+// provider busy or down for AI_OUTAGE_MAX_HOLD_HOURS still fails the run.
+// The wait clears when the step gets past it, as it always does.
 export async function restartStuckRun(
   runId: string,
   lastProgressMs: number,
@@ -90,11 +99,6 @@ export async function restartStuckRun(
           // works (laterRunSessionStatus).
           inArray(sessions.status, ["detecting", "transcribing", "summarizing", "done"]),
           inArray(processingRuns.status, PROCESSING_STATUSES),
-          // A run held for the AI settings, an AI service outage or a busy
-          // provider carries on by itself, once the settings are fixed, the
-          // provider answers a probe (worker outage.ts) or has room again
-          // (worker busy.ts); it is never stuck.
-          isNull(processingRuns.waitingFor),
         ),
       )
       .for("update");
@@ -138,6 +142,10 @@ export async function restartStuckRun(
             eq(sessionSegments.audioStatus, "recording"),
           ),
         );
+      // Each waiting clip gets a new job at once, so none is held any more:
+      // its error goes, so interruptProcessingRunWait no longer counts it as
+      // held. The run keeps waiting_for (and waiting_since) until a clip gets
+      // past the hold or fails in an ordinary way, as it would have.
       const waiting = await tx
         .update(sessionSegments)
         .set({

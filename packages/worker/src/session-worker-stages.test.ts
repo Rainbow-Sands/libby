@@ -43,6 +43,7 @@ const db = vi.hoisted(() => ({
   recordProcessingRunError: vi.fn(),
   waitProcessingRun: vi.fn(),
   clearProcessingRunWait: vi.fn(),
+  interruptProcessingRunWait: vi.fn(),
   markNotificationComplete: vi.fn(),
   markNotificationFailed: vi.fn(),
   claimSegmentForTranscription: vi.fn(),
@@ -196,6 +197,7 @@ beforeEach(() => {
   db.recordProcessingRunError.mockResolvedValue(true);
   db.waitProcessingRun.mockResolvedValue(undefined);
   db.clearProcessingRunWait.mockResolvedValue(undefined);
+  db.interruptProcessingRunWait.mockResolvedValue(undefined);
 
   storage.uploadArtifact.mockImplementation(async (objectKey: string) => ({ objectKey }));
   storage.loadTranscriptArtifact.mockResolvedValue(TRANSCRIPT);
@@ -1010,5 +1012,18 @@ describe("speaker detection", () => {
     speakers.detectSpeakers.mockRejectedValue(new Error("500 from the server"));
     await expect(detectSpeakersOne("job-2", job)).rejects.toThrow("500 from the server");
     expect(db.waitSpeakerDetection).not.toHaveBeenCalled();
+    // A run that was held stops saying so while pg-boss retries it.
+    expect(db.interruptProcessingRunWait).toHaveBeenCalledWith(
+      "run-1",
+      expect.stringContaining("500 from the server"),
+    );
+  });
+
+  it("leaves the wait alone when the detection job was stopped", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    speakers.detectSpeakers.mockRejectedValue(new Error("This operation was aborted"));
+    await expect(detectSpeakersOne("job-1", job, stop.signal)).rejects.toThrow("aborted");
+    expect(db.interruptProcessingRunWait).not.toHaveBeenCalled();
   });
 });

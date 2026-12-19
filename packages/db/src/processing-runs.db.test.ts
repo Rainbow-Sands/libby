@@ -21,6 +21,11 @@ import {
 } from "./processing-runs.ts";
 import { failureNoticeJobId, recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import {
+  clearProcessingRunWait,
+  interruptProcessingRunWait,
+  markProcessingRunWaiting,
+} from "./run-waiting.ts";
+import {
   beginClosingSession,
   createRecordingSession,
   finishClosingSession,
@@ -643,13 +648,54 @@ describe("waiting for the AI settings", () => {
     ).toHaveLength(1);
   });
 
-  it("stops waiting once the run gets past it", async () => {
+  it("stops waiting when the run meets an ordinary failure, keeping the hold's time", async () => {
     const recording = await aggregatingSession();
-    await waitProcessingRun(recording.runId, "job-1-id", "recaps_no_model", "No model", 60);
+    await waitProcessingRun(recording.runId, "job-1-id", "recaps_busy", "429", 60);
+    const { waitingSince } = await run(recording.runId);
 
     await recordProcessingRunError(recording.runId, "503 from the provider");
 
-    expect(await run(recording.runId)).toMatchObject({ waitingFor: null, waitingSince: null });
+    expect(await run(recording.runId)).toMatchObject({
+      waitingFor: null,
+      waitingSince,
+      error: "503 from the provider",
+    });
+  });
+
+  // An ordinary failure ends the hold's reason but not its time, so held
+  // again before the work gets past it, the give-up clock goes on from the
+  // first hold. Once the work gets past it (a clip transcribes, a stage
+  // completes) the time goes too, and a later hold starts a new clock.
+  it("keeps a hold's time through an ordinary failure, and starts anew after progress", async () => {
+    const recording = await aggregatingSession();
+    const runId = recording.runId;
+    expect(await markProcessingRunWaiting(db, runId, "recaps_busy", "429")).toBe("began");
+    await db
+      .update(processingRuns)
+      .set({ waitingSince: sql`now() - interval '3 days'` })
+      .where(eq(processingRuns.id, runId));
+    const { waitingSince: firstHold } = await run(runId);
+
+    await interruptProcessingRunWait(runId, "500 Internal Server Error");
+    expect(await run(runId)).toMatchObject({
+      waitingFor: null,
+      waitingSince: firstHold,
+      error: "500 Internal Server Error",
+    });
+    // A second ordinary failure, with no wait left to end, changes nothing.
+    await interruptProcessingRunWait(runId, "another 500");
+    expect((await run(runId)).error).toBe("500 Internal Server Error");
+
+    expect(await markProcessingRunWaiting(db, runId, "recaps_busy", "429 again")).toBe("continued");
+    expect(await run(runId)).toMatchObject({ waitingFor: "recaps_busy", waitingSince: firstHold });
+
+    // Got past it after an ordinary failure: the kept time goes as well.
+    await interruptProcessingRunWait(runId, "500 Internal Server Error");
+    await clearProcessingRunWait(runId);
+    expect(await run(runId)).toMatchObject({ waitingFor: null, waitingSince: null, error: null });
+
+    expect(await markProcessingRunWaiting(db, runId, "recaps_busy", "429")).toBe("began");
+    expect((await run(runId)).waitingSince!.getTime()).toBeGreaterThan(firstHold!.getTime());
   });
 
   it("does not wait, or check again, once the run has finished", async () => {
