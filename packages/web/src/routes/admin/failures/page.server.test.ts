@@ -431,6 +431,92 @@ describe("sessions on hold for the AI settings", () => {
     expect(page.counts.open).toBe(2);
   });
 
+  const slowWait = {
+    ...wait,
+    sessionId: "s6",
+    stage: "run",
+    reason: "recaps_busy",
+    cause: "slow",
+    detail: "Local llama / qwen was slow to answer: no answer within 30 minutes",
+    since: new Date(Date.now() - 40 * 60 * 1000),
+    resendAt: new Date(Date.now() + 60 * 1000),
+  };
+  type SlowPage = {
+    problems: { kind: string; sessionId: string }[];
+    outages: {
+      busy: { held: { job: string; sessions: number }[] }[];
+      busyHeld: { key: string }[];
+      slow: Record<string, unknown>[];
+      slowHeld: { key: string; step: string }[];
+    };
+    counts: { open: number; all: number };
+  };
+
+  it("shows a slow provider apart from a busy one, with the sessions it holds and no action", async () => {
+    db.listAiBusy.mockResolvedValue([busyProvider]);
+    db.listAiSettingsWaits.mockResolvedValue([
+      busyWait,
+      slowWait,
+      { ...slowWait, sessionId: "s7" },
+    ]);
+    db.listAiAssignments.mockResolvedValue([
+      {
+        campaignId: null,
+        job: "recaps",
+        providerId: "p2",
+        providerName: "Local llama",
+        model: "qwen",
+      },
+    ]);
+    const page = (await load(event(ADMIN))) as SlowPage;
+    // Neither hold is a problem of its own: nothing failed or stuck.
+    expect(page.problems).toEqual([]);
+    // The busy provider holds only the 429-held session.
+    expect(page.outages.busy[0]!.held).toEqual([{ job: "recaps", sessions: 1 }]);
+    expect(page.outages.busyHeld.map((hold) => hold.key)).toEqual(["busy-hold:run:s5"]);
+    expect(page.outages.slow).toEqual([
+      expect.objectContaining({
+        providerName: "Local llama",
+        job: "recaps",
+        since: slowWait.since,
+        resendAt: slowWait.resendAt,
+        sessions: 2,
+        error: slowWait.detail,
+      }),
+    ]);
+    expect(page.outages.slow[0]!.reason).toMatch(
+      /^This provider has been too slow to answer Libby's requests within their timeout for 40 minutes\. /,
+    );
+    expect(page.outages.slow[0]).not.toHaveProperty("retry");
+    expect(page.outages.slow[0]).not.toHaveProperty("worldRetry");
+    expect(page.outages.slow[0]).not.toHaveProperty("fixHref");
+    expect(page.outages.slowHeld.map((hold) => [hold.key, hold.step])).toEqual([
+      ["slow-hold:run:s6", "Writing the recap"],
+      ["slow-hold:run:s7", "Writing the recap"],
+    ]);
+    // The busy provider and the slow one, once each, as the badge counts them.
+    expect(page.counts).toMatchObject({ open: 2, all: 2 });
+  });
+
+  it("never lists a failed or stuck session under a slow provider", async () => {
+    db.listSessionProblems.mockResolvedValue([failedProblem("stuck", "s6")]);
+    db.listAiSettingsWaits.mockResolvedValue([slowWait]);
+    db.listAiAssignments.mockResolvedValue([
+      {
+        campaignId: null,
+        job: "recaps",
+        providerId: "p2",
+        providerName: "Local llama",
+        model: "qwen",
+      },
+    ]);
+    const page = (await load(event(ADMIN))) as SlowPage;
+    expect(page.problems.map((p) => [p.kind, p.sessionId])).toEqual([["stuck", "s6"]]);
+    expect(page.outages.slow).toEqual([]);
+    expect(page.outages.slowHeld).toEqual([]);
+    expect(page.counts.open).toBe(1);
+  });
+
   it("shows no outage on the handled view", async () => {
     db.listAiOutages.mockResolvedValue([outage]);
     db.listAiBusy.mockResolvedValue([busyProvider]);

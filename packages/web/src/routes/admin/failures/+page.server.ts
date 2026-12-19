@@ -18,8 +18,13 @@ import {
 } from "@rainbot/db";
 import { requestWorldUpdateRetry } from "@rainbot/worker";
 import { requireAdmin, requireAdminPage } from "$lib/server/admin";
-import { describeAiBusy, describeAiOutages } from "$lib/server/ai-outages";
-import { NO_OUTAGES, toFailureViews, toOutageViews } from "$lib/server/session-problems";
+import { describeAiBusy, describeAiOutages, describeAiSlow } from "$lib/server/ai-outages";
+import {
+  NO_OUTAGES,
+  listedSessions,
+  toFailureViews,
+  toOutageViews,
+} from "$lib/server/session-problems";
 import type { Actions, PageServerLoad } from "./$types";
 
 const VIEWS = ["open", "handled", "all"] as const;
@@ -51,18 +56,26 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     failed: failedWorldUpdates,
     handled: handledWorldUpdates,
   });
-  // Outages and busy providers are listed apart from the problems, each
-  // counted once, the way the header's badge counts them
+  // Outages, busy providers and slow ones are listed apart from the
+  // problems, each provider and job counted once, the way the header's badge counts them
   // (countOpenSessionProblems). They clear themselves, so they are never
   // handled.
+  const listed = listedSessions(sessionProblems);
   const outages = toOutageViews(
     describeAiOutages(aiOutages, assignments, waits),
     sessionProblems,
     waits,
     now,
     describeAiBusy(aiBusy, assignments, waits, now),
+    // A slow provider holding only sessions listed as failed or stuck holds
+    // nothing on this page, as the badge counts it.
+    describeAiSlow(
+      assignments,
+      waits.filter((wait) => !listed.has(wait.sessionId)),
+      now,
+    ),
   );
-  const providers = outages.outages.length + outages.busy.length;
+  const providers = outages.outages.length + outages.busy.length + outages.slow.length;
   const open = problems.filter((problem) => !problem.handledAt);
   const handled = problems.filter((problem) => problem.handledAt);
   return {

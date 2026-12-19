@@ -17,7 +17,7 @@
     "on-hold": "Waiting on AI settings",
     world: "World update failed",
   } as const;
-  // Each outage and busy period is one job's: "Home GPU · Transcription".
+  // Each outage, busy or slow period is one job's: "Home GPU · Transcription".
   const JOB_TITLES = {
     transcription: "Transcription",
     recaps: "Recaps",
@@ -70,8 +70,8 @@
     couldn't add to the world, stopped making progress on (no change for 2 hours, or still recording 12 hours after it
     started), or is holding until an AI setting is fixed or an AI service answers or has room again.
     Mark one handled once you've dealt with it; it comes back if a later attempt fails too. A hold
-    clears itself once its setting is fixed, an outage once the service answers, and a busy service
-    once it has room.
+    clears itself once its setting is fixed, an outage once the service answers, a busy service
+    once it has room, and a slow service once it answers in time or its few resends are used up.
   </p>
 
   <nav class="views" aria-label="Filter failures">
@@ -211,8 +211,60 @@
     </section>
   {/if}
 
-  {#if data.problems.length === 0 && (data.outages.outages.length > 0 || data.outages.busy.length > 0)}
-    <!-- The outage or busy service above is everything that needs a look. -->
+  {#if data.outages.slow.length > 0 || data.outages.slowHeld.length > 0}
+    <section class="outages" aria-labelledby="slow-heading">
+      <h2 id="slow-heading">Slow AI service</h2>
+      {#if data.outages.slow.length > 0}
+        <ul class="problems">
+          {#each data.outages.slow as slow (slow.key)}
+            <li class="problem kind-outage">
+              <div class="head">
+                <span class="pill kind">Slow</span>
+                <span class="when">Slow since <LocalTime value={slow.since} format={ago} /></span>
+              </div>
+              <h3>{slow.providerName ?? "No provider set now"} · {JOB_TITLES[slow.job]}</h3>
+              <p class="where muted">Since <LocalTime value={slow.since} /></p>
+              <p class="reason">{slow.reason}</p>
+              <p class="muted next-check">
+                {#if slow.resendAt && slow.resendAt.getTime() > Date.now()}
+                  Next resend <LocalTime value={slow.resendAt} format="time" />
+                {:else}
+                  Sending held work again now.
+                {/if}
+              </p>
+              <p class="muted next-check">
+                Holding {slow.sessions} {slow.sessions === 1 ? "session" : "sessions"} for {HELD_JOB_LABELS[slow.job]}
+              </p>
+              {#if slow.error}
+                <details class="raw">
+                  <summary>Raw error</summary>
+                  <code>{slow.error}</code>
+                </details>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if data.outages.slowHeld.length > 0}
+        <h3 class="held-heading">
+          {data.outages.slowHeld.length === 1
+            ? "1 session waiting for a slow provider to answer"
+            : `${data.outages.slowHeld.length} sessions waiting for a slow provider to answer`}
+        </h3>
+        <ul class="held">
+          {#each data.outages.slowHeld as hold (hold.key)}
+            <li>
+              <a href={hold.sessionHref}>{sessionTitle(hold.session, readerTimeZone())}</a>
+              <span class="muted">· {hold.campaignName} · {hold.step} · waiting since <LocalTime value={hold.since} format={ago} /></span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
+
+  {#if data.problems.length === 0 && (data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
+    <!-- The outage, busy or slow service above is everything that needs a look. -->
   {:else if data.problems.length === 0}
     <p class="empty">
       {data.view === "handled"

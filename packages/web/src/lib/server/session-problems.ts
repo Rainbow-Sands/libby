@@ -4,7 +4,7 @@ import type {
   HandledWorldUpdate,
   SessionProblem,
 } from "@rainbot/db";
-import type { AiBusyView, AiOutageView } from "./ai-outages";
+import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
 import { sessionTitle, sessionWaitNotice, type SessionName } from "$lib/sessions";
 import {
   CLIP_TRANSCRIPTION_FIX,
@@ -365,7 +365,7 @@ export function toWorldUpdateView(
 // Sessions already listed as failed or stuck. Their holds are left out, so no
 // session is listed twice (a failed session can still have a held world
 // update).
-function listedSessions(problems: SessionProblem[]): Set<string> {
+export function listedSessions(problems: SessionProblem[]): Set<string> {
   return new Set(
     problems
       .filter((problem) => problem.kind === "failed" || problem.kind === "stuck")
@@ -447,6 +447,15 @@ export interface BusyView extends AiBusyView {
   reason: string;
 }
 
+// A provider too slow to answer, as describeAiSlow gives it. It clears
+// itself too: a request answered in time ends the hold, and after a few
+// holds in a row a timeout spends one of the work's attempts again, so it
+// ends as an ordinary retry or failure. Nothing on the page acts on it.
+export interface SlowView extends AiSlowView {
+  key: string;
+  reason: string;
+}
+
 export interface OutagesView {
   outages: OutageView[];
   // Sessions held for an outage.
@@ -454,13 +463,23 @@ export interface OutagesView {
   busy: BusyView[];
   // Sessions held for a busy provider.
   busyHeld: OutageHoldView[];
+  slow: SlowView[];
+  // Sessions held for a slow provider.
+  slowHeld: OutageHoldView[];
 }
 
-export const NO_OUTAGES: OutagesView = { outages: [], held: [], busy: [], busyHeld: [] };
+export const NO_OUTAGES: OutagesView = {
+  outages: [],
+  held: [],
+  busy: [],
+  busyHeld: [],
+  slow: [],
+  slowHeld: [],
+};
 
 function toHeldViews(
   waits: AiSettingsWait[],
-  cause: "outage" | "busy",
+  cause: "outage" | "busy" | "slow",
   listed: Set<string>,
   now: Date,
 ): OutageHoldView[] {
@@ -486,6 +505,7 @@ export function toOutageViews(
   waits: AiSettingsWait[],
   now: Date,
   busy: AiBusyView[] = [],
+  slow: AiSlowView[] = [],
 ): OutagesView {
   const listed = listedSessions(problems);
   return {
@@ -504,5 +524,12 @@ export function toOutageViews(
     })),
     // Likewise each session held for a busy provider.
     busyHeld: toHeldViews(waits, "busy", listed, now),
+    slow: slow.map((provider) => ({
+      ...provider,
+      key: `slow:${provider.providerId ?? "none"}:${provider.job}`,
+      reason: `This provider has been too slow to answer Libby's requests within their timeout for ${sinceLabel(provider.since, now)}. Libby sends the held work again a minute after each timeout without spending an attempt, a few times in a row; after that a timeout counts as a failed attempt.`,
+    })),
+    // And each session held for a slow provider.
+    slowHeld: toHeldViews(waits, "slow", listed, now),
   };
 }
