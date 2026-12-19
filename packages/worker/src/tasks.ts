@@ -10,7 +10,8 @@ import {
 } from "./outage.ts";
 import { busyAnswered, checkBusy, providerRejected } from "./busy.ts";
 import { isConnectionFailure, OUTAGE_STATUSES } from "./ai/reachability.ts";
-import { aiFetch, answeredThenStalled, isSlowResponse } from "./ai/http.ts";
+import { answeredThenStalled, fetchWithTimeout, isSlowResponse } from "./ai/http.ts";
+import { oggOpusSeconds } from "./clip-length.ts";
 import { classifyTranscriptionFailure } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM } from "./prompts.ts";
@@ -29,6 +30,7 @@ import {
   aiHeldJob,
   aliasReferencesSchema,
   resolveAiModel,
+  transcriptionTimeoutSeconds,
   formatTranscriptForInference,
   getCampaignCast,
   getPreviousSessionNotes,
@@ -244,6 +246,11 @@ export async function transcribeSegment(
   form.append("no_speech_thold", String(NO_SPEECH_THRESHOLD));
   form.append("response_format", "verbose_json");
 
+  // A clip waits a few minutes plus its own length, not background work's
+  // half hour: most are seconds long and come from a session still being
+  // recorded, so a whisper server that takes the request and never answers
+  // should make the clip a gap in minutes (transcriptionTimeoutSeconds).
+  const timeoutSeconds = transcriptionTimeoutSeconds(await oggOpusSeconds(audioPath));
   const check: ServiceCheck = {
     job: "transcription",
     recovering: target.recovering ?? false,
@@ -257,11 +264,12 @@ export async function transcribeSegment(
           target,
           `The transcription server at ${endpoint} was slow to answer for model ${modelLabel(target)}`,
           error,
+          timeoutSeconds,
         )
       : error;
   let res: Response;
   try {
-    res = await aiFetch()(endpoint, {
+    res = await fetchWithTimeout(timeoutSeconds * 1000)(endpoint, {
       method: "POST",
       body: form,
       headers: target.provider.apiKey

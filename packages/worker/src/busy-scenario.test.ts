@@ -30,6 +30,7 @@ vi.mock("@rainbot/db", () => ({
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   JOB_QUEUES: {},
   aiRequestTimeoutSeconds: () => 1800,
+  transcriptionTimeoutSeconds: () => 1800,
   isAiBusyWait: (reason: string) => reason.endsWith("_busy"),
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
     job: "transcription",

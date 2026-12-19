@@ -133,7 +133,7 @@ describe("emptyWorldNote", () => {
     ).toContain("can't reach the service that adds sessions to the world");
     expect(
       note({ writing: { sessionId: "s1", waitingFor: "recaps_busy", blockedBy: null } }).lines[0],
-    ).toContain("busy right now");
+    ).toContain("busy or answering slowly right now");
   });
 
   it("says a failed session didn't make it in, without promising another session fixes it or that anyone is looking into it", () => {

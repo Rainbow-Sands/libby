@@ -102,6 +102,12 @@ export const SLOW_RETRY_SECONDS = 60;
 // merely long, then spends its attempts and fails instead of being sent again
 // for a week.
 export const SLOW_HOLD_LIMIT = 6;
+// A clip is held only three times: its timeout is minutes, not half an hour
+// (transcriptionTimeoutSeconds), and a server that keeps a live session's
+// clips waiting should turn them into gaps, and the run's wait into a
+// finished recap, in about two hours (three holds, then twelve attempts of
+// about five minutes each and their backoff) rather than nine or more.
+export const TRANSCRIPTION_SLOW_HOLD_LIMIT = 3;
 
 // Builds the error for a request the provider was too slow to answer within
 // AI_REQUEST_TIMEOUT_SECONDS (undici's headers or body timeout). The work is
@@ -219,6 +225,25 @@ export function slowHold(
     };
   }
   return { failure, slowHolds: held + 1 };
+}
+
+// The slow holds in a row a job's delivery starts from. Every slow hold
+// sends a new job carrying the count, so on the job's first delivery
+// (retryCount 0) its count stands. A retry means the previous delivery threw
+// back to pg-boss: an ordinary failure, which drops the count, so the
+// provider's next slow answer is held again; or a slow answer past the limit,
+// which spent an attempt and must keep spending them. A count below the
+// limit can only be the first, so it drops; one at the limit is kept (after an
+// ordinary failure too, so such a job's next slow answer spends an attempt
+// rather than being held again).
+export function slowHoldsInARow(
+  held: number | undefined,
+  retryCount: number,
+  limit = SLOW_HOLD_LIMIT,
+): number {
+  if (!held) return 0;
+  if (retryCount === 0 || held >= limit) return held;
+  return 0;
 }
 
 // How long held work waits before it looks again, and since when the

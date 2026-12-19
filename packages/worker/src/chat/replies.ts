@@ -12,6 +12,8 @@ export const CHAT_REPLIES = {
     "So many questions at once that my mirrors have fogged over. Give me a minute and ask again.",
   refused:
     "My model provider turned me away, most likely over its API key, so I can't answer until that's sorted.",
+  // The model took longer than Ask Libby's timeout (AI_CHAT_TIMEOUT_SECONDS).
+  slow: "My AI service is answering too slowly right now, so I stopped waiting. Try again in a bit.",
   unreachable:
     "I couldn't reach my model through the mirrors just now. Try again in a little while.",
   // Anything else: a dropped connection, or a failure Libby can't name.

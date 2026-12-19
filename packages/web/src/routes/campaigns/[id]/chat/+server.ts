@@ -10,6 +10,7 @@ import {
   type UIMessage,
 } from "ai";
 import {
+  CHAT_MAX_RETRIES,
   CHAT_REPLIES,
   CHAT_STOP,
   campaignChatTools,
@@ -77,6 +78,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     messages: await convertToModelMessages(body.messages, { tools }),
     tools,
     stopWhen: CHAT_STOP,
+    maxRetries: CHAT_MAX_RETRIES,
     providerOptions: chat.model.providerOptions,
     temperature: chat.model.temperature,
     // The model call itself failed. The provider's error can carry the whole

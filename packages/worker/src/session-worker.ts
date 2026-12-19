@@ -74,7 +74,14 @@ import {
   UnrecoverableTaskError,
 } from "./errors.ts";
 import { ActiveJobs, drainAndStop } from "./job-shutdown.ts";
-import { heldTooLong, holdForOutage, outageGaveUpMessage, slowHold } from "./outage.ts";
+import {
+  heldTooLong,
+  holdForOutage,
+  outageGaveUpMessage,
+  slowHold,
+  slowHoldsInARow,
+  TRANSCRIPTION_SLOW_HOLD_LIMIT,
+} from "./outage.ts";
 import { postSessionLink, sessionLinkPosted } from "./notify.ts";
 import {
   generateTitle,
@@ -171,6 +178,7 @@ export async function transcribeOne(
   jobId: string,
   payload: TranscribeSegmentJob,
   signal?: AbortSignal,
+  retryCount = 0,
 ): Promise<void> {
   if (payload.jobId !== jobId) {
     throw new UnrecoverableTaskError(`Transcription job id mismatch: ${jobId}`);
@@ -198,7 +206,11 @@ export async function transcribeOne(
     );
     if (segment.runWaiting) await clearProcessingRunWait(segment.runId);
   } catch (error) {
-    const { failure, slowHolds } = slowHold(asError(error), payload.slowHolds);
+    const { failure, slowHolds } = slowHold(
+      asError(error),
+      slowHoldsInARow(payload.slowHolds, retryCount, TRANSCRIPTION_SLOW_HOLD_LIMIT),
+      TRANSCRIPTION_SLOW_HOLD_LIMIT,
+    );
     if (failure instanceof AiServiceUnavailableError) {
       // The provider is down: hold the clip until a probe finds it answering,
       // spending none of its attempts. The outage itself is logged once.
@@ -394,13 +406,19 @@ async function notifyChannel(run: ProcessingRunData, result: "ready" | "failed")
   await markNotificationComplete(run.id);
 }
 
-export async function processRun(jobId: string, payload: AdvanceProcessingRunJob): Promise<void> {
+export async function processRun(
+  jobId: string,
+  payload: AdvanceProcessingRunJob,
+  retryCount = 0,
+): Promise<void> {
   let sessionId: string | null = null;
   let waitingFor: AiWaitReason | null = null;
   let waitingSince: Date | null = null;
   // Slow holds count one stage's: a stage that completes here starts the
   // next one's count again.
-  let slowHoldsSoFar = payload.slowHolds;
+  // A retry after an ordinary failure starts again from zero too
+  // (slowHoldsInARow).
+  let slowHoldsSoFar = slowHoldsInARow(payload.slowHolds, retryCount);
   try {
     while (true) {
       const run = await getProcessingRun(payload.runId);
@@ -419,7 +437,7 @@ export async function processRun(jobId: string, payload: AdvanceProcessingRunJob
         return;
       }
       await processCurrentStage(run, payload);
-      slowHoldsSoFar = undefined;
+      slowHoldsSoFar = 0;
       // The stage got past what the run was waiting for.
       if (run.waitingFor) await clearProcessingRunWait(run.id);
       if (run.status === "done") return;
@@ -520,7 +538,10 @@ export function worldUpdateRetrySeconds(attempts: number): number {
 // One step of a campaign's world: apply the oldest finished session the world
 // has not seen, then continue with the next. A live session finishing, or a
 // recap backfill completing, starts the chain.
-export async function updateCampaignWorldStep(job: UpdateCampaignWorldJob): Promise<void> {
+export async function updateCampaignWorldStep(
+  job: UpdateCampaignWorldJob,
+  retryCount = 0,
+): Promise<void> {
   // The next job in the chain, which carries no slow holds unless this one
   // ends in one.
   const payload: UpdateCampaignWorldJob = { campaignId: job.campaignId };
@@ -573,7 +594,10 @@ export async function updateCampaignWorldStep(job: UpdateCampaignWorldJob): Prom
                 "it was already settled or an earlier session goes first",
         );
       } catch (error) {
-        const { failure, slowHolds } = slowHold(asError(error), job.slowHolds);
+        const { failure, slowHolds } = slowHold(
+          asError(error),
+          slowHoldsInARow(job.slowHolds, retryCount),
+        );
         if (failure instanceof AiServiceUnavailableError) {
           // The provider is down: hold the world here, spending no attempts,
           // until it answers or the hold runs past its upper bound.
@@ -643,7 +667,10 @@ const linkWaitsLogged = new Map<string, AiWaitReason>();
 // session the world has handled and whose current text has no links yet, then
 // continue with the next. A failure is recorded so one bad recap cannot stall
 // the rest; it is tried again when the recap changes.
-export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Promise<void> {
+export async function linkCampaignRecapsStep(
+  payload: LinkCampaignRecapsJob,
+  retryCount = 0,
+): Promise<void> {
   const step = await nextRecapLinkStep(payload.campaignId);
   if (step.kind === "finished") return;
   try {
@@ -667,7 +694,10 @@ export async function linkCampaignRecapsStep(payload: LinkCampaignRecapsJob): Pr
     );
     linkWaitsLogged.delete(payload.campaignId);
   } catch (error) {
-    const { failure, slowHolds } = slowHold(asError(error), payload.slowHolds);
+    const { failure, slowHolds } = slowHold(
+      asError(error),
+      slowHoldsInARow(payload.slowHolds, retryCount),
+    );
     if (failure instanceof AiConfigurationError) {
       // Linking waits like the other stages: for an admin to pick a recaps
       // model, or for the provider to answer, spending no attempts. Links
@@ -727,6 +757,7 @@ export async function detectSpeakersOne(
   jobId: string,
   job: DetectSpeakersJob,
   signal?: AbortSignal,
+  retryCount = 0,
 ) {
   try {
     await detectSpeakers(job, signal);
@@ -735,7 +766,7 @@ export async function detectSpeakersOne(
     // each try can take hours.
     const { failure, slowHolds } = slowHold(
       asError(error),
-      job.slowHolds,
+      slowHoldsInARow(job.slowHolds, retryCount, SPEAKER_DETECTION_SLOW_HOLD_LIMIT),
       SPEAKER_DETECTION_SLOW_HOLD_LIMIT,
     );
     if (failure instanceof UnrecoverableTaskError) {
@@ -815,7 +846,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
         jobs.map(async (job) => {
           try {
             await active.run(JOB_QUEUES.transcribeSegment, job, () =>
-              transcribeOne(job.id, job.data, job.signal),
+              transcribeOne(job.id, job.data, job.signal, job.retryCount),
             );
             return { id: job.id, status: "completed" as const };
           } catch (error) {
@@ -830,7 +861,9 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     { localConcurrency: PROCESSING_CONCURRENCY },
     async ([job]) => {
       if (job)
-        await active.run(JOB_QUEUES.advanceProcessingRun, job, () => processRun(job.id, job.data));
+        await active.run(JOB_QUEUES.advanceProcessingRun, job, () =>
+          processRun(job.id, job.data, job.retryCount),
+        );
     },
   );
   // Speaker detection holds a whole recording in memory on the diarization
@@ -841,7 +874,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     async ([job]) => {
       if (!job) return;
       await active.run(JOB_QUEUES.detectSpeakers, job, () =>
-        detectSpeakersOne(job.id, job.data, job.signal),
+        detectSpeakersOne(job.id, job.data, job.signal, job.retryCount),
       );
     },
   );
@@ -854,12 +887,14 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   await boss.work<UpdateCampaignWorldJob>(JOB_QUEUES.updateCampaignWorld, async ([job]) => {
     if (job)
       await active.run(JOB_QUEUES.updateCampaignWorld, job, () =>
-        updateCampaignWorldStep(job.data),
+        updateCampaignWorldStep(job.data, job.retryCount),
       );
   });
   await boss.work<LinkCampaignRecapsJob>(JOB_QUEUES.linkCampaignRecaps, async ([job]) => {
     if (job)
-      await active.run(JOB_QUEUES.linkCampaignRecaps, job, () => linkCampaignRecapsStep(job.data));
+      await active.run(JOB_QUEUES.linkCampaignRecaps, job, () =>
+        linkCampaignRecapsStep(job.data, job.retryCount),
+      );
   });
   await boss.work<TranscribeSegmentJob>(JOB_QUEUES.transcribeSegmentDead, async ([job]) => {
     if (!job) return;

@@ -30,6 +30,7 @@ vi.mock("@rainbot/db", () => ({
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   JOB_QUEUES: {},
   aiRequestTimeoutSeconds: () => 1800,
+  transcriptionTimeoutSeconds: () => 1800,
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
     job: "transcription",
     provider,
@@ -142,8 +143,13 @@ vi.mock("@rainbot/storage", () => ({
 vi.mock("./notify.ts", () => ({ postSessionLink: vi.fn() }));
 
 const { transcribeOne } = await import("./session-worker.ts");
-const { MAX_PROBE_SECONDS, OUTAGE_MAX_HOLD_SECONDS, PROBE_SETTLE_SECONDS } =
-  await import("./outage.ts");
+const {
+  MAX_PROBE_SECONDS,
+  OUTAGE_MAX_HOLD_SECONDS,
+  PROBE_SETTLE_SECONDS,
+  SLOW_HOLD_LIMIT,
+  slowHoldsInARow,
+} = await import("./outage.ts");
 
 const SEGMENTS = ["segment-a", "segment-b", "segment-c"];
 const ENDPOINT = "http://gpu.local/v1/audio/transcriptions";
@@ -371,5 +377,22 @@ describe("a transcription service outage", () => {
     expect(transcriptions).toBe(3);
     expect(probes).toHaveLength(0);
     expect(state.outages.size).toBe(0);
+  });
+});
+
+describe("slowHoldsInARow", () => {
+  it("keeps the count on a job's first delivery", () => {
+    expect(slowHoldsInARow(undefined, 0)).toBe(0);
+    expect(slowHoldsInARow(4, 0)).toBe(4);
+  });
+
+  it("drops it on a retry, which follows an ordinary failure", () => {
+    expect(slowHoldsInARow(4, 1)).toBe(0);
+    expect(slowHoldsInARow(2, 5, 3)).toBe(0);
+  });
+
+  it("keeps a used-up count on a retry, so the work keeps spending attempts", () => {
+    expect(slowHoldsInARow(SLOW_HOLD_LIMIT, 1)).toBe(SLOW_HOLD_LIMIT);
+    expect(slowHoldsInARow(3, 2, 3)).toBe(3);
   });
 });

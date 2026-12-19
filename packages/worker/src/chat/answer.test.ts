@@ -27,6 +27,23 @@ describe("chatErrorMessage", () => {
     expect(chatErrorMessage(apiError(401))).toMatch(/API key/);
   });
 
+  it("says her AI service is too slow when the model outlasts the chat timeout", () => {
+    const timedOut = new APICallError({
+      message: "Cannot connect to API: Headers Timeout Error",
+      url: "https://example.test/v1/messages",
+      requestBodyValues: {},
+      cause: new TypeError("fetch failed", {
+        cause: Object.assign(new Error("Headers Timeout Error"), {
+          code: "UND_ERR_HEADERS_TIMEOUT",
+        }),
+      }),
+      isRetryable: true,
+    });
+    expect(chatErrorMessage(timedOut)).toBe(CHAT_REPLIES.slow);
+    expect(CHAT_REPLIES.slow).toMatch(/too slowly/);
+    expect(CHAT_REPLIES.slow).toMatch(/try again/i);
+  });
+
   it("gives a short general reply otherwise", () => {
     expect(chatErrorMessage(apiError(500))).toMatch(/couldn't reach my model/);
     expect(chatErrorMessage(new Error("socket hang up"))).toMatch(/couldn't reach my model/);

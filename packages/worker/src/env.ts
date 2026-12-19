@@ -17,4 +17,5 @@ export const SECRETS_KEY = get("SECRETS_KEY");
 // Optional: how long an AI request may go unanswered (see @rainbot/db's
 // ai-timeouts.ts). Read here so a bad value stops the worker at startup.
 export const AI_REQUEST_TIMEOUT_SECONDS = aiRequestTimeoutSeconds();
+export const AI_TRANSCRIPTION_TIMEOUT_SECONDS = aiRequestTimeoutSeconds("transcription");
 export const AI_DIARIZATION_TIMEOUT_SECONDS = aiRequestTimeoutSeconds("diarization");
