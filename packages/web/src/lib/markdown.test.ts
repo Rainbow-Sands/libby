@@ -1,14 +1,56 @@
 import { describe, expect, test } from "vitest";
-import { isSafeUrl, renderMarkdown } from "./markdown.ts";
+import { renderMarkdown, safeUrl } from "./markdown.ts";
 import { linkMarkdown, type Block, type Inline } from "./linked-markdown.ts";
 
-// No tag or attribute from the input may survive as markup.
+// What a browser would take as the URL's scheme, worked out independently of
+// safeUrl. Emitted URLs may hold no character reference other than the five
+// escapes, so the browser decodes nothing that was not checked.
+function browserScheme(attribute: string): string | null {
+  expect(attribute.replace(/&(amp|lt|gt|quot|#39);/g, "")).not.toContain("&");
+  const url = attribute
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    // oxlint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0020]/g, "");
+  if (url.startsWith("//")) return "protocol-relative";
+  const match = /^([a-z][a-z0-9+.-]*):/i.exec(url);
+  return match ? match[1].toLowerCase() : null;
+}
+
+function expectSafeUrl(url: string) {
+  expect([null, "http", "https", "mailto"]).toContain(browserScheme(url));
+}
+
+// No tag or attribute from the input may survive as markup, and every URL
+// left in the output must be web, mail or same-site.
 function expectInert(output: string) {
   expect(output).not.toMatch(/<script/i);
   expect(output).not.toMatch(/<(img|svg|iframe|div|a|details)\b[^>]*\son\w+=/i);
   expect(output).not.toMatch(/<iframe/i);
-  expect(output).not.toMatch(/(href|src)="\s*(javascript|data|vbscript):/i);
+  for (const [, url] of output.matchAll(/\s(?:href|src)="([^"]*)"/g)) expectSafeUrl(url);
 }
+
+// Character references that hide the scheme from a naive check.
+const ENCODED_SCHEMES = [
+  "javascript&colon;alert(1)",
+  "javascript&#58;alert(1)",
+  "javascript&#058alert(1)",
+  "javascript&#x3A;alert(1)",
+  "javascript&#X3a;alert(1)",
+  "&#106;avascript:alert(1)",
+  "&#x6A;avascript:alert(1)",
+  "java&#10;script:alert(1)",
+  "java&Tab;script:alert(1)",
+  "java&NewLine;script:alert(1)",
+  "&#0;javascript:alert(1)",
+  "javascript&amp;colon;alert(1)",
+  "data&colon;text/html,<script>alert(1)</script>",
+  "//evil.example/phish",
+  "&sol;&sol;evil.example/phish",
+];
 
 const ATTACKS = [
   "<script>alert(1)</script>",
@@ -31,6 +73,15 @@ const ATTACKS = [
   '![pic"><script>alert(1)</script>](https://example.com/a.png)',
   "- item <script>alert(1)</script>\n- [x](javascript:alert(1))",
   "> quote <img src=x onerror=alert(1)>",
+  ...ENCODED_SCHEMES.flatMap((url) => [
+    `[x](${url})`,
+    `![x](${url})`,
+    `[x][r]\n\n[r]: ${url}`,
+    `![x][r]\n\n[r]: ${url}`,
+    `- [x](${url})\n- ![x](${url})`,
+    `> [x](${url})`,
+    `| a | b |\n|---|---|\n| [x](${url}) | ![x](${url}) |`,
+  ]),
 ];
 
 describe("renderMarkdown", () => {
@@ -83,17 +134,20 @@ describe("renderMarkdown", () => {
   });
 });
 
-describe("isSafeUrl", () => {
+describe("safeUrl", () => {
   test.each([
-    "https://example.com",
-    "http://example.com",
-    "mailto:a@example.com",
-    "/campaigns/1",
-    "#at-12",
-    "?tab=record",
-    "relative/page",
-    "/path/with:colon",
-  ])("allows %s", (url) => expect(isSafeUrl(url)).toBe(true));
+    ["https://example.com", "https://example.com"],
+    ["http://example.com", "http://example.com"],
+    ["mailto:a@example.com", "mailto:a@example.com"],
+    ["/campaigns/1", "/campaigns/1"],
+    ["#at-12", "#at-12"],
+    ["?tab=record", "?tab=record"],
+    ["relative/page", "relative/page"],
+    ["/path/with:colon", "/path/with:colon"],
+    ["https://example.com/?a=1&amp;b=2", "https://example.com/?a=1&b=2"],
+    ["https&colon;//example.com", "https://example.com"],
+    ["/a b", "/ab"],
+  ])("allows %j as %j", (url, expected) => expect(safeUrl(url)).toBe(expected));
 
   test.each([
     "javascript:alert(1)",
@@ -104,7 +158,12 @@ describe("isSafeUrl", () => {
     "data:text/html,x",
     "vbscript:x",
     "file:///etc/passwd",
-  ])("refuses %j", (url) => expect(isSafeUrl(url)).toBe(false));
+    "java&unknown;script:alert(1)",
+    "java%73cript:alert(1)",
+    "\\\\evil.example",
+    "/\\evil.example",
+    ...ENCODED_SCHEMES,
+  ])("refuses %j", (url) => expect(safeUrl(url)).toBeNull());
 });
 
 function inlineLinks(children: Inline[]): string[] {
@@ -127,7 +186,7 @@ describe("linkMarkdown", () => {
     expectInert(blockHtml(blocks));
     for (const block of blocks) {
       if (block.type === "paragraph") {
-        for (const href of inlineLinks(block.children)) expect(isSafeUrl(href)).toBe(true);
+        for (const href of inlineLinks(block.children)) expectSafeUrl(href);
       }
     }
   });

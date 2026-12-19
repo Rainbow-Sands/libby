@@ -1,5 +1,5 @@
 import type { Token, Tokens } from "marked";
-import { safeMarked } from "./markdown.ts";
+import { safeMarked, safeUrl } from "./markdown.ts";
 import type { LinkedText } from "@rainbot/db/world-links";
 
 // Recap prose rendered as a tree instead of an HTML string, so names in it can
@@ -43,12 +43,11 @@ function inline(tokens: Token[], link: Linker): Inline[] {
         return [{ type: "br" }];
       case "link": {
         const anchor = token as Tokens.Link;
-        // Model-written markdown: keep only ordinary web and in-app links, and
-        // never nest a page link inside one.
-        if (!/^(https?:\/\/|\/|#|\?)/i.test(anchor.href)) {
-          return inline(anchor.tokens, link);
-        }
-        return [{ type: "link", href: anchor.href, children: inline(anchor.tokens, null) }];
+        // Model-written markdown: keep only safe links (the same rule as
+        // renderMarkdown), and never nest a page link inside one.
+        const href = safeUrl(anchor.href);
+        if (href === null) return inline(anchor.tokens, link);
+        return [{ type: "link", href, children: inline(anchor.tokens, null) }];
       }
       default:
         return [{ type: "text", segments: [{ text: token.raw }] }];
