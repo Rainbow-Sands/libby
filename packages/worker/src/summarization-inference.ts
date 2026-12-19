@@ -75,6 +75,14 @@ export async function schemaInstructions<T>(schema: FlexibleSchema<T>): Promise<
   return `Respond with only a JSON object that matches this JSON schema exactly, using these field names:\n${JSON.stringify(jsonSchema)}`;
 }
 
+// Only the finished object is read. By default the AI SDK parses the whole
+// response so far after every streamed piece, which is quadratic: in a
+// four-hour soak test a 27k-token world update took the worker to 856 MB.
+// Without partial parsing the response is parsed once, when it ends.
+function finalObjectOnly<O extends { parsePartialOutput: unknown }>(output: O): O {
+  return { ...output, parsePartialOutput: async () => undefined };
+}
+
 // Same as completeText, but the response is validated against a schema.
 export async function completeObject<T>(
   target: ResolvedAiModel,
@@ -95,7 +103,7 @@ export async function completeObject<T>(
     prompt,
     abortSignal,
     maxRetries: 0,
-    output: Output.object({ schema, name }),
+    output: finalObjectOnly(Output.object({ schema, name })),
     providerOptions: selected.providerOptions,
     temperature: selected.temperature,
     onError: errors.onError,
