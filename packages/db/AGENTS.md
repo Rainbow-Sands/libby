@@ -94,7 +94,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   runs (no change for `STUCK_PROCESSING_MS`, or still recording
   `STUCK_RECORDING_MS` after starting; a run held for the AI settings, an
   AI service outage or a busy provider is not stuck; a stalled regeneration of a finished
-  session is, though the session stays `done`), plus marking them handled.
+  session is, though the session stays `done`; a room recording still
+  finding its speakers is stuck only when pg-boss also has no live
+  speaker-detection job, `liveSpeakerDetectionJobSql`, since detection writes
+  nothing while one attempt can take hours), plus marking them handled.
   `countOpenSessionProblems` also counts sessions held for the AI settings,
   once each and not when already failed or stuck, and each provider outage
   (`ai_outages`) once, however many sessions it holds, each busy provider
@@ -108,7 +111,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   dead-letter queue). Waiting clips get new
   job ids, so a late old job matches nothing; clips that never finished
   saving become gaps; later steps get one advance job whose id derives from
-  the progress seen. `stopLostRecording` closes a session still recording
+  the progress seen. A stuck speaker detection gets one new detection job
+  the same way, checked against the detection queues
+  (`SPEAKER_DETECTION_QUEUES`), after cancelling its old jobs whose worker
+  stopped beating (`cancelUnfinishedRunJobs`), so one can't come back and
+  run beside the new one. `stopLostRecording` closes a session still recording
   `STUCK_RECORDING_MS` after it started, refused while any clip changed in
   the last `STUCK_PROCESSING_MS`, and starts processing what was saved.
   A run held for the AI settings, an AI service outage or a busy provider is

@@ -122,3 +122,9 @@ export function waitingSegmentJobId(jobId: string): string {
 export function stuckRunRetryJobId(runId: string, lastProgressMs: number): string {
   return derivedJobId(`processing-run-stuck-retry:${runId}:${Math.floor(lastProgressMs)}`);
 }
+
+// Likewise for a stuck room recording's speaker detection: its first job's id
+// (the run id) is still kept by pg-boss, so a retry needs its own.
+export function stuckSpeakerDetectionRetryJobId(runId: string, lastProgressMs: number): string {
+  return derivedJobId(`speaker-detection-stuck-retry:${runId}:${Math.floor(lastProgressMs)}`);
+}

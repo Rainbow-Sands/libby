@@ -629,6 +629,16 @@ describe("stuck session retries", () => {
     expect(result).toMatchObject({ restarted: `stuck:${RUN}` });
   });
 
+  it("restarts a room recording's speaker detection the same way", async () => {
+    db.restartStuckRun.mockResolvedValue({ kind: "restarted", step: "detecting" });
+    const result = await actions.restartStuck(event(ADMIN, form));
+    expect(db.restartStuckRun).toHaveBeenCalledWith(RUN, 1797600000000);
+    expect(result).toMatchObject({
+      restarted: `stuck:${RUN}`,
+      message: "Libby picked that session up again.",
+    });
+  });
+
   it("refuses a run that moved or still has a live job", async () => {
     db.restartStuckRun.mockResolvedValue({ kind: "moved" });
     expect((await outcome(() => actions.restartStuck(event(ADMIN, form)))).status).toBe(409);
