@@ -109,9 +109,10 @@ All names and lines are invented.
 The checks are deliberately simple text matches. A failure is a pointer to
 read the output, not a verdict.
 
-The pipeline itself drops quotes it cannot find and sets the rest's time and
-speaker from their line (`src/quotes.ts`, using the same matching), so the
+The pipeline itself drops quotes it cannot find and sets the rest's words,
+time and speaker from their line (`src/quotes.ts`, using the same matching), so the
 quote checks score what is stored, not the model's raw answer. A quote the
 pipeline dropped shows up as a lower count, and in "Memorable quotes captured"
 when it was an expected one; compare with `model-output.json` to tell a
-dropped quote from one the model never wrote.
+dropped quote from one the model never wrote. Runs made before the quote
+check have no `model-output.json`.

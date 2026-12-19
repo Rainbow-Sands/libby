@@ -22,7 +22,7 @@ import { classifyTranscriptionFailure } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM } from "./prompts.ts";
 import { stripCodeFence } from "./text.ts";
-import { quoteSource } from "./quotes.ts";
+import { quoteSource, quoteTable } from "./quotes.ts";
 import {
   createRecap,
   createRecapLinks,
@@ -537,7 +537,8 @@ async function sessionMaterial(
       world,
       corrections,
       quests,
-      quoteSource: quoteSource(transcript, cast, meta?.dmId ?? null),
+      // Once getCampaignTable lands, pass its table here instead.
+      quoteSource: quoteSource(transcript, quoteTable(cast, meta?.dmId ?? null)),
     },
     cast,
   };

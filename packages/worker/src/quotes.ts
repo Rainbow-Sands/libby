@@ -1,8 +1,8 @@
 // Checks the quotes a model wrote into a ledger or recap against the session's
-// transcript. A quote that matches a line keeps its words and takes that
-// line's exact time and speaker; a quote that matches nothing is dropped. Any
-// other cited time past the end of the session is cut back or cleared. Pure,
-// so the worker and the eval harness share it.
+// transcript. A quote that matches a line is replaced by that line's own
+// words and takes the line's exact time and speaker; a quote that matches
+// nothing is dropped. Any other cited time past the end of the session is cut
+// back or cleared. Pure, so the worker and the eval harness share it.
 
 import {
   formatElapsed,
@@ -15,22 +15,144 @@ import {
   type Transcript,
 } from "@rainbot/db";
 
-// ── Matching ─────────────────────────────────────────────────────────────────
+// ── Words ────────────────────────────────────────────────────────────────────
 
 const FILLER = new Set(["um", "uh", "uhm", "umm", "uhh", "er", "erm", "ah", "hmm", "mm"]);
 
-// Lowercase words without punctuation, accents or filler, for comparing a
-// quote with what was said. Straight and curly apostrophes fold away, so
-// "don’t" and "don't" are the same word.
-export function quoteTokens(text: string): string[] {
-  return text
+// Casual and contracted forms, written out the same way on both sides, so
+// "We're gonna need" matches "We are going to need".
+const SPELLED_OUT: Record<string, string> = {
+  "won't": "will not",
+  "can't": "can not",
+  cannot: "can not",
+  "shan't": "shall not",
+  "ain't": "is not",
+  "let's": "let us",
+  "y'all": "you all",
+  "'em": "them",
+  gonna: "going to",
+  wanna: "want to",
+  gotta: "got to",
+  lemme: "let me",
+  gimme: "give me",
+  kinda: "kind of",
+  sorta: "sort of",
+  // Contractions typed without the apostrophe that mean nothing else.
+  dont: "do not",
+  didnt: "did not",
+  doesnt: "does not",
+  isnt: "is not",
+  wasnt: "was not",
+  arent: "are not",
+  werent: "were not",
+  couldnt: "could not",
+  shouldnt: "should not",
+  wouldnt: "would not",
+  cant: "can not",
+  im: "i am",
+  ive: "i have",
+  youre: "you are",
+  theyre: "they are",
+};
+
+const SUFFIXES: [RegExp, string][] = [
+  [/n't$/, " not"],
+  [/'re$/, " are"],
+  [/'m$/, " am"],
+  [/'ll$/, " will"],
+  [/'ve$/, " have"],
+  [/'d$/, " would"],
+];
+
+const NUMBERS: Record<string, string> = Object.fromEntries(
+  [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+  ]
+    .map((word, n) => [word, String(n)])
+    .concat(
+      ["thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"].map((word, n) => [
+        word,
+        String((n + 3) * 10),
+      ]),
+      [
+        ["hundred", "100"],
+        ["thousand", "1000"],
+      ],
+    ),
+);
+
+// Words that flip a sentence's meaning: a match that gains or loses one is
+// never accepted.
+const NEGATIONS = new Set(["not", "never", "no", "nobody", "nothing", "none", "nor", "nowhere"]);
+
+// One run of letters, digits and apostrophes in the original text.
+const WORD = /[\p{L}\p{N}\p{M}'\u2018\u2019]+/gu;
+
+interface Token {
+  word: string;
+  // Where the word is in its line's text.
+  start: number;
+  end: number;
+}
+
+function wordsOf(raw: string): string[] {
+  let word = raw
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[\u2018\u2019']/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/^'+|'+$/g, "");
+  if (SPELLED_OUT[word]) word = SPELLED_OUT[word];
+  else {
+    for (const [suffix, replacement] of SUFFIXES) {
+      if (suffix.test(word)) {
+        word = word.replace(suffix, replacement);
+        break;
+      }
+    }
+  }
+  return word
+    .replace(/'/g, "")
     .split(" ")
-    .filter((word) => word && !FILLER.has(word));
+    .map((part) => NUMBERS[part] ?? part)
+    .filter((part) => part && !FILLER.has(part));
+}
+
+function tokenize(text: string): Token[] {
+  return [...text.matchAll(WORD)].flatMap((match) =>
+    wordsOf(match[0]).map((word) => ({
+      word,
+      start: match.index,
+      end: match.index + match[0].length,
+    })),
+  );
+}
+
+// Lowercase words without punctuation, accents or filler, contractions and
+// number words written out, for comparing a quote with what was said.
+// Straight and curly apostrophes are the same.
+export function quoteTokens(text: string): string[] {
+  return tokenize(text).map((token) => token.word);
 }
 
 // Length of the longest common subsequence of two word lists.
@@ -46,25 +168,54 @@ export function commonWords(a: string[], b: string[]): number {
   return previous[b.length];
 }
 
-// Word-level edit distance between a quote and the closest stretch of what
-// was said: words added, dropped or changed inside the quoted stretch all
-// count, while the words before and after it are free.
-export function quoteDistance(quote: string[], said: string[]): number {
-  let previous = Array.from({ length: said.length + 1 }, () => 0);
-  for (let i = 1; i <= quote.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= said.length; j++) {
-      current.push(
-        Math.min(
-          previous[j - 1] + (quote[i - 1] === said[j - 1] ? 0 : 1),
-          previous[j] + 1,
-          current[j - 1] + 1,
-        ),
+interface Alignment {
+  // Word edits between the quote and the closest stretch of what was said.
+  distance: number;
+  // That stretch, as indexes into what was said (end exclusive).
+  start: number;
+  end: number;
+}
+
+// The closest stretch of what was said to a quote: words added, dropped or
+// changed inside the stretch all count, while the words before and after it
+// are free.
+function align(quote: string[], said: string[]): Alignment {
+  const rows = quote.length + 1;
+  const cols = said.length + 1;
+  const cost: number[][] = Array.from({ length: rows }, (_, i) =>
+    Array.from({ length: cols }, () => (i === 0 ? 0 : i)),
+  );
+  for (let i = 1; i < rows; i++) {
+    for (let j = 1; j < cols; j++) {
+      cost[i][j] = Math.min(
+        cost[i - 1][j - 1] + (quote[i - 1] === said[j - 1] ? 0 : 1),
+        cost[i - 1][j] + 1,
+        cost[i][j - 1] + 1,
       );
     }
-    previous = current;
   }
-  return Math.min(...previous);
+  let end = 0;
+  // Among equally close stretches, the one that runs furthest, so a changed
+  // last word is kept as said rather than dropped.
+  for (let j = 1; j < cols; j++) if (cost[quote.length][j] <= cost[quote.length][end]) end = j;
+  let i = quote.length;
+  let j = end;
+  while (i > 0 && j > 0) {
+    if (cost[i][j] === cost[i - 1][j - 1] + (quote[i - 1] === said[j - 1] ? 0 : 1)) {
+      i--;
+      j--;
+    } else if (cost[i][j] === cost[i - 1][j] + 1) i--;
+    else j--;
+  }
+  return { distance: cost[quote.length][end], start: j, end };
+}
+
+export function quoteDistance(quote: string[], said: string[]): number {
+  return align(quote, said).distance;
+}
+
+function negations(words: string[]): number {
+  return words.filter((word) => NEGATIONS.has(word)).length;
 }
 
 // A lenient match finds the line a quote came from; it tolerates paraphrase.
@@ -77,8 +228,8 @@ export function verbatimAllowance(words: number): number {
 }
 
 // A quote the pipeline keeps may differ from what was said by one word in
-// five (at least one word): looser than verbatim, so a dropped "the" or a
-// cleaned-up stutter survives, but a paraphrase does not.
+// five (at least one word), as long as no negation is gained or lost. It is
+// then replaced by what was said, so a kept quote is always verbatim.
 export function strongAllowance(words: number): number {
   return Math.max(1, Math.floor(words / 5));
 }
@@ -90,6 +241,8 @@ export interface MatchableLine {
   seconds: number;
 }
 
+// ── The eval's lenient match ────────────────────────────────────────────────
+
 export interface QuoteMatch<Line extends MatchableLine = MatchableLine> {
   // The first matched line, and every line in the match.
   line: Line;
@@ -100,61 +253,197 @@ export interface QuoteMatch<Line extends MatchableLine = MatchableLine> {
   distance: number;
   // True when distance is within verbatimAllowance.
   verbatim: boolean;
-  // True when distance is within strongAllowance.
-  strong: boolean;
   // Words in the matched line(s); ties go to the tightest match.
   size: number;
 }
 
-// The line a quote came from: the best in-order word overlap with one line,
-// or with up to three consecutive lines by the same speaker, when at least
-// QUOTE_MATCH_THRESHOLD of the quote's words are there. Ties go to the
-// tightest match, so a window that merely contains the line loses to the line
-// itself; among matches still tied, `near` (the time the model cited) prefers
-// the closest, so a short line said twice goes to the one the model meant.
+// The line a quote came from, for the eval's checks: the best in-order word
+// overlap with one line, or with up to three consecutive lines by the same
+// speaker, when at least QUOTE_MATCH_THRESHOLD of the quote's words are
+// there. It tolerates paraphrase, so it can say how far a quote strays.
 export function findQuote<Line extends MatchableLine>(
   quote: string,
   lines: Line[],
-  near: number | null = null,
 ): QuoteMatch<Line> | null {
-  const words = quoteTokens(quote);
-  if (!words.length) return null;
-  const away = (line: Line) => (near === null ? 0 : Math.abs(line.seconds - near));
+  const quoted = quoteTokens(quote);
+  if (!quoted.length) return null;
   let best: QuoteMatch<Line> | null = null;
-  lines.forEach((line, index) => {
+  for (let index = 0; index < lines.length; index++) {
     let said: string[] = [];
     const window: Line[] = [];
     for (let k = index; k < Math.min(lines.length, index + 3); k++) {
-      if (lines[k].userId !== line.userId) break;
+      if (lines[k].userId !== lines[index].userId) break;
       window.push(lines[k]);
       said = [...said, ...quoteTokens(lines[k].text)];
-      const share = commonWords(words, said) / words.length;
-      const distance = quoteDistance(words, said);
-      const current = best as QuoteMatch<Line> | null;
+      const ratio = commonWords(quoted, said) / quoted.length;
+      const distance = quoteDistance(quoted, said);
       if (
-        !current ||
-        share > current.ratio ||
-        (share === current.ratio && distance < current.distance) ||
-        (share === current.ratio && distance === current.distance && said.length < current.size) ||
-        (share === current.ratio &&
-          distance === current.distance &&
-          said.length === current.size &&
-          away(line) < away(current.line))
+        !best ||
+        ratio > best.ratio ||
+        (ratio === best.ratio && distance < best.distance) ||
+        (ratio === best.ratio && distance === best.distance && said.length < best.size)
       ) {
         best = {
-          line,
+          line: lines[index],
           lines: [...window],
-          ratio: share,
+          ratio,
           distance,
-          verbatim: distance <= verbatimAllowance(words.length),
-          strong: distance <= strongAllowance(words.length),
+          verbatim: distance <= verbatimAllowance(quoted.length),
           size: said.length,
         };
       }
     }
+  }
+  return best && best.ratio >= QUOTE_MATCH_THRESHOLD ? best : null;
+}
+
+// ── The pipeline's strict match ─────────────────────────────────────────────
+
+export interface QuoteExcerpt<Line extends MatchableLine = MatchableLine> {
+  // The line the quoted words start in, and every line they cover.
+  line: Line;
+  lines: Line[];
+  // What was said, in the transcript's own words, filler aside.
+  text: string;
+  distance: number;
+}
+
+// A line someone else says in the middle of a speaker's sentence ("lol")
+// may be skipped when it is this short.
+const CROSSTALK_WORDS = 3;
+
+// The lines a quote may come from: each line alone, then a speaker's run of
+// up to three lines, skipping one short interjection by someone else. A
+// quote split between two speakers is never matched, since it could not be
+// credited to one of them.
+function candidates<Line extends MatchableLine>(
+  lines: Line[],
+): { single: Line[][]; runs: Line[][] } {
+  const single = lines.map((line) => [line]);
+  const runs: Line[][] = [];
+  lines.forEach((line, index) => {
+    const run = [line];
+    let skipped = false;
+    for (let k = index + 1; k < lines.length && run.length < 3; k++) {
+      if (lines[k].userId === line.userId) {
+        run.push(lines[k]);
+        runs.push([...run]);
+      } else if (!skipped && quoteTokens(lines[k].text).length <= CROSSTALK_WORDS) {
+        skipped = true;
+      } else break;
+    }
   });
-  const found = best as QuoteMatch<Line> | null;
-  return found && found.ratio >= QUOTE_MATCH_THRESHOLD ? found : null;
+  return { single, runs };
+}
+
+// Seconds between a line and the time the model cited. A cited time is a
+// minute marker, which covers the minute after it, so a line inside that
+// minute is no distance away.
+function away(seconds: number, near: number | null): number {
+  if (near === null) return 0;
+  if (seconds < near) return near - seconds;
+  return Math.max(0, seconds - (near + 59));
+}
+
+// The words of `lines` from token `start` to token `end`, as written, with
+// the sentence's closing punctuation, without filler, and capitalized.
+function excerpt(
+  lines: MatchableLine[],
+  tokens: (Token & { line: number })[],
+  start: number,
+  end: number,
+): string {
+  const first = tokens[start];
+  const last = tokens[end - 1];
+  const pieces: string[] = [];
+  for (let index = first.line; index <= last.line; index++) {
+    const text = lines[index].text;
+    const from = index === first.line ? first.start : 0;
+    let to = index === last.line ? last.end : text.length;
+    if (index === last.line) to += /^[.!?\u2026]+/.exec(text.slice(to))?.[0].length ?? 0;
+    pieces.push(text.slice(from, to).trim());
+  }
+  return (
+    pieces
+      .join(" ")
+      .replace(
+        new RegExp(`(^|[\\s,]+)(?:${[...FILLER].join("|")})\\b[,.]?`, "gi"),
+        (_, before: string) => (before.includes(",") ? "," : before ? " " : ""),
+      )
+      .replace(/^[,\s]+/, "")
+      .replace(/\s+/g, " ")
+      .replace(/\s+([,.!?])/g, "$1")
+      .trim()
+      // A quote taken from mid-sentence still starts with a capital.
+      .replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())
+  );
+}
+
+interface Scored<Line extends MatchableLine> {
+  excerpt: QuoteExcerpt<Line>;
+  away: number;
+  size: number;
+}
+
+function score<Line extends MatchableLine>(
+  quoted: string[],
+  lines: Line[],
+  near: number | null,
+): Scored<Line> | null {
+  const tokens = lines.flatMap((line, index) =>
+    tokenize(line.text).map((token) => ({ ...token, line: index })),
+  );
+  const said = tokens.map((token) => token.word);
+  if (commonWords(quoted, said) / quoted.length < QUOTE_MATCH_THRESHOLD) return null;
+  const { distance, start, end } = align(quoted, said);
+  if (distance > strongAllowance(quoted.length) || end <= start) return null;
+  if (negations(quoted) !== negations(said.slice(start, end))) return null;
+  const covered = lines.slice(tokens[start].line, tokens[end - 1].line + 1);
+  return {
+    excerpt: {
+      line: covered[0],
+      lines: covered,
+      text: excerpt(lines, tokens, start, end),
+      distance,
+    },
+    away: away(covered[0].seconds, near),
+    size: said.length,
+  };
+}
+
+// What a quote's words were, when it matches strongly enough to keep: at
+// least QUOTE_MATCH_THRESHOLD of its words in order, at most strongAllowance
+// words different, and no negation gained or lost. Single lines are tried
+// first, and a speaker's run of lines only when no single line will do. The
+// fewest word edits win; then the line nearest the time the model cited, so
+// a line said twice goes to the one the model meant; then the shortest.
+export function matchQuote<Line extends MatchableLine>(
+  quote: string,
+  lines: Line[],
+  near: number | null = null,
+): QuoteExcerpt<Line> | null {
+  const quoted = quoteTokens(quote);
+  if (!quoted.length) return null;
+  const { single, runs } = candidates(lines);
+  for (const group of [single, runs]) {
+    let best: Scored<Line> | null = null;
+    for (const candidate of group) {
+      const scored = score(quoted, candidate, near);
+      if (
+        scored &&
+        (!best ||
+          scored.excerpt.distance < best.excerpt.distance ||
+          (scored.excerpt.distance === best.excerpt.distance && scored.away < best.away) ||
+          (scored.excerpt.distance === best.excerpt.distance &&
+            scored.away === best.away &&
+            scored.size < best.size))
+      ) {
+        best = scored;
+      }
+    }
+    if (best) return best.excerpt;
+  }
+  return null;
 }
 
 // ── The session's lines and who is who ──────────────────────────────────────
@@ -164,25 +453,54 @@ export interface QuoteLine extends MatchableLine {
   username: string;
 }
 
+// Everyone in the campaign, the same shape as @rainbot/db's TableMember
+// (getCampaignTable) once the GM cast legend lands: the GM, players with or
+// without a character, and people who have left but played a character.
+// Anyone else heard is a guest.
+export interface QuoteTableMember {
+  userId: string;
+  username: string;
+  role: "dm" | "player" | "former";
+  characterName: string | null;
+}
+
+// Until getCampaignTable exists: the players with a character and the GM.
+export function quoteTable(
+  cast: CampaignCastMember[],
+  gmUserId: string | null,
+): QuoteTableMember[] {
+  return [
+    ...(gmUserId
+      ? [{ userId: gmUserId, username: "", role: "dm" as const, characterName: null }]
+      : []),
+    ...cast.map((member) => ({ ...member, role: "player" as const })),
+  ];
+}
+
+// The characters people played, as the cast legend's characterCast(table,
+// { former: true }) gives them: current and former players with one.
+function characterCast(table: QuoteTableMember[]): CampaignCastMember[] {
+  return table.flatMap((member) =>
+    (member.role === "player" || member.role === "former") && member.characterName !== null
+      ? [{ userId: member.userId, username: member.username, characterName: member.characterName }]
+      : [],
+  );
+}
+
 // What a quote is checked against: the transcript's lines with their elapsed
 // seconds (as the inference transcript's markers count them), the session's
-// length, the players' characters and the GM.
+// length and the people at the table.
 export interface QuoteSource {
   lines: QuoteLine[];
   durationSeconds: number;
-  cast: CampaignCastMember[];
-  gmUserId: string | null;
+  table: QuoteTableMember[];
 }
 
 // What a GM line is credited to when the model's speaker can't stand.
 export const GM_LABEL = "GM";
 
-export function quoteSource(
-  transcript: Transcript,
-  cast: CampaignCastMember[],
-  gmUserId: string | null,
-): QuoteSource {
-  const all = transcriptLines(transcript.segments, cast);
+export function quoteSource(transcript: Transcript, table: QuoteTableMember[]): QuoteSource {
+  const all = transcriptLines(transcript.segments, characterCast(table));
   const start = all.length ? new Date(all[0].timestamp).getTime() : NaN;
   const lines = all.map((line) => {
     const ms = new Date(line.timestamp).getTime() - start;
@@ -193,7 +511,7 @@ export function quoteSource(
       seconds: Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0,
     };
   });
-  return { lines, durationSeconds: lines.at(-1)?.seconds ?? 0, cast, gmUserId };
+  return { lines, durationSeconds: lines.at(-1)?.seconds ?? 0, table };
 }
 
 function nameWords(name: string): string[] {
@@ -213,40 +531,52 @@ function namesAny(speaker: string, names: string[]): boolean {
   });
 }
 
-// Who a matched line is credited to. A player with a character is credited
-// as the character, and anyone else at the table without one by the
-// transcript's username. The GM voices every NPC, so a GM line keeps the
-// model's speaker (usually the NPC) unless it names someone else at the
-// table, and is otherwise credited to the GM.
+// Everyone at the table but one person, by every name they go by.
+function otherNames(source: QuoteSource, userId: string): string[] {
+  return [
+    ...source.table
+      .filter((member) => member.userId !== userId)
+      .flatMap((member) => [member.username, member.characterName ?? ""]),
+    ...source.lines.filter((line) => line.userId !== userId).map((line) => line.username),
+  ].filter(Boolean);
+}
+
+// Who a matched line is credited to.
+// - The GM voices every NPC, so a GM line keeps the model's speaker (usually
+//   the NPC) unless it names someone else at the table, and is otherwise
+//   credited to the GM.
+// - Anyone else is credited as the character they play (or played, for a
+//   former player), or by the transcript's username when they have none.
+// - When no GM was heard, someone may be standing in, so a speaker that
+//   names nobody at the table (an NPC) is kept for anyone's line.
 export function lineSpeaker(line: QuoteLine, credited: string | null, source: QuoteSource): string {
-  const member = source.cast.find((candidate) => candidate.userId === line.userId);
-  if (member) return member.characterName;
-  if (line.userId !== source.gmUserId) return line.username;
-  const others = [
-    ...source.cast.flatMap((candidate) => [candidate.characterName, candidate.username]),
-    ...source.lines.filter((other) => other.userId !== line.userId).map((other) => other.username),
-  ];
-  if (credited === null || !credited.trim() || namesAny(credited, others)) return GM_LABEL;
-  return credited.trim();
+  const said = credited?.trim() || null;
+  const others = otherNames(source, line.userId);
+  const heard = new Set(source.lines.map((other) => other.userId));
+  const gms = source.table.filter((member) => member.role === "dm" && heard.has(member.userId));
+  if (gms.some((gm) => gm.userId === line.userId)) {
+    return said && !namesAny(said, others) ? said : GM_LABEL;
+  }
+  const own = characterCast(source.table).find((member) => member.userId === line.userId);
+  const person = own?.characterName ?? line.username;
+  if (gms.length === 0 && said && !namesAny(said, [...others, person, line.username])) return said;
+  return person;
 }
 
 // ── Checking a ledger and a recap ───────────────────────────────────────────
 
-// The line a quote came from, when the match is strong enough to keep.
+// What a quote's line said, when the match is strong enough to keep.
 export function verifyQuote(
   text: string,
   at: string | null,
   source: QuoteSource,
-): QuoteLine | null {
-  const match = findQuote(text, source.lines, parseElapsed(at));
-  return match?.strong ? match.line : null;
+): QuoteExcerpt<QuoteLine> | null {
+  return matchQuote(text, source.lines, parseElapsed(at));
 }
 
 // A cited time past the session's end: the ledger requires a time, so it is
 // cut back to the last line; elsewhere it is cleared.
-function clampAt(at: string, source: QuoteSource): string;
-function clampAt(at: string | null, source: QuoteSource): string | null;
-function clampAt(at: string | null, source: QuoteSource): string | null {
+function clampAt(at: string, source: QuoteSource): string {
   const seconds = parseElapsed(at);
   if (seconds === null || seconds <= source.durationSeconds) return at;
   return formatElapsed(source.durationSeconds);
@@ -257,8 +587,9 @@ function inSession(at: string | null, source: QuoteSource): string | null {
   return seconds !== null && seconds > source.durationSeconds ? null : at;
 }
 
-// Keeps the ledger quotes found in the transcript, each with its line's time
-// and speaker, and keeps every other time inside the session.
+// Keeps the ledger quotes found in the transcript, each in the line's own
+// words with its time and speaker, and keeps every other time inside the
+// session.
 export function verifyLedgerQuotes(ledger: SessionLedger, source: QuoteSource): SessionLedger {
   const clamp = <T extends { at: string }>(items: T[]) =>
     items.map((item) => ({ ...item, at: clampAt(item.at, source) }));
@@ -270,13 +601,14 @@ export function verifyLedgerQuotes(ledger: SessionLedger, source: QuoteSource): 
     threads: clamp(ledger.threads),
     rulings: clamp(ledger.rulings),
     quotes: ledger.quotes.flatMap((quote) => {
-      const line = verifyQuote(quote.text, quote.at, source);
-      if (!line) return [];
+      const match = verifyQuote(quote.text, quote.at, source);
+      if (!match) return [];
       return [
         {
           ...quote,
-          speaker: lineSpeaker(line, quote.speaker, source),
-          at: formatElapsed(line.seconds),
+          text: match.text,
+          speaker: lineSpeaker(match.line, quote.speaker, source),
+          at: formatElapsed(match.line.seconds),
         },
       ];
     }),
@@ -284,8 +616,9 @@ export function verifyLedgerQuotes(ledger: SessionLedger, source: QuoteSource): 
 }
 
 // Keeps each epic moment, but its quote only when it is found in the
-// transcript, with the line's time and speaker; a moment whose quote is not
-// found loses the quote and its speaker. Other times stay inside the session.
+// transcript, in the line's own words with its time and speaker; a moment
+// whose quote is not found loses the quote and its speaker. Other times stay
+// inside the session.
 export function verifyRecapQuotes(sections: RecapSections, source: QuoteSource): RecapSections {
   const clear = <T extends { at: string | null }>(items: T[]) =>
     items.map((item) => ({ ...item, at: inSession(item.at, source) }));
@@ -298,12 +631,15 @@ export function verifyRecapQuotes(sections: RecapSections, source: QuoteSource):
       if (!moment.quote?.trim()) {
         return { ...moment, quote: null, at: inSession(moment.at, source) };
       }
-      const line = verifyQuote(moment.quote, moment.at, source);
-      if (!line) return { ...moment, quote: null, speaker: null, at: inSession(moment.at, source) };
+      const match = verifyQuote(moment.quote, moment.at, source);
+      if (!match) {
+        return { ...moment, quote: null, speaker: null, at: inSession(moment.at, source) };
+      }
       return {
         ...moment,
-        speaker: lineSpeaker(line, moment.speaker, source),
-        at: formatElapsed(line.seconds),
+        quote: match.text,
+        speaker: lineSpeaker(match.line, moment.speaker, source),
+        at: formatElapsed(match.line.seconds),
       };
     }),
   };

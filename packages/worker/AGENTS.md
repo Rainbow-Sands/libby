@@ -184,19 +184,36 @@ relays as a 503 is not held, and covers errors from inside the stream too. Its m
 and is what the web app's `describeSessionFailure` reads to tell admins to
 pick a model with a larger context, then run it again.
 
-The ledger's and recap's times are normalized to "h:mm:ss" ("9:00" is
-0:09:00). After each of those calls, `quotes.ts` checks the quotes against the
-transcript (`verifyLedgerQuotes`, `verifyRecapQuotes`; no model call). A
-quote is kept only when a line, or up to three consecutive lines by one
-speaker, holds 80% of its words in order and differs by at most one word in
-five, ignoring case, punctuation, filler and curly quotes. A kept quote takes
-that line's exact elapsed time and its speaker: a player's character, the
-username of anyone without one, and for the GM the model's speaker (the NPC)
-unless it names someone else at the table, else "GM". A ledger quote that
-matches nothing is dropped; an epic moment keeps its description and loses
-the quote and speaker. Any other `at` past the last line is cut back to it in
-the ledger (which requires one) and cleared in the recap. The eval's quote
-checks share the same matching.
+The ledger's and recap's times are normalized to "h:mm:ss". Every marker
+ends in ":00", so "17:00" is 0:17:00 and "1:23" is 1:23:00. After each of
+those calls, `quotes.ts` checks the quotes against the transcript
+(`verifyLedgerQuotes`, `verifyRecapQuotes`; no model call):
+
+- Words are compared ignoring case, punctuation, filler and curly quotes,
+  with contractions, slang ("gonna") and number words written out.
+- A quote is kept when a line holds 80% of its words in order and differs
+  by at most one word in five, and never when a negation ("not", "never",
+  "n't"…) is gained or lost. Single lines are tried first; a speaker's run of
+  up to three lines (skipping one interjection of three words or fewer by
+  someone else) only when no single line qualifies. Fewest edits win, then
+  the line nearest the cited minute (a marker covers the minute after it),
+  then the shortest. A quote split between two speakers is dropped.
+- A kept quote is replaced by the transcript's own words for the matched
+  stretch (filler removed, capitalized), so it is always verbatim, and takes
+  that line's exact elapsed time.
+- Its speaker comes from the table (`QuoteTableMember`, the shape of
+  `TableMember` from the GM cast legend, PR #125): a current or former
+  player's character, else the username. A line by a GM heard in the session
+  keeps the model's speaker (the NPC) unless it names someone else at the
+  table, else "GM". When no GM was heard, someone may be standing in, so a
+  speaker that names nobody at the table is kept for any line.
+- A ledger quote that matches nothing is dropped; an epic moment keeps its
+  description and loses the quote and speaker. Any other `at` past the last
+  line is cut back to it in the ledger (which requires one) and cleared in
+  the recap.
+
+The eval's quote checks share the tokens and alignment; their `findQuote`
+stays lenient, to report how far a quote strays.
 
 ### World updates
 

@@ -37,7 +37,7 @@ test("ledger and recap each make one structured call with the earlier session's 
       description: `Moment ${n}`,
       quote: null,
       speaker: null,
-      at: n === 1 ? "1:02" : null,
+      at: n === 1 ? "17:00" : null,
     })),
     newFaces: [],
     rulings: [],
@@ -104,7 +104,8 @@ test("ledger and recap each make one structured call with the earlier session's 
   expect(calls[1].prompt).toContain("Alice: hello");
   expect(recap.sections.recap).toBe("The party reached **Hollowmere**.");
   expect(recap.sections.epicMoments).toHaveLength(3);
-  expect(recap.sections.epicMoments[0].at).toBe("0:01:02");
+  // Markers end in ":00": "17:00" has lost its hours, "1:23" its seconds.
+  expect(recap.sections.epicMoments[0].at).toBe("0:17:00");
   expect(recap.markdown).toContain("## Where we left off\n\nAt the cellar door.");
   expect(recap.markdown).toContain("- **The Missing Keeper** (Still open): Untouched.");
 });
@@ -249,7 +250,7 @@ test("updates the world from the ledger and recap", async () => {
   expect(prompt).toContain("- Ilsa, played by kit");
   expect(prompt).toContain("<corrections>\n- Venn is a magister, not a magistra.\n</corrections>");
   expect(prompt).toContain('"index": 0');
-  expect(update.pages[0].newFacts[0].at).toBe("0:02:31");
+  expect(update.pages[0].newFacts[0].at).toBe("2:31:00");
 });
 
 function linkPage(slug: string, name: string, references: string[] = []) {
@@ -370,8 +371,9 @@ test("ledger and recap quotes are checked against the transcript when there is o
   const quoteSource = {
     lines: [{ userId: "u-alice", username: "alice", text: "We ride at dawn!", seconds: 95 }],
     durationSeconds: 95,
-    cast: [{ userId: "u-alice", username: "alice", characterName: "Brenna" }],
-    gmUserId: null,
+    table: [
+      { userId: "u-alice", username: "alice", role: "player" as const, characterName: "Brenna" },
+    ],
   };
   const ledger: SessionLedger = {
     events: [{ at: "1:00", summary: "They rode." }],
@@ -416,7 +418,7 @@ test("ledger and recap quotes are checked against the transcript when there is o
   const checked = await createSessionLedger(material, complete);
   expect(checked.events[0].at).toBe("0:01:00");
   expect(checked.quotes).toEqual([
-    { speaker: "Brenna", text: "We ride at dawn", context: "", at: "0:01:35" },
+    { speaker: "Brenna", text: "We ride at dawn!", context: "", at: "0:01:35" },
   ]);
   const recap = await createRecap(material, ledger, complete);
   expect(recap.sections.epicMoments).toEqual([
