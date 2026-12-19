@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AiAssignment, AiBusySummary, AiOutageSummary, AiSettingsWait } from "@rainbot/db";
-import { describeAiBusy, describeAiOutages } from "./ai-outages.ts";
+import { describeAiBusy, describeAiOutages, describeAiSlow } from "./ai-outages.ts";
 
 const GPU = "11111111-1111-4111-8111-111111111111";
 const CLOUD = "22222222-2222-4222-8222-222222222222";
@@ -207,5 +207,78 @@ describe("describeAiBusy", () => {
         held: [{ job: "diarization", sessions: 1 }],
       }),
     ]);
+  });
+});
+
+describe("describeAiSlow", () => {
+  const now = new Date("2026-12-18T21:00:00Z");
+  function slow(campaignId: string, fields: Partial<AiSettingsWait> = {}): AiSettingsWait {
+    return { ...wait("recaps_busy", campaignId), cause: "slow", resendAt: null, ...fields };
+  }
+
+  it("gives one entry per provider and job, since its oldest hold, with the next resend", () => {
+    const soon = new Date("2026-12-18T21:01:00Z");
+    const later = new Date("2026-12-18T21:02:00Z");
+    const views = describeAiSlow(
+      [
+        { ...assign("recaps", GPU), providerName: "Home GPU" },
+        { ...assign("recaps", CLOUD, MARSH), providerName: "Cloud" },
+      ],
+      [
+        slow(HARBOUR, { resendAt: later, detail: "older" }),
+        slow(HARBOUR, {
+          resendAt: soon,
+          since: new Date("2026-12-18T20:30:00Z"),
+          detail: "no answer within 30 minutes",
+        }),
+        // Being sent now: no resend time of its own.
+        slow(HARBOUR, { since: new Date("2026-12-18T19:00:00Z"), detail: "oldest" }),
+        slow(MARSH, { resendAt: soon }),
+        // A busy hold is the busy provider's, never a slow one's.
+        wait("recaps_busy"),
+      ],
+      now,
+    );
+    expect(views).toEqual([
+      {
+        providerId: GPU,
+        providerName: "Home GPU",
+        job: "recaps",
+        since: new Date("2026-12-18T19:00:00Z"),
+        resendAt: soon,
+        sessions: 3,
+        error: "no answer within 30 minutes",
+      },
+      expect.objectContaining({ providerId: CLOUD, providerName: "Cloud", sessions: 1 }),
+    ]);
+  });
+
+  it("has no resend time while all its held work is being sent", () => {
+    const [view] = describeAiSlow([assign("recaps", GPU)], [slow(HARBOUR)], now);
+    expect(view!.resendAt).toBeNull();
+  });
+
+  it("is never counted under a busy provider", () => {
+    const busy = {
+      providerId: GPU,
+      job: "recaps",
+      providerName: "Home GPU",
+      baseUrl: "http://gpu.local/v1",
+      error: "429",
+      strikes: 2,
+      holds: 1,
+      lastRejectedAt: now,
+      heldSince: now,
+      busyUntil: null,
+      releaseAt: null,
+      queuedUntil: null,
+    } satisfies AiBusySummary;
+    const [view] = describeAiBusy(
+      [busy],
+      [assign("recaps", GPU)],
+      [slow(HARBOUR), wait("recaps_busy")],
+      now,
+    );
+    expect(view!.held).toEqual([{ job: "recaps", sessions: 1 }]);
   });
 });

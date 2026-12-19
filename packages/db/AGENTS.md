@@ -86,6 +86,17 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   same rule for `countOpenSessionProblems`) says whether a provider's job is
   holding work now: past a single strike, and not stale by the worker's
   `staleBusy` (`AI_BUSY_STALE_MS`).
+- `ai-slow.ts` — work held for a slow provider (a request with no answer
+  within its timeout, sent again a minute later without spending an
+  attempt). Nothing records the provider, and the work waits under the busy
+  reasons, so a hold is slow when its queued or running pg-boss job carries
+  `slowHolds` on its first delivery (`retry_count` 0: a retry reuses the
+  payload while it spends attempts) (`slowHoldsSql`). The queues are read
+  only while some run or world update waits under a busy reason (an
+  uncorrelated EXISTS gate, checked once before the scan). `listAiSettingsWaits` gives such holds
+  `cause: "slow"` and their `resendAt`; `countOpenSessionProblems` counts
+  each slow provider and job once (`slowProvidersSql`, under the provider
+  the job goes to now), leaving out sessions listed as failed or stuck.
 - `discord-ask-answers.ts` — the Discord message ids of Libby's Ask Libby
   answers (`discord_ask_answers`), so the bot answers replies to them and
   nothing else of hers; pruned after 30 days whenever answers are recorded.

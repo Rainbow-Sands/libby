@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
+import { slowProvidersSql } from "./ai-slow.ts";
 import { liveSpeakerDetectionJobSql } from "./jobs.ts";
 import { AI_BUSY_WAIT_REASONS, AI_OUTAGE_WAIT_REASONS } from "./domain.ts";
 import type {
@@ -249,6 +250,8 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 // - Providers busy with too many requests (ai_busy_providers past a single
 //   strike and not stale, isAiBusyHolding), likewise once per provider; the
 //   sessions they hold are listed under them.
+// - Providers too slow to answer (slowProvidersSql), likewise once per
+//   provider and job; the sessions they hold are listed under them.
 // - World updates that gave up (listFailedWorldUpdates) and no admin has
 //   marked handled, once per session. A failed world update is a problem of
 //   its own, apart from the session's runs.
@@ -285,6 +288,9 @@ export async function countOpenSessionProblems(): Promise<number> {
       + (select count(*) from ${aiBusyProviders}
           join ${aiProviders} on ${aiProviders.id} = ${aiBusyProviders.providerId}
           where ${aiBusyHoldingSql})
+      + (select count(*) from (${slowProvidersSql(
+        sql`select session_id from all_problems where kind in ('failed', 'stuck')`,
+      )}) slow_providers)
       + (select count(*) from ${w}
           where ${w.status} = 'failed' and not ${worldUpdateHandled})
     )::int as count

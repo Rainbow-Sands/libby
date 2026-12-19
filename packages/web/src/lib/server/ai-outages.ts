@@ -40,7 +40,10 @@ export interface AiOutageView {
   held: { job: HeldJob; sessions: number }[];
 }
 
-function heldJob(wait: AiSettingsWait, cause: "outage" | "busy"): HeldJob | null {
+// Busy and slow work wait under the same reasons, so the cause tells them
+// apart: a slow hold is never counted under a busy provider.
+function heldJob(wait: AiSettingsWait, cause: "outage" | "busy" | "slow"): HeldJob | null {
+  if (wait.cause !== cause) return null;
   if (cause === "outage") return isAiOutageWait(wait.reason) ? aiHeldJob(wait.reason) : null;
   return isAiBusyWait(wait.reason) ? aiHeldJob(wait.reason) : null;
 }
@@ -62,7 +65,7 @@ function providerFor(
 function heldPerProviderJob(
   assignments: AiAssignment[],
   waits: AiSettingsWait[],
-  cause: "outage" | "busy",
+  cause: "outage" | "busy" | "slow",
 ): (providerId: string, job: HeldJob) => { job: HeldJob; sessions: number }[] {
   const counts = new Map<string, number>();
   for (const wait of waits) {
@@ -152,4 +155,68 @@ export function describeAiBusy(
           : null,
       held: heldFor(provider.providerId, provider.job),
     }));
+}
+
+// A provider too slow to answer one job's requests within their timeout,
+// holding that job's work: each request that times out is sent again a
+// minute later without spending an attempt, a few times in a row (worker
+// outage.ts, slowHold). Nothing records the provider itself, so it is put
+// together from the held sessions, each under the provider its job goes to
+// now, as the outage and busy counts do. The provider is null when the job
+// has none assigned any more.
+export interface AiSlowView {
+  providerId: string | null;
+  providerName: string | null;
+  job: HeldJob;
+  // When the first session it holds began waiting: for anything, since a
+  // run or world update keeps one waiting_since across its hold reasons.
+  since: Date;
+  // The next time held work is sent again; null while it is all being sent.
+  resendAt: Date | null;
+  sessions: number;
+  // The newest held session's error: which provider and model, and the
+  // timeout it missed.
+  error: string | null;
+}
+
+export function describeAiSlow(
+  assignments: AiAssignment[],
+  waits: AiSettingsWait[],
+  now: Date,
+): AiSlowView[] {
+  const views = new Map<string, AiSlowView & { newest: number }>();
+  for (const wait of waits) {
+    const job = heldJob(wait, "slow");
+    if (!job) continue;
+    const providerId = providerFor(assignments, wait.campaignId, job) ?? null;
+    const key = `${providerId}:${job}`;
+    const since = wait.since ?? now;
+    const resendAt = wait.resendAt ?? null;
+    const current = views.get(key);
+    if (!current) {
+      views.set(key, {
+        providerId,
+        providerName: assignments.find((a) => a.providerId === providerId)?.providerName ?? null,
+        job,
+        since,
+        resendAt,
+        sessions: 1,
+        error: wait.detail,
+        newest: since.getTime(),
+      });
+      continue;
+    }
+    current.sessions += 1;
+    if (since < current.since) current.since = since;
+    if (resendAt && (!current.resendAt || resendAt < current.resendAt)) {
+      current.resendAt = resendAt;
+    }
+    if (since.getTime() >= current.newest) {
+      current.newest = since.getTime();
+      current.error = wait.detail;
+    }
+  }
+  return [...views.values()]
+    .map(({ newest: _newest, ...view }) => view)
+    .toSorted((a, b) => a.since.getTime() - b.since.getTime());
 }

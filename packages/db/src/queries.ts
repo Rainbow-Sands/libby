@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db } from "./client.ts";
+import { listAiSlowHolds } from "./ai-slow.ts";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import {
   isAiBusyWait,
@@ -589,8 +590,13 @@ export interface AiSettingsWait {
   // "settings" waits for an admin to fix the AI settings; "outage" waits for
   // a provider Libby cannot reach to answer again (see listAiOutages); "busy"
   // waits for a provider that keeps answering 429 Too Many Requests to have
-  // room again (see listAiBusy).
-  cause: "settings" | "outage" | "busy";
+  // room again (see listAiBusy); "slow" waits for a provider that answered
+  // too slowly, sent again a minute later (see listAiSlowHolds). Busy and
+  // slow work wait under the same reasons.
+  cause: "settings" | "outage" | "busy" | "slow";
+  // For a slow hold, when its work is sent again: null while it is being
+  // sent. Absent for other holds.
+  resendAt?: Date | null;
   // The provider's details, for admins: which provider and model said what.
   detail: string | null;
   since: Date | null;
@@ -607,7 +613,7 @@ function sessionNumber() {
 // Every session Libby is holding, for the AI settings, a provider outage or a
 // busy provider, oldest wait first, for an admin failures view.
 export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
-  const [runs, world] = await Promise.all([
+  const [runs, world, slowHolds] = await Promise.all([
     db
       .select({
         sessionId: sessions.id,
@@ -642,21 +648,18 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
       .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
       .innerJoin(campaigns, eq(campaigns.id, worldUpdates.campaignId))
       .where(and(isNotNull(worldUpdates.waitingFor), eq(worldUpdates.status, "pending"))),
+    listAiSlowHolds(),
   ]);
+  const slow = new Map(slowHolds.map((hold) => [`${hold.stage}:${hold.sessionId}`, hold]));
   return [
     ...runs.map((row) => ({ ...row, stage: "run" as const, reason: row.reason! })),
     ...world.map((row) => ({ ...row, stage: "world" as const, reason: row.reason! })),
   ]
-    .map(
-      (row) =>
-        ({
-          ...row,
-          cause: isAiOutageWait(row.reason)
-            ? "outage"
-            : isAiBusyWait(row.reason)
-              ? "busy"
-              : "settings",
-        }) as const,
-    )
+    .map((row): AiSettingsWait => {
+      if (isAiOutageWait(row.reason)) return { ...row, cause: "outage" };
+      if (!isAiBusyWait(row.reason)) return { ...row, cause: "settings" };
+      const hold = slow.get(`${row.stage}:${row.sessionId}`);
+      return hold ? { ...row, cause: "slow", resendAt: hold.resendAt } : { ...row, cause: "busy" };
+    })
     .toSorted((a, b) => (a.since?.getTime() ?? 0) - (b.since?.getTime() ?? 0));
 }
