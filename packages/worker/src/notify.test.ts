@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("./env.ts", () => ({ DISCORD_TOKEN: "token", WEB_URL: "https://libby.example" }));
 
 const { sessionLinkPosted } = await import("./notify.ts");
+const { UnrecoverableTaskError } = await import("./errors.ts");
 const { sessionMessage } = await import("./notification-messages.ts");
 
 const input = { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1" };
@@ -56,6 +57,11 @@ describe("sessionLinkPosted", () => {
   it("posts anyway when the bot may not read the channel's history", async () => {
     channelReturns(403, { message: "Missing Access" });
     await expect(sessionLinkPosted(input)).resolves.toBe(false);
+  });
+
+  it("gives up on a bad token instead of retrying", async () => {
+    channelReturns(401, { message: "401: Unauthorized" });
+    await expect(sessionLinkPosted(input)).rejects.toBeInstanceOf(UnrecoverableTaskError);
   });
 
   it("throws on an outage so the job retries instead of guessing", async () => {

@@ -5,6 +5,7 @@ import {
   JOB_QUEUES,
   claimAggregationIfReady,
   enqueueCampaignBackfill,
+  enqueueRecapLinkNotice,
   enqueueRecapLinks,
   enqueueWorldUpdate,
   markWorldUpdateSkipped,
@@ -256,7 +257,10 @@ async function readLedger(run: ProcessingRunData): Promise<SessionLedger> {
   return loadSessionLedgerArtifact(run.generatedLedgerArtifact);
 }
 
-async function processCurrentStage(run: ProcessingRunData): Promise<void> {
+async function processCurrentStage(
+  run: ProcessingRunData,
+  payload: AdvanceProcessingRunJob,
+): Promise<void> {
   switch (run.status) {
     case "transcribing":
       await claimAggregationIfReady(run.id);
@@ -293,13 +297,18 @@ async function processCurrentStage(run: ProcessingRunData): Promise<void> {
       }
       return;
     case "done":
-      await notifyChannel(run, "ready");
+      if (run.notificationStatus !== "pending" || !run.notificationChannelId) return;
+      // Only the run's recap link job posts, with retries of its own; any
+      // other job that finds the run done hands the link to it.
+      if (payload.notice === "ready") await notifyChannel(run, "ready");
+      else await enqueueRecapLinkNotice(run.id);
       return;
   }
 }
 
-// Tells the /start channel how processing ended, once. A run only reaches
-// "done" or "failed" after its last retry, and neither ever changes again.
+// Tells the /start channel how processing ended. A failure notice is tried
+// once. A recap link Discord could not take throws so pg-boss retries its job;
+// when the retries run out, the dead-letter handler marks it failed.
 async function notifyChannel(run: ProcessingRunData, outcome: "ready" | "failed"): Promise<void> {
   if (run.notificationStatus !== "pending" || !run.notificationChannelId) return;
   const notification = {
@@ -357,7 +366,7 @@ export async function processRun(jobId: string, payload: AdvanceProcessingRunJob
         await claimAggregationIfReady(run.id);
         return;
       }
-      await processCurrentStage(run);
+      await processCurrentStage(run, payload);
       // The stage got past what the run was waiting for.
       if (run.waitingFor) await clearProcessingRunWait(run.id);
       if (run.status === "done") return;
@@ -595,7 +604,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     );
   });
   await boss.work<AdvanceProcessingRunJob>(JOB_QUEUES.advanceProcessingRunDead, async ([job]) => {
-    if (job) await exhaustProcessingRun(job.data.runId, "Processing exhausted its retry limit");
+    if (job) await exhaustProcessingRun(job.data, "Processing exhausted its retry limit");
   });
 
   await reconcilePendingJobs();

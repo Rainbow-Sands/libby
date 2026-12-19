@@ -89,6 +89,12 @@ export function failureNoticeJobId(runId: string): string {
   return derivedJobId(`processing-run-failure:${runId}`);
 }
 
+// The job that posts a finished run's recap link gets an id derived from the
+// run, so however many jobs hand it off, only one posts it.
+export function recapLinkJobId(runId: string): string {
+  return derivedJobId(`processing-run-recap-link:${runId}`);
+}
+
 // The job that checks a waiting run again gets an id derived from the job that
 // put it to wait, so a redelivered job never starts a second chain of checks.
 export function waitingRunJobId(jobId: string): string {

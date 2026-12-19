@@ -21,6 +21,9 @@ export interface TranscribeSegmentJob {
 
 export interface AdvanceProcessingRunJob {
   runId: string;
+  // Set on the one job per run that posts the recap link, so it gets its own
+  // retries and its dead letter marks only the notification failed.
+  notice?: "ready";
 }
 
 export interface BackfillCampaignRecapsJob {

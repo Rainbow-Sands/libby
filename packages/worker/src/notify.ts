@@ -32,9 +32,12 @@ export async function sessionLinkPosted(
   if (response.status === 403 || response.status === 404) return false;
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(
-      `Discord refused to list the channel's messages (${response.status}): ${detail}`,
-    );
+    const message = `Discord refused to list the channel's messages (${response.status}): ${detail}`;
+    // A bad token or request fails every attempt the same way.
+    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+      throw new UnrecoverableTaskError(message);
+    }
+    throw new Error(message);
   }
   const messages = (await response.json()) as {
     author?: { bot?: boolean };
