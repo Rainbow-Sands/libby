@@ -279,13 +279,6 @@ async function unstartedSession(
   return { sessionId, runId };
 }
 
-const activeRunOf = async (sessionId: string) =>
-  (
-    await row<{ active_run_id: string | null }>(
-      sql`select active_run_id from sessions where id = ${sessionId}`,
-    )
-  ).active_run_id;
-
 describe("a world chain stopped at a session with no world update", () => {
   it("is listed by that session, counted once, and restarts the chain there", async () => {
     const campaignId = await campaign();
@@ -348,29 +341,31 @@ describe("a world chain stopped at a session with no world update", () => {
     expect((await listStuckWorldUpdates()).map((entry) => entry.sessionId)).toEqual([next]);
   });
 
-  it("rewrites the recap of a session from before ledgers, then waits for it", async () => {
+  it("starts the recap backfill at a session from before ledgers", async () => {
     const campaignId = await campaign();
     const { sessionId } = await unstartedSession(campaignId, 2, { ledger: false });
     const [stuck] = await listStuckWorldUpdates();
     expect(stuck).toMatchObject({ sessionId, stage: "needs-recap" });
 
-    const restart = await restartStuckWorldUpdate(sessionId, stuck!.at.getTime());
-    expect(restart).toEqual({ kind: "recap-started", campaignId, runId: expect.any(String) });
-    const runId = (restart as { runId: string }).runId;
-    expect(await activeRunOf(sessionId)).toBe(runId);
-    expect(
-      await row<{ count: number }>(sql`
-        select count(*)::int as count from pgboss.job
-        where name = ${JOB_QUEUES.advanceProcessingRun} and data->>'runId' = ${runId}`),
-    ).toEqual({ count: 1 });
-    // No world job yet: the run queues it when it finishes.
-    expect(await worldJobs(campaignId)).toHaveLength(0);
-    // The chain now waits for that run, so it is not listed, and a second
-    // click starts nothing.
-    expect(await listed(sessionId)).toBe(false);
     expect(await restartStuckWorldUpdate(sessionId, stuck!.at.getTime())).toEqual({
-      kind: "waiting",
+      kind: "backfill-started",
+      campaignId,
     });
+    const backfills = () =>
+      db.execute<{ state: string }>(sql`
+        select state from pgboss.job
+        where name = ${JOB_QUEUES.backfillCampaignRecaps} and data->>'campaignId' = ${campaignId}`);
+    expect([...(await backfills())]).toEqual([{ state: "created" }]);
+    // No world job yet: the backfill queues it as it goes.
+    expect(await worldJobs(campaignId)).toHaveLength(0);
+    // The live backfill keeps the chain going, so it is not listed, and a
+    // second click starts nothing.
+    expect(await listed(sessionId)).toBe(false);
+    expect(await countOpenSessionProblems()).toBe(0);
+    expect(await restartStuckWorldUpdate(sessionId, stuck!.at.getTime())).toEqual({
+      kind: "live-job",
+    });
+    expect(await backfills()).toHaveLength(1);
   });
 
   it("is not listed while the chain is legitimately waiting", async () => {

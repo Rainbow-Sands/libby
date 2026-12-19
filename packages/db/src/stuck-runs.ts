@@ -7,6 +7,7 @@ import {
   SPEAKER_DETECTION_QUEUES,
   cancelUnfinishedRunJobs,
   cancelUnfinishedWorldJobs,
+  enqueueCampaignBackfill,
   enqueueJob,
   enqueueJobs,
   enqueueWorldUpdate,
@@ -15,7 +16,6 @@ import {
   startJobQueue,
 } from "./jobs.ts";
 import type { TranscribeSegmentJob } from "./jobs.ts";
-import { beginInferenceRegeneration } from "./processing-runs.ts";
 import { stuckRunRetryJobId, stuckSpeakerDetectionRetryJobId } from "./processing-state.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { processingRuns, sessionSegments, sessions, worldUpdates } from "./schema.ts";
@@ -228,8 +228,9 @@ export type StuckWorldUpdateRestart =
   // The campaign's world chain was queued again.
   | { kind: "restarted"; campaignId: string }
   // The chain stopped at a session from before session ledgers ("needs-recap"):
-  // its recap is being rewritten, and the chain carries on when that run ends.
-  | { kind: "recap-started"; campaignId: string; runId: string }
+  // the campaign's recap backfill was started, which rewrites those sessions'
+  // recaps oldest first and carries the world on as it goes.
+  | { kind: "backfill-started"; campaignId: string }
   // The update moved since the page loaded, or is no longer pending.
   | { kind: "moved" }
   // The chain is waiting on something else: a run of the campaign in
@@ -245,9 +246,11 @@ export type StuckWorldUpdateRestart =
 
 // Wakes a campaign's world chain that stopped, as listStuckWorldUpdates lists
 // it: at a pending update (held or retrying) that lost its job, or at a
-// session with no world update yet (restartWorldHead, below). `lastProgressMs` is the
-// time the failures page showed (the update's updated_at); the restart only
-// happens while that is still the update's newest change, more than
+// session with no world update yet (restartWorldHead, below, where
+// `lastProgressMs` is the chain's last move, worldHeadActivitySql). For a
+// pending update `lastProgressMs` is the time the failures page showed (the
+// update's updated_at); the restart only happens while that is still the
+// update's newest change, more than
 // STUCK_PROCESSING_MS ago, and pg-boss has no live world job for the
 // campaign. It follows the world's ordering rules like an admin's retry of a
 // failed update (retryWorldUpdate): under the world lock, only while the
@@ -325,10 +328,11 @@ export async function restartStuckWorldUpdate(
 //
 // A session the chain passes or writes from its ledger gets the campaign's
 // world job, which takes it next, in order. A session from before ledgers
-// gets the one step a recap backfill would take for it: its recap is
-// rewritten (an inference run, as startInferenceRegeneration starts one),
-// and that run queues the world job when it finishes. Either way a second
-// click finds the job or the run and does nothing.
+// gets the campaign's recap backfill (as scripts/backfill-recaps.ts starts
+// it): it rewrites the recaps of the campaign's sessions from before
+// ledgers oldest first, waits for the world to apply each session before the
+// next, moves past a rewrite that fails, and queues the world job when it is
+// done. Either way a second click finds the job (live-job) and does nothing.
 async function restartWorldHead(
   tx: DatabaseTransaction,
   sessionId: string,
@@ -375,12 +379,11 @@ async function restartWorldHead(
   const jobs = await findWorldJobs(tx, campaignId);
   if (jobs.live > 0) return { kind: "live-job" };
   await cancelUnfinishedWorldJobs(tx, campaignId);
-  if (head.needs_recap) {
-    const runId = randomUUID();
-    await beginInferenceRegeneration(tx, sessionId, runId);
-    return { kind: "recap-started", campaignId, runId };
-  }
   // As in restartStuckWorldUpdate: a duplicate means a job is waiting after all.
+  if (head.needs_recap) {
+    if (!(await enqueueCampaignBackfill({ campaignId }, 0, tx))) return { kind: "live-job" };
+    return { kind: "backfill-started", campaignId };
+  }
   if (!(await enqueueWorldUpdate({ campaignId }, 0, tx))) return { kind: "live-job" };
   return { kind: "restarted", campaignId };
 }

@@ -198,10 +198,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   For a session with no world update (`restartWorldHead`) it checks the same
   rules as the listing under the world lock, against the chain's last move
   the page showed; then it queues the campaign's world job, or for a
-  `needs-recap` session starts its recap rewrite
-  (`beginInferenceRegeneration`, `recap-started`), whose run queues the
-  world job when it finishes. A second click finds the job (`live-job`) or
-  the run (`waiting`).
+  `needs-recap` session the campaign's recap backfill (`backfill-started`),
+  which rewrites the pre-ledger recaps oldest first, moves past a rewrite
+  that fails, and queues the world job as it goes. A second click finds the
+  job (`live-job`). A live backfill job counts as keeping the chain going
+  (`findWorldJobs`, `liveWorldJobSql`), since it always queues the world job.
   `stuck-runs.db.test.ts` runs them against a real Postgres (`pnpm test:db`).
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
 - `artifacts.ts` — shared metadata types for durable session objects.

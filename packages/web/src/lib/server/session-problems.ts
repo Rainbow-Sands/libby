@@ -373,7 +373,7 @@ export function toWorldUpdateView(
 // listed by the session it stopped at: one whose world update is pending,
 // held or retrying ("pending"), one it never started ("not-started"), or one
 // from before session notes whose recap must be rewritten first
-// ("needs-recap"). The failures page restarts the chain there
+// ("needs-recap", restarted by the campaign's recap backfill). The failures page restarts the chain there
 // (restartStuckWorldUpdate), refused if it moved since the page loaded, a
 // world job is alive, or the world's ordering rules say no.
 export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): ProblemView {
@@ -439,9 +439,9 @@ const STUCK_WORLD_TEXT: Record<
   "needs-recap": {
     reason: (since) =>
       `This session is from before session notes, so Libby has to rewrite its recap before adding it to the world. Nothing has been rewriting it for ${since}.`,
-    label: "Rewrite the recap",
+    label: "Rewrite old recaps",
     confirm: (title, campaign) =>
-      `Rewrite the recap of "${title}" so Libby can add it to ${campaign}'s world? Its new recap replaces the old one, and the world carries on once it's done.`,
+      `Rewrite the recaps of ${campaign}'s sessions from before session notes, starting with "${title}", so Libby can add them to the world? Their new recaps replace the old ones, one session at a time.`,
   },
 };
 

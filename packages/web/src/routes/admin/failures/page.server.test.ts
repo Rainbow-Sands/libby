@@ -854,7 +854,7 @@ describe("stuck world updates", () => {
     expect(first!.reason).toMatch(/Later sessions of The Salt Crown wait behind it\.$/);
     expect(second).toMatchObject({
       key: "world-stuck:old-session",
-      retry: { label: "Rewrite the recap" },
+      retry: { label: "Rewrite old recaps" },
     });
     expect(second!.reason).toMatch(/Libby has to rewrite its recap before adding it to the world/);
     for (const view of data.problems) {
@@ -863,15 +863,11 @@ describe("stuck world updates", () => {
     expect(data.counts.open).toBe(2);
   });
 
-  it("says when it started rewriting a recap", async () => {
-    db.restartStuckWorldUpdate.mockResolvedValue({
-      kind: "recap-started",
-      campaignId: "c1",
-      runId: "r1",
-    });
+  it("says when it started rewriting old recaps", async () => {
+    db.restartStuckWorldUpdate.mockResolvedValue({ kind: "backfill-started", campaignId: "c1" });
     expect(await actions.restartStuckWorld(event(ADMIN, form))).toMatchObject({
       restarted: `world-stuck:${stuck.sessionId}`,
-      message: expect.stringMatching(/^Libby is rewriting that session's recap/),
+      message: expect.stringMatching(/^Libby is rewriting the recaps of that campaign's sessions/),
     });
   });
 

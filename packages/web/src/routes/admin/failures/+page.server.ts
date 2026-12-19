@@ -162,11 +162,11 @@ export const actions: Actions = {
           restarted: `world-stuck:${sessionId}`,
           message: "Libby picked that session's world update up again.",
         };
-      case "recap-started":
+      case "backfill-started":
         return {
           restarted: `world-stuck:${sessionId}`,
           message:
-            "Libby is rewriting that session's recap, and adds it to the world once it's done.",
+            "Libby is rewriting the recaps of that campaign's sessions from before session notes, oldest first, adding each to the world in turn.",
         };
       case "moved":
         return fail(409, { message: MOVED_MESSAGE });

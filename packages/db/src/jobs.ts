@@ -406,8 +406,14 @@ export async function findRunJobs(
 // The queue that works a campaign's world chain, one session at a time.
 export const WORLD_JOB_QUEUES = [JOB_QUEUES.updateCampaignWorld] as const;
 
-// The campaign's world jobs, read inside the caller's transaction, by the
-// same rule as findRunJobs.
+// The queues whose live job keeps a campaign's world chain going: its world
+// job, or its recap backfill, which queues the world job when it reaches a
+// session the world must apply first and again when it finishes (the world
+// waits for sessions from before ledgers until the backfill rewrites them).
+const WORLD_CHAIN_QUEUES = [...WORLD_JOB_QUEUES, JOB_QUEUES.backfillCampaignRecaps] as const;
+
+// The jobs keeping the campaign's world chain going (WORLD_CHAIN_QUEUES),
+// read inside the caller's transaction, by the same rule as findRunJobs.
 export async function findWorldJobs(
   tx: DrizzleTransactionLike,
   campaignId: string,
@@ -416,7 +422,7 @@ export async function findWorldJobs(
   const db = fromDrizzle(tx, sql);
   const jobs = (
     await Promise.all(
-      WORLD_JOB_QUEUES.map((name) => instance.findJobs(name, { data: { campaignId }, db })),
+      WORLD_CHAIN_QUEUES.map((name) => instance.findJobs(name, { data: { campaignId }, db })),
     )
   ).flat();
   const now = new Date();
@@ -439,13 +445,15 @@ export function liveRunJobSql(runId: SQLWrapper, queues: readonly string[] = RUN
   return liveJobSql("runId", runId, queues);
 }
 
-// Whether pg-boss has a live world job for the campaign `campaignId` names,
-// by the same rule as liveRunJobSql. A campaign's world chain is one job at a
-// time (a stately queue keyed by campaign), so a pending world update, held
-// or retrying, always has a queued or running world job to wake it while the
-// chain is alive. The world queue has no dead-letter queue.
+// Whether pg-boss has a live job keeping the world chain of the campaign
+// `campaignId` names going (WORLD_CHAIN_QUEUES), by the same rule as
+// liveRunJobSql. A campaign's world chain is one job at a time (a stately
+// queue keyed by campaign), so a pending world update, held or retrying,
+// always has a queued or running world job to wake it while the chain is
+// alive, and a live recap backfill queues one. Neither queue has a
+// dead-letter queue.
 export function liveWorldJobSql(campaignId: SQLWrapper): SQL {
-  return liveJobSql("campaignId", campaignId, WORLD_JOB_QUEUES);
+  return liveJobSql("campaignId", campaignId, WORLD_CHAIN_QUEUES);
 }
 
 // `value` is tested against the set of runs (or campaigns) with a live job,
@@ -557,14 +565,17 @@ export async function enqueueJobs(
 
 // Backfill jobs are not tied to application rows, so they are sent outside a
 // transaction and deduplicated per campaign by the queue policy instead.
+// With `tx`, the job is sent in that transaction, as enqueueWorldUpdate's.
 export async function enqueueCampaignBackfill(
   data: BackfillCampaignRecapsJob,
   startAfterSeconds = 0,
+  tx?: DrizzleTransactionLike,
 ): Promise<string | null> {
   const instance = await startJobQueue();
   return instance.send(JOB_QUEUES.backfillCampaignRecaps, data, {
     singletonKey: data.campaignId,
     startAfter: startAfterSeconds,
+    ...(tx ? { db: fromDrizzle(tx, sql) } : {}),
   });
 }
 
