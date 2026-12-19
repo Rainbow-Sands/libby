@@ -137,9 +137,13 @@ export class LostHoldMemo {
   // while it is in flight wait on the same lookup rather than start another.
   private readonly checked = new Map<string, { lost: Promise<boolean>; at: number }>();
   private readonly maxAgeMs: number;
+  // Which of these ids have no live job. World updates share the memo with
+  // their own lookup, keyed by campaign (world-stall-check.ts).
+  private readonly lookup: (ids: readonly string[]) => Promise<Set<string>>;
 
-  constructor(maxAgeMs = 60_000) {
+  constructor(maxAgeMs = 60_000, lookup = runsWithoutLiveJob) {
     this.maxAgeMs = maxAgeMs;
+    this.lookup = lookup;
   }
 
   async lost(runIds: readonly string[], now = Date.now()): Promise<Set<string>> {
@@ -149,7 +153,7 @@ export class LostHoldMemo {
     }
     const unknown = runIds.filter((id) => !this.checked.has(id));
     if (unknown.length > 0) {
-      const lookup = runsWithoutLiveJob(unknown);
+      const lookup = this.lookup(unknown);
       for (const id of unknown) {
         const entry = { lost: lookup.then((found) => found.has(id)), at: now };
         this.checked.set(id, entry);

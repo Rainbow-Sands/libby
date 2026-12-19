@@ -16,7 +16,10 @@ import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { enqueueWorldUpdate } from "./jobs.ts";
 import { utcClockTimestamp } from "./clock.ts";
+import { laterSessionApplied } from "./world-chain-sql.ts";
+import { stalledWorldCampaigns } from "./world-stall-check.ts";
 import { newestRunFailed } from "./run-failure.ts";
+import { quietPendingWorldUpdateSql } from "./session-problems.ts";
 import { listEarlierRetiredNames } from "./spelling-fixes.ts";
 import type { CampaignCastMember } from "./queries.ts";
 import {
@@ -407,19 +410,7 @@ export async function recordWorldUpdateFailure(
 // which the chain would pass over or wait for.
 export type WorldUpdateRetry = "available" | "later-sessions" | "session-unfinished";
 
-// A later session's applied update means the world already moved on past
-// this session. Applying it now would write its facts beneath revisions that
-// later sessions wrote from a world without them, so the current world would
-// still lack them; only rebuilding the world from that session can fix it.
-// Later updates that were skipped or failed wrote nothing and do not count.
-// The session is the one world_updates row in the outer query.
-export const laterSessionApplied = sql`exists (
-  select 1 from ${worldUpdates} later
-  join ${sessions} later_session on later_session.id = later.session_id
-  where later.campaign_id = ${worldUpdates.campaignId}
-    and later.status = 'done'
-    and later_session.started_at > ${sessions.startedAt}
-)`;
+export { laterSessionApplied };
 
 export const worldUpdateRetry = sql<WorldUpdateRetry>`case
   when ${sessions.status} <> 'done' or ${sessions.activeRunId} is not null then 'session-unfinished'
@@ -571,8 +562,9 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
 }
 
 // Where a campaign's world chain stands, for the world index while it has no
-// pages: the session it writes next (held while waitingFor is set), what it
-// is waiting on first, the sessions whose update gave up, oldest first, and
+// pages: the session it writes next (held while waitingFor is set, stalled
+// when the failures page lists its world update stuck: withWorldStalls' rule,
+// with waitingFor null), what it is waiting on first, the sessions whose update gave up, oldest first, and
 // the oldest session still being recorded or recapped. Failed updates don't
 // stop the chain; later sessions are still written. blockedBy follows
 // nextWorldStep: nothing is written while any session of the campaign has a
@@ -582,6 +574,7 @@ export interface WorldProgress {
   writing: {
     sessionId: string;
     waitingFor: AiWaitReason | null;
+    stalled: boolean;
     blockedBy: { sessionId: string; reason: "active-run" | "needs-recap" } | null;
   } | null;
   failed: { sessionId: string; retry: WorldUpdateRetry }[];
@@ -601,6 +594,8 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       .select({
         sessionId: sessions.id,
         waitingFor: worldUpdates.waitingFor,
+        // Null without a world update (left join).
+        worldStall: sql<boolean | null>`${quietPendingWorldUpdateSql()}`,
         hasLedger: currentArtifact("session_ledger"),
         hasTranscript: currentArtifact("transcript"),
         hasRecap: sql<boolean>`${sessions.recapSections} is not null`,
@@ -635,9 +630,20 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
     : candidate && candidateStep(candidate) === "needs-recap"
       ? { sessionId: candidate.sessionId, reason: "needs-recap" as const }
       : null;
+  // Only a quiet pending update costs a look at the job table, through the
+  // same memo as the session pages.
+  const stalled =
+    candidate?.worldStall === true && !blockedBy
+      ? (await stalledWorldCampaigns([campaignId])).has(campaignId)
+      : false;
   return {
     writing: candidate
-      ? { sessionId: candidate.sessionId, waitingFor: candidate.waitingFor, blockedBy }
+      ? {
+          sessionId: candidate.sessionId,
+          waitingFor: stalled ? null : candidate.waitingFor,
+          stalled,
+          blockedBy,
+        }
       : null,
     failed,
     unfinishedSessionId: unfinished?.sessionId ?? null,

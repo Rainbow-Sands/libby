@@ -82,6 +82,14 @@ for workspace-wide conventions.
   (`regenerationBanner`), keeping what was there before. The transcript tab
   says only that there is no transcript yet. Nothing promises Libby picks it
   back up, and it goes back to the step by itself once the run moves.
+- A finished session whose world update `/admin/failures` lists stuck comes
+  with `worldStalled` (`withWorldStalls`, with `waitingFor` null), and
+  `getWorldProgress`' `writing.stalled` likewise. `sessionState` gives it a
+  `worldStallNotice` (`WORLD_STALLED_NOTE`) in place of its hold: the session
+  page shows it in a "Stalled" amber banner with a static dot, the World
+  changes tab says it instead of "still updating", the campaign list says
+  `WORLD_STALLED_SUMMARY`, and the empty world's note (`emptyWorldNote`)
+  says Libby stopped partway through the first pages and is looking into it.
 - The session page's ⋯ menu offers the campaign's DM and admins "Delete
   session…": a dialog confirms, listing the world rollback and the Ask Libby
   changes it undoes (or says why Libby can't), and the `delete`

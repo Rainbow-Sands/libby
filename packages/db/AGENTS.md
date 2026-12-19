@@ -193,8 +193,21 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   memo per process (`lostHolds`, which shares lookups still in flight), so
   however many pages and status streams ask, the job table is read once a
   minute at most per run. Tests clear it in `db-setup.ts`, and again after
-  changing a job's state. A world update held with its world job lost
-  still reads as held there (`listStuckWorldUpdates` has its own rule).
+  changing a job's state. `LostHoldMemo` takes the lookup it remembers, so
+  world updates share the pattern keyed by campaign (`world-stall-check.ts`).
+- `world-stall-check.ts` — the same for a finished session's world update,
+  by `listStuckWorldUpdates`' own rule: `quietPendingWorldUpdateSql`
+  (session-problems.ts, the "pending" stage's conditions, no job table) is
+  read with the session (`worldStallColumns`), and only a quiet pending
+  update costs a `campaignsWithoutLiveWorldJob` read (`liveWorldJobSql`,
+  JIT off) through `lostWorldJobs`, one memo per process keyed by campaign.
+  `withWorldStalls` gives `getCampaignDetail`, `getSessionDetail` and
+  `getSessionProgress` a `worldStalled` flag, with `waitingFor` null when
+  set, and `getWorldProgress`' `writing.stalled` follows the same rule.
+  Tests clear the memo in `db-setup.ts`. `world-stall.db.test.ts` pins every
+  path against `listStuckWorldUpdates`.
+- `world-chain-sql.ts` — `laterSessionApplied`, shared by `world-store.ts`
+  and session-problems.ts without an import cycle.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run and session rows. `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the

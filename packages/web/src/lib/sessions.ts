@@ -54,6 +54,15 @@ export const STALLED_NOTES: Record<SessionStep, string> = {
 // gives its reason.
 export const STALLED_SUMMARY = "Libby is looking into it";
 
+// What a finished session says when its world update has stalled: the
+// failures page lists it stuck (no world job is left to pick it back up), so
+// like a stalled run it says Libby is aware of it and looking into it, and
+// never that she picks it back up. The session page's banner and its World
+// changes tab say WORLD_STALLED_NOTE, and the campaign list
+// WORLD_STALLED_SUMMARY under the title.
+export const WORLD_STALLED_NOTE = `Libby stopped partway through updating the campaign's world. ${STALLED_NEXT}`;
+export const WORLD_STALLED_SUMMARY = "Libby stopped updating the world and is looking into it";
+
 export interface SessionState {
   phase: SessionPhase;
   // The pill's words.
@@ -64,6 +73,9 @@ export interface SessionState {
   // recording session whose clips wait on transcription, or a finished session
   // whose world update waits. Null when there is none or the note says it.
   holdNotice: string | null;
+  // A finished session whose world update stalled (WORLD_STALLED_NOTE), shown
+  // in place of its hold. Null otherwise.
+  worldStallNotice: string | null;
 }
 
 // `step` is the step an active processing run is on. A session's status names
@@ -72,11 +84,14 @@ export interface SessionState {
 //
 // `stalled` is the session's `stalled` from @rainbot/db: Libby stopped partway
 // through its run. It goes back to the step on its own once the run moves.
+// `worldStalled` is its `worldStalled`: Libby stopped partway through its
+// world update, which only a finished session has.
 export function sessionState(input: {
   status: SessionStatus;
   waitingFor: AiWaitReason | null;
   step?: SessionStep | null;
   stalled?: boolean;
+  worldStalled?: boolean;
 }): SessionState {
   const { status, waitingFor } = input;
   if (status === "failed") {
@@ -85,7 +100,13 @@ export function sessionState(input: {
   }
   const step = input.step ?? (SESSION_STEPS.includes(status) ? (status as SessionStep) : null);
   if (step && input.stalled) {
-    return { phase: "stalled", label: "Stalled", note: STALLED_NOTES[step], holdNotice: null };
+    return {
+      phase: "stalled",
+      label: "Stalled",
+      note: STALLED_NOTES[step],
+      holdNotice: null,
+      worldStallNotice: null,
+    };
   }
   if (step && waitingFor) {
     return {
@@ -93,9 +114,13 @@ export function sessionState(input: {
       label: "On hold",
       note: sessionWaitNotice(waitingFor, step),
       holdNotice: null,
+      worldStallNotice: null,
     };
   }
   if (step) return state("processing", step, null);
+  if (status === "done" && input.worldStalled) {
+    return { ...state("done", status, null), worldStallNotice: WORLD_STALLED_NOTE };
+  }
   const hold = waitingFor ? sessionWaitNotice(waitingFor, status) : null;
   return state(status === "recording" ? "recording" : "done", status, hold);
 }
@@ -110,6 +135,7 @@ function state(
     label: SESSION_STATUS_LABELS[status],
     note: sessionProgressNote(status),
     holdNotice,
+    worldStallNotice: null,
   };
 }
 

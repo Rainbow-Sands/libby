@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   SESSION_STATUS_LABELS,
   STALLED_SUMMARY,
+  WORLD_STALLED_NOTE,
+  WORLD_STALLED_SUMMARY,
   findHint,
   roomStepRow,
   failedRegenerationNote,
@@ -207,6 +209,7 @@ describe("sessionState", () => {
       label: "Recording",
       note: "The recap and world changes appear here once the session ends.",
       holdNotice: null,
+      worldStallNotice: null,
     });
     for (const status of steps) {
       const state = sessionState({ status, waitingFor: null });
@@ -229,6 +232,7 @@ describe("sessionState", () => {
           label: "On hold",
           note: sessionWaitNotice(reason, status),
           holdNotice: null,
+          worldStallNotice: null,
         });
       }
     }
@@ -257,6 +261,30 @@ describe("sessionState", () => {
     expect(state.holdNotice).toContain("add this session to the world");
   });
 
+  it("says a finished session's stalled world update stopped, never On hold", () => {
+    for (const waitingFor of [null, ...AI_WAIT_REASONS]) {
+      expect(sessionState({ status: "done", waitingFor, worldStalled: true })).toEqual({
+        phase: "done",
+        label: "Done",
+        note: sessionProgressNote("done"),
+        holdNotice: null,
+        worldStallNotice:
+          "Libby stopped partway through updating the campaign's world. Libby is aware of this and looking into it.",
+      });
+    }
+    expect(WORLD_STALLED_NOTE).not.toMatch(/pick (it|this) back up/i);
+    expect(WORLD_STALLED_SUMMARY).not.toMatch(/pick (it|this) back up/i);
+  });
+
+  it("leaves a run's step, hold and stall to the run, not its world update", () => {
+    expect(
+      sessionState({ status: "done", step: "summarizing", waitingFor: null, worldStalled: true }),
+    ).toMatchObject({ phase: "processing", worldStallNotice: null });
+    expect(
+      sessionState({ status: "transcribing", waitingFor: "recaps_busy", worldStalled: true }),
+    ).toMatchObject({ phase: "on_hold", worldStallNotice: null });
+  });
+
   it("shows a failed session as failed, never on hold", () => {
     for (const waitingFor of [null, ...AI_WAIT_REASONS]) {
       expect(sessionState({ status: "failed", waitingFor })).toEqual({
@@ -264,6 +292,7 @@ describe("sessionState", () => {
         label: "Libby couldn't finish",
         note: sessionProgressNote("failed"),
         holdNotice: null,
+        worldStallNotice: null,
       });
     }
   });
@@ -595,7 +624,13 @@ describe("a stalled session", () => {
     (step, note) => {
       expect(
         sessionState({ status: step as keyof typeof notes, waitingFor: null, stalled: true }),
-      ).toEqual({ phase: "stalled", label: "Stalled", note, holdNotice: null });
+      ).toEqual({
+        phase: "stalled",
+        label: "Stalled",
+        note,
+        holdNotice: null,
+        worldStallNotice: null,
+      });
     },
   );
 

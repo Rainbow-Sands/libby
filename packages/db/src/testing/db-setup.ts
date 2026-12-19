@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, inject, vi } from "vitest";
 import { closeDb, db } from "../client.ts";
 import { stopJobQueue } from "../jobs.ts";
 import { lostHolds } from "../stuck-run-check.ts";
+import { lostWorldJobs } from "../world-stall-check.ts";
 import { databaseUrl, testServerUrl } from "./db-url.ts";
 
 // Each test file gets its own database copied from the migrated template, so
@@ -33,6 +34,7 @@ const truncate = `truncate ${[...tables.map((row) => row.name), "pgboss.job"].jo
 beforeEach(async () => {
   await db.execute(truncate);
   lostHolds.clear();
+  lostWorldJobs.clear();
 });
 
 afterEach(() => {
