@@ -57,19 +57,67 @@ export function hashedProjectNameFor(root: string): string {
   return `${projectNameFor(basename(root))}-${shortHash(root)}`;
 }
 
-export type ProjectOwner = "none" | "this" | "other";
+/**
+ * The label on a stack's volumes that records which checkout created them.
+ * Volumes outlive `pnpm dev:down`, so the record stays while the data does.
+ * The dev scripts set it from LIBBY_DEV_ROOT.
+ */
+export const CHECKOUT_LABEL = "dev.libby.checkout";
+export const ROOT_KEY = "LIBBY_DEV_ROOT";
+
+export type ProjectOwner =
+  | { kind: "none" }
+  | { kind: "this" }
+  | { kind: "other"; folder: string }
+  | { kind: "unknown" };
+
+export interface ProjectState {
+  /** The folder each of the project's containers was started from. */
+  containers: string[];
+  /** Each of the project's volumes' CHECKOUT_LABEL, "" when it has none. */
+  volumes: string[];
+}
 
 /**
- * libby-dev-<folder>, unless containers or volumes of another checkout with
- * the same folder name already use it; then the name also carries a hash of
- * this checkout's full path.
+ * Who owns a Compose project. It is this checkout's only when every volume
+ * is labelled with this checkout's folder and every container was started
+ * from it; a volume without the label, or containers without volumes, prove
+ * nothing, so the owner is unknown.
+ */
+export function ownerFrom(state: ProjectState, root: string): ProjectOwner {
+  const { containers, volumes } = state;
+  if (containers.length === 0 && volumes.length === 0) return { kind: "none" };
+  const other = [...volumes, ...containers].find((folder) => folder !== "" && folder !== root);
+  if (other !== undefined) return { kind: "other", folder: other };
+  if (volumes.length === 0 || volumes.includes("")) return { kind: "unknown" };
+  return { kind: "this" };
+}
+
+/** Why this checkout may not use a project it doesn't own, and what to do instead. */
+export function notOwnedMessage(project: string, owner: ProjectOwner, root: string): string {
+  const whose =
+    owner.kind === "other"
+      ? `belongs to the checkout at ${owner.folder}, not this one (${root})`
+      : `already exists, and nothing shows that this checkout (${root}) created it: its volumes don't carry the ${CHECKOUT_LABEL} label`;
+  return [
+    `Compose project ${project} ${whose}, so Libby's dev scripts leave it alone.`,
+    `If this .env was copied from another checkout, delete its ${PROJECT_KEY}, ${PG_PORT_KEY} and ${S3_PORT_KEY} lines, and DATABASE_URL and S3_ENDPOINT if they point at that stack, then run pnpm dev:setup again to get a stack of this checkout's own.`,
+    `Or set ${PROJECT_KEY} in .env to a new name.`,
+  ].join("\n");
+}
+
+/**
+ * libby-dev-<folder>, unless that project exists and isn't this checkout's
+ * (another checkout with the same folder name has it); then the name also
+ * carries a hash of this checkout's full path.
  */
 export async function chooseProjectName(
   root: string,
   ownerOf: (project: string) => Promise<ProjectOwner>,
 ): Promise<string> {
   const plain = projectNameFor(basename(root));
-  return (await ownerOf(plain)) === "other" ? hashedProjectNameFor(root) : plain;
+  const { kind } = await ownerOf(plain);
+  return kind === "none" || kind === "this" ? plain : hashedProjectNameFor(root);
 }
 
 /** The first port of this key's pair: deterministic, even, inside PORT_RANGE. */
@@ -133,7 +181,8 @@ export interface ResolveOptions {
  * keeps its stack from run to run. Otherwise LIBBY_DEV_PROJECT,
  * LIBBY_DEV_PG_PORT and LIBBY_DEV_S3_PORT (or LIBBY_DEV_PORT_BASE, giving base
  * and base + 1) from the shell or .env decide, and failing those a name from
- * the folder and a free pair of ports derived from it.
+ * the folder and a free pair of ports derived from it. A project that exists
+ * and isn't provably this checkout's is refused, wherever its name came from.
  */
 export async function resolveStack(options: ResolveOptions): Promise<DevStack> {
   const { root, dotenv, shell } = options;
@@ -144,6 +193,10 @@ export async function resolveStack(options: ResolveOptions): Promise<DevStack> {
     throw new Error(
       `${PROJECT_KEY}=${project} isn't a Compose project name: use a-z, 0-9, _ and -, starting with a letter or digit.`,
     );
+  }
+  const owner = await options.ownerOf(project);
+  if (owner.kind === "other" || owner.kind === "unknown") {
+    throw new Error(notOwnedMessage(project, owner, root));
   }
 
   const base = pick(PORT_BASE_KEY);
@@ -199,8 +252,8 @@ function escapeRegExp(value: string): string {
 
 /**
  * Puts `values` into the .env text without touching anything the person set:
- * a missing key is added (in place of its commented-out `# KEY=` line when
- * there is one, else at the end); a key still holding its .env.example value
+ * a missing key is added (in place of its empty commented-out `# KEY=` line
+ * when there is one, else at the end); a key still holding its .env.example value
  * (`placeholders`), such as the shared DATABASE_URL on port 5432, is
  * replaced; any other value is kept.
  */
@@ -220,7 +273,8 @@ export function mergeEnv(
     if (key in current) {
       if (current[key] === value) continue;
       if (placeholders[key] !== undefined && current[key] === placeholders[key]) {
-        const index = lines.findIndex((line) => active.test(line));
+        // parseEnv keeps a key's last line, so that is the one in effect.
+        const index = lines.findLastIndex((line) => active.test(line));
         lines[index] = `${key}=${value}`;
         result.replaced.push(key);
       } else {
@@ -228,7 +282,9 @@ export function mergeEnv(
       }
       continue;
     }
-    const commented = lines.findIndex((line) => new RegExp(`^\\s*#\\s*${k}\\s*=`).test(line));
+    // Only an empty placeholder such as `# LIBBY_DEV_PROJECT=` is filled in;
+    // a commented-out value someone kept stays.
+    const commented = lines.findIndex((line) => new RegExp(`^\\s*#\\s*${k}\\s*=\\s*$`).test(line));
     if (commented === -1) appended.push(`${key}=${value}`);
     else lines[commented] = `${key}=${value}`;
     result.added.push(key);

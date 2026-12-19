@@ -70,8 +70,14 @@ its first run `pnpm dev:setup` picks, and writes into `.env`:
 | `DATABASE_URL`      | `postgresql://…@localhost:<LIBBY_DEV_PG_PORT>/…`                    |
 | `S3_ENDPOINT`       | `http://localhost:<LIBBY_DEV_S3_PORT>`                              |
 
-Later runs reuse what `.env` holds, so a checkout always gets the same stack,
-and `pnpm dev:down` only ever stops the project named there. If another
+Later runs reuse what `.env` holds, so a checkout always gets the same stack.
+The stack's volumes carry a `dev.libby.checkout` label with the checkout's
+folder, which outlives its containers. `pnpm dev:setup` refuses to start a
+project whose label names another folder, or that has no label, and
+`pnpm dev:down` acts only when the label proves the project is this
+checkout's. If `dev:setup` fails to start the stack (say a port was taken in
+the meantime), the ports it picked aren't written to `.env`, so the next run
+picks again. If another
 checkout with the same folder name already owns `libby-dev-<folder>`, the name
 also gets a short hash of the full path. An `.env` that predates these keys
 gains only the missing ones; `DATABASE_URL` and `S3_ENDPOINT` change only while
@@ -84,6 +90,15 @@ S3 on the next), in `.env` or in the shell for the first run. Once `.env` has
 a value, edit it there; the shell no longer changes it. Don't set
 `COMPOSE_PROJECT_NAME` in `.env`, which would also rename the production and
 test projects.
+
+When you copy `.env` into another checkout to bring your keys along, delete
+the `LIBBY_DEV_*` lines (and `DATABASE_URL` and `S3_ENDPOINT` if they point at
+the first checkout's ports) before running `pnpm dev:setup` there; otherwise
+setup stops and tells you to.
+
+Stacks started before this change belong to the shared project `libby-dev`.
+Stop it, after checking no other checkout still uses it, with
+`docker compose -p libby-dev -f docker-compose.dev.yml down`.
 
 Two checkouts side by side:
 

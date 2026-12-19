@@ -9,6 +9,7 @@ import {
   isPortFree,
   isValidProjectName,
   mergeEnv,
+  ownerFrom,
   projectNameFor,
   readEnv,
   resolveStack,
@@ -18,7 +19,11 @@ import {
 
 const ROOT = "/home/someone/workspaces/libby/bannerfish";
 const allFree = async () => true;
-const nobody = async (): Promise<ProjectOwner> => "none";
+const NONE: ProjectOwner = { kind: "none" };
+const THIS: ProjectOwner = { kind: "this" };
+const OTHER: ProjectOwner = { kind: "other", folder: "/home/someone/elsewhere/bannerfish" };
+const UNKNOWN: ProjectOwner = { kind: "unknown" };
+const nobody = async () => NONE;
 
 describe("projectNameFor", () => {
   it("prefixes the folder name", () => {
@@ -45,16 +50,60 @@ describe("projectNameFor", () => {
 describe("chooseProjectName", () => {
   it("uses the folder name when the project is free or already this checkout's", async () => {
     expect(await chooseProjectName(ROOT, nobody)).toBe("libby-dev-bannerfish");
-    expect(await chooseProjectName(ROOT, async () => "this")).toBe("libby-dev-bannerfish");
+    expect(await chooseProjectName(ROOT, async () => THIS)).toBe("libby-dev-bannerfish");
   });
 
   it("adds a hash of the full path when another checkout with the same folder name has it", async () => {
     const name = await chooseProjectName(ROOT, async (project) =>
-      project === "libby-dev-bannerfish" ? "other" : "none",
+      project === "libby-dev-bannerfish" ? OTHER : NONE,
     );
     expect(name).toMatch(/^libby-dev-bannerfish-[0-9a-f]{6}$/);
     expect(name).toBe(hashedProjectNameFor(ROOT));
     expect(hashedProjectNameFor("/elsewhere/bannerfish")).not.toBe(name);
+  });
+
+  it("adds the hash when the folder's project has unlabelled volumes", async () => {
+    expect(await chooseProjectName(ROOT, async () => UNKNOWN)).toBe(hashedProjectNameFor(ROOT));
+  });
+});
+
+describe("ownerFrom", () => {
+  const ELSEWHERE = "/home/someone/elsewhere/bannerfish";
+
+  it("sees no project when nothing exists", () => {
+    expect(ownerFrom({ containers: [], volumes: [] }, ROOT)).toEqual({ kind: "none" });
+  });
+
+  it("proves ownership only when every volume and container is this checkout's", () => {
+    expect(ownerFrom({ containers: [ROOT, ROOT], volumes: [ROOT, ROOT] }, ROOT)).toEqual(THIS);
+    // Stopped with `dev:down`: the labelled volumes are enough.
+    expect(ownerFrom({ containers: [], volumes: [ROOT, ROOT] }, ROOT)).toEqual(THIS);
+  });
+
+  it("names another checkout from its volume labels, with no containers left", () => {
+    // The stack another checkout stopped with a plain `dev:down`: dev:down
+    // --volumes here must not delete its data.
+    expect(ownerFrom({ containers: [], volumes: [ELSEWHERE, ELSEWHERE] }, ROOT)).toEqual({
+      kind: "other",
+      folder: ELSEWHERE,
+    });
+  });
+
+  it("names another checkout when any container or volume is its", () => {
+    expect(ownerFrom({ containers: [ROOT, ELSEWHERE], volumes: [ROOT, ROOT] }, ROOT)).toMatchObject(
+      {
+        kind: "other",
+      },
+    );
+    expect(ownerFrom({ containers: [ROOT], volumes: [ROOT, ELSEWHERE] }, ROOT)).toMatchObject({
+      kind: "other",
+    });
+  });
+
+  it("calls it unknown when nothing proves who created it", () => {
+    expect(ownerFrom({ containers: [], volumes: ["", ""] }, ROOT)).toEqual(UNKNOWN);
+    expect(ownerFrom({ containers: [ROOT], volumes: [ROOT, ""] }, ROOT)).toEqual(UNKNOWN);
+    expect(ownerFrom({ containers: [ROOT, ROOT], volumes: [] }, ROOT)).toEqual(UNKNOWN);
   });
 });
 
@@ -137,7 +186,7 @@ describe("resolveStack", () => {
       dotenv,
       shell: { LIBBY_DEV_PROJECT: "other", LIBBY_DEV_PG_PORT: "1" },
       isFree: async () => false,
-      ownerOf: async () => "other",
+      ownerOf: async () => THIS,
     });
     expect(stack).toEqual({ project: "libby-dev-mine", pgPort: 25000, s3Port: 25001 });
   });
@@ -174,6 +223,46 @@ describe("resolveStack", () => {
       pgPort: base + 2,
       s3Port: base + 1,
     });
+  });
+
+  it("refuses a project from a copied .env that another checkout owns", async () => {
+    const copied = {
+      LIBBY_DEV_PROJECT: "libby-dev-original",
+      LIBBY_DEV_PG_PORT: "25000",
+      LIBBY_DEV_S3_PORT: "25001",
+    };
+    const attempt = resolveStack({
+      root: ROOT,
+      dotenv: copied,
+      shell: {},
+      isFree: allFree,
+      ownerOf: async () => OTHER,
+    });
+    await expect(attempt).rejects.toThrow(/belongs to the checkout at \/home\/someone\/elsewhere/);
+    await expect(attempt).rejects.toThrow(/delete its LIBBY_DEV_PROJECT/);
+  });
+
+  it("refuses a project nothing shows this checkout created, from .env or the shell", async () => {
+    const named: Record<string, string> = { LIBBY_DEV_PROJECT: "libby-dev-old" };
+    for (const [dotenv, shell] of [
+      [named, {}],
+      [{}, named],
+    ]) {
+      await expect(
+        resolveStack({ root: ROOT, dotenv, shell, isFree: allFree, ownerOf: async () => UNKNOWN }),
+      ).rejects.toThrow(/libby-dev-old already exists, and nothing shows/);
+    }
+  });
+
+  it("reattaches to this checkout's own project", async () => {
+    const stack = await resolveStack({
+      root: ROOT,
+      dotenv: { LIBBY_DEV_PROJECT: "libby-dev-mine" },
+      shell: {},
+      isFree: allFree,
+      ownerOf: async () => THIS,
+    });
+    expect(stack.project).toBe("libby-dev-mine");
   });
 
   it("refuses names and ports Compose can't use", async () => {
@@ -266,6 +355,22 @@ describe("mergeEnv", () => {
     const twice = mergeEnv(once, values, placeholders);
     expect(twice.text).toBe(once);
     expect(twice).toMatchObject({ added: [], replaced: [], kept: [] });
+  });
+
+  it("rewrites the line in effect when a key appears twice", () => {
+    const text = `DATABASE_URL=postgresql://me@db.internal/x\nDATABASE_URL=${placeholders.DATABASE_URL}\n`;
+    const result = mergeEnv(text, { DATABASE_URL: values.DATABASE_URL }, placeholders);
+    expect(result.text).toBe(
+      `DATABASE_URL=postgresql://me@db.internal/x\nDATABASE_URL=${values.DATABASE_URL}\n`,
+    );
+    expect(readEnv(result.text).DATABASE_URL).toBe(values.DATABASE_URL);
+  });
+
+  it("keeps a commented-out value and adds the key after it", () => {
+    const text = "# S3_ENDPOINT=https://s3.example.com\n";
+    const result = mergeEnv(text, { S3_ENDPOINT: values.S3_ENDPOINT }, placeholders);
+    expect(result.text.startsWith(text)).toBe(true);
+    expect(readEnv(result.text).S3_ENDPOINT).toBe(values.S3_ENDPOINT);
   });
 
   it("keeps a project or port the person set", () => {
