@@ -106,7 +106,12 @@ skipped rather than sent late. Claiming also assigns recap duty, and
   channel, rejoining fails, or the connection is destroyed by something else,
   the session ends through the normal shutdown (a kicked bot never rejoins).
   The empty-channel auto-end (`voice-channel-watch.ts`) follows the bot when it
-  is moved to another channel.
+  is moved to another channel. It waits a grace period (2 minutes,
+  `EMPTY_CHANNEL_GRACE_SECONDS`) after the last human leaves, posting a notice
+  to the session's notification channel, and a human rejoining cancels it.
+  Every way of ending stops the watch, which clears the timer. The channel is
+  also checked once on attach, so a session resumed into an empty channel
+  still ends.
 - The transcript speaker label is the **account username** resolved from the
   guild member cache (`session.ts`), falling back to the user id. It is joined to
   campaign members by `userId` downstream, so keep the id flowing through.

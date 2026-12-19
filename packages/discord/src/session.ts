@@ -21,7 +21,8 @@ import {
   superviseVoiceConnection,
   type RecordingVoiceConnection,
 } from "./voice-connection.ts";
-import { watchVoiceChannel } from "./voice-channel-watch.ts";
+import { describeDuration, watchVoiceChannel } from "./voice-channel-watch.ts";
+import { EMPTY_CHANNEL_GRACE_MS } from "./env.ts";
 import { hasMeaningfulAudio, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
 import {
   beginSessionShutdown,
@@ -308,9 +309,26 @@ export function attachRecordingSession(
     return suspending;
   };
 
-  const channelWatch = watchVoiceChannel(client, guildId, channelId, () => {
-    console.log("[session] voice channel empty, auto-ending");
-    endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
+  // Stopped (and its grace timer cleared) by stopListening, whichever way the
+  // session ends, so it never ends a session that already ended.
+  const channelWatch = watchVoiceChannel(client, guildId, channelId, {
+    graceMs: EMPTY_CHANNEL_GRACE_MS,
+    onGraceStart: (graceMs) => {
+      postToSessionChannel(
+        `Everyone left the voice channel, so Libby will stop recording in ${describeDuration(graceMs)} unless someone rejoins.`,
+      ).catch((err: unknown) =>
+        console.error("[session] could not post empty-channel notice:", err),
+      );
+    },
+    onGraceCancel: () => {
+      postToSessionChannel("Someone's back, so Libby is still recording.").catch((err: unknown) =>
+        console.error("[session] could not post rejoin notice:", err),
+      );
+    },
+    onEmpty: () => {
+      console.log("[session] voice channel empty, auto-ending");
+      endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
+    },
   });
 
   setActiveSession(guildId, {
@@ -418,6 +436,10 @@ export function attachRecordingSession(
       endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));
     },
   });
+
+  // After everything it may call is set up. A resumed session whose channel is
+  // already empty starts its grace period here.
+  channelWatch.checkNow();
 
   console.log(`[session] attached — ${guildId}:${sessionId}`);
 }

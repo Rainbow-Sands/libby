@@ -1,11 +1,23 @@
 import { EventEmitter } from "node:events";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Events, type Client } from "discord.js";
-import { watchVoiceChannel } from "./voice-channel-watch.ts";
+import {
+  DEFAULT_EMPTY_CHANNEL_GRACE_MS,
+  describeDuration,
+  emptyChannelGraceMs,
+  watchVoiceChannel,
+} from "./voice-channel-watch.ts";
 
 const BOT_ID = "bot";
+const GRACE_MS = 120_000;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "log").mockImplementation(() => {});
+});
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -34,13 +46,23 @@ function voiceState(guild: ReturnType<typeof fakeGuild>, userId: string, channel
   };
 }
 
-function setup() {
-  const client = Object.assign(new EventEmitter(), { user: { id: BOT_ID } });
+function setup(graceMs = 0, guild?: ReturnType<typeof fakeGuild>) {
+  const client = Object.assign(new EventEmitter(), {
+    user: { id: BOT_ID },
+    guilds: { cache: new Map(guild ? [[guild.id, guild]] : []) },
+  });
   const onEmpty = vi.fn();
-  const watch = watchVoiceChannel(client as unknown as Client, "guild-1", "channel-1", onEmpty);
+  const onGraceStart = vi.fn();
+  const onGraceCancel = vi.fn();
+  const watch = watchVoiceChannel(client as unknown as Client, "guild-1", "channel-1", {
+    onEmpty,
+    onGraceStart,
+    onGraceCancel,
+    graceMs,
+  });
   const update = (oldState: unknown, newState: unknown) =>
     client.emit(Events.VoiceStateUpdate, oldState, newState);
-  return { client, onEmpty, watch, update };
+  return { client, onEmpty, onGraceStart, onGraceCancel, watch, update };
 }
 
 describe("watchVoiceChannel", () => {
@@ -52,7 +74,6 @@ describe("watchVoiceChannel", () => {
   });
 
   it("follows the bot when it is moved to another channel", () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
     const { onEmpty, update, watch } = setup();
     let guild = fakeGuild("guild-1", {
       "channel-1": ["bob"],
@@ -74,7 +95,6 @@ describe("watchVoiceChannel", () => {
   });
 
   it("ends when the bot is moved into an empty channel", () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
     const { onEmpty, update } = setup();
     const guild = fakeGuild("guild-1", { "channel-1": ["alice"], "channel-2": [BOT_ID] });
     update(voiceState(guild, BOT_ID, "channel-1"), voiceState(guild, BOT_ID, "channel-2"));
@@ -100,5 +120,187 @@ describe("watchVoiceChannel", () => {
     const { client, watch } = setup();
     watch.stop();
     expect(client.listenerCount(Events.VoiceStateUpdate)).toBe(0);
+  });
+});
+
+describe("watchVoiceChannel grace period", () => {
+  // Everyone in channel-1 leaves: the cache already reflects the departure.
+  function everyoneLeaves(update: (o: unknown, n: unknown) => void) {
+    const guild = fakeGuild("guild-1", { "channel-1": [BOT_ID] });
+    update(voiceState(guild, "alice", "channel-1"), voiceState(guild, "alice", null));
+    return guild;
+  }
+
+  it("ends the session once the channel stays empty for the grace period", () => {
+    const { onEmpty, onGraceStart, update } = setup(GRACE_MS);
+    everyoneLeaves(update);
+    expect(onGraceStart).toHaveBeenCalledExactlyOnceWith(GRACE_MS);
+    expect(onEmpty).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    expect(onEmpty).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels the end when a human rejoins", () => {
+    const { onEmpty, onGraceCancel, update } = setup(GRACE_MS);
+    everyoneLeaves(update);
+    vi.advanceTimersByTime(GRACE_MS / 2);
+
+    const guild = fakeGuild("guild-1", { "channel-1": [BOT_ID, "alice"] });
+    update(voiceState(guild, "alice", null), voiceState(guild, "alice", "channel-1"));
+    expect(onGraceCancel).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(onEmpty).not.toHaveBeenCalled();
+  });
+
+  it("starts a fresh grace period when the channel empties again", () => {
+    const { onEmpty, onGraceStart, update } = setup(GRACE_MS);
+    everyoneLeaves(update);
+    vi.advanceTimersByTime(GRACE_MS - 1_000);
+    const guild = fakeGuild("guild-1", { "channel-1": [BOT_ID, "alice"] });
+    update(voiceState(guild, "alice", null), voiceState(guild, "alice", "channel-1"));
+    everyoneLeaves(update);
+    expect(onGraceStart).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    expect(onEmpty).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not restart the grace period on further updates while empty", () => {
+    const { onEmpty, onGraceStart, update } = setup(GRACE_MS);
+    const guild = everyoneLeaves(update);
+    vi.advanceTimersByTime(GRACE_MS / 2);
+    // A music bot leaving the empty channel changes nothing.
+    update(voiceState(guild, "music-bot", "channel-1"), voiceState(guild, "music-bot", null));
+    expect(onGraceStart).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(GRACE_MS / 2);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a human joining a different channel", () => {
+    const { onEmpty, onGraceCancel, update } = setup(GRACE_MS);
+    everyoneLeaves(update);
+    const guild = fakeGuild("guild-1", { "channel-1": [BOT_ID], "channel-2": ["alice"] });
+    update(voiceState(guild, "alice", null), voiceState(guild, "alice", "channel-2"));
+    expect(onGraceCancel).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+
+  it("never fires once stopped during the grace period (/stop, lost voice, shutdown)", () => {
+    const { client, onEmpty, update, watch } = setup(GRACE_MS);
+    everyoneLeaves(update);
+    watch.stop();
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(onEmpty).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(client.listenerCount(Events.VoiceStateUpdate)).toBe(0);
+  });
+
+  it("cancels the grace period when the bot is moved to a channel with humans", () => {
+    const { onEmpty, onGraceCancel, update, watch } = setup(GRACE_MS);
+    everyoneLeaves(update);
+    vi.advanceTimersByTime(GRACE_MS / 2);
+
+    const guild = fakeGuild("guild-1", { "channel-1": [], "channel-2": [BOT_ID, "alice"] });
+    update(voiceState(guild, BOT_ID, "channel-1"), voiceState(guild, BOT_ID, "channel-2"));
+    expect(watch.channelId).toBe("channel-2");
+    expect(onGraceCancel).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(onEmpty).not.toHaveBeenCalled();
+  });
+
+  it("keeps counting down when the bot is moved to another empty channel", () => {
+    const { onEmpty, onGraceStart, update } = setup(GRACE_MS);
+    everyoneLeaves(update);
+    vi.advanceTimersByTime(GRACE_MS / 2);
+
+    const guild = fakeGuild("guild-1", { "channel-1": [], "channel-2": [BOT_ID] });
+    update(voiceState(guild, BOT_ID, "channel-1"), voiceState(guild, BOT_ID, "channel-2"));
+    expect(onGraceStart).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(GRACE_MS / 2);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+
+  it("watches the new channel after a move during the grace period", () => {
+    const { onEmpty, onGraceStart, update } = setup(GRACE_MS);
+    everyoneLeaves(update);
+    let guild = fakeGuild("guild-1", { "channel-1": [], "channel-2": [BOT_ID, "bob"] });
+    update(voiceState(guild, BOT_ID, "channel-1"), voiceState(guild, BOT_ID, "channel-2"));
+
+    guild = fakeGuild("guild-1", { "channel-1": [], "channel-2": [BOT_ID] });
+    update(voiceState(guild, "bob", "channel-2"), voiceState(guild, "bob", null));
+    expect(onGraceStart).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the grace period when the bot is moved into an empty channel", () => {
+    const { onEmpty, onGraceStart, update } = setup(GRACE_MS);
+    const guild = fakeGuild("guild-1", { "channel-1": ["alice"], "channel-2": [BOT_ID] });
+    update(voiceState(guild, BOT_ID, "channel-1"), voiceState(guild, BOT_ID, "channel-2"));
+    expect(onGraceStart).toHaveBeenCalledTimes(1);
+    expect(onEmpty).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("watchVoiceChannel checkNow", () => {
+  it("starts the grace period when the channel is already empty", () => {
+    const { onEmpty, onGraceStart, watch } = setup(
+      GRACE_MS,
+      fakeGuild("guild-1", { "channel-1": [BOT_ID, "music-bot"] }),
+    );
+    expect(onGraceStart).not.toHaveBeenCalled();
+    watch.checkNow();
+    expect(onGraceStart).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing while humans are in the channel", () => {
+    const { onEmpty, onGraceStart, watch } = setup(
+      GRACE_MS,
+      fakeGuild("guild-1", { "channel-1": [BOT_ID, "alice"] }),
+    );
+    watch.checkNow();
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(onGraceStart).not.toHaveBeenCalled();
+    expect(onEmpty).not.toHaveBeenCalled();
+  });
+});
+
+describe("emptyChannelGraceMs", () => {
+  it("defaults to two minutes", () => {
+    expect(DEFAULT_EMPTY_CHANNEL_GRACE_MS).toBe(120_000);
+    expect(emptyChannelGraceMs(undefined)).toBe(120_000);
+    expect(emptyChannelGraceMs("")).toBe(120_000);
+  });
+
+  it("reads seconds from the override", () => {
+    expect(emptyChannelGraceMs("30")).toBe(30_000);
+    expect(emptyChannelGraceMs("0")).toBe(0);
+  });
+
+  it("rejects a value that isn't whole seconds setTimeout can wait", () => {
+    for (const value of ["two", "-5", "0.3", "3000000"]) {
+      expect(() => emptyChannelGraceMs(value)).toThrow(/EMPTY_CHANNEL_GRACE_SECONDS/);
+    }
+    expect(emptyChannelGraceMs("2147482")).toBe(2_147_482_000);
+  });
+});
+
+describe("describeDuration", () => {
+  it("names whole minutes and otherwise seconds", () => {
+    expect(describeDuration(120_000)).toBe("2 minutes");
+    expect(describeDuration(60_000)).toBe("1 minute");
+    expect(describeDuration(90_000)).toBe("90 seconds");
+    expect(describeDuration(1_000)).toBe("1 second");
   });
 });

@@ -46,6 +46,7 @@ services:
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE}
       S3_REGION: ${S3_REGION}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
+      EMPTY_CHANNEL_GRACE_SECONDS: ${EMPTY_CHANNEL_GRACE_SECONDS}
       # Clips stay here until they are uploaded; the volume keeps them across
       # a container recreate so recovery can save them.
       RECORDINGS_DIR: /var/lib/rainbot/recordings

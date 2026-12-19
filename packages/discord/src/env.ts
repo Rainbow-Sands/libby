@@ -1,3 +1,5 @@
+import { emptyChannelGraceMs } from "./voice-channel-watch.ts";
+
 function get(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`Missing required environment variable: ${name}`);
@@ -9,3 +11,5 @@ export const DISCORD_APPLICATION_ID = get("DISCORD_APPLICATION_ID");
 export const WEB_URL = get("WEB_URL");
 export const S3_BUCKET_AUDIO = get("S3_BUCKET_AUDIO");
 export const S3_REGION = get("S3_REGION");
+// Optional: how long an empty voice channel waits before the session ends.
+export const EMPTY_CHANNEL_GRACE_MS = emptyChannelGraceMs(process.env.EMPTY_CHANNEL_GRACE_SECONDS);
