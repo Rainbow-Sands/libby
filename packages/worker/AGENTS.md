@@ -20,12 +20,7 @@ conventions.
   voice from its longest turns (`speaker-embedding.ts`) for voice memory; a
   voice it can't embed is named by hand. One job at a time; 3 attempts, then
   the run fails. AI settings problems and outages hold it like a run stage
-  (`waitSpeakerDetection`, waiting as `diarization_*`). Once a held
-  detection gets past those checks again its wait is cleared
-  (`clearProcessingRunWait`), so a job lost during the long attempt shows as
-  stuck on the failures page; while the provider is only recovering from an
-  outage the wait stays until diarization answers, so the outage's give-up
-  clock keeps running. The queue is
+  (`waitSpeakerDetection`, waiting as `diarization_*`). The queue is
   reconciled at startup like run jobs.
 - `diarization.ts` — posts the WAV to each route `diarizationEndpoints`
   lists until one exists (404/405 moves on): audio.cpp's
