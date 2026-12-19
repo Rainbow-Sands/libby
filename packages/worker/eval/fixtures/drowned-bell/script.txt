@@ -347,7 +347,7 @@ brannoc_player: Who are the Tidecallers?
 @0:16:07
 lyra_player: Lyra turns to Marla. Who else should we talk to?
 @0:16:11
-dungeonmaster: Marla considers that. You hear about lights out on the water, moving where no boat should be. Marla glances at the door. She says, folk who pray to the sea instead of the gods. They wear blue cords on their wrists. Since they came, the catch has been good and the children have been going missing. Draw your own lines.
+dungeonmaster (as Marla Venn): Marla considers that. You hear about lights out on the water, moving where no boat should be. Marla glances at the door. She says, folk who pray to the sea instead of the gods. They wear blue cords on their wrists. Since they came, the catch has been good and the children have been going missing. Draw your own lines.
 @0:16:48
 dungeonmaster: Marla goes off to pour your ales. The tavern is busy. There is a big sailor at the next table with a fat coin purse hanging off his belt, and he has a blue cord tied around his wrist.
 @0:17:01
@@ -819,7 +819,7 @@ dungeonmaster: A drunk fisherman staggers back, bleeding. Now Gorrin attacks Pip
 @0:33:46
 pip_player: Ha, missed me.
 @0:33:47
-dungeonmaster: Gorrin goes down onto the floor with a crash and the room goes quiet. His friends back away with their hands up. Marla Venn is standing behind the bar with a club. She says, that is enough. You, dwarf, you are paying for the chairs. And you, halfling, give the man his purse back.
+dungeonmaster (as Marla Venn): Gorrin goes down onto the floor with a crash and the room goes quiet. His friends back away with their hands up. Marla Venn is standing behind the bar with a club. She says, that is enough. You, dwarf, you are paying for the chairs. And you, halfling, give the man his purse back.
 @0:34:06
 pip_player: Pip hands it back. There was nothing much in it anyway.
 @0:34:09
@@ -859,7 +859,7 @@ dungeonmaster: Nothing comes to mind. Halflings can swim fine, Pip. Your friend 
 @0:36:06
 brannoc_player: 3.
 @0:36:07
-dungeonmaster (as Oda Pell): You do not notice anything unusual. Sergeant Oda Pell considers that. There is a long pause, and a nervous look toward the window before the answer comes. Oda Pell says, strangers in town for one hour and already a brawl. Explain.
+dungeonmaster (as Sergeant Oda Pell): You do not notice anything unusual. Sergeant Oda Pell considers that. There is a long pause, and a nervous look toward the window before the answer comes. Oda Pell says, strangers in town for one hour and already a brawl. Explain.
 @0:36:24
 brannoc_player: Brannoc steps forward with his hands open. Sergeant, we apologise. My friend made a mistake and the sailor took it badly. No one was killed. We will pay for the damage.
 @0:36:36
@@ -1067,7 +1067,7 @@ dungeonmaster: Lyra, give me an Athletics check.
 @0:45:54
 lyra_player: Ooh, 14.
 @0:45:55
-dungeonmaster (as Oda Pell): You remember a story about this place from your childhood. Sailors used to leave offerings to the sea here. She softens a little. She says, fine. But you will answer my questions. What brings you to Hollowmere?
+dungeonmaster (as Sergeant Oda Pell): You remember a story about this place from your childhood. Sailors used to leave offerings to the sea here. She softens a little. She says, fine. But you will answer my questions. What brings you to Hollowmere?
 @0:46:10
 lyra_player: Lyra tells her about the smugglers in Saltmarsh and the silver key and the man with the eel tattoo. Not the key part. Leave out the key.
 @0:46:19
@@ -1125,7 +1125,7 @@ dungeonmaster: You notice something others missed. The floorboards near the wall
 @0:48:39
 thorin_player: That is a 2.
 @0:48:40
-dungeonmaster (as Oda Pell): You do not notice anything unusual. Oda listens. She says, Rusk. I would love to see Rusk in irons, but the council protects him. I cannot touch him without proof.
+dungeonmaster (as Sergeant Oda Pell): You do not notice anything unusual. Oda listens. She says, Rusk. I would love to see Rusk in irons, but the council protects him. I cannot touch him without proof.
 @0:48:52
 thorin_player: Thorin turns to Sergeant Oda Pell. How long has this been going on?
 @0:48:57
@@ -1149,7 +1149,7 @@ dungeonmaster: You find a few silver coins tucked in a crack. Fifteen silver.
 @0:50:13
 lyra_player: Lyra turns to Sergeant Oda Pell. Have you seen anything strange near the lighthouse?
 @0:50:19
-dungeonmaster (as Oda Pell): Sergeant Oda Pell considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Oda Pell nods grimly. She says, Wren is the sixth. Six children in two months, all near the old lighthouse. The council says they drowned. I do not believe it.
+dungeonmaster (as Sergeant Oda Pell): Sergeant Oda Pell considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Oda Pell nods grimly. She says, Wren is the sixth. Six children in two months, all near the old lighthouse. The council says they drowned. I do not believe it.
 @0:50:39
 pip_player: Do we trust this person? I feel like we should not trust this person.
 @0:50:43
@@ -1393,7 +1393,7 @@ dungeonmaster: The dock watchman considers that. You hear about lights out on th
 @1:02:28
 thorin_player: Thorin turns to the dock watchman. Who else should we talk to?
 @1:02:31
-dungeonmaster (as Seraphine / the hooded woman): Halflings can swim fine, Pip. Your friend will be okay. The dock watchman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. The woman says, the drowned bell must ring at the new moon, Captain. Mother Brine needs the last child. Bring her to the caves or your debt is paid in blood. Pip, give me a Nature check.
+dungeonmaster (as High Tide Seraphine / the hooded woman): Halflings can swim fine, Pip. Your friend will be okay. The dock watchman considers that. The answer is slow and careful. Nobody wants to say too much about the Tidecallers out loud. The woman says, the drowned bell must ring at the new moon, Captain. Mother Brine needs the last child. Bring her to the caves or your debt is paid in blood. Pip, give me a Nature check.
 @1:02:57
 pip_player: That is a 16.
 @1:02:59
@@ -1419,7 +1419,7 @@ dungeonmaster: The dock watchman considers that. You are told that the bell has 
 @1:04:06
 thorin_player: Hi cat!
 @1:04:08
-dungeonmaster (as Captain Rusk / Seraphine / the hooded woman): You are not sure. It is hard to tell in this light. Rusk says, I gave you five already. The town is getting suspicious. That sergeant is watching me. And the woman laughs. She says, then bring me six, and you will never owe us anything again.
+dungeonmaster (as Captain Rusk / High Tide Seraphine / the hooded woman): You are not sure. It is hard to tell in this light. Rusk says, I gave you five already. The town is getting suspicious. That sergeant is watching me. And the woman laughs. She says, then bring me six, and you will never owe us anything again.
 @1:04:26
 thorin_player: Hi cat!
 @1:04:27
@@ -1485,7 +1485,7 @@ dungeonmaster: Let me know when you are ready to move on, take your time.
 @1:07:16
 thorin_player: 8.
 @1:07:17
-dungeonmaster (as Seraphine / the hooded woman): You are not sure. It is hard to tell in this light. And then the hooded woman says, someone is listening. She raises her hand and the water around the ship starts to churn.
+dungeonmaster (as High Tide Seraphine / the hooded woman): You are not sure. It is hard to tell in this light. And then the hooded woman says, someone is listening. She raises her hand and the water around the ship starts to churn.
 @1:08:07
 dungeonmaster: The water beside the Gray Widow rises up into a shape, a huge figure made of seawater with seaweed tangled through it. A water elemental. The cabin door bursts open and Captain Rusk comes out with a cutlass, and four of his crew come up from below deck. Roll initiative. Thorin, give me an Athletics check.
 @1:08:29
@@ -2287,7 +2287,7 @@ dungeonmaster: You find a few silver coins tucked in a crack. Fifteen silver. Yo
 @1:42:21
 brannoc_player: Brannoc turns to Captain Rusk. What do you know about the Tidecallers?
 @1:42:26
-dungeonmaster (as Oda Pell): Captain Rusk considers that. You hear about lights out on the water, moving where no boat should be. You hand Rusk over to Sergeant Pell, who arrives with six guards. She looks at him and then at you and almost smiles. She says, well. That is a start.
+dungeonmaster (as Sergeant Oda Pell): Captain Rusk considers that. You hear about lights out on the water, moving where no boat should be. You hand Rusk over to Sergeant Pell, who arrives with six guards. She looks at him and then at you and almost smiles. She says, well. That is a start.
 @1:43:14
 dungeonmaster: You take rooms at the Drowned Lantern. Marla gives you a discount since you put Rusk in a cell. Let us do a short rest and some shopping.
 @1:43:23
@@ -2603,7 +2603,7 @@ dungeonmaster: You do not notice anything unusual.
 @1:59:19
 pip_player: Saturday is fine. Okay, back in the game.
 @2:04:22
-dungeonmaster (as Edwin Marsh): Welcome back from the break. Pizza is here, everybody has a slice. The next morning you walk up the hill to the Marsh manor. It is a big stone house with tall windows and a garden that has gone wild. A servant lets you in and Councillor Edwin Marsh meets you in his study. He is a thin man in his fifties with ink stained fingers. He smiles too much. He says, the heroes who caught Rusk! The whole town is talking. How can I help you? Lyra, give me an Athletics check. Thorin, give me an Arcana check.
+dungeonmaster (as Councillor Edwin Marsh): Welcome back from the break. Pizza is here, everybody has a slice. The next morning you walk up the hill to the Marsh manor. It is a big stone house with tall windows and a garden that has gone wild. A servant lets you in and Councillor Edwin Marsh meets you in his study. He is a thin man in his fifties with ink stained fingers. He smiles too much. He says, the heroes who caught Rusk! The whole town is talking. How can I help you? Lyra, give me an Athletics check. Thorin, give me an Arcana check.
 @2:04:57
 thorin_player: Ooh, 22.
 @2:04:59
@@ -2773,7 +2773,7 @@ dungeonmaster: Councillor Marsh considers that. The reply is that things have be
 @2:12:42
 lyra_player: Lyra puts the ledger on his desk, open to the page with his signature. You can start by explaining this.
 @2:12:50
-dungeonmaster (as Edwin Marsh): His smile freezes. He says, a forgery. Rusk forged it. I have never paid that man a copper.
+dungeonmaster (as Councillor Edwin Marsh): His smile freezes. He says, a forgery. Rusk forged it. I have never paid that man a copper.
 @2:12:57
 brannoc_player: Brannoc watches him closely. Insight check. Twenty two. Brannoc turns to Councillor Marsh. Is there anything else you can tell us?
 @2:13:08
@@ -2817,11 +2817,11 @@ dungeonmaster: Councillor Marsh considers that. You are warned to stay away from
 @2:14:56
 pip_player: Ooh, 4.
 @2:14:57
-dungeonmaster (as Edwin Marsh): You are not sure. It is hard to tell in this light. Marsh sits down heavily. For a long time he says nothing. Then he starts crying. He says, they took her. Three weeks ago. The Tidecallers took my daughter. They said if I paid Rusk and kept the council quiet, they would give her back. They never did. They just kept asking for more.
+dungeonmaster (as Councillor Edwin Marsh): You are not sure. It is hard to tell in this light. Marsh sits down heavily. For a long time he says nothing. Then he starts crying. He says, they took her. Three weeks ago. The Tidecallers took my daughter. They said if I paid Rusk and kept the council quiet, they would give her back. They never did. They just kept asking for more.
 @2:15:20
 thorin_player: Thorin is still angry. You helped them take other people's children to save your own.
 @2:15:24
-dungeonmaster (as Edwin Marsh): Marsh says, I know. I know what I am. But please. Get her back. Get all of them back. I will give you five hundred gold. And my family's cloak, the Cloak of the Manta Ray. It lets you breathe underwater. You will need it in those caves.
+dungeonmaster (as Councillor Edwin Marsh): Marsh says, I know. I know what I am. But please. Get her back. Get all of them back. I will give you five hundred gold. And my family's cloak, the Cloak of the Manta Ray. It lets you breathe underwater. You will need it in those caves.
 @2:15:41
 thorin_player: Thorin turns to Councillor Marsh. Where can we find a boat if we need one?
 @2:15:45
@@ -2837,7 +2837,7 @@ pip_player: Can we have the cloak now? Like, before the caves, since we need it 
 @2:16:19
 lyra_player: Lyra turns to Councillor Marsh. Who else should we talk to?
 @2:16:24
-dungeonmaster (as Edwin Marsh): Councillor Marsh considers that. You are warned to stay away from the north pier after dark. Marsh says, it is in the family vault in the city. It will take a week to bring it here. And Pip, roll Insight. Actually never mind, you can tell he is telling the truth this time. Pip, give me a History check.
+dungeonmaster (as Councillor Edwin Marsh): Councillor Marsh considers that. You are warned to stay away from the north pier after dark. Marsh says, it is in the family vault in the city. It will take a week to bring it here. And Pip, roll Insight. Actually never mind, you can tell he is telling the truth this time. Pip, give me a History check.
 @2:16:47
 pip_player: Ooh, 11.
 @2:16:49
@@ -2925,7 +2925,7 @@ dungeonmaster: Councillor Marsh considers that. The reply is that things have be
 @2:20:47
 pip_player: Pip turns to Councillor Marsh. Is there anything else you can tell us?
 @2:20:50
-dungeonmaster (as Edwin Marsh): Councillor Marsh considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Marsh nods. He says, I will. I swear by the gods, I will.
+dungeonmaster (as Councillor Edwin Marsh): Councillor Marsh considers that. The reply is that things have been strange since the spring, when the catch suddenly got better. Marsh nods. He says, I will. I swear by the gods, I will.
 @2:21:41
 dungeonmaster: You set out along the cliff path toward the old lighthouse. It is about three miles. The wind is strong and the sea below is grey and angry. Halfway there, the path runs down across a rocky beach.
 @2:21:54
@@ -3995,7 +3995,7 @@ dungeonmaster: You find a few silver coins tucked in a crack. Fifteen silver. Ar
 @3:13:46
 lyra_player: They are alive. Thank the gods.
 @3:13:49
-dungeonmaster (as Seraphine): Seraphine turns and looks right at you. She says, the heroes of Hollowmere. You are just in time. Mother Brine likes an audience.
+dungeonmaster (as High Tide Seraphine): Seraphine turns and looks right at you. She says, the heroes of Hollowmere. You are just in time. Mother Brine likes an audience.
 @3:13:58
 pip_player: Pip turns to High Tide Seraphine. What happened to the old lighthouse keeper?
 @3:14:02
@@ -4003,7 +4003,7 @@ dungeonmaster: High Tide Seraphine considers that. You are warned to stay away f
 @3:14:09
 brannoc_player: Brannoc steps forward. Let the children go, Seraphine. Whatever you think your goddess wants, it is not this. Brannoc turns to High Tide Seraphine. Who else should we talk to?
 @3:14:22
-dungeonmaster (as Seraphine): High Tide Seraphine considers that. You hear about lights out on the water, moving where no boat should be. Seraphine says, you know nothing of what she wants. The sea gives this village everything. Fish, trade, life. And once a generation, it asks for something back. Six children, and Hollowmere is safe for another fifty years. Is that not a fair price?
+dungeonmaster (as High Tide Seraphine): High Tide Seraphine considers that. You hear about lights out on the water, moving where no boat should be. Seraphine says, you know nothing of what she wants. The sea gives this village everything. Fish, trade, life. And once a generation, it asks for something back. Six children, and Hollowmere is safe for another fifty years. Is that not a fair price?
 @3:14:47
 lyra_player: Lyra tries to reason with her. There has to be another way. Persuasion. That is a fourteen.
 @3:14:54
@@ -4011,7 +4011,7 @@ dungeonmaster: Brannoc, give me a Perception check.
 @3:14:57
 brannoc_player: Ooh, 15.
 @3:14:58
-dungeonmaster (as Seraphine): You recognise the symbol. It is an old sign used by sea cults along the coast. Seraphine shakes her head. She says, there is no other way. There never was. And she lifts a hammer and strikes the drowned bell. The sound is enormous. It shakes the whole cavern. The water in the pool starts to boil, and something rises out of it. Long grey tentacles as thick as tree trunks, slapping onto the stone. Roll initiative. This is the big one. Okay, top of round 1. Let me check the order. Lyra, you are up first this round.
+dungeonmaster (as High Tide Seraphine): You recognise the symbol. It is an old sign used by sea cults along the coast. Seraphine shakes her head. She says, there is no other way. There never was. And she lifts a hammer and strikes the drowned bell. The sound is enormous. It shakes the whole cavern. The water in the pool starts to boil, and something rises out of it. Long grey tentacles as thick as tree trunks, slapping onto the stone. Roll initiative. This is the big one. Okay, top of round 1. Let me check the order. Lyra, you are up first this round.
 @3:15:35
 thorin_player: Thorin attacks the tentacle thing with my battleaxe. 10 to hit.
 @3:15:48
@@ -4773,7 +4773,7 @@ dungeonmaster: Elsie considers that. You hear about lights out on the water, mov
 @3:46:18
 lyra_player: 9.
 @3:46:19
-dungeonmaster (as Seraphine): You do not notice anything unusual. It does. Right where the clapper hangs, there is a small keyhole you would never notice unless you were looking. The silver key slides in and turns. There is a deep groan and the bell goes completely silent. The tentacle creature shudders and sinks back into the pool. Seraphine screams in rage. She says, you have no idea what you have done. Mother Brine will remember you. All of you. Then she leaps into the pool, the water opens like a door, glowing with green light, and she is gone. The cavern is quiet except for the sea. Six children are huddled around you. Wren, Elsie, and four others. They are cold and scared and alive.
+dungeonmaster (as High Tide Seraphine): You do not notice anything unusual. It does. Right where the clapper hangs, there is a small keyhole you would never notice unless you were looking. The silver key slides in and turns. There is a deep groan and the bell goes completely silent. The tentacle creature shudders and sinks back into the pool. Seraphine screams in rage. She says, you have no idea what you have done. Mother Brine will remember you. All of you. Then she leaps into the pool, the water opens like a door, glowing with green light, and she is gone. The cavern is quiet except for the sea. Six children are huddled around you. Wren, Elsie, and four others. They are cold and scared and alive.
 @3:47:04
 brannoc_player: Brannoc gathers them close. You are safe now. We are going home.
 @3:47:27
@@ -4853,7 +4853,7 @@ dungeonmaster: Tobin considers that. The reply is that things have been strange 
 @3:50:54
 brannoc_player: 7.
 @3:50:56
-dungeonmaster (as Edwin Marsh): You do not notice anything unusual. Councillor Marsh comes running down the hill. Elsie runs into his arms. He looks at you over her head and says, thank you. Then he turns to Sergeant Pell, who is standing nearby, and says, Sergeant, I need to make a confession.
+dungeonmaster (as Councillor Edwin Marsh): You do not notice anything unusual. Councillor Marsh comes running down the hill. Elsie runs into his arms. He looks at you over her head and says, thank you. Then he turns to Sergeant Pell, who is standing nearby, and says, Sergeant, I need to make a confession.
 @3:51:14
 pip_player: Pip leans back in his chair and puts his feet on the table.
 @3:51:17
