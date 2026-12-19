@@ -18,6 +18,7 @@ import {
   parseChatContext,
   type ChatReplyCode,
 } from "@rainbot/worker/chat";
+import { parseTimeZone } from "$lib/time-zone";
 import type { RequestHandler } from "./$types";
 
 // A failure before the answer starts: Libby's reply and its code, which the
@@ -36,18 +37,21 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
   if (!locals.user) throw error(401, "You must be logged in.");
   const userId = locals.user.id;
 
-  const body: { messages?: UIMessage[]; context?: unknown } | null = await request
-    .json()
-    .catch(() => null);
+  const body: { messages?: UIMessage[]; context?: unknown; timeZone?: unknown } | null =
+    await request.json().catch(() => null);
   if (!body || !Array.isArray(body.messages)) {
     return json({ error: "Expected a `messages` array." }, { status: 400 });
   }
   const context = parseChatContext(body.context);
+  // The zone the pane sends with the question, or the tz cookie's, so the
+  // dates Libby gives are the asker's own.
+  const timeZone = parseTimeZone(body.timeZone) ?? locals.timeZone ?? undefined;
 
   const loaded = await loadCampaignChat({
     campaignId: params.id,
     context,
     surface: "web",
+    timeZone,
     canAccess: getCampaignAccess(params.id, userId).then((access) => access.canAccess),
   });
   if (!loaded.ok) {
@@ -62,6 +66,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     sessions: chat.sessions,
     loadSession: chat.loadSession,
     cast: chat.cast,
+    times: chat.times,
   });
   // Errors from the model call, as opposed to a tool's: those reach the pane
   // as one of Libby's replies.

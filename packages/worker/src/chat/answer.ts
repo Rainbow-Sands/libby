@@ -1,6 +1,7 @@
 import { getCampaignAccess } from "@rainbot/db";
 import { APICallError, RetryError, generateText, type ModelMessage } from "ai";
 import { CHAT_STOP, campaignReadTools } from "./campaign-chat.ts";
+import { tidyDiscordTimestamps } from "./discord-times.ts";
 import { loadCampaignChat } from "./load.ts";
 import { CHAT_REPLIES } from "./replies.ts";
 
@@ -42,12 +43,16 @@ export async function answerCampaignQuestion(options: {
         sessions: chat.sessions,
         loadSession: chat.loadSession,
         cast: chat.cast,
+        times: chat.times,
       }),
       stopWhen: CHAT_STOP,
       providerOptions: chat.model.providerOptions,
       temperature: chat.model.temperature,
     });
-    const text = result.text.trim();
+    const text = tidyDiscordTimestamps(
+      result.text,
+      chat.sessions.map((session) => session.startedAt),
+    ).trim();
     if (!text) return { ok: false, message: CHAT_REPLIES.empty };
     return { ok: true, text };
   } catch (error) {

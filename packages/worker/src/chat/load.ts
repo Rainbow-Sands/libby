@@ -26,6 +26,7 @@ import {
   formatPageContent,
   type ChatContext,
   type ChatSurface,
+  type ChatTimes,
   type SessionViewMaterial,
 } from "./campaign-chat.ts";
 
@@ -37,6 +38,8 @@ export interface CampaignChat {
   // The sessions the person may hear about: all of them, or those up to the
   // session a page is viewed as of.
   sessions: WorldSession[];
+  // How session times are written, for the tools to match the prompt.
+  times: ChatTimes;
   loadSession: (sessionId: string) => Promise<SessionViewMaterial | null>;
 }
 
@@ -53,9 +56,13 @@ export async function loadCampaignChat(options: {
   campaignId: string;
   context: ChatContext;
   surface: ChatSurface;
+  // The asker's IANA time zone, for the web; Discord ignores it.
+  timeZone?: string;
   canAccess: Promise<boolean>;
 }): Promise<CampaignChatResult> {
   const { campaignId, context, surface } = options;
+  const times: ChatTimes =
+    surface === "discord" ? "discord" : { timeZone: options.timeZone ?? "UTC" };
   const [canAccess, campaignName, cast, allSessions, corrections, spelling, target] =
     await Promise.all([
       options.canAccess,
@@ -139,12 +146,13 @@ export async function loadCampaignChat(options: {
     chat: {
       model,
       system: [
-        buildCampaignSystem({ campaignName, cast, sessions, world, corrections }, surface),
+        buildCampaignSystem({ campaignName, cast, sessions, world, corrections, times }, surface),
         buildViewSystem(view, sessionMaterial),
       ],
       campaignName,
       cast,
       sessions,
+      times,
       loadSession,
     },
   };

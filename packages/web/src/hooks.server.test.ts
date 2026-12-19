@@ -18,7 +18,7 @@ async function run(cookieValues: Record<string, string>) {
       return new Response(html);
     },
   } as never);
-  return { user: event.locals.user, html };
+  return { user: event.locals.user, timeZone: event.locals.timeZone, html };
 }
 
 afterEach(() => {
@@ -60,5 +60,16 @@ describe("handle", () => {
     expect((await run({ theme: "dark" })).html).toBe('<html data-theme="dark">');
     expect((await run({})).html).toBe("<html>");
     expect((await run({ theme: '"><script>alert(1)</script>' })).html).toBe("<html>");
+  });
+
+  it("reads the reader's time zone from the tz cookie", async () => {
+    expect((await run({ tz: "America/St_Johns" })).timeZone).toBe("America/St_Johns");
+    expect((await run({})).timeZone).toBeNull();
+  });
+
+  it("ignores a tz cookie that isn't a real time zone", async () => {
+    for (const tz of ["Mars/Olympus_Mons", "+05:00", "<script>", ""]) {
+      expect((await run({ tz })).timeZone).toBeNull();
+    }
   });
 });

@@ -8,5 +8,8 @@ export const load: LayoutServerLoad = async ({ locals }) => {
     isAdmin: locals.user ? await isAdmin(locals.user.id) : false,
     // Shows the dev sign-in marker on every page while /auth/dev is on.
     devLogin: DEV_LOGIN,
+    // The reader's zone from their tz cookie, for rendering times (see
+    // $lib/reader-time); null until the browser has set it.
+    timeZone: locals.timeZone,
   };
 };

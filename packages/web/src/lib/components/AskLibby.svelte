@@ -7,7 +7,7 @@
   import WorldEditCard from "./WorldEditCard.svelte";
   import { KIND_LABELS } from "$lib/world";
   import { sessionTitle } from "$lib/sessions";
-  import { readerTimeZone } from "$lib/reader-time.svelte";
+  import { browserTimeZone, readerTimeZone } from "$lib/reader-time.svelte";
   import { askLibby, saveWidth, PANE_MIN } from "$lib/ask-libby.svelte";
   import type { ProposedWorldEdit } from "$lib/world-edit";
   import type { WorldPageKind } from "@rainbot/db";
@@ -82,7 +82,8 @@
       new Chat({
         transport: new DefaultChatTransport({
           api: `/campaigns/${campaignId}/chat`,
-          body: () => ({ context }),
+          // The asker's zone, so the dates Libby gives are their own.
+          body: () => ({ context, timeZone: browserTimeZone() }),
         }),
       }),
   );

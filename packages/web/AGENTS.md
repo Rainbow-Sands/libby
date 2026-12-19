@@ -80,10 +80,15 @@ for workspace-wide conventions.
   writes a `<time datetime>`; `format` can also be a page's own function for
   wording like "3 days ago" that falls back to a date. For a time inside a
   string (a title, an attribute) pass `readerTimeZone()` from
-  `$lib/reader-time.svelte` to `formatDate` or `sessionTitle`. The server
-  can't know the reader's zone, so SSR and hydration render UTC in the same
-  format; the root layout's onMount flips `readerTimeZone()` to the browser's
-  zone and every time re-renders. Never call `toLocaleString` and friends on
+  `$lib/reader-time.svelte` to `formatDate` or `sessionTitle`. The browser
+  keeps its IANA zone in a `tz` cookie (set on mount, updated when it
+  changes); `hooks.server.ts` validates it with `parseTimeZone`
+  (`$lib/time-zone`) into `locals.timeZone`, the root layout's data carries
+  it, and the layout calls `setReaderTimeZone` before anything renders, so
+  SSR and hydration both use the reader's zone (Svelte context on the server,
+  module state in the browser). Without the cookie both render UTC in the
+  same format, and the root layout's onMount flips `readerTimeZone()` to the
+  browser's zone and every time re-renders. Never call `toLocaleString` and friends on
   a date in a page: it renders the server's zone. Elapsed offsets into a
   session are not wall-clock times. The schedule page writes times in the
   campaign's own schedule zone on purpose.
@@ -181,7 +186,9 @@ write access to that bucket.
   window can't fit the pane and a 360px page. The page column in
   `+layout.svelte` is a size container, so page layouts use `@container`
   width queries, not `@media`, and adapt to the room the pane leaves.
-  Each request carries the page the person is on, so "this page" resolves.
+  Each request carries the page the person is on, so "this page" resolves,
+  and the browser's time zone (falling back to the `tz` cookie, then UTC),
+  so the session dates and times in Libby's prompt are the asker's own.
   The prompt, tools and campaign loading live in `@rainbot/worker/chat`,
   shared with the Discord bot; the route checks access and streams.
   Failures reach the pane only as Libby's own replies (`CHAT_REPLIES`): the
