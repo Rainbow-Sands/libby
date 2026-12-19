@@ -24,6 +24,8 @@ const JOB_QUEUES = vi.hoisted(() => ({
   linkCampaignRecaps: "link-campaign-recaps",
   detectSpeakers: "detect-speakers",
   detectSpeakersDead: "detect-speakers-dead",
+  splitTrack: "split-track",
+  splitTrackDead: "split-track-dead",
 }));
 
 const db = vi.hoisted(() => ({
@@ -57,8 +59,10 @@ const db = vi.hoisted(() => ({
   failSpeakerDetection: vi.fn(),
   waitSpeakerDetection: vi.fn(),
   getSpeakerDetectionTarget: vi.fn(),
+  failTrackSplit: vi.fn(),
 }));
 const speakers = vi.hoisted(() => ({ detectSpeakers: vi.fn() }));
+const tracks = vi.hoisted(() => ({ splitTrack: vi.fn() }));
 const storage = vi.hoisted(() => ({
   uploadArtifact: vi.fn(),
   downloadFile: vi.fn(),
@@ -94,6 +98,7 @@ vi.mock("@rainbot/storage", () => ({
 vi.mock("./tasks.ts", () => tasks);
 vi.mock("./notify.ts", () => notify);
 vi.mock("./detect-speakers.ts", () => speakers);
+vi.mock("./split-track.ts", () => tracks);
 
 const { ArtifactIntegrityError } = await import("@rainbot/storage");
 const {
@@ -102,6 +107,8 @@ const {
   detectSpeakersOne,
   processRun,
   runSessionWorker,
+  TRACK_SPLIT_UNREADABLE,
+  splitTrackOne,
   transcribeOne,
 } = await import("./session-worker.ts");
 
@@ -1025,5 +1032,29 @@ describe("speaker detection", () => {
     speakers.detectSpeakers.mockRejectedValue(new Error("This operation was aborted"));
     await expect(detectSpeakersOne("job-1", job, stop.signal)).rejects.toThrow("aborted");
     expect(db.interruptProcessingRunWait).not.toHaveBeenCalled();
+  });
+});
+
+describe("splitTrackOne", () => {
+  const job = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
+
+  beforeEach(() => {
+    tracks.splitTrack.mockReset();
+    db.failTrackSplit.mockReset();
+  });
+
+  it("makes a track ffmpeg can't read a gap at once", async () => {
+    tracks.splitTrack.mockRejectedValueOnce(
+      new UnrecoverableTaskError("ffmpeg failed: bad header"),
+    );
+    await splitTrackOne(job);
+    // ffmpeg's stderr goes to the log, never into the stored error.
+    expect(db.failTrackSplit).toHaveBeenCalledWith(job, TRACK_SPLIT_UNREADABLE);
+  });
+
+  it("leaves other failures to pg-boss's retries", async () => {
+    tracks.splitTrack.mockRejectedValueOnce(new Error("storage down"));
+    await expect(splitTrackOne(job)).rejects.toThrow("storage down");
+    expect(db.failTrackSplit).not.toHaveBeenCalled();
   });
 });

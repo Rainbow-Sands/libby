@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import {
   completeSpeakerDetection,
   getSpeakerDetectionTarget,
@@ -21,8 +19,8 @@ import {
   getAudioStorage,
   speakerSampleObjectKey,
 } from "@rainbot/storage";
+import { CUT_CONCURRENCY, cutClip, ffmpeg, forEachLimit, toWav } from "./clip-audio.ts";
 import { diarizationModel, requestDiarization } from "./diarization.ts";
-import { UnrecoverableTaskError } from "./errors.ts";
 import {
   embedVoice,
   speakerEmbeddingModel,
@@ -30,36 +28,9 @@ import {
   type SpeakerEmbeddingTarget,
 } from "./speaker-embedding.ts";
 
-const run = promisify(execFile);
-const CUT_CONCURRENCY = 4;
-const CLIP_PADDING = 0.25;
 // How much of a voice its embedding hears: its longest turns, up to this many
 // seconds (audio.cpp's speaker encoders take at most 30).
 const VOICE_SECONDS = 20;
-
-async function ffmpeg(args: string[]): Promise<void> {
-  try {
-    await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], {
-      maxBuffer: 16 * 1024 * 1024,
-    });
-  } catch (error) {
-    const stderr = (error as { stderr?: string }).stderr?.trim();
-    throw new UnrecoverableTaskError(`ffmpeg failed: ${stderr || String(error)}`);
-  }
-}
-
-async function forEachLimit<T>(
-  items: T[],
-  limit: number,
-  task: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) await task(items[next++]);
-    }),
-  );
-}
 
 interface NamedClip extends PlannedClip {
   segmentId: string;
@@ -136,7 +107,7 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     );
     await getAudioStorage().downloadFile(target.recordingObjectKey, original);
     const wav = path.join(directory, "audio.wav");
-    await ffmpeg(["-i", original, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav]);
+    await toWav(original, wav);
     await rm(original);
 
     const started = Date.now();
@@ -184,21 +155,7 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     await forEachLimit(clips, CUT_CONCURRENCY, async (clip) => {
       signal?.throwIfAborted();
       const file = path.join(directory, `${clip.segmentId}.ogg`);
-      await ffmpeg([
-        // A little either side, so Whisper hears the first and last words
-        // whole; turn boundaries sit right on the speech.
-        "-ss",
-        String(Math.max(0, clip.start - CLIP_PADDING)),
-        "-to",
-        String(clip.end + CLIP_PADDING),
-        "-i",
-        wav,
-        "-c:a",
-        "libopus",
-        "-b:a",
-        "32k",
-        file,
-      ]);
+      await cutClip(wav, clip, file);
       const objectKey = audioObjectKey(target.sessionId, clip.segmentId, file);
       await getAudioStorage().uploadFile(objectKey, file, "audio/ogg");
       // The audio bucket forgets clips after a while; samples stay for the

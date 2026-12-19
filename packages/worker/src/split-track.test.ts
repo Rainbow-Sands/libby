@@ -1,0 +1,135 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SplitTrackJob, TrackClip, TrackSplitTarget } from "@rainbot/db";
+
+// Splitting a per-player track: the clips are dated from where their speech
+// starts in the track, so players' lines interleave in the order said.
+
+const db = vi.hoisted(() => ({
+  target: null as TrackSplitTarget | null,
+  getTrackSplitTarget: vi.fn(async () => db.target),
+  completeTrackSplit: vi.fn(async (_job: SplitTrackJob, _clips: TrackClip[]) => true),
+}));
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@rainbot/db")>()),
+  ...db,
+}));
+
+const storage = vi.hoisted(() => ({
+  downloadFile: vi.fn(async (_key: string, file: string) => {
+    const { writeFile: write } = await import("node:fs/promises");
+    await write(file, "flac");
+  }),
+  uploadFile: vi.fn(async () => undefined),
+  deleteObjects: vi.fn(async () => []),
+}));
+vi.mock("@rainbot/storage", () => ({
+  getAudioStorage: () => storage,
+  audioObjectKey: (sessionId: string, segmentId: string) => `audio/${sessionId}/${segmentId}.ogg`,
+}));
+
+// Three minutes of 16 kHz WAV, with speech at 31-32 s and 55.6-58.5 s.
+const audio = vi.hoisted(() => ({
+  silenceLog: "",
+  toWav: vi.fn(async (_input: string, wav: string) => {
+    const { writeFile: write } = await import("node:fs/promises");
+    await write(wav, Buffer.alloc(44 + 180 * 32_000));
+  }),
+  ffmpeg: vi.fn(async () => audio.silenceLog),
+  cutClip: vi.fn(async (_wav: string, _clip: unknown, file: string) => {
+    const { writeFile: write } = await import("node:fs/promises");
+    await write(file, "opus");
+  }),
+}));
+vi.mock("./clip-audio.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./clip-audio.ts")>()),
+  toWav: audio.toWav,
+  ffmpeg: audio.ffmpeg,
+  cutClip: audio.cutClip,
+}));
+
+const { splitTrack } = await import("./split-track.ts");
+
+const JOB: SplitTrackJob = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.target = {
+    ...JOB,
+    audioObjectKey: "audio/manual-1/track-02.flac",
+    recordedAt: "2026-11-28T23:30:00.000Z",
+    userId: "lyra",
+    username: "Lyra",
+  };
+  audio.silenceLog = [
+    "silence_start: 0",
+    "silence_end: 31.066 | silence_duration: 31.066",
+    "silence_start: 32.054",
+    "silence_end: 55.604 | silence_duration: 23.55",
+    "silence_start: 58.5",
+    "silence_end: 180 | silence_duration: 121.5",
+  ].join("\n");
+});
+
+describe("splitTrack", () => {
+  it("cuts a clip per line, dated by where its audio starts in the track", async () => {
+    await splitTrack(JOB);
+
+    expect(audio.cutClip).toHaveBeenCalledTimes(2);
+    const [job, clips] = db.completeTrackSplit.mock.calls[0]!;
+    expect(job).toEqual(JOB);
+    expect(clips).toEqual([
+      {
+        segmentId: "track-02-00001",
+        audioObjectKey: "audio/manual-1/track-02-00001.ogg",
+        timestamp: "2026-11-28T23:30:30.820Z",
+        endedAt: "2026-11-28T23:30:32.300Z",
+      },
+      {
+        segmentId: "track-02-00002",
+        audioObjectKey: "audio/manual-1/track-02-00002.ogg",
+        timestamp: "2026-11-28T23:30:55.350Z",
+        endedAt: "2026-11-28T23:30:58.750Z",
+      },
+    ]);
+    expect(storage.uploadFile).toHaveBeenCalledTimes(2);
+    // Its clips hold all of its speech, so the whole track is removed.
+    expect(storage.deleteObjects).toHaveBeenCalledWith(["audio/manual-1/track-02.flac"]);
+  });
+
+  it("keeps a word as short as a dice roll", async () => {
+    audio.silenceLog = [
+      "silence_start: 0",
+      "silence_end: 129.6 | silence_duration: 129.6",
+      "silence_start: 129.79",
+      "silence_end: 140 | silence_duration: 10.21",
+      "silence_start: 140.05",
+    ].join("\n");
+    await splitTrack(JOB);
+    // "10." lasts a fifth of a second; the 50 ms click after it is dropped.
+    expect(db.completeTrackSplit.mock.calls[0]![1]).toEqual([
+      expect.objectContaining({
+        segmentId: "track-02-00001",
+        timestamp: "2026-11-28T23:32:09.350Z",
+      }),
+    ]);
+  });
+
+  it("keeps the track when another attempt already split it", async () => {
+    db.completeTrackSplit.mockResolvedValueOnce(false);
+    await splitTrack(JOB);
+    expect(storage.deleteObjects).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for a track that no longer waits to be split", async () => {
+    db.target = null;
+    await splitTrack(JOB);
+    expect(storage.downloadFile).not.toHaveBeenCalled();
+    expect(db.completeTrackSplit).not.toHaveBeenCalled();
+  });
+
+  it("records a silent track as split into nothing", async () => {
+    audio.silenceLog = "silence_start: 0\nsilence_end: 180 | silence_duration: 180";
+    await splitTrack(JOB);
+    expect(db.completeTrackSplit).toHaveBeenCalledWith(JOB, []);
+  });
+});

@@ -13,21 +13,26 @@ import { outcome, routeEvent } from "../../../../test/route.ts";
 // "A file per player": any member uploads one recording per speaker, and
 // each file streams to the audio bucket as the form arrives.
 
+const db = vi.hoisted(() => ({
+  createTrackUploadSession: vi.fn(async (_input: unknown) => "run-1"),
+}));
 vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
   const { accessQueries } = await import("../../../../test/campaign-access.ts");
-  return { ...actual, ...accessQueries };
+  return { ...actual, ...accessQueries, ...db };
 });
 
-const worker = vi.hoisted(() => ({
-  audioMimeType: vi.fn(() => "audio/ogg"),
-  startRecordingSession: vi.fn(async () => "run-1"),
-  registerAudioSegment: vi.fn(async () => undefined),
-  beginSessionShutdown: vi.fn(async () => undefined),
-  completeUploadedAudioSegment: vi.fn(async () => undefined),
-  finishSessionShutdown: vi.fn(async () => undefined),
-}));
-vi.mock("@rainbot/worker", () => worker);
+vi.mock("@rainbot/worker", () => ({ audioMimeType: () => "audio/ogg" }));
+
+interface CreatedSession {
+  id: string;
+  campaignId: string;
+  startedAt: Date;
+  tracks: { segmentId: string; audioObjectKey: string; userId: string; username: string }[];
+}
+function created(): CreatedSession | undefined {
+  return db.createTrackUploadSession.mock.calls[0]?.[0] as CreatedSession | undefined;
+}
 
 const storage = vi.hoisted(() => ({
   // What each upload received, by object key.
@@ -118,37 +123,25 @@ describe("ingest action (a file per player)", () => {
       location: `/campaigns/${CAMPAIGN}`,
     });
     expect([...storage.received.values()]).toEqual(["dm audio", "player audio"]);
-    expect(worker.startRecordingSession).toHaveBeenCalledWith(
-      expect.objectContaining({ campaignId: CAMPAIGN, source: "tracks", channelId: "manual" }),
-    );
-    const segments = worker.registerAudioSegment.mock.calls.map(
-      (call) => (call as unknown[])[2] as { segmentId: string; audioFile: string; userId: string },
-    );
-    expect(segments.map((segment) => segment.userId)).toEqual([DM, PLAYER]);
-    expect(segments[0]!.audioFile).toMatch(/\.flac$/);
-    expect(segments[1]!.audioFile).toMatch(/\.ogg$/);
-    // Each segment's object key is the one its audio was streamed to.
-    const sessionId = (worker.startRecordingSession.mock.calls[0] as unknown[])[0] as {
-      id: string;
-    };
+    // One session, with a track per file for the worker to cut into clips.
+    const session = created()!;
+    expect(session.campaignId).toBe(CAMPAIGN);
+    expect(session.tracks.map((track) => track.userId)).toEqual([DM, PLAYER]);
+    expect(session.tracks.map((track) => track.segmentId)).toEqual(["track-01", "track-02"]);
+    expect(session.tracks[0]!.audioObjectKey).toMatch(/\.flac$/);
+    expect(session.tracks[1]!.audioObjectKey).toMatch(/\.ogg$/);
+    // Each track's object key is the one its audio was streamed to.
     expect([...storage.received.keys()]).toEqual(
-      segments.map((segment) => `audio/${sessionId.id}/${segment.segmentId}/${segment.audioFile}`),
+      session.tracks.map((track) => track.audioObjectKey),
     );
-    expect(worker.beginSessionShutdown).toHaveBeenCalledTimes(1);
-    expect(worker.completeUploadedAudioSegment).toHaveBeenCalledTimes(2);
-    expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(1);
   });
 
-  it("dates the session and every recording from when it was played", async () => {
+  it("starts the session when it was played, not when it was uploaded", async () => {
     await upload(DM, TRACKS);
 
-    expect(worker.startRecordingSession).toHaveBeenCalledWith(
-      expect.objectContaining({ startedAt: new Date(PLAYED_AT) }),
-    );
-    const timestamps = worker.registerAudioSegment.mock.calls.map(
-      (call) => ((call as unknown[])[2] as { timestamp: string }).timestamp,
-    );
-    expect(timestamps).toEqual([PLAYED_AT, PLAYED_AT]);
+    // Every track, and every clip the worker cuts from it, is dated from
+    // this start (tracks.db.test.ts, split-track.test.ts).
+    expect(created()!.startedAt).toEqual(new Date(PLAYED_AT));
   });
 
   it.each([
@@ -163,7 +156,7 @@ describe("ingest action (a file per player)", () => {
       data: { message: "Choose when the session was played." },
     });
     expect(storage.uploadStream).not.toHaveBeenCalled();
-    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
   });
 
   it("starts storing the first file before the rest of the form has arrived", async () => {
@@ -243,7 +236,7 @@ describe("ingest action (a file per player)", () => {
     ).rejects.toBe(cause);
     // The second upload saw the failure (a real upload aborts on it).
     await expect(uploads[1]!.value).rejects.toBe(cause);
-    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
     const keys = storage.uploadStream.mock.calls.map((call) => (call as unknown[])[0]);
     expect(keys).toHaveLength(2);
     expect(storage.deleteObjects).toHaveBeenCalledWith(keys);
@@ -286,19 +279,19 @@ describe("ingest action (a file per player)", () => {
   });
 
   it("turns down more recordings than Libby takes, rather than dropping some", async () => {
-    const tracks = Array.from({ length: 51 }, (_, index) => ({
+    const files = Array.from({ length: 51 }, (_, index) => ({
       userId: PLAYER,
       name: `${index}.ogg`,
       audio: "audio",
     }));
-    const result = await upload(PLAYER, tracks);
+    const result = await upload(PLAYER, files);
 
     expect(result).toMatchObject({
       kind: "fail",
       status: 400,
       data: { message: "Libby can take up to 50 recordings in one upload." },
     });
-    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
     // Whatever was stored before Libby saw the 51st file is removed.
     const removed = storage.deleteObjects.mock.calls.flat(2);
     expect(removed).toEqual(expect.arrayContaining([...storage.received.keys()]));
@@ -324,16 +317,13 @@ describe("ingest action (a file per player)", () => {
     expect(result).toMatchObject({ kind: "fail", status: 400, data: { message: /couldn't read/ } });
   });
 
-  it.each(["startRecordingSession", "registerAudioSegment"] as const)(
-    "removes the stored audio when %s fails",
-    async (step) => {
-      worker[step].mockRejectedValueOnce(new Error("database down"));
+  it("removes the stored audio when the session can't be saved", async () => {
+    db.createTrackUploadSession.mockRejectedValueOnce(new Error("database down"));
 
-      await expect(upload(DM, TRACKS)).rejects.toThrow("database down");
-      expect(storage.deleteObjects).toHaveBeenCalledWith([...storage.received.keys()]);
-      expect(storage.received.size).toBe(2);
-    },
-  );
+    await expect(upload(DM, TRACKS)).rejects.toThrow("database down");
+    expect(storage.deleteObjects).toHaveBeenCalledWith([...storage.received.keys()]);
+    expect(storage.received.size).toBe(2);
+  });
 
   it.each([
     ["an unsupported file", [{ userId: DM, name: "notes.txt", audio: "hello" }], /not a supported/],
@@ -347,7 +337,7 @@ describe("ingest action (a file per player)", () => {
     const result = await upload(DM, [TRACKS[0]!, ...bad, TRACKS[1]!]);
 
     expect(result).toMatchObject({ kind: "fail", status: 400, data: { message } });
-    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
     const kept = [...storage.received.keys()];
     expect(storage.deleteObjects).toHaveBeenCalledWith(kept);
     // Libby stopped at the problem: the recording after it was never stored.
@@ -357,7 +347,7 @@ describe("ingest action (a file per player)", () => {
   it("turns down a form with no recordings", async () => {
     const result = await upload(DM, []);
     expect(result).toMatchObject({ kind: "fail", status: 400 });
-    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
   });
 
   it.each([OUTSIDER, REMOVED])("refuses %s, who is not in the campaign", async (user) => {

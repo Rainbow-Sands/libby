@@ -24,6 +24,7 @@ import {
   failProcessingRun,
   recordProcessingRunError,
   failSpeakerDetection,
+  failTrackSplit,
   getSpeakerDetectionTarget,
   waitSpeakerDetection,
   failSegmentTranscription,
@@ -54,6 +55,7 @@ import {
   type SessionArtifactKind,
   type SessionLedger,
   type SegmentForTranscription,
+  type SplitTrackJob,
   type Transcript,
   type TranscribeSegmentJob,
   type UpdateCampaignWorldJob,
@@ -69,6 +71,7 @@ import {
   sweepOrphanedObjects,
 } from "@rainbot/storage";
 import { detectSpeakers } from "./detect-speakers.ts";
+import { splitTrack } from "./split-track.ts";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
@@ -96,6 +99,8 @@ import {
 
 const PROCESSING_CONCURRENCY = positiveInteger("PROCESSING_CONCURRENCY", 2);
 const TRANSCRIPTION_CONCURRENCY = positiveInteger("TRANSCRIPTION_CONCURRENCY", 4);
+// Per-player tracks split at once; each runs ffmpeg over a whole recording.
+const TRACK_SPLIT_CONCURRENCY = 2;
 
 function positiveInteger(name: string, fallback: number): number {
   const value = process.env[name];
@@ -829,6 +834,30 @@ export async function detectSpeakersOne(
   }
 }
 
+export const TRACK_SPLIT_EXHAUSTED =
+  "Libby couldn't cut this recording into lines, so it is missing from the transcript.";
+// What a track ffmpeg can't read stores as its error; ffmpeg's own words go
+// to the log only.
+export const TRACK_SPLIT_UNREADABLE =
+  "Libby couldn't read this recording, so it is missing from the transcript.";
+
+// Cuts a per-player track into speech clips. A track ffmpeg can't read is a
+// gap at once; anything else goes back to pg-boss to retry, and a track that
+// never splits becomes a gap from the dead letter queue.
+export async function splitTrackOne(job: SplitTrackJob, signal?: AbortSignal): Promise<void> {
+  try {
+    await splitTrack(job, signal);
+  } catch (error) {
+    const failure = asError(error);
+    if (failure instanceof UnrecoverableTaskError) {
+      console.error(`[tracks] session ${job.sessionId} track ${job.segmentId} failed:`, failure);
+      await failTrackSplit(job, TRACK_SPLIT_UNREADABLE);
+      return;
+    }
+    throw failure;
+  }
+}
+
 // How long a shutdown lets running handlers finish before it releases them.
 // docker-compose.yml gives the worker 30 seconds before it is killed.
 export const SHUTDOWN_DRAIN_MS = 15_000;
@@ -901,6 +930,15 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
       );
     },
   );
+  // ffmpeg reads a whole track at a time.
+  await boss.work<SplitTrackJob>(
+    JOB_QUEUES.splitTrack,
+    { localConcurrency: TRACK_SPLIT_CONCURRENCY },
+    async ([job]) => {
+      if (!job) return;
+      await active.run(JOB_QUEUES.splitTrack, job, () => splitTrackOne(job.data, job.signal));
+    },
+  );
   await boss.work<BackfillCampaignRecapsJob>(JOB_QUEUES.backfillCampaignRecaps, async ([job]) => {
     if (job)
       await active.run(JOB_QUEUES.backfillCampaignRecaps, job, () =>
@@ -935,6 +973,12 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     if (!job) return;
     await active.run(JOB_QUEUES.detectSpeakersDead, job, () =>
       failSpeakerDetection(job.data.sessionId, job.data.runId, SPEAKER_DETECTION_EXHAUSTED),
+    );
+  });
+  await boss.work<SplitTrackJob>(JOB_QUEUES.splitTrackDead, async ([job]) => {
+    if (!job) return;
+    await active.run(JOB_QUEUES.splitTrackDead, job, () =>
+      failTrackSplit(job.data, TRACK_SPLIT_EXHAUSTED),
     );
   });
   await boss.work<AdvanceProcessingRunJob>(JOB_QUEUES.advanceProcessingRunDead, async ([job]) => {

@@ -14,6 +14,8 @@ export const JOB_QUEUES = {
   linkCampaignRecaps: "link-campaign-recaps",
   detectSpeakers: "detect-speakers",
   detectSpeakersDead: "detect-speakers-dead",
+  splitTrack: "split-track",
+  splitTrackDead: "split-track-dead",
 } as const;
 
 export interface DetectSpeakersJob {
@@ -22,6 +24,13 @@ export interface DetectSpeakersJob {
   // How many times in a row this work was held for a slow provider (see the
   // worker's outage.ts, slowHold). Absent when it was not.
   slowHolds?: number;
+}
+
+// One uploaded per-player track to cut into speech clips.
+export interface SplitTrackJob {
+  sessionId: string;
+  runId: string;
+  segmentId: string;
 }
 
 export interface TranscribeSegmentJob {
@@ -159,6 +168,18 @@ const DETECT_SPEAKERS_QUEUE_OPTIONS = {
   notify: true,
 } as const satisfies QueueDefinition;
 
+// Splitting a track reads the whole file with ffmpeg, which takes a while on
+// a long session; a failure that persists is a gap, not a lost session.
+const SPLIT_TRACK_QUEUE_OPTIONS = {
+  retryLimit: 3,
+  retryDelay: 30,
+  retryBackoff: true,
+  expireInSeconds: 6 * 60 * 60,
+  heartbeatSeconds: 60,
+  deadLetter: JOB_QUEUES.splitTrackDead,
+  notify: true,
+} as const satisfies QueueDefinition;
+
 type QueueDefinition = Omit<Queue, "name" | "policy" | "partition">;
 
 let boss: PgBoss | null = null;
@@ -181,6 +202,8 @@ async function ensureQueues(instance: PgBoss): Promise<void> {
   await ensureQueue(instance, JOB_QUEUES.advanceProcessingRunDead);
   await ensureQueue(instance, JOB_QUEUES.detectSpeakersDead);
   await ensureQueue(instance, JOB_QUEUES.detectSpeakers, DETECT_SPEAKERS_QUEUE_OPTIONS, workerMode);
+  await ensureQueue(instance, JOB_QUEUES.splitTrackDead);
+  await ensureQueue(instance, JOB_QUEUES.splitTrack, SPLIT_TRACK_QUEUE_OPTIONS, workerMode);
   await ensureQueue(
     instance,
     JOB_QUEUES.transcribeSegment,
@@ -330,12 +353,15 @@ export interface RunJobs {
   live: number;
 }
 
-// The queues that work a run past speaker detection: its advance and clip jobs.
+// The queues that work a run past speaker detection: its advance and clip
+// jobs, and the splitting of per-player tracks into clips.
 export const RUN_JOB_QUEUES = [
   JOB_QUEUES.advanceProcessingRun,
   JOB_QUEUES.advanceProcessingRunDead,
   JOB_QUEUES.transcribeSegment,
   JOB_QUEUES.transcribeSegmentDead,
+  JOB_QUEUES.splitTrack,
+  JOB_QUEUES.splitTrackDead,
 ] as const;
 
 // The queues that work a room recording's speaker detection.
@@ -497,6 +523,11 @@ export async function enqueueJobs(
 ): Promise<void>;
 export async function enqueueJobs(
   tx: DrizzleTransactionLike,
+  name: typeof JOB_QUEUES.splitTrack,
+  jobs: { id: string; data: SplitTrackJob }[],
+): Promise<void>;
+export async function enqueueJobs(
+  tx: DrizzleTransactionLike,
   name: string,
   jobs: { id: string; data: object }[],
 ): Promise<void> {
@@ -618,6 +649,37 @@ export async function enqueueMissingSpeakerDetectionJobs(
     { db },
   );
   return missing.map((run) => run.runId);
+}
+
+// Tracks still waiting to be split whose job was lost (say, deleted by hand),
+// so a restart puts them back.
+export async function enqueueMissingTrackSplitJobs(
+  tx: DrizzleTransactionLike,
+  tracks: SplitTrackJob[],
+): Promise<void> {
+  if (tracks.length === 0) return;
+  const instance = await startJobQueue();
+  const db = fromDrizzle(tx, sql);
+  const result = await db.executeSql(
+    `SELECT DISTINCT data->>'runId' AS "runId", data->>'segmentId' AS "segmentId"
+     FROM ${PG_BOSS_SCHEMA}.job
+     WHERE name = ANY($1::text[])
+       AND state < '${LIVE_JOB_STATE_BOUND}'
+       AND data->>'runId' = ANY($2::text[])`,
+    [[JOB_QUEUES.splitTrack, JOB_QUEUES.splitTrackDead], tracks.map((track) => track.runId)],
+  );
+  const live = new Set(
+    (result.rows as { runId: string; segmentId: string }[]).map(
+      (row) => `${row.runId}/${row.segmentId}`,
+    ),
+  );
+  const missing = tracks.filter((track) => !live.has(`${track.runId}/${track.segmentId}`));
+  if (missing.length === 0) return;
+  await instance.insert(
+    JOB_QUEUES.splitTrack,
+    missing.map((track) => ({ id: randomUUID(), data: track })),
+    { db },
+  );
 }
 
 export interface ActiveJob {

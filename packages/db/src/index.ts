@@ -24,6 +24,7 @@ export {
   type ActiveJob,
   type AdvanceProcessingRunJob,
   type DetectSpeakersJob,
+  type SplitTrackJob,
   type BackfillCampaignRecapsJob,
   type TranscribeSegmentJob,
   type LinkCampaignRecapsJob,
@@ -562,6 +563,16 @@ export {
   type SpeakerChoice,
   type SpeakerDetectionTarget,
 } from "./speakers.ts";
+export {
+  completeTrackSplit,
+  createTrackUploadSession,
+  failTrackSplit,
+  getTrackSplitTarget,
+  type CreateTrackUploadInput,
+  type TrackClip,
+  type TrackSplitTarget,
+  type UploadedTrack,
+} from "./tracks.ts";
 export {
   SPEAKER_LABEL_PREFIX,
   VOICE_MATCH_THRESHOLD,

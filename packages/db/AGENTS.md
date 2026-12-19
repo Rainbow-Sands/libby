@@ -28,6 +28,13 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   Who's who names, remembered voices, and re-aggregating with new names.
   `speaker-turns.ts` holds the pure parts (clip planning, samples, voice
   matching, putting names on clips).
+- `tracks.ts` — per-player ("tracks") uploads: the session, a segment per
+  track and its `split-track` job in one transaction. A track waiting to be
+  cut into clips has audio `recording`, which holds the barrier;
+  `completeTrackSplit` swaps it (`discarded`) for its clips and their
+  transcription jobs, and `failTrackSplit` makes it a gap. Startup
+  reconciliation and `restartStuckRun` queue a waiting track's split again
+  rather than writing it off.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
 - `session-deletion.ts` — `deleteSession`, the one way a session is deleted
   (campaign DM or admin, from the session page). A session in the world can

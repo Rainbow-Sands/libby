@@ -22,6 +22,16 @@ conventions.
   the run fails. AI settings problems and outages hold it like a run stage
   (`waitSpeakerDetection`, waiting as `diarization_*`). The queue is
   reconciled at startup like run jobs.
+- `split-track.ts` — the `split-track` job for each track of a per-player
+  upload: ffmpeg converts it to 16 kHz WAV, `silencedetect` finds where the
+  player speaks (`silence.ts`), and it is cut with the room recording's clip
+  rules into Opus clips, each dated by where its audio starts in the track,
+  so players' lines interleave in the order said (Whisper given a whole
+  track joins lines across long silences and dates them by the first).
+  Spans down to 0.15 s are kept, since a track is silent between lines and
+  a dice roll's "10." is that short. Two at a time; 3 attempts, then the
+  track is a gap. `clip-audio.ts` holds the ffmpeg steps it shares with
+  speaker detection.
 - `diarization.ts` — posts the WAV to each route `diarizationEndpoints`
   lists until one exists (404/405 moves on): audio.cpp's
   `<base URL>/batches/transcriptions`, the same through llama-swap's

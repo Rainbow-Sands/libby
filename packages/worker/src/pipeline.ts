@@ -111,30 +111,6 @@ export async function completeAudioSegment(
   await unlink(localPath).catch(() => undefined);
 }
 
-// For a clip that went straight to the audio bucket as it arrived, such as a
-// per-player upload streamed from the web request: only the row moves on.
-export async function completeUploadedAudioSegment(
-  sessionId: string,
-  runId: string,
-  ref: SegmentRef,
-  { retryDelaysMs = CLIP_RETRY_DELAYS_MS }: ClipRetryOptions = {},
-): Promise<void> {
-  try {
-    await withRetry(
-      () => markSegmentReady(sessionId, runId, ref.segmentId, ref.endedAt),
-      retryDelaysMs,
-    );
-  } catch (error) {
-    const message = error instanceof Error ? error.stack || error.message : String(error);
-    await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message, ref.endedAt).catch(
-      (markError: unknown) => {
-        console.error(`[pipeline] could not mark segment ${ref.segmentId} failed:`, markError);
-      },
-    );
-    throw error;
-  }
-}
-
 export async function discardAudioSegment(
   sessionId: string,
   runId: string,
