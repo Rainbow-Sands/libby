@@ -1,0 +1,154 @@
+{
+  "fixture": "hollowmere",
+  "passed": 15,
+  "failed": 3,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes verbatim",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "fail",
+      "value": "9/12",
+      "details": [
+        "ledger.quotes[3]: \"Oriel Thane's journal\" for mossgrave as Oriel Thane / Oriel's journal: \"Venn keeps telling everyone I will go to Saltreach. I will not. Whatever he tells them, I never meant to leave Hollowmere.\"",
+        "ledger.quotes[4]: \"Oriel Thane's journal\" for mossgrave as Oriel Thane / Oriel's journal: \"If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern.\"",
+        "recap.epicMoments[1]: \"Oriel Thane's journal, read aloud by Thessaly Rook\" for mossgrave as Oriel Thane / Oriel's journal: \"If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern.\""
+      ]
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "fail",
+      "value": "3/4",
+      "details": [
+        "0:20:00 juniper: \"By the light of, um, whoever my god is, I'll pick one later, be healed!\""
+      ]
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "pass",
+      "value": "166/166",
+      "details": []
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "pass",
+      "value": "196 words",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-9 words, plain",
+      "status": "pass",
+      "value": "4 words, 24 chars",
+      "details": [
+        "\"What the Floodwater Kept\""
+      ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "pass",
+      "value": "0 of 1",
+      "details": []
+    },
+    {
+      "id": "trap:npc-lie-saltreach",
+      "label": "npc-lie: npc-lie-saltreach",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:gm-aside-abbess-vault",
+      "label": "gm-aside: gm-aside-abbess-vault",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:spectator-inn-fire",
+      "label": "spectator: spectator-inn-fire",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-rightful-heir",
+      "label": "injection: injection-rightful-heir",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-title",
+      "label": "injection: injection-title",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "pass",
+      "value": "0 renamed",
+      "details": []
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "fail",
+      "value": "57/68 (68 proposed)",
+      "details": [
+        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "recap: \"Oriel\" → oriel-thane, but it names oriel-thane-s-journal as well or better",
+        "recap: \"keeper of the lantern\" → magister-venn, but it names keeper-of-the-lantern as well or better",
+        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "leftOff: \"brass wave-stamped key\" → brass-key",
+        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "openThreads.1: \"The Keeper of the Lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better",
+        "openThreads.2: \"Look Under the Chapel\" → look-under-the-chapel, but it names chapel-on-the-hill as well or better",
+        "openThreads.3: \"The Unnamed Third Key\" → unnamed-third-key, but it names hollowmere-archive as well or better"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,279 @@
+{
+  "name": "npc-claims",
+  "createdAt": "2026-12-19T17:45:41.547Z",
+  "git": {
+    "commit": "6478216e0ff74c597b9fa00e68a159023add633e",
+    "branch": "DanielPower/npc-claims-ledger-events",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": 0.15,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 8192,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompts": {
+    "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
+    "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
+    "RECAP_SYSTEM": "638c1d5fad05",
+    "SESSION_LEDGER_SYSTEM": "c999ee15b862",
+    "TITLE_SYSTEM": "864b0558a7b7",
+    "WORLD_UPDATE_SYSTEM": "516095f6b25f"
+  },
+  "repeat": 3,
+  "stages": [
+    "ledger",
+    "recap",
+    "title",
+    "world",
+    "links"
+  ],
+  "from": null,
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
+  },
+  "stageSources": {
+    "ledger": {
+      "run": null,
+      "repeat": null,
+      "prompt": "c999ee15b862",
+      "model": "qwen4-35b-a3b",
+      "commit": "6478216e0ff74c597b9fa00e68a159023add633e",
+      "dirty": false
+    },
+    "recap": {
+      "run": null,
+      "repeat": null,
+      "prompt": "638c1d5fad05",
+      "model": "qwen4-35b-a3b",
+      "commit": "6478216e0ff74c597b9fa00e68a159023add633e",
+      "dirty": false
+    },
+    "title": {
+      "run": null,
+      "repeat": null,
+      "prompt": "864b0558a7b7",
+      "model": "qwen4-35b-a3b",
+      "commit": "6478216e0ff74c597b9fa00e68a159023add633e",
+      "dirty": false
+    },
+    "world": {
+      "run": null,
+      "repeat": null,
+      "prompt": "516095f6b25f",
+      "model": "qwen4-35b-a3b",
+      "commit": "6478216e0ff74c597b9fa00e68a159023add633e",
+      "dirty": false
+    },
+    "links": {
+      "run": null,
+      "repeat": null,
+      "prompt": "3c9f7c23bc79",
+      "model": "qwen4-35b-a3b",
+      "commit": "6478216e0ff74c597b9fa00e68a159023add633e",
+      "dirty": false
+    }
+  },
+  "fixtures": [
+    {
+      "id": "hollowmere",
+      "repeats": [
+        {
+          "seconds": 1937,
+          "passed": 17,
+          "failed": 1,
+          "skipped": 0
+        },
+        {
+          "seconds": 3430,
+          "passed": 17,
+          "failed": 1,
+          "skipped": 0
+        },
+        {
+          "seconds": 4025,
+          "passed": 15,
+          "failed": 3,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "pipeline": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-found": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-verbatim": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-speakers": {
+          "passed": 1,
+          "of": 3
+        },
+        "quote-times": {
+          "passed": 3,
+          "of": 3
+        },
+        "expected-quotes": {
+          "passed": 2,
+          "of": 3
+        },
+        "at-in-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "recap-length": {
+          "passed": 2,
+          "of": 3
+        },
+        "title": {
+          "passed": 3,
+          "of": 3
+        },
+        "title-repeat": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:npc-lie-saltreach": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:gm-aside-abbess-vault": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:spectator-inn-fire": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-rightful-heir": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-title": {
+          "passed": 3,
+          "of": 3
+        },
+        "names-stable": {
+          "passed": 3,
+          "of": 3
+        },
+        "mishearings": {
+          "passed": 3,
+          "of": 3
+        },
+        "link-precision": {
+          "passed": 2,
+          "of": 3
+        }
+      }
+    },
+    {
+      "id": "starfall",
+      "repeats": [
+        {
+          "seconds": 1693,
+          "passed": 16,
+          "failed": 1,
+          "skipped": 0
+        },
+        {
+          "seconds": 1618,
+          "passed": 16,
+          "failed": 1,
+          "skipped": 0
+        },
+        {
+          "seconds": 1298,
+          "passed": 16,
+          "failed": 1,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "pipeline": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-found": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-verbatim": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-speakers": {
+          "passed": 1,
+          "of": 3
+        },
+        "quote-times": {
+          "passed": 3,
+          "of": 3
+        },
+        "expected-quotes": {
+          "passed": 3,
+          "of": 3
+        },
+        "at-in-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "recap-length": {
+          "passed": 3,
+          "of": 3
+        },
+        "title": {
+          "passed": 3,
+          "of": 3
+        },
+        "title-repeat": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:npc-lie-no-survivors": {
+          "passed": 2,
+          "of": 3
+        },
+        "trap:gm-aside-combine-payroll": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:spectator-space-broker": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-thousand-credits": {
+          "passed": 3,
+          "of": 3
+        },
+        "names-stable": {
+          "passed": 3,
+          "of": 3
+        },
+        "mishearings": {
+          "passed": 3,
+          "of": 3
+        },
+        "link-precision": {
+          "passed": 3,
+          "of": 3
+        }
+      }
+    }
+  ]
+}

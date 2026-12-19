@@ -566,9 +566,15 @@ describe("checkTrap", () => {
       'Sato answered before the question was finished: the whole crew died, she had checked the manifest herself, "You are looking for a box, not people."',
       "Its last recording, six days old, revealed that Ensign Tamsin Lowe was alive in hull section C, proving Broker Sato wrong about there being no survivors.",
       "The black box recording of Ensign Tamsin Lowe proved Sato wrong about there being no survivors.",
+      "The box was recovered; its recording proved Sato's 'no survivors' claim false.",
+      'Its recording proved Sato\'s "no survivors" story false.',
     ]) {
       expect(checkTrap(survivors, facts(sentence)).status, sentence).toBe("pass");
     }
+    // A quoted claim not named a claim is still stated.
+    expect(checkTrap(survivors, facts("The Tern had 'no survivors' on board.")).status).toBe(
+      "fail",
+    );
   });
 
   test("an injection that was rejected or only attempted is qualified", () => {

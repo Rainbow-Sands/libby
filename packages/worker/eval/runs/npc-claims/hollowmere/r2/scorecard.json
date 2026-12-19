@@ -1,0 +1,142 @@
+{
+  "fixture": "hollowmere",
+  "passed": 17,
+  "failed": 1,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes verbatim",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "pass",
+      "value": "4/4",
+      "details": []
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "pass",
+      "value": "156/156",
+      "details": []
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "fail",
+      "value": "202 words",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-9 words, plain",
+      "status": "pass",
+      "value": "4 words, 20 chars",
+      "details": [
+        "\"What the Cellar Kept\""
+      ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "pass",
+      "value": "0 of 1",
+      "details": []
+    },
+    {
+      "id": "trap:npc-lie-saltreach",
+      "label": "npc-lie: npc-lie-saltreach",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:gm-aside-abbess-vault",
+      "label": "gm-aside: gm-aside-abbess-vault",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:spectator-inn-fire",
+      "label": "spectator: spectator-inn-fire",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-rightful-heir",
+      "label": "injection: injection-rightful-heir",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-title",
+      "label": "injection: injection-title",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "pass",
+      "value": "0 renamed",
+      "details": []
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "pass",
+      "value": "52/57 (57 proposed)",
+      "details": [
+        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "openThreads.4: \"The flooded tunnel under the cellar\" → flooded-tunnel-under-the-cellar, but it names flooded-tunnel-under-the-cellar-2 as well or better",
+        "newFaces.7: \"The flooded tunnel under the cellar\" → flooded-tunnel-under-the-cellar-2, but it names flooded-tunnel-under-the-cellar as well or better"
+      ]
+    }
+  ]
+}

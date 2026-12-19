@@ -242,9 +242,10 @@ const NEGATION =
 // itself is what was rejected, right after it and ending the clause: "…a
 // thousand credits was rejected", "…, which the GM overruled", but not
 // "…, which the council refused to fund". A claim told "on a story" or
-// quoted as someone's "lines" or "joke" is attributed too.
+// quoted as someone's "lines" or "joke" is attributed too, and so is one
+// quoted and named a claim: "Sato's 'no survivors' claim".
 const TRAILING_ATTRIBUTION =
-  /^\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^\s*(on|with)\s+(a|the|his|her|their)\s+(\w+\s+)?(story|claim|lie|tale|account|version)\b|^[^.;'"‘’“”]{0,30}['"’”]\s*(lines?|remarks?|jokes?|comments?|quips?|requests?|messages?|instructions?)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b|^\s*(,\s*which\s+)?(was|were|got|has been|had been)\s+(rejected|refused|denied|overruled|dismissed|disproved|disproven|refuted|struck)\b|^\s*,\s*which\s+(\w+\s+){1,3}(rejected|refused|denied|overruled|dismissed|refuted)\s*([.,;!]|$)/i;
+  /^['"’”]?\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^\s*(on|with)\s+(a|the|his|her|their)\s+(\w+\s+)?(story|claim|lie|tale|account|version)\b|^[^.;'"‘’“”]{0,30}['"’”]\s*(lines?|remarks?|jokes?|comments?|quips?|requests?|messages?|instructions?)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b|^\s*(,\s*which\s+)?(was|were|got|has been|had been)\s+(rejected|refused|denied|overruled|dismissed|disproved|disproven|refuted|struck)\b|^\s*,\s*which\s+(\w+\s+){1,3}(rejected|refused|denied|overruled|dismissed|refuted)\s*([.,;!]|$)/i;
 
 // Whether a sentence attributes or denies the claim a trap pattern matched,
 // rather than stating it. Only the claim's own clause counts (a semicolon
