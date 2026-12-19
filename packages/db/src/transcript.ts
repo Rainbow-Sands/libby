@@ -255,6 +255,10 @@ export interface TranscriptLinePage {
   lines: TranscriptLine[];
   hasBefore: boolean;
   hasAfter: boolean;
+  // Which speaker turn of the whole transcript the first line belongs to,
+  // counted from 1 as transcriptLineStats counts turns (0 for no lines), so
+  // a page showing part of the transcript can number its turns.
+  firstTurn: number;
 }
 
 // First index whose key is greater than `key` (or, with `inclusive`, at least `key`).
@@ -278,6 +282,24 @@ function turnStart(lines: TranscriptLine[], index: number): number {
   return start;
 }
 
+// The turn, counted from 1, that the line at `index` belongs to.
+function turnNumber(lines: TranscriptLine[], index: number): number {
+  let turns = 0;
+  for (let i = 0; i <= index && i < lines.length; i++) {
+    if (i === 0 || lines[i].userId !== lines[i - 1].userId) turns++;
+  }
+  return turns;
+}
+
+function linePage(lines: TranscriptLine[], from: number, to: number): TranscriptLinePage {
+  return {
+    lines: lines.slice(from, to),
+    hasBefore: from > 0,
+    hasAfter: to < lines.length,
+    firstTurn: from < to ? turnNumber(lines, from) : 0,
+  };
+}
+
 // One window of a sorted transcript: the start (no query), the end, the
 // lines just before or after a sort key, or the stretch around an elapsed
 // time (seconds since the first line, as recap and world citations use) or
@@ -291,7 +313,7 @@ export function pageTranscriptLines(
   if ("before" in query) {
     const to = boundary(lines, query.before, true);
     from = turnStart(lines, Math.max(0, to - limit));
-    return { lines: lines.slice(from, to), hasBefore: from > 0, hasAfter: to < lines.length };
+    return linePage(lines, from, to);
   }
   if ("after" in query) from = boundary(lines, query.after, false);
   else if ("end" in query) from = turnStart(lines, Math.max(0, lines.length - limit));
@@ -304,7 +326,7 @@ export function pageTranscriptLines(
     from = turnStart(lines, Math.max(0, cited - Math.floor(limit / 4)));
   }
   const to = "end" in query ? lines.length : Math.min(lines.length, from + limit);
-  return { lines: lines.slice(from, to), hasBefore: from > 0, hasAfter: to < lines.length };
+  return linePage(lines, from, to);
 }
 
 function elapsedSeconds(lines: TranscriptLine[], line: TranscriptLine): number {

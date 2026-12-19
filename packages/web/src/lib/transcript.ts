@@ -18,6 +18,8 @@ export interface TranscriptLinesResponse {
   lines: TranscriptLine[];
   hasBefore: boolean;
   hasAfter: boolean;
+  // The turn of the whole transcript the first line belongs to, from 1.
+  firstTurn: number;
   stats: TranscriptStats;
   // The first line of the whole session; citations count seconds from it.
   startedAt: string | null;

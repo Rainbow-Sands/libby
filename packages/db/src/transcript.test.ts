@@ -166,6 +166,25 @@ describe("pageTranscriptLines", () => {
     expect(page).toMatchObject({ hasBefore: true, hasAfter: true });
   });
 
+  it("numbers the turn the first line belongs to", () => {
+    // Lines 0-1 are turn 1, 2-4 turn 2, 5 turn 3, 6-9 turn 4.
+    const speakers = ["a", "a", "b", "b", "b", "a", "b", "b", "b", "b"];
+    const turns = lines.map((line, index) => ({ ...line, userId: speakers[index] }));
+    expect(pageTranscriptLines(turns, {}, 3).firstTurn).toBe(1);
+    expect(pageTranscriptLines(turns, { end: true }, 3).firstTurn).toBe(4);
+    expect(pageTranscriptLines(turns, { after: transcriptLineKey(turns[2]) }, 3).firstTurn).toBe(2);
+    expect(pageTranscriptLines(turns, { around: transcriptLineKey(turns[5]) }, 3).firstTurn).toBe(
+      3,
+    );
+    expect(pageTranscriptLines(turns, { around: transcriptLineKey(turns[6]) }, 8).firstTurn).toBe(
+      2,
+    );
+    expect(pageTranscriptLines(turns, { after: transcriptLineKey(turns[9]) }, 3)).toMatchObject({
+      lines: [],
+      firstTurn: 0,
+    });
+  });
+
   it("opens around a line's key", () => {
     const page = pageTranscriptLines(lines, { around: transcriptLineKey(lines[6]) }, 4);
     expect(texts(page)).toEqual(["line 5", "line 6", "line 7", "line 8"]);

@@ -71,10 +71,12 @@
     keys: string[];
   }
 
+  // A turn's row carries the recap's epic moments placed just before it, so
+  // the list's items are exactly the session's turns, numbered for screen
+  // readers even when only some are on the page.
   type Row =
-    | { kind: "turn"; id: string; turn: Turn }
-    | { kind: "divider"; id: string; label: string }
-    | { kind: "moment"; id: string; text: string };
+    | { kind: "turn"; id: string; turn: Turn; number: number; moments: string[] }
+    | { kind: "divider"; id: string; label: string };
 
   interface Marker {
     kind: "Thread" | "Loot" | "Epic" | "Ruling";
@@ -90,6 +92,16 @@
   // A divider marks each half hour of a finished session.
   const DIVIDER_SECONDS = 30 * 60;
   const SEARCH_DELAY_MS = 250;
+  // A finished transcript keeps at most about this many lines on the page
+  // (three pages): reading on drops whole turns far behind you, and paging
+  // back loads them again, so a four-hour session never holds thousands of
+  // rows. The find bar and citations ask the server, so they reach lines
+  // that aren't on the page.
+  const KEEP_LINES = 450;
+  // Turns dropped are at least this far past the edge of the viewport, well
+  // beyond PRELOAD_MARGIN, so the loading row that replaces them doesn't
+  // load them straight back.
+  const DROP_MARGIN = 1600;
   const SCROLL_KEYS = new Set([
     "ArrowUp",
     "ArrowDown",
@@ -104,6 +116,8 @@
   let lines = $state<TranscriptLine[]>([]);
   let hasBefore = $state(false);
   let hasAfter = $state(false);
+  // Which turn of the whole transcript the first loaded line belongs to.
+  let firstTurn = $state(1);
   let stats = $state<TranscriptStats>({ turns: 0, speakers: [] });
   let startedAt = $state<string | null>(null);
   let durationSeconds = $state(0);
@@ -232,7 +246,7 @@
     pinnedMarker ?? markers.findLastIndex((marker) => marker.seconds < reach),
   );
 
-  // Turns, with half-hour dividers and the recap's epic moments between them.
+  // Turns, with half-hour dividers between them and the recap's epic moments.
   let rows = $derived.by(() => {
     const momentsBefore = new Map<string, string[]>();
     if (!live) {
@@ -255,10 +269,13 @@
           });
         }
       }
-      (momentsBefore.get(turn.id) ?? []).forEach((text, n) => {
-        result.push({ kind: "moment", id: `moment-${turn.id}-${n}`, text });
+      result.push({
+        kind: "turn",
+        id: turn.id,
+        turn,
+        number: firstTurn + index,
+        moments: momentsBefore.get(turn.id) ?? [],
       });
-      result.push({ kind: "turn", id: turn.id, turn });
     });
     return result;
   });
@@ -398,6 +415,56 @@
     }
   }
 
+  // The turn holding keyboard focus, which is never dropped: focus would
+  // fall back to the page.
+  function focusedTurn(): string | null {
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLElement) || !list?.contains(focused)) return null;
+    return focused.closest<HTMLElement>("[data-turn]")?.dataset.turn ?? null;
+  }
+
+  // How many lines of whole turns, from the start (or the end), lie far
+  // enough outside the viewport to drop, up to what the page holds past
+  // KEEP_LINES.
+  function droppable(from: "start" | "end"): { lines: number; turns: number } {
+    const excess = lines.length - KEEP_LINES;
+    const dropped = { lines: 0, turns: 0 };
+    if (live || excess <= 0) return dropped;
+    const focused = focusedTurn();
+    for (const turn of from === "start" ? turns : turns.toReversed()) {
+      if (dropped.lines + turn.keys.length > excess || turn.id === focused) break;
+      const box = turnElement(turn.id)?.getBoundingClientRect();
+      if (!box) break;
+      const away =
+        from === "start"
+          ? box.bottom < -DROP_MARGIN
+          : box.top > window.innerHeight + DROP_MARGIN;
+      if (!away) break;
+      dropped.lines += turn.keys.length;
+      dropped.turns++;
+    }
+    return dropped;
+  }
+
+  // Read on and the turns far above go; the loading row takes their place
+  // and pages them back in if you scroll up.
+  async function dropAbove() {
+    const dropped = droppable("start");
+    if (dropped.lines === 0) return;
+    await keepPosition(() => {
+      lines = lines.slice(dropped.lines);
+      firstTurn += dropped.turns;
+      hasBefore = true;
+    });
+  }
+
+  function dropBelow() {
+    const dropped = droppable("end");
+    if (dropped.lines === 0) return;
+    lines = lines.slice(0, lines.length - dropped.lines);
+    hasAfter = true;
+  }
+
   function scrollToEnd() {
     const last = list?.lastElementChild;
     last?.scrollIntoView({ block: "end" });
@@ -473,6 +540,7 @@
       const result = await fetchLines(query);
       if (!result || run !== generation) return;
       apply(result);
+      firstTurn = result.firstTurn;
       lines = merge(
         result.lines,
         early.filter(within(result.lines, result.hasBefore, result.hasAfter)),
@@ -506,8 +574,10 @@
       apply(result);
       await keepPosition(() => {
         lines = merge(lines, result.lines);
+        if (result.lines.length > 0) firstTurn = result.firstTurn;
         hasBefore = result.hasBefore;
       });
+      dropBelow();
     } catch (error) {
       console.error(error);
     } finally {
@@ -527,6 +597,7 @@
       lines = merge(lines, result.lines);
       hasAfter = result.hasAfter;
       await tick();
+      await dropAbove();
       updateFollowing();
     } catch (error) {
       console.error(error);
@@ -678,6 +749,28 @@
     return `${(matchIndex + 1).toLocaleString("en-CA")} of ${search.total.toLocaleString("en-CA")}`;
   });
 
+  // Most of a long transcript isn't on the page, where the browser's own
+  // find can't see it, so Ctrl+F (Cmd+F) opens the transcript's find bar,
+  // which searches every line. Pressed again in the bar, or while typing
+  // somewhere else (such as Ask Libby), the browser's find opens as usual.
+  function onFindShortcut(event: KeyboardEvent) {
+    if (!active || !findBar || event.defaultPrevented) return;
+    if (event.key.toLowerCase() !== "f" || event.altKey || event.shiftKey) return;
+    if (!(event.ctrlKey || event.metaKey) || (event.ctrlKey && event.metaKey)) return;
+    const input = findBar.querySelector("input");
+    const focused = document.activeElement;
+    if (!input || focused === input) return;
+    if (
+      focused instanceof HTMLElement &&
+      (focused.isContentEditable || focused.matches("input, textarea, select"))
+    ) {
+      return;
+    }
+    event.preventDefault();
+    input.focus();
+    input.select();
+  }
+
   async function copyLink(turn: Turn) {
     const url = new URL(page.url);
     url.searchParams.set("tab", "transcript");
@@ -721,7 +814,9 @@
     window.addEventListener("wheel", unpin, { passive: true });
     window.addEventListener("touchmove", unpin, { passive: true });
     window.addEventListener("keydown", unpin);
+    window.addEventListener("keydown", onFindShortcut);
     return () => {
+      window.removeEventListener("keydown", onFindShortcut);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
       window.removeEventListener("wheel", unpin);
@@ -853,6 +948,7 @@
             type="search"
             autocomplete="off"
             placeholder="Find in transcript"
+            aria-keyshortcuts="Control+F Meta+F"
             bind:value={findText}
             onkeydown={onFindKey}
           />
@@ -891,13 +987,6 @@
         {#each rows as row (row.id)}
           {#if row.kind === "divider"}
             <li class="divider" aria-hidden="true"><span>{row.label}</span></li>
-          {:else if row.kind === "moment"}
-            <li class="moment">
-              <svg viewBox="0 0 24 24" aria-hidden="true"
-                ><path d="M12 3l2.6 5.5 6 .7-4.4 4.1 1.2 6-5.4-3-5.4 3 1.2-6L3.4 9.2l6-.7z" /></svg
-              >
-              <span><strong>Epic moment:</strong> {row.text}</span>
-            </li>
           {:else}
             {@const turn = row.turn}
             <li
@@ -905,10 +994,27 @@
               data-seconds={Math.floor(turn.seconds)}
               class="turn"
               class:dm={turn.userId === dmUserId}
+              class:with-moment={row.moments.length > 0}
               class:cited={citedTurn === turn.id}
               class:current={currentMatchTurn === turn.id}
               style={`--speaker-hue: ${speakerHue(turn.userId)}`}
+              aria-posinset={live ? undefined : row.number}
+              aria-setsize={live ? undefined : stats.turns}
             >
+              {#if row.moments.length}
+                <div class="moments">
+                  {#each row.moments as moment, index (index)}
+                    <p class="moment">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"
+                        ><path
+                          d="M12 3l2.6 5.5 6 .7-4.4 4.1 1.2 6-5.4-3-5.4 3 1.2-6L3.4 9.2l6-.7z"
+                        /></svg
+                      >
+                      <span><strong>Epic moment:</strong> {moment}</span>
+                    </p>
+                  {/each}
+                </div>
+              {/if}
               {@render when(turn)}
               {#if turn.userId === dmUserId}
                 <div class="narration">
@@ -1273,6 +1379,19 @@
     grid-template-columns: 5.25rem minmax(0, 1fr);
     grid-template-areas: "when text";
   }
+  .turn.with-moment {
+    grid-template-areas:
+      ". moment moment"
+      "when who text";
+  }
+  .turn.dm.with-moment {
+    grid-template-areas:
+      ". moment"
+      "when text";
+  }
+  .moments {
+    grid-area: moment;
+  }
   .turn.cited,
   .turn.current {
     margin: 0 -0.6rem;
@@ -1420,7 +1539,7 @@
     display: flex;
     align-items: flex-start;
     gap: 0.6rem;
-    margin: 0.6rem 0 0.25rem 6.25rem;
+    margin: 0.1rem 0 0.75rem;
     padding: 0.5rem 0.75rem;
     font-size: 0.95rem;
     color: var(--recap);
@@ -1768,14 +1887,22 @@
       grid-template-columns: 4.6rem minmax(0, 1fr);
       grid-template-areas: "when text";
     }
+    .turn.with-moment {
+      grid-template-areas:
+        "moment moment"
+        "when who"
+        "when text";
+    }
+    .turn.dm.with-moment {
+      grid-template-areas:
+        "moment moment"
+        "when text";
+    }
     .who {
       flex-direction: row;
       flex-wrap: wrap;
       align-items: baseline;
       gap: 0.4rem;
-    }
-    .moment {
-      margin-left: 0;
     }
     .listening {
       padding-left: 1rem;

@@ -16,7 +16,15 @@ for workspace-wide conventions.
   live one from `session_segments`. The SSE endpoint `transcript/events`
   streams lines from clips transcribed since the page's cursor, plus status,
   until processing ends. The component does its own scroll anchoring
-  (`keepPosition`) and turns off the browser's while mounted.
+  (`keepPosition`) and turns off the browser's while mounted. A finished
+  transcript keeps about `KEEP_LINES` lines on the page: as pages load,
+  whole turns far outside the viewport (never the one holding focus) are
+  dropped and the loading row pages them back in, so a four-hour session
+  stays a few hundred rows. Rows are its turns, numbered for screen readers
+  with `aria-posinset`/`aria-setsize` from the page's `firstTurn`; epic
+  moments sit inside the turn they precede. Since the browser's find can't
+  see dropped rows, Ctrl/Cmd+F focuses the transcript's find bar (a second
+  press, or one while typing elsewhere, is left to the browser).
 - Transcript layout: elapsed time, character (player beneath), text; the
   campaign DM's turns (`dmUserId`) read as shaded narration. The find bar asks
   `transcript/search?q=` for every matching line in the session and steps
