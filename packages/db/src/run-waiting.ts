@@ -22,7 +22,7 @@ export async function markProcessingRunWaiting(
     .update(processingRuns)
     .set({
       waitingFor: reason,
-      waitingSince: sql`coalesce(${processingRuns.waitingSince}, ${now})`,
+      waitingSince: sql`coalesce(${processingRuns.waitingSince}, ${sql.param(now, processingRuns.waitingSince)})`,
       error: message,
       updatedAt: now,
     })
