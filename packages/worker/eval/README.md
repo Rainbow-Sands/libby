@@ -232,7 +232,10 @@ four-hour soak test voiced: handwritten story beats with random filler (rolls,
 combat rounds, banter) between them, so some exchanges are incoherent, as in a
 long real session. Each line is anchored at its clip's start time in the soak's
 run (a), a spectator and a player without a character were added, and the GM's
-NPC lines are annotated from their "Name says" wording.
+NPC lines are annotated from their "Name says" wording. Three lines were
+reworded so names stay in their event's hour: the table talk that addressed the
+lighthouse keeper by name some ninety times, banter naming her in hour one, and
+the hour-two return to the Drowned Lantern.
 
 ## Checks
 
@@ -270,29 +273,35 @@ A fixture can list key events (`expectations.events`: an NPC introduced, a
 place, an item gained, an event, a quest moved or resolved, a death or a
 quote), each with the minute marker of its line, a piece of that line's text
 (`evidence`, which a fixture test finds) and regular expressions that mark a
-ledger entry or recap sentence as covering it. Some are marked `top`: the
-events of their hour a recap should mention. Patterns should name what is
-particular to the event, since a name that comes back in a later hour would
-count that hour's mention too.
+ledger entry or recap sentence as covering it. Every hour needs at least four
+`top` events (not quotes): the ones its recap paragraph should mention.
+Patterns name what is particular to the event, in a phrase rather than one
+common word, and the script keeps each event's names in its own hour, so a
+random line elsewhere can't stand in for it.
 
 Each event belongs to the hour its marker falls in (a session counts as its
 nearest whole number of hours, the last few minutes going to the last). The
 checks (`src/eval/coverage.ts`):
 
-| Check                                | Passes when                                                                                                                                                                                                                    |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Key events in the ledger, every hour | Every hour has at least 80% of its events in their own ledger section: NPCs and places in `entities`, items in `entities` or `loot`, events, quests and deaths in `events` or `threads`, quotes in `quotes` (80% of the words) |
-| Top events in the recap, every hour  | Every hour has at least half its top events in some recap section (a quote also counts as an epic moment's quote)                                                                                                              |
-| Middle hours keep up in the ledger   | The hours between the first and last have a share no more than 20 points below the first and last hours' pooled share                                                                                                          |
-| Middle hours keep up in the recap    | The same for the recap's top events                                                                                                                                                                                            |
+| Check                                         | Passes when                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Key events in the ledger, every hour          | Every hour has at least 80% of its events in a ledger entry of their own section dated inside the hour, give or take five minutes: NPCs and places in `entities` the session introduces (`firstSeenThisSession`), items in `loot` or such an entity, events, quests and deaths in `events` or `threads`, quotes in `quotes` (80% of the words) |
+| Top events in the recap paragraph, every hour | Every hour has at least half its top events in the recap paragraph itself. Where we left off, open threads, new faces, loot and rulings don't count: they list things whatever hour they came from                                                                                                                                             |
+| Middle hours keep up in the ledger            | The hours between the first and last are no more than 20 points below the first and last hours' pooled share, or less than two events short of it                                                                                                                                                                                              |
+| Middle hours keep up in the recap             | The same for the recap paragraph's top events                                                                                                                                                                                                                                                                                                  |
+
+So an hour whose ledger entries are missing scores nothing, however often
+later entries, whole-session entity notes or the recap's side sections name
+its events. `coverage-ablation.test.ts` holds the checks to that on the
+committed run: removing any one hour's ledger entries fails that hour, and
+blanking the recap paragraph fails every hour.
 
 `scorecard.json` holds the per-event and per-hour results (`coverage`), and
 `summary.md` and the console print an hour-by-hour table pooled over the
-repeats, with "Ledger, anywhere" (a match in any ledger section) beside the
-strict count, then the middle hours against the first and last.
+repeats, then the middle hours against the first and last.
 
 ```sh
-# About 45 minutes a repeat on the shared local model; the later stages are left out.
+# About 30 minutes a repeat on the shared local model; the later stages are left out.
 pnpm --filter @rainbot/worker eval --kind openai-compatible \
   --base-url http://localhost:9292/v1 --model qwen4-35b-a3b \
   --fixtures drowned-bell --stages ledger,recap --name long-session
