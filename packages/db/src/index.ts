@@ -135,6 +135,7 @@ export {
   createRecordingSession,
   finishClosingSession,
   getAudioSegmentsForRecovery,
+  getSegmentAudioStatuses,
   getRecoverableSessionsForGuild,
   hasOpenRecordingForGuild,
   markSegmentDiscarded,

@@ -1,7 +1,7 @@
 import { Events, type Client, type VoiceBasedChannel, type VoiceState } from "discord.js";
 import { EndBehaviorType } from "@discordjs/voice";
 import prism from "prism-media";
-import { mkdirSync, statSync } from "fs";
+import { mkdirSync } from "fs";
 import { rm } from "node:fs/promises";
 import path from "path";
 import { randomUUID } from "node:crypto";
@@ -10,6 +10,7 @@ import { finishActiveActivations, type FinalizableActivation } from "./session-s
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder } from "./clip-encoder.ts";
 import { OpusGapFiller } from "./gap-filler.ts";
 import { joinRecordingVoiceChannel, type RecordingVoiceConnection } from "./voice-connection.ts";
+import { hasMeaningfulAudio, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
 import {
   beginSessionShutdown,
   completeAudioSegment,
@@ -23,25 +24,10 @@ const FRAME_SIZE = 960; // 20ms at 48kHz — Discord's standard Opus frame durat
 // One 20ms frame of silence, substituted for a packet the decoder couldn't
 // parse so a single bad packet doesn't leave an audible gap or resync issue.
 const SILENT_FRAME = Buffer.alloc(FRAME_SIZE * CHANNELS * 2);
-// An Ogg Opus file with only its mandatory header pages (OpusHead/OpusTags)
-// and no real audio is well under this. A stream error that fires almost
-// immediately after an activation starts can leave ffmpeg with ~0 bytes of
-// PCM before its stdin is closed — it still exits 0 and writes a header-only
-// file, which the transcription server then fails to do anything with.
-const MIN_CLIP_BYTES = 1024;
-
 interface ActiveActivation extends Required<FinalizableActivation> {
   // Settles once the clip stops receiving audio, before it is finalized.
   listening: Promise<void>;
   completed: Promise<void>;
-}
-
-export function hasMeaningfulAudio(filePath: string): boolean {
-  try {
-    return statSync(filePath).size >= MIN_CLIP_BYTES;
-  } catch {
-    return false;
-  }
 }
 
 function startActivation(
@@ -218,6 +204,8 @@ export function attachRecordingSession(
   // not finished uploading yet.
   const listening = new Map<string, ActiveActivation>();
   const activeActivations = new Set<ActiveActivation>();
+  // Segments whose clip is still being recorded, encoded or uploaded.
+  const pendingSegments = new Set<string>();
   const registrations = new Set<Promise<boolean>>();
 
   const endSession = (): Promise<void> => {
@@ -235,9 +223,14 @@ export function attachRecordingSession(
       connection.destroy();
       setActiveSession(guildId, null);
       try {
+        // Give clips whose upload failed during the session another chance
+        // before the session closes on them.
+        await saveUnsavedClips(sessionId, runId, sessionDir, { skip: pendingSegments }).catch(
+          (error: unknown) => console.error(`[session] could not save leftover clips:`, error),
+        );
         await finishSessionShutdown(sessionId, runId);
       } finally {
-        await rm(sessionDir, { recursive: true, force: true });
+        await removeSavedClips(sessionId, sessionDir);
       }
       console.log(`[session] ended — ${guildId}:${sessionId}`);
     })();
@@ -319,6 +312,8 @@ export function attachRecordingSession(
     );
     listening.set(userId, activation);
     activeActivations.add(activation);
+    pendingSegments.add(segmentId);
+    void activation.completed.finally(() => pendingSegments.delete(segmentId));
     void activation.listening.finally(() => {
       if (listening.get(userId) === activation) listening.delete(userId);
     });

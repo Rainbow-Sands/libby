@@ -1,47 +1,8 @@
 import type { Client, VoiceBasedChannel } from "discord.js";
-import {
-  getAudioSegmentsForRecovery,
-  getRecoverableSessionsForGuild,
-  type RecoverableSessionStatus,
-} from "@rainbot/db";
-import {
-  beginSessionShutdown,
-  completeAudioSegment,
-  discardAudioSegment,
-  finishSessionShutdown,
-} from "@rainbot/worker";
-import { attachRecordingSession, hasMeaningfulAudio } from "./session.ts";
-import { rm } from "node:fs/promises";
-import path from "node:path";
-
-async function recoverSegments(
-  sessionId: string,
-  runId: string,
-  sessionDir: string,
-): Promise<number> {
-  const segments = await getAudioSegmentsForRecovery(sessionId);
-  for (const segment of segments) {
-    if (segment.runId !== runId) continue;
-    if (segment.audioStatus === "ready") {
-      continue;
-    }
-
-    const extension = path.extname(segment.audioObjectKey) || ".ogg";
-    const audioFile = `clips/${segment.segmentId}${extension}`;
-    const audioPath = path.join(sessionDir, audioFile);
-    if (hasMeaningfulAudio(audioPath)) {
-      await completeAudioSegment(sessionId, runId, audioPath, { ...segment, audioFile });
-    } else {
-      await discardAudioSegment(
-        sessionId,
-        runId,
-        segment.segmentId,
-        "Recording was interrupted before a usable clip was written",
-      );
-    }
-  }
-  return segments.length;
-}
+import { getRecoverableSessionsForGuild, type RecoverableSessionStatus } from "@rainbot/db";
+import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
+import { attachRecordingSession } from "./session.ts";
+import { removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
 
 async function closeRecoveredSession(
   sessionId: string,
@@ -53,7 +14,7 @@ async function closeRecoveredSession(
   try {
     await finishSessionShutdown(sessionId, runId);
   } finally {
-    await rm(sessionDir, { recursive: true, force: true });
+    await removeSavedClips(sessionId, sessionDir);
   }
 }
 
@@ -62,7 +23,7 @@ export async function recoverSessions(bot: Client): Promise<void> {
 
   for (const [guildId, guild] of bot.guilds.cache) {
     for (const session of await getRecoverableSessionsForGuild(guildId)) {
-      const segmentCount = await recoverSegments(session.id, session.runId, session.sessionDir);
+      const segmentCount = await saveUnsavedClips(session.id, session.runId, session.sessionDir);
 
       if (session.status === "closing") {
         console.log(`[recovery] completing shutdown for session ${session.id}`);

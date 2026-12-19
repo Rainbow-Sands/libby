@@ -1,0 +1,165 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => ({
+  getAudioSegmentsForRecovery: vi.fn(),
+  getSegmentAudioStatuses: vi.fn(),
+}));
+const worker = vi.hoisted(() => ({
+  completeAudioSegment: vi.fn(),
+  discardAudioSegment: vi.fn(),
+}));
+
+vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/worker", () => worker);
+
+const { removeSavedClips, saveUnsavedClips } = await import("./clip-files.ts");
+
+let sessionDir: string;
+
+async function writeClip(segmentId: string, bytes = 2048): Promise<string> {
+  const file = path.join(sessionDir, "clips", `${segmentId}.ogg`);
+  await writeFile(file, Buffer.alloc(bytes));
+  return file;
+}
+
+function segment(segmentId: string, audioStatus: string, runId = "run-1") {
+  return {
+    segmentId,
+    audioObjectKey: `audio/session-1/${segmentId}.ogg`,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    userId: "user-1",
+    audioStatus,
+    runId,
+  };
+}
+
+beforeEach(async () => {
+  vi.resetAllMocks();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  sessionDir = await mkdtemp(path.join(tmpdir(), "clip-files-test-"));
+  await mkdir(path.join(sessionDir, "clips"));
+});
+
+afterEach(async () => {
+  await rm(sessionDir, { recursive: true, force: true });
+});
+
+describe("saveUnsavedClips", () => {
+  it("retries a clip whose upload failed while its file is still on disk", async () => {
+    const file = await writeClip("failed-with-file");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      segment("failed-with-file", "failed"),
+      segment("failed-without-file", "failed"),
+      segment("ready", "ready"),
+      segment("other-run", "failed", "run-0"),
+    ]);
+
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(worker.completeAudioSegment).toHaveBeenCalledWith(
+      "session-1",
+      "run-1",
+      file,
+      expect.objectContaining({
+        segmentId: "failed-with-file",
+        audioFile: "clips/failed-with-file.ogg",
+      }),
+      {},
+    );
+    // A failed clip with no file stays failed rather than being discarded.
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("saves a clip left recording and discards one with no usable file", async () => {
+    await writeClip("stuck-recording");
+    await writeClip("empty", 10);
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      segment("stuck-recording", "recording"),
+      segment("empty", "recording"),
+    ]);
+
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(worker.discardAudioSegment).toHaveBeenCalledWith(
+      "session-1",
+      "run-1",
+      "empty",
+      expect.any(String),
+    );
+  });
+
+  it("leaves clips that are still being finalized alone", async () => {
+    await writeClip("in-flight");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("in-flight", "recording")]);
+
+    await saveUnsavedClips("session-1", "run-1", sessionDir, { skip: new Set(["in-flight"]) });
+
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("keeps going after a clip still fails, trying the rest once each", async () => {
+    await writeClip("a");
+    await writeClip("b");
+    await writeClip("c");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      segment("a", "failed"),
+      segment("b", "failed"),
+      segment("c", "failed"),
+    ]);
+    worker.completeAudioSegment.mockRejectedValueOnce(new Error("storage down"));
+
+    await expect(saveUnsavedClips("session-1", "run-1", sessionDir)).resolves.toBe(3);
+
+    const options = worker.completeAudioSegment.mock.calls.map((call) => call[4]);
+    expect(options).toEqual([{}, { retryDelaysMs: [] }, { retryDelaysMs: [] }]);
+  });
+});
+
+describe("removeSavedClips", () => {
+  it("keeps the clips that are the only copy of their audio", async () => {
+    const failed = await writeClip("failed");
+    const recording = await writeClip("recording");
+    const ready = await writeClip("ready");
+    const discarded = await writeClip("discarded");
+    const orphan = await writeClip("orphan");
+    db.getSegmentAudioStatuses.mockResolvedValue([
+      { segmentId: "failed", audioStatus: "failed" },
+      { segmentId: "recording", audioStatus: "recording" },
+      { segmentId: "ready", audioStatus: "ready" },
+      { segmentId: "discarded", audioStatus: "discarded" },
+    ]);
+
+    await removeSavedClips("session-1", sessionDir);
+
+    expect(existsSync(failed)).toBe(true);
+    expect(existsSync(recording)).toBe(true);
+    expect(existsSync(ready)).toBe(false);
+    expect(existsSync(discarded)).toBe(false);
+    expect(existsSync(orphan)).toBe(false);
+  });
+
+  it("removes the session directory once every clip is saved", async () => {
+    await writeClip("ready");
+    db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "ready", audioStatus: "ready" }]);
+
+    await removeSavedClips("session-1", sessionDir);
+
+    expect(existsSync(sessionDir)).toBe(false);
+  });
+
+  it("deletes nothing when the database can't say which clips are saved", async () => {
+    const ready = await writeClip("ready");
+    db.getSegmentAudioStatuses.mockRejectedValue(new Error("db down"));
+
+    await removeSavedClips("session-1", sessionDir);
+
+    expect(existsSync(ready)).toBe(true);
+  });
+});
