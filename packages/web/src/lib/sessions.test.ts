@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   SESSION_STATUS_LABELS,
   STALLED_SUMMARY,
+  findHint,
   failedRegenerationNote,
   hasRecordedSession,
   recapEmptyText,
@@ -666,5 +667,25 @@ describe("a stalled session", () => {
 
   it("is summed up on the campaign list as Libby looking into it", () => {
     expect(STALLED_SUMMARY).toBe("Libby is looking into it");
+  });
+});
+
+describe("the transcript find bar's hint", () => {
+  it("promises new matches only while lines are still coming", () => {
+    expect(findHint({ live: true, stalled: false, timeline: false })).toBe(
+      "Searches the whole session so far. New matches are highlighted as they arrive.",
+    );
+    expect(findHint({ live: true, stalled: true, timeline: false })).toBe(
+      "Searches the whole session so far.",
+    );
+  });
+
+  it("mentions the timeline on a finished transcript that has one", () => {
+    expect(findHint({ live: false, stalled: false, timeline: true })).toBe(
+      "Searches the whole session. Matches also show on the timeline.",
+    );
+    expect(findHint({ live: false, stalled: false, timeline: false })).toBe(
+      "Searches the whole session.",
+    );
   });
 });

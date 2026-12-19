@@ -466,3 +466,17 @@ export function sessionWaitSummary(reason: AiWaitReason, status: SessionStatus):
         : "Libby is waiting on her busy or slow AI service";
   }
 }
+
+// The transcript find bar's hint. While lines are still coming it searches
+// what is there so far, and new ones are highlighted as they arrive; a
+// stalled session's lines have stopped coming, so it promises none.
+export function findHint(input: { live: boolean; stalled: boolean; timeline: boolean }): string {
+  if (input.live) {
+    return input.stalled
+      ? "Searches the whole session so far."
+      : "Searches the whole session so far. New matches are highlighted as they arrive.";
+  }
+  return input.timeline
+    ? "Searches the whole session. Matches also show on the timeline."
+    : "Searches the whole session.";
+}

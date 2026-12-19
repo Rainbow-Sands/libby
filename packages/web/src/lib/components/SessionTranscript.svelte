@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
   import type { AiWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
-  import { transcriptNote, type SessionStep } from "$lib/sessions";
+  import { findHint, transcriptNote, type SessionStep } from "$lib/sessions";
   import { speakerHue } from "$lib/speakers";
   import { formatDate } from "$lib/dates";
   import { readerTimeZone } from "$lib/reader-time.svelte";
@@ -1079,13 +1079,7 @@
             ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></button
           >
         </div>
-        <span class="find-hint">
-          {#if live}
-            Searches the whole session so far. New matches are highlighted as they arrive.
-          {:else}
-            Searches the whole session.{#if showTimeline}{" "}Matches also show on the timeline.{/if}
-          {/if}
-        </span>
+        <span class="find-hint">{findHint({ live, stalled, timeline: showTimeline })}</span>
       </div>
 
       {#if hasBefore}
