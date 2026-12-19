@@ -8,6 +8,8 @@ import {
   exhaustProcessingRun,
   failProcessingRun,
   getProcessingRun,
+  markNotificationComplete,
+  markNotificationFailed,
   reconcilePendingJobs,
   recordProcessingRunError,
   startInferenceRegeneration,
@@ -40,7 +42,11 @@ import {
   transcribeClip,
   type RecordingFixture,
 } from "./testing/fixtures.ts";
-import { getAudioSegmentRefs, startTranscriptRegeneration } from "./transcription.ts";
+import {
+  getAudioSegmentRefs,
+  startFailedTranscriptionRetry,
+  startTranscriptRegeneration,
+} from "./transcription.ts";
 import { waitWorldUpdate } from "./world-store.ts";
 import { listAiSettingsWaits } from "./queries.ts";
 
@@ -588,5 +594,117 @@ describe("races", () => {
     expect(await completeProcessingRun(recording.runId)).toBe(false);
     expect(await completeProcessingRun(randomUUID())).toBe(false);
     expect((await session(recording.sessionId)).activeRunId).toBe(runId);
+  });
+});
+
+describe("telling the /start channel about a later run", () => {
+  // A session whose recording run failed in inference after its transcript
+  // was published, with its failure notice posted to the channel.
+  async function failedAndNotified(): Promise<RecordingFixture> {
+    const recording = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
+    await failProcessingRun(recording.runId, "The ledger model timed out");
+    await markNotificationComplete(recording.runId);
+    return recording;
+  }
+
+  it("gives a regeneration the recording run's channel and says a failure notice went out", async () => {
+    const recording = await failedAndNotified();
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await run(runId)).toMatchObject({
+      notificationChannelId: "notify-1",
+      notificationStatus: "pending",
+    });
+    expect(await getProcessingRun(runId)).toMatchObject({
+      notificationChannelId: "notify-1",
+      failureNoticePosted: true,
+    });
+    expect((await getProcessingRun(recording.runId))?.failureNoticePosted).toBe(false);
+
+    await finishRun(runId, "second");
+    // Reconciliation finds the finished run's link still to post.
+    await reconcilePendingJobs();
+    expect(await run(runId)).toMatchObject({ status: "done", notificationStatus: "pending" });
+  });
+
+  it("gives re-transcriptions and failed-clip retries the channel too", async () => {
+    const recording = await failedAndNotified();
+
+    const retranscription = await startTranscriptRegeneration(
+      recording.sessionId,
+      await getAudioSegmentRefs(recording.sessionId),
+    );
+    expect(await run(retranscription)).toMatchObject({
+      notificationChannelId: "notify-1",
+      notificationStatus: "pending",
+    });
+    await failProcessingRun(retranscription, "whisper is down");
+
+    const retry = await startFailedTranscriptionRetry(recording.sessionId);
+    expect(await run(retry)).toMatchObject({
+      notificationChannelId: "notify-1",
+      notificationStatus: "pending",
+    });
+  });
+
+  it("does not say a failure notice went out when it could not be posted", async () => {
+    const recording = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
+    await failProcessingRun(recording.runId, "The ledger model timed out");
+    await markNotificationFailed(recording.runId, null);
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await getProcessingRun(runId)).toMatchObject({
+      notificationChannelId: "notify-1",
+      notificationStatus: "pending",
+      failureNoticePosted: false,
+    });
+  });
+
+  it("posts no second failure notice when a later run fails too", async () => {
+    const recording = await failedAndNotified();
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    await failProcessingRun(runId, "The ledger model timed out again");
+
+    expect(await run(runId)).toMatchObject({
+      status: "failed",
+      notificationChannelId: "notify-1",
+      notificationStatus: null,
+    });
+    expect(
+      (await jobs(JOB_QUEUES.advanceProcessingRun)).filter(
+        (job) => job.id === failureNoticeJobId(runId),
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("keeps a regeneration quiet once the session's recap link was posted", async () => {
+    const recording = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await finishRun(recording.runId, "first");
+    await markNotificationComplete(recording.runId);
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await run(runId)).toMatchObject({
+      notificationChannelId: null,
+      notificationStatus: null,
+    });
+  });
+
+  it("gives a later run no channel when /start asked for none", async () => {
+    const recording = await aggregatingSession();
+    await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
+    await failProcessingRun(recording.runId, "The ledger model timed out");
+
+    const runId = await startInferenceRegeneration(recording.sessionId);
+
+    expect(await run(runId)).toMatchObject({
+      notificationChannelId: null,
+      notificationStatus: null,
+    });
   });
 });

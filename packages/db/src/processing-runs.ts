@@ -21,6 +21,7 @@ import {
 import { recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { failRun } from "./run-failure.ts";
+import { laterRunNotification } from "./run-notification.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 
@@ -53,6 +54,9 @@ export interface ProcessingRunData {
   title: string | null;
   notificationChannelId: string | null;
   notificationStatus: NotificationStatus | null;
+  // Whether an earlier run of the session posted its failure notice, so the
+  // recap link says Libby got there after all.
+  failureNoticePosted: boolean;
   // Set while the run is paused for the AI settings or an outage.
   waitingFor: AiWaitReason | null;
   waitingSince: Date | null;
@@ -72,6 +76,13 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
       title: processingRuns.title,
       notificationChannelId: processingRuns.notificationChannelId,
       notificationStatus: processingRuns.notificationStatus,
+      failureNoticePosted: sql<boolean>`exists (
+        select 1 from processing_runs notice
+        where notice.session_id = ${processingRuns.sessionId}
+          and notice.id <> ${processingRuns.id}
+          and notice.status = 'failed'
+          and notice.notification_status = 'completed'
+      )`,
       waitingFor: processingRuns.waitingFor,
       waitingSince: processingRuns.waitingSince,
       startedAt: sessions.startedAt,
@@ -113,6 +124,7 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
     title: run.title,
     notificationChannelId: run.notificationChannelId,
     notificationStatus: run.notificationStatus,
+    failureNoticePosted: run.failureNoticePosted,
     waitingFor: run.waitingFor ?? null,
     waitingSince: run.waitingSince ?? null,
     startedAt: run.startedAt,
@@ -426,6 +438,7 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
       kind: "inference",
       status: "summarizing",
       sourceTranscriptArtifactId: transcriptArtifact.id,
+      ...laterRunNotification(sessionId),
     });
     await tx
       .update(sessions)

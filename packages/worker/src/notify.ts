@@ -11,6 +11,8 @@ interface SessionNotification {
   channelId: string;
   campaignId: string;
   sessionId: string;
+  // The session's title, named in a recap link posted after a failure notice.
+  title?: string | null;
 }
 
 const DISCORD_API = "https://discord.com/api/v10";
@@ -24,7 +26,11 @@ export async function sessionLinkPosted(
   input: SessionNotification,
   outcome: SessionOutcome = "ready",
 ): Promise<boolean> {
-  const content = sessionMessage(outcome, sessionUrl(WEB_URL, input.campaignId, input.sessionId));
+  const content = sessionMessage(
+    outcome,
+    sessionUrl(WEB_URL, input.campaignId, input.sessionId),
+    input.title,
+  );
   const response = await fetch(
     `${DISCORD_API}/channels/${encodeURIComponent(input.channelId)}/messages?limit=100`,
     { headers: { Authorization: `Bot ${DISCORD_TOKEN}` } },
@@ -62,7 +68,7 @@ export async function postSessionLink(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        content: sessionMessage(outcome, url),
+        content: sessionMessage(outcome, url, input.title),
         allowed_mentions: { parse: [] },
         nonce: sessionMessageNonce(outcome, input.sessionId),
         enforce_nonce: true,

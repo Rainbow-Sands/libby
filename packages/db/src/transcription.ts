@@ -10,6 +10,7 @@ import {
   type TranscriptGapSummary,
 } from "./processing-state.ts";
 import { markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
+import { laterRunNotification } from "./run-notification.ts";
 import { failRun } from "./run-failure.ts";
 import { processingRuns, sessionArtifacts, sessionSegments, sessions } from "./schema.ts";
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
@@ -442,6 +443,7 @@ export async function startTranscriptRegeneration(
       sessionId,
       kind: "retranscription",
       status: "transcribing",
+      ...laterRunNotification(sessionId),
     });
 
     // Every clip is written and enqueued in a few statements rather than two
@@ -577,6 +579,7 @@ export async function startFailedTranscriptionRetry(sessionId: string): Promise<
       sessionId,
       kind: "retranscription",
       status: "transcribing",
+      ...laterRunNotification(sessionId),
     });
 
     await tx

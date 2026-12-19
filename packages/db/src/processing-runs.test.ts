@@ -142,8 +142,11 @@ function insert(statement: string, params: unknown[]): void {
   const table = tables[match[1] as keyof Tables];
   const columns = match[2]!.split(", ").map(column);
   const row: Row = {};
-  match[3]!.split(", ").forEach((token, index) => {
-    if (token !== "default") row[columns[index]!] = value(token, params);
+  splitTopLevel(match[3]!, ", ").forEach((token, index) => {
+    if (token === "default") return;
+    // A later run's notification channel is read by a subquery, which the
+    // Postgres-backed tests cover; here the run gets none.
+    row[columns[index]!] = /^(\(\s*select |case when )/.test(token) ? null : value(token, params);
   });
   row.id ??= randomUUID();
   if (table === tables.session_artifacts) row.is_current ??= false;
@@ -175,6 +178,12 @@ function update(statement: string, params: unknown[]): unknown[][] {
   const rows = tables[match[1] as keyof Tables].filter(predicate(match[3]!, params));
   for (const row of rows) {
     for (const assignment of splitTopLevel(match[2]!, ", ")) {
+      const caseWhen = /^(\S+) = case when (\S+) = '(\w+)' then (\S+) end$/.exec(assignment);
+      if (caseWhen) {
+        row[column(caseWhen[1]!)] =
+          row[column(caseWhen[2]!)] === caseWhen[3] ? row[column(caseWhen[4]!)] : null;
+        continue;
+      }
       const [left, right] = assignment.split(" = ");
       const coalesce = /^coalesce\((.+), (now\(\)|\$\d+)\)$/.exec(right!);
       row[column(left!)] = coalesce
