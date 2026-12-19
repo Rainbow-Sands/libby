@@ -8,8 +8,15 @@ import { JOB_QUEUES } from "./jobs.ts";
 // an outage, nothing records the provider itself: the held work waits under
 // the busy reasons, and only its next job carries `slowHolds`. So a hold is
 // slow when the job that will resume it, still queued or running, carries
-// it. A job pg-boss is retrying after an ordinary failure spends attempts
-// again and is not held, so only new ("created") and running jobs count.
+// it. Every slow hold sends a fresh job (retry_count 0); pg-boss retries
+// reuse the payload, so a retry still carries `slowHolds` while it spends
+// attempts after an ordinary failure, or after a slow answer past the
+// resend limit. Only first deliveries, queued ("created") or running, count.
+//
+// The pg-boss queues are read only while some run or world update waits
+// under a busy reason: each branch is gated by an uncorrelated EXISTS, which
+// Postgres checks once before scanning (a one-time filter), so the badge on
+// every admin page costs one small lookup when nothing is held.
 //
 // One row per held stage (a session's run, or its world update), with the
 // session's campaign and the wait's reason, and when its work is next sent:
@@ -23,8 +30,10 @@ export function slowHoldsSql() {
     join sessions s on s.active_run_id = r.id
     where j.name in (${JOB_QUEUES.advanceProcessingRun}, ${JOB_QUEUES.transcribeSegment}, ${JOB_QUEUES.detectSpeakers})
       and j.state in ('created', 'active')
+      and j.retry_count = 0
       and coalesce((j.data->>'slowHolds')::int, 0) > 0
       and r.waiting_for in ('transcription_busy', 'recaps_busy', 'diarization_busy')
+      and exists (select 1 from processing_runs held where held.waiting_for in ('transcription_busy', 'recaps_busy', 'diarization_busy'))
     group by s.id, s.campaign_id, r.waiting_for
     union all
     select 'world', w.session_id, w.campaign_id, w.waiting_for,
@@ -33,9 +42,14 @@ export function slowHoldsSql() {
     join world_updates w on w.campaign_id::text = j.data->>'campaignId'
     where j.name = ${JOB_QUEUES.updateCampaignWorld}
       and j.state in ('created', 'active')
+      and j.retry_count = 0
       and coalesce((j.data->>'slowHolds')::int, 0) > 0
       and w.status = 'pending'
       and w.waiting_for in ('transcription_busy', 'recaps_busy', 'diarization_busy')
+      and exists (
+        select 1 from world_updates held
+        where held.status = 'pending' and held.waiting_for in ('transcription_busy', 'recaps_busy', 'diarization_busy')
+      )
     group by w.session_id, w.campaign_id, w.waiting_for
   `;
 }

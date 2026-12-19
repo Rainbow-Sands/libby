@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { updateAiBusy } from "./ai-busy.ts";
+import { slowProvidersSql } from "./ai-slow.ts";
 import { db } from "./client.ts";
 import { waitProcessingRun } from "./processing-runs.ts";
 import { listAiSettingsWaits } from "./queries.ts";
@@ -110,5 +112,34 @@ describe("slow holds", () => {
 
     // The busy provider and the slow hold, once each.
     expect(await countOpenSessionProblems()).toBe(2);
+  });
+  it("leaves out a retry that still carries slowHolds: it is spending attempts", async () => {
+    const gpu = await provider("gpu");
+    await assign(gpu);
+    const retried = await recappingSession();
+    await holdSlow(retried.runId);
+    // pg-boss retries reuse the payload: after an ordinary failure, or a
+    // slow answer past the resend limit, the same job runs again.
+    await db.execute(sql`
+      update pgboss.job set state = 'active', retry_count = 1, started_on = now()
+      where name = 'advance-processing-run' and data->>'runId' = ${retried.runId}
+    `);
+
+    const [wait] = await listAiSettingsWaits();
+    expect(wait).toMatchObject({ sessionId: retried.sessionId, cause: "busy" });
+    expect(await countOpenSessionProblems()).toBe(0);
+  });
+
+  it("reads no queue while nothing waits under a busy reason", async () => {
+    const recording = await recappingSession();
+    await waitProcessingRun(recording.runId, randomUUID(), "recaps_no_model", "No model", 60);
+    const plan = await db.execute<{ "QUERY PLAN": string }>(
+      sql`explain (analyze, costs off, timing off, summary off) ${slowProvidersSql()}`,
+    );
+    const lines = plan.map((row) => row["QUERY PLAN"]);
+    // Each branch's EXISTS gate is false, so its scan of pgboss.job never runs.
+    const scans = lines.filter((line) => /Scan .* on job(_common)?\b/.test(line));
+    expect(scans.length).toBeGreaterThan(0);
+    expect(scans.filter((line) => !line.includes("never executed"))).toEqual([]);
   });
 });

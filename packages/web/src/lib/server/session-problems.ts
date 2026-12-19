@@ -527,7 +527,10 @@ export function toOutageViews(
     slow: slow.map((provider) => ({
       ...provider,
       key: `slow:${provider.providerId ?? "none"}:${provider.job}`,
-      reason: `This provider has been too slow to answer Libby's requests within their timeout for ${sinceLabel(provider.since, now)}. Libby sends the held work again a minute after each timeout without spending an attempt, a few times in a row; after that a timeout counts as a failed attempt.`,
+      // The hold's start is shared with any earlier wait of the same work
+      // (for the settings or a 429), so it says nothing of how long the
+      // provider has been slow.
+      reason: `This provider is answering too slowly for Libby's requests to finish within their timeout. Libby sends the held work again a minute after each timeout without spending an attempt, a few times in a row; after that a timeout counts as a failed attempt.`,
     })),
     // And each session held for a slow provider.
     slowHeld: toHeldViews(waits, "slow", listed, now),

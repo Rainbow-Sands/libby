@@ -485,7 +485,7 @@ describe("sessions on hold for the AI settings", () => {
       }),
     ]);
     expect(page.outages.slow[0]!.reason).toMatch(
-      /^This provider has been too slow to answer Libby's requests within their timeout for 40 minutes\. /,
+      /^This provider is answering too slowly for Libby's requests to finish within their timeout\. Libby sends the held work again a minute after each timeout without spending an attempt/,
     );
     expect(page.outages.slow[0]).not.toHaveProperty("retry");
     expect(page.outages.slow[0]).not.toHaveProperty("worldRetry");

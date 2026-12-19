@@ -168,7 +168,8 @@ export interface AiSlowView {
   providerId: string | null;
   providerName: string | null;
   job: HeldJob;
-  // When the first session it holds began waiting.
+  // When the first session it holds began waiting: for anything, since a
+  // run or world update keeps one waiting_since across its hold reasons.
   since: Date;
   // The next time held work is sent again; null while it is all being sent.
   resendAt: Date | null;

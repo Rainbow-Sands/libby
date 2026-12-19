@@ -220,10 +220,10 @@
             <li class="problem kind-outage">
               <div class="head">
                 <span class="pill kind">Slow</span>
-                <span class="when">Slow since <LocalTime value={slow.since} format={ago} /></span>
+                <span class="when">Held since <LocalTime value={slow.since} format={ago} /></span>
               </div>
               <h3>{slow.providerName ?? "No provider set now"} · {JOB_TITLES[slow.job]}</h3>
-              <p class="where muted">Since <LocalTime value={slow.since} /></p>
+              <p class="where muted">Held since <LocalTime value={slow.since} /></p>
               <p class="reason">{slow.reason}</p>
               <p class="muted next-check">
                 {#if slow.resendAt && slow.resendAt.getTime() > Date.now()}
