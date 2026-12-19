@@ -713,23 +713,23 @@ describe("a room recording's steps panel", () => {
     });
   });
 
-  it("shows a stalled session's step as stopped partway, with no ◐ and no bar", () => {
+  it("names a stalled session's step, then says it stopped partway, with no ◐ and no bar", () => {
     expect(roomStepRow("detecting", true)).toEqual({
       stopped: true,
-      marker: "‖",
-      text: "Stopped partway · Finding who is speaking",
+      marker: "■",
+      text: "Finding who is speaking stopped partway",
       bar: null,
     });
     expect(roomStepRow("transcribing", true, { transcribed: 1204, turns: 1890 })).toEqual({
       stopped: true,
-      marker: "‖",
-      text: "Stopped partway · Transcribing, 1,204 of 1,890 turns",
+      marker: "■",
+      text: "Transcription stopped partway · 1,204 of 1,890 turns",
       bar: null,
     });
     expect(roomStepRow("summarizing", true)).toEqual({
       stopped: true,
-      marker: "‖",
-      text: "Stopped partway · Writing the recap and world updates",
+      marker: "■",
+      text: "Recap and world updates stopped partway",
       bar: null,
     });
   });

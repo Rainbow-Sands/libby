@@ -447,7 +447,7 @@
       <div class="done"><span class="k">✓</span>Uploaded</div>
       {#if detecting}
         {@const row = roomStepRow("detecting", stopped)}
-        <div class={row.stopped ? "stopped" : "now"}><span class="k">{row.marker}</span>{row.text}</div>
+        <div class={row.stopped ? "stopped" : "now"}><span class="k" aria-hidden="true">{row.marker}</span>{row.text}</div>
       {:else}
         <div class="done">
           <span class="k">✓</span>Found {roomProgress.speakers}
@@ -457,7 +457,7 @@
       {#if transcribing}
         {@const row = roomStepRow("transcribing", stopped, roomProgress)}
         <div class={row.stopped ? "stopped" : "now"}>
-          <span class="k">{row.marker}</span><span class="grow"
+          <span class="k" aria-hidden="true">{row.marker}</span><span class="grow"
             >{row.text}{#if row.bar !== null}<span class="bar"
                 ><i style={`width: ${row.bar * 100}%`}></i></span
               >{/if}</span
@@ -490,7 +490,7 @@
         </div>
       {:else if writing}
         {@const row = roomStepRow("summarizing", stopped)}
-        <div class={row.stopped ? "stopped" : "now"}><span class="k">{row.marker}</span>{row.text}</div>
+        <div class={row.stopped ? "stopped" : "now"}><span class="k" aria-hidden="true">{row.marker}</span>{row.text}</div>
       {:else}
         <div class="todo">
           <span class="k">○</span>Recap and world updates{roomProgress.speakersConfirmed

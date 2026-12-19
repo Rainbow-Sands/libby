@@ -501,12 +501,14 @@ export function roomStepRow(
       ? `${counts.transcribed.toLocaleString()} of ${counts.turns.toLocaleString()} turns`
       : null;
   if (stalled) {
-    return {
-      stopped: true,
-      marker: "‖",
-      text: `Stopped partway · ${doing}${turns ? `, ${turns}` : ""}`,
-      bar: null,
-    };
+    // The step first, then that it stopped. The marker is a still square,
+    // not a pause sign: nothing will resume it by itself.
+    const stoppedText = {
+      detecting: "Finding who is speaking stopped partway",
+      transcribing: `Transcription stopped partway · ${turns}`,
+      summarizing: "Recap and world updates stopped partway",
+    }[step];
+    return { stopped: true, marker: "■", text: stoppedText, bar: null };
   }
   return {
     stopped: false,
