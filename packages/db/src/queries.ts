@@ -5,6 +5,7 @@ import {
   isAiOutageWait,
   type AiWaitReason,
   type CampaignMemberRole,
+  type ProcessingRunKind,
   type SessionStatus,
 } from "./domain.ts";
 import {
@@ -356,6 +357,32 @@ export async function getPreviousSessionNotes(
     .orderBy(desc(sessions.startedAt))
     .limit(1);
   return previous ?? null;
+}
+
+export interface FailedRegeneration {
+  kind: ProcessingRunKind;
+  error: string | null;
+  finishedAt: Date | null;
+}
+
+// The newest run of a finished session when that run failed: a regeneration,
+// re-transcription or retry that Libby couldn't finish. The session keeps the
+// results of the run before it, so this is the only place the failure shows.
+export async function getFailedRegeneration(sessionId: string): Promise<FailedRegeneration | null> {
+  const [latest] = await db
+    .select({
+      kind: processingRuns.kind,
+      status: processingRuns.status,
+      error: processingRuns.error,
+      finishedAt: processingRuns.finishedAt,
+    })
+    .from(processingRuns)
+    .innerJoin(sessions, eq(sessions.id, processingRuns.sessionId))
+    .where(and(eq(processingRuns.sessionId, sessionId), eq(sessions.status, "done")))
+    .orderBy(desc(processingRuns.createdAt))
+    .limit(1);
+  if (latest?.status !== "failed") return null;
+  return { kind: latest.kind, error: latest.error, finishedAt: latest.finishedAt };
 }
 
 export interface SessionProgress {

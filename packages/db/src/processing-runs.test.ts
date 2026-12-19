@@ -6,7 +6,8 @@ import type { SessionArtifactWrite } from "./artifacts.ts";
 // No Postgres runs in tests, so the queries below run against a small
 // in-memory fake that understands the statement shapes drizzle generates for
 // these functions: single-table selects, inserts and updates whose WHERE is a
-// conjunction of equalities and NOT INs, and an EXISTS subquery column.
+// conjunction of equalities and NOT INs, an EXISTS subquery column, and an
+// update that sets a column from CASE WHEN EXISTS.
 type Row = Record<string, unknown>;
 type Tables = Record<
   "sessions" | "processing_runs" | "session_artifacts" | "session_segments",
@@ -93,6 +94,8 @@ function column(reference: string): string {
 function value(token: string, params: unknown[], outer?: Row): unknown {
   const trimmed = token.trim();
   if (trimmed.startsWith("$")) return params[Number(trimmed.slice(1)) - 1];
+  const literal = /^'(.*)'$/.exec(trimmed);
+  if (literal) return literal[1];
   if (outer) return outer[column(trimmed)];
   throw new Error(`Unsupported value ${token}`);
 }
@@ -173,28 +176,39 @@ function timestamp(param: unknown): unknown {
 }
 
 function update(statement: string, params: unknown[]): unknown[][] {
-  const match = /^update "(\w+)" set (.+?) where (.+?)(?: returning (.+))?$/s.exec(statement);
-  if (!match) throw new Error(`Unsupported update: ${statement}`);
-  const rows = tables[match[1] as keyof Tables].filter(predicate(match[3]!, params));
+  // The WHERE is found at the top level, past any subquery in the SET.
+  const [head, tail] = splitTopLevel(statement, " where ");
+  const set = /^update "(\w+)" set (.+)$/s.exec(head ?? "");
+  const where = /^(.+?)(?: returning (.+))?$/s.exec(tail ?? "");
+  if (!set || !where) throw new Error(`Unsupported update: ${statement}`);
+  const rows = tables[set[1] as keyof Tables].filter(predicate(where[1]!, params));
   for (const row of rows) {
-    for (const assignment of splitTopLevel(match[2]!, ", ")) {
-      const caseWhen = /^(\S+) = case when (\S+) = '(\w+)' then (\S+) end$/.exec(assignment);
-      if (caseWhen) {
-        row[column(caseWhen[1]!)] =
-          row[column(caseWhen[2]!)] === caseWhen[3] ? row[column(caseWhen[4]!)] : null;
+    for (const assignment of splitTopLevel(set[2]!, ", ")) {
+      const equals = assignment.indexOf(" = ");
+      const left = assignment.slice(0, equals);
+      const right = assignment.slice(equals + 3);
+      const caseExists = /^case when exists \((.+)\) then '(\w+)' else '(\w+)' end$/s.exec(right);
+      if (caseExists) {
+        const found = select(caseExists[1]!.replace(/\s+/g, " ").trim(), params).length > 0;
+        row[column(left)] = found ? caseExists[2] : caseExists[3];
         continue;
       }
-      const [left, right] = assignment.split(" = ");
-      const coalesce = /^coalesce\((.+), (now\(\)|\$\d+)\)$/.exec(right!);
-      row[column(left!)] = coalesce
+      const caseWhen = /^case when (\S+) = '(\w+)' then (\S+) end$/.exec(right);
+      if (caseWhen) {
+        row[column(left)] =
+          row[column(caseWhen[1]!)] === caseWhen[2] ? row[column(caseWhen[3]!)] : null;
+        continue;
+      }
+      const coalesce = /^coalesce\((.+), (now\(\)|\$\d+)\)$/.exec(right);
+      row[column(left)] = coalesce
         ? (row[column(coalesce[1]!)] ??
           (coalesce[2] === "now()" ? new Date() : timestamp(value(coalesce[2]!, params))))
         : right === "null"
           ? null
-          : value(right!, params);
+          : value(right, params);
     }
   }
-  const returning = match[4]?.split(", ").map(column) ?? [];
+  const returning = where[2]?.split(", ").map(column) ?? [];
   return rows.map((row) => returning.map((name) => row[name]));
 }
 
@@ -568,5 +582,17 @@ describe("exhaustProcessingRun", () => {
       status: "failed",
       error: "Processing exhausted its retry limit: 503",
     });
+    expect(tables.sessions[0]).toMatchObject({ status: "failed", active_run_id: null });
+  });
+
+  it("leaves a session done when a regeneration of it runs out of retries", async () => {
+    tables.processing_runs.push({ id: "run-0", session_id: "session-1", status: "done" });
+    aggregatingRun("run-1", "inference");
+    Object.assign(tables.processing_runs[1]!, { status: "summarizing" });
+
+    await exhaustProcessingRun({ runId: "run-1" }, "Processing exhausted its retry limit");
+
+    expect(tables.processing_runs[1]).toMatchObject({ status: "failed" });
+    expect(tables.sessions[0]).toMatchObject({ status: "done", active_run_id: null });
   });
 });

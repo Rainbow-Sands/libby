@@ -2,6 +2,7 @@ import { AI_WAIT_REASONS, SESSION_STATUSES } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
 import {
   SESSION_STATUS_LABELS,
+  failedRegenerationNote,
   hasRecordedSession,
   recapEmptyText,
   sessionProgressNote,
@@ -252,6 +253,17 @@ describe("transcriptNote", () => {
     );
     expect(transcriptNote({ status: "failed", waitingFor: null }, false)?.text).not.toMatch(
       PROMISES,
+    );
+  });
+});
+
+describe("failedRegenerationNote", () => {
+  it("says what Libby couldn't redo, that the old results stand, and how to regenerate", () => {
+    expect(failedRegenerationNote("inference")).toBe(
+      "Libby couldn't finish rewriting this session's recap and is looking into it. The recap, transcript and world changes here are the ones from before. You can regenerate it from the session menu.",
+    );
+    expect(failedRegenerationNote("retranscription")).toMatch(
+      /^Libby couldn't finish re-transcribing this session and is looking into it\./,
     );
   });
 });

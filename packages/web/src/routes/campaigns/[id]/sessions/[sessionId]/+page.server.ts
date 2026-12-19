@@ -4,6 +4,7 @@ import {
   countFailedTranscriptions,
   countSessionWorldChanges,
   getCampaignAccess,
+  getFailedRegeneration,
   getSessionDetail,
   getSessionRecapLinks,
   getSessionWorldChanges,
@@ -88,6 +89,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       failedTranscriptions: 0,
       finishWithGaps: false,
       canRetryWorldUpdate: false,
+      failedRegeneration: null,
       transcriptGaps: null,
       preview,
     };
@@ -104,6 +106,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedTranscriptions,
     worldUpdateRetry,
     finishWithGaps,
+    failedRegeneration,
     transcriptGaps,
     ledger,
     detailedRecord,
@@ -114,6 +117,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     access.isAdmin && session.status === "done" ? getWorldUpdateRetry(session.id) : null,
     // A session failed only by lost audio, from before lost audio was a gap.
     access.isAdmin && session.status === "failed" ? canFinishWithGaps(session.id) : false,
+    // A failed regeneration leaves the session done with its old results.
+    access.isAdmin && session.status === "done" ? getFailedRegeneration(session.id) : null,
     session.status === "done" ? getTranscriptGapSummary(session.id) : null,
     recordTab && session.ledgerArtifact ? loadSessionLedgerArtifact(session.ledgerArtifact) : null,
     recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
@@ -140,6 +145,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedTranscriptions,
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
+    failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
     preview,
   };

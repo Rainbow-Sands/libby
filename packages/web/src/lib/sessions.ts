@@ -1,4 +1,4 @@
-import type { AiWaitReason, SessionStatus } from "@rainbot/db";
+import type { AiWaitReason, ProcessingRunKind, SessionStatus } from "@rainbot/db";
 
 // Status words people see. A failed session says plainly that Libby stopped:
 // nothing retries it on its own. "closing" is the bot finishing the last clips.
@@ -198,4 +198,15 @@ export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): 
         ? "Libby can't reach the service that adds sessions to the world right now. Libby will keep trying and pick this back up as soon as it answers."
         : "Libby can't reach the service that writes recaps right now. Libby will keep trying and pick this back up as soon as it answers.";
   }
+}
+
+// Shown to admins on a finished session whose newest regeneration failed. The
+// session keeps what it had, so the note says what still stands and that the
+// admin can regenerate it from the session menu.
+export function failedRegenerationNote(kind: ProcessingRunKind): string {
+  const what =
+    kind === "retranscription"
+      ? "Libby couldn't finish re-transcribing this session"
+      : "Libby couldn't finish rewriting this session's recap";
+  return `${what} and is looking into it. The recap, transcript and world changes here are the ones from before. You can regenerate it from the session menu.`;
 }

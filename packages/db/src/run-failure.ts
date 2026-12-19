@@ -12,6 +12,13 @@ import { processingRuns, sessions } from "./schema.ts";
 // carries the channel only to post its recap link when it succeeds; when it
 // fails too, its notification is dropped here and the channel hears nothing.
 // Callers start the job queue before opening the transaction.
+//
+// Only a session that never finished becomes failed. When an earlier run of
+// the session finished, its recap, title and artifacts are still current (a
+// run publishes only when it completes), so a failed regeneration, re-
+// transcription or retry leaves the session done: it stays in the next
+// session's previous notes, the world chain and the backfill. The failed run
+// keeps its status and error.
 export async function failRun(
   tx: DatabaseTransaction,
   runId: string,
@@ -37,7 +44,13 @@ export async function failRun(
   if (!run) return false;
   await tx
     .update(sessions)
-    .set({ status: "failed", activeRunId: null })
+    .set({
+      status: sql`case when exists (
+        select 1 from ${processingRuns}
+        where ${processingRuns.sessionId} = ${run.sessionId} and ${processingRuns.status} = 'done'
+      ) then 'done' else 'failed' end`,
+      activeRunId: null,
+    })
     .where(and(eq(sessions.id, run.sessionId), eq(sessions.activeRunId, runId)));
   if (run.notificationChannelId && run.notificationStatus === "pending") {
     await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, failureNoticeJobId(runId));
