@@ -273,7 +273,11 @@ export async function restartStuckWorldUpdate(
     await cancelUnfinishedWorldJobs(tx, campaignId);
     // The queue keeps one queued world job per campaign. With none live and
     // the dead ones cancelled this one is sent; if pg-boss still refuses it
-    // as a duplicate, a job is waiting after all.
+    // as a duplicate, a job is waiting after all. That answer still commits
+    // the transaction, and with it the cancelling of dead jobs above, which
+    // is harmless: their workers stopped beating, and the job pg-boss kept
+    // is there to run the chain. The update is not
+    // touched, so the page's restart stays available.
     if (!(await enqueueWorldUpdate({ campaignId }, 0, tx))) return { kind: "live-job" };
     // Touching the update makes it the newest change, so the same restart
     // sent again finds the progress moved and does nothing.
