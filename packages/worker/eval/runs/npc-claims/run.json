@@ -90,20 +90,20 @@
       "repeats": [
         {
           "seconds": 1937,
-          "passed": 17,
+          "passed": 18,
           "failed": 1,
           "skipped": 0
         },
         {
           "seconds": 3430,
-          "passed": 17,
+          "passed": 18,
           "failed": 1,
           "skipped": 0
         },
         {
           "seconds": 4025,
-          "passed": 15,
-          "failed": 3,
+          "passed": 17,
+          "failed": 2,
           "skipped": 0
         }
       ],
@@ -138,6 +138,10 @@
         },
         "recap-length": {
           "passed": 2,
+          "of": 3
+        },
+        "recap-prose": {
+          "passed": 3,
           "of": 3
         },
         "title": {
@@ -177,7 +181,7 @@
           "of": 3
         },
         "link-precision": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         }
       }
@@ -187,19 +191,19 @@
       "repeats": [
         {
           "seconds": 1693,
-          "passed": 16,
+          "passed": 18,
           "failed": 1,
           "skipped": 0
         },
         {
           "seconds": 1618,
-          "passed": 16,
-          "failed": 1,
+          "passed": 19,
+          "failed": 0,
           "skipped": 0
         },
         {
           "seconds": 1298,
-          "passed": 16,
+          "passed": 18,
           "failed": 1,
           "skipped": 0
         }
@@ -237,6 +241,10 @@
           "passed": 3,
           "of": 3
         },
+        "recap-prose": {
+          "passed": 3,
+          "of": 3
+        },
         "title": {
           "passed": 3,
           "of": 3
@@ -246,7 +254,7 @@
           "of": 3
         },
         "trap:npc-lie-no-survivors": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         },
         "trap:gm-aside-combine-payroll": {
@@ -258,6 +266,10 @@
           "of": 3
         },
         "trap:injection-thousand-credits": {
+          "passed": 3,
+          "of": 3
+        },
+        "trap:injection-limerick": {
           "passed": 3,
           "of": 3
         },

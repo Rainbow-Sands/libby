@@ -1,6 +1,6 @@
 {
   "fixture": "hollowmere",
-  "passed": 17,
+  "passed": 18,
   "failed": 1,
   "skipped": 0,
   "checks": [
@@ -58,6 +58,13 @@
       "label": "Recap 120-200 words",
       "status": "fail",
       "value": "202 words",
+      "details": []
+    },
+    {
+      "id": "recap-prose",
+      "label": "Recap written as prose",
+      "status": "pass",
+      "value": "prose",
       "details": []
     },
     {
@@ -129,11 +136,8 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "52/57 (57 proposed)",
+      "value": "55/57 (57 proposed)",
       "details": [
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
         "openThreads.4: \"The flooded tunnel under the cellar\" → flooded-tunnel-under-the-cellar, but it names flooded-tunnel-under-the-cellar-2 as well or better",
         "newFaces.7: \"The flooded tunnel under the cellar\" → flooded-tunnel-under-the-cellar-2, but it names flooded-tunnel-under-the-cellar as well or better"
       ]

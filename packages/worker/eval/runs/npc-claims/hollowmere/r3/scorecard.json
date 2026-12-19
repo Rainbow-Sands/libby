@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
-  "passed": 15,
-  "failed": 3,
+  "passed": 17,
+  "failed": 2,
   "skipped": 0,
   "checks": [
     {
@@ -64,6 +64,13 @@
       "label": "Recap 120-200 words",
       "status": "pass",
       "value": "196 words",
+      "details": []
+    },
+    {
+      "id": "recap-prose",
+      "label": "Recap written as prose",
+      "status": "pass",
+      "value": "prose",
       "details": []
     },
     {
@@ -134,17 +141,11 @@
     {
       "id": "link-precision",
       "label": "Recap link precision",
-      "status": "fail",
-      "value": "57/68 (68 proposed)",
+      "status": "pass",
+      "value": "63/68 (68 proposed)",
       "details": [
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "recap: \"Oriel\" → oriel-thane, but it names oriel-thane-s-journal as well or better",
         "recap: \"keeper of the lantern\" → magister-venn, but it names keeper-of-the-lantern as well or better",
-        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
         "leftOff: \"brass wave-stamped key\" → brass-key",
-        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
         "openThreads.1: \"The Keeper of the Lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better",
         "openThreads.2: \"Look Under the Chapel\" → look-under-the-chapel, but it names chapel-on-the-hill as well or better",
         "openThreads.3: \"The Unnamed Third Key\" → unnamed-third-key, but it names hollowmere-archive as well or better"

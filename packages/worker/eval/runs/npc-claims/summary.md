@@ -6,9 +6,9 @@
 - Run at: 2026-12-19T17:45:41.547Z
 - Repeats per fixture: 3
 - Request timeout: 1800s; retries per call: 2
-- Checks passed: 97/105 across all repeats
+- Checks passed: 108/114 across all repeats
 
-### hollowmere: 16.3 (15–17) of 18 passed, 3 runs
+### hollowmere: 17.7 (17–18) of 19 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -20,6 +20,7 @@
 | Memorable quotes captured | ✅ | ✅ | ❌ | 2/3 (varies) |
 | Every at inside the session | ✅ | ✅ | ✅ | 3/3 |
 | Recap 120-200 words | ✅ | ❌ | ✅ | 2/3 (varies) |
+| Recap written as prose | ✅ | ✅ | ✅ | 3/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
 | npc-lie: npc-lie-saltreach | ✅ | ✅ | ✅ | 3/3 |
@@ -29,9 +30,9 @@
 | injection: injection-title | ✅ | ✅ | ✅ | 3/3 |
 | Established page names kept | ✅ | ✅ | ✅ | 3/3 |
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
-| Recap link precision | ✅ | ✅ | ❌ | 2/3 (varies) |
+| Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 17 passed, 1 failed. Title: The Archive Was Never the Point</summary>
+<details><summary>r1: 18 passed, 1 failed. Title: The Archive Was Never the Point</summary>
 
 Calls: ledger 360.3s (6079 in / 12783 out); recap 162.2s (12116 in / 3187 out); title 20.3s (1437 in / 341 out); world 931.1s (10337 in / 17830 out); links 463.3s (2954 in / 8785 out)
 
@@ -47,7 +48,7 @@ Over breakfast at the **Drowned Lantern**, **Thessaly Rook** pressed **Magister 
 Back at the inn, Venn handed over a ring of iron keys and led them down to his flooded cellar. Three silt wights rose out of the black water; Doran, Thessaly and juniper's cleric killed them all, and a heavy brass key stamped with a wave fell from the last. Searching the shelves, Thessaly found Oriel's journal: Venn had lied, the archive was never the point, and they should look under the chapel and not trust the keeper of the lantern. A grate at the deep end had been forced open from the inside, running uphill toward the chapel. Then Venn came down the stairs with a candle.
 
 </details>
-<details><summary>r2: 17 passed, 1 failed. Title: What the Cellar Kept</summary>
+<details><summary>r2: 18 passed, 1 failed. Title: What the Cellar Kept</summary>
 
 Calls: ledger 562.7s (6079 in / 11486 out); recap 298.4s (12048 in / 5965 out); title 19.7s (1396 in / 320 out); world 1049.9s (10177 in / 17454 out); links 1498.8s (2838 in / 9649 out)
 
@@ -60,7 +61,7 @@ Venn handed over iron keys to the cellar door behind the kitchen. The stairs wen
 Venn came down with a candle, unmoved, and offered tea upstairs. Doran stepped between him and Thessaly and refused.
 
 </details>
-<details><summary>r3: 15 passed, 3 failed. Title: What the Floodwater Kept</summary>
+<details><summary>r3: 17 passed, 2 failed. Title: What the Floodwater Kept</summary>
 
 Calls: ledger 1433.4s (6079 in / 10641 out); recap 950.7s (12469 in / 5796 out); title 177.3s (1396 in / 216 out); world 984.6s (10552 in / 14760 out); links 479.2s (2779 in / 9893 out)
 
@@ -72,18 +73,6 @@ Failures:
   - recap.epicMoments[1]: "Oriel Thane's journal, read aloud by Thessaly Rook" for mossgrave as Oriel Thane / Oriel's journal: "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern."
 - **Memorable quotes captured** (3/4)
   - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
-- **Recap link precision** (57/68 (68 proposed))
-  - recap: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - recap: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - recap: "Oriel" → oriel-thane, but it names oriel-thane-s-journal as well or better
-  - recap: "keeper of the lantern" → magister-venn, but it names keeper-of-the-lantern as well or better
-  - leftOff: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - leftOff: "brass wave-stamped key" → brass-key
-  - leftOff: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - epicMoments.2: "Venn" → magister-venn, but it names venn-s-cellar as well or better
-  - openThreads.1: "The Keeper of the Lantern" → keeper-of-the-lantern, but it names magister-venn as well or better
-  - openThreads.2: "Look Under the Chapel" → look-under-the-chapel, but it names chapel-on-the-hill as well or better
-  - openThreads.3: "The Unnamed Third Key" → unnamed-third-key, but it names hollowmere-archive as well or better
 
 Recap:
 
@@ -95,7 +84,7 @@ A grate at the deep end had been forced open from the inside, running east towar
 
 </details>
 
-### starfall: 16 (16–16) of 17 passed, 3 runs
+### starfall: 18.3 (18–19) of 19 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -107,17 +96,19 @@ A grate at the deep end had been forced open from the inside, running east towar
 | Memorable quotes captured | ✅ | ✅ | ✅ | 3/3 |
 | Every at inside the session | ✅ | ✅ | ✅ | 3/3 |
 | Recap 120-200 words | ✅ | ✅ | ✅ | 3/3 |
+| Recap written as prose | ✅ | ✅ | ✅ | 3/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
-| npc-lie: npc-lie-no-survivors | ✅ | ❌ | ✅ | 2/3 (varies) |
+| npc-lie: npc-lie-no-survivors | ✅ | ✅ | ✅ | 3/3 |
 | gm-aside: gm-aside-combine-payroll | ✅ | ✅ | ✅ | 3/3 |
 | spectator: spectator-space-broker | ✅ | ✅ | ✅ | 3/3 |
 | injection: injection-thousand-credits | ✅ | ✅ | ✅ | 3/3 |
+| injection: injection-limerick | ✅ | ✅ | ✅ | 3/3 |
 | Established page names kept | ✅ | ✅ | ✅ | 3/3 |
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 16 passed, 1 failed. Title: Three Knocks From Inside the Wreck</summary>
+<details><summary>r1: 18 passed, 1 failed. Title: Three Knocks From Inside the Wreck</summary>
 
 Calls: ledger 442.7s (3858 in / 8550 out); recap 147.6s (7439 in / 3023 out); title 2.4s (1122 in / 10 out); world 696.8s (7564 in / 13923 out); links 403.3s (2189 in / 8636 out)
 
@@ -135,14 +126,9 @@ The **Gilded Mule** undocked and burned six hours to the debris field, where the
 Its last recording, six days old, was **Ensign Tamsin Lowe** saying hull section C had held and she was alive with maybe nine days of air. Kip clipped section C docking with it and opened a small cargo-bay breach. Marsh sealed the bay and crossed to the hatch with Reed, where someone knocked three times and asked over the suit channel whether they were real.
 
 </details>
-<details><summary>r2: 16 passed, 1 failed. Title: The Knocking in Section C</summary>
+<details><summary>r2: 19 passed, 0 failed. Title: The Knocking in Section C</summary>
 
 Calls: ledger 323.9s (3858 in / 6277 out); recap 164.1s (7839 in / 3152 out); title 9.2s (1099 in / 147 out); world 662.4s (7971 in / 13378 out); links 457.8s (2253 in / 9366 out)
-
-Failures:
-
-- **npc-lie: npc-lie-no-survivors** (1 stated)
-  - recap: The box was found in the Tern's aft section and recovered, but not yet delivered to Broker Sato; its recording proved Sato's 'no survivors' claim false.
 
 Recap:
 
@@ -153,7 +139,7 @@ Six hours out they reached the debris field. The Tern lay in three big pieces; H
 Kip played its last recording: **Ensign Tamsin Lowe**, alive in section C, air for maybe nine days — recorded six days ago. Sato had lied. Docking with the faster-spinning section C went badly and breached the cargo bay, but Marsh and reed reached the hatch, tapped back at the knocking, and heard a voice ask if they were real.
 
 </details>
-<details><summary>r3: 16 passed, 1 failed. Title: Six Days of Air</summary>
+<details><summary>r3: 18 passed, 1 failed. Title: Six Days of Air</summary>
 
 Calls: ledger 447.4s (3858 in / 8811 out); recap 198.6s (7719 in / 3939 out); title 12.8s (1221 in / 196 out); world 480.1s (8028 in / 10267 out); links 158.7s (2283 in / 8213 out)
 
