@@ -281,6 +281,23 @@ write access to that bucket.
   Each request carries the page the person is on, so "this page" resolves,
   and the browser's time zone (falling back to the `tz` cookie, then UTC),
   so the session dates and times in Libby's prompt are the asker's own.
+  The conversation is saved per person and campaign (`ask_libby_conversations`,
+  newest 40 messages / 512 KB): the chat route saves the question before
+  streaming and the whole exchange when the answer ends; the pane fetches it
+  (`GET campaigns/[id]/chat`) the first time it opens, with where each
+  restored proposal stands, so an applied card shows Applied/Undo and a
+  cancelled or expired one is closed. The pane sends the conversation's id
+  (`conversationId`) with each question; "Start a new conversation" sends
+  `DELETE` with a new id it picked, so a save for the old one (the stopped
+  answer's) is refused and never brings it back, and a tab still on the old
+  one gets Libby's `conversationReplaced` reply. Saves merge with what other
+  tabs stored, and Libby answers from the merged conversation. The route
+  reads at most 32 MB of a request and a question of at most
+  `ASK_LIBBY_MAX_QUESTION_CHARS`; past either, Libby says so
+  (`conversationTooLong`, `questionTooLong`). The answer is saved also when
+  the browser goes away mid-answer, without unfinished tool calls, and the
+  model is never sent one (`ignoreIncompleteToolCalls`).
+  Cancelling a card deletes its held proposal.
   The prompt, tools and campaign loading live in `@rainbot/worker/chat`,
   shared with the Discord bot; the route checks access and streams.
   Failures reach the pane only as Libby's own replies (`CHAT_REPLIES`): the

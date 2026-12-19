@@ -3,17 +3,19 @@
   import { page } from "$app/state";
   import { undoAndRefresh } from "$lib/world-history";
   import { KIND_LABELS, worldPageHref } from "$lib/world";
-  import { spellingPageCounts, type ProposedWorldEdit } from "$lib/world-edit";
+  import { untrack } from "svelte";
+  import { spellingPageCounts, type ProposalStatus, type ProposedWorldEdit } from "$lib/world-edit";
+  import { initialCardState, type CardState } from "$lib/world-edit-card";
 
-  let { proposal, campaignId }: { proposal: ProposedWorldEdit; campaignId: string } = $props();
+  // status is where a card restored from a saved conversation stands; a card
+  // Libby just made has none and starts open.
+  let {
+    proposal,
+    campaignId,
+    status,
+  }: { proposal: ProposedWorldEdit; campaignId: string; status?: ProposalStatus } = $props();
 
-  type CardState =
-    | { kind: "proposed" }
-    | { kind: "working" }
-    | { kind: "applied"; editId: string; report: string | null }
-    | { kind: "undone" }
-    | { kind: "cancelled" };
-  let card = $state<CardState>({ kind: "proposed" });
+  let card = $state<CardState>(untrack(() => initialCardState(status)));
   let failure = $state<string | null>(null);
 
   const pageCount = $derived(proposal.pages.length + proposal.relinked.length);
@@ -76,6 +78,16 @@
     }
   }
 
+  function cancel() {
+    card = { kind: "cancelled" };
+    // Best effort: the proposal also expires on its own within a day.
+    if (proposal.proposalId) {
+      void fetch(`/campaigns/${campaignId}/world/edits/proposals/${proposal.proposalId}`, {
+        method: "DELETE",
+      }).catch(() => {});
+    }
+  }
+
   // A renamed page moves to its new address once the edit is applied, and back
   // when it's undone; the old one redirects either way.
   function currentSlug(touched: ProposedWorldEdit["pages"][number]): string {
@@ -88,7 +100,7 @@
 {#if proposal.errors.length}
   <p class="problem">Libby's proposal didn't fit the world: {proposal.errors.join(" ")}</p>
 {:else}
-  <div class="proposal" class:settled={card.kind === "cancelled" || card.kind === "undone"}>
+  <div class="proposal" class:settled={card.kind === "cancelled" || card.kind === "undone" || card.kind === "closed"}>
     <header>
       <h4>{changeCount} {changeCount === 1 ? "change" : "changes"}</h4>
       <span class="scope">
@@ -256,16 +268,20 @@
           Apply {changeCount}
           {changeCount === 1 ? "change" : "changes"}
         </button>
-        <button type="button" onclick={() => (card = { kind: "cancelled" })}>Cancel</button>
+        <button type="button" onclick={cancel}>Cancel</button>
         <span class="note">Nothing changes until you apply.</span>
       {:else if card.kind === "working"}
         <span class="note">Working…</span>
       {:else if card.kind === "applied"}
         {@const { editId, report } = card}
         <span class="done">Applied.</span>
-        <button type="button" onclick={() => undo(editId, report)}>Undo</button>
+        {#if editId}
+          <button type="button" onclick={() => undo(editId, report)}>Undo</button>
+        {/if}
       {:else if card.kind === "undone"}
         <span class="note">Undone. The world is back as it was.</span>
+      {:else if card.kind === "closed"}
+        <span class="note">This proposal was cancelled or has expired. Nothing was changed. Ask me again if it's still wrong.</span>
       {:else}
         <span class="note">Cancelled. Nothing was changed.</span>
       {/if}

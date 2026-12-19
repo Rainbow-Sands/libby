@@ -11,6 +11,7 @@ export {
   formatChatTime,
   formatPageContent,
   parseChatContext,
+  proposalModelOutput,
   type CampaignChatMaterial,
   type ChatContext,
   type ChatSurface,

@@ -157,13 +157,34 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   makes the name the same as it).
 - `spelling-fixes.ts` — `listSpellingFixes`, the spelling fixes of applied
   edits not undone, oldest first.
-- `world-edit-store.ts` — holds Libby's proposals (`world_edit_proposals`, purged a day
-  after they are made, applied or not, each time a new one is held),
+- `world-edit-store.ts` — holds Libby's proposals (`world_edit_proposals`; unapplied
+  ones are purged a day after they are made, each time a new one is held, or
+  deleted when the person cancels; applied ones stay),
   applies a held proposal by id in one transaction with a snapshot for undo, undoes it while nothing newer has
   written to the world (`worldEditUndoable`; `getUndoableWorldEditId` names
   the one edit that can be undone now, for page history), and lists the standing correction notes.
 - `world-links.ts` — name matching and text linking. Free of database
   imports and exported as `@rainbot/db/world-links` so browser code can use it.
+- `ask-libby-conversations.ts` — each person's Ask Libby conversation per
+  campaign (`ask_libby_conversations`, the web pane's UI messages capped by
+  `capAskLibbyConversation`), and where each restored proposal card stands.
+  Only its owner reads it: every read takes the signed-in person's id, and no
+  page, admin view or export lists the table. A save is kept only while the
+  person is a member (or a site admin); `removeCampaignMember` deletes it in
+  the same transaction, and the save locks the membership row so an answer
+  finishing during a removal is not saved after it. Deleting the campaign or
+  the person cascades to it. (A site admin removed as a player keeps access,
+  so their saves still land.) Tool calls that never finished (an answer
+  stopped or a page reloaded while a tool ran) are dropped on save and on
+  read, since the model refuses a call with no result. Each save merges what
+  the tab sends with what is stored (`mergeAskLibbyConversation`: the tab's
+  copy wins, stored messages it lacks stay after their predecessor), so two
+  tabs, or a reload racing the stopped answer's save, never lose an exchange.
+  `conversation_id` names the conversation: starting a new one sets a new id
+  the pane chose and empties `messages`, and a save for any other id is
+  refused, so a late save never brings the old conversation back. One
+  message is at most `ASK_LIBBY_MAX_MESSAGE_BYTES` (records Libby read are cut
+  first) and the row at most `ASK_LIBBY_HARD_MAX_BYTES`.
 - `world-store.ts` — world reads (snapshots as of a session, page detail,
   a session's changes), the ordered world update step, and avatars. Pages
   that only list or link world pages use `getWorldSummary`, which leaves out

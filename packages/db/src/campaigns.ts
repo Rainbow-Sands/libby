@@ -3,7 +3,7 @@ import { and, asc, eq, isNull } from "drizzle-orm";
 import { grantAdminAtSignIn } from "./admin-roles.ts";
 import { db } from "./client.ts";
 import type { AdminRoleSource, RecordingControl } from "./domain.ts";
-import { guilds, users, campaigns, campaignMembers } from "./schema.ts";
+import { askLibbyConversations, guilds, users, campaigns, campaignMembers } from "./schema.ts";
 
 interface DiscordUser {
   id: string;
@@ -314,18 +314,30 @@ export async function setCharacterName(
   return updated.length > 0;
 }
 
-// Removes a player from a campaign. Scoped to role 'player' so the DM, who owns
-// the campaign, can never be removed by this command.
+// Removes a player from a campaign, and their saved Ask Libby conversation
+// with them. Scoped to role 'player' so the DM, who owns the campaign, can
+// never be removed by this command.
 export async function removeCampaignMember(campaignId: string, userId: string): Promise<boolean> {
-  const removed = await db
-    .delete(campaignMembers)
-    .where(
-      and(
-        eq(campaignMembers.campaignId, campaignId),
-        eq(campaignMembers.userId, userId),
-        eq(campaignMembers.role, "player"),
-      ),
-    )
-    .returning({ userId: campaignMembers.userId });
-  return removed.length > 0;
+  return db.transaction(async (tx) => {
+    const removed = await tx
+      .delete(campaignMembers)
+      .where(
+        and(
+          eq(campaignMembers.campaignId, campaignId),
+          eq(campaignMembers.userId, userId),
+          eq(campaignMembers.role, "player"),
+        ),
+      )
+      .returning({ userId: campaignMembers.userId });
+    if (!removed.length) return false;
+    await tx
+      .delete(askLibbyConversations)
+      .where(
+        and(
+          eq(askLibbyConversations.campaignId, campaignId),
+          eq(askLibbyConversations.userId, userId),
+        ),
+      );
+    return true;
+  });
 }

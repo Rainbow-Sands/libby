@@ -7,6 +7,8 @@ import {
   type CampaignChatMaterial,
   type ChatSurface,
   type ChatTimes,
+  proposalModelOutput,
+  type ProposedWorldEdit,
 } from "./campaign-chat.ts";
 
 describe("campaignChatSystem", () => {
@@ -96,5 +98,60 @@ describe("session times in the prompt", () => {
       context: {},
     } as never);
     expect(read).toContain("Dec 19, 2026, 10:42 p.m.");
+  });
+});
+
+const proposal: ProposedWorldEdit = {
+  summary: "Marla drinks at the Drowned Lantern",
+  remember: null,
+  changes: [],
+  errors: [],
+  recaps: [{ find: null, replace: null, sessionIds: ["s1"], rows: [] }] as never,
+  pages: [{}, {}] as never,
+  relinked: [],
+  spelling: [],
+  fromSessionId: "s1",
+  proposalId: "p1",
+  sessionNumbers: {},
+};
+
+describe("proposalModelOutput", () => {
+  it("says a new proposal awaits review", () => {
+    expect(proposalModelOutput(proposal)).toBe(
+      "Shown to the person for review, not applied yet: 2 pages and 1 recaps affected.",
+    );
+    expect(proposalModelOutput({ ...proposal, status: { state: "open" } })).toBe(
+      proposalModelOutput(proposal),
+    );
+  });
+
+  it("says when the person applied it since", () => {
+    expect(
+      proposalModelOutput({
+        ...proposal,
+        status: { state: "applied", editId: "e1", undone: false },
+      }),
+    ).toBe("The person applied this proposal: 2 pages and 1 recaps were changed.");
+  });
+
+  it("says when the person applied it and undid it", () => {
+    expect(
+      proposalModelOutput({
+        ...proposal,
+        status: { state: "applied", editId: "e1", undone: true },
+      }),
+    ).toBe("The person applied this proposal and later undid it, so none of it stands now.");
+  });
+
+  it("says when it was cancelled or expired", () => {
+    expect(proposalModelOutput({ ...proposal, status: { state: "closed" } })).toBe(
+      "The person did not apply this proposal; it was cancelled or expired, so nothing changed.",
+    );
+  });
+
+  it("reports problems whatever the status", () => {
+    expect(proposalModelOutput({ ...proposal, errors: ["No page is called x."] })).toBe(
+      "Problems, nothing was shown: No page is called x.",
+    );
   });
 });

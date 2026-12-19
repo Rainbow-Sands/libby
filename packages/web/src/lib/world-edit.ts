@@ -18,3 +18,6 @@ export function spellingPageCounts(fix: PageCounts): string {
   ].filter((part) => part !== null);
   return `${parts.join(" and ") || "Other details"} on ${plural(fix.pages, "page")}`;
 }
+
+// Where a proposal card restored from a saved conversation stands now.
+export type { AskLibbyProposalStatus as ProposalStatus } from "@rainbot/db";
