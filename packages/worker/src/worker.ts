@@ -16,4 +16,5 @@ process.once("SIGINT", shutdown);
 await runSessionWorker(controller.signal);
 // Released handlers may still be waiting on a model; their jobs are back in
 // the queue, so nothing is lost by not waiting for them.
-process.exit(0);
+// Exit once the last log lines are written; a pipe to Docker is asynchronous.
+process.stdout.write("", () => process.exit(0));

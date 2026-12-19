@@ -324,7 +324,9 @@ const LIVE_JOB_STATE_BOUND = "completed";
 // finished job's row for days, so sending that id again is silently skipped
 // (ON CONFLICT DO NOTHING). When a run's job died without the run being
 // marked (the dead-letter handler hit a database error), reconciling with the
-// run id would leave it stuck, so these jobs get fresh ids instead. Callers
+// run id would leave it stuck, so these jobs get fresh ids instead. A run
+// whose job is waiting in the dead-letter queue is left to that handler.
+// Callers
 // lock the runs' rows first, so two workers starting at once do not both add
 // one.
 export async function enqueueMissingRunJobs(
@@ -337,10 +339,10 @@ export async function enqueueMissingRunJobs(
   const result = await db.executeSql(
     `SELECT DISTINCT data->>'runId' AS "runId"
      FROM ${PG_BOSS_SCHEMA}.job
-     WHERE name = $1
+     WHERE name = ANY($1::text[])
        AND state < '${LIVE_JOB_STATE_BOUND}'
        AND data->>'runId' = ANY($2::text[])`,
-    [JOB_QUEUES.advanceProcessingRun, runIds],
+    [[JOB_QUEUES.advanceProcessingRun, JOB_QUEUES.advanceProcessingRunDead], runIds],
   );
   const live = new Set((result.rows as { runId: string }[]).map((row) => row.runId));
   const missing = runIds.filter((runId) => !live.has(runId));
@@ -371,20 +373,35 @@ export interface ActiveJob {
 // before it can be claimed: the handler's own settle is matched on state =
 // 'active', and the worker stops pg-boss right after this, so the settle finds
 // nothing rather than landing on the next worker's claim.
+//
+// A stately queue (one job per campaign per state) takes the job back as
+// retry rather than created, since a queued job for the same campaign may
+// already hold created; one that cannot go back without a second retry job
+// is left for pg-boss to fail. Either way one conflict cannot block the rest.
 export async function releaseActiveJobs(jobs: ActiveJob[], delaySeconds = 10): Promise<number> {
   if (jobs.length === 0 || !starting) return 0;
   const instance = await starting;
   const result = await instance.getDb().executeSql(
     `UPDATE ${PG_BOSS_SCHEMA}.job j
-     SET state = 'created',
+     SET state = CASE WHEN j.policy = 'stately' THEN 'retry' ELSE 'created' END::${PG_BOSS_SCHEMA}.job_state,
          started_on = NULL,
          heartbeat_on = NULL,
-         start_after = now() + make_interval(secs => $2)
+         start_after = ${PG_BOSS_SCHEMA}.job_now() + make_interval(secs => $2)
      FROM json_to_recordset($1::json) AS r (name text, id uuid, retry_count int)
      WHERE j.name = r.name
        AND j.id = r.id
        AND j.retry_count = r.retry_count
        AND j.state = 'active'
+       AND NOT (
+         j.policy = 'stately'
+         AND EXISTS (
+           SELECT 1 FROM ${PG_BOSS_SCHEMA}.job s
+           WHERE s.name = j.name
+             AND s.policy = 'stately'
+             AND s.state = 'retry'
+             AND COALESCE(s.singleton_key, '') = COALESCE(j.singleton_key, '')
+         )
+       )
      RETURNING j.id`,
     [
       JSON.stringify(

@@ -559,6 +559,8 @@ function abortPromise(signal: AbortSignal): Promise<void> {
 // How long a shutdown lets running handlers finish before it releases them.
 // docker-compose.yml gives the worker 30 seconds before it is killed.
 export const SHUTDOWN_DRAIN_MS = 15_000;
+// How long it then waits for pg-boss to settle handlers that just finished.
+export const SHUTDOWN_SETTLE_MS = 2_000;
 
 export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   const boss = await startJobQueue({ worker: true });
@@ -639,6 +641,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     releaseActiveJobs,
     stop: () => stopJobQueue({ graceful: false }),
     drainMs: SHUTDOWN_DRAIN_MS,
+    settleMs: SHUTDOWN_SETTLE_MS,
   });
   console.log("[worker] pg-boss workers stopped");
 }

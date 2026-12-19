@@ -11,6 +11,8 @@ type FakeJob = {
   state: "created" | "retry" | "active" | "completed" | "cancelled" | "failed";
   retryCount: number;
   startedOn: Date | null;
+  policy?: "standard" | "stately";
+  singletonKey?: string | null;
 };
 
 const fake = vi.hoisted(() => ({ jobs: [] as FakeJob[], sql: [] as string[] }));
@@ -20,12 +22,12 @@ const STATE_ORDER = ["created", "retry", "active", "completed", "cancelled", "fa
 function executeSql(text: string, values: unknown[] = []) {
   fake.sql.push(text);
   if (text.includes("SELECT DISTINCT data->>'runId'")) {
-    const [name, runIds] = values as [string, string[]];
+    const [names, runIds] = values as [string[], string[]];
     const bound = /state < '(\w+)'/.exec(text)![1]!;
     const rows = fake.jobs
       .filter(
         (job) =>
-          job.name === name &&
+          names.includes(job.name) &&
           STATE_ORDER.indexOf(job.state) < STATE_ORDER.indexOf(bound) &&
           runIds.includes(job.data.runId),
       )
@@ -48,7 +50,23 @@ function executeSql(text: string, values: unknown[] = []) {
           job.state === "active",
       );
       if (!match) continue;
-      job.state = "created";
+      const stately = job.policy === "stately";
+      // pg-boss allows one stately job per key in each state up to active.
+      if (
+        stately &&
+        fake.jobs.some(
+          (other) =>
+            other !== job &&
+            other.name === job.name &&
+            other.policy === "stately" &&
+            other.state === "retry" &&
+            (other.singletonKey ?? "") === (job.singletonKey ?? ""),
+        )
+      ) {
+        if (!text.includes("s.state = 'retry'")) throw new Error("unique violation job_i3");
+        continue;
+      }
+      job.state = stately ? "retry" : "created";
       job.startedOn = null;
       rows.push({ id: job.id });
     }
@@ -137,6 +155,19 @@ describe("enqueueMissingRunJobs", () => {
     expect(fake.jobs).toHaveLength(3);
   });
 
+  it("leaves a run whose job is waiting in the dead-letter queue to that handler", async () => {
+    fake.jobs.push({
+      name: JOB_QUEUES.advanceProcessingRunDead,
+      id: "dead-1",
+      data: { runId: "run-1" },
+      state: "created",
+      retryCount: 0,
+      startedOn: null,
+    });
+
+    expect(await enqueueMissingRunJobs(tx, ["run-1"])).toEqual([]);
+  });
+
   it("does nothing for no runs", async () => {
     expect(await enqueueMissingRunJobs(tx, [])).toEqual([]);
     expect(fake.sql).toEqual([]);
@@ -163,7 +194,80 @@ describe("releaseActiveJobs", () => {
     ).toBe(1);
     expect(held.state).toBe("created");
     expect(claim("job-1").retryCount).toBe(0);
-    expect(fake.sql.at(-1)).toContain("start_after = now()");
+    expect(fake.sql.at(-1)).toContain("start_after = pgboss.job_now()");
+  });
+
+  it("takes a stately job back as retry, since a queued job for its campaign may hold created", async () => {
+    fake.jobs.push(
+      {
+        name: "update-campaign-world",
+        id: "queued",
+        data: { runId: "" },
+        state: "created",
+        retryCount: 0,
+        startedOn: null,
+        policy: "stately",
+        singletonKey: "campaign-1",
+      },
+      {
+        name: "update-campaign-world",
+        id: "running",
+        data: { runId: "" },
+        state: "active",
+        retryCount: 1,
+        startedOn: new Date(),
+        policy: "stately",
+        singletonKey: "campaign-1",
+      },
+    );
+
+    expect(
+      await releaseActiveJobs([{ name: "update-campaign-world", id: "running", retryCount: 1 }]),
+    ).toBe(1);
+    expect(fake.jobs[1]!.state).toBe("retry");
+    expect(fake.jobs[1]!.startedOn).toBeNull();
+  });
+
+  it("skips a stately job that has a retry sibling without blocking the others", async () => {
+    fake.jobs.push(
+      {
+        name: "update-campaign-world",
+        id: "retrying",
+        data: { runId: "" },
+        state: "retry",
+        retryCount: 0,
+        startedOn: new Date(),
+        policy: "stately",
+        singletonKey: "campaign-1",
+      },
+      {
+        name: "update-campaign-world",
+        id: "running",
+        data: { runId: "" },
+        state: "active",
+        retryCount: 0,
+        startedOn: new Date(),
+        policy: "stately",
+        singletonKey: "campaign-1",
+      },
+      {
+        name: JOB_QUEUES.advanceProcessingRun,
+        id: "run-job",
+        data: { runId: "run-1" },
+        state: "active",
+        retryCount: 2,
+        startedOn: new Date(),
+      },
+    );
+
+    expect(
+      await releaseActiveJobs([
+        { name: "update-campaign-world", id: "running", retryCount: 0 },
+        { name: JOB_QUEUES.advanceProcessingRun, id: "run-job", retryCount: 2 },
+      ]),
+    ).toBe(1);
+    expect(fake.jobs[1]!.state).toBe("active");
+    expect(fake.jobs[2]!.state).toBe("created");
   });
 
   it("leaves a job alone once another worker holds a later attempt", async () => {

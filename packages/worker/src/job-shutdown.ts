@@ -23,11 +23,21 @@ export class ActiveJobs {
 export interface ShutdownDeps {
   queues: readonly string[];
   active: ActiveJobs;
-  // Stops a queue's workers fetching and resolves once their handlers finish.
+  // Stops a queue's workers fetching and resolves once their handlers finish
+  // and pg-boss has settled their jobs.
   offWork(name: string): Promise<void>;
   releaseActiveJobs(jobs: ActiveJob[]): Promise<number>;
   stop(): Promise<void>;
   drainMs: number;
+  settleMs: number;
+}
+
+function within(promise: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return Promise.race([promise.then(() => {}), deadline]).finally(() => clearTimeout(timer));
 }
 
 // A deploy or restart must not spend a job's attempts. pg-boss's own graceful
@@ -36,26 +46,32 @@ export interface ShutdownDeps {
 // attempt, so a few deploys during a long recap would fail the run. Instead:
 // stop fetching, give running handlers a short window to finish (most clips
 // do), then release the rest uncounted and stop without waiting.
+//
+// The stop fails whatever pg-boss still holds, so before it the worker waits
+// settleMs more: a handler that returned just before the deadline needs its
+// completion written, and a fetch already in flight when fetching stopped can
+// still start a handler, which a second pass releases.
 export async function drainAndStop(deps: ShutdownDeps): Promise<void> {
   const drained = Promise.allSettled(deps.queues.map((name) => deps.offWork(name)));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, deps.drainMs);
-  });
-  try {
-    await Promise.race([drained, deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
+  await within(drained, deps.drainMs);
 
-  const remaining = deps.active.list();
-  if (remaining.length > 0) {
+  const released = new Set<string>();
+  const releaseRemaining = async () => {
+    const remaining = deps.active
+      .list()
+      .filter((job) => !released.has(`${job.name}:${job.id}:${job.retryCount}`));
+    if (remaining.length === 0) return;
+    for (const job of remaining) released.add(`${job.name}:${job.id}:${job.retryCount}`);
     try {
-      const released = await deps.releaseActiveJobs(remaining);
-      console.log(`[worker] released ${released} unfinished job(s) without spending an attempt`);
+      const count = await deps.releaseActiveJobs(remaining);
+      console.log(`[worker] released ${count} unfinished job(s) without spending an attempt`);
     } catch (error) {
       console.error("[worker] could not release unfinished jobs:", error);
     }
-  }
+  };
+
+  await releaseRemaining();
+  await within(drained, deps.settleMs);
+  await releaseRemaining();
   await deps.stop();
 }

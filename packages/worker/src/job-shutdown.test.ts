@@ -32,6 +32,7 @@ function setup(handlerDone: Promise<void>) {
       calls.push("stop");
     }),
     drainMs: 20,
+    settleMs: 5,
   };
   return { active, calls, released, running, deps };
 }
@@ -59,6 +60,30 @@ describe("drainAndStop", () => {
 
     expect(deps.releaseActiveJobs).not.toHaveBeenCalled();
     expect(deps.stop).toHaveBeenCalledOnce();
+  });
+
+  it("releases a job whose handler started after the first pass, from a fetch already in flight", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const handler = deferred();
+    const late = deferred();
+    const { active, released, deps } = setup(handler.promise);
+    deps.releaseActiveJobs.mockImplementation(async (jobs: ActiveJob[]) => {
+      released.push(jobs);
+      if (released.length === 1) {
+        void active.run("transcribe-segment", { id: "job-2", retryCount: 1 }, () => late.promise);
+      }
+      return jobs.length;
+    });
+
+    await drainAndStop(deps);
+
+    expect(released).toEqual([
+      [{ name: "advance-processing-run", id: "job-1", retryCount: 4 }],
+      [{ name: "transcribe-segment", id: "job-2", retryCount: 1 }],
+    ]);
+    expect(deps.stop).toHaveBeenCalledOnce();
+    handler.resolve();
+    late.resolve();
   });
 
   it("still stops when releasing fails", async () => {
