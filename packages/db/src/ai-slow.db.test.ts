@@ -138,8 +138,9 @@ describe("slow holds", () => {
     );
     const lines = plan.map((row) => row["QUERY PLAN"]);
     // Each branch's EXISTS gate is false, so its scan of pgboss.job never runs.
-    const scans = lines.filter((line) => /Scan .* on job(_common)?\b/.test(line));
-    expect(scans.length).toBeGreaterThan(0);
+    const scans = lines.filter((line) => /Scan(?: using \S+)? on job(_common)?\b/.test(line));
+    // One scan per branch: the run stages' and the world update's.
+    expect(scans).toHaveLength(2);
     expect(scans.filter((line) => !line.includes("never executed"))).toEqual([]);
   });
 });
