@@ -384,6 +384,28 @@ export function readRunMeta(dir: string): RunMeta {
 
 // Scores every fixture in a run folder and writes scorecard.json files,
 // run.json's totals and summary.md.
+// Scores a run folder's saved output with the current checks, writing
+// nothing.
+export function scoreRunOutputs(dir: string, meta: RunMeta): Scorecard[] {
+  return meta.fixtures.map((entry) =>
+    scoreRun(loadFixture(entry.id), readFixtureRun(path.join(dir, entry.id))),
+  );
+}
+
+// What makes two runs' outputs comparable: the provider, model and settings.
+export function modelDifferences(a: RunMeta["model"], b: RunMeta["model"]): string[] {
+  const keys = ["kind", "baseUrl", "model", "reasoningEffort", "temperature"] as const;
+  const differences: string[] = keys
+    .filter((key) => a[key] !== b[key])
+    .map((key) => `${key}: ${String(a[key])} → ${String(b[key])}`);
+  if (JSON.stringify(a.providerOptions) !== JSON.stringify(b.providerOptions)) {
+    differences.push(
+      `providerOptions: ${JSON.stringify(a.providerOptions)} → ${JSON.stringify(b.providerOptions)}`,
+    );
+  }
+  return differences;
+}
+
 export function scoreRunFolder(dir: string, meta: RunMeta): Scorecard[] {
   const cards = meta.fixtures.map((entry) => {
     const fixture = loadFixture(entry.id);

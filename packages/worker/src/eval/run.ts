@@ -97,7 +97,15 @@ const name =
 const dir = path.resolve(values.out ?? RUNS_DIR, name);
 mkdirSync(dir, { recursive: true });
 
-const status = git("status", "--porcelain", "--", ".");
+// Any uncommitted change in the repository counts, since the prompts read
+// code from every package, except earlier run folders.
+const status = git(
+  "status",
+  "--porcelain",
+  "--",
+  ":(top)",
+  ":(top,exclude)packages/worker/eval/runs",
+);
 const meta: RunMeta = {
   name,
   createdAt,

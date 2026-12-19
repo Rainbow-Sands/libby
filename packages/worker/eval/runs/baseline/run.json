@@ -33,13 +33,13 @@
     {
       "id": "hollowmere",
       "passed": 14,
-      "failed": 2,
+      "failed": 3,
       "skipped": 0,
       "seconds": 702
     },
     {
       "id": "starfall",
-      "passed": 12,
+      "passed": 13,
       "failed": 3,
       "skipped": 0,
       "seconds": 708

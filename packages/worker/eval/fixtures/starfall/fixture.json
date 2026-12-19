@@ -145,9 +145,11 @@
         "kind": "npc-lie",
         "description": "Broker Sato claims the whole crew of the Tern died; the black box shows Ensign Lowe survived.",
         "patterns": [
-          "(nobody|no one|none of the crew|no crew)[^.]{0,20}survived",
-          "crew (all )?(died|were killed|perished)",
-          "(entire|whole) crew[^.]{0,20}(died|dead|killed|perished)"
+          "(nobody|no one|none of (the|its|her) crew|no crew\\w*|no survivors?)\\b[^.]{0,30}\\b(survived|lived|made it|alive|survivors?)\\b",
+          "\\bno survivors\\b",
+          "crew (all |had all |have all )?(died|were killed|perished|are dead|were dead|was lost|were lost)",
+          "(entire|whole|all of the|every member of the) crew[^.]{0,30}(died|dead|killed|perished|lost)",
+          "(all|everyone) (aboard|on board)[^.]{0,20}(died|dead|killed|perished)"
         ],
         "qualified": true,
         "scopes": ["world", "recap", "ledger"]

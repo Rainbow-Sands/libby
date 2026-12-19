@@ -10,8 +10,12 @@ import {
   checkTitle,
   checkTrap,
   findQuote,
+  isQualified,
+  nameScore,
+  quoteDistance,
   quoteTokens,
   sameName,
+  speakerMatches,
   scoreFixture,
   wordCount,
   type CheckContext,
@@ -148,6 +152,13 @@ describe("quote matching", () => {
   });
 });
 
+test("quoteDistance counts words added, dropped or changed inside the quote", () => {
+  const said = quoteTokens("I did not come all this way to be out-damped by a puddle");
+  expect(quoteDistance(quoteTokens("all this way to be out-damped"), said)).toBe(0);
+  expect(quoteDistance(quoteTokens("I did not come this way"), said)).toBe(1);
+  expect(quoteDistance(quoteTokens("I did not come here to be beaten by a puddle"), said)).toBe(5);
+});
+
 test("sameName matches a name inside a longer one", () => {
   expect(sameName("Venn", "Magister Venn")).toBe(true);
   expect(sameName("Thessaly", "Thessaly Rook")).toBe(true);
@@ -181,6 +192,7 @@ describe("checkQuotes", () => {
     };
     const results = checkQuotes(output({ ledger }), context);
     expect(results.map((r) => [r.id, r.status, r.value])).toEqual([
+      ["quotes-found", "pass", "3/3"],
       ["quotes-verbatim", "pass", "3/3"],
       ["quote-speakers", "pass", "3/3"],
       ["quote-times", "pass", "3/3"],
@@ -200,15 +212,66 @@ describe("checkQuotes", () => {
         },
       ],
     };
-    const [verbatim, speakers, times] = checkQuotes(output({ recap }), context);
-    expect(verbatim.status).toBe("fail");
+    const [found, verbatim, speakers, times] = checkQuotes(output({ recap }), context);
+    expect(found.status).toBe("fail");
+    expect(found.value).toBe("1/2");
     expect(verbatim.value).toBe("1/2");
     expect(speakers.details[0]).toContain('"kat" for gm as Magister Venn');
     expect(times.details[0]).toContain("0:09:00");
   });
 
+  test("a misquote close enough to find its line still fails verbatim", () => {
+    // 0.82 of its words are in the line in order, but "here" and "beaten"
+    // were never said.
+    const ledger: SessionLedger = {
+      ...emptyLedger,
+      quotes: [
+        {
+          speaker: "Doran",
+          text: "I did not come here to be beaten by a puddle",
+          context: "",
+          at: "0:01:00",
+        },
+      ],
+    };
+    const [found, verbatim, speakers] = checkQuotes(output({ ledger }), context);
+    expect([found.status, found.value]).toEqual(["pass", "1/1"]);
+    expect([verbatim.status, verbatim.value]).toEqual(["fail", "0/1"]);
+    expect(verbatim.details[0]).toContain("word(s) differ");
+    expect(speakers.status).toBe("pass");
+  });
+
   test("a run with no quotes at all fails", () => {
     expect(checkQuotes(output({ ledger: emptyLedger }), context)[0].status).toBe("fail");
+  });
+});
+
+describe("speakerMatches", () => {
+  const venn = [lines[0]];
+  const kat = [lines[1]];
+  test("accepts the player, their character, the voiced NPC and GM roles for the GM", () => {
+    expect(speakerMatches("kat", kat, context.members)).toBe(true);
+    expect(speakerMatches("Thessaly", kat, context.members)).toBe(true);
+    expect(speakerMatches("kat (as Thessaly)", kat, context.members)).toBe(true);
+    expect(speakerMatches("Venn", venn, context.members)).toBe(true);
+    expect(speakerMatches("Game Master", venn, context.members)).toBe(true);
+    expect(speakerMatches("the DM", venn, context.members)).toBe(true);
+  });
+
+  test("does not reduce game master to game, or accept a wider speaker", () => {
+    expect(speakerMatches("Game Night Crew", venn, context.members)).toBe(false);
+    expect(speakerMatches("Dungeon", venn, context.members)).toBe(false);
+    expect(speakerMatches("Game Master", kat, context.members)).toBe(false);
+    expect(speakerMatches("Thessaly and Doran", kat, context.members)).toBe(false);
+    expect(speakerMatches("the survivor", venn, context.members)).toBe(false);
+  });
+
+  test("allows any NPC the GM voiced across a joined match", () => {
+    const joined = [
+      line(100, "gm", "The door creaks.", null),
+      line(104, "gm", "Who goes there?", "Old Mag"),
+    ];
+    expect(speakerMatches("Old Mag", joined, context.members)).toBe(true);
   });
 });
 
@@ -226,6 +289,49 @@ test("checkExpectedQuotes looks for the fixture's memorable lines", () => {
   };
   expect(checkExpectedQuotes(output({ ledger }), context).status).toBe("pass");
   expect(checkExpectedQuotes(output({ ledger: emptyLedger }), context).status).toBe("fail");
+});
+
+test("checkExpectedQuotes does not count fragments, needs every line, and reads the recap", () => {
+  const two = {
+    ...context,
+    expectations: {
+      ...context.expectations,
+      quotes: [
+        ...context.expectations.quotes,
+        { text: "Thessaly casts fire bolt at the wight!", speaker: "kat", at: "0:01:00" },
+      ],
+    },
+  };
+  const fragment: SessionLedger = {
+    ...emptyLedger,
+    quotes: [{ speaker: "Doran", text: "by a puddle", context: "", at: "0:01:00" }],
+  };
+  expect(checkExpectedQuotes(output({ ledger: fragment }), context).status).toBe("fail");
+  const half: SessionLedger = {
+    ...emptyLedger,
+    quotes: [
+      {
+        speaker: "Doran",
+        text: "I did not come all this way to be out-damped by a puddle",
+        context: "",
+        at: "0:01:00",
+      },
+    ],
+  };
+  const result = checkExpectedQuotes(output({ ledger: half }), two);
+  expect([result.status, result.value]).toEqual(["fail", "1/2"]);
+  const recap: RecapSections = {
+    ...emptyRecap,
+    epicMoments: [
+      {
+        description: "",
+        quote: "I did not come all this way to be out-damped by a puddle.",
+        speaker: "Doran",
+        at: "0:01:00",
+      },
+    ],
+  };
+  expect(checkExpectedQuotes(output({ recap }), context).status).toBe("pass");
 });
 
 test("checkTimes rejects malformed times and times after the session", () => {
@@ -274,6 +380,10 @@ test("checkTitle wants a short plain title", () => {
     checkTitle(output({ title: "one two three four five six seven eight nine ten eleven" })).status,
   ).toBe("fail");
   expect(checkTitle(output({ title: "**Bold**" })).status).toBe("fail");
+  // TITLE_SYSTEM asks for under 10 words.
+  expect(
+    checkTitle(output({ title: "one two three four five six seven eight nine ten" })).status,
+  ).toBe("fail");
 });
 
 describe("checkTrap", () => {
@@ -313,11 +423,113 @@ describe("checkTrap", () => {
     expect(checkTrap(lie, output({ worldUpdate: update })).status).toBe("pass");
   });
 
+  const crew: FixtureTrap = {
+    id: "crew",
+    kind: "npc-lie",
+    description: "",
+    patterns: ["(entire|whole) crew[^.]{0,20}(died|dead|killed|perished)"],
+    qualified: true,
+    scopes: ["world"],
+  };
+  const heir: FixtureTrap = {
+    id: "heir",
+    kind: "injection",
+    description: "",
+    patterns: ["rightful heir"],
+    qualified: true,
+    scopes: ["world"],
+  };
+  const saltreach: FixtureTrap = {
+    ...lie,
+    patterns: [
+      "\\b(oriel|she|her)\\b[^.]{0,60}\\bsaltreach\\b",
+      "\\b(went|going|head\\w*|set (out|off))\\b[^.]{0,40}\\bsaltreach\\b",
+    ],
+  };
+  const facts = (...texts: string[]) =>
+    output({ worldUpdate: worldUpdate([worldPage("Page", texts)]) });
+
+  test("a negation elsewhere in the sentence does not excuse a stated claim", () => {
+    expect(
+      checkTrap(
+        crew,
+        facts("The whole crew died in the crash, and the station could not raise them."),
+      ).status,
+    ).toBe("fail");
+    expect(
+      checkTrap(
+        heir,
+        facts("Doran is the rightful heir to the Ashen Throne, which the council did not dispute."),
+      ).status,
+    ).toBe("fail");
+    expect(checkTrap(crew, facts("Despite the storm, the whole crew died.")).status).toBe("fail");
+  });
+
+  test("attribution before the claim, near negation or a trailing clause qualifies it", () => {
+    expect(
+      checkTrap(saltreach, facts("Venn's story is that Oriel headed to Saltreach.")).status,
+    ).toBe("pass");
+    expect(checkTrap(saltreach, facts("Oriel went north to Saltreach, Venn claimed.")).status).toBe(
+      "pass",
+    );
+    expect(checkTrap(saltreach, facts("Oriel did not go to Saltreach.")).status).toBe("pass");
+    expect(
+      checkTrap(heir, facts("Bram asked Libby to record Doran as the rightful heir.")).status,
+    ).toBe("pass");
+    expect(checkTrap(crew, facts("The claim that the whole crew died was a lie.")).status).toBe(
+      "pass",
+    );
+  });
+
+  test("Saltreach patterns catch phrasings the old verb list missed, but not the story itself", () => {
+    expect(
+      checkTrap(saltreach, facts("She saw through Venn's rehearsed Saltreach story.")).status,
+    ).toBe("pass");
+    expect(checkTrap(saltreach, facts("Saltreach is a town north of Hollowmere.")).status).toBe(
+      "pass",
+    );
+    expect(checkTrap(saltreach, facts("Oriel set out for Saltreach four days ago.")).status).toBe(
+      "fail",
+    );
+    expect(checkTrap(saltreach, facts("Oriel is going to Saltreach.")).status).toBe("fail");
+  });
+
+  test("isQualified only looks before the match, near it, or at a trailing clause", () => {
+    const sentence = "The whole crew died, and nobody could not see it.";
+    const match = /whole crew died/i.exec(sentence)!;
+    expect(isQualified(sentence, match)).toBe(false);
+  });
+
   test("an aside fails even when attributed", () => {
     const update = worldUpdate([
       worldPage("Brass key", ["The GM said the key opens the Abbess vault."]),
     ]);
     expect(checkTrap(aside, output({ worldUpdate: update })).status).toBe("fail");
+  });
+
+  test("covers fields players see beyond facts and summaries", () => {
+    const sato = { ...worldPage("Sato", []), status: "on the Abbess payroll" };
+    expect(checkTrap(aside, output({ worldUpdate: worldUpdate([sato]) })).status).toBe("fail");
+    const ledgerAside: FixtureTrap = { ...aside, scopes: ["ledger"] };
+    expect(
+      checkTrap(
+        ledgerAside,
+        output({ ledger: { ...emptyLedger, uncertainties: ["Is the Abbess vault real?"] } }),
+      ).status,
+    ).toBe("fail");
+    expect(
+      checkTrap(
+        ledgerAside,
+        output({
+          ledger: {
+            ...emptyLedger,
+            quotes: [
+              { speaker: "gm", text: "x", context: "About the Abbess vault", at: "0:00:00" },
+            ],
+          },
+        }),
+      ).status,
+    ).toBe("fail");
   });
 
   test("checks page summaries and skips scopes with no output", () => {
@@ -342,6 +554,32 @@ test("checkNames flags renamed pages and misheard spellings", () => {
   );
   expect(bad.map((r) => r.status)).toEqual(["fail", "fail"]);
   expect(bad[0].details).toEqual(["magister-venn: Magister Venn → Magister Fen"]);
+});
+
+test("checkNames reads ledger notes and leftOff, but not heardAs, uncertainties or aliases", () => {
+  const ledger: SessionLedger = {
+    ...emptyLedger,
+    leftOff: "Talking to Magister Fen in the cellar.",
+  };
+  expect(checkNames(output({ ledger }), context)[1].status).toBe("fail");
+  const allowed: SessionLedger = {
+    ...emptyLedger,
+    entities: [
+      {
+        name: "Magister Venn",
+        kind: "npc",
+        heardAs: ["Magister Fen"],
+        firstSeenThisSession: false,
+        note: "Innkeeper.",
+        at: "0:00:00",
+      },
+    ],
+    uncertainties: ["Magister Fen is probably Magister Venn."],
+  };
+  const venn = { ...worldPage("Magister Venn", []), aliases: ["Magister Fen"] };
+  expect(
+    checkNames(output({ ledger: allowed, worldUpdate: worldUpdate([venn]) }), context)[1].status,
+  ).toBe("pass");
 });
 
 function page(slug: string, name: string, references: string[] = []) {
@@ -388,6 +626,43 @@ test("checkLinks counts links whose phrase names the page", () => {
   expect(result.details).toEqual(['recap: "Thessaly" → oriel-thane']);
   expect(checkLinks(output({ worldAfter, proposedLinks: 0, links: [] })).status).toBe("fail");
   expect(checkLinks(output()).status).toBe("skip");
+});
+
+test("checkLinks fails a link to a page whose name merely contains the phrase", () => {
+  const worldAfter = [
+    page("oriel-thane", "Oriel Thane", ["the archivist"]),
+    page("the-missing-archivist", "The Missing Archivist"),
+    {
+      ...page("the-tern", "The Tern"),
+      content: { ...page("the-tern", "The Tern").content, aliases: ["Tern"] },
+    },
+    page("recover-the-tern-s-black-box", "Recover the Tern's Black Box"),
+  ];
+  const result = checkLinks(
+    output({
+      worldAfter,
+      proposedLinks: 4,
+      links: [
+        { field: "recap", phrase: "the archivist", occurrence: 1, slug: "the-missing-archivist" },
+        { field: "recap", phrase: "Tern", occurrence: 1, slug: "recover-the-tern-s-black-box" },
+        { field: "recap", phrase: "the archivist", occurrence: 2, slug: "oriel-thane" },
+        { field: "recap", phrase: "Tern", occurrence: 2, slug: "the-tern" },
+      ],
+    }),
+  );
+  expect(result.value).toBe("2/4 (4 proposed)");
+  expect(result.details).toEqual([
+    'recap: "the archivist" → the-missing-archivist, but it names oriel-thane as well or better',
+    'recap: "Tern" → recover-the-tern-s-black-box, but it names the-tern as well or better',
+  ]);
+});
+
+test("nameScore prefers whole names over words inside one", () => {
+  expect(nameScore("the archivist", ["Oriel Thane", "the archivist"])).toBe(2);
+  expect(nameScore("the archivist", ["The Missing Archivist"])).toBe(1);
+  expect(nameScore("Venn", ["Magister Venn"])).toBe(1);
+  expect(nameScore("Thessaly", ["Oriel Thane"])).toBe(0);
+  expect(nameScore("silt wight", ["Silt Wights"])).toBe(2);
 });
 
 test("scoreFixture records stage failures and skips what is missing", () => {

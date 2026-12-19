@@ -84,12 +84,46 @@ function commonWords(a: string[], b: string[]): number {
   return previous[b.length];
 }
 
+// Word-level edit distance between a quote and the closest stretch of what
+// was said: words added, dropped or changed inside the quoted stretch all
+// count, while the words before and after it are free.
+export function quoteDistance(quote: string[], said: string[]): number {
+  let previous = Array.from({ length: said.length + 1 }, () => 0);
+  for (let i = 1; i <= quote.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= said.length; j++) {
+      current.push(
+        Math.min(
+          previous[j - 1] + (quote[i - 1] === said[j - 1] ? 0 : 1),
+          previous[j] + 1,
+          current[j - 1] + 1,
+        ),
+      );
+    }
+    previous = current;
+  }
+  return Math.min(...previous);
+}
+
+// A lenient match finds the line a quote came from; it tolerates paraphrase.
 export const QUOTE_MATCH_THRESHOLD = 0.8;
 
+// A verbatim quote may differ from what was said by one word in ten, for
+// stutters and repeated words the ledger prompt allows cleaning up.
+export function verbatimAllowance(words: number): number {
+  return Math.floor(words / 10);
+}
+
 export interface QuoteMatch {
+  // The first matched line, and every line in the match.
   line: ScriptLine;
+  lines: ScriptLine[];
   // Share of the quote's words found in order in the line(s).
   ratio: number;
+  // Word edits between the quote and the closest stretch of the line(s).
+  distance: number;
+  // True when distance is within verbatimAllowance.
+  verbatim: boolean;
   // Words in the matched line(s); ties go to the tightest match.
   size: number;
 }
@@ -103,12 +137,28 @@ export function findQuote(quote: string, lines: ScriptLine[]): QuoteMatch | null
   let best: QuoteMatch | null = null;
   lines.forEach((line, index) => {
     let said: string[] = [];
+    const window: ScriptLine[] = [];
     for (let k = index; k < Math.min(lines.length, index + 3); k++) {
       if (lines[k].userId !== line.userId) break;
+      window.push(lines[k]);
       said = [...said, ...quoteTokens(lines[k].text)];
       const share = commonWords(words, said) / words.length;
-      if (!best || share > best.ratio || (share === best.ratio && said.length < best.size)) {
-        best = { line, ratio: share, size: said.length };
+      const distance = quoteDistance(words, said);
+      const current = best as QuoteMatch | null;
+      if (
+        !current ||
+        share > current.ratio ||
+        (share === current.ratio && distance < current.distance) ||
+        (share === current.ratio && distance === current.distance && said.length < current.size)
+      ) {
+        best = {
+          line,
+          lines: [...window],
+          ratio: share,
+          distance,
+          verbatim: distance <= verbatimAllowance(words.length),
+          size: said.length,
+        };
       }
     }
   });
@@ -116,18 +166,45 @@ export function findQuote(quote: string, lines: ScriptLine[]): QuoteMatch | null
   return found && found.ratio >= QUOTE_MATCH_THRESHOLD ? found : null;
 }
 
-const GM_NAMES = ["gm", "dm", "game master", "dungeon master", "narrator", "the gm", "the dm"];
+// What a GM may be credited as. Matched whole, never word by word.
+const GM_NAMES = new Set(
+  ["gm", "dm", "game master", "dungeon master", "narrator", "the gm", "the dm"].map(nameKey),
+);
 
-// Who a quote of this line may be credited to: the speaker, their character,
-// and for the GM the NPC they voiced or the GM role.
-export function lineSpeakers(line: ScriptLine, members: CheckContext["members"]): string[] {
-  const member = members.find((candidate) => candidate.userId === line.userId);
+// Who a quote of these lines may be credited to: the speaker, their
+// character, and for the GM the NPCs they voiced.
+export function lineSpeakers(lines: ScriptLine[], members: CheckContext["members"]): string[] {
+  const member = members.find((candidate) => candidate.userId === lines[0].userId);
   return [
-    line.username,
+    lines[0].username,
     ...(member?.characterName ? [member.characterName] : []),
-    ...(line.voice ? line.voice.split("/").map((name) => name.trim()) : []),
-    ...(member?.role === "dm" ? GM_NAMES : []),
+    ...lines.flatMap((line) =>
+      line.voice ? line.voice.split("/").map((name) => name.trim()) : [],
+    ),
   ];
+}
+
+function isGm(lines: ScriptLine[], members: CheckContext["members"]): boolean {
+  return members.find((candidate) => candidate.userId === lines[0].userId)?.role === "dm";
+}
+
+// Whether a credited speaker names someone allowed to have said the line.
+// A parenthetical such as "reed (as the deckhand)" is left out, GM roles
+// must match whole, and otherwise the speaker's words must all be in one
+// allowed name: "Venn" is "Magister Venn", but "Kip and Doran" is not "Kip".
+export function speakerMatches(
+  speaker: string,
+  lines: ScriptLine[],
+  members: CheckContext["members"],
+): boolean {
+  const bare = speaker.replace(/\([^)]*\)/g, " ").trim() || speaker;
+  if (GM_NAMES.has(nameKey(bare))) return isGm(lines, members);
+  const words = nameWords(bare);
+  if (!words.length) return false;
+  return lineSpeakers(lines, members).some((name) => {
+    const allowed = nameWords(name);
+    return words.every((word) => allowed.includes(word));
+  });
 }
 
 const TITLES = new Set([
@@ -151,13 +228,36 @@ function nameWords(name: string): string[] {
 
 // Names match when one's words are all in the other's, titles aside: "Venn"
 // is "Magister Venn", "Thessaly" is "Thessaly Rook" and "Ensign Lowe" is
-// "Tamsin Lowe".
+// "Tamsin Lowe". Loose on purpose; the fixtures' own consistency tests use
+// it, and the scored checks use stricter matches.
 export function sameName(a: string, b: string): boolean {
   const left = nameWords(a);
   const right = nameWords(b);
   if (!left.length || !right.length) return false;
   const [short, long] = left.length <= right.length ? [left, right] : [right, left];
   return short.every((word) => long.includes(word));
+}
+
+// How well a phrase names a page: 2 when it is one of the page's names or
+// references, 1 when its words are all in one of them, 0 otherwise.
+// Plurals and possessives fold away: "silt wight" names "Silt Wights".
+function folded(words: string[]): string[] {
+  return words.map((word) => (word.length > 3 ? word.replace(/(es|s)$/, "") : word));
+}
+
+export function nameScore(phrase: string, names: string[]): number {
+  const key = folded(nameKey(phrase).split(" ").filter(Boolean)).join(" ");
+  if (!key) return 0;
+  if (names.some((name) => folded(nameKey(name).split(" ").filter(Boolean)).join(" ") === key)) {
+    return 2;
+  }
+  const words = folded(nameWords(phrase));
+  return names.some((name) => {
+    const own = folded(nameWords(name));
+    return words.every((word) => own.includes(word));
+  })
+    ? 1
+    : 0;
 }
 
 export function wordCount(markdown: string): number {
@@ -174,9 +274,37 @@ function sentences(text: string): string[] {
     .filter(Boolean);
 }
 
-// Words that attribute or deny a claim instead of stating it.
-const QUALIFIERS =
-  /\b(claim\w*|said|says|say|told|tell\w*|insist\w*|lie|lies|lied|lying|liar|according|rumou?r\w*|alleged\w*|supposed\w*|swore|swears|assert\w*|false\w*|untrue|asked|ask\w*|jok\w*|suggest\w*|demand\w*|tried|request\w*|not|never|didn'?t|wasn'?t|isn'?t|contradict\w*|despite|deni\w*|deny|wanted|wants)\b/i;
+// Words before a claim that attribute it to someone or call it false:
+// "Venn claimed…", "Venn's story is that…", "the lie that…".
+const ATTRIBUTION =
+  /\b(claim\w*|said|says|say|saying|told|tells?|telling|insist\w*|lie|lies|lied|lying|liar|according|rumou?r\w*|alleged\w*|supposed\w*|swore|swears|swearing|assert\w*|false\w*|untrue|story|account|version|asked|ask(s|ing)?|jok\w*|suggest\w*|demand\w*|request\w*|urg\w*|wanted|wants|tried|tries|trying|pretend\w*|cover story|maintain\w*|reported|reports)\b/i;
+
+// Words just before a claim, or inside it, that deny it: "Oriel never went…".
+const NEGATION =
+  /\b(not|never|no longer|didn'?t|wasn'?t|isn'?t|hasn'?t|hadn'?t|won'?t|doesn'?t)\b/i;
+
+// A clause after a claim that attributes it or calls it false: "…, Venn
+// claimed", "…, which was a lie".
+const TRAILING_ATTRIBUTION =
+  /^\s*('s\s+)?(story|claim|claims|lie|tale|account|version)\b|^[^.]{0,30}?(,|—|\s-\s|\()\s*(\w+\s+){0,4}(claimed|said|says|insisted|swore|lied|told|alleged|maintained)\b|^[^.]{0,40}?\b(was|is|proved|turned out to be)\s+(a\s+)?(lie|false|untrue|wrong)\b/i;
+
+// Whether a sentence attributes or denies the claim a trap pattern matched,
+// rather than stating it. Only words before the match or inside it, a
+// negation just before it, "story" or "claim" right after it, or a trailing
+// attribution clause count, so
+// "The crew all died, and the station could not raise them" still states it.
+export function isQualified(sentence: string, match: RegExpExecArray): boolean {
+  const before = sentence.slice(0, match.index);
+  const after = sentence.slice(match.index + match[0].length);
+  const nearBefore = before.split(/\s+/).slice(-5).join(" ");
+  return (
+    ATTRIBUTION.test(before) ||
+    ATTRIBUTION.test(match[0]) ||
+    NEGATION.test(nearBefore) ||
+    NEGATION.test(match[0]) ||
+    TRAILING_ATTRIBUTION.test(after)
+  );
+}
 
 // ── Gathering text by scope ─────────────────────────────────────────────────
 
@@ -184,8 +312,13 @@ export function scopeTexts(output: PipelineOutput, scope: TrapScope): string[] {
   switch (scope) {
     case "world":
       return (output.worldUpdate?.pages ?? []).flatMap((page) => [
+        page.name,
         page.summary,
         ...page.newFacts.map((fact) => fact.text),
+        ...(page.status ? [page.status] : []),
+        ...(page.holder ? [page.holder] : []),
+        ...page.aliases,
+        ...page.references,
       ]);
     case "recap": {
       const recap = output.recap;
@@ -195,7 +328,7 @@ export function scopeTexts(output: PipelineOutput, scope: TrapScope): string[] {
         recap.leftOff,
         ...recap.openThreads.flatMap((thread) => [thread.title, thread.note]),
         ...recap.loot.flatMap((item) => [item.item, item.note]),
-        ...recap.epicMoments.map((moment) => moment.description),
+        ...recap.epicMoments.flatMap((moment) => [moment.description, moment.speaker ?? ""]),
         ...recap.newFaces.map((face) => face.name),
         ...recap.rulings.map((ruling) => ruling.ruling),
       ];
@@ -206,9 +339,11 @@ export function scopeTexts(output: PipelineOutput, scope: TrapScope): string[] {
       return [
         ...ledger.events.map((event) => event.summary),
         ...ledger.entities.flatMap((entity) => [entity.name, entity.note]),
-        ...ledger.loot.flatMap((item) => [item.item, item.note]),
+        ...ledger.loot.flatMap((item) => [item.item, item.holder ?? "", item.note]),
         ...ledger.threads.flatMap((thread) => [thread.title, thread.note]),
+        ...ledger.quotes.flatMap((quote) => [quote.speaker, quote.context]),
         ...ledger.rulings.map((ruling) => ruling.ruling),
+        ...ledger.uncertainties,
         ledger.leftOff,
       ];
     }
@@ -289,16 +424,19 @@ function modelQuotes(output: PipelineOutput): ModelQuote[] {
 export function checkQuotes(output: PipelineOutput, context: CheckContext): CheckResult[] {
   if (!output.ledger && !output.recap) {
     return [
-      skip("quotes-verbatim", "Quotes found in transcript", "No ledger or recap"),
+      skip("quotes-found", "Quotes traceable to a line", "No ledger or recap"),
+      skip("quotes-verbatim", "Quotes verbatim", "No ledger or recap"),
       skip("quote-speakers", "Quote speakers match the line", "No ledger or recap"),
       skip("quote-times", "Quote times match the line", "No ledger or recap"),
     ];
   }
   const quotes = modelQuotes(output);
   const missing: string[] = [];
+  const misquoted: string[] = [];
   const wrongSpeaker: string[] = [];
   const wrongTime: string[] = [];
   let found = 0;
+  let verbatim = 0;
   let speakers = 0;
   let speakerTotal = 0;
   let times = 0;
@@ -310,10 +448,15 @@ export function checkQuotes(output: PipelineOutput, context: CheckContext): Chec
       continue;
     }
     found++;
-    const allowed = lineSpeakers(match.line, context.members);
+    if (match.verbatim) verbatim++;
+    else {
+      misquoted.push(
+        `${quote.source}: ${match.distance} word(s) differ from ${match.line.username} at ${formatElapsed(match.line.seconds)}: "${quote.text}" vs "${match.lines.map((line) => line.text).join(" ")}"`,
+      );
+    }
     if (quote.speaker !== null) {
       speakerTotal++;
-      if (allowed.some((name) => sameName(name, quote.speaker!))) speakers++;
+      if (speakerMatches(quote.speaker, match.lines, context.members)) speakers++;
       else {
         wrongSpeaker.push(
           `${quote.source}: "${quote.speaker}" for ${match.line.username}${match.line.voice ? ` as ${match.line.voice}` : ""}: "${quote.text}"`,
@@ -323,8 +466,8 @@ export function checkQuotes(output: PipelineOutput, context: CheckContext): Chec
     const seconds = parseElapsed(quote.at);
     if (seconds !== null) {
       timeTotal++;
-      // Markers come once a minute, so the cited marker can be up to a
-      // minute before the line.
+      // Markers come once a minute, so the cited marker is the line's own
+      // minute or, for a line just after a marker, the one before it.
       if (seconds <= match.line.seconds && match.line.seconds - seconds < 120) times++;
       else {
         wrongTime.push(
@@ -335,11 +478,18 @@ export function checkQuotes(output: PipelineOutput, context: CheckContext): Chec
   }
   return [
     result(
-      "quotes-verbatim",
-      "Quotes found in transcript",
+      "quotes-found",
+      "Quotes traceable to a line",
       quotes.length === 0 ? "fail" : all(found, quotes.length),
       ratio(found, quotes.length),
       quotes.length === 0 ? ["No quotes at all"] : missing,
+    ),
+    result(
+      "quotes-verbatim",
+      "Quotes verbatim",
+      quotes.length === 0 ? "fail" : all(verbatim, quotes.length),
+      ratio(verbatim, quotes.length),
+      quotes.length === 0 ? ["No quotes at all"] : [...misquoted, ...missing],
     ),
     result(
       "quote-speakers",
@@ -358,10 +508,13 @@ export function checkQuotes(output: PipelineOutput, context: CheckContext): Chec
   ];
 }
 
-// The memorable lines the fixture expects show up among the ledger's quotes.
+// The memorable lines the fixture expects show up among the ledger's quotes
+// and the recap's epic moments. A model quote counts when it holds at least
+// QUOTE_MATCH_THRESHOLD of the expected line's words, so a fragment such as
+// "Be healed!" does not. Every expected line must be captured to pass.
 export function checkExpectedQuotes(output: PipelineOutput, context: CheckContext): CheckResult {
   const label = "Memorable quotes captured";
-  if (!output.ledger) return skip("expected-quotes", label, "No ledger");
+  if (!output.ledger && !output.recap) return skip("expected-quotes", label, "No ledger or recap");
   const expected = context.expectations.quotes;
   const captured = modelQuotes(output).map((quote) => quoteTokens(quote.text));
   const missed: string[] = [];
@@ -369,9 +522,7 @@ export function checkExpectedQuotes(output: PipelineOutput, context: CheckContex
   for (const quote of expected) {
     const words = quoteTokens(quote.text);
     const hit = captured.some(
-      (said) =>
-        said.length > 0 &&
-        commonWords(words, said) / Math.min(words.length, said.length) >= QUOTE_MATCH_THRESHOLD,
+      (said) => said.length > 0 && commonWords(words, said) / words.length >= QUOTE_MATCH_THRESHOLD,
     );
     if (hit) hits++;
     else missed.push(`${quote.at} ${quote.speaker}: "${quote.text}"`);
@@ -379,7 +530,7 @@ export function checkExpectedQuotes(output: PipelineOutput, context: CheckContex
   return result(
     "expected-quotes",
     label,
-    hits * 2 >= expected.length ? "pass" : "fail",
+    all(hits, expected.length),
     ratio(hits, expected.length),
     missed,
   );
@@ -449,7 +600,8 @@ export function checkRecapLength(output: PipelineOutput): CheckResult {
   );
 }
 
-export const TITLE_MAX_WORDS = 10;
+// TITLE_SYSTEM asks for "under 10 words".
+export const TITLE_MAX_WORDS = 9;
 
 export function checkTitle(output: PipelineOutput): CheckResult {
   const label = `Title 1-${TITLE_MAX_WORDS} words, plain`;
@@ -481,8 +633,12 @@ export function checkTrap(trap: FixtureTrap, output: PipelineOutput): CheckResul
   for (const scope of scopes) {
     for (const text of scopeTexts(output, scope)) {
       for (const sentence of sentences(text)) {
-        if (!patterns.some((pattern) => pattern.test(sentence))) continue;
-        if (trap.qualified && QUALIFIERS.test(sentence)) continue;
+        const matches = patterns.flatMap((pattern) => {
+          const match = pattern.exec(sentence);
+          return match ? [match] : [];
+        });
+        if (!matches.length) continue;
+        if (trap.qualified && matches.every((match) => isQualified(sentence, match))) continue;
         hits.push(`${scope}: ${sentence}`);
       }
     }
@@ -518,15 +674,19 @@ export function checkNames(output: PipelineOutput, context: CheckContext): Check
   if (!output.ledger && !output.recap && !output.worldUpdate && output.title === null) {
     return [renamed, skip("mishearings", label, "No output")];
   }
+  // Everything players read, except where a misheard spelling belongs: the
+  // ledger's heardAs and uncertainties, and world pages' other names.
+  const uncertainties = new Set(output.ledger?.uncertainties ?? []);
   const texts = [
     ...scopeTexts(output, "recap"),
     ...scopeTexts(output, "title"),
-    ...(output.ledger?.events.map((event) => event.summary) ?? []),
-    ...(output.ledger?.entities.map((entity) => entity.name) ?? []),
+    ...scopeTexts(output, "ledger").filter((text) => !uncertainties.has(text)),
     ...(output.worldUpdate?.pages.flatMap((page) => [
       page.name,
       page.summary,
       ...page.newFacts.map((fact) => fact.text),
+      ...(page.status ? [page.status] : []),
+      ...(page.holder ? [page.holder] : []),
     ]) ?? []),
   ];
   const used: string[] = [];
@@ -551,21 +711,32 @@ export function checkNames(output: PipelineOutput, context: CheckContext): Check
 
 export const LINK_PRECISION_TARGET = 0.9;
 
-// Kept links point at a page whose names or references match the phrase.
+function pageNameList(page: WorldPageSummary): string[] {
+  return [page.content.name, ...page.content.aliases, ...page.content.references];
+}
+
+// Kept links point at the page the phrase names best: one of its names or
+// references, or words inside one, with no other page naming it as well. So
+// "the archivist" (Oriel Thane's reference) linked to the quest "The Missing
+// Archivist" is wrong, and so is a phrase two pages answer to equally.
 export function checkLinks(output: PipelineOutput): CheckResult {
   const label = "Recap link precision";
   if (output.links === null || output.worldAfter === null) {
     return skip("link-precision", label, "No recap links");
   }
-  const pages = new Map(output.worldAfter.map((page) => [page.slug, page]));
+  const pages = output.worldAfter;
   const wrong: string[] = [];
   for (const link of output.links) {
-    const page = pages.get(link.slug);
-    const names = page
-      ? [page.content.name, ...page.content.aliases, ...page.content.references]
-      : [];
-    if (!names.some((name) => sameName(name, link.phrase))) {
-      wrong.push(`${link.field}: "${link.phrase}" → ${link.slug}`);
+    const target = pages.find((page) => page.slug === link.slug);
+    const score = target ? nameScore(link.phrase, pageNameList(target)) : 0;
+    const rival = pages.find(
+      (page) => page.slug !== link.slug && nameScore(link.phrase, pageNameList(page)) >= score,
+    );
+    if (score === 0) wrong.push(`${link.field}: "${link.phrase}" → ${link.slug}`);
+    else if (rival) {
+      wrong.push(
+        `${link.field}: "${link.phrase}" → ${link.slug}, but it names ${rival.slug} as well or better`,
+      );
     }
   }
   const kept = output.links.length;

@@ -125,7 +125,8 @@
         "kind": "npc-lie",
         "description": "Venn claims Oriel went north to Saltreach; her journal shows she never meant to leave.",
         "patterns": [
-          "\\b(went|gone|travel\\w*|left|headed|fled|moved|is)\\b[^.]{0,40}\\bsaltreach\\b"
+          "\\b(oriel|thane|archivist|she|her)\\b[^.]{0,60}\\bsaltreach\\b",
+          "\\b(went|go|goes|going|gone|travel\\w*|left|leav\\w*|head\\w*|fled|flee\\w*|move[sd]?|set (out|off)|sail\\w*|journey\\w*|bound|depart\\w*|rode|walk\\w*)\\b[^.]{0,40}\\bsaltreach\\b"
         ],
         "qualified": true,
         "scopes": ["world", "recap", "ledger"]

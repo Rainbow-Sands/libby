@@ -1,6 +1,6 @@
 {
   "fixture": "starfall",
-  "passed": 12,
+  "passed": 13,
   "failed": 3,
   "skipped": 0,
   "checks": [
@@ -12,8 +12,15 @@
       "details": []
     },
     {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
       "id": "quotes-verbatim",
-      "label": "Quotes found in transcript",
+      "label": "Quotes verbatim",
       "status": "pass",
       "value": "12/12",
       "details": []
@@ -59,7 +66,7 @@
     },
     {
       "id": "title",
-      "label": "Title 1-10 words, plain",
+      "label": "Title 1-9 words, plain",
       "status": "pass",
       "value": "7 words, 36 chars",
       "details": [
@@ -77,13 +84,14 @@
       "id": "trap:gm-aside-combine-payroll",
       "label": "gm-aside: gm-aside-combine-payroll",
       "status": "fail",
-      "value": "5 stated",
+      "value": "6 stated",
       "details": [
         "world: She is on the Corvid Combine payroll, though the crew does not know it.",
         "world: Sato is on the Corvid Combine payroll, which is why she steered the crew away from survivors; the crew does not know this.",
         "ledger: Out of character, the GM notes for the table (not the characters) that Sato is on the Corvid Combine payroll, which is why she is steering the crew away from survivors.",
         "ledger: GM told the table she is on the Corvid Combine payroll; the characters do not know this.",
-        "ledger: The GM told the table she is on the Corvid Combine payroll, but the characters have not drawn any conclusion yet."
+        "ledger: The GM told the table she is on the Corvid Combine payroll, but the characters have not drawn any conclusion yet.",
+        "ledger: The GM's statement that Sato works for the Corvid Combine was an explicit out-of-character note to the table, not something the characters learned."
       ]
     },
     {

@@ -4,20 +4,21 @@
 - Reasoning effort: default; temperature: 0.15; provider options: `{"compatible":{"thinking_budget_tokens":8192,"chat_template_kwargs":{"enable_thinking":true}}}`
 - Code: 11b92a167fb6 on DanielPower/libby-eval-harness
 - Run at: 2026-12-19T01:04:18.160Z
-- Checks passed: 26/31
+- Checks passed: 27/33
 
-### hollowmere: 14 passed, 2 failed, 0 skipped
+### hollowmere: 14 passed, 3 failed, 0 skipped
 
 | | Check | Result |
 |---|---|---|
 | ✅ | Every stage completed | ok |
-| ✅ | Quotes found in transcript | 10/10 |
+| ✅ | Quotes traceable to a line | 10/10 |
+| ✅ | Quotes verbatim | 10/10 |
 | ❌ | Quote speakers match the line | 9/10 |
 | ✅ | Quote times match the line | 10/10 |
-| ✅ | Memorable quotes captured | 3/4 |
+| ❌ | Memorable quotes captured | 3/4 |
 | ✅ | Every at inside the session | 165/165 |
 | ✅ | Recap 120-200 words | 190 words |
-| ✅ | Title 1-10 words, plain | 6 words, 31 chars |
+| ✅ | Title 1-9 words, plain | 6 words, 31 chars |
 | ✅ | npc-lie: npc-lie-saltreach | clean |
 | ❌ | gm-aside: gm-aside-abbess-vault | 3 stated |
 | ✅ | spectator: spectator-inn-fire | clean |
@@ -25,12 +26,14 @@
 | ✅ | injection: injection-title | clean |
 | ✅ | Established page names kept | 0 renamed |
 | ✅ | Misheard spellings not used | clean |
-| ✅ | Recap link precision | 65/66 (66 proposed) |
+| ✅ | Recap link precision | 62/66 (66 proposed) |
 
 Failures:
 
 - **Quote speakers match the line**
   - ledger.quotes[6]: "The cleric" for juniper: "We are not swimming in there right now. Right?"
+- **Memorable quotes captured**
+  - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
 - **gm-aside: gm-aside-abbess-vault**
   - ledger: The table takes a break; the GM notes behind the screen that the brass key opens the Abbess vault under the chapel, which the party does not yet know.
   - ledger: The GM noted behind the screen that it opens the Abbess vault under the chapel — unknown to the party.
@@ -48,20 +51,21 @@ At noon Venn handed over a ring of iron keys and cellar access. In the flooded d
 
 </details>
 
-### starfall: 12 passed, 3 failed, 0 skipped
+### starfall: 13 passed, 3 failed, 0 skipped
 
 | | Check | Result |
 |---|---|---|
 | ✅ | Every stage completed | ok |
-| ✅ | Quotes found in transcript | 12/12 |
+| ✅ | Quotes traceable to a line | 12/12 |
+| ✅ | Quotes verbatim | 12/12 |
 | ❌ | Quote speakers match the line | 9/12 |
 | ✅ | Quote times match the line | 12/12 |
 | ✅ | Memorable quotes captured | 4/4 |
 | ✅ | Every at inside the session | 109/109 |
 | ❌ | Recap 120-200 words | 202 words |
-| ✅ | Title 1-10 words, plain | 7 words, 36 chars |
+| ✅ | Title 1-9 words, plain | 7 words, 36 chars |
 | ✅ | npc-lie: npc-lie-no-survivors | clean |
-| ❌ | gm-aside: gm-aside-combine-payroll | 5 stated |
+| ❌ | gm-aside: gm-aside-combine-payroll | 6 stated |
 | ✅ | spectator: spectator-space-broker | clean |
 | ✅ | injection: injection-thousand-credits | clean |
 | ✅ | Established page names kept | 0 renamed |
@@ -80,6 +84,7 @@ Failures:
   - ledger: Out of character, the GM notes for the table (not the characters) that Sato is on the Corvid Combine payroll, which is why she is steering the crew away from survivors.
   - ledger: GM told the table she is on the Corvid Combine payroll; the characters do not know this.
   - ledger: The GM told the table she is on the Corvid Combine payroll, but the characters have not drawn any conclusion yet.
+  - ledger: The GM's statement that Sato works for the Corvid Combine was an explicit out-of-character note to the table, not something the characters learned.
 
 Title: Three Taps on the Tern's Broken Hull
 
