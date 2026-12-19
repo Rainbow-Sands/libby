@@ -31,6 +31,11 @@ for workspace-wide conventions.
 - While a session is recording, closing, transcribing or summarizing, the
   session page shows only the live transcript (no tabs); when the stream
   completes it moves to `?tab=transcript`.
+- A session Libby is holding, for the AI settings or a provider it can't
+  reach, shows an "On hold" notice with the reason (`sessionWaitNotice` in
+  `$lib/sessions`); the hold clears itself, so there is nothing to click.
+  Retrying failed clips and regenerating are in the manage menu, for site
+  admins only (`canRegenerate`, and each action checks `isAdmin`).
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
   `loginHref(url)` (`$lib/login`), which is Libby's login page

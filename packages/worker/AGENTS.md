@@ -193,8 +193,10 @@ attempts (`waitWorldUpdate`). Each records `waiting_for` so the session page
 can say why, and the first wait logs session, segment or run, provider and
 model. Missing models are checked every minute, provider refusals every five.
 A clip that transcribes, or a stage that completes, clears the wait
-(`clearProcessingRunWait`). `listAiSettingsWaits` lists everything waiting, for
-an admin view. Transcription posts to the provider's
+(`clearProcessingRunWait`). These waits never time out. The session page shows
+an "On hold" notice with the reason (`sessionWaitNotice` in the web app), and
+`listAiSettingsWaits` feeds the admin failures page. Transcription posts to the
+provider's
 `<base URL>/audio/transcriptions` (`transcription-http.ts`):
 
 - 408, 409, 425, 429, 500 and any other 5xx not listed below is retried with
@@ -234,8 +236,10 @@ world updates and recap links all wait this way.
 - Work held longer than `AI_OUTAGE_MAX_HOLD_HOURS` (7 days), through an
   outage at least that old, fails as it would have without the hold: a clip
   becomes a gap, a run fails, a world update is marked failed.
-- `listAiSettingsWaits` lists the held sessions (`cause: "outage"`), and
-  `listAiOutages` the providers.
+- Held sessions show the same "On hold" notice, and `listAiSettingsWaits`
+  includes them (`cause: "outage"`), so the admin failures page lists them
+  with the other holds. `listAiOutages` lists the unreachable providers
+  themselves; no page reads it yet.
 
 The worker needs `SECRETS_KEY` to decrypt
 provider API keys.

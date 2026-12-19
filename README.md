@@ -236,8 +236,30 @@ Each job has a default model, and a campaign can override any of them:
 A job's thinking setting maps to Anthropic's adaptive thinking effort, OpenAI's
 reasoning effort, or a llama.cpp thinking budget for OpenAI-compatible servers
 (`none` is 0 tokens, `low` 2048, `medium` 8192, `high` 16384, `xhigh` 32768,
-`max` unlimited). Work that runs while a job has no model fails and can be
-retried from the session page once one is set.
+`max` unlimited).
+
+When Libby can't do a piece of work, it holds it instead of failing it. While
+a session's processing or world update is held, its page shows an **On hold**
+notice saying why:
+
+- **AI settings Libby can't use**: a job with no model, a transcription model
+  or provider that can't transcribe audio, or a transcription provider that
+  refuses the key. Clips, recap stages and world updates wait without
+  spending retries. Libby checks again every minute (every five for a refused
+  key) and carries on by itself once an admin fixes the settings. These holds
+  never time out.
+- **A provider Libby can't reach**: connection refused or reset, a DNS
+  failure, a connect timeout, or a 502, 503, 504 or 521-524. Clips, recap
+  stages, world updates and recap links wait while one worker probes the
+  provider, from every 30 seconds up to every 10 minutes, and carry on by
+  themselves when it answers. Work held for `AI_OUTAGE_MAX_HOLD_HOURS`
+  (default 7 days) through an outage at least that old then fails as it would
+  have without the hold: a clip becomes a gap in the transcript, a session in
+  processing fails, and a world update is marked failed so the world moves on.
+
+A session that fails says Libby couldn't finish it. Only admins can retry
+failed work, from the session page's manage menu; members get no retry
+button.
 
 ## Evaluating recaps
 
