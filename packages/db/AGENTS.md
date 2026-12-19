@@ -63,6 +63,18 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `world-edits.ts` — hand edits to the world: the zod schema for a change
   set Libby proposes, and `planWorldEdit`, the pure function that applies it
   to the affected pages' whole history, plus the preview the card shows.
+  `correctSpelling` fixes a misspelled name deterministically: it renames
+  every page named by it (keeping the old spelling as another name) and
+  replaces it, by whole words and keeping case, in every page's summary,
+  facts, holder and references, every recap field and title, and the epic
+  moments copied onto pages. Its preview counts each place and lists what
+  still has the old spelling (`describeSpellingCorrection` words it for
+  Libby and the card); without a `remember` note it keeps one
+  (`spellingNote`).
+- `spelling.ts` — whole-word, case-keeping spelling fixes, and their
+  read-time form for stored text that is never rewritten: session ledgers
+  (`correctLedgerSpelling`) and World changes records
+  (`correctWorldChangeSpelling`).
 - `world-edit-store.ts` — holds Libby's proposals (`world_edit_proposals`, purged a day
   after they are made, applied or not, each time a new one is held),
   applies a held proposal by id in one transaction with a snapshot for undo, undoes it while nothing newer has
@@ -210,7 +222,9 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   updates and edits take the same per-campaign advisory lock.
   `world_corrections` holds the "Libby will remember" notes; ledger, recap and
   world update prompts include the active ones, so a rebuilt world follows
-  them too.
+  them too. `listSpellingFixes` reads the spelling fixes of applied edits not
+  undone; the session page and Ask Libby apply them to ledgers, detailed
+  records and World changes as they read them, so undo restores those too.
 - `users.is_admin` grants application-wide visibility into every campaign,
   the admin pages (AI providers and models, users), retries, and campaign
   creation. Web sign-in sets it for the Discord IDs in `ADMIN_DISCORD_IDS`

@@ -1,0 +1,84 @@
+import { expect, test } from "vitest";
+import type { SessionLedger } from "./session-notes.ts";
+import {
+  correctLedgerSpelling,
+  correctSpelling,
+  correctSpellings,
+  countSpelling,
+  matchCase,
+} from "./spelling.ts";
+
+const marla = { wrong: "Marla Ven", right: "Marla Venn" };
+const village = { wrong: "Holomere", right: "Hollowmere" };
+
+test("replaces whole words only, and counts each replacement", () => {
+  expect(correctSpelling("Marla Ven met Marla Venn and Marla Vendt.", marla)).toEqual({
+    text: "Marla Venn met Marla Venn and Marla Vendt.",
+    count: 1,
+  });
+  expect(correctSpelling("Marla Ven's tavern, by Marla  Ven.", marla)).toEqual({
+    text: "Marla Venn's tavern, by Marla Venn.",
+    count: 2,
+  });
+});
+
+test("follows the case of the text it replaces", () => {
+  expect(matchCase("MARLA VEN", marla)).toBe("MARLA VENN");
+  expect(matchCase("marla ven", marla)).toBe("marla venn");
+  expect(matchCase("Marla ven", marla)).toBe("Marla Venn");
+  expect(correctSpelling("HOLOMERE and holomere and Holomere", village).text).toBe(
+    "HOLLOWMERE and hollowmere and Hollowmere",
+  );
+});
+
+test("a fix of case alone matches exactly", () => {
+  const fix = { wrong: "the grey widow", right: "the Grey Widow" };
+  expect(correctSpelling("On the grey widow, The Grey Widow sails.", fix)).toEqual({
+    text: "On the Grey Widow, The Grey Widow sails.",
+    count: 1,
+  });
+});
+
+test("running a fix twice changes nothing the second time", () => {
+  const once = correctSpellings("Marla Ven of Holomere", [marla, village]);
+  expect(once).toEqual({ text: "Marla Venn of Hollowmere", count: 2 });
+  expect(correctSpellings(once.text, [marla, village])).toEqual({ text: once.text, count: 0 });
+});
+
+test("counts what is left, never the right spelling", () => {
+  expect(countSpelling("Marla Ven and Marla Venn", marla)).toBe(1);
+  expect(countSpelling("Marla Ven", { wrong: "Ven", right: "Marla Ven" })).toBe(0);
+  expect(countSpelling("Ven alone", { wrong: "Ven", right: "Marla Ven" })).toBe(1);
+});
+
+test("a ledger reads with the corrected spellings, keeping the old one as heard-as", () => {
+  const ledger: SessionLedger = {
+    events: [{ at: "0:01:00", summary: "The party meets Marla Ven in Holomere." }],
+    entities: [
+      {
+        name: "Marla Ven",
+        kind: "npc",
+        heardAs: ["Marla"],
+        firstSeenThisSession: true,
+        note: "Barkeep in Holomere.",
+        at: "0:01:00",
+      },
+    ],
+    loot: [{ item: "Key", holder: "Marla Ven", note: "From Holomere.", at: "0:02:00" }],
+    threads: [{ title: "Marla Ven's debt", status: "new", note: "", at: "0:02:00" }],
+    quotes: [{ speaker: "Marla Ven", text: "Welcome to Holomere.", context: "", at: "0:01:00" }],
+    rulings: [{ ruling: "Marla Ven rolls with advantage.", at: "0:03:00" }],
+    uncertainties: ["Holomere may be misheard."],
+    leftOff: "Leaving Holomere.",
+  };
+  const fixed = correctLedgerSpelling(ledger, [marla, village]);
+  // Only an entity's heard-as keeps the old spelling.
+  expect(JSON.stringify({ ...fixed, entities: [] })).not.toMatch(/Marla Ven\b|Holomere/);
+  expect(fixed.entities[0]).toMatchObject({
+    name: "Marla Venn",
+    heardAs: ["Marla", "Marla Ven"],
+    note: "Barkeep in Hollowmere.",
+  });
+  expect(fixed.loot[0].holder).toBe("Marla Venn");
+  expect(correctLedgerSpelling(ledger, [])).toBe(ledger);
+});

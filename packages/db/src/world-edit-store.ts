@@ -1,4 +1,15 @@
-import { and, asc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  notInArray,
+  or,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import {
@@ -16,11 +27,13 @@ import {
 } from "./schema.ts";
 import { enqueueRecapLinks } from "./jobs.ts";
 import { renderRecapMarkdown, type SessionRecap } from "./session-notes.ts";
+import type { SpellingFix } from "./spelling.ts";
 import { nameKey } from "./world-links.ts";
 import {
   planWorldEdit,
   previewWorldEdit,
   type EditLink,
+  type EditMoment,
   type EditPage,
   type EditWorld,
   type WorldEdit,
@@ -67,6 +80,9 @@ export interface WorldEditSnapshot {
     sessionId: string;
     recapSections: SessionRecap;
     recap: string | null;
+    // The title as it was, when a spelling fix could change it. Missing from
+    // edits saved before spelling fixes.
+    title?: string | null;
     writtenHash: string;
   }[];
   createdPageIds: string[];
@@ -86,14 +102,38 @@ async function latestWorldUpdate(
   return row?.at ?? null;
 }
 
+// An ILIKE pattern that finds every text a spelling fix could match, and
+// some it won't: whole words and case are checked when the edit is planned.
+function spellingLike(wrong: string): string {
+  const words = wrong
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.replace(/[\\%_]/g, "\\$&"));
+  return `%${words.join("%")}%`;
+}
+
+// True when the column's text matches any pattern. Bracketed, so it stays one
+// condition inside and().
+function anyLike(column: SQLWrapper, patterns: string[]) {
+  return sql`(${sql.join(
+    patterns.map((pattern) => sql`${column}::text ilike ${pattern}`),
+    sql` or `,
+  )})`;
+}
+
 // The pages an edit names, with their whole history, and the other revisions
-// that link to a page a merge removes.
+// that link to a page a merge removes. A spelling fix also loads every page
+// and page moment that might have the old spelling, every recap, and the
+// older block recaps that mention it.
 async function loadEditWorld(
   campaignId: string,
   edit: WorldEdit,
   queryable: Queryable,
 ): Promise<{ world: EditWorld; rows: PageRow[] }> {
-  const [summary, order, redirectSlugs] = await Promise.all([
+  const spelling = edit.changes.flatMap((change) =>
+    change.op === "correctSpelling" && change.wrong.trim() ? [spellingLike(change.wrong)] : [],
+  );
+  const [summary, order, redirectSlugs, spellingPages] = await Promise.all([
     getWorldSummary(campaignId, {}, queryable),
     queryable
       .select({ id: sessions.id })
@@ -101,6 +141,20 @@ async function loadEditWorld(
       .where(eq(sessions.campaignId, campaignId))
       .orderBy(asc(sessions.startedAt)),
     worldRedirectSlugs(campaignId, queryable),
+    spelling.length
+      ? queryable
+          .select({ id: worldPages.id })
+          .from(worldPages)
+          .where(
+            and(
+              eq(worldPages.campaignId, campaignId),
+              or(
+                sql`exists (select 1 from ${worldPageRevisions} r where r.page_id = ${worldPages.id} and ${anyLike(sql`r.content`, spelling)})`,
+                sql`exists (select 1 from ${worldPageMoments} m where m.page_id = ${worldPages.id} and ${anyLike(sql`m.moment`, spelling)})`,
+              ),
+            ),
+          )
+      : [],
   ]);
   const resolve = (ref: string) => {
     const bySlug = summary.find((page) => page.slug === ref);
@@ -113,15 +167,20 @@ async function loadEditWorld(
   const refs = edit.changes.flatMap((change) =>
     change.op === "merge" ? [change.page, change.into] : "page" in change ? [change.page] : [],
   );
-  const changesRecaps = edit.changes.some(
-    (change) => change.op === "editRecap" || change.op === "replaceInRecaps",
-  );
-  const ids = [...new Set(refs.map(resolve).flatMap((page) => (page ? [page.id] : [])))];
+  const changesRecaps =
+    spelling.length > 0 ||
+    edit.changes.some((change) => change.op === "editRecap" || change.op === "replaceInRecaps");
+  const ids = [
+    ...new Set([
+      ...refs.map(resolve).flatMap((page) => (page ? [page.id] : [])),
+      ...spellingPages.map((page) => page.id),
+    ]),
+  ];
   const removing = edit.changes.flatMap((change) =>
     change.op === "merge" ? [resolve(change.page)?.slug].filter((s) => s !== undefined) : [],
   );
 
-  const [rows, revisions, links, recaps] = await Promise.all([
+  const [rows, revisions, links, recaps, moments, oldRecaps] = await Promise.all([
     ids.length ? queryable.select().from(worldPages).where(inArray(worldPages.id, ids)) : [],
     ids.length
       ? queryable
@@ -158,10 +217,42 @@ async function loadEditWorld(
       : ([] as EditLink[]),
     changesRecaps
       ? queryable
-          .select({ sessionId: sessions.id, recap: sessions.recapSections })
+          .select({ sessionId: sessions.id, recap: sessions.recapSections, title: sessions.title })
           .from(sessions)
           .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.recapSections)))
           .orderBy(asc(sessions.startedAt))
+      : [],
+    spelling.length && spellingPages.length
+      ? queryable
+          .select({
+            pageId: worldPageMoments.pageId,
+            sessionId: worldPageMoments.sessionId,
+            position: worldPageMoments.position,
+            moment: worldPageMoments.moment,
+          })
+          .from(worldPageMoments)
+          .where(
+            and(
+              inArray(
+                worldPageMoments.pageId,
+                spellingPages.map((page) => page.id),
+              ),
+              anyLike(worldPageMoments.moment, spelling),
+            ),
+          )
+      : ([] as EditMoment[]),
+    spelling.length
+      ? queryable
+          .select({ sessionId: sessions.id, recap: sql<string>`${sessions.recap}` })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.campaignId, campaignId),
+              isNull(sessions.recapSections),
+              isNotNull(sessions.recap),
+              anyLike(sessions.recap, spelling),
+            ),
+          )
       : [],
   ]);
 
@@ -183,8 +274,18 @@ async function loadEditWorld(
       sessionOrder: order.map((row) => row.id),
       links,
       recaps: recaps.flatMap((row) =>
-        row.recap ? [{ sessionId: row.sessionId, sections: row.recap.sections }] : [],
+        row.recap
+          ? [
+              {
+                sessionId: row.sessionId,
+                sections: row.recap.sections,
+                ...(spelling.length ? { title: row.title } : {}),
+              },
+            ]
+          : [],
       ),
+      moments,
+      oldRecaps,
     },
     rows,
   };
@@ -365,6 +466,21 @@ async function applyWorldEditIn(
     );
   }
 
+  // Before any merge moves the moments to the page it keeps.
+  if (planned.moments.length) {
+    const values = sql.join(
+      planned.moments.map(
+        (entry) =>
+          sql`(${entry.pageId}::uuid, ${entry.sessionId}, ${entry.position}::int, ${JSON.stringify(entry.moment)}::jsonb)`,
+      ),
+      sql`, `,
+    );
+    await tx.execute(sql`
+      update ${worldPageMoments} as m set moment = v.moment
+      from (values ${values}) as v(page_id, session_id, position, moment)
+      where m.page_id = v.page_id and m.session_id = v.session_id and m.position = v.position`);
+  }
+
   const recapLinks: { id: string; pageId: string }[] = [];
   const redirects: { id: string; pageId: string }[] = [];
   const createdRedirectIds: string[] = [];
@@ -436,7 +552,11 @@ async function applyWorldEditIn(
   const recapSnapshots: NonNullable<WorldEditSnapshot["recaps"]> = [];
   for (const fixed of planned.recaps) {
     const [before] = await tx
-      .select({ recapSections: sessions.recapSections, recap: sessions.recap })
+      .select({
+        recapSections: sessions.recapSections,
+        recap: sessions.recap,
+        title: sessions.title,
+      })
       .from(sessions)
       .where(eq(sessions.id, fixed.sessionId));
     if (!before?.recapSections) continue;
@@ -445,6 +565,7 @@ async function applyWorldEditIn(
       .set({
         recapSections: { ...before.recapSections, sections: fixed.sections },
         recap: renderRecapMarkdown(fixed.sections),
+        ...(fixed.title !== undefined ? { title: fixed.title } : {}),
       })
       .where(eq(sessions.id, fixed.sessionId))
       .returning({ hash: sql<string>`md5(${sessions.recapSections}::text)` });
@@ -452,6 +573,7 @@ async function applyWorldEditIn(
       sessionId: fixed.sessionId,
       recapSections: before.recapSections,
       recap: before.recap,
+      ...(fixed.title !== undefined ? { title: before.title } : {}),
       writtenHash: written.hash,
     });
   }
@@ -559,7 +681,11 @@ export async function undoWorldEdit(
     for (const recap of snapshot.recaps ?? []) {
       await tx
         .update(sessions)
-        .set({ recapSections: recap.recapSections, recap: recap.recap })
+        .set({
+          recapSections: recap.recapSections,
+          recap: recap.recap,
+          ...(recap.title !== undefined ? { title: recap.title } : {}),
+        })
         .where(eq(sessions.id, recap.sessionId));
     }
     const touched = [...snapshot.pages.map((page) => page.id), ...snapshot.createdPageIds];
@@ -667,6 +793,33 @@ export async function listWorldCorrections(campaignId: string): Promise<string[]
     .where(and(eq(worldCorrections.campaignId, campaignId), isNull(worldCorrections.retiredAt)))
     .orderBy(asc(worldCorrections.createdAt));
   return rows.map((row) => row.note);
+}
+
+// The spelling fixes of every applied edit not undone, oldest first. Stored
+// session ledgers and world change records are never rewritten, so readers
+// apply these when they show them.
+export async function listSpellingFixes(
+  campaignId: string,
+  queryable: Queryable = db,
+): Promise<SpellingFix[]> {
+  const rows = await queryable
+    .select({ changes: worldEdits.changes })
+    .from(worldEdits)
+    .where(
+      and(
+        eq(worldEdits.campaignId, campaignId),
+        isNull(worldEdits.undoneAt),
+        sql`${worldEdits.changes} @> '[{"op":"correctSpelling"}]'::jsonb`,
+      ),
+    )
+    .orderBy(asc(worldEdits.createdAt));
+  return rows.flatMap((row) =>
+    row.changes.flatMap((change) =>
+      change.op === "correctSpelling" && change.wrong.trim() && change.right.trim()
+        ? [{ wrong: change.wrong.trim(), right: change.right.trim() }]
+        : [],
+    ),
+  );
 }
 
 export interface WorldPageHistory {

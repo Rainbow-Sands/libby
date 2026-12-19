@@ -1,6 +1,9 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
   canFinishWithGaps,
+  correctLedgerSpelling,
+  correctSpellings,
+  correctWorldChangeSpelling,
   countFailedTranscriptions,
   countSessionWorldChanges,
   getCampaignAccess,
@@ -12,6 +15,7 @@ import {
   getWorldSummary,
   getWorldUpdateRetry,
   isAdmin,
+  listSpellingFixes,
 } from "@rainbot/db";
 import {
   requestFailedTranscriptionRetry,
@@ -44,7 +48,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   const tab = url.searchParams.get("tab");
   const recordTab = tab === "record" || tab === "summary";
   const recapTab = tab !== "transcript" && tab !== "world" && !recordTab;
-  const [session, access, worldPages, recapLinks, worldChanges, worldChangeCount] =
+  // Stored ledgers and world change records keep the spellings they were
+  // written with; spelling fixes from hand edits apply as they are shown.
+  const [session, access, worldPages, recapLinks, storedWorldChanges, worldChangeCount, spelling] =
     await Promise.all([
       getSessionDetail(params.sessionId),
       user ? getCampaignAccess(params.id, user.id) : null,
@@ -55,7 +61,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       user && recapTab ? getSessionRecapLinks(params.sessionId) : [],
       user && tab === "world" ? getSessionWorldChanges(params.sessionId) : null,
       user ? countSessionWorldChanges(params.sessionId) : null,
+      user && (recordTab || tab === "world") ? listSpellingFixes(params.id) : [],
     ]);
+  const worldChanges = storedWorldChanges && {
+    ...storedWorldChanges,
+    pages: storedWorldChanges.pages.map((change) => correctWorldChangeSpelling(change, spelling)),
+  };
   if (!session || session.campaignId !== params.id) {
     throw error(404, "Session not found.");
   }
@@ -143,8 +154,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     worldChanges,
     worldChangeCount,
     hasRecord: Boolean(session.ledgerArtifact ?? session.detailedRecordArtifact),
-    ledger,
-    detailedRecord,
+    ledger: ledger && correctLedgerSpelling(ledger, spelling),
+    detailedRecord: detailedRecord && correctSpellings(detailedRecord, spelling).text,
     hasTranscript: Boolean(session.transcriptArtifact),
     canViewDetails: true,
     canRegenerate: access.isAdmin,

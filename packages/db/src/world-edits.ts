@@ -8,6 +8,13 @@ import {
   type RecapChange,
 } from "./recap-edits.ts";
 import type { RecapSections } from "./session-notes.ts";
+import {
+  correctSpelling,
+  countSpelling,
+  matchCase,
+  spellingPattern,
+  type SpellingFix,
+} from "./spelling.ts";
 import { nameKey } from "./world-links.ts";
 import {
   QUEST_STATUSES,
@@ -17,6 +24,7 @@ import {
   uniqueNames,
   unmarkRemoved,
   type WorldFact,
+  type WorldMoment,
   type WorldPageContent,
   type WorldPageKind,
 } from "./world.ts";
@@ -71,6 +79,11 @@ export const worldEditChangeSchema = z.discriminatedUnion("op", [
       .string()
       .describe("The exact words to replace, as the field has them, long enough to occur once"),
     replace: z.string(),
+  }),
+  z.object({
+    op: z.literal("correctSpelling"),
+    wrong: z.string().describe("The misspelled name, as it is written now"),
+    right: z.string().describe("The right spelling"),
   }),
   z.object({
     op: z.literal("replaceInRecaps"),
@@ -130,12 +143,51 @@ export interface EditLink {
 export interface EditRecap {
   sessionId: string;
   sections: RecapSections;
+  // The session's title, which a spelling fix corrects too.
+  title?: string | null;
+}
+
+// An epic moment copied onto a page.
+export interface EditMoment {
+  pageId: string;
+  sessionId: string;
+  position: number;
+  moment: WorldMoment;
+}
+
+// What one spelling fix changed, counted by place, and what still has the old
+// spelling once the whole edit is applied.
+export interface SpellingCorrection {
+  wrong: string;
+  right: string;
+  // Pages whose name it corrected; each keeps the old spelling as another name.
+  renamed: { from: string; to: string }[];
+  // Pages whose summary, facts, holder or references it corrected.
+  pages: number;
+  summaries: number;
+  facts: number;
+  // Mentions in recap text, the sessions whose recap or title changed, and
+  // corrected titles.
+  recapMentions: number;
+  recapSessions: number;
+  titles: number;
+  // Epic moments copied onto pages.
+  moments: number;
+  // Places that still have the old spelling, such as a fact a later change in
+  // the same edit wrote with it, and how often.
+  left: { place: string; count: number }[];
 }
 
 export interface EditWorld {
   pages: EditPage[];
   // Every recap in the campaign, loaded only for an edit that changes recaps.
   recaps?: EditRecap[];
+  // Epic moments on pages that mention a misspelling, loaded only for an edit
+  // that corrects spelling. Their pages are among pages.
+  moments?: EditMoment[];
+  // Recaps written as one block of text, before recaps had fields, that
+  // mention a misspelling. An edit cannot change them.
+  oldRecaps?: { sessionId: string; recap: string }[];
   // Every slug in the campaign, so a new page never reuses one.
   slugs: Set<string>;
   // Session ids in play order.
@@ -151,6 +203,10 @@ export interface PlannedEdit {
   recaps: EditRecap[];
   // Each replaced stretch of recap text, with the index of its change.
   recapChanges: (RecapChange & { change: number })[];
+  // The page moments the edit changes, as they would read.
+  moments: EditMoment[];
+  // One for each correctSpelling change, in order.
+  spelling: SpellingCorrection[];
   errors: string[];
 }
 
@@ -209,6 +265,10 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
   const recaps = (world.recaps ?? []).map(clone);
   const changedRecaps = new Set<string>();
   const recapChanges: PlannedEdit["recapChanges"] = [];
+  const moments = (world.moments ?? []).map(clone);
+  const changedMoments = new Set<EditMoment>();
+  const spelling: SpellingCorrection[] = [];
+  const spellingChanges: number[] = [];
   const findRecap = (ref: string): EditRecap | undefined => {
     const number = Number(ref.replace(/^session\s*/i, ""));
     const id = Number.isInteger(number) ? (world.sessionOrder[number - 1] ?? ref) : ref;
@@ -240,6 +300,85 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
       setRecapField(recap.sections, field.field, replaced.text);
       changedRecaps.add(recap.sessionId);
       recapChanges.push(...replaced.changes.map((c) => ({ ...c, change: index })));
+      return;
+    }
+    if (change.op === "correctSpelling") {
+      const fix = { wrong: change.wrong.trim(), right: change.right.trim() };
+      if (!fix.wrong || !fix.right) {
+        return void errors.push(`${label}: both the wrong and the right spelling are needed.`);
+      }
+      if (fix.wrong === fix.right) {
+        return void errors.push(`${label}: "${fix.wrong}" is already spelled that way.`);
+      }
+      const result = correctPages(pages, fix);
+      const clash = result.renamed.find(({ to }) =>
+        pages.some(
+          (other) =>
+            !other.removed &&
+            nameKey(latest(other).name) === nameKey(to) &&
+            !result.renamedPages.has(other),
+        ),
+      );
+      if (clash) {
+        return void errors.push(
+          `${label}: another page is already called "${clash.to}". Merge "${clash.from}" into it first, in the same proposal.`,
+        );
+      }
+      const touchedSessions = new Set<string>();
+      let recapMentions = 0;
+      let titles = 0;
+      for (const recap of recaps) {
+        for (const field of recapTextFields(recap.sections)) {
+          const replaced = replaceInField(
+            field.text,
+            spellingPattern(fix),
+            (found) => matchCase(found, fix),
+            { sessionId: recap.sessionId, field: field.field, label: field.label },
+          );
+          if (!replaced.changes.length) continue;
+          setRecapField(recap.sections, field.field, replaced.text);
+          recapChanges.push(...replaced.changes.map((c) => ({ ...c, change: index })));
+          recapMentions += replaced.changes.length;
+          touchedSessions.add(recap.sessionId);
+        }
+        if (recap.title) {
+          const replaced = replaceInField(
+            recap.title,
+            spellingPattern(fix),
+            (found) => matchCase(found, fix),
+            { sessionId: recap.sessionId, field: "title", label: "Title" },
+          );
+          if (replaced.changes.length) {
+            recap.title = replaced.text;
+            recapChanges.push(...replaced.changes.map((c) => ({ ...c, change: index })));
+            titles++;
+            touchedSessions.add(recap.sessionId);
+          }
+        }
+      }
+      for (const id of touchedSessions) changedRecaps.add(id);
+      let momentCount = 0;
+      for (const entry of moments) {
+        const fixed = correctMoment(entry.moment, fix);
+        if (!fixed) continue;
+        entry.moment = fixed;
+        changedMoments.add(entry);
+        momentCount++;
+      }
+      const { renamedPages: _, ...counts } = result;
+      if (!counts.renamed.length && !counts.pages && !recapMentions && !titles && !momentCount) {
+        return void errors.push(`${label}: no page, recap or epic moment says "${fix.wrong}".`);
+      }
+      spelling.push({
+        ...fix,
+        ...counts,
+        recapMentions,
+        recapSessions: touchedSessions.size,
+        titles,
+        moments: momentCount,
+        left: [],
+      });
+      spellingChanges.push(spelling.length - 1);
       return;
     }
     if (change.op === "replaceInRecaps") {
@@ -510,13 +649,138 @@ export function planWorldEdit(world: EditWorld, changes: WorldEditChange[]): Pla
     }
   });
 
+  // What still has an old spelling once every change is in: a later change in
+  // the same edit can write it again, and old block recaps cannot change.
+  for (const correction of spelling) {
+    correction.left = spellingLeft(pages, recaps, moments, world.oldRecaps ?? [], correction);
+  }
+
   return {
     pages,
     links,
     recaps: recaps.filter((recap) => changedRecaps.has(recap.sessionId)),
     recapChanges,
+    moments: moments.filter((entry) => changedMoments.has(entry)),
+    spelling,
     errors,
   };
+}
+
+// Corrects a spelling on every page, through each page's whole history: its
+// name (keeping the old one as another name), summary, facts, holder and
+// references. Other names are left alone, since they list how people say it.
+function correctPages(pages: EditPage[], fix: SpellingFix) {
+  const renamed: { from: string; to: string }[] = [];
+  const renamedPages = new Set<EditPage>();
+  let touched = 0;
+  let summaries = 0;
+  let facts = 0;
+  for (const target of pages) {
+    if (target.removed) continue;
+    const before = latest(target).name;
+    let changed = false;
+    const changedFacts = new Set<number>();
+    let changedSummary = false;
+    for (const { content } of target.revisions) {
+      const previous = content.name;
+      const name = correctSpelling(previous, fix);
+      if (name.count) {
+        content.name = name.text;
+        content.aliases = uniqueNames([previous, ...content.aliases], name.text);
+        unmarkRemoved(content, { names: [previous, name.text] });
+      }
+      const summary = correctSpelling(content.summary, fix);
+      if (summary.count) {
+        content.summary = summary.text;
+        changedSummary = true;
+      }
+      if (content.holder) {
+        const holder = correctSpelling(content.holder, fix);
+        if (holder.count) {
+          content.holder = holder.text;
+          changed = true;
+        }
+      }
+      const references = content.references.map((ref) => correctSpelling(ref, fix));
+      if (references.some((ref) => ref.count)) {
+        content.references = uniqueNames(
+          references.map((ref) => ref.text),
+          content.name,
+        );
+        changed = true;
+      }
+      content.facts = content.facts.map((f) => {
+        const text = correctSpelling(f.text, fix);
+        if (!text.count) return f;
+        // The old wording stays out, as for any reworded fact, so the next
+        // session that reports it does not add it back.
+        markRemoved(content, { facts: [f.text] });
+        unmarkRemoved(content, { facts: [text.text] });
+        changedFacts.add(f.id);
+        return { ...f, text: text.text };
+      });
+    }
+    const after = latest(target).name;
+    if (after !== before) {
+      renamed.push({ from: before, to: after });
+      renamedPages.add(target);
+    }
+    if (changedSummary) summaries++;
+    facts += changedFacts.size;
+    if (changed || changedSummary || changedFacts.size) touched++;
+  }
+  return { renamed, renamedPages, pages: touched, summaries, facts };
+}
+
+function correctMoment(moment: WorldMoment, fix: SpellingFix): WorldMoment | null {
+  const description = correctSpelling(moment.description, fix);
+  const quote = moment.quote ? correctSpelling(moment.quote, fix) : null;
+  const speaker = moment.speaker ? correctSpelling(moment.speaker, fix) : null;
+  if (!description.count && !quote?.count && !speaker?.count) return null;
+  return {
+    ...moment,
+    description: description.text,
+    quote: quote?.text ?? moment.quote,
+    speaker: speaker?.text ?? moment.speaker,
+  };
+}
+
+function spellingLeft(
+  pages: EditPage[],
+  recaps: EditRecap[],
+  moments: EditMoment[],
+  oldRecaps: { sessionId: string; recap: string }[],
+  fix: SpellingFix,
+): SpellingCorrection["left"] {
+  const count = (texts: (string | null | undefined)[]) =>
+    texts.reduce((sum, text) => sum + (text ? countSpelling(text, fix) : 0), 0);
+  const live = pages.filter((p) => !p.removed).map(latest);
+  const places: SpellingCorrection["left"] = [
+    { place: "page names", count: count(live.map((content) => content.name)) },
+    { place: "page summaries", count: count(live.map((content) => content.summary)) },
+    {
+      place: "facts",
+      count: count(live.flatMap((content) => content.facts.map((f) => f.text))),
+    },
+    {
+      place: "recaps",
+      count: count([
+        ...recaps.flatMap((recap) => recapTextFields(recap.sections).map((f) => f.text)),
+        ...recaps.map((recap) => recap.title),
+      ]),
+    },
+    {
+      place: "epic moments on pages",
+      count: count(
+        moments.flatMap(({ moment }) => [moment.description, moment.quote, moment.speaker]),
+      ),
+    },
+    {
+      place: "older recaps written before recaps had sections",
+      count: count(oldRecaps.map((recap) => recap.recap)),
+    },
+  ];
+  return places.filter((entry) => entry.count > 0);
 }
 
 // What the confirmation card shows for one page: each changed field as the
@@ -555,6 +819,8 @@ export interface WorldEditPreview {
   remember: string | null;
   changes: WorldEditChange[];
   errors: string[];
+  // What each spelling fix changes, counted by place.
+  spelling: SpellingCorrection[];
   recaps: WorldEditRecapPreview[];
   pages: WorldEditPagePreview[];
   // Other pages whose links move to the page a merge keeps.
@@ -659,7 +925,12 @@ export function previewWorldEdit(
   const recaps: WorldEditRecapPreview[] = [];
   for (const row of planned.recapChanges) {
     const change = edit.changes[row.change];
-    const bulk = change?.op === "replaceInRecaps" ? change : null;
+    const bulk =
+      change?.op === "replaceInRecaps"
+        ? change
+        : change?.op === "correctSpelling"
+          ? { find: change.wrong.trim(), replace: change.right.trim() }
+          : null;
     let group = recaps.find((candidate) =>
       bulk
         ? candidate.find === bulk.find && candidate.replace === bulk.replace
@@ -690,9 +961,10 @@ export function previewWorldEdit(
   ];
   return {
     summary: edit.summary,
-    remember: edit.remember?.trim() || null,
+    remember: edit.remember?.trim() || spellingNote(edit.changes),
     changes: edit.changes,
     errors: planned.errors,
+    spelling: planned.spelling,
     recaps,
     pages,
     relinked,
@@ -701,6 +973,62 @@ export function previewWorldEdit(
       ...recaps.flatMap((group) => group.sessionIds),
     ]),
   };
+}
+
+// The note Libby keeps for later sessions when a spelling fix comes without
+// one, so the next recap and world update spell the names right too.
+export function spellingNote(changes: WorldEditChange[]): string | null {
+  const fixes = changes.flatMap((change) =>
+    change.op === "correctSpelling" && change.wrong.trim() && change.right.trim()
+      ? [`"${change.right.trim()}", not "${change.wrong.trim()}"`]
+      : [],
+  );
+  let note: string | null = null;
+  for (let count = fixes.length; count > 0 && !note; count--) {
+    const candidate = `Spell ${fixes.slice(0, count).join("; ")}.`;
+    if (candidate.length <= WORLD_EDIT_REMEMBER_MAX_LENGTH) note = candidate;
+  }
+  return note;
+}
+
+const mentions = (count: number) => plural(count, "mention");
+
+// What a spelling fix would do, or did, in Libby's words, counted by place,
+// with whatever still has the old spelling.
+export function describeSpellingCorrection(correction: SpellingCorrection, done: boolean): string {
+  const { wrong, right } = correction;
+  const changed: string[] = [];
+  for (const { from, to } of correction.renamed) {
+    changed.push(`renamed ${from} to ${to}, keeping "${from}" as another name`);
+  }
+  const pageParts = [
+    correction.summaries ? plural(correction.summaries, "summary", "summaries") : null,
+    correction.facts ? plural(correction.facts, "fact") : null,
+  ].filter((part) => part !== null);
+  if (pageParts.length || correction.pages) {
+    changed.push(
+      `${pageParts.join(" and ") || "other details"} on ${plural(correction.pages, "page")}`,
+    );
+  }
+  if (correction.recapMentions) {
+    changed.push(
+      `${mentions(correction.recapMentions)} in ${plural(correction.recapSessions, "session recap")}`,
+    );
+  }
+  if (correction.titles) changed.push(plural(correction.titles, "session title"));
+  if (correction.moments) changed.push(plural(correction.moments, "epic moment") + " on pages");
+  const list =
+    changed.length > 1
+      ? `${changed.slice(0, -1).join("; ")}; and ${changed.at(-1)}`
+      : (changed[0] ?? "nothing");
+  const left = correction.left.length
+    ? ` Still spelled "${wrong}": ${correction.left
+        .map((entry) => `${mentions(entry.count)} in ${entry.place}`)
+        .join(", ")}.`
+    : ` Nothing in the wiki or recaps ${done ? "is" : "would be"} left with "${wrong}".`;
+  return done
+    ? `I corrected "${wrong}" to "${right}": ${list}. Detailed Records and World changes show "${right}" too; transcripts keep what was said.${left}`
+    : `"${wrong}" → "${right}" would change: ${list}. Detailed Records and World changes would show "${right}" too; transcripts keep what was said.${left}`;
 }
 
 // How long a proposal Libby made can still be applied. The card is shown in

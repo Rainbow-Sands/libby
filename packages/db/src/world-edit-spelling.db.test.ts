@@ -1,0 +1,191 @@
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import { db } from "./client.ts";
+import {
+  sessions,
+  users,
+  worldPageMoments,
+  worldPageRevisions,
+  worldPages,
+  worldUpdates,
+} from "./schema.ts";
+import { renderRecapMarkdown, type RecapSections } from "./session-notes.ts";
+import { createCampaign } from "./testing/fixtures.ts";
+import {
+  applyWorldEditProposal,
+  listSpellingFixes,
+  listWorldCorrections,
+  proposeWorldEdit,
+  undoWorldEdit,
+} from "./world-edit-store.ts";
+import type { WorldEdit } from "./world-edits.ts";
+import type { WorldPageContent } from "./world.ts";
+
+const USER = "200000000000000001";
+const SESSION = "s1-spelling";
+
+const sections: RecapSections = {
+  recap: "The party reached Holomere, and Marla Ven named Captain Rusk.",
+  leftOff: "Leaving Holomere.",
+  openThreads: [],
+  loot: [],
+  epicMoments: [
+    {
+      description: "Marla Ven names the party's quarry.",
+      quote: "That would be Captain Rusk.",
+      speaker: "Marla Ven",
+      at: "0:00:00",
+    },
+  ],
+  newFaces: [],
+  rulings: [],
+};
+
+function content(name: string, summary: string, facts: string[]): WorldPageContent {
+  return {
+    version: 1,
+    name,
+    aliases: [],
+    references: [],
+    status: null,
+    summary,
+    facts: facts.map((text, i) => ({
+      id: i + 1,
+      text,
+      sessionId: SESSION,
+      at: null,
+      supersededIn: null,
+    })),
+    holder: null,
+    related: [],
+  };
+}
+
+async function seed(): Promise<string> {
+  const campaignId = await createCampaign();
+  await db.insert(users).values({ id: USER, username: "Thorin" });
+  await db.insert(sessions).values({
+    id: SESSION,
+    campaignId,
+    title: "Marla Ven's Warning",
+    channelId: "1",
+    sessionDir: "/media/s1",
+    status: "done",
+    recapSections: { version: 1, sections, stats: { durationSeconds: 60, speakers: [] } },
+    recap: renderRecapMarkdown(sections),
+  });
+  const pages = await db
+    .insert(worldPages)
+    .values([
+      { campaignId, slug: "marla-ven", kind: "npc", createdInSessionId: SESSION },
+      { campaignId, slug: "north-pier", kind: "location", createdInSessionId: SESSION },
+      { campaignId, slug: "tidecors", kind: "faction", createdInSessionId: SESSION },
+    ])
+    .returning({ id: worldPages.id, slug: worldPages.slug });
+  const id = (slug: string) => pages.find((p) => p.slug === slug)!.id;
+  await db.insert(worldPageRevisions).values([
+    {
+      pageId: id("marla-ven"),
+      sessionId: SESSION,
+      content: content("Marla Ven", "Marla Ven keeps the bar in Holomere.", [
+        "Marla Ven runs the Drowned Lantern.",
+        "Marla Ven warned the party about Captain Rusk.",
+      ]),
+    },
+    {
+      pageId: id("north-pier"),
+      sessionId: SESSION,
+      content: content("North Pier", "A pier in Holomere.", [
+        "Marla Ven sent the party to the North Pier.",
+      ]),
+    },
+    {
+      pageId: id("tidecors"),
+      sessionId: SESSION,
+      content: content("Tidecors", "Moneylenders Captain Rusk owes.", []),
+    },
+  ]);
+  // The moment sits on a page whose own text never says the old name.
+  await db.insert(worldPageMoments).values([
+    { pageId: id("marla-ven"), sessionId: SESSION, position: 0, moment: sections.epicMoments[0] },
+    { pageId: id("tidecors"), sessionId: SESSION, position: 0, moment: sections.epicMoments[0] },
+  ]);
+  await db.insert(worldUpdates).values({ sessionId: SESSION, campaignId, status: "done" });
+  return campaignId;
+}
+
+// Every text a reader sees for the campaign, as stored.
+async function stored(campaignId: string): Promise<string> {
+  const [revisions, moments, [session]] = await Promise.all([
+    db
+      .select({ content: worldPageRevisions.content })
+      .from(worldPageRevisions)
+      .innerJoin(worldPages, eq(worldPages.id, worldPageRevisions.pageId))
+      .where(eq(worldPages.campaignId, campaignId)),
+    db.select({ moment: worldPageMoments.moment }).from(worldPageMoments),
+    db
+      .select({ title: sessions.title, recap: sessions.recap, sections: sessions.recapSections })
+      .from(sessions)
+      .where(eq(sessions.id, SESSION)),
+  ]);
+  return JSON.stringify({
+    pages: revisions.map(({ content: c }) => ({ ...c, aliases: [], removed: undefined })),
+    moments,
+    session,
+  });
+}
+
+const edit: WorldEdit = {
+  summary: "Correct Marla Venn and Hollowmere.",
+  remember: null,
+  changes: [
+    { op: "correctSpelling", wrong: "Marla Ven", right: "Marla Venn" },
+    { op: "correctSpelling", wrong: "Holomere", right: "Hollowmere" },
+  ],
+};
+
+describe("a spelling fix", () => {
+  it("corrects every page, moment, recap and title, and undo puts them back", async () => {
+    const campaignId = await seed();
+    const before = await stored(campaignId);
+
+    const { proposalId, preview } = await proposeWorldEdit(campaignId, USER, edit);
+    expect(preview.errors).toEqual([]);
+    expect(preview.spelling[0]).toMatchObject({
+      pages: 2,
+      facts: 3,
+      moments: 2,
+      titles: 1,
+      left: [],
+    });
+
+    const applied = await applyWorldEditProposal(campaignId, USER, proposalId!);
+    const after = await stored(campaignId);
+    expect(after).not.toMatch(/Marla Ven\b|Holomere/);
+    expect(after).toContain("Marla Venn's Warning");
+
+    const [page] = await db
+      .select({ content: worldPageRevisions.content })
+      .from(worldPageRevisions)
+      .innerJoin(worldPages, eq(worldPages.id, worldPageRevisions.pageId))
+      .where(eq(worldPages.slug, "marla-ven"));
+    expect(page.content).toMatchObject({ name: "Marla Venn", aliases: ["Marla Ven"] });
+
+    expect(await listSpellingFixes(campaignId)).toEqual([
+      { wrong: "Marla Ven", right: "Marla Venn" },
+      { wrong: "Holomere", right: "Hollowmere" },
+    ]);
+    expect(await listWorldCorrections(campaignId)).toEqual([
+      'Spell "Marla Venn", not "Marla Ven"; "Hollowmere", not "Holomere".',
+    ]);
+
+    await undoWorldEdit(campaignId, applied.editId, USER);
+    expect(await stored(campaignId)).toBe(before);
+    expect(await listSpellingFixes(campaignId)).toEqual([]);
+    expect(await listWorldCorrections(campaignId)).toEqual([]);
+    const [{ count }] = await db.execute<{ count: number }>(
+      sql`select count(*)::int as count from world_page_moments`,
+    );
+    expect(count).toBe(2);
+  });
+});

@@ -8,6 +8,7 @@ import type { WorldEdit, WorldEditProposalState } from "@rainbot/db";
 const store = vi.hoisted(() => ({
   proposals: new Map<string, WorldEditProposalState & { edit: unknown }>(),
   applied: [] as unknown[],
+  spelling: [] as unknown[],
   members: new Set<string>(),
   admins: new Set<string>(),
 }));
@@ -16,6 +17,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
   return {
     WorldEditError: actual.WorldEditError,
+    describeSpellingCorrection: actual.describeSpellingCorrection,
     getCampaignAccess: vi.fn(async (campaignId: string, userId: string) => {
       const isMember = store.members.has(`${campaignId}:${userId}`);
       const isAdmin = store.admins.has(userId);
@@ -28,7 +30,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
         if (refusal) throw new actual.WorldEditError(refusal.message, refusal.status);
         proposal!.applied = true;
         store.applied.push(proposal!.edit);
-        return { editId: "edit-1", preview: {} };
+        return { editId: "edit-1", preview: { spelling: store.spelling } };
       },
     ),
   };
@@ -83,6 +85,7 @@ function rawPost(body: string) {
 beforeEach(() => {
   vi.mocked(applyWorldEditProposal).mockClear();
   store.applied.length = 0;
+  store.spelling = [];
   store.members = new Set([`${CAMPAIGN}:player`, `${CAMPAIGN}:dm`]);
   store.admins = new Set(["admin"]);
   store.proposals = new Map([
@@ -112,9 +115,34 @@ beforeEach(() => {
 describe("POST /campaigns/[id]/world/edits", () => {
   it("applies a proposal Libby made to the person, exactly as held", async () => {
     const result = await post({ proposalId: PROPOSAL });
-    expect(result).toEqual({ status: 200, body: { editId: "edit-1", preview: {} } });
+    expect(result).toEqual({
+      status: 200,
+      body: { editId: "edit-1", preview: { spelling: [] }, report: null },
+    });
     expect(applyWorldEditProposal).toHaveBeenCalledWith(CAMPAIGN, "player", PROPOSAL);
     expect(store.applied).toEqual([{ summary: "Libby's fix", remember: null, changes: [] }]);
+  });
+
+  it("says what a spelling fix changed and what is left, in Libby's words", async () => {
+    store.spelling = [
+      {
+        wrong: "Marla Ven",
+        right: "Marla Venn",
+        renamed: [{ from: "Marla Ven", to: "Marla Venn" }],
+        pages: 3,
+        summaries: 2,
+        facts: 7,
+        recapMentions: 6,
+        recapSessions: 1,
+        titles: 0,
+        moments: 1,
+        left: [{ place: "older recaps written before recaps had sections", count: 1 }],
+      },
+    ];
+    const result = await post({ proposalId: PROPOSAL });
+    expect(result.body.report).toBe(
+      'I corrected "Marla Ven" to "Marla Venn": renamed Marla Ven to Marla Venn, keeping "Marla Ven" as another name; 2 summaries and 7 facts on 3 pages; 6 mentions in 1 session recap; and 1 epic moment on pages. Detailed Records and World changes show "Marla Venn" too; transcripts keep what was said. Still spelled "Marla Ven": 1 mention in older recaps written before recaps had sections.',
+    );
   });
 
   it("rejects a forged edit body without touching the world", async () => {

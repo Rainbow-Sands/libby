@@ -69,6 +69,7 @@ const preview: WorldEditPreview = {
   remember: null,
   changes: [],
   errors: [],
+  spelling: [],
   recaps: [],
   pages: [],
   relinked: [],
@@ -91,6 +92,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
       },
     ]),
     listWorldCorrections: vi.fn(async () => []),
+    listSpellingFixes: vi.fn(async () => []),
     resolveAiModel: vi.fn(async () =>
       script.model ? { job: "chat", provider: {}, model: "mock" } : null,
     ),
@@ -103,7 +105,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
         id === "55555555-5555-4555-8555-555555555555" ? fixture.CAMPAIGN : fixture.OTHER_CAMPAIGN,
       recap: `Recap of ${id}`,
       recapSections: null,
-      ledgerArtifact: null,
+      ledgerArtifact: { kind: "session_ledger" },
       detailedRecordArtifact: null,
       transcriptArtifact: null,
     })),
@@ -281,6 +283,64 @@ describe("POST /campaigns/[id]/chat: proposing world edits", () => {
     // The model is told the proposal awaits review, not that it was applied.
     const toolResult = JSON.stringify(script.prompts[1]);
     expect(toolResult).toContain("Shown to the person for review, not applied yet");
+  });
+
+  it("tells the model exactly what a spelling fix would change", async () => {
+    vi.mocked(db.proposeWorldEdit).mockResolvedValueOnce({
+      proposalId: PROPOSAL,
+      preview: {
+        ...preview,
+        spelling: [
+          {
+            wrong: "Brambel",
+            right: "Bramble",
+            renamed: [{ from: "Brambel", to: "Bramble" }],
+            pages: 2,
+            summaries: 1,
+            facts: 3,
+            recapMentions: 4,
+            recapSessions: 2,
+            titles: 0,
+            moments: 1,
+            left: [],
+          },
+        ],
+      },
+    });
+    script.steps = [
+      callTool("proposeChanges", {
+        summary: "Spell Bramble's name right",
+        remember: null,
+        changes: [{ op: "correctSpelling", wrong: "Brambel", right: "Bramble" }],
+      }),
+      answer("That would fix the spelling."),
+    ];
+    await parts(await ask({ messages: [question("It's Bramble, not Brambel")] }));
+    const toolResult = JSON.stringify(script.prompts[1]);
+    expect(toolResult).toContain(
+      '\\"Brambel\\" → \\"Bramble\\" would change: renamed Brambel to Bramble, keeping \\"Brambel\\" as another name; 1 summary and 3 facts on 2 pages; 4 mentions in 2 session recaps; and 1 epic moment on pages.',
+    );
+  });
+
+  it("reads a session's ledger with the campaign's spelling fixes", async () => {
+    const { loadSessionLedgerArtifact } = await import("@rainbot/storage");
+    vi.mocked(db.listSpellingFixes).mockResolvedValueOnce([{ wrong: "Brambel", right: "Bramble" }]);
+    vi.mocked(loadSessionLedgerArtifact).mockResolvedValueOnce({
+      events: [{ at: "0:01:00", summary: "Brambel opens the gate." }],
+      entities: [],
+      loot: [],
+      threads: [],
+      quotes: [],
+      rulings: [],
+      uncertainties: [],
+      leftOff: "At Brambel's gate.",
+    });
+    script.steps = [callTool("readSession", { session: "1" }), answer("Bramble opened it.")];
+    await parts(await ask({ messages: [question("Who opened the gate?")] }));
+    const toolResult = JSON.stringify(script.prompts[1]);
+    expect(toolResult).toContain("Bramble opens the gate.");
+    expect(toolResult).toContain("At Bramble's gate.");
+    expect(toolResult).not.toContain("Brambel");
   });
 
   it("holds the proposal for the asker, even when the body names someone else", async () => {

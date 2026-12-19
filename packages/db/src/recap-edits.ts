@@ -151,11 +151,13 @@ export function wholeWords(find: string): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(find)}(?![\\p{L}\\p{N}])`, "gu");
 }
 
-// Replaces each match of pattern in text, noting every replacement.
+// Replaces each match of pattern in text, noting every replacement. replace
+// can work out the new text from each match, as a spelling fix does to keep
+// its case; a match it leaves as it was is not a change.
 export function replaceInField(
   text: string,
   pattern: RegExp,
-  replace: string,
+  replace: string | ((found: string) => string),
   note: Omit<RecapChange, "before" | "removed" | "added" | "after">,
 ): { text: string; changes: RecapChange[] } {
   const changes: RecapChange[] = [];
@@ -163,15 +165,17 @@ export function replaceInField(
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     const start = match.index;
-    result += text.slice(last, start) + replace;
+    const added = typeof replace === "string" ? replace : replace(match[0]);
+    result += text.slice(last, start) + added;
+    last = start + match[0].length;
+    if (added === match[0]) continue;
     changes.push({
       ...note,
       before: contextBefore(text.slice(0, start)),
       removed: match[0],
-      added: replace,
+      added,
       after: contextAfter(text.slice(start + match[0].length)),
     });
-    last = start + match[0].length;
   }
   return { text: result + text.slice(last), changes };
 }
