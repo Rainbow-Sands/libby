@@ -557,6 +557,28 @@ describe("castLegendLines", () => {
     ]);
   });
 
+  it("lists a former player who was heard, with their character, and never as a guest", () => {
+    expect(
+      castLegendLines(
+        [
+          ...table,
+          { userId: "u-old", username: "oldkat", role: "former", characterName: "Ilse" },
+          { userId: "u-gone", username: "gone", role: "former", characterName: null },
+          { userId: "u-quiet", username: "quiet", role: "former", characterName: "Mute" },
+        ],
+        [
+          { userId: "u-old", name: "oldkat" },
+          { userId: "u-gone", name: "gone" },
+        ],
+      ),
+    ).toEqual([
+      "- moss is the game master (GM)",
+      "- kat plays Thessaly",
+      "- oldkat (former player, played Ilse)",
+      "- gone (former player)",
+    ]);
+  });
+
   it("calls the DM the game master even with a character name", () => {
     expect(
       castLegendLines([
@@ -579,6 +601,19 @@ describe("characterCast", () => {
         { userId: "u-jun", username: "juniper", role: "player", characterName: null },
       ]),
     ).toEqual([{ userId: "u-kat", username: "kat", characterName: "Thessaly" }]);
+  });
+
+  it("counts former players' characters only when asked", () => {
+    const table = [
+      { userId: "u-kat", username: "kat", role: "player" as const, characterName: "Thessaly" },
+      { userId: "u-old", username: "oldkat", role: "former" as const, characterName: "Ilse" },
+    ];
+
+    expect(characterCast(table).map((member) => member.userId)).toEqual(["u-kat"]);
+    expect(characterCast(table, { former: true }).map((member) => member.userId)).toEqual([
+      "u-kat",
+      "u-old",
+    ]);
   });
 });
 

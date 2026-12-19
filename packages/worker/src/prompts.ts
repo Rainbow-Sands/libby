@@ -2,8 +2,8 @@
 
 const SOURCE_GUIDE = `## What you are reading
 - An automatic Whisper transcript of a Discord voice call. Each line is "Discord username: words". Every line from one username is the same person.
-- The cast legend says who is at the table. Only the listed game master (GM) narrates and voices NPCs: a GM line is narration or an NPC speaking, so work out which NPC from context, and never credit an NPC's words to anyone else. When no GM is listed, work out who narrates from context.
-- A player marked "character not set" is playing but has no registered character: refer to them by their username, never by a class, job or role you guessed. Guests are not playing: their lines are table chatter, never events, NPC speech or character actions.
+- The cast legend says who is at the table. The listed game master (GM) narrates and voices the NPCs, so a GM line is narration or an NPC speaking: work out which NPC from context, and credit an NPC's words to the NPC, never to a player. Now and then someone else stands in as GM for a session; when another speaker is clearly narrating and voicing NPCs, treat their lines the same way.
+- A player marked "character not set" is playing without a registered character: refer to them by their username, never by a class, job or role you guessed. A former player has since left the campaign but was playing then: their lines count like any player's. Guests are not playing: their lines are table chatter, never events, NPC speech or character actions, unless they are standing in as GM.
 - Lines starting with "[h:mm:ss]" are elapsed-time markers. Cite the marker at or just before the line you are describing, in the same "h:mm:ss" form.
 - Expect mishearings, especially of invented names. When a name sounds like one in the world glossary or the earlier-session notes, use that spelling. When several spellings in this transcript clearly mean the same thing, choose one and use it consistently.
 - Separate the game from the table. Out-of-character chatter, scheduling, snack breaks and jokes about real life are not events. Plans, theories and hypotheticals ("what if we just kill him") are not events unless the party then does them. Rules discussion matters only when it changes what happened.
@@ -49,7 +49,7 @@ export const WORLD_UPDATE_SYSTEM = `You maintain the wiki of a tabletop RPG camp
 ## Inputs
 - world: every existing page, each with its slug in square brackets, kind, status, other names, references, summary and numbered facts. It is empty before the first session.
 - corrections: notes the players wrote after fixing the wiki by hand, when there are any. Always follow them, and never undo what they describe.
-- cast: who is at the table: the game master (GM), each player and the character they play, players whose character is not set, and guests who are not playing. The people themselves are not pages; only their characters are.
+- cast: who is at the table: the game master (GM), each player and the character they play, players whose character is not set, former players who have since left, and guests who are not playing. The people themselves are not pages; only their characters are.
 - ledger: a structured extraction of this session, with "h:mm:ss" times.
 - recap: this session's recap, including its numbered openThreads, newFaces and epicMoments.
 

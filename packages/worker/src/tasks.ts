@@ -539,7 +539,9 @@ async function sessionMaterial(
       quests,
       quoteSource: quoteSource(transcript, table),
     },
-    cast: characterCast(table),
+    // For the recap's table stats, which are also where a later regeneration
+    // finds the character of someone who has since left.
+    cast: characterCast(table, { former: true }),
   };
 }
 

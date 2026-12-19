@@ -85,12 +85,13 @@ interface CastMember {
 }
 
 // Everyone in a campaign, for telling the model who is at the table: the game
-// master, the players (with or without a character) and, by elimination, the
-// guests.
+// master, the players (with or without a character), people who have left but
+// played a character in it ("former", with the character they played last)
+// and, by elimination, the guests.
 export interface TableMember {
   userId: string;
   username: string;
-  role: "dm" | "player";
+  role: "dm" | "player" | "former";
   characterName: string | null;
 }
 
@@ -100,19 +101,26 @@ export interface TableSpeaker {
   name: string;
 }
 
-// The players with a character, in the shape the cast readers expect.
-export function characterCast(table: TableMember[]): CastMember[] {
+// The players with a character, in the shape the cast readers expect. With
+// former set, people who have left count too, with the character they played,
+// so a regenerated recap's table stats keep naming it.
+export function characterCast(
+  table: TableMember[],
+  { former = false }: { former?: boolean } = {},
+): CastMember[] {
   return table.flatMap((member) =>
-    member.role === "player" && member.characterName !== null
+    (member.role === "player" || (former && member.role === "former")) &&
+    member.characterName !== null
       ? [{ userId: member.userId, username: member.username, characterName: member.characterName }]
       : [],
   );
 }
 
 // One line per person at the table: the game master first, then players, then
-// anyone heard who is not a campaign member. Members are named by the label
-// their transcript lines carry when they spoke. Empty when the campaign has no
-// members, since every speaker would then look like a guest.
+// former players who were heard, then anyone else heard, as a guest. People
+// are named by the label their transcript lines carry when they spoke. Empty
+// when the campaign has no members, since every speaker would then look like
+// a guest.
 export function castLegendLines(table: TableMember[], speakers: TableSpeaker[] = []): string[] {
   if (table.length === 0) return [];
   const labelByUserId = new Map(speakers.map((speaker) => [speaker.userId, speaker.name]));
@@ -123,18 +131,28 @@ export function castLegendLines(table: TableMember[], speakers: TableSpeaker[] =
     .filter((member) => member.role === "dm")
     .map((member) => `- ${label(member)} is the game master (GM)`);
   const players = table
-    .filter((member) => member.role !== "dm")
+    .filter((member) => member.role === "player")
     .map((member) =>
       member.characterName
         ? `- ${label(member)} plays ${member.characterName}`
         : `- ${label(member)} (player, character not set)`,
+    );
+  // Someone who has left is listed only when they spoke, and never as a guest:
+  // when this session was recorded they were playing.
+  const heard = new Set(speakers.map((speaker) => speaker.userId));
+  const former = table
+    .filter((member) => member.role === "former" && heard.has(member.userId))
+    .map((member) =>
+      member.characterName
+        ? `- ${label(member)} (former player, played ${member.characterName})`
+        : `- ${label(member)} (former player)`,
     );
   const guests = new Map(
     speakers
       .filter((speaker) => !members.has(speaker.userId))
       .map((speaker) => [speaker.userId, `- ${speaker.name} (guest, not playing)`]),
   );
-  return [...gms, ...players, ...guests.values()];
+  return [...gms, ...players, ...former, ...guests.values()];
 }
 
 // Whisper's own per-clip utterance segmentation, already stored verbatim

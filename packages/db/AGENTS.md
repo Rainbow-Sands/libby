@@ -513,7 +513,9 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   ledger, recap and world update prompts get every member
   (`getCampaignTable`) and render the same legend with `castLegendLines`:
   the DM as the game master, players with their character or "character not
-  set", and anyone else heard in the session as a guest. `getCampaignCast`
+  set", former players (removal deletes the membership, so these are people
+  who played a character in a recapped session, from the recaps' table stats)
+  when they were heard, and anyone else heard in the session as a guest. `getCampaignCast`
   (players with a character) still serves the bot, the transcript display
   and Ask Libby.
 - The world wiki: `world_pages` holds a page's stable identity (slug, kind,

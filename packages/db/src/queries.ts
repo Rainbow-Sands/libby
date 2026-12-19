@@ -201,23 +201,58 @@ export async function getCampaignCast(campaignId: string): Promise<CampaignCastM
   return rows.filter((r): r is CampaignCastMember => r.characterName !== null);
 }
 
-// Every member of a campaign, game master first, for the cast legend that
+// Every member of a campaign, game master first, then anyone who has left but
+// played a character in one of its recapped sessions, for the cast legend that
 // tells the model who narrates, who plays whom and, by elimination, who is a
-// guest.
+// guest. Removing a player deletes their membership, so a regenerated or
+// backfilled session would otherwise call them a guest and drop their actions.
+// Former players come from the recaps' table stats, which name the character
+// each speaker played then; the newest session's name wins.
 export async function getCampaignTable(campaignId: string): Promise<TableMember[]> {
-  const rows = await db
-    .select({
-      userId: users.id,
-      username: users.username,
-      role: campaignMembers.role,
-      characterName: campaignMembers.characterName,
-    })
-    .from(campaignMembers)
-    .innerJoin(users, eq(campaignMembers.userId, users.id))
-    .where(eq(campaignMembers.campaignId, campaignId))
-    .orderBy(users.username);
+  const [rows, former] = await Promise.all([
+    db
+      .select({
+        userId: users.id,
+        username: users.username,
+        role: campaignMembers.role,
+        characterName: campaignMembers.characterName,
+      })
+      .from(campaignMembers)
+      .innerJoin(users, eq(campaignMembers.userId, users.id))
+      .where(eq(campaignMembers.campaignId, campaignId))
+      .orderBy(users.username),
+    db.execute<{ userId: string; username: string; characterName: string }>(sql`
+      select distinct on (speaker->>'userId')
+        speaker->>'userId' as "userId",
+        coalesce(${users.username}, speaker->>'name') as "username",
+        speaker->>'characterName' as "characterName"
+      from ${sessions}
+      cross join lateral jsonb_array_elements(${sessions.recapSections}->'stats'->'speakers') as speaker
+      left join ${users} on ${users.id} = speaker->>'userId'
+      where ${sessions.campaignId} = ${campaignId}
+        and jsonb_typeof(${sessions.recapSections}->'stats'->'speakers') = 'array'
+        and coalesce(speaker->>'characterName', '') <> ''
+        and not exists (
+          select 1 from ${campaignMembers}
+          where ${campaignMembers.campaignId} = ${campaignId}
+            and ${campaignMembers.userId} = speaker->>'userId'
+        )
+      order by speaker->>'userId', ${sessions.startedAt} desc
+    `),
+  ]);
 
-  return rows.toSorted((a, b) => Number(b.role === "dm") - Number(a.role === "dm"));
+  const members: TableMember[] = rows.toSorted(
+    (a, b) => Number(b.role === "dm") - Number(a.role === "dm"),
+  );
+  const formerPlayers: TableMember[] = [...former]
+    .map((row) => ({
+      userId: row.userId,
+      username: row.username,
+      role: "former" as const,
+      characterName: row.characterName,
+    }))
+    .toSorted((a, b) => a.username.localeCompare(b.username));
+  return [...members, ...formerPlayers];
 }
 
 export interface CampaignSessionSummary {
