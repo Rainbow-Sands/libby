@@ -127,7 +127,31 @@ test("resolves loose references through names and aliases instead of duplicating
   expect(plan.pages.map((page) => page.slug)).toEqual(["magister-venn"]);
 });
 
-test("renames on a corrected spelling and keeps the old name as an alias", () => {
+test("keeps an established name when a session spells it differently", () => {
+  // Whisper heard "Magister Fen"; the model named the existing page with it.
+  const plan = planWorldUpdate(
+    [venn],
+    {
+      ...empty,
+      pages: [
+        entry({
+          page: "magister-venn",
+          name: "Magister Fen",
+          newFacts: [{ text: "Is older than he looks.", at: null }],
+        }),
+      ],
+    },
+    "s5",
+    noRecap,
+  );
+  expect(plan.pages[0].content.name).toBe("Magister Venn");
+  expect(plan.pages[0].content.aliases).toEqual(["Magistra Ven", "Magister Fen"]);
+  expect(plan.report.proposedRenames).toEqual([
+    { page: "magister-venn", from: "Magister Venn", to: "Magister Fen" },
+  ]);
+});
+
+test("renames when the session corrects the old spelling and keeps it as an alias", () => {
   const plan = planWorldUpdate(
     [venn],
     {
@@ -139,12 +163,58 @@ test("renames on a corrected spelling and keeps the old name as an alias", () =>
           newFacts: [{ text: "Is older than he looks.", at: null }],
         }),
       ],
+      nameCorrections: [{ heard: "magister venn", canonical: "Magister Venn the Elder" }],
     },
     "s5",
     noRecap,
   );
   expect(plan.pages[0].content.name).toBe("Magister Venn the Elder");
   expect(plan.pages[0].content.aliases).toEqual(["Magister Venn", "Magistra Ven"]);
+  expect(plan.report.proposedRenames).toEqual([]);
+});
+
+test("a correction of another name does not rename an established page", () => {
+  const plan = planWorldUpdate(
+    [venn],
+    {
+      ...empty,
+      pages: [entry({ page: "magister-venn", name: "Magister Fen" })],
+      // The correction runs the wrong way: the page's name is the right one.
+      nameCorrections: [{ heard: "Magister Fen", canonical: "Magister Venn" }],
+    },
+    "s5",
+    noRecap,
+  );
+  expect(plan.pages[0].content.name).toBe("Magister Venn");
+  expect(plan.pages[0].content.aliases).toContain("Magister Fen");
+});
+
+test("never proposes another page's name as a rename", () => {
+  const abbess: WorldPageState = {
+    ...venn,
+    id: "p2",
+    slug: "glass-abbess",
+    content: { ...venn.content, name: "The Glass Abbess", aliases: [], facts: [] },
+  };
+  const plan = planWorldUpdate(
+    [venn, abbess],
+    {
+      ...empty,
+      pages: [
+        entry({
+          page: "magister-venn",
+          name: "The Glass Abbess",
+          newFacts: [{ text: "Wore a veil.", at: null }],
+        }),
+      ],
+    },
+    "s5",
+    noRecap,
+  );
+  const page = plan.pages.find((planned) => planned.slug === "magister-venn");
+  expect(page?.content.name).toBe("Magister Venn");
+  expect(page?.content.aliases).toEqual(["Magistra Ven"]);
+  expect(plan.report.proposedRenames).toEqual([]);
 });
 
 test("a page that only appeared writes no revision", () => {

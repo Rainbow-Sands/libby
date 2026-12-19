@@ -125,6 +125,10 @@ export interface WorldPageBefore {
 export interface WorldUpdateReport {
   possibleDuplicates: { first: string; second: string; reason: string }[];
   nameCorrections: { heard: string; canonical: string }[];
+  // Names a session gave established pages without correcting the old
+  // spelling. The page kept its name and took the new one as an alias; a
+  // person can rename it. Absent from reports stored before it existed.
+  proposedRenames?: { page: string; from: string; to: string }[];
 }
 
 export interface WorldMoment {
@@ -149,7 +153,9 @@ export const worldUpdateSchema = z.object({
           .describe("The existing page's slug, or null when this session introduces it"),
         name: z
           .string()
-          .describe("Canonical name. A corrected spelling replaces an existing page's name"),
+          .describe(
+            "Canonical name. An existing page keeps its name unless nameCorrections lists that name as heard with this one as canonical",
+          ),
         kind: z.enum(WORLD_PAGE_KINDS),
         aliases: z
           .array(z.string())
@@ -375,6 +381,12 @@ export function planWorldUpdate(
   const byName = new Map<string, PlannedPage | null>();
   const touched = new Set<string>();
   const duplicates: WorldUpdateReport["possibleDuplicates"] = [];
+  const renames = new Map<string, NonNullable<WorldUpdateReport["proposedRenames"]>[number]>();
+  const isCorrected = (heard: string, canonical: string) =>
+    update.nameCorrections.some(
+      (fix) =>
+        nameKey(fix.heard) === nameKey(heard) && nameKey(fix.canonical) === nameKey(canonical),
+    );
 
   const index = (page: PlannedPage, shared = false) => {
     bySlug.set(page.slug, page);
@@ -479,9 +491,17 @@ export function planWorldUpdate(
     // different spelling renames the page.
     // A name a person took off the page never renames it back.
     if (nameKey(name) !== nameKey(content.name) && !isRemovedName(content, name)) {
-      const previous = content.name;
-      content.name = name;
-      content.aliases = uniqueNames([previous, ...content.aliases], name);
+      // Whisper mishears invented names, so an established page only takes a
+      // new spelling when the session says its old name was the mishearing.
+      // Otherwise the new spelling becomes an alias and a person decides.
+      if (page.created || isCorrected(content.name, name)) {
+        const previous = content.name;
+        content.name = name;
+        content.aliases = uniqueNames([previous, ...content.aliases], name);
+      } else if (ownNames([name]).length) {
+        aliases.push(name);
+        renames.set(page.slug, { page: page.slug, from: content.name, to: name });
+      }
     }
     addPageNames(content, aliases, entry.references);
 
@@ -557,6 +577,9 @@ export function planWorldUpdate(
       ],
       nameCorrections: update.nameCorrections.filter(
         (fix) => nameKey(fix.heard) && nameKey(fix.heard) !== nameKey(fix.canonical),
+      ),
+      proposedRenames: [...renames.values()].filter(
+        (rename) => nameKey(bySlug.get(rename.page)?.content.name ?? "") === nameKey(rename.from),
       ),
     },
   };

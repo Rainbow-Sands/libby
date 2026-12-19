@@ -30,6 +30,7 @@
   const updated = $derived(changes.pages.length - created);
   const duplicates = $derived(changes.report?.possibleDuplicates ?? []);
   const corrections = $derived(changes.report?.nameCorrections ?? []);
+  const proposedRenames = $derived(changes.report?.proposedRenames ?? []);
 
   function elapsedSeconds(at: string | null): number | null {
     const match = at ? /^(\d+):([0-5]\d):([0-5]\d)$/.exec(at) : null;
@@ -126,6 +127,23 @@
         </ul>
       </li>
     {/each}
+
+    {#if proposedRenames.length}
+      <li class="change">
+        <div class="head"><span class="pill">Spelling</span><b>Names I kept</b></div>
+        <p class="note">
+          This session used a different spelling for {proposedRenames.length === 1
+            ? "a page"
+            : "some pages"}. I kept the established name and saved the new spelling as another
+          name, since I mishear invented names. Rename a page if the new spelling is right.
+        </p>
+        <p class="note">
+          {#each proposedRenames as rename, index (rename.page)}{#if index > 0}{" · "}{/if}<a
+              href={worldPageHref(campaignId, rename.page, sessionId)}>{rename.from}</a
+            > → “{rename.to}”{/each}
+        </p>
+      </li>
+    {/if}
 
     {#if corrections.length}
       <li class="change">
