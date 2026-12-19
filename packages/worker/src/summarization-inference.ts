@@ -78,7 +78,11 @@ export async function schemaInstructions<T>(schema: FlexibleSchema<T>): Promise<
 // Only the finished object is read. By default the AI SDK parses the whole
 // response so far after every streamed piece, which is quadratic: in a
 // four-hour soak test a 27k-token world update took the worker to 856 MB.
-// Without partial parsing the response is parsed once, when it ends.
+// Without partial parsing the response is parsed once, when it ends. This
+// leans on the SDK's createOutputTransformStream: a partial result of
+// undefined buffers the text and emits it as one piece at text-end, so an
+// onChunk here would see nothing until the end. complete-object.test.ts
+// fails if an upgrade brings the per-piece parsing back.
 function finalObjectOnly<O extends { parsePartialOutput: unknown }>(output: O): O {
   return { ...output, parsePartialOutput: async () => undefined };
 }

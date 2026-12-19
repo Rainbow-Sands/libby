@@ -108,10 +108,14 @@ test("a long streamed response is not parsed again for every piece", async () =>
     const result = await completeObject(target(), "prompt", "system", schema, "session_ledger");
     expect(result.object.events).toHaveLength(200);
     expect(pieces).toBeGreaterThan(4000);
-    // Each piece's event is parsed once (linear); reparsing the response so
-    // far on every piece would parse about pieces × length / 2 characters.
-    const parsed = parse.mock.calls.reduce((total, [text]) => total + String(text).length, 0);
-    expect(parsed).toBeLessThan(reply.length * 100);
+    // Leaving out the request and each piece's event, the reply should be
+    // parsed about once; reparsing the response so far on every piece would
+    // parse about pieces × length / 2 characters.
+    const parsed = parse.mock.calls
+      .map(([text]) => String(text))
+      .filter((text) => !text.includes('"chat.completion.chunk"') && !text.includes('"messages"'))
+      .reduce((total, text) => total + text.length, 0);
+    expect(parsed).toBeLessThan(reply.length * 5);
   } finally {
     parse.mockRestore();
     chunkSize = 0;
