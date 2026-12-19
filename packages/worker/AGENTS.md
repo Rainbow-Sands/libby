@@ -206,9 +206,9 @@ those calls, `quotes.ts` checks the quotes against the transcript
   stretch (filler and the commas around it removed, a closing quotation mark
   it opened kept, capitalized), so it is always verbatim, and takes that
   line's exact elapsed time.
-- Its speaker comes from the table (`QuoteTableMember`, the shape of
-  `TableMember` from the GM cast legend, PR #125): a current or former
-  player's character, else the username. Table talk (talking to Libby, about
+- Its speaker comes from the table (`getCampaignTable`'s `TableMember`s, the
+  same table the cast legend is built from): a current or former player's
+  character, else the username. Table talk (talking to Libby, about
   snacks, the character sheet, next week…) and a line the model credited to
   the player's own username keep the username, as the ledger schema asks.
   A line by whoever ran the session keeps the model's speaker (the NPC)
