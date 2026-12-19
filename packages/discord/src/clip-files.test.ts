@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   getAudioSegmentsForRecovery: vi.fn(),
   getSegmentAudioStatuses: vi.fn(),
+  markSegmentAudioFailed: vi.fn(),
+  LOST_CLIP_MESSAGE: "Libby lost this clip's audio before it was saved",
 }));
 const worker = vi.hoisted(() => ({
   completeAudioSegment: vi.fn(),
@@ -92,6 +94,74 @@ describe("saveUnsavedClips", () => {
       "empty",
       expect.any(String),
     );
+  });
+
+  it("saves every run's clips of a closed session, discarding none", async () => {
+    const lost = await writeClip("lost");
+    await writeClip("retried");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      segment("lost", "failed", "run-1"),
+      segment("retried", "failed", "run-0"),
+      segment("no-file", "recording", "run-1"),
+      segment("ready", "ready", "run-1"),
+    ]);
+
+    await saveUnsavedClips("session-1", null, sessionDir);
+
+    expect(worker.completeAudioSegment.mock.calls.map((call) => [call[1], call[2]])).toEqual([
+      ["run-1", lost],
+      ["run-0", path.join(sessionDir, "clips", "retried.ogg")],
+    ]);
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    // With no usable audio here, the clip left recording becomes a gap.
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledExactlyOnceWith(
+      "session-1",
+      "run-1",
+      "no-file",
+      expect.any(String),
+    );
+  });
+
+  it("deletes a closed session's files too short to hold audio, so its directory can go", async () => {
+    const empty = await writeClip("empty", 10);
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("empty", "recording")]);
+    db.getSegmentAudioStatuses.mockResolvedValue([
+      { segmentId: "empty", audioStatus: "recording" },
+    ]);
+
+    await saveUnsavedClips("session-1", null, sessionDir);
+    await removeSavedClips("session-1", sessionDir);
+
+    expect(existsSync(empty)).toBe(false);
+    expect(existsSync(sessionDir)).toBe(false);
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    // Left recording by a failed run, it becomes a gap so a later run's
+    // barrier doesn't wait on it forever.
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledExactlyOnceWith(
+      "session-1",
+      "run-1",
+      "empty",
+      "Libby lost this clip's audio before it was saved",
+    );
+  });
+
+  it("leaves nothing behind for a clip refused for good", async () => {
+    await writeClip("refused");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("refused", "failed")]);
+    db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "refused", audioStatus: "failed" }]);
+    // As the worker does: the refused clip's upload and file are deleted.
+    worker.completeAudioSegment.mockImplementation(async (_s, _r, file: string) => {
+      await rm(file, { force: true });
+      return "refused";
+    });
+
+    await saveUnsavedClips("session-1", null, sessionDir);
+    await removeSavedClips("session-1", sessionDir);
+    // Clearing it again changes nothing.
+    await removeSavedClips("session-1", sessionDir);
+
+    expect(existsSync(sessionDir)).toBe(false);
   });
 
   it("leaves clips that are still being finalized alone", async () => {

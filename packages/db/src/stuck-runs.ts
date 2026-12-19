@@ -35,6 +35,7 @@ import {
 } from "./session-problems.ts";
 import { runActivitySql, stalledRecordingSql } from "./stuck-run-check.ts";
 import { waitingTracks } from "./tracks.ts";
+import { LOST_CLIP_MESSAGE } from "./recording.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lostWorldJobs } from "./world-stall-check.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
@@ -62,8 +63,6 @@ const PROCESSING_STATUSES: ProcessingRunStatus[] = [
   "recapping",
   "titling",
 ];
-
-const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
 
 // Queues a stuck run's current step again. `lastProgressMs` is the "last
 // progress" time the failures page showed (the run's or its clips' newest
@@ -99,6 +98,14 @@ export async function restartStuckRun(
 ): Promise<StuckRunRestart> {
   await startJobQueue();
   return db.transaction(async (tx): Promise<StuckRunRestart> => {
+    // The run alone, in a statement of its own, and no session lock (the
+    // lock order in AGENTS.md): the query below then reads the run and its
+    // session in a fresh snapshot.
+    await tx
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
+      .for("update");
     const [run] = await tx
       .select({
         sessionId: processingRuns.sessionId,
@@ -117,7 +124,7 @@ export async function restartStuckRun(
           inArray(processingRuns.status, PROCESSING_STATUSES),
         ),
       )
-      .for("update");
+      .for("update", { of: processingRuns });
     if (!run || !run.stuck) return { kind: "moved" };
     if (Math.floor(run.lastProgressMs) !== Math.floor(lastProgressMs)) return { kind: "moved" };
 
@@ -418,21 +425,32 @@ export type LostRecordingStop =
 // its own, so it sees a heartbeat or clip committed while the lock was
 // awaited: a bot still in voice is never cut off. Clips whose audio never
 // finished saving become gaps. If the bot comes back afterwards, its
-// heartbeat and clips are refused (the session no longer records), the
+// heartbeat and new clips are refused (the session no longer records), the
 // refused heartbeat ends its side of the recording, and its /stop finds the
-// session closed and changes nothing.
+// session closed and changes nothing. A clip it was already recording is
+// still saved (markSegmentReady): transcribed while the run is still
+// transcribing, otherwise kept as a failed clip to transcribe later.
 export async function stopLostRecording(runId: string): Promise<LostRecordingStop> {
   await startJobQueue();
   return db.transaction(async (tx): Promise<LostRecordingStop> => {
-    // The lock holds off the bot's heartbeat and clip registration (which
-    // takes a share lock on the session) until this commits.
+    // The run first, then the session (the lock order in AGENTS.md), so a
+    // writer holding the run while it updates the session (failRun) is
+    // waited for, not deadlocked with. The session's no key update lock
+    // holds off the bot's heartbeat and clip registration (which takes a
+    // share lock on the session) until this commits, but not a late clip's
+    // key share lock, which then waits on the run.
+    await tx
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
+      .for("update");
     const [locked] = await tx
       .select({ id: sessions.id })
       .from(sessions)
       .where(
         and(eq(sessions.activeRunId, runId), inArray(sessions.status, ["recording", "closing"])),
       )
-      .for("update");
+      .for("no key update");
     if (!locked) return { kind: "moved" };
     const [session] = await tx
       .select({

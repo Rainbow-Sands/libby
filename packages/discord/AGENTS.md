@@ -217,4 +217,13 @@ Uploads retry with backoff for about a minute; a clip that still fails keeps
 its file, and both shutdown and recovery retry such clips
 (`clip-files.ts: saveUnsavedClips`) before closing the session. Cleanup only
 deletes clips whose segment is `ready` or `discarded`, and keeps the session
-directory while any `recording` or `failed` clip remains.
+directory while any `recording` or `failed` clip remains. A clip that finishes after its
+session closed (stopped from `/admin/failures` while the bot was away, or an
+upload retried later) still goes through `completeAudioSegment`, which saves
+it late (`markSegmentReady`) or, when refused for good, deletes its upload and
+local file. At startup recovery also lists the session directories under
+`RECORDINGS_DIR/<guild>` whose sessions no longer record
+(`getClosedSessionDirs`), before recovering the guild's own sessions, and in
+the background saves or clears their clips (`saveUnsavedClips` with no run,
+which discards no clip, makes a clip left `recording` with no usable audio a
+gap, and deletes files too short to hold audio) and removes each directory once it is empty.

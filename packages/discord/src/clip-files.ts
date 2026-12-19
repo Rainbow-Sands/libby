@@ -1,7 +1,12 @@
 import { statSync } from "node:fs";
 import { readdir, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
-import { getAudioSegmentsForRecovery, getSegmentAudioStatuses } from "@rainbot/db";
+import {
+  getAudioSegmentsForRecovery,
+  getSegmentAudioStatuses,
+  LOST_CLIP_MESSAGE,
+  markSegmentAudioFailed,
+} from "@rainbot/db";
 import { completeAudioSegment, discardAudioSegment } from "@rainbot/worker";
 
 // An Ogg Opus file with only its mandatory header pages (OpusHead/OpusTags)
@@ -28,10 +33,14 @@ export interface SaveClipsOptions {
 // crash, one whose upload failed, or one left `recording` because the database
 // was unreachable when it finished. A clip with no usable local file is
 // discarded unless its upload already failed, which keeps that failure on
-// record. Returns the number of the session's clips.
+// record. runId null saves every run's clips, for a session that has closed
+// (markSegmentReady still saves a late clip, or refuses it for good and the
+// upload and file are deleted); it discards no clip, but a clip left
+// `recording` with no usable audio becomes a gap, and files too short to
+// hold audio are deleted. Returns the number of the session's clips.
 export async function saveUnsavedClips(
   sessionId: string,
-  runId: string,
+  runId: string | null,
   sessionDir: string,
   { skip }: SaveClipsOptions = {},
 ): Promise<number> {
@@ -41,7 +50,9 @@ export async function saveUnsavedClips(
   // each instead of a minute each, and keep their files for the next try.
   let storageDown = false;
   for (const segment of segments) {
-    if (segment.runId !== runId || segment.audioStatus === "ready") continue;
+    const segmentRunId = segment.runId;
+    if (segmentRunId === null || (runId !== null && segmentRunId !== runId)) continue;
+    if (segment.audioStatus === "ready") continue;
     if (skip?.has(segment.segmentId)) continue;
 
     const extension = path.extname(segment.audioObjectKey) || ".ogg";
@@ -51,7 +62,7 @@ export async function saveUnsavedClips(
       if (hasMeaningfulAudio(audioPath)) {
         await completeAudioSegment(
           sessionId,
-          runId,
+          segmentRunId,
           audioPath,
           { ...segment, audioFile },
           storageDown ? { retryDelaysMs: [] } : {},
@@ -59,13 +70,27 @@ export async function saveUnsavedClips(
           storageDown = true;
           throw error;
         });
-      } else if (segment.audioStatus === "recording") {
+      } else if (segment.audioStatus === "recording" && runId !== null) {
         await discardAudioSegment(
           sessionId,
-          runId,
+          segmentRunId,
           segment.segmentId,
           "Recording was interrupted before a usable clip was written",
         );
+      } else if (runId === null) {
+        // A closed session's clip still `recording` (left by a run that
+        // failed) with no usable audio would hold a later run's barrier
+        // forever: it becomes a gap. Its file, too short to hold audio,
+        // would only keep the directory forever.
+        if (segment.audioStatus === "recording") {
+          await markSegmentAudioFailed(
+            sessionId,
+            segmentRunId,
+            segment.segmentId,
+            LOST_CLIP_MESSAGE,
+          );
+        }
+        await rm(audioPath, { force: true });
       }
     } catch (error) {
       // Keep going: a clip that still can't be saved keeps its local file.

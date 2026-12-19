@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import { failureNoticeJobId } from "./processing-state.ts";
 import {
@@ -10,6 +12,7 @@ import {
   markSegmentAudioFailed,
   markSegmentDiscarded,
   markSegmentReady,
+  LATE_CLIP_MESSAGE,
   registerRecordingSegment,
 } from "./recording.ts";
 import {
@@ -23,7 +26,22 @@ import {
   startRecording,
   transcribeClip,
 } from "./testing/fixtures.ts";
-import { getTranscriptGaps, getTranscriptGapSummary } from "./transcription.ts";
+import {
+  countFailedTranscriptions,
+  failSegmentTranscription,
+  getTranscriptGaps,
+  getTranscriptGapSummary,
+  startFailedTranscriptionRetry,
+} from "./transcription.ts";
+import { listOrphanedObjects } from "./orphaned-objects.ts";
+
+async function orphans() {
+  return (await listOrphanedObjects()).map(({ kind, bucket, objectKey }) => ({
+    kind,
+    bucket,
+    objectKey,
+  }));
+}
 
 async function closeSession(sessionId: string, runId: string) {
   await beginClosingSession(sessionId, runId);
@@ -130,18 +148,161 @@ describe("a clip whose upload failed", () => {
     expect((await segment(recording.sessionId, "clip-1"))!.audioStatus).toBe("ready");
   });
 
-  it("stays a gap once the session has closed", async () => {
+  it("is kept as a failed clip once the transcript is being made", async () => {
     const recording = await startRecording();
     await recordClip(recording, "kept");
     await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("lost", 1));
     await markSegmentAudioFailed(recording.sessionId, recording.runId, "lost", "S3 down");
     await transcribeClip(recording.sessionId, "kept");
     await closeSession(recording.sessionId, recording.runId);
+    expect((await run(recording.runId)).status).toBe("aggregating");
 
-    await markSegmentReady(recording.sessionId, recording.runId, "lost");
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "lost", clipEnd(1))).toBe(
+      "saved",
+    );
 
-    expect((await segment(recording.sessionId, "lost"))!.audioStatus).toBe("failed");
+    // Its audio is saved, so "Transcribe failed clips" can pick it up later.
+    expect(await segment(recording.sessionId, "lost")).toMatchObject({
+      audioStatus: "ready",
+      transcriptionStatus: "failed",
+      transcriptionRunId: recording.runId,
+      transcriptionJobId: null,
+      error: LATE_CLIP_MESSAGE,
+      endedAt: clipEnd(1),
+    });
     expect(await jobs(JOB_QUEUES.transcribeSegment)).toHaveLength(1);
+    expect(await orphans()).toEqual([]);
+  });
+
+  it("joins the transcription while the session's run is still transcribing", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "slow");
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("late", 1));
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "late", "S3 down");
+    await closeSession(recording.sessionId, recording.runId);
+    expect((await run(recording.runId)).status).toBe("transcribing");
+
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "late")).toBe("queued");
+    await transcribeClip(recording.sessionId, "slow");
+
+    // The barrier waits for the late clip, then moves on with it.
+    expect((await run(recording.runId)).status).toBe("transcribing");
+    await transcribeClip(recording.sessionId, "late");
+    expect((await run(recording.runId)).status).toBe("aggregating");
+    expect(await getTranscriptGaps(recording.sessionId, recording.runId)).toEqual([]);
+  });
+
+  it("is kept for the DM to transcribe once the session failed", async () => {
+    const recording = await startRecording();
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("late"));
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "late", "S3 down");
+    await closeSession(recording.sessionId, recording.runId);
+    expect((await run(recording.runId)).status).toBe("failed");
+    expect(await countFailedTranscriptions(recording.sessionId)).toBe(0);
+
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "late")).toBe("saved");
+
+    expect(await countFailedTranscriptions(recording.sessionId)).toBe(1);
+    const retryRunId = await startFailedTranscriptionRetry(recording.sessionId);
+    expect(await segment(recording.sessionId, "late")).toMatchObject({
+      transcriptionRunId: retryRunId,
+      transcriptionStatus: "pending",
+    });
+  });
+
+  it("waits for a retry that is starting, and joins it", async () => {
+    const recording = await startRecording();
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("late"));
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "late", "S3 down");
+    await closeSession(recording.sessionId, recording.runId);
+    expect((await run(recording.runId)).status).toBe("failed");
+
+    // A retry holds the session row while it starts its run.
+    const retryRunId = crypto.randomUUID();
+    let commit!: () => void;
+    const committed = new Promise<void>((resolve) => (commit = resolve));
+    let started!: () => void;
+    const starting = new Promise<void>((resolve) => (started = resolve));
+    const retry = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from sessions where id = ${recording.sessionId} for update`);
+      await tx.execute(sql`insert into processing_runs (id, session_id, kind, status)
+        values (${retryRunId}, ${recording.sessionId}, 'retranscription', 'transcribing')`);
+      await tx.execute(sql`update sessions set active_run_id = ${retryRunId}, status = 'transcribing'
+        where id = ${recording.sessionId}`);
+      started();
+      await committed;
+    });
+    await starting;
+    const late = markSegmentReady(recording.sessionId, recording.runId, "late");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    commit();
+    await retry;
+
+    expect(await late).toBe("queued");
+    expect(await segment(recording.sessionId, "late")).toMatchObject({
+      transcriptionRunId: retryRunId,
+      transcriptionStatus: "pending",
+    });
+  });
+
+  it("never deadlocks with a writer that holds the run and then updates the session", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "slow");
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("late", 1));
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "late", "S3 down");
+    await closeSession(recording.sessionId, recording.runId);
+
+    // As failRun, storeAggregatedTranscript and completeProcessingRun do:
+    // the run FOR UPDATE, then a plain update of the session.
+    let proceed!: () => void;
+    const go = new Promise<void>((resolve) => (proceed = resolve));
+    let locked!: () => void;
+    const runLocked = new Promise<void>((resolve) => (locked = resolve));
+    const writer = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${recording.runId} for update`);
+      locked();
+      await go;
+      await tx.execute(
+        sql`update sessions set title = 'Into the Mirrorways' where id = ${recording.sessionId}`,
+      );
+    });
+    await runLocked;
+    const late = markSegmentReady(recording.sessionId, recording.runId, "late");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    proceed();
+
+    await expect(writer).resolves.toBeUndefined();
+    expect(await late).toBe("queued");
+  });
+
+  it("joins a later run that is transcribing the session", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "garbled");
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("late", 1));
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "late", "S3 down");
+    const garbled = await segment(recording.sessionId, "garbled");
+    await failSegmentTranscription(
+      garbled!.transcriptionJobId!,
+      recording.runId,
+      recording.sessionId,
+      "garbled",
+      "Whisper gave up",
+    );
+    await closeSession(recording.sessionId, recording.runId);
+    expect((await run(recording.runId)).status).toBe("failed");
+    const retryRunId = await startFailedTranscriptionRetry(recording.sessionId);
+
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "late")).toBe("queued");
+
+    expect(await segment(recording.sessionId, "late")).toMatchObject({
+      audioStatus: "ready",
+      transcriptionRunId: retryRunId,
+      transcriptionStatus: "pending",
+    });
+    await transcribeClip(recording.sessionId, "garbled");
+    expect((await run(retryRunId)).status).toBe("transcribing");
+    await transcribeClip(recording.sessionId, "late");
+    expect((await run(retryRunId)).status).toBe("aggregating");
   });
 
   it("never undoes a clip that was already saved", async () => {
@@ -155,6 +316,41 @@ describe("a clip whose upload failed", () => {
       transcriptionStatus: "pending",
       error: null,
     });
+  });
+});
+
+describe("a clip refused for good", () => {
+  it("lists a discarded clip's upload for removal, once however often it is refused", async () => {
+    const recording = await startRecording();
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("noise"));
+    await markSegmentDiscarded(recording.sessionId, recording.runId, "noise", "too short");
+
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "noise")).toBe("refused");
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "noise")).toBe("refused");
+
+    expect((await segment(recording.sessionId, "noise"))!.audioStatus).toBe("discarded");
+    expect(await orphans()).toEqual([
+      { kind: "audio", bucket: null, objectKey: "audio/noise.ogg" },
+    ]);
+    expect(await jobs(JOB_QUEUES.transcribeSegment)).toEqual([]);
+  });
+
+  it("refuses a clip whose row is gone, listing nothing", async () => {
+    const recording = await startRecording();
+
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "unknown")).toBe("refused");
+
+    expect(await orphans()).toEqual([]);
+  });
+
+  it("never refuses a clip that was already saved, even under another run", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1");
+
+    expect(await markSegmentReady(recording.sessionId, crypto.randomUUID(), "clip-1")).toBe(
+      "saved",
+    );
+    expect(await orphans()).toEqual([]);
   });
 });
 

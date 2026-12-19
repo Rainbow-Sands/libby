@@ -216,6 +216,7 @@ export {
   createRecordingSession,
   finishClosingSession,
   getAudioSegmentsForRecovery,
+  getClosedSessionDirs,
   getSegmentAudioStatuses,
   getRecoverableSessionsForGuild,
   getRecordingNotice,
@@ -225,8 +226,11 @@ export {
   markSegmentDiscarded,
   markSegmentAudioFailed,
   markSegmentReady,
+  LATE_CLIP_MESSAGE,
+  LOST_CLIP_MESSAGE,
   registerRecordingSegment,
   type AudioSegmentRef,
+  type SegmentReadyResult,
   type CreateRecordingSessionInput,
   type RecoverableSession,
   type RecordingNotice,
@@ -442,6 +446,7 @@ export {
 export {
   deferOrphanedObjects,
   forgetOrphanedObjects,
+  listOrphanedAudioObject,
   listOrphanedObjects,
   type OrphanedObject,
 } from "./orphaned-objects.ts";

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { db } from "./client.ts";
-import type { AiWaitReason } from "./domain.ts";
+import type { AiWaitReason, SessionSource } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
 import {
@@ -375,11 +375,41 @@ export async function saveSpeakerAssignments(
   confirm: boolean,
 ): Promise<SaveSpeakersResult> {
   return db.transaction(async (tx) => {
-    const [session] = await tx
-      .select({ source: sessions.source, activeRunId: sessions.activeRunId })
-      .from(sessions)
-      .where(eq(sessions.id, sessionId))
-      .for("update");
+    // The session and run lock order (AGENTS.md): the active run first, then
+    // the session no stronger than FOR NO KEY UPDATE, since confirming may
+    // advance that run's barrier.
+    let session: { source: SessionSource; activeRunId: string | null } | undefined;
+    // Each attempt is a savepoint: when the active run changed, rolling it
+    // back releases that attempt's run and session locks, so the next one
+    // takes the new run before the session again.
+    const moved = new Error("active run moved");
+    for (;;) {
+      try {
+        session = await tx.transaction(async (sp) => {
+          const [seen] = await sp
+            .select({ activeRunId: sessions.activeRunId })
+            .from(sessions)
+            .where(eq(sessions.id, sessionId));
+          if (seen?.activeRunId) {
+            await sp
+              .select({ id: processingRuns.id })
+              .from(processingRuns)
+              .where(eq(processingRuns.id, seen.activeRunId))
+              .for("update");
+          }
+          const [locked] = await sp
+            .select({ source: sessions.source, activeRunId: sessions.activeRunId })
+            .from(sessions)
+            .where(eq(sessions.id, sessionId))
+            .for("no key update");
+          if (seen && locked && locked.activeRunId !== seen.activeRunId) throw moved;
+          return locked;
+        });
+        break;
+      } catch (error) {
+        if (error !== moved) throw error;
+      }
+    }
     if (session?.source !== "room") return { status: "not-found" };
 
     const labels = await tx

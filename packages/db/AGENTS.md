@@ -27,6 +27,22 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   the session no longer records under that run, and the bot then ends its
   side. A beat (and `stopLostRecording`) also clears a "Mark handled" given
   to an earlier stall of the run, so a later stall or stuck step shows again.
+  `markSegmentReady` never loses a clip the recorder still holds after its
+  session closed (the bot back after "Stop and process what was saved", or
+  an upload retried later): it joins the transcription while the session's
+  active run (the recording run or a later retry) is still transcribing,
+  under that run's share lock so the barrier counts it (see "Session
+  and run lock order"), and otherwise is kept under its own run, with its audio `ready`,
+  transcription `failed` and `updated_at` untouched (so a stuck run's clock
+  doesn't restart)
+  (`LATE_CLIP_MESSAGE`), a gap an admin's "Transcribe N failed clips" picks up. Only a
+  discarded clip, one of another run, or one whose row is gone is
+  `refused`; its object is listed in `orphaned_objects` once
+  (`listOrphanedAudioObject`; for a row that is gone, by the worker when
+  storage won't delete the upload) and the recorder deletes its copies. A clip already `ready` is `saved`, never
+  refused, so a retried call never deletes accepted audio.
+  `getClosedSessionDirs` names the guild's closed sessions among the bot's
+  leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
@@ -232,7 +248,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `world-chain-sql.ts` — `laterSessionApplied`, shared by `world-store.ts`
   and session-problems.ts without an import cycle.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
-  transaction holding the run and session rows. `restartStuckRun` queues a
+  transaction holding the run row first (see "Session and run lock order"). `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the
   page showed and pg-boss has no live job for the run (`findRunJobs`:
   queued, retrying, active with a fresh heartbeat, or waiting in a
@@ -375,6 +391,45 @@ This is deliberate: the web app imports `@rainbot/db` at build time, and reading
 the env var at module load would break `vite build` (where `DATABASE_URL` is
 absent). **Do not read `DATABASE_URL` at import time** or add top-level DB
 connections.
+
+## Session and run lock order
+
+Every transaction that locks a session and its processing run follows one
+order, or it can deadlock with the others (`stuck-runs.db.test.ts`, "session
+and run lock order", pins each pairing that once did):
+
+- **Holding a run:** lock the run `FOR UPDATE` first, in a statement of its
+  own, then touch the session with nothing stronger than `FOR NO KEY UPDATE`
+  (a plain `UPDATE` that leaves the key alone is that). Anything that
+  reaches `failRun` or the transcription barrier without taking a session
+  lock first complies, since both lock the run before the session; for
+  example `markSegmentAudioFailed`, `completeSegmentTranscription`,
+  `failSegmentTranscription`, `failSpeakerDetection`,
+  `claimAggregationIfReady`, `failProcessingRun`,
+  `storeAggregatedTranscript`, `completeProcessingRun`,
+  `finishClosingSession`, `completeSpeakerDetection`, `completeTrackSplit`,
+  `exhaustTrackSplit` and `reconcilePendingJobs`. `restartStuckRun` locks
+  the run alone, then runs its query with `{ of: processingRuns }`.
+  `stopLostRecording` locks the run, then the session `FOR NO KEY UPDATE`,
+  which still holds off the bot's heartbeat and clip registration.
+  `saveSpeakerAssignments` locks the active run it read, then the session
+  `FOR NO KEY UPDATE`, each try in a savepoint: when the active run changed,
+  rolling the savepoint back releases its locks before it tries again with
+  the new run.
+- **Starting a run** (for example `startFailedTranscriptionRetry`,
+  `startTranscriptRegeneration`, `startInferenceRegeneration` and
+  `startSpeakerReaggregation`): lock the session `FOR UPDATE` first, and lock
+  no existing run after it (the barrier on the run it just inserted is
+  fine: nothing else can see that run yet). `deleteSession` locks the
+  session `FOR UPDATE` too, and only goes on when no run is active.
+- **A late clip** (`markSegmentReady`): the session `FOR KEY SHARE`, then
+  the active run `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
+  waits for a run starting, so that run is seen, and never blocks the
+  session writes of transactions holding a run. The run's share lock waits
+  for the barrier (`FOR UPDATE`), so a run still transcribing counts the
+  clip. Run before clip is safe against `markSegmentAudioFailed` and
+  transcription completions (clip, then run), since they never work on a
+  clip this is saving.
 
 ## Count round trips
 

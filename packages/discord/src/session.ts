@@ -235,7 +235,7 @@ export function attachRecordingSession(
   // Segments whose clip is still being recorded, encoded or uploaded, and
   // the uploads in progress.
   const pendingSegments = new Set<string>();
-  const uploads = new Set<Promise<void>>();
+  const uploads = new Set<Promise<unknown>>();
   const registrations = new Set<Promise<boolean>>();
 
   // Set once shutdown starts: no new activations from then on.
