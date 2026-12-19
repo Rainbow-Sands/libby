@@ -418,22 +418,9 @@ export async function retryWorldUpdate(sessionId: string): Promise<RetryWorldUpd
   });
 }
 
-// The campaign of a session whose world update failed, or null. A run that
-// publishes calls this first, so it can take the world lock before it locks
-// the session row, the same order hand edits lock them in.
-export async function failedWorldUpdateCampaign(
-  tx: DatabaseTransaction,
-  sessionId: string,
-): Promise<string | null> {
-  const [row] = await tx
-    .select({ campaignId: worldUpdates.campaignId })
-    .from(worldUpdates)
-    .where(and(eq(worldUpdates.sessionId, sessionId), eq(worldUpdates.status, "failed")));
-  return row?.campaignId ?? null;
-}
-
-// The reset itself, under the world lock the caller holds: resets the failed
-// update only while worldUpdateRetry says "available", and enqueues the
+// The reset itself, under the world lock the caller holds: locks the update's
+// row, so a failure being recorded concurrently lands first or waits, and
+// resets a failed update only while worldUpdateRetry says "available", and enqueues the
 // campaign's world job in the same transaction. A run that publishes new
 // results for the session calls it too (completeProcessingRun), so the world
 // reads the new ledger and recap without an admin retrying by hand. The reset
@@ -447,7 +434,8 @@ export async function requeueFailedWorldUpdate(
     .select({ status: worldUpdates.status, retry: worldUpdateRetry })
     .from(worldUpdates)
     .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
-    .where(eq(worldUpdates.sessionId, sessionId));
+    .where(eq(worldUpdates.sessionId, sessionId))
+    .for("update", { of: worldUpdates });
   if (row?.status !== "failed") return { kind: "not-failed" };
   if (row.retry !== "available") return { kind: row.retry };
   await tx

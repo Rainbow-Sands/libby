@@ -1108,6 +1108,48 @@ describe("a regeneration of a session whose world update failed", () => {
     });
   });
 
+  it("does the same after a failed-clip retry", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1", 0);
+    await recordClip(recording, "clip-2", 1);
+    await transcribeClip(recording.sessionId, "clip-1");
+    await db
+      .update(sessionSegments)
+      .set({ transcriptionStatus: "failed" })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, recording.sessionId),
+          eq(sessionSegments.segmentId, "clip-2"),
+        ),
+      );
+    await beginClosingSession(recording.sessionId, recording.runId);
+    await finishClosingSession(recording.sessionId, recording.runId);
+    await finishRun(recording.runId, "first");
+    await recordWorldUpdateFailure(recording.campaignId, recording.sessionId, "model fell over", 1);
+    const runId = await startFailedTranscriptionRetry(recording.sessionId);
+    await transcribeClip(recording.sessionId, "clip-2");
+
+    await finishRun(runId, "second");
+
+    expect(await worldUpdateOf(recording.sessionId)).toMatchObject({ status: "pending" });
+    expect(await jobs(JOB_QUEUES.updateCampaignWorld)).toHaveLength(1);
+  });
+
+  it("leaves it failed when the run wrote no new ledger", async () => {
+    const recording = await failedWorldSession();
+    const runId = await startTranscriptRegeneration(
+      recording.sessionId,
+      await getAudioSegmentRefs(recording.sessionId),
+    );
+    await transcribeClip(recording.sessionId, "clip-1");
+    // A re-transcription that heard nothing publishes only its transcript.
+    await storeAggregatedTranscript(runId, artifactWrite("empty-transcript"));
+    expect(await completeProcessingRun(runId)).toBe(true);
+
+    expect(await worldUpdateOf(recording.sessionId)).toMatchObject({ status: "failed" });
+    expect(await jobs(JOB_QUEUES.updateCampaignWorld)).toEqual([]);
+  });
+
   it("leaves it failed and listed once a later session has been applied", async () => {
     const recording = await failedWorldSession();
     const later = await laterSessionIn(recording);
