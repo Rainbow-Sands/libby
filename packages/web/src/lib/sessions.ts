@@ -50,6 +50,12 @@ export const STALLED_NOTES: Record<SessionStep, string> = {
   summarizing: `Libby stopped partway through writing this session's recap. ${STALLED_NEXT}`,
 };
 
+// What a stalled recording's banner says: the bot stopped sending audio and
+// heartbeats partway through (/admin/failures lists it stuck, with "Stop and
+// process what was saved"). It goes back to recording by itself once audio
+// or a heartbeat arrives again, so it promises nothing either way.
+export const STALLED_RECORDING_NOTE = `Libby stopped hearing from this recording partway through. ${STALLED_NEXT}`;
+
 // The campaign list's line under a stalled session's title, where a hold
 // gives its reason.
 export const STALLED_SUMMARY = "Libby is looking into it";
@@ -87,7 +93,9 @@ export interface SessionState {
 // so the page passes the run's step (`session.regeneration.step`) instead.
 //
 // `stalled` is the session's `stalled` from @rainbot/db: Libby stopped partway
-// through its run. It goes back to the step on its own once the run moves.
+// through its run, or a recording stopped reaching Libby (no clip and no bot
+// heartbeat for a while). It goes back to the step, or to recording, on its
+// own once the run moves or audio or a heartbeat arrives.
 // `worldStalled` is its `worldStalled`: Libby stopped partway through its
 // world update, which only a finished session has.
 export function sessionState(input: {
@@ -108,6 +116,16 @@ export function sessionState(input: {
       phase: "stalled",
       label: "Stalled",
       note: STALLED_NOTES[step],
+      holdNotice: null,
+      worldStallNotice: null,
+    };
+  }
+  if (status === "recording" && input.stalled) {
+    // No live dot and no "Listening": nothing has reached Libby for a while.
+    return {
+      phase: "stalled",
+      label: "Stalled",
+      note: STALLED_RECORDING_NOTE,
       holdNotice: null,
       worldStallNotice: null,
     };

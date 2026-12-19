@@ -138,7 +138,9 @@ describe("toProblemView", () => {
       }),
       now,
     );
-    expect(recording.reason).toMatch(/^Libby has been recording this session for 30 hours\./);
+    expect(recording.reason).toBe(
+      "Libby hasn't heard from this recording for 30 hours: no new clip and no heartbeat from the Discord bot. The bot may have crashed or lost it.",
+    );
     expect(recording.retry).toMatchObject({
       action: "stopRecording",
       formAction: "?/stopRecording",

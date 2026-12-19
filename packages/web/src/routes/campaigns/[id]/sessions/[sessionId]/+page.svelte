@@ -601,7 +601,7 @@
       >
       <span class="live-facts">
         Started <LocalTime value={data.session.startedAt} format="time" />
-        {#if sessionStatus === "recording"}· {formatSoFar(data.session.startedAt)} so far{/if}
+        {#if progress.phase === "recording"}· {formatSoFar(data.session.startedAt)} so far{/if}
         {#if voices > 0}· {voices} {voices === 1 ? "voice" : "voices"}{/if}
       </span>
       <span class="live-note">

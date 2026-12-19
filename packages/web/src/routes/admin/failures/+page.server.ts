@@ -10,6 +10,7 @@ import {
   listSessionProblems,
   listStuckWorldUpdates,
   markSessionProblemHandled,
+  recordingStallMs,
   markWorldHeadHandled,
   markWorldUpdateHandled,
   reopenSessionProblem,
@@ -95,6 +96,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     },
     problems: view === "open" ? open : view === "handled" ? handled : problems,
     outages: view === "handled" ? NO_OUTAGES : outages,
+    recordingStallMinutes: recordingStallMs() / 60_000,
   };
 };
 
@@ -204,7 +206,7 @@ export const actions: Actions = {
     if (result.kind === "still-recording") {
       return fail(409, {
         message:
-          "Libby saved a clip for that session in the last 2 hours, so it may still be recording. It was left running.",
+          "Libby heard from that recording again (a new clip or a heartbeat from the Discord bot), so it may still be going. It was left running.",
       });
     }
     return {

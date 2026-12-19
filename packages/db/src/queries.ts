@@ -251,7 +251,7 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
         startedAt: sessions.startedAt,
         endedAt: sessions.endedAt,
         waitingFor: sessionWaitingFor(),
-        ...stallColumns,
+        ...stallColumns(),
         ...worldStallColumns(),
       })
       .from(sessions)
@@ -361,11 +361,12 @@ function sessionWaitingFor() {
 // What withStalls needs beside sessionWaitingFor: the active run, and whether
 // it has stopped (stallSql). Only a quiet run that is held or finding
 // speakers sends withStalls to pg-boss's job table, once a minute at most per
-// run (lostHolds), whichever page asks.
-const stallColumns = {
-  activeRunId: sessions.activeRunId,
-  stall: stallSql(),
-};
+// run (lostHolds), whichever page asks. Built per query, not at import:
+// stallSql reads RECORDING_STALL_MINUTES, and every service imports this
+// package.
+function stallColumns() {
+  return { activeRunId: sessions.activeRunId, stall: stallSql() };
+}
 
 type SessionArtifactRow = typeof sessionArtifacts.$inferSelect;
 
@@ -437,7 +438,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recap: sessions.recap,
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
-        ...stallColumns,
+        ...stallColumns(),
         ...worldStallColumns(),
         ...regenerationColumns,
       })
@@ -601,7 +602,7 @@ export async function getSessionProgress(sessionId: string): Promise<SessionProg
     .select({
       status: sessions.status,
       waitingFor: sessionWaitingFor(),
-      ...stallColumns,
+      ...stallColumns(),
       ...worldStallColumns(),
       ...regenerationColumns,
     })

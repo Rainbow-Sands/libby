@@ -10,10 +10,19 @@ import {
   storeRunRecap,
   storeRunTitle,
 } from "./processing-runs.ts";
-import { beginClosingSession, finishClosingSession } from "./recording.ts";
-import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import {
+  beginClosingSession,
+  finishClosingSession,
+  recordRecordingHeartbeat,
+  registerRecordingSegment,
+} from "./recording.ts";
+import { processingRuns, sessionSegments, sessions, users } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
-import { listSessionProblems } from "./session-problems.ts";
+import {
+  countOpenSessionProblems,
+  listSessionProblems,
+  markSessionProblemHandled,
+} from "./session-problems.ts";
 import { restartStuckRun } from "./stuck-runs.ts";
 import {
   completeSpeakerDetection,
@@ -23,6 +32,7 @@ import {
 import { LostHoldMemo, lostHolds, runsWithoutLiveJob } from "./stuck-run-check.ts";
 import {
   artifactWrite,
+  clipRef,
   createCampaign,
   jobs,
   recordClip,
@@ -337,13 +347,108 @@ describe("a stalled session players and DMs see", () => {
     expect(await stuckRuns()).toEqual([recording.runId]);
   });
 
-  it("leaves a session still recording long after it started to the recording page", async () => {
+  it("keeps a long recording the bot still beats for recording, however long it runs", async () => {
     const recording = await startRecording();
     await db
       .update(sessions)
       .set({ startedAt: sql`now() - interval '13 hours'` })
       .where(eq(sessions.id, recording.sessionId));
+    // No clip for hours (a long break), but the bot is in voice.
+    expect(await recordRecordingHeartbeat(recording.sessionId, recording.runId)).toBe(true);
     expect(await stalls(recording)).toEqual(everywhere(false));
+    expect(await stuckRuns()).toEqual([]);
+  });
+
+  it("says a recording with no clip and no heartbeat for half an hour has stalled", async () => {
+    const recording = await startRecording();
+    await db
+      .update(sessions)
+      .set({ startedAt: sql`now() - interval '29 minutes'` })
+      .where(eq(sessions.id, recording.sessionId));
+    expect(await stalls(recording)).toEqual(everywhere(false));
+
+    await db
+      .update(sessions)
+      .set({ startedAt: sql`now() - interval '31 minutes'` })
+      .where(eq(sessions.id, recording.sessionId));
+    expect(await stalls(recording)).toEqual(everywhere(true));
+    expect(await stuckRuns()).toEqual([recording.runId]);
+    const [problem] = await listSessionProblems();
+    expect([problem?.step, problem?.sessionStatus]).toEqual(["recording", "recording"]);
+  });
+
+  it("judges a recording by its last clip and heartbeat, not its start", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1");
+    await db
+      .update(sessions)
+      .set({
+        startedAt: sql`now() - interval '5 hours'`,
+        lastHeartbeatAt: sql`now() - interval '40 minutes'`,
+      })
+      .where(eq(sessions.id, recording.sessionId));
+    // The clip was registered just now: the bot heard someone.
+    expect(await stalls(recording)).toEqual(everywhere(false));
+
+    await db
+      .update(sessionSegments)
+      .set({ createdAt: sql`now() - interval '35 minutes'`, updatedAt: sql`now()` })
+      .where(eq(sessionSegments.sessionId, recording.sessionId));
+    // Transcribing a clip later (updated_at) is no sign the bot is alive.
+    expect(await stalls(recording)).toEqual(everywhere(true));
+    const [problem] = await listSessionProblems();
+    // Listed from the last sign of life: the clip, newer than the heartbeat.
+    expect(Date.now() - problem!.at.getTime()).toBeGreaterThan(34 * 60_000);
+    expect(Date.now() - problem!.at.getTime()).toBeLessThan(36 * 60_000);
+  });
+
+  it("shows a later stall again after an admin marked an earlier one handled", async () => {
+    const recording = await startRecording();
+    const stall = () =>
+      db
+        .update(sessions)
+        .set({
+          startedAt: sql`now() - interval '3 hours'`,
+          lastHeartbeatAt: sql`now() - interval '2 hours'`,
+        })
+        .where(eq(sessions.id, recording.sessionId));
+    await stall();
+    await db.insert(users).values({ id: "1000", username: "Mira", isAdmin: true });
+    await markSessionProblemHandled(recording.runId, "stuck", "1000");
+    expect(await countOpenSessionProblems()).toBe(0);
+
+    // The bot comes back, then is lost again.
+    expect(await recordRecordingHeartbeat(recording.sessionId, recording.runId)).toBe(true);
+    await stall();
+    expect(await stuckRuns()).toEqual([recording.runId]);
+    expect((await listSessionProblems())[0]?.handledAt).toBeNull();
+    expect(await countOpenSessionProblems()).toBe(1);
+  });
+
+  it("goes back to recording by itself when audio or a heartbeat arrives again", async () => {
+    const recording = await startRecording();
+    const stall = () =>
+      db
+        .update(sessions)
+        .set({
+          startedAt: sql`now() - interval '3 hours'`,
+          lastHeartbeatAt: sql`now() - interval '2 hours'`,
+        })
+        .where(eq(sessions.id, recording.sessionId));
+    await stall();
+    expect(await stalls(recording)).toEqual(everywhere(true));
+
+    // The bot came back (recovery rejoined voice) and beats again.
+    expect(await recordRecordingHeartbeat(recording.sessionId, recording.runId)).toBe(true);
+    expect(await stalls(recording)).toEqual(everywhere(false));
+    expect(await stuckRuns()).toEqual([]);
+
+    // Or someone speaks: the new clip is registered when it starts.
+    await stall();
+    expect((await stalls(recording)).page).toBe(true);
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("clip-late"));
+    expect(await stalls(recording)).toEqual(everywhere(false));
+    expect(await stuckRuns()).toEqual([]);
   });
 
   it("says a quiet regeneration of a finished session has stalled", async () => {

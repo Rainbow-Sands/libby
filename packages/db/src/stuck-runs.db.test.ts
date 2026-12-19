@@ -7,6 +7,7 @@ import { JOB_QUEUES, startJobQueue } from "./jobs.ts";
 import { waitProcessingRun } from "./processing-runs.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { waitSpeakerDetection } from "./speakers.ts";
+import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
 
 // The stuck-run retries against a real Postgres (`pnpm test:db`), since they
@@ -19,14 +20,22 @@ async function seedRun(options: {
   runStatus: string;
   startedHoursAgo: number;
   updatedHoursAgo: number;
-  clips?: { audio: string; transcription: string | null; updatedHoursAgo: number }[];
+  heartbeatHoursAgo?: number;
+  clips?: {
+    audio: string;
+    transcription: string | null;
+    updatedHoursAgo: number;
+    createdHoursAgo?: number;
+  }[];
 }) {
   const sessionId = randomUUID().slice(0, 30);
   const runId = randomUUID();
   await db.execute(sql`
-    insert into sessions (id, campaign_id, channel_id, session_dir, active_run_id, status, started_at)
+    insert into sessions (id, campaign_id, channel_id, session_dir, active_run_id, status,
+      started_at, last_heartbeat_at)
     values (${sessionId}, ${campaignId}, '1', '/tmp', ${runId}, ${options.sessionStatus},
-      ${hoursAgo(options.startedHoursAgo)})`);
+      ${hoursAgo(options.startedHoursAgo)},
+      ${options.heartbeatHoursAgo === undefined ? null : hoursAgo(options.heartbeatHoursAgo)})`);
   await db.execute(sql`
     insert into processing_runs (id, session_id, kind, status, updated_at)
     values (${runId}, ${sessionId}, 'recording', ${options.runStatus},
@@ -35,10 +44,11 @@ async function seedRun(options: {
     await db.execute(sql`
       insert into session_segments (session_id, segment_id, audio_object_key, recorded_at,
         ended_at, user_id, audio_status, transcription_run_id, transcription_status,
-        transcription_job_id, updated_at)
+        transcription_job_id, updated_at, created_at)
       values (${sessionId}, ${`clip-${index}`}, ${`k/${index}`}, '2026-12-17T20:00:00Z',
         '2026-12-17T20:00:05Z', '1', ${clip.audio}, ${runId}, ${clip.transcription},
-        ${randomUUID()}, ${hoursAgo(clip.updatedHoursAgo)})`);
+        ${randomUUID()}, ${hoursAgo(clip.updatedHoursAgo)},
+        ${hoursAgo(clip.createdHoursAgo ?? clip.updatedHoursAgo)})`);
   }
   return { sessionId, runId };
 }
@@ -554,9 +564,124 @@ describe("stuck run retries (Postgres)", () => {
     expect(session.status).toBe("recording");
   });
 
-  it("refuses a recording that started less than 12 hours ago", async () => {
-    const { runId } = await seedRun({
+  it("leaves a long recording alone while the bot still beats for it", async () => {
+    const { sessionId, runId } = await seedRun({
       sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 20,
+      updatedHoursAgo: 20,
+      heartbeatHoursAgo: 0,
+      clips: [{ audio: "ready", transcription: "completed", updatedHoursAgo: 3 }],
+    });
+    expect((await listSessionProblems()).map((p) => p.runId)).not.toContain(runId);
+    expect(await stopLostRecording(runId)).toEqual({ kind: "still-recording" });
+    expect(
+      await row<{ status: string }>(sql`select status from sessions where id = ${sessionId}`),
+    ).toEqual({ status: "recording" });
+  });
+
+  it("stops a recording that stalled within the hour, with no clip or heartbeat", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 1,
+      updatedHoursAgo: 1,
+    });
+    expect(await stuckAt(runId)).toBeLessThan(Date.now() - 59 * 60_000);
+    expect(await stopLostRecording(runId)).toEqual({ kind: "stopped" });
+    // No clips at all: the barrier fails the run, as a /stop would.
+    const session = await row<{ status: string }>(
+      sql`select status from sessions where id = ${sessionId}`,
+    );
+    expect(session.status).not.toBe("recording");
+  });
+
+  it("refuses once audio or a heartbeat has arrived since the page listed it", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 3,
+      heartbeatHoursAgo: 2,
+    });
+    await stuckAt(runId);
+    expect(await recordRecordingHeartbeat(sessionId, runId)).toBe(true);
+    expect(await stopLostRecording(runId)).toEqual({ kind: "still-recording" });
+    expect(
+      await row<{ status: string }>(sql`select status from sessions where id = ${sessionId}`),
+    ).toEqual({ status: "recording" });
+  });
+
+  it("reads the evidence again after the lock, so a heartbeat in flight wins", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 3,
+      heartbeatHoursAgo: 2,
+    });
+    // The bot's heartbeat holds the session row while the stop asks for it.
+    let commit!: () => void;
+    const committed = new Promise<void>((resolve) => (commit = resolve));
+    let beating!: () => void;
+    const beat = new Promise<void>((resolve) => (beating = resolve));
+    const heartbeat = db.transaction(async (tx) => {
+      await tx.execute(sql`update sessions set last_heartbeat_at = now() where id = ${sessionId}`);
+      beating();
+      await committed;
+    });
+    await beat;
+    const stop = stopLostRecording(runId);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    commit();
+    await heartbeat;
+    expect(await stop).toEqual({ kind: "still-recording" });
+  });
+
+  it("stops once, refuses the bot's clips and heartbeat afterwards, and a second click changes nothing", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 5,
+      updatedHoursAgo: 5,
+      heartbeatHoursAgo: 4,
+      clips: [
+        { audio: "ready", transcription: "completed", updatedHoursAgo: 4 },
+        { audio: "ready", transcription: null, updatedHoursAgo: 4 },
+      ],
+    });
+    const [first, second] = await Promise.all([stopLostRecording(runId), stopLostRecording(runId)]);
+    expect([first, second].map((r) => r.kind).toSorted()).toEqual(["moved", "stopped"]);
+    // The saved clips are processed: the run waits on the clip not yet
+    // transcribed, and no clip was failed or queued twice.
+    const clips = await db.execute<{ audio_status: string }>(
+      sql`select audio_status from session_segments where session_id = ${sessionId} order by segment_id`,
+    );
+    expect(clips.map((c) => c.audio_status)).toEqual(["ready", "ready"]);
+    expect(
+      await row<{ status: string }>(sql`select status from processing_runs where id = ${runId}`),
+    ).toEqual({ status: "transcribing" });
+    expect(
+      await row<{ status: string }>(sql`select status from sessions where id = ${sessionId}`),
+    ).toEqual({ status: "transcribing" });
+
+    // The bot comes back: its heartbeat is refused (so it ends its side), and
+    // so is any new clip.
+    expect(await recordRecordingHeartbeat(sessionId, runId)).toBe(false);
+    await expect(
+      registerRecordingSegment(sessionId, runId, {
+        segmentId: "late",
+        audioObjectKey: "k/late",
+        timestamp: new Date().toISOString(),
+        userId: "1",
+      }),
+    ).rejects.toThrow(/no longer accepting/);
+    expect(await stopLostRecording(runId)).toEqual({ kind: "moved" });
+  });
+
+  it("refuses a session closing for less than 12 hours", async () => {
+    const { runId } = await seedRun({
+      sessionStatus: "closing",
       runStatus: "recording",
       startedHoursAgo: 4,
       updatedHoursAgo: 4,

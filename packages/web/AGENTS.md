@@ -78,7 +78,10 @@ for workspace-wide conventions.
   the On hold amber with a static dot, with a note by step
   (`STALLED_NOTES`: Libby stopped partway through, and "Libby is aware of
   this and looking into it."); the campaign list says `STALLED_SUMMARY`
-  under the title. A stalled regeneration says so in its banner
+  under the title. A stalled recording (no clip and no bot heartbeat for
+  `RECORDING_STALL_MINUTES`) is "Stalled" the same way, with
+  `STALLED_RECORDING_NOTE`, and no live dot, "so far" or "Listening"; it
+  goes back to Recording by itself once audio or a heartbeat arrives. A stalled regeneration says so in its banner
   (`regenerationBanner`), keeping what was there before. The transcript tab
   says only that there is no transcript yet. Nothing promises Libby picks it
   back up, and it goes back to the step by itself once the run moves.
@@ -155,7 +158,8 @@ for workspace-wide conventions.
   check `users.is_admin`; stuck ones post to the page's `restartStuck`
   ("Restart this step") or `stopRecording` ("Stop and process what was
   saved"), which call `restartStuckRun`/`stopLostRecording` and refuse a run
-  that moved since the page loaded. A room recording stuck finding its
+  that moved since the page loaded (a stalled recording: one the bot sent a
+  clip or heartbeat for since). A room recording stuck finding its
   speakers gets "Restart this step" too, which reads the whole recording
   again. "Mark handled" hides a problem from the
   counts on the header's Admin link and the admin tabs (root layout

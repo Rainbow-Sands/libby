@@ -33,6 +33,9 @@ import {
   STUCK_RECORDING_MS,
   quietActiveRunSql,
   readWithoutJit,
+  recordingActivitySql,
+  recordingStallMs,
+  stalledRecordingSql,
   runActivitySql,
   runJobAliveSql,
 } from "./stuck-run-check.ts";
@@ -40,7 +43,7 @@ import {
 // When a run counts as stuck (STUCK_PROCESSING_MS, and the exceptions for
 // speaker detection and held runs) lives in stuck-run-check.ts, shared with
 // the pages players and DMs see.
-export { STUCK_PROCESSING_MS, STUCK_RECORDING_MS, readWithoutJit };
+export { STUCK_PROCESSING_MS, STUCK_RECORDING_MS, readWithoutJit, recordingStallMs };
 
 // One problem on the admin failures page. A problem belongs to one processing
 // run, so a retry that fails again is a new problem.
@@ -114,8 +117,10 @@ function epochMs(column: unknown) {
 //   of its clips has changed for STUCK_PROCESSING_MS (a regeneration of a
 //   finished session included; a room recording still finding its speakers,
 //   or a run held for the AI settings or a provider, only when no job for it
-//   is alive), or the session is still
-//   recording or closing STUCK_RECORDING_MS after it started.
+//   is alive), the session is still closing STUCK_RECORDING_MS after it
+//   started, or it is recording and nothing has shown it alive (no clip
+//   registered and no bot heartbeat) for recordingStallMs()
+//   (stalledRecordingSql); `at` is then the last sign of life.
 function problemsQuery(options: { openOnly: boolean }) {
   const s = sessions;
   const r = processingRuns;
@@ -162,9 +167,14 @@ function problemsQuery(options: { openOnly: boolean }) {
         and ${quietActiveRunSql(sql`activity.at`)}
         and not ${runJobAliveSql()}
       union all
+      select 'stuck', ${s.id}, ${s.activeRunId}, ${recordingActivitySql()}, ${s.status}
+      from ${s}
+      where ${s.status} = 'recording' and ${s.activeRunId} is not null
+        and ${stalledRecordingSql()}
+      union all
       select 'stuck', ${s.id}, ${s.activeRunId}, ${s.startedAt}, ${s.status}
       from ${s}
-      where ${s.status} in ('recording', 'closing') and ${s.activeRunId} is not null
+      where ${s.status} = 'closing' and ${s.activeRunId} is not null
         and ${s.startedAt} < now() - make_interval(secs => ${STUCK_RECORDING_MS / 1000})
     )
     select p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
