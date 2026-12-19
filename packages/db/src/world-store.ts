@@ -12,7 +12,6 @@ import {
   lte,
   sql,
 } from "drizzle-orm";
-import { alias as aliasTable } from "drizzle-orm/pg-core";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { CampaignCastMember } from "./queries.ts";
@@ -34,8 +33,11 @@ import {
 import type { RecapSections } from "./session-notes.ts";
 import {
   worldPageEditEntries,
+  worldPageTimeline,
   type WorldEditPageRecord,
-  type WorldPageEditEntry,
+  type WorldPageEditRow,
+  type WorldPageHistoryItem,
+  type WorldPageMergedAway,
 } from "./world-edits.ts";
 import { nameKey, type MentionSentence } from "./world-links.ts";
 import {
@@ -505,6 +507,8 @@ export async function recordWorldUpdate(
 
     await tx
       .update(worldUpdates)
+      // The database's clock at the write, under the world lock, so a page's
+      // history orders it exactly against hand edits.
       .set({
         status: "done",
         report: plan.report,
@@ -512,7 +516,7 @@ export async function recordWorldUpdate(
         error: null,
         waitingFor: null,
         waitingSince: null,
-        updatedAt: new Date(),
+        updatedAt: sql`clock_timestamp()`,
       })
       .where(eq(worldUpdates.sessionId, sessionId));
     return true;
@@ -534,6 +538,8 @@ export interface WorldPageRevisionSummary {
   sessionId: string;
   sessionTitle: string | null;
   startedAt: Date;
+  // When the session's world update wrote this revision.
+  writtenAt: Date;
   factsAdded: number;
   factsSuperseded: number;
   created: boolean;
@@ -553,8 +559,10 @@ export interface WorldPageDetail {
   isSnapshot: boolean;
   laterFacts: number;
   history: WorldPageRevisionSummary[];
-  // Hand edits applied through Ask Libby, and their undos, oldest first.
-  edits: WorldPageEditEntry[];
+  // The session revisions with hand edits applied through Ask Libby, and
+  // their undos, in the order they happened. Edits on pages since merged into
+  // this one are included.
+  timeline: WorldPageHistoryItem<WorldPageRevisionSummary>[];
   related: WorldPageLink[];
   carries: WorldPageLink[];
   moments: (WorldMoment & { sessionId: string; sessionTitle: string | null })[];
@@ -568,6 +576,12 @@ export interface WorldPageMention {
   sessionId: string;
   sessionTitle: string | null;
   sentences: MentionSentence[];
+}
+
+// A timestamp column read by a raw query, which the driver leaves as text.
+// Drizzle reads these columns as UTC, and so does this.
+function utcTimestamp(value: string): Date {
+  return new Date(`${value}+0000`);
 }
 
 // A page as it stood at the bound, the start of the session it is viewed as
@@ -604,35 +618,82 @@ export async function getWorldPage(
         ),
       )
       .orderBy(desc(sessions.startedAt), asc(worldRecapLinks.position));
-  // Hand edits that touched this page, by whom, and whether they were undone.
-  const undoer = aliasTable(users, "undoer");
-  const readEdits = () =>
-    db
-      .select({
-        editId: worldEdits.id,
-        createdAt: worldEdits.createdAt,
-        appliedBy: users.username,
-        undoneAt: worldEdits.undoneAt,
-        undoneBy: undoer.username,
-        remembered: sql<boolean>`exists (select 1 from ${worldCorrections} where ${worldCorrections.editId} = ${worldEdits.id})`,
-        record: sql<WorldEditPageRecord>`jsonb_path_query_first(
-            ${worldEdits.pages},
-            '$[*] ? (@.pageId == $page)',
-            jsonb_build_object('page', ${worldPages.id}::text)
-          )`,
-      })
-      .from(worldEdits)
-      .innerJoin(
-        worldPages,
-        and(
-          thisPage,
-          sql`${worldEdits.pages} @> jsonb_build_array(jsonb_build_object('pageId', ${worldPages.id}::text))`,
-        ),
+  // Hand edits that touched this page or a page since merged into it, by
+  // whom, and whether they were undone. A merged page's row is gone, so it is
+  // found from the merge records: each slug that now leads here names the page
+  // that a merge still standing removed under that slug. Its name is the one it
+  // had then, from the merge's snapshot.
+  const readEdits = async (): Promise<WorldPageEditRow[]> => {
+    const rows = await db.execute<{
+      edit_id: string;
+      created_at: string;
+      applied_by: string | null;
+      undone_at: string | null;
+      undone_by: string | null;
+      remembered: boolean;
+      record: WorldEditPageRecord;
+      merged_away: WorldPageMergedAway | null;
+    }>(sql`
+      with page as (
+        select id from ${worldPages} where campaign_id = ${campaignId} and slug = ${slug}
+      ),
+      merged as (
+        select
+          r.value ->> 'pageId' as page_id,
+          jsonb_build_object(
+            'name', coalesce((
+              select rev.value -> 'content' ->> 'name'
+              from jsonb_array_elements(e.snapshot -> 'revisions') rev
+              join ${sessions} s on s.id = rev.value ->> 'sessionId'
+              where rev.value ->> 'pageId' = r.value ->> 'pageId'
+              order by s.started_at desc
+              limit 1
+            ), p.value ->> 'slug'),
+            'mergedInto', r.value ->> 'mergedInto',
+            'editId', e.id
+          ) as merged_away
+        from ${worldEdits} e
+        cross join lateral jsonb_array_elements(e.pages) r
+        join lateral jsonb_array_elements(e.snapshot -> 'pages') p
+          on p.value ->> 'id' = r.value ->> 'pageId'
+        where e.campaign_id = ${campaignId}
+          and e.undone_at is null
+          and r.value ->> 'change' = 'removed'
+          and r.value ->> 'mergedInto' is not null
+          and p.value ->> 'slug' in (
+            select d.slug from ${worldPageRedirects} d
+            join page on d.page_id = page.id
+            where d.campaign_id = ${campaignId}
+          )
       )
-      .leftJoin(users, eq(worldEdits.userId, users.id))
-      .leftJoin(undoer, eq(worldEdits.undoneByUserId, undoer.id))
-      .where(eq(worldEdits.campaignId, campaignId))
-      .orderBy(asc(worldEdits.createdAt));
+      select
+        e.id as edit_id,
+        e.created_at,
+        applier.username as applied_by,
+        e.undone_at,
+        undoer.username as undone_by,
+        exists (select 1 from ${worldCorrections} c where c.edit_id = e.id) as remembered,
+        r.value as record,
+        merged.merged_away
+      from ${worldEdits} e
+      cross join lateral jsonb_array_elements(e.pages) r
+      left join merged on merged.page_id = r.value ->> 'pageId'
+      left join ${users} applier on applier.id = e.user_id
+      left join ${users} undoer on undoer.id = e.undone_by_user_id
+      where e.campaign_id = ${campaignId}
+        and (r.value ->> 'pageId' = (select id::text from page) or merged.page_id is not null)
+      order by e.created_at`);
+    return rows.map((row) => ({
+      editId: row.edit_id,
+      createdAt: utcTimestamp(row.created_at),
+      appliedBy: row.applied_by,
+      undoneAt: row.undone_at ? utcTimestamp(row.undone_at) : null,
+      undoneBy: row.undone_by,
+      remembered: row.remembered,
+      record: row.record,
+      mergedAway: row.merged_away,
+    }));
+  };
   // Everything is read at once.
   const [[page], revisions, [shown], moments, world, mentionRows, editRows] = await Promise.all([
     db.select().from(worldPages).where(thisPage).limit(1),
@@ -643,6 +704,12 @@ export async function getWorldPage(
         sessionId: worldPageRevisions.sessionId,
         sessionTitle: sessions.title,
         startedAt: sessions.startedAt,
+        // When the session's world update wrote the page, which can be long
+        // after the session started. Sessions from before world updates were
+        // recorded fall back to when they started.
+        writtenAt: sql<Date>`coalesce(${worldUpdates.updatedAt}, ${sessions.startedAt})`.mapWith(
+          worldUpdates.updatedAt,
+        ),
         factIds: sql<
           number[]
         >`jsonb_path_query_array(${worldPageRevisions.content}, '$.facts[*].id')`,
@@ -655,6 +722,13 @@ export async function getWorldPage(
       .from(worldPageRevisions)
       .innerJoin(worldPages, eq(worldPageRevisions.pageId, worldPages.id))
       .innerJoin(sessions, eq(worldPageRevisions.sessionId, sessions.id))
+      .leftJoin(
+        worldUpdates,
+        and(
+          eq(worldUpdates.sessionId, worldPageRevisions.sessionId),
+          eq(worldUpdates.status, "done"),
+        ),
+      )
       .where(thisPage)
       .orderBy(asc(sessions.startedAt)),
     // The revision shown: the newest one inside the bound.
@@ -692,6 +766,7 @@ export async function getWorldPage(
       sessionId: revision.sessionId,
       sessionTitle: revision.sessionTitle,
       startedAt: revision.startedAt,
+      writtenAt: revision.writtenAt,
       factsAdded: revision.factIds.filter((id) => !previousIds.has(id)).length,
       factsSuperseded: revision.factsSuperseded,
       created: index === 0,
@@ -762,7 +837,7 @@ export async function getWorldPage(
     isSnapshot,
     laterFacts,
     history,
-    edits: worldPageEditEntries(editRows),
+    timeline: worldPageTimeline(history, worldPageEditEntries(editRows)),
     related: [...related.values()].toSorted((a, b) => a.name.localeCompare(b.name)),
     carries,
     moments: moments.map((row) => ({

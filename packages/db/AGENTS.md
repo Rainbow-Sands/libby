@@ -153,10 +153,17 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   or a later edit has written. `world_edits.pages` keeps what the edit did to
   each page it touched (`worldEditPageRecords`); a page's history lists the
   edit, and its undo, from it beside the session revisions, naming the member
-  (`worldPageEditEntries`). Edits from before it was added have none. World updates and edits take the same
-  per-campaign advisory lock. `world_corrections` holds the "Libby will
-  remember" notes; ledger, recap and world update prompts include the active
-  ones, so a rebuilt world follows them too.
+  (`worldPageEditEntries`). Edits from before it was added have none.
+  `worldPageTimeline` orders the history: each session at the time its world
+  update wrote (`world_updates.updated_at`), so an edit made mid-session comes
+  first; a session comes before an edit at the same instant. Both times are
+  `clock_timestamp()` taken under the world lock. Edits on a page later merged
+  away show on the page it merged into, found from the redirects leading there
+  and the merge edit's snapshot, naming the page they were made on. World
+  updates and edits take the same per-campaign advisory lock.
+  `world_corrections` holds the "Libby will remember" notes; ledger, recap and
+  world update prompts include the active ones, so a rebuilt world follows
+  them too.
 - `users.is_admin` grants application-wide visibility into every campaign,
   the admin pages (AI providers and models, users), retries, and campaign
   creation. Web sign-in sets it for the Discord IDs in `ADMIN_DISCORD_IDS`

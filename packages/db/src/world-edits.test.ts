@@ -6,6 +6,7 @@ import {
   previewWorldEdit,
   worldEditPageRecords,
   worldPageEditEntries,
+  worldPageTimeline,
   worldEditProposalRefusal,
   worldEditSchema,
   type EditPage,
@@ -606,10 +607,12 @@ test("applying and undoing an edit each leave a history entry naming who did it"
     undoneBy: null,
     remembered: true,
     record,
+    mergedAway: null,
   };
   expect(worldPageEditEntries([row])).toEqual([
     {
       editId: "e1",
+      pageId: "p1",
       action: "applied",
       at: row.createdAt,
       by: "Lyra Player",
@@ -642,4 +645,167 @@ test("applying and undoing an edit each leave a history entry naming who did it"
     ],
   ]);
   expect(entries[2].at).toBe(undoneAt);
+});
+
+test("edits on a page later merged away show on the page it merged into, naming where they were made", () => {
+  const marla: EditPage = {
+    id: "p2",
+    slug: "marla-ven",
+    kind: "character",
+    createdInSessionId: "s3",
+    removed: false,
+    mergedInto: null,
+    revisions: [{ sessionId: "s3", content: content({ name: "Marla Ven" }) }],
+  };
+  const start: EditWorld = { ...world, pages: [wine, marla], links: [] };
+  // First an edit on Marla Ven alone, then a merge into the wine's page.
+  const [fact] = applied(start, {
+    summary: "Marla's facts.",
+    remember: null,
+    changes: [{ op: "addFact", page: "Marla Ven", text: "Keeps the cellar keys." }],
+  });
+  expect(fact.pageId).toBe("p2");
+  const merge = applied(start, {
+    summary: "One page.",
+    remember: null,
+    changes: [{ op: "merge", page: "Marla Ven", into: "champagne-de-l-estompe" }],
+  });
+  const byPage = new Map(merge.map((record) => [record.pageId, record]));
+  const mergedAway = { name: "Marla Ven", mergedInto: "Wizard of Wines", editId: "e-merge" };
+  const base = {
+    appliedBy: "Lyra Player",
+    undoneAt: null,
+    undoneBy: null,
+    remembered: false,
+  };
+  const entries = worldPageEditEntries([
+    {
+      ...base,
+      editId: "e-fact",
+      createdAt: new Date("2026-12-01T10:00:00Z"),
+      undoneAt: new Date("2026-12-01T11:00:00Z"),
+      undoneBy: "Thorin DM",
+      record: fact,
+      mergedAway,
+    },
+    {
+      ...base,
+      editId: "e-merge",
+      createdAt: new Date("2026-12-02T10:00:00Z"),
+      record: byPage.get("p1")!,
+      mergedAway: null,
+    },
+    // The merge's own record on the merged page is told by the page it kept.
+    {
+      ...base,
+      editId: "e-merge",
+      createdAt: new Date("2026-12-02T10:00:00Z"),
+      record: byPage.get("p2")!,
+      mergedAway,
+    },
+  ]);
+  expect(entries.map((entry) => [entry.editId, entry.pageId, entry.action, entry.text])).toEqual([
+    [
+      "e-fact",
+      "p2",
+      "applied",
+      "Lyra Player added 1 fact (on Marla Ven, before it merged into Wizard of Wines)",
+    ],
+    [
+      "e-fact",
+      "p2",
+      "undone",
+      "Thorin DM undid the edit that added 1 fact (on Marla Ven, before it merged into Wizard of Wines)",
+    ],
+    ["e-merge", "p1", "applied", "Lyra Player merged Marla Ven into this page"],
+  ]);
+});
+
+test("a page merged into one that merged on keeps its edits, and names itself where 'this page' would mislead", () => {
+  const created = {
+    pageId: "p-a",
+    change: "new" as const,
+    mergedInto: null,
+    merged: [],
+    rows: [],
+  };
+  const [entry] = worldPageEditEntries([
+    {
+      editId: "e-split",
+      createdAt: new Date("2026-12-01T10:00:00Z"),
+      appliedBy: "Lyra Player",
+      undoneAt: null,
+      undoneBy: null,
+      remembered: false,
+      record: created,
+      mergedAway: { name: "The Cellar", mergedInto: "The Winery", editId: "e-later" },
+    },
+  ]);
+  expect(entry.text).toBe(
+    "Lyra Player created The Cellar (on The Cellar, before it merged into The Winery)",
+  );
+  // A merge removed this record's page, and nothing else of that edit is shown.
+  const [alone] = worldPageEditEntries([
+    {
+      editId: "e-merge",
+      createdAt: new Date("2026-12-01T10:00:00Z"),
+      appliedBy: null,
+      undoneAt: null,
+      undoneBy: null,
+      remembered: false,
+      record: { ...created, change: "removed", mergedInto: "The Winery" },
+      mergedAway: { name: "The Cellar", mergedInto: "The Winery", editId: "e-merge" },
+    },
+  ]);
+  expect(alone.text).toBe(
+    "A former member merged The Cellar into The Winery (on The Cellar, before it merged into The Winery)",
+  );
+});
+
+function editEntry(editId: string, at: string, action: "applied" | "undone" = "applied") {
+  return { editId, pageId: "p1", action, at: new Date(at), by: "Lyra", text: editId };
+}
+
+function revision(sessionId: string, writtenAt: string) {
+  return { sessionId, writtenAt: new Date(writtenAt) };
+}
+
+const order = (
+  items: ReturnType<typeof worldPageTimeline<{ sessionId: string; writtenAt: Date }>>,
+) =>
+  items.map((item) =>
+    item.revision ? item.revision.sessionId : `${item.edit.editId}:${item.edit.action}`,
+  );
+
+test("an edit made while a session is still running comes before that session's entry", () => {
+  // S2 started at 19:00 and its world update wrote at 23:30; the edit came at 21:00.
+  const items = worldPageTimeline(
+    [revision("s1", "2026-12-01T23:00:00Z"), revision("s2", "2026-12-08T23:30:00Z")],
+    [editEntry("mid-session", "2026-12-08T21:00:00Z"), editEntry("after", "2026-12-09T09:00:00Z")],
+  );
+  expect(order(items)).toEqual(["s1", "mid-session:applied", "s2", "after:applied"]);
+});
+
+test("at the same instant a session's entry comes first, and an undo follows its edit", () => {
+  const at = "2026-12-08T23:30:00Z";
+  const items = worldPageTimeline(
+    [revision("s1", "2026-12-01T23:00:00Z"), revision("s2", at)],
+    [editEntry("e1", at), editEntry("e0", "2026-12-08T23:29:59Z")],
+  );
+  expect(order(items)).toEqual(["s1", "e0:applied", "s2", "e1:applied"]);
+
+  const sorted = worldPageTimeline(
+    [revision("s1", at)],
+    [editEntry("e1", at), editEntry("e1", "2026-12-08T23:31:00Z", "undone")],
+  );
+  expect(order(sorted)).toEqual(["s1", "e1:applied", "e1:undone"]);
+});
+
+test("sessions stay in session order even when a later one wrote first", () => {
+  // Should a later session's update ever write first, S1 is still listed before S2.
+  const items = worldPageTimeline(
+    [revision("s1", "2026-12-10T00:00:00Z"), revision("s2", "2026-12-09T00:00:00Z")],
+    [editEntry("e1", "2026-12-09T12:00:00Z")],
+  );
+  expect(order(items)).toEqual(["e1:applied", "s1", "s2"]);
 });

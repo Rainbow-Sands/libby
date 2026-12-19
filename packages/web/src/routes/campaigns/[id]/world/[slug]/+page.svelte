@@ -66,18 +66,6 @@
   }
 
   type HistoryEntry = PageData["page"]["history"][number];
-  type EditEntry = PageData["page"]["edits"][number];
-
-  // Session revisions and hand edits in one list, in the order they happened.
-  const timeline = $derived(
-    [
-      ...detail.history.map((entry) => ({ at: entry.startedAt, revision: entry, edit: null })),
-      ...detail.edits.map((entry) => ({ at: entry.at, revision: null, edit: entry })),
-    ].toSorted((a, b) => a.at.getTime() - b.at.getTime()) as (
-      | { at: Date; revision: HistoryEntry; edit: null }
-      | { at: Date; revision: null; edit: EditEntry }
-    )[],
-  );
 
   function submitOnChange(event: Event) {
     (event.currentTarget as HTMLSelectElement).form?.requestSubmit();
@@ -306,11 +294,11 @@
           </div>
         {/if}
 
-        {#if timeline.length}
+        {#if detail.timeline.length}
           <div class="box">
             <h4>Page history</h4>
             <ol class="history">
-              {#each timeline as item (item.edit ? `${item.edit.editId}:${item.edit.action}` : item.revision.sessionId)}
+              {#each detail.timeline as item (item.edit ? `${item.edit.editId}:${item.edit.pageId}:${item.edit.action}` : item.revision.sessionId)}
                 {#if item.revision}
                   {@const entry = item.revision}
                   {@const current = entry.sessionId === detail.revisionSessionId}

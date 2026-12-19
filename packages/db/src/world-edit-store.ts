@@ -474,6 +474,9 @@ async function applyWorldEditIn(
       changes: edit.changes,
       snapshot,
       pages: worldEditPageRecords(planned, preview, ids),
+      // When it was applied, after the world lock was taken, so a world update
+      // the edit waited for never sorts after it in a page's history.
+      createdAt: sql`clock_timestamp()`,
     })
     .returning({ id: worldEdits.id });
   if (preview.remember) {
