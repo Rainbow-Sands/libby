@@ -268,7 +268,9 @@ describe.each(managerGates)("$name (DM only)", (gate) => {
   it.each([PLAYER, OUTSIDER, REMOVED])("refuses %s", async (user) => {
     const result = await gate.run(user);
     expectRefused(result, 403);
-    expect((result as { message: string }).message).toBe("Only the campaign's DM can manage it.");
+    expect((result as { message: string }).message).toBe(
+      "Libby only lets the campaign's DM manage it.",
+    );
     expectNoWrites(gate);
   });
 

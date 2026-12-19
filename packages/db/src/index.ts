@@ -89,6 +89,7 @@ export {
   type LinkCampaignResult,
 } from "./campaigns.ts";
 export { parseAdminDiscordIds } from "./admin-ids.ts";
+export { canManageCampaign } from "./campaign-roles.ts";
 export {
   canCreateCampaigns,
   listUsersForAdmin,

@@ -7,13 +7,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
+  isAdmin: vi.fn(async (_userId: string) => false),
   getUnlinkedCampaignsForDm: vi.fn(),
   linkCampaignToGuild: vi.fn(),
   addCampaignMember: vi.fn(),
   removeCampaignMember: vi.fn(),
   setCampaignReminderChannel: vi.fn(),
 }));
-vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...db,
+  // The real rule, so these tests check who it lets in.
+  canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+}));
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
 
 const { addPlayer } = await import("./add-player.ts");
@@ -47,6 +52,7 @@ function fakeCommand(userId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  db.isAdmin.mockImplementation(async () => false);
   db.getCampaignMeta.mockResolvedValue({
     guildId: "guild-1",
     name: "Curse of Strahd",
@@ -56,13 +62,17 @@ beforeEach(() => {
 
 describe("DM-only commands run by a player", () => {
   it.each([
-    ["add-player", addPlayer.handler, "Only the DM of **Curse of Strahd** can add players."],
+    ["add-player", addPlayer.handler, "Libby only lets the DM of **Curse of Strahd** add players."],
     [
       "remove-player",
       removePlayer.handler,
-      "Only the DM of **Curse of Strahd** can remove players.",
+      "Libby only lets the DM of **Curse of Strahd** remove players.",
     ],
-    ["reminder", reminder.handler, "Only the DM of **Curse of Strahd** can set session reminders."],
+    [
+      "reminder",
+      reminder.handler,
+      "Libby only lets the DM of **Curse of Strahd** set session reminders.",
+    ],
   ])("/%s privately refuses a player and changes nothing", async (_name, handler, content) => {
     const interaction = fakeCommand("player-1");
 
@@ -120,6 +130,37 @@ describe("DM-only commands run by a player", () => {
       content: "Only the campaign's DM can link it to a server.",
       flags: MessageFlags.Ephemeral,
     });
+  });
+
+  // The same rule as the web app's campaign pages: a site admin manages any
+  // campaign, from Libby's own records, whatever their Discord permissions.
+  it("/add-player works for a site admin who isn't the DM", async () => {
+    db.isAdmin.mockImplementation(async (userId: string) => userId === "admin-1");
+    const interaction = fakeCommand("admin-1");
+
+    await addPlayer.handler(interaction as unknown as HandlerArg);
+
+    expect(db.addCampaignMember).toHaveBeenCalledOnce();
+  });
+
+  it("/remove-player works for a site admin who isn't the DM", async () => {
+    db.isAdmin.mockImplementation(async (userId: string) => userId === "admin-1");
+    db.removeCampaignMember.mockResolvedValue(true);
+    const interaction = fakeCommand("admin-1");
+
+    await removePlayer.handler(interaction as unknown as HandlerArg);
+
+    expect(db.removeCampaignMember).toHaveBeenCalledWith(CAMPAIGN, "222");
+  });
+
+  it("/reminder works for a site admin who isn't the DM", async () => {
+    db.isAdmin.mockImplementation(async (userId: string) => userId === "admin-1");
+    db.setCampaignReminderChannel.mockResolvedValue(undefined);
+    const interaction = fakeCommand("admin-1");
+
+    await reminder.handler(interaction as unknown as HandlerArg);
+
+    expect(db.setCampaignReminderChannel).toHaveBeenCalledOnce();
   });
 
   it("/add-player still works for the campaign's DM", async () => {

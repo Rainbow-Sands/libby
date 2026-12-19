@@ -4,10 +4,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   getCampaignsForGuild: vi.fn(),
   getCampaignMeta: vi.fn(),
+  isAdmin: vi.fn(async (_userId: string) => false),
   getCampaignCast: vi.fn(),
   removeCampaignMember: vi.fn(),
 }));
-vi.mock("@rainbot/db", () => db);
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...db,
+  // The real rule, so these tests check who it lets in.
+  canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+}));
 
 const { removePlayer } = await import("./remove-player.ts");
 const { NO_CAMPAIGN_VALUE } = await import("./autocomplete.ts");
@@ -72,6 +77,21 @@ describe("/remove-player autocomplete", () => {
     await removePlayer.autocomplete(interaction as unknown as AutocompleteArg);
 
     expect(interaction.respond).toHaveBeenCalledWith([]);
+  });
+
+  it("suggests the players to a site admin who isn't the campaign's DM", async () => {
+    db.getCampaignMeta.mockResolvedValue({
+      guildId: "guild-1",
+      name: "Curse of Strahd",
+      dmId: "someone-else",
+    });
+    db.isAdmin.mockResolvedValueOnce(true);
+    const interaction = fakeAutocomplete({ name: "player", value: "bob" }, CAMPAIGN);
+
+    await removePlayer.autocomplete(interaction as unknown as AutocompleteArg);
+
+    expect(db.isAdmin).toHaveBeenCalledWith("dm-1");
+    expect(interaction.respond).toHaveBeenCalledWith([{ name: "Ismark (bob)", value: "222" }]);
   });
 
   it("suggests nobody before a campaign is picked", async () => {

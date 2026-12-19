@@ -4,23 +4,35 @@ import {
   type AutocompleteInteraction,
   type ChatInputCommandInteraction,
 } from "discord.js";
-import { getCampaignCast, getCampaignMeta, removeCampaignMember } from "@rainbot/db";
+import {
+  canManageCampaign,
+  getCampaignCast,
+  getCampaignMeta,
+  isAdmin,
+  removeCampaignMember,
+} from "@rainbot/db";
 import { campaignAutocomplete, isCampaignId } from "./autocomplete.ts";
 import { requireDmOfCampaign } from "./guard.ts";
 import { privately } from "./replies.ts";
 
-// Suggests the players of the campaign picked in the `campaign` option, for its
-// DM only. The value is the player's Discord user id.
+// Suggests the players of the campaign picked in the `campaign` option, only to
+// someone who may manage it (its DM or a site admin). The value is the player's Discord user id.
 async function playerChoices(
   interaction: AutocompleteInteraction,
 ): Promise<{ name: string; value: string }[]> {
   const campaignId = interaction.options.getString("campaign");
   if (!interaction.guildId || !campaignId || !isCampaignId(campaignId)) return [];
-  const [meta, cast] = await Promise.all([
+  const [meta, admin, cast] = await Promise.all([
     getCampaignMeta(campaignId),
+    isAdmin(interaction.user.id),
     getCampaignCast(campaignId),
   ]);
-  if (meta?.guildId !== interaction.guildId || meta.dmId !== interaction.user.id) return [];
+  if (
+    meta?.guildId !== interaction.guildId ||
+    !canManageCampaign(meta, { id: interaction.user.id, isAdmin: admin })
+  ) {
+    return [];
+  }
   const focused = interaction.options.getFocused().toLowerCase();
   return cast
     .filter(
