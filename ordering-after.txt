@@ -1,0 +1,73 @@
+transcript lines: 68; script lines in the first 180 s: 43
+placed on a script line: 68; out of order pairs: 0 []
+script lines with no transcript line: []
+unmatched transcript lines: []
+
+    5.0s  #0   dm       All right, everyone, settle in. Grab your snacks.
+    8.6s  #0   dm       Last time, you escaped the flooded crypt beneath salt mush
+   12.3s  #0   dm       with the silver key,
+   13.3s  #0   dm       and you barely made it out before the water rose over the
+   16.5s  #0   dm       stairs.
+   17.7s  #1   pip      I still have the key, right?
+   19.4s  #1   pip      Pip has the silver key in his boot.
+   22.1s  #2   pip      Pip leans back in his chair and puts his feet on the table.
+   25.5s  #3   dm       Branok, give me an athletics check.
+   28.4s  #4   dm       Lyra, give me the survival check.
+   31.1s  #5   lyra     17.
+   32.4s  #6   dm       you find a few silver coins tucked in a crack.
+   35.4s  #6   dm       Fifteen silver.
+   37.3s  #7   brannoc  21.
+   38.7s  #8   dm       Marla says, it is a fishing village, dwarf.
+   42.0s  #8   dm       We have fish, or fish soup, or fish pie.
+   45.6s  #9   dm       You notice something others missed.
+   47.9s  #9   dm       The floorboards near the wall are newer than the rest.
+   51.4s  #10  dm       Thorin, give me the history check.
+   54.9s  #11  thorin   20.
+   55.6s  #12  lyra     Lyra turns to Marla.
+   57.4s  #12  lyra     Have you seen anything strange near the light house?
+   60.9s  #13  dm       Mala considers that. You hear about lights out on the water
+   64.8s  #13  dm       moving where no boat should be.
+   66.8s  #13  dm       You recognise the symbol. It is an old sign used by sea
+   71.0s  #14  dm       cults along the coast.
+   74.2s  #15  brannoc  Rannoch says a quiet blessing over the meal.
+   77.6s  #16  brannoc  Granok turns to Marla.
+   79.3s  #16  brannoc  What happened to the old lighthouse keeper?
+   82.1s  #17  dm       Marla considers that. You are told that the bell has been
+   85.6s  #17  dm       heard more and more often,
+   87.3s  #17  dm       always at night. You do, Pip. It is cold to the touch and
+   91.8s  #18  dm       it hums faintly when you hold it near water.
+   94.9s  #19  thorin   That is not creepy at all.
+   96.4s  #20  dm       Branok, give me an Arcana check.
+   99.1s  #21  dm       Lyra, give me an Athletics check.
+  102.0s  #22  dm       Lyra, give me the Stealth check.
+  106.0s  #23  pip      Do we trust this person? I feel like we should not trust
+  108.7s  #23  pip      this person.
+  109.9s  #24  lyra     That is a 2.
+  111.2s  #25  dm       Nothing comes to mind.
+  113.2s  #26  lyra     15.
+  114.5s  #27  dm       You recognize the symbol. It is an old sign used by sea
+  118.0s  #27  dm       cults along the coast.
+  120.5s  #28  brannoc  I want to ask the locals what they know about the old
+  122.9s  #28  brannoc  lighthouse.
+  124.1s  #29  thorin   Fortin turns to Marla.
+  125.2s  #29  thorin   What do you know about the Tide colors?
+  127.0s  #30  dm       Thorin, give me an insight check.
+  129.6s  #31  thorin   to.
+  132.1s  #32  dm       You look around but find nothing.
+  134.8s  #33  brannoc  Branagh turns to Marla.
+  136.5s  #33  brannoc  Where can we find a boat if we need one?
+  139.5s  #34  dm       Give me an arcana check.
+  141.7s  #35  pip      7.
+  142.5s  #36  dm       You do not notice anything unusual.
+  145.7s  #37  dm       Marla considers that.
+  147.3s  #37  dm       You are told that the bell has been heard more and more
+  150.1s  #37  dm       often,
+  150.8s  #37  dm       always at night.
+  153.0s  #38  dm       Pip, give me the survival check.
+  155.3s  #39  pip      That is a 17.
+  156.5s  #40  thorin   Thorin turns to Mala.
+  157.6s  #40  thorin   What do you know about the tide colors?
+  159.6s  #41  dm       Mala considers that. You are warned to stay away from the
+  163.3s  #41  dm       North Pier after dark.
+  165.4s  #42  dm       Nothing seems out of place, but you feel the cold wind
+  169.2s  #42  dm       coming off the seaget stronger.

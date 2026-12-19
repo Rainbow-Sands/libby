@@ -1,0 +1,68 @@
+transcript lines: 64; script lines in the first 180 s: 43
+placed on a script line: 63; out of order pairs: 0 []
+script lines with no transcript line: [15, 19, 20, 24, 26, 31, 39]
+unmatched transcript lines: [(152.7, 'pip', 'That is a seventeen.')]
+
+    5.0s  #0   dm       Alright everyone, settle in.
+    7.1s  #0   dm       Grab your snacks.
+    8.6s  #0   dm       Last time, you escaped the flooded crypt beneath salt mush
+   12.3s  #0   dm       with the silver key,
+   13.2s  #0   dm       and you barely made it out before the water rose over the
+   16.5s  #0   dm       stairs.
+   17.7s  #1   pip      I still have the key, right?
+   19.4s  #1   pip      Pip has the silver key in his boot.
+   22.0s  #2   pip      Pip leans back in his chair and puts his feet on the table.
+   25.5s  #3   dm       Branok, give me an athletics check.
+   28.4s  #4   dm       Lyra, give me the survival check.
+   31.0s  #5   lyra     17. Lyra turns to Marla. Have you seen anything strange
+   32.4s  #6   dm       You find a few silver coins tucked in a crack.
+   35.4s  #6   dm       Fifteen silver.
+   37.3s  #7   brannoc  21. Granok says a quiet blessing over the meal. Granok
+   38.7s  #8   dm       Marla says, it is a fishing village, dwarf.
+   41.9s  #8   dm       We have fish, or fish soup, or fish pie.
+   45.5s  #9   dm       You notice something others missed.
+   47.8s  #9   dm       The floorboards near the wall are newer than the rest.
+   51.4s  #10  dm       Thorin, give me the history check.
+   53.5s  #10  dm       Marla considers that.
+   54.9s  #11  thorin   20. That is not creepy at all.
+   58.8s  #12  lyra     near the likehouse? That is a 2. 15.
+   62.5s  #13  dm       You hear about lights out on the water moving where no boat
+   65.7s  #13  dm       should be.
+   67.3s  #14  dm       You recognise the symbol.
+   68.9s  #14  dm       It is an old sign used by sea cults along the coast.
+   77.7s  #16  brannoc  turns to Marla. What happened to the old lighthouse keeper?
+   81.3s  #16  brannoc  I want to ask the locals what they know about the old
+   82.2s  #17  dm       Marla considers that.
+   83.8s  #17  dm       You are told that the bell has been heard more and more
+   86.6s  #17  dm       often, always at night.
+   89.1s  #18  dm       You do, Pip.
+   90.2s  #18  dm       It is cold to the touch and it hums faintly when you hold
+   93.3s  #18  dm       it near water.
+   94.5s  #18  dm       Branok, give me an arcana check.
+   99.1s  #21  dm       Lyra, give me an athletics check.
+  102.0s  #22  dm       Lyra, give me the stealth check.
+  106.0s  #23  pip      Do we trust this person?
+  107.3s  #23  pip      I feel like we should not trust this person.
+  111.2s  #25  dm       Nothing comes to mind.
+  114.5s  #27  dm       You recognise the symbol.
+  116.1s  #27  dm       It is an old sign used by sea cults along the coast.
+  122.8s  #28  brannoc  lighthouse. Granok turns to Marla. Where can we find a boat
+  124.1s  #29  thorin   Thorin turns to Marla.
+  125.2s  #29  thorin   What do you know about the Tide colors?
+  127.0s  #30  dm       Thorin, give me an insight check.
+  131.5s  #32  dm       You look around but find nothing.
+  137.7s  #33  brannoc  if we need one?
+  138.9s  #34  dm       Pip, give me an arcana check.
+  141.7s  #35  pip      Seven.
+  142.5s  #36  dm       You do not notice anything unusual.
+  145.6s  #37  dm       Marla considers that.
+  147.3s  #37  dm       You are told that the bell has been heard more and more
+  150.0s  #37  dm       often, always at night.
+  153.0s  #38  dm       Pip, give me the survival check.
+  156.4s  #40  thorin   Thorin turns to Marla.
+  157.6s  #40  thorin   What do you know about the Tide colors?
+  159.7s  #41  dm       Marla considers that.
+  161.3s  #41  dm       You are warned to stay away from the North Pier after dark.
+  165.6s  #42  dm       Nothing seems out of place, but you feel the cold wind
+  168.8s  #42  dm       coming off the sea get stronger.
+  171.0s  #42  dm       You are warned to stay away from the North Pier after dark.
