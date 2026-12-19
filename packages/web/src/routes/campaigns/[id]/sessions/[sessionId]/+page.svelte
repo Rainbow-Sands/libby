@@ -282,6 +282,7 @@
       sessionId={data.session.id}
       active
       status={sessionStatus}
+      {waitingFor}
       bind:voices
       onstatus={(status, waiting) => {
         streamedStatus = status;
@@ -389,6 +390,7 @@
         sessionId={data.session.id}
         active={activeTab === "transcript"}
         status={sessionStatus}
+        {waitingFor}
         recap={data.session.recapSections}
         onstatus={(status, waiting) => {
           streamedStatus = status;

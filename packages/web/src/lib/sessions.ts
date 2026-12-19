@@ -73,6 +73,51 @@ function state(
   };
 }
 
+// What the transcript tab says about lines still to come, from the same state
+// as the banner: null when there is nothing to add. `hasLines` is whether any
+// line is showing. Only a transcription hold stops the transcript; Libby picks
+// it back up when the hold clears, so it says so.
+export function transcriptNote(
+  input: Parameters<typeof sessionState>[0],
+  hasLines: boolean,
+): { text: string; listening: boolean } | null {
+  const { phase } = sessionState(input);
+  const transcriptionHeld = input.waitingFor?.startsWith("transcription_") ?? false;
+  if (transcriptionHeld && (phase === "recording" || phase === "on_hold")) {
+    return {
+      text: hasLines
+        ? "Libby will add the rest of the transcript once transcription picks back up."
+        : "Libby will add the transcript once transcription picks back up.",
+      listening: false,
+    };
+  }
+  const step = input.step ?? input.status;
+  if (phase === "recording") {
+    return {
+      text: hasLines
+        ? "Listening. New lines appear a few seconds after they are spoken."
+        : "Listening for transcription snippets…",
+      listening: true,
+    };
+  }
+  if (phase === "processing" && (step === "closing" || step === "transcribing")) {
+    return {
+      text: hasLines
+        ? "Libby is transcribing the last clips."
+        : "Libby is transcribing this session now.",
+      listening: false,
+    };
+  }
+  if (hasLines) return null;
+  return {
+    text:
+      phase === "failed"
+        ? "Libby couldn't finish this session, so it has no transcript."
+        : "This session has no transcript.",
+    listening: false,
+  };
+}
+
 // Whether a campaign has recorded a session, for the DM's Get started
 // checklist. A session still recording or being written up counts: the DM has
 // done the step, and asking them to run /start again would mislead. A failed
