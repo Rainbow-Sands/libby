@@ -1,14 +1,14 @@
 import type { AiWaitReason, SessionStatus } from "@rainbot/db";
 
-// Status words people see. A failed session is Libby's problem to fix, in
-// Libby's voice; "closing" is the bot finishing the last clips.
+// Status words people see. A failed session says plainly that Libby stopped:
+// nothing retries it on its own. "closing" is the bot finishing the last clips.
 export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
   recording: "Recording",
   closing: "Wrapping up",
   transcribing: "Transcribing",
   summarizing: "Writing the recap",
   done: "Done",
-  failed: "Libby's on it",
+  failed: "Libby couldn't finish",
 };
 
 // Whether a campaign has recorded a session, for the DM's Get started
@@ -17,6 +17,38 @@ export const SESSION_STATUS_LABELS: Record<SessionStatus, string> = {
 // session doesn't, since Libby has nothing from it to show.
 export function hasRecordedSession(sessions: readonly { status: SessionStatus }[]): boolean {
   return sessions.some((session) => session.status !== "failed");
+}
+
+// The line under a session's live banner: what happens next, true to where the
+// session really is. Only a recording session is still waiting for its end; an
+// uploaded or stopped session has ended and is being processed.
+export function sessionProgressNote(status: SessionStatus): string {
+  switch (status) {
+    case "recording":
+      return "The recap and world changes appear here once the session ends.";
+    case "closing":
+    case "transcribing":
+      return "The session has ended. The recap and world changes appear here once Libby finishes them.";
+    case "summarizing":
+      return "The session has ended. Libby is writing the recap and world changes now.";
+    case "done":
+      return "The recap and world changes are ready.";
+    case "failed":
+      return "Libby couldn't finish this session, so it has no recap or world changes.";
+  }
+}
+
+// The recap tab when there is no recap. A failed session will not get one on
+// its own, so it says so rather than promising one.
+export function recapEmptyText(status: SessionStatus): string {
+  switch (status) {
+    case "failed":
+      return "Libby couldn't finish this session, so it has no recap.";
+    case "done":
+      return "This session has no recap.";
+    default:
+      return "Libby hasn't written the recap yet.";
+  }
 }
 
 // A session's title, or until the recap names it "Session 3 · Dec 18" (just

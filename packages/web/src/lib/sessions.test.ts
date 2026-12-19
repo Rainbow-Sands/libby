@@ -1,6 +1,12 @@
-import { AI_WAIT_REASONS } from "@rainbot/db";
+import { AI_WAIT_REASONS, SESSION_STATUSES } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
-import { hasRecordedSession, sessionWaitNotice } from "./sessions.ts";
+import {
+  SESSION_STATUS_LABELS,
+  hasRecordedSession,
+  recapEmptyText,
+  sessionProgressNote,
+  sessionWaitNotice,
+} from "./sessions.ts";
 
 describe("sessionWaitNotice", () => {
   it("says what Libby is waiting for and that Libby carries on by itself", () => {
@@ -40,5 +46,57 @@ describe("hasRecordedSession", () => {
     for (const status of ["recording", "closing", "transcribing", "summarizing", "done"] as const) {
       expect(hasRecordedSession([{ status: "failed" }, { status }])).toBe(true);
     }
+  });
+});
+
+// Nothing retries a failed session or tells anyone about it, so no text may
+// suggest otherwise.
+const PROMISES = /on it|retry|try again|notif|admin|team|look(ing)? into|soon|yet|once/i;
+
+describe("failed sessions", () => {
+  it("say plainly that Libby couldn't finish", () => {
+    expect(SESSION_STATUS_LABELS.failed).toBe("Libby couldn't finish");
+    expect(recapEmptyText("failed")).toBe(
+      "Libby couldn't finish this session, so it has no recap.",
+    );
+    expect(sessionProgressNote("failed")).toBe(
+      "Libby couldn't finish this session, so it has no recap or world changes.",
+    );
+  });
+
+  it("promise nothing", () => {
+    for (const text of [
+      SESSION_STATUS_LABELS.failed,
+      recapEmptyText("failed"),
+      sessionProgressNote("failed"),
+    ]) {
+      expect(text).not.toMatch(PROMISES);
+    }
+  });
+});
+
+describe("sessionProgressNote", () => {
+  it("waits for the end only while recording", () => {
+    expect(sessionProgressNote("recording")).toBe(
+      "The recap and world changes appear here once the session ends.",
+    );
+    for (const status of SESSION_STATUSES) {
+      if (status === "recording") continue;
+      expect(sessionProgressNote(status)).not.toMatch(/once the session ends/);
+    }
+  });
+
+  it("says an ended session is being processed", () => {
+    for (const status of ["closing", "transcribing", "summarizing"] as const) {
+      expect(sessionProgressNote(status)).toMatch(/^The session has ended\. /);
+    }
+    expect(sessionProgressNote("summarizing")).not.toMatch(/minutes/);
+  });
+});
+
+describe("recapEmptyText", () => {
+  it("never promises a recap to a finished session", () => {
+    expect(recapEmptyText("done")).toBe("This session has no recap.");
+    expect(recapEmptyText("transcribing")).toBe("Libby hasn't written the recap yet.");
   });
 });

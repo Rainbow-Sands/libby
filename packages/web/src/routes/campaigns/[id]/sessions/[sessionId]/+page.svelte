@@ -3,7 +3,13 @@
   import type { ActionData, PageData } from "./$types";
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
-  import { SESSION_STATUS_LABELS, sessionTitle, sessionWaitNotice } from "$lib/sessions";
+  import {
+    SESSION_STATUS_LABELS,
+    recapEmptyText,
+    sessionProgressNote,
+    sessionTitle,
+    sessionWaitNotice,
+  } from "$lib/sessions";
   import { goto, invalidateAll } from "$app/navigation";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
@@ -265,9 +271,7 @@
         {#if voices > 0}· {voices} {voices === 1 ? "voice" : "voices"}{/if}
       </span>
       <span class="live-note">
-        {sessionStatus === "summarizing"
-          ? "The recap and world changes appear here in a few minutes."
-          : "The recap and world changes appear here once the session ends."}
+        {sessionProgressNote(sessionStatus)}
       </span>
     </div>
     <SessionTranscript
@@ -351,7 +355,7 @@
       {:else if data.session.recap}
         <div class="prose">{@html renderMarkdown(data.session.recap)}</div>
       {:else}
-        <p class="empty">The bards have not yet composed this tale.</p>
+        <p class="empty">{recapEmptyText(sessionStatus)}</p>
       {/if}
     </div>
 
@@ -371,6 +375,7 @@
           changes={data.worldChanges}
           campaignId={data.session.campaignId}
           sessionId={data.session.id}
+          sessionFailed={sessionStatus === "failed"}
         />
       </div>
     {/if}
