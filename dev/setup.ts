@@ -6,9 +6,11 @@
 //    to pass their health checks. Pass --no-docker to use your own services.
 // 3. Creates the audio and artifact buckets named in .env.
 // 4. Runs the Drizzle and pg-boss migrations.
+//
+// Typechecked with @rainbot/storage, whose tsconfig includes dev/.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -29,18 +31,31 @@ function run(command: string, args: string[]): void {
   }
 }
 
-if (existsSync(envPath)) {
-  console.log("Using the existing .env.");
-} else {
-  const env = readFileSync(`${root}.env.example`, "utf8")
-    .replace(/^SESSION_SECRET=.*$/m, `SESSION_SECRET=${secret()}`)
-    .replace(/^SECRETS_KEY=.*$/m, `SECRETS_KEY=${secret()}`);
-  writeFileSync(envPath, env, { mode: 0o600 });
+const env = readFileSync(`${root}.env.example`, "utf8")
+  .replace(/^SESSION_SECRET=.*$/m, `SESSION_SECRET=${secret()}`)
+  .replace(/^SECRETS_KEY=.*$/m, `SECRETS_KEY=${secret()}`);
+try {
+  // "wx" fails if .env exists, so an existing file is never overwritten,
+  // even by a second run racing this one.
+  writeFileSync(envPath, env, { mode: 0o600, flag: "wx" });
   console.log("Wrote .env from .env.example with new SESSION_SECRET and SECRETS_KEY.");
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  console.log("Using the existing .env.");
 }
 
 if (useDocker) {
-  run("docker", ["compose", "-f", "docker-compose.dev.yml", "up", "-d", "--wait"]);
+  // -p pins the project, whatever COMPOSE_PROJECT_NAME says.
+  run("docker", [
+    "compose",
+    "-p",
+    "libby-dev",
+    "-f",
+    "docker-compose.dev.yml",
+    "up",
+    "-d",
+    "--wait",
+  ]);
 }
 run("pnpm", ["--filter", "@rainbot/storage", "create-buckets"]);
 run("pnpm", ["--filter", "@rainbot/db", "db:migrate"]);

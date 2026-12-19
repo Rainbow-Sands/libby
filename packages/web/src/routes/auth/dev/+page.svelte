@@ -13,7 +13,7 @@
   <TaperedRule />
   <p class="muted">
     Libby signs you in without Discord because this server runs in development with
-    <code>LIBBY_DEV_LOGIN=1</code>. A production build never offers this page.
+    <code>LIBBY_DEV_LOGIN=1</code>. The Docker image&rsquo;s build compiles this page off.
   </p>
 
   {#if form?.message}

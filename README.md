@@ -50,11 +50,13 @@ Then open <http://localhost:5173/auth/dev>, type a name, and press **Sign in**.
 
 If 5432 or 8333 are already taken, set `LIBBY_DEV_POSTGRES_PORT` and
 `LIBBY_DEV_S3_PORT` in `.env`, and change `DATABASE_URL` and `S3_ENDPOINT` to
-match. The containers belong to the Compose project `libby-dev`; give another
-checkout its own `COMPOSE_PROJECT_NAME` in `.env` to keep their data apart. With your own Postgres and storage, point `.env` at them and run
+match. The containers belong to the Compose project `libby-dev`, set in
+`docker-compose.dev.yml` and passed with `-p` by the dev scripts; don't set
+`COMPOSE_PROJECT_NAME` in `.env`, which would also rename the production and
+test projects. With your own Postgres and storage, point `.env` at them and run
 `pnpm dev:setup --no-docker`. `pnpm dev:infra:down` stops the containers and
-keeps their data; `docker compose -f docker-compose.dev.yml down -v` also
-wipes it.
+keeps their data; `docker compose -p libby-dev -f docker-compose.dev.yml down -v`
+also wipes it.
 
 ### Dev sign-in
 
@@ -66,9 +68,11 @@ sign in as with one click. While it is on, every page shows a "Dev sign-in is
 on" banner.
 
 It is on only when both `NODE_ENV=development` (which `vite dev` sets) and
-`LIBBY_DEV_LOGIN=1` hold. Otherwise `/auth/dev` answers 404. A production
-build (`vite build`, the Docker image) never offers it, whatever the
-environment says, and `docker-compose.yml` doesn't pass `LIBBY_DEV_LOGIN` on.
+`LIBBY_DEV_LOGIN=1` hold at runtime. Otherwise `/auth/dev` answers 404. The
+Docker image's build (`vite build`) compiles it off, since SvelteKit's `dev`
+flag is the constant `false` there; any other way of running the app still
+relies on those two settings. `docker-compose.yml` doesn't pass
+`LIBBY_DEV_LOGIN` on.
 
 ### What needs real credentials
 

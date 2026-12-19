@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 
 // Dev sign-in (/auth/dev) lets someone working on Libby locally log in as any
 // local user without Discord. It is on only when all three hold:
-// - `dev`: SvelteKit's flag, a constant `false` in every production build, so
-//   no environment variable can turn it on there;
+// - `dev`: SvelteKit's flag, a constant `false` in `vite build` output (the
+//   Docker image), so no environment variable can turn it on there;
 // - NODE_ENV is exactly "development";
 // - LIBBY_DEV_LOGIN is exactly "1".
 // Anything else leaves it off, and its route answers 404.

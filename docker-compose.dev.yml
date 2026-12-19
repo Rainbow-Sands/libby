@@ -6,6 +6,8 @@
 # Values come from the root .env (see .env.example). Change the host ports with
 # LIBBY_DEV_POSTGRES_PORT and LIBBY_DEV_S3_PORT if 5432 or 8333 are taken, and
 # update DATABASE_URL and S3_ENDPOINT to match.
+# The dev scripts also pass -p libby-dev, so COMPOSE_PROJECT_NAME never moves
+# these containers into another project.
 name: libby-dev
 
 services:
