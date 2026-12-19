@@ -98,6 +98,7 @@ function baseRun(overrides: Partial<ProcessingRunData> = {}): ProcessingRunData 
     title: null,
     notificationChannelId: null,
     notificationStatus: null,
+    failureNoticePosted: false,
     waitingFor: null,
     waitingSince: null,
     startedAt: new Date(0),
@@ -451,7 +452,7 @@ describe("processRun stage loop", () => {
 
       expect(notify.postSessionLink).toHaveBeenCalledOnce();
       expect(notify.postSessionLink).toHaveBeenCalledWith(
-        { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1" },
+        { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1", title: null },
         "failed",
       );
       expect(db.markNotificationComplete).toHaveBeenCalledOnce();
@@ -481,11 +482,34 @@ describe("processRun stage loop", () => {
       await processRun("job-1", { runId: "run-1", notice: "ready" });
 
       expect(notify.postSessionLink).toHaveBeenCalledExactlyOnceWith(
-        { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1" },
+        { channelId: "channel-1", campaignId: "campaign-1", sessionId: "session-1", title: null },
         "ready",
       );
       expect(db.markNotificationComplete).toHaveBeenCalledWith("run-1");
       expect(db.enqueueRecapLinkNotice).not.toHaveBeenCalled();
+    });
+
+    it("says Libby finished after all when an earlier run posted a failure notice", async () => {
+      state.run = baseRun({
+        kind: "retranscription",
+        status: "done",
+        title: "The Sunken Vault",
+        notificationChannelId: "channel-1",
+        notificationStatus: "pending",
+        failureNoticePosted: true,
+      });
+
+      await processRun("job-1", { runId: "run-1", notice: "ready" });
+
+      const notification = {
+        channelId: "channel-1",
+        campaignId: "campaign-1",
+        sessionId: "session-1",
+        title: "The Sunken Vault",
+      };
+      expect(notify.sessionLinkPosted).toHaveBeenCalledWith(notification, "recovered");
+      expect(notify.postSessionLink).toHaveBeenCalledExactlyOnceWith(notification, "recovered");
+      expect(db.markNotificationComplete).toHaveBeenCalledWith("run-1");
     });
 
     it("records why Discord refused the recap link", async () => {

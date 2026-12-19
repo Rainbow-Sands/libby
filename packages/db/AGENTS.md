@@ -26,6 +26,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
   queues the run's single Discord failure notice when /start asked for one.
+  Only a recording run posts one; a later run that fails stays quiet.
+- `run-notification.ts` — gives a regeneration, re-transcription or retry run
+  of a failed session the /start channel of its recording run, so a run that
+  recovers the session posts its link. A done session's runs stay quiet, as
+  do runs started while a recap link or the failure notice is still queued.
 - `run-waiting.ts` — marks and clears a run's wait for the AI settings
   (`processing_runs.waiting_for`, also on `world_updates`); see the worker's
   AGENTS.md for when work waits instead of retrying.

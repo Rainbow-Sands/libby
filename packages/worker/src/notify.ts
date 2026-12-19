@@ -11,6 +11,8 @@ interface SessionNotification {
   channelId: string;
   campaignId: string;
   sessionId: string;
+  // The session's title, named in a recap link posted after a failure notice.
+  title?: string | null;
 }
 
 const DISCORD_API = "https://discord.com/api/v10";
@@ -24,7 +26,14 @@ export async function sessionLinkPosted(
   input: SessionNotification,
   outcome: SessionOutcome = "ready",
 ): Promise<boolean> {
-  const content = sessionMessage(outcome, sessionUrl(WEB_URL, input.campaignId, input.sessionId));
+  const url = sessionUrl(WEB_URL, input.campaignId, input.sessionId);
+  // A recap link is worded by whether a failure notice went out, which can
+  // change between attempts, so either wording counts as posted.
+  const contents = new Set(
+    outcome === "failed"
+      ? [sessionMessage(outcome, url)]
+      : [sessionMessage("ready", url), sessionMessage("recovered", url, input.title)],
+  );
   const response = await fetch(
     `${DISCORD_API}/channels/${encodeURIComponent(input.channelId)}/messages?limit=100`,
     { headers: { Authorization: `Bot ${DISCORD_TOKEN}` } },
@@ -43,7 +52,9 @@ export async function sessionLinkPosted(
     author?: { bot?: boolean };
     content?: string;
   }[];
-  return messages.some((message) => message.author?.bot === true && message.content === content);
+  return messages.some(
+    (message) => message.author?.bot === true && contents.has(message.content ?? ""),
+  );
 }
 
 // Posts a link to the session page: the recap when it is ready, or the page
@@ -62,7 +73,7 @@ export async function postSessionLink(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        content: sessionMessage(outcome, url),
+        content: sessionMessage(outcome, url, input.title),
         allowed_mentions: { parse: [] },
         nonce: sessionMessageNonce(outcome, input.sessionId),
         enforce_nonce: true,

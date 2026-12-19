@@ -1,4 +1,4 @@
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq, notInArray, sql } from "drizzle-orm";
 import type { DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob } from "./jobs.ts";
 import { failureNoticeJobId } from "./processing-state.ts";
@@ -8,6 +8,9 @@ import { processingRuns, sessions } from "./schema.ts";
 // that tells the channel the recap could not be made. The update only matches
 // a run that has not finished, so a retried or redelivered failure changes
 // nothing and queues nothing; the notice job's id is fixed per run as well.
+// Only the recording run posts one. A regeneration, re-transcription or retry
+// carries the channel only to post its recap link when it succeeds; when it
+// fails too, its notification is dropped here and the channel hears nothing.
 // Callers start the job queue before opening the transaction.
 export async function failRun(
   tx: DatabaseTransaction,
@@ -23,6 +26,7 @@ export async function failRun(
       waitingSince: null,
       updatedAt: new Date(),
       finishedAt: new Date(),
+      notificationStatus: sql`case when ${processingRuns.kind} = 'recording' then ${processingRuns.notificationStatus} end`,
     })
     .where(and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])))
     .returning({
