@@ -92,6 +92,12 @@ Required vars: `DATABASE_URL`, `DISCORD_APPLICATION_ID`, `DISCORD_CLIENT_SECRET`
 `SESSION_SECRET`, `SECRETS_KEY` (encrypts provider API keys), and `ORIGIN`
 (SvelteKit needs it for CSRF/form-action origin checks in production).
 
+Admin › Members (`/admin`) sets subscriptions and removes site admin
+(`revokeAdmin` action; the rules live in `revokeAdmin` in `@rainbot/db`, and
+`$lib/admin-members` words why the button is missing). Rows of members still
+listed in `ADMIN_DISCORD_IDS` say their next sign-in makes them admin again,
+and the page lists recent `admin_role_changes`.
+
 AI providers and models are set under `/admin/ai`: providers
 (`providers/[id]`, `new` to add), default models per job, and per-campaign
 overrides (`campaigns/[campaignId]`). The page also lists provider outages

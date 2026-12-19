@@ -1,16 +1,25 @@
 import { fail } from "@sveltejs/kit";
 import {
   SUBSCRIPTION_STATUSES,
+  listAdminRoleChanges,
   listUsersForAdmin,
+  revokeAdmin,
   setSubscriptionStatus,
   type SubscriptionStatus,
 } from "@rainbot/db";
+import { REVOKE_REFUSALS } from "$lib/admin-members";
 import { requireAdmin, requireAdminPage } from "$lib/server/admin";
+import { ADMIN_DISCORD_IDS } from "$lib/server/env";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, url }) => {
-  await requireAdminPage(locals.user, url);
-  return { users: await listUsersForAdmin() };
+  const viewerId = await requireAdminPage(locals.user, url);
+  const [users, adminChanges] = await Promise.all([listUsersForAdmin(), listAdminRoleChanges()]);
+  return {
+    viewerId,
+    users: users.map((user) => ({ ...user, listedInEnv: ADMIN_DISCORD_IDS.has(user.id) })),
+    adminChanges,
+  };
 };
 
 function isSubscriptionStatus(value: unknown): value is SubscriptionStatus {
@@ -30,5 +39,19 @@ export const actions: Actions = {
       return fail(404, { userId, message: "That member no longer exists." });
     }
     return { saved: userId };
+  },
+
+  // Removes another member's site admin. revokeAdmin refuses your own and the
+  // last admin's in the same transaction that makes the change.
+  revokeAdmin: async ({ request, locals }) => {
+    const actorId = await requireAdmin(locals.user);
+    const formData = await request.formData();
+    const userId = String(formData.get("userId") ?? "");
+    const result = await revokeAdmin(actorId, userId);
+    if (result !== "revoked") {
+      const status = result === "not_found" ? 404 : result === "actor_not_admin" ? 403 : 409;
+      return fail(status, { userId, revokeError: REVOKE_REFUSALS[result] });
+    }
+    return { revoked: userId, stillListed: ADMIN_DISCORD_IDS.has(userId) };
   },
 };

@@ -180,9 +180,19 @@ pnpm --filter @rainbot/db db:migrate
 ### Admins and subscriptions
 
 Each sign-in to the web app marks the users listed in `ADMIN_DISCORD_IDS` as
-admins. It only grants admin: taking an ID out of the list leaves that user an
-admin until you clear it by hand
-(`UPDATE users SET is_admin = false WHERE id = '<discord id>'`).
+admins. It only grants admin, so changing the list never locks anyone out:
+taking an ID out of it leaves that user an admin.
+
+To remove someone's admin, open **Admin › Members** and use **Remove admin…**
+on their row. You can't remove your own, and Libby always keeps at least one
+admin; the row says why when the button isn't there. If the user is still
+listed in `ADMIN_DISCORD_IDS`, the confirmation and their row say so: their
+next sign-in makes them an admin again, so take them out of the list too
+(and restart the web app).
+
+Every grant and removal is recorded with who was changed, who changed them,
+when, and where it came from (`ADMIN_DISCORD_IDS` at sign-in, the dev sign-in,
+or the Members page). The Members page lists the most recent ones.
 
 Creating a campaign takes an admin or a user whose subscription status is
 `active`. New users start at `none`, so after they sign in, an

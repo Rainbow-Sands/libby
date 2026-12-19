@@ -267,6 +267,13 @@
       "when": 1797647350908,
       "tag": "0037_discord_ask_answers",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797647980907,
+      "tag": "0038_admin_role_changes",
+      "breakpoints": true
     }
   ]
 }

@@ -40,7 +40,7 @@ export const actions: Actions = {
     const user = { id, username };
 
     // Like a Discord sign-in, this only ever grants admin.
-    await recordUserSignIn(user, { isAdmin: form.get("admin") === "on" });
+    await recordUserSignIn(user, { isAdmin: form.get("admin") === "on", source: "dev_sign_in" });
     if (form.get("subscribed") === "on") await setSubscriptionStatus(id, "active");
     setSessionCookie(cookies, user);
 

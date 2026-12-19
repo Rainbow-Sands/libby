@@ -7,6 +7,14 @@ export type CampaignAccessRole = CampaignMemberRole | "admin";
 export const SUBSCRIPTION_STATUSES = ["none", "active"] as const;
 export type SubscriptionStatus = ValueOf<typeof SUBSCRIPTION_STATUSES>;
 
+// Site admin changes kept in admin_role_changes. `env` is ADMIN_DISCORD_IDS at
+// a Discord sign-in, `dev_sign_in` the dev sign-in's admin box, and
+// `admin_page` a site admin on the Members page.
+export const ADMIN_ROLE_ACTIONS = ["grant", "revoke"] as const;
+export type AdminRoleAction = ValueOf<typeof ADMIN_ROLE_ACTIONS>;
+export const ADMIN_ROLE_SOURCES = ["env", "dev_sign_in", "admin_page"] as const;
+export type AdminRoleSource = ValueOf<typeof ADMIN_ROLE_SOURCES>;
+
 export const SESSION_STATUSES = [
   "recording",
   "closing",
