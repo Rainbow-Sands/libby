@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./ai": "./src/ai/index.ts",
-    "./chat": "./src/chat/index.ts"
+    "./chat": "./src/chat/index.ts",
+    "./chat/replies": "./src/chat/replies.ts"
   },
   "scripts": {
     "dev": "node --env-file=../../.env --watch src/worker.ts",

@@ -1,6 +1,7 @@
 import { APICallError, RetryError } from "ai";
 import { describe, expect, it } from "vitest";
-import { CHAT_REPLIES, chatErrorMessage } from "./answer.ts";
+import { chatErrorMessage } from "./answer.ts";
+import { CHAT_REPLIES, chatReplyForError } from "./replies.ts";
 
 function apiError(statusCode: number): APICallError {
   return new APICallError({
@@ -22,7 +23,7 @@ describe("chatErrorMessage", () => {
     expect(chatErrorMessage(retried)).toMatch(/minute/);
   });
 
-  it("points an admin at the provider's key when it is refused", () => {
+  it("names the provider's key when it is refused", () => {
     expect(chatErrorMessage(apiError(401))).toMatch(/API key/);
   });
 
@@ -35,8 +36,33 @@ describe("chatErrorMessage", () => {
 describe("CHAT_REPLIES", () => {
   it("speaks as Libby and never sends people off to an admin", () => {
     for (const reply of Object.values(CHAT_REPLIES)) {
-      expect(reply).not.toMatch(/\b(an|your|the) admin\b/i);
+      expect(reply).not.toMatch(/admin|libby team|notified/i);
       expect(reply).toMatch(/\b(I|I'm|my|me)\b/);
     }
+  });
+});
+
+describe("chatReplyForError", () => {
+  it("shows the reply for an error response's code", () => {
+    const body = JSON.stringify({ code: "noModel", message: "ignored" });
+    expect(chatReplyForError(new Error(body))).toBe(CHAT_REPLIES.noModel);
+  });
+
+  it("shows a stream error that is one of Libby's replies", () => {
+    expect(chatReplyForError(new Error(CHAT_REPLIES.rateLimited))).toBe(CHAT_REPLIES.rateLimited);
+  });
+
+  it.each([
+    ["a network failure", "Failed to fetch"],
+    ["a raw provider error", "401 invalid x-api-key sk-ant-secret-value"],
+    ["an unknown code", JSON.stringify({ code: "toString", message: "sk-ant-secret" })],
+    ["a body without a code", JSON.stringify({ message: "Internal Error" })],
+    ["a JSON value that isn't an object", "null"],
+  ])("falls back to Libby's general reply for %s", (_name, message) => {
+    expect(chatReplyForError(new Error(message))).toBe(CHAT_REPLIES.unknown);
+  });
+
+  it("falls back when there is no error to read", () => {
+    expect(chatReplyForError(undefined)).toBe(CHAT_REPLIES.unknown);
   });
 });

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { APICallError } from "ai";
+import { CHAT_REPLIES } from "@rainbot/worker/chat/replies";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { WorldEdit, WorldEditPreview } from "@rainbot/db";
 import {
@@ -175,6 +177,13 @@ async function parts(result: Outcome): Promise<Record<string, any>[]> {
     .map((line) => JSON.parse(line.slice(6)));
 }
 
+// An error response's status and JSON body.
+async function reply(result: Outcome) {
+  expect(result.kind).toBe("ok");
+  const response = (result as { value: Response }).value;
+  return { status: response.status, ...(await response.json()) };
+}
+
 function modelCalled() {
   return script.prompts.length > 0;
 }
@@ -208,26 +217,31 @@ describe("POST /campaigns/[id]/chat: access", () => {
   });
 
   it.each([OUTSIDER, REMOVED])("refuses %s without asking the model", async (user) => {
-    expect(await ask({ messages: [question("Tell me everything")] }, user)).toMatchObject({
-      kind: "error",
+    expect(await reply(await ask({ messages: [question("Tell me everything")] }, user))).toEqual({
       status: 403,
+      code: "forbidden",
+      message: CHAT_REPLIES.forbidden,
     });
     expect(languageModel).not.toHaveBeenCalled();
     expect(modelCalled()).toBe(false);
   });
 
   it("is a 404 for a campaign that doesn't exist", async () => {
-    expect(await ask({ messages: [] }, ADMIN, MISSING_CAMPAIGN)).toMatchObject({
-      kind: "error",
+    expect(await reply(await ask({ messages: [] }, ADMIN, MISSING_CAMPAIGN))).toEqual({
       status: 404,
+      code: "noCampaign",
+      message: CHAT_REPLIES.noCampaign,
     });
   });
 
   it("says, as Libby, when no model is set up", async () => {
     script.model = false;
-    const result = await ask({ messages: [question("Hello?")] });
-    expect(result).toMatchObject({ kind: "error", status: 503 });
-    expect((result as { message: string }).message).toMatch(/^Libby can't answer questions yet/);
+    expect(await reply(await ask({ messages: [question("Hello?")] }))).toEqual({
+      status: 503,
+      code: "noModel",
+      message: CHAT_REPLIES.noModel,
+    });
+    expect(modelCalled()).toBe(false);
   });
 });
 
@@ -333,11 +347,28 @@ describe("POST /campaigns/[id]/chat: tools stay in the campaign", () => {
 });
 
 describe("POST /campaigns/[id]/chat: errors", () => {
-  it("reports a model failure in the stream without its details", async () => {
+  it("reports a model failure in the stream as Libby, without its details", async () => {
     script.error = new Error("401 invalid x-api-key sk-ant-secret-value");
     const streamed = await parts(await ask({ messages: [question("Hello?")] }));
     const failure = streamed.find((part) => part.type === "error");
-    expect(failure).toBeDefined();
+    expect(failure?.errorText).toBe(CHAT_REPLIES.unreachable);
+    expect(JSON.stringify(streamed)).not.toContain("sk-ant-secret-value");
+  });
+
+  it.each([
+    [429, CHAT_REPLIES.rateLimited],
+    [401, CHAT_REPLIES.refused],
+    [500, CHAT_REPLIES.unreachable],
+  ])("answers a provider's %i with Libby's reply", async (statusCode, expected) => {
+    script.error = new APICallError({
+      message: "provider said: key sk-ant-secret-value",
+      url: "https://example.test/v1/messages",
+      requestBodyValues: { apiKey: "sk-ant-secret-value" },
+      statusCode,
+      isRetryable: false,
+    });
+    const streamed = await parts(await ask({ messages: [question("Hello?")] }));
+    expect(streamed.find((part) => part.type === "error")?.errorText).toBe(expected);
     expect(JSON.stringify(streamed)).not.toContain("sk-ant-secret-value");
   });
 
@@ -345,7 +376,9 @@ describe("POST /campaigns/[id]/chat: errors", () => {
     vi.mocked(db.proposeWorldEdit).mockRejectedValueOnce(new Error("database is down"));
     script.steps = [callTool("proposeChanges", edit), answer("Libby couldn't hold that change.")];
     const streamed = await parts(await ask({ messages: [question("Fix it")] }));
-    expect(streamed.some((part) => part.type === "tool-output-error")).toBe(true);
+    const failed = streamed.find((part) => part.type === "tool-output-error");
+    expect(failed?.errorText).toBe("An error occurred.");
+    expect(JSON.stringify(streamed)).not.toContain("database is down");
     expect(db.applyWorldEditProposal).not.toHaveBeenCalled();
   });
 });

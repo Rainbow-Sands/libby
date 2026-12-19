@@ -136,6 +136,10 @@ write access to that bucket.
   Each request carries the page the person is on, so "this page" resolves.
   The prompt, tools and campaign loading live in `@rainbot/worker/chat`,
   shared with the Discord bot; the route checks access and streams.
+  Failures reach the pane only as Libby's own replies (`CHAT_REPLIES`): the
+  route answers `{ code, message }` before streaming and a reply's text in a
+  stream error, and the pane shows `chatReplyForError`, whose fallback covers
+  anything else. Raw provider errors only go to the server log.
   Its tools read pages, session notes and transcripts, and `proposeChanges`
   previews a world edit without writing it, holding the edit server-side as a
   proposal for the person who asked (`proposeWorldEdit`). `WorldEditCard`
