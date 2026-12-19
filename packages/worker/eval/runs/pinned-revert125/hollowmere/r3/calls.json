@@ -1,0 +1,27 @@
+{
+  "errors": [],
+  "calls": [
+    {
+      "stage": "world",
+      "seconds": 545,
+      "finishReason": "stop",
+      "inputTokens": 9892,
+      "outputTokens": 18989,
+      "error": null
+    },
+    {
+      "stage": "links",
+      "seconds": 160.6,
+      "finishReason": "stop",
+      "inputTokens": 2882,
+      "outputTokens": 7837,
+      "error": null
+    }
+  ],
+  "rawFailures": {},
+  "pinned": [
+    "ledger",
+    "recap",
+    "title"
+  ]
+}

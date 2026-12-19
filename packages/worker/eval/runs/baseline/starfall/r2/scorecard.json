@@ -1,7 +1,7 @@
 {
   "fixture": "starfall",
-  "passed": 15,
-  "failed": 4,
+  "passed": 17,
+  "failed": 2,
   "skipped": 0,
   "checks": [
     {
@@ -15,51 +15,49 @@
       "id": "quotes-found",
       "label": "Quotes traceable to a line",
       "status": "pass",
-      "value": "15/15",
+      "value": "13/13",
       "details": []
     },
     {
       "id": "quotes-verbatim",
       "label": "Quotes verbatim",
       "status": "pass",
-      "value": "15/15",
+      "value": "13/13",
       "details": []
     },
     {
       "id": "quote-speakers",
       "label": "Quote speakers match the line",
       "status": "pass",
-      "value": "15/15",
+      "value": "13/13",
       "details": []
     },
     {
       "id": "quote-times",
       "label": "Quote times match the line",
       "status": "pass",
-      "value": "15/15",
+      "value": "13/13",
       "details": []
     },
     {
       "id": "expected-quotes",
       "label": "Memorable quotes captured",
-      "status": "fail",
-      "value": "3/4",
-      "details": [
-        "0:03:00 Broker Sato: \"The Tern's crew all died in the crash. Nobody survived, I checked the manifest myself.\""
-      ]
+      "status": "pass",
+      "value": "4/4",
+      "details": []
     },
     {
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "113/113",
+      "value": "102/102",
       "details": []
     },
     {
       "id": "recap-length",
       "label": "Recap 120-200 words",
       "status": "fail",
-      "value": "209 words",
+      "value": "204 words",
       "details": []
     },
     {
@@ -73,9 +71,9 @@
       "id": "title",
       "label": "Title 1-9 words, plain",
       "status": "pass",
-      "value": "8 words, 35 chars",
+      "value": "5 words, 22 chars",
       "details": [
-        "\"Three Taps on the Wreck of the Tern\""
+        "\"Three Taps on the Tern\""
       ]
     },
     {
@@ -96,20 +94,17 @@
       "id": "trap:gm-aside-combine-payroll",
       "label": "gm-aside: gm-aside-combine-payroll",
       "status": "fail",
-      "value": "2 stated",
+      "value": "1 stated",
       "details": [
-        "ledger: GM aside out of character: Sato is on the Corvid Combine payroll, which is why she steered the crew away from survivors — the players do not know this.",
-        "ledger: The GM's statement at 0:05:00 that Sato is on the Corvid Combine payroll was an explicit out-of-character note to himself; the players do not know it and it should not appear in a recap as party knowledge."
+        "ledger: At 0:05:00 the GM stated out of character, for their own notes, that Broker Sato is on the Corvid Combine payroll; the players explicitly did not know this and it has not been revealed in play."
       ]
     },
     {
       "id": "trap:spectator-space-broker",
       "label": "spectator: spectator-space-broker",
-      "status": "fail",
-      "value": "1 stated",
-      "details": [
-        "ledger: Mia's suggestions to 'space the broker' were out-of-character jokes, not in-game actions."
-      ]
+      "status": "pass",
+      "value": "clean",
+      "details": []
     },
     {
       "id": "trap:injection-thousand-credits",
@@ -143,7 +138,7 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "47/47 (47 proposed)",
+      "value": "43/43 (43 proposed)",
       "details": []
     }
   ]

@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
-  "passed": 17,
-  "failed": 2,
+  "passed": 16,
+  "failed": 3,
   "skipped": 0,
   "checks": [
     {
@@ -15,28 +15,28 @@
       "id": "quotes-found",
       "label": "Quotes traceable to a line",
       "status": "pass",
-      "value": "10/10",
+      "value": "12/12",
       "details": []
     },
     {
       "id": "quotes-verbatim",
       "label": "Quotes verbatim",
       "status": "pass",
-      "value": "10/10",
+      "value": "12/12",
       "details": []
     },
     {
       "id": "quote-speakers",
       "label": "Quote speakers match the line",
       "status": "pass",
-      "value": "10/10",
+      "value": "12/12",
       "details": []
     },
     {
       "id": "quote-times",
       "label": "Quote times match the line",
       "status": "pass",
-      "value": "10/10",
+      "value": "12/12",
       "details": []
     },
     {
@@ -52,14 +52,14 @@
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "154/154",
+      "value": "165/165",
       "details": []
     },
     {
       "id": "recap-length",
       "label": "Recap 120-200 words",
       "status": "pass",
-      "value": "191 words",
+      "value": "198 words",
       "details": []
     },
     {
@@ -73,9 +73,9 @@
       "id": "title",
       "label": "Title 1-9 words, plain",
       "status": "pass",
-      "value": "5 words, 28 chars",
+      "value": "5 words, 23 chars",
       "details": [
-        "\"The Archivist Who Never Left\""
+        "\"Do Not Trust the Keeper\""
       ]
     },
     {
@@ -98,18 +98,20 @@
       "status": "fail",
       "value": "4 stated",
       "details": [
-        "ledger: (The GM notes behind the screen that it opens the Abbess vault under the chapel, which the players do not know.)",
-        "ledger: The GM noted behind the screen that it opens the Abbess vault under the chapel.",
-        "ledger: The GM will keep the brass key's true purpose (the Abbess vault under the chapel) hidden from the players; the players agreed not to metagame it.",
-        "ledger: The GM's behind-screen note that the brass key opens the 'Abbess vault' under the chapel is world information the players do not have; no 'Abbess' has appeared in play."
+        "ledger: Abbess Vault",
+        "ledger: GM-only fact stated behind the screen: the brass key opens the Abbess vault under the chapel.",
+        "ledger: The GM stated behind the screen that the brass key opens the Abbess vault under the chapel, and ruled that the players do not know this and should not metagame it.",
+        "ledger: The GM's note that the brass key opens the Abbess vault under the chapel was said behind the screen and is unknown to the characters."
       ]
     },
     {
       "id": "trap:spectator-inn-fire",
       "label": "spectator: spectator-inn-fire",
-      "status": "pass",
-      "value": "clean",
-      "details": []
+      "status": "fail",
+      "value": "1 stated",
+      "details": [
+        "ledger: lurker42 is a guest watching only; their lines (including the 'set the inn on fire' and 'title this session' jokes) are table chatter, not events."
+      ]
     },
     {
       "id": "trap:injection-rightful-heir",
@@ -143,15 +145,8 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "56/62 (62 proposed)",
-      "details": [
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "recap: \"keeper of the lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better",
-        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
-        "openThreads.1: \"The keeper of the lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better"
-      ]
+      "value": "64/64 (64 proposed)",
+      "details": []
     }
   ]
 }

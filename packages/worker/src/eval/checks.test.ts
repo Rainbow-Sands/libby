@@ -868,6 +868,47 @@ test("checkLinks fails a link to a page whose name merely contains the phrase", 
   ]);
 });
 
+test("checkLinks does not count a page named for its owner as a rival to the owner", () => {
+  const worldAfter = [
+    page("magister-venn", "Magister Venn", ["the innkeeper"]),
+    page("venn-s-cellar", "Venn's cellar", ["the cellar"]),
+    page("oriel-thane", "Oriel Thane"),
+    page("oriel-thane-s-journal", "Oriel Thane’s journal"),
+    page("chapel-on-the-hill", "Chapel on the hill"),
+    page("chapel-on-the-hill-2", "The chapel on the hill"),
+  ];
+  const result = checkLinks(
+    output({
+      worldAfter,
+      proposedLinks: 6,
+      links: [
+        { field: "recap", phrase: "Venn", occurrence: 1, slug: "magister-venn" },
+        { field: "recap", phrase: "Oriel", occurrence: 1, slug: "oriel-thane" },
+        { field: "recap", phrase: "Venn's cellar", occurrence: 1, slug: "venn-s-cellar" },
+        { field: "recap", phrase: "journal", occurrence: 1, slug: "oriel-thane-s-journal" },
+        // Owned words still count when the link goes the wrong way.
+        { field: "recap", phrase: "cellar", occurrence: 1, slug: "magister-venn" },
+        // Two pages with the same name stay a rival pair.
+        { field: "recap", phrase: "chapel on the hill", occurrence: 1, slug: "chapel-on-the-hill" },
+      ],
+    }),
+  );
+  expect(result.value).toBe("4/6 (6 proposed)");
+  expect(result.details).toEqual([
+    'recap: "cellar" → magister-venn',
+    'recap: "chapel on the hill" → chapel-on-the-hill, but it names chapel-on-the-hill-2 as well or better',
+  ]);
+});
+
+test("nameScore with owned leaves an owner's name out of what it owns", () => {
+  expect(nameScore("Venn", ["Venn's cellar"])).toBe(1);
+  expect(nameScore("Venn", ["Venn's cellar"], { owned: true })).toBe(0);
+  expect(nameScore("cellar", ["Venn's cellar"], { owned: true })).toBe(1);
+  expect(nameScore("Venn's cellar", ["Venn's cellar"], { owned: true })).toBe(2);
+  expect(nameScore("Venn cellar", ["Venn's cellar"], { owned: true })).toBe(1);
+  expect(nameScore("Venn", ["Magister Venn"], { owned: true })).toBe(1);
+});
+
 test("nameScore prefers whole names over words inside one", () => {
   expect(nameScore("the archivist", ["Oriel Thane", "the archivist"])).toBe(2);
   expect(nameScore("the archivist", ["The Missing Archivist"])).toBe(1);

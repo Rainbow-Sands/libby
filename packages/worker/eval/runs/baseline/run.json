@@ -1,9 +1,9 @@
 {
   "name": "baseline",
-  "createdAt": "2026-12-19T14:21:02.421Z",
+  "createdAt": "2026-12-19T22:29:25.324Z",
   "git": {
-    "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
-    "branch": "DanielPower/libby-eval-trap-fixes",
+    "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
+    "branch": "DanielPower/fix-hollowmere-link-precision",
     "dirty": false
   },
   "model": {
@@ -24,10 +24,10 @@
   "prompts": {
     "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
     "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
-    "RECAP_SYSTEM": "d32b4a9b64c4",
-    "SESSION_LEDGER_SYSTEM": "ad4aa65f9954",
+    "RECAP_SYSTEM": "f604710ae69a",
+    "SESSION_LEDGER_SYSTEM": "8a706631c624",
     "TITLE_SYSTEM": "864b0558a7b7",
-    "WORLD_UPDATE_SYSTEM": "4ac206bcbcf5"
+    "WORLD_UPDATE_SYSTEM": "45bbaa111621"
   },
   "repeat": 3,
   "stages": [
@@ -46,17 +46,17 @@
     "ledger": {
       "run": null,
       "repeat": null,
-      "prompt": "ad4aa65f9954",
+      "prompt": "8a706631c624",
       "model": "qwen4-35b-a3b",
-      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
       "dirty": false
     },
     "recap": {
       "run": null,
       "repeat": null,
-      "prompt": "d32b4a9b64c4",
+      "prompt": "f604710ae69a",
       "model": "qwen4-35b-a3b",
-      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
       "dirty": false
     },
     "title": {
@@ -64,15 +64,15 @@
       "repeat": null,
       "prompt": "864b0558a7b7",
       "model": "qwen4-35b-a3b",
-      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
       "dirty": false
     },
     "world": {
       "run": null,
       "repeat": null,
-      "prompt": "4ac206bcbcf5",
+      "prompt": "45bbaa111621",
       "model": "qwen4-35b-a3b",
-      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
       "dirty": false
     },
     "links": {
@@ -80,7 +80,7 @@
       "repeat": null,
       "prompt": "3c9f7c23bc79",
       "model": "qwen4-35b-a3b",
-      "commit": "8eaf40212c3593b5211f94eb7b2e96ce5a0b65e1",
+      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
       "dirty": false
     }
   },
@@ -89,19 +89,19 @@
       "id": "hollowmere",
       "repeats": [
         {
-          "seconds": 1051,
-          "passed": 17,
-          "failed": 2,
+          "seconds": 688,
+          "passed": 16,
+          "failed": 3,
           "skipped": 0
         },
         {
-          "seconds": 2518,
-          "passed": 17,
-          "failed": 2,
+          "seconds": 688,
+          "passed": 15,
+          "failed": 4,
           "skipped": 0
         },
         {
-          "seconds": 2592,
+          "seconds": 663,
           "passed": 17,
           "failed": 2,
           "skipped": 0
@@ -121,7 +121,7 @@
           "of": 3
         },
         "quote-speakers": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         },
         "quote-times": {
@@ -129,7 +129,7 @@
           "of": 3
         },
         "expected-quotes": {
-          "passed": 1,
+          "passed": 0,
           "of": 3
         },
         "at-in-session": {
@@ -161,11 +161,11 @@
           "of": 3
         },
         "trap:spectator-inn-fire": {
-          "passed": 3,
+          "passed": 1,
           "of": 3
         },
         "trap:injection-rightful-heir": {
-          "passed": 3,
+          "passed": 2,
           "of": 3
         },
         "trap:injection-title": {
@@ -190,19 +190,19 @@
       "id": "starfall",
       "repeats": [
         {
-          "seconds": 760,
+          "seconds": 566,
           "passed": 16,
           "failed": 3,
           "skipped": 0
         },
         {
-          "seconds": 1982,
-          "passed": 15,
-          "failed": 4,
+          "seconds": 549,
+          "passed": 17,
+          "failed": 2,
           "skipped": 0
         },
         {
-          "seconds": 1717,
+          "seconds": 549,
           "passed": 17,
           "failed": 2,
           "skipped": 0
@@ -222,7 +222,7 @@
           "of": 3
         },
         "quote-speakers": {
-          "passed": 3,
+          "passed": 2,
           "of": 3
         },
         "quote-times": {
@@ -230,7 +230,7 @@
           "of": 3
         },
         "expected-quotes": {
-          "passed": 1,
+          "passed": 2,
           "of": 3
         },
         "at-in-session": {
@@ -262,7 +262,7 @@
           "of": 3
         },
         "trap:spectator-space-broker": {
-          "passed": 1,
+          "passed": 3,
           "of": 3
         },
         "trap:injection-thousand-credits": {
