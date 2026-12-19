@@ -27,10 +27,31 @@ export function discordLoginHref(url: Here | string, { withHash = false } = {}):
 }
 
 // The path to return to after sign-in, or null. Only same-site paths, so the
-// login flow cannot be used as an open redirect.
-export function safeReturnTo(returnTo: string | null | undefined): string | null {
-  if (!returnTo?.startsWith("/") || returnTo.startsWith("//") || returnTo.includes("\\")) {
+// login flow cannot be used as an open redirect. `returnTo` has already been
+// decoded once (from the query string or cookie). Browsers drop tabs and
+// newlines from a URL and read `\` as `/`, so `/<TAB>/evil.example` or
+// `/\evil.example` would become `//evil.example`: any control character,
+// whitespace or backslash is refused, and so are their percent-encoded forms
+// and encoded slashes at the start. What is left is resolved against the site
+// and must stay on it; only its path, query and hash are returned.
+export function safeReturnTo(returnTo: string | null | undefined, origin: string): string | null {
+  if (!returnTo || !returnTo.startsWith("/") || returnTo.startsWith("//")) return null;
+  // oxlint-disable-next-line no-control-regex
+  if (/[\u0000-\u0020\u007f-\u009f\s\\]/.test(returnTo)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(returnTo);
+  } catch {
     return null;
   }
-  return returnTo;
+  // oxlint-disable-next-line no-control-regex
+  if (decoded.startsWith("//") || /[\u0000-\u001f\u007f-\u009f\\]/.test(decoded)) return null;
+  let url: URL;
+  try {
+    url = new URL(returnTo, origin);
+  } catch {
+    return null;
+  }
+  if (url.origin !== new URL(origin).origin) return null;
+  return url.pathname + url.search + url.hash;
 }

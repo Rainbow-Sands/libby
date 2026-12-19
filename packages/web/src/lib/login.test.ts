@@ -19,12 +19,44 @@ describe("login links", () => {
 });
 
 describe("safeReturnTo", () => {
-  test.each(["/", "/campaigns/1?tab=record#at-12"])("keeps %j", (path) =>
-    expect(safeReturnTo(path)).toBe(path),
-  );
+  const origin = "https://libby.example";
 
-  test.each([null, undefined, "", "https://evil.example", "//evil.example", "/\\evil.example"])(
-    "refuses %j",
-    (path) => expect(safeReturnTo(path)).toBeNull(),
-  );
+  test.each([
+    ["/", "/"],
+    ["/campaigns/1?tab=record#at-12", "/campaigns/1?tab=record#at-12"],
+    ["/campaigns/1/world?q=a%20b", "/campaigns/1/world?q=a%20b"],
+    ["/campaigns/../admin", "/admin"],
+  ])("keeps %j as %j", (path, expected) => expect(safeReturnTo(path, origin)).toBe(expected));
+
+  test.each([
+    null,
+    undefined,
+    "",
+    "campaigns/1",
+    // Browsers drop tabs and newlines, which would leave //evil.example.
+    "/\t/evil.example",
+    "/\n/evil.example",
+    "/\r/evil.example",
+    "/ /evil.example",
+    "/\u0000/evil.example",
+    "/%09/evil.example",
+    "/%0A/evil.example",
+    "/%0D/evil.example",
+    // Slashes and backslashes, plain and encoded.
+    "//evil.example",
+    "///evil.example",
+    "/\\evil.example",
+    "\\/evil.example",
+    "/%2F/evil.example",
+    "/%2f/evil.example",
+    "%2F%2Fevil.example",
+    "/%5Cevil.example",
+    "/%5cevil.example",
+    "/%",
+    // Not paths at all.
+    "https://evil.example",
+    "http://libby.example/campaigns",
+    "javascript:alert(1)",
+    "/javascript:alert(1)\n",
+  ])("refuses %j", (path) => expect(safeReturnTo(path, origin)).toBeNull());
 });

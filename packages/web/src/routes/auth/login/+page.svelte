@@ -13,8 +13,8 @@
   <h1>Libby needs to know who you are</h1>
   <TaperedRule />
   <p>
-    Log in with Discord to {data.returnTo ? "carry on where you were" : "see your campaigns"}. If you
-    were logged in before, your login has run out.
+    Libby needs you to log in with Discord, or log in again, to
+    {data.returnTo ? "carry on where you were" : "see your campaigns"}.
   </p>
   <p class="actions">
     <a class="btn" href={discordLoginHref(data.returnTo ?? "/")}>Log in with Discord</a>

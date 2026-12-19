@@ -16,7 +16,7 @@ export const GET: RequestHandler = ({ url, cookies }) => {
     maxAge: 600,
   });
 
-  const returnTo = safeReturnTo(url.searchParams.get("returnTo"));
+  const returnTo = safeReturnTo(url.searchParams.get("returnTo"), url.origin);
   if (returnTo) {
     cookies.set("oauth_return", returnTo, {
       path: "/",
