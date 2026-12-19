@@ -22,6 +22,8 @@ export type AdminRoleSource = ValueOf<typeof ADMIN_ROLE_SOURCES>;
 
 export const SESSION_STATUSES = [
   "recording",
+  // A single room recording waiting for its speakers to be found.
+  "detecting",
   "closing",
   "transcribing",
   "summarizing",
@@ -41,6 +43,7 @@ export type ProcessingRunKind = ValueOf<typeof PROCESSING_RUN_KINDS>;
 
 export const PROCESSING_RUN_STATUSES = [
   "recording",
+  "detecting",
   "transcribing",
   "aggregating",
   "summarizing",
@@ -50,6 +53,12 @@ export const PROCESSING_RUN_STATUSES = [
   "failed",
 ] as const;
 export type ProcessingRunStatus = ValueOf<typeof PROCESSING_RUN_STATUSES>;
+
+// discord: the bot recorded one clip per voice activation. tracks: uploaded
+// files, one per speaker. room: one uploaded recording of the whole table,
+// split by speaker detection.
+export const SESSION_SOURCES = ["discord", "tracks", "room"] as const;
+export type SessionSource = ValueOf<typeof SESSION_SOURCES>;
 
 export const NOTIFICATION_STATUSES = ["pending", "completed", "failed"] as const;
 export type NotificationStatus = ValueOf<typeof NOTIFICATION_STATUSES>;
@@ -67,7 +76,7 @@ export type WorldUpdateStatus = ValueOf<typeof WORLD_UPDATE_STATUSES>;
 
 // Why work is paused rather than retried. The settings reasons wait until an
 // admin fixes the AI settings: no model is set for its job, the transcription
-// model cannot transcribe audio (or does not exist), or the transcription
+// (or speaker detection) model cannot do that job (or does not exist), or its
 // provider refuses Libby's key. The unreachable reasons wait out an outage of
 // the provider (see ai_outages). The busy reasons wait out a provider that
 // keeps answering 429 Too Many Requests (see ai_busy_providers). Either way
@@ -77,9 +86,20 @@ export const AI_SETTINGS_WAIT_REASONS = [
   "transcription_unsupported",
   "transcription_refused",
   "recaps_no_model",
+  "diarization_no_model",
+  "diarization_unsupported",
+  "diarization_refused",
 ] as const;
-export const AI_OUTAGE_WAIT_REASONS = ["transcription_unreachable", "recaps_unreachable"] as const;
-export const AI_BUSY_WAIT_REASONS = ["transcription_busy", "recaps_busy"] as const;
+export const AI_OUTAGE_WAIT_REASONS = [
+  "transcription_unreachable",
+  "recaps_unreachable",
+  "diarization_unreachable",
+] as const;
+export const AI_BUSY_WAIT_REASONS = [
+  "transcription_busy",
+  "recaps_busy",
+  "diarization_busy",
+] as const;
 export const AI_WAIT_REASONS = [
   ...AI_SETTINGS_WAIT_REASONS,
   ...AI_OUTAGE_WAIT_REASONS,
@@ -109,7 +129,16 @@ export type AiProviderKind = ValueOf<typeof AI_PROVIDER_KINDS>;
 
 // The jobs Libby picks a model for. "recaps" covers every post-session
 // language-model step (ledger, recap, title, world update, recap links).
-export const AI_JOBS = ["recaps", "chat", "transcription"] as const;
+// "diarization" finds who spoke when in a single-microphone upload, and the
+// optional "speaker_embedding" turns a voice into a vector so Who's who can
+// recognise a member from earlier sessions.
+export const AI_JOBS = [
+  "recaps",
+  "chat",
+  "transcription",
+  "diarization",
+  "speaker_embedding",
+] as const;
 export type AiJob = ValueOf<typeof AI_JOBS>;
 
 export const AI_REASONING_EFFORTS = [

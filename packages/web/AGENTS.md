@@ -71,6 +71,17 @@ for workspace-wide conventions.
   to Discord. The callback returns to that path (same-site paths only). Login
   links built in the browser pass `page.url`, so `#at-…` anchors survive
   sign-in.
+- `campaigns/[id]/ingest` — "Upload a session", open to any campaign member.
+  "One recording of the table" streams the file as the raw body of a POST to
+  `ingest/recording` (XHR, for the progress bar) straight into the audio
+  bucket, with the date played and a hint of how many people talk. "A file
+  per player" is the multipart Craig form.
+- `campaigns/[id]/sessions/[sessionId]/speakers` — Who's who for a room
+  upload: each detected voice with its talk time, samples (served from the
+  artifact bucket by `speakers/[segmentId]`, only for sample clips) and a
+  quote; any member names it as a member, a guest, or not part of the game.
+  The session page shows a room upload's steps from `getRoomProgress`,
+  streamed as the `progress` event of `transcript/events`.
 - `src/hooks.server.ts` — session cookie verification + theme injection.
 - `src/lib/server/` — `env.ts`, `session.ts` (HMAC cookie), `discord.ts` (OAuth).
 - Wall-clock times go through `src/lib/dates.ts` (`formatDate` with a

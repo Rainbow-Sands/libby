@@ -35,6 +35,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     getCampaignCast: vi.fn(async () => [
       { userId: "player", username: "player", characterName: "Bramble" },
     ]),
+    getRoomProgress: vi.fn(async () => null),
     getSessionProgress: vi.fn(async () =>
       live.status
         ? { status: live.status, waitingFor: live.waitingFor, regeneration: live.regeneration }

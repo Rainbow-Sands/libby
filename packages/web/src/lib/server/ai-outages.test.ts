@@ -109,4 +109,16 @@ describe("describeAiOutages", () => {
 
     expect(view?.held).toEqual([]);
   });
+
+  it("counts uploads held for speaker detection under their own job", () => {
+    const [view] = describeAiOutages(
+      [outage(GPU)],
+      [assign("diarization", GPU), assign("recaps", GPU)],
+      [wait("diarization_unreachable"), wait("recaps_unreachable")],
+    );
+    expect(view!.held).toEqual([
+      { job: "recaps", sessions: 1 },
+      { job: "diarization", sessions: 1 },
+    ]);
+  });
 });

@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, notInArray, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
-import type { AiWaitReason } from "./domain.ts";
+import type { AiWaitReason, ProcessingRunStatus } from "./domain.ts";
 import { processingRuns } from "./schema.ts";
 
 // "began" when this call started the wait, "continued" when the run was
@@ -10,12 +10,14 @@ export type WaitResult = "began" | "continued" | null;
 // Records that an unfinished run is paused until an admin fixes the AI
 // settings, keeping when it started waiting and the provider's details in
 // `error`. Whether this call began the wait is read from the same statement,
-// so of many clips waiting at once only one reports it.
+// so of many clips waiting at once only one reports it. With `onlyAt`, only a
+// run still at that stage waits.
 export async function markProcessingRunWaiting(
   tx: DatabaseTransaction | typeof db,
   runId: string,
   reason: AiWaitReason,
   message: string,
+  onlyAt?: ProcessingRunStatus,
 ): Promise<WaitResult> {
   const now = new Date();
   const [row] = await tx
@@ -26,7 +28,14 @@ export async function markProcessingRunWaiting(
       error: message,
       updatedAt: now,
     })
-    .where(and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])))
+    .where(
+      and(
+        eq(processingRuns.id, runId),
+        onlyAt
+          ? eq(processingRuns.status, onlyAt)
+          : notInArray(processingRuns.status, ["done", "failed"]),
+      ),
+    )
     .returning({ since: processingRuns.waitingSince });
   if (!row) return null;
   return row.since?.getTime() === now.getTime() ? "began" : "continued";

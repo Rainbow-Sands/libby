@@ -19,6 +19,10 @@
     recaps: "Libby holds recaps and world updates until you pick one, then carries on.",
     chat: "Ask Libby can't answer until you pick one.",
     transcription: "Libby keeps every voice clip and transcribes them once you pick one.",
+    diarization:
+      "Libby holds one-microphone uploads until you pick one, then works out who is speaking.",
+    speaker_embedding:
+      "This one is optional: without it, members name every voice in Who's who themselves.",
   };
 
   function checked(value: Date, timeZone: string | undefined): string {

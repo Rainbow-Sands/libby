@@ -2,7 +2,7 @@ import type { AiAssignment, AiOutageSummary, AiSettingsWait } from "@rainbot/db"
 
 // The work an outage holds. Ask Libby is not held: it answers that it can't
 // reach the provider.
-export type HeldJob = "transcription" | "recaps";
+export type HeldJob = "transcription" | "recaps" | "diarization";
 
 export type NextCheck =
   // A probe found the provider answering; held work is sending its own
@@ -26,11 +26,13 @@ export interface AiOutageView {
   held: { job: HeldJob; sessions: number }[];
 }
 
-const HELD_JOBS: readonly HeldJob[] = ["transcription", "recaps"];
+const HELD_JOBS: readonly HeldJob[] = ["transcription", "recaps", "diarization"];
 
 function heldJob(wait: AiSettingsWait): HeldJob | null {
   if (wait.cause !== "outage") return null;
-  return wait.reason === "transcription_unreachable" ? "transcription" : "recaps";
+  if (wait.reason === "transcription_unreachable") return "transcription";
+  if (wait.reason === "diarization_unreachable") return "diarization";
+  return "recaps";
 }
 
 // Which provider a campaign's job goes to: its override, else the default.

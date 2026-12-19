@@ -435,6 +435,16 @@ export async function deleteSession(
           union all
           select 'artifact', bucket, object_key
           from session_artifacts where session_id = ${sessionId}
+          union all
+          -- A room upload's whole recording, and its Who's who samples
+          -- (speakerSampleObjectKey; its ids need no URL encoding).
+          select 'audio', null, recording_object_key
+          from sessions where id = ${sessionId} and recording_object_key is not null
+          union all
+          select 'artifact', null,
+            'campaigns/' || ${campaignId} || '/sessions/' || ${sessionId} || '/speakers/' || sample || '.ogg'
+          from session_speakers, jsonb_array_elements_text(samples) as sample
+          where session_id = ${sessionId}
         ),
         edits as (
           update world_edits e

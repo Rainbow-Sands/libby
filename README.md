@@ -20,7 +20,7 @@ generated session artifacts.
 
 - Node.js 24
 - pnpm
-- ffmpeg (for the Discord bot)
+- ffmpeg (for the Discord bot and the worker)
 - PostgreSQL
 - S3-compatible object storage
 - A transcription server with the OpenAI audio API (whisper.cpp, optionally behind llama-swap)
@@ -333,6 +333,49 @@ notice saying why:
 A session that fails says Libby couldn't finish it. Only admins can retry
 failed work, from the session page's manage menu; members get no retry
 button.
+
+## Single-microphone uploads
+
+Members can upload one recording of the whole table on **Upload a session**.
+The worker converts it to 16 kHz mono WAV and sends it to the **Speaker
+detection** model picked under Admin › AI providers, which says who spoke
+when. Each turn is then transcribed with the transcription model, and members
+name each voice on the session's **Who's who** page before the recap is
+written. Everything runs on your own servers; no third-party account is
+needed.
+
+Speaker detection is served by
+[audio.cpp](https://github.com/0xShug0/audio.cpp)'s `audiocpp_server`, usually
+behind llama-swap. A tested model is `audio-cpp/Nemotron-3-Diarization-GGUF`
+(NVIDIA Sortformer, up to eight speakers, OpenMDW licence), set up in audio.cpp
+with `"task": "diar"`. To use it, pick it in Admin › AI providers:
+
+| Setting                   | Value                                                                              |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| Provider                  | your llama-swap provider (OpenAI-compatible), base URL `http://llama-swap:8080/v1` |
+| Speaker detection › model | the model's name in llama-swap, such as `nemotron-3-diar`                          |
+
+The same provider that serves Whisper works; nothing else needs setting.
+Libby posts the WAV to audio.cpp's batch route,
+`<base URL>/batches/transcriptions`. llama-swap only routes the OpenAI routes
+itself, so behind its `/v1` Libby goes through its passthrough,
+`/upstream/<model>/v1/batches/transcriptions`. A provider whose base URL
+already points at one model, such as
+`http://llama-swap:8080/upstream/nemotron-3-diar/v1`, or at audio.cpp directly,
+works too. Last, Libby tries `<base URL>/audio/transcriptions`, for servers
+that answer with OpenAI's `diarized_json`. Where two people talk at once, the
+overlap goes to whichever of them has the longer turn, so nothing is
+transcribed twice. Until a model is picked, uploads wait with an "On hold"
+notice and carry on once one is.
+
+**Voice memory** is optional. Pick a **Voice memory** model and Libby embeds
+each detected voice, so Who's who suggests the member whose voice it matched
+in the campaign's earlier sessions. It uses audio.cpp's speaker task on
+`/v1/tasks/run` (llama-swap serves it at `/audioapi/v1/tasks/run`; both are
+tried). ReDimNet2+ (`suprim/redimnet2-plus-onnx`, Apache-2.0, ungated) works
+well: convert it with audio.cpp's `tools/gguf/speaker_encoders_convert.py
+redimnet` and serve it with `"task": "spk"`. Without it, voices are matched
+by hand.
 
 ## Evaluating recaps
 

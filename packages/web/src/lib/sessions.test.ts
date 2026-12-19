@@ -15,6 +15,26 @@ import {
   worldRetryBlockedMessage,
 } from "./sessions.ts";
 
+describe("speaker detection holds", () => {
+  it("says why Libby can't tell the voices apart yet, in her voice", () => {
+    expect(sessionWaitNotice("diarization_no_model", "detecting")).toBe(
+      "Libby can't tell the voices in this recording apart yet: no speaker detection model is set up. Libby will pick it back up as soon as one is.",
+    );
+    expect(sessionWaitNotice("diarization_unreachable", "detecting")).toMatch(
+      /^Libby can't reach the speaker detection service right now\./,
+    );
+  });
+
+  it("shows a held upload as on hold, with a transcript note that fits", () => {
+    const input = { status: "detecting" as const, waitingFor: "diarization_no_model" as const };
+    expect(sessionState(input)).toMatchObject({ phase: "on_hold", label: "On hold" });
+    expect(transcriptNote(input, false)).toEqual({
+      text: "Libby adds the transcript here once she has worked out who is speaking.",
+      listening: false,
+    });
+  });
+});
+
 describe("sessionWaitNotice", () => {
   it("says what Libby is waiting for and that Libby carries on by itself", () => {
     expect(sessionWaitNotice("transcription_no_model", "transcribing")).toBe(
@@ -45,6 +65,9 @@ describe("sessionWaitNotice", () => {
     );
     expect(sessionWaitNotice("transcription_busy", "transcribing")).toBe(
       "Libby's transcription service is busy right now. She'll pick this back up as soon as it's free.",
+    );
+    expect(sessionWaitNotice("diarization_busy", "detecting")).toBe(
+      "Libby's speaker detection service is busy right now. She'll pick this back up as soon as it's free.",
     );
   });
 
@@ -110,6 +133,11 @@ describe("sessionProgressNote", () => {
       expect(sessionProgressNote(status)).toMatch(/^The session has ended\. /);
     }
     expect(sessionProgressNote("summarizing")).not.toMatch(/minutes/);
+  });
+
+  it("tells an uploaded table recording that its voices come first", () => {
+    expect(sessionProgressNote("detecting")).toMatch(/who is speaking/);
+    expect(sessionProgressNote("detecting")).toMatch(/name the voices/);
   });
 });
 

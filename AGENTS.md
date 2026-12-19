@@ -114,7 +114,9 @@ when adding a variable. The full table is in `README.md`.
 `.github/workflows/deploy.yml` matrix builds one image per package. `db-migrate`
 runs Drizzle and pg-boss migrations before application services start. External
 dependencies: PostgreSQL, S3-compatible object storage, whisper.cpp server, an optional
-local/cloud language model provider, and ffmpeg (in the discord image).
+local/cloud language model provider, and ffmpeg (in the discord and worker images).
+Speaker detection for single-microphone uploads is another AI job, served by
+the admin's provider (audio.cpp, usually behind llama-swap); see `README.md`.
 
 ## Cross-cutting conventions
 

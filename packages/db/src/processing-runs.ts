@@ -20,6 +20,7 @@ import {
   enqueueJob,
   enqueueJobs,
   enqueueMissingRunJobs,
+  enqueueMissingSpeakerDetectionJobs,
   startJobQueue,
   type AdvanceProcessingRunJob,
   type TranscribeSegmentJob,
@@ -541,6 +542,17 @@ export async function reconcilePendingJobs(): Promise<void> {
     await enqueueMissingRunJobs(
       tx,
       runnableRuns.map((run) => run.id),
+    );
+
+    // Room recordings still waiting for speaker detection.
+    const detectingRuns = await tx
+      .select({ id: processingRuns.id, sessionId: processingRuns.sessionId })
+      .from(processingRuns)
+      .innerJoin(sessions, eq(sessions.activeRunId, processingRuns.id))
+      .where(eq(processingRuns.status, "detecting"));
+    await enqueueMissingSpeakerDetectionJobs(
+      tx,
+      detectingRuns.map((run) => ({ sessionId: run.sessionId, runId: run.id })),
     );
 
     const transcribingRuns = await tx

@@ -61,6 +61,7 @@ export const RELEASE_ANSWER_SECONDS = 120;
 const BUSY_REASONS: Record<AiOutageWaitReason, AiBusyWaitReason> = {
   transcription_unreachable: "transcription_busy",
   recaps_unreachable: "recaps_busy",
+  diarization_unreachable: "diarization_busy",
 };
 
 export function busyReason(reason: AiOutageWaitReason): AiBusyWaitReason {

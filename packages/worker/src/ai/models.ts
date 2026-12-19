@@ -88,6 +88,8 @@ const DEFAULT_THINKING_BUDGETS: Record<AiJob, number> = {
   recaps: 8192,
   chat: 2048,
   transcription: 0,
+  diarization: 0,
+  speaker_embedding: 0,
 };
 
 function providerOptions(target: ResolvedAiModel): ProviderOptions | undefined {
@@ -124,8 +126,12 @@ export interface LanguageModelSettings {
 }
 
 export function languageModel(target: ResolvedAiModel): LanguageModelSettings {
-  if (target.job === "transcription") {
-    throw new Error("Transcription models are not language models");
+  if (
+    target.job === "transcription" ||
+    target.job === "diarization" ||
+    target.job === "speaker_embedding"
+  ) {
+    throw new Error("Audio models are not language models");
   }
   return {
     model: modelFactory(target.provider)(target.model),
@@ -143,6 +149,52 @@ export function transcriptionEndpoint(provider: AiProviderConnection): string {
     throw new Error(`Provider ${provider.name} can't transcribe audio`);
   }
   return `${baseURL}/audio/transcriptions`;
+}
+
+// Where speaker detection sends a recording, in the order they are tried
+// (a 404 or 405 moves on to the next):
+// 1. <base URL>/batches/transcriptions, audio.cpp's batch route, which
+//    answers a diarization model with speaker turns. This is the one to use
+//    with a base URL that already points at one model, such as llama-swap's
+//    http://llama-swap:8080/upstream/nemotron-3-diar/v1.
+// 2. The same route through llama-swap's passthrough for the model, when the
+//    base URL is llama-swap's own /v1. llama-swap routes only the OpenAI
+//    routes itself, and its OpenAI route refuses an answer with no text.
+// 3. <base URL>/audio/transcriptions, for OpenAI-style servers that answer
+//    with diarized_json, and audio.cpp's streaming diarization models.
+export function diarizationEndpoints(provider: AiProviderConnection, model: string): string[] {
+  const baseURL = providerBaseUrl(provider);
+  if (provider.kind === "anthropic" || !baseURL) {
+    throw new Error(`Provider ${provider.name} can't find speakers in audio`);
+  }
+  const endpoints = [`${baseURL}/batches/transcriptions`];
+  const url = new URL(baseURL);
+  const prefix = url.pathname.replace(/\/v1$/, "");
+  if (prefix !== url.pathname && !prefix.includes("/upstream/")) {
+    endpoints.push(
+      `${url.origin}${prefix}/upstream/${encodeURIComponent(model)}/v1/batches/transcriptions`,
+    );
+  }
+  endpoints.push(`${baseURL}/audio/transcriptions`);
+  return endpoints;
+}
+
+// What the outage probe asks when speaker detection can't reach its server.
+export function diarizationEndpoint(provider: AiProviderConnection): string {
+  return diarizationEndpoints(provider, "")[0]!;
+}
+
+// Where a voice goes to become a speaker embedding: audio.cpp's generic task
+// route. Served directly it is <base URL>/tasks/run; llama-swap serves it
+// under /audioapi beside its /v1, so both are tried, in that order.
+export function speakerEmbeddingEndpoints(provider: AiProviderConnection): string[] {
+  const baseURL = providerBaseUrl(provider);
+  if (provider.kind !== "openai-compatible" || !baseURL) return [];
+  const direct = `${baseURL}/tasks/run`;
+  const url = new URL(baseURL);
+  const prefix = url.pathname.replace(/\/v1$/, "");
+  if (prefix === url.pathname) return [direct];
+  return [direct, `${url.origin}${prefix}/audioapi/v1/tasks/run`];
 }
 
 // A short label for logs and errors, such as "Home GPU/qwen3.6-35b-a3b".

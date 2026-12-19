@@ -295,6 +295,13 @@
       "when": 1797653120774,
       "tag": "0041_ai_busy_providers",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797653829978,
+      "tag": "0042_room_recordings",
+      "breakpoints": true
     }
   ]
 }

@@ -23,6 +23,9 @@ import {
   exhaustProcessingRun,
   failProcessingRun,
   recordProcessingRunError,
+  failSpeakerDetection,
+  getSpeakerDetectionTarget,
+  waitSpeakerDetection,
   failSegmentTranscription,
   getProcessingRun,
   getTranscriptGaps,
@@ -44,6 +47,7 @@ import {
   type AdvanceProcessingRunJob,
   type AiWaitReason,
   type BackfillCampaignRecapsJob,
+  type DetectSpeakersJob,
   type LinkCampaignRecapsJob,
   type ProcessingRunData,
   type SessionArtifactKind,
@@ -63,6 +67,7 @@ import {
   loadTranscriptArtifact,
   sweepOrphanedObjects,
 } from "@rainbot/storage";
+import { detectSpeakers } from "./detect-speakers.ts";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
@@ -144,7 +149,9 @@ export const MODEL_WAIT_SECONDS = 60;
 export const PROVIDER_WAIT_SECONDS = 300;
 
 export function aiWaitSeconds(reason: AiWaitReason): number {
-  return reason === "transcription_no_model" || reason === "recaps_no_model"
+  return reason === "transcription_no_model" ||
+    reason === "recaps_no_model" ||
+    reason === "diarization_no_model"
     ? MODEL_WAIT_SECONDS
     : PROVIDER_WAIT_SECONDS;
 }
@@ -695,6 +702,53 @@ function abortPromise(signal: AbortSignal): Promise<void> {
   );
 }
 
+export const SPEAKER_DETECTION_EXHAUSTED = "Speaker detection exhausted its retry limit";
+
+// Finds a room recording's speakers. A failure retrying cannot fix fails the
+// run at once. Missing or wrong AI settings, and an unreachable provider,
+// hold the run (waiting_for) and look again later without spending attempts,
+// like a run stage; after the outage bound it fails. Anything else goes back
+// to pg-boss to retry.
+export async function detectSpeakersOne(
+  jobId: string,
+  job: DetectSpeakersJob,
+  signal?: AbortSignal,
+) {
+  try {
+    await detectSpeakers(job, signal);
+  } catch (error) {
+    const failure = asError(error);
+    if (failure instanceof UnrecoverableTaskError) {
+      console.error(`[speakers] session ${job.sessionId} failed:`, failure);
+      await failSpeakerDetection(job.sessionId, job.runId, failure.message);
+      return;
+    }
+    if (failure instanceof AiServiceUnavailableError) {
+      const hold = await holdForOutage(failure);
+      const target = await getSpeakerDetectionTarget(job.sessionId, job.runId);
+      if (target && heldTooLong(target.waitingSince, hold.outageSince)) {
+        await failSpeakerDetection(job.sessionId, job.runId, outageGaveUpMessage(failure));
+        return;
+      }
+      await waitSpeakerDetection(job, jobId, failure.reason, failure.message, hold.delaySeconds);
+      return;
+    }
+    if (failure instanceof AiConfigurationError) {
+      const wait = await waitSpeakerDetection(
+        job,
+        jobId,
+        failure.reason,
+        failure.message,
+        aiWaitSeconds(failure.reason),
+      );
+      // Said once when the wait begins; the checks after it stay quiet.
+      if (wait === "began") logAiWait(`session ${job.sessionId} speaker detection`, failure);
+      return;
+    }
+    throw failure;
+  }
+}
+
 // How long a shutdown lets running handlers finish before it releases them.
 // docker-compose.yml gives the worker 30 seconds before it is killed.
 export const SHUTDOWN_DRAIN_MS = 15_000;
@@ -753,6 +807,18 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
         await active.run(JOB_QUEUES.advanceProcessingRun, job, () => processRun(job.id, job.data));
     },
   );
+  // Speaker detection holds a whole recording in memory on the diarization
+  // server, so one at a time.
+  await boss.work<DetectSpeakersJob>(
+    JOB_QUEUES.detectSpeakers,
+    { localConcurrency: 1 },
+    async ([job]) => {
+      if (!job) return;
+      await active.run(JOB_QUEUES.detectSpeakers, job, () =>
+        detectSpeakersOne(job.id, job.data, job.signal),
+      );
+    },
+  );
   await boss.work<BackfillCampaignRecapsJob>(JOB_QUEUES.backfillCampaignRecaps, async ([job]) => {
     if (job)
       await active.run(JOB_QUEUES.backfillCampaignRecaps, job, () =>
@@ -779,6 +845,12 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
         job.data.segmentId,
         "Transcription exhausted its retry limit",
       ),
+    );
+  });
+  await boss.work<DetectSpeakersJob>(JOB_QUEUES.detectSpeakersDead, async ([job]) => {
+    if (!job) return;
+    await active.run(JOB_QUEUES.detectSpeakersDead, job, () =>
+      failSpeakerDetection(job.data.sessionId, job.data.runId, SPEAKER_DETECTION_EXHAUSTED),
     );
   });
   await boss.work<AdvanceProcessingRunJob>(JOB_QUEUES.advanceProcessingRunDead, async ([job]) => {

@@ -11,7 +11,14 @@ export const JOB_QUEUES = {
   backfillCampaignRecaps: "backfill-campaign-recaps",
   updateCampaignWorld: "update-campaign-world",
   linkCampaignRecaps: "link-campaign-recaps",
+  detectSpeakers: "detect-speakers",
+  detectSpeakersDead: "detect-speakers-dead",
 } as const;
+
+export interface DetectSpeakersJob {
+  sessionId: string;
+  runId: string;
+}
 
 export interface TranscribeSegmentJob {
   jobId: string;
@@ -117,6 +124,18 @@ const LINK_QUEUE_OPTIONS = {
   expireInSeconds: 15 * 60,
 } as const satisfies QueueDefinition;
 
+// Speaker detection reads a whole room recording, which can take a long time
+// on a long session, so it gets few attempts and a long expiry.
+const DETECT_SPEAKERS_QUEUE_OPTIONS = {
+  retryLimit: 2,
+  retryDelay: 60,
+  retryBackoff: true,
+  expireInSeconds: 12 * 60 * 60,
+  heartbeatSeconds: 60,
+  deadLetter: JOB_QUEUES.detectSpeakersDead,
+  notify: true,
+} as const satisfies QueueDefinition;
+
 type QueueDefinition = Omit<Queue, "name" | "policy" | "partition">;
 
 let boss: PgBoss | null = null;
@@ -137,6 +156,8 @@ async function ensureQueue(
 async function ensureQueues(instance: PgBoss): Promise<void> {
   await ensureQueue(instance, JOB_QUEUES.transcribeSegmentDead);
   await ensureQueue(instance, JOB_QUEUES.advanceProcessingRunDead);
+  await ensureQueue(instance, JOB_QUEUES.detectSpeakersDead);
+  await ensureQueue(instance, JOB_QUEUES.detectSpeakers, DETECT_SPEAKERS_QUEUE_OPTIONS, workerMode);
   await ensureQueue(
     instance,
     JOB_QUEUES.transcribeSegment,
@@ -238,6 +259,12 @@ export async function enqueueJob(
 ): Promise<void>;
 export async function enqueueJob(
   tx: DrizzleTransactionLike,
+  name: typeof JOB_QUEUES.detectSpeakers,
+  data: DetectSpeakersJob,
+  id: string,
+): Promise<void>;
+export async function enqueueJob(
+  tx: DrizzleTransactionLike,
   name: string,
   data: object,
   id: string,
@@ -265,6 +292,11 @@ export async function enqueueJobs(
   tx: DrizzleTransactionLike,
   name: typeof JOB_QUEUES.advanceProcessingRun,
   jobs: { id: string; data: AdvanceProcessingRunJob }[],
+): Promise<void>;
+export async function enqueueJobs(
+  tx: DrizzleTransactionLike,
+  name: typeof JOB_QUEUES.detectSpeakers,
+  jobs: { id: string; data: DetectSpeakersJob }[],
 ): Promise<void>;
 export async function enqueueJobs(
   tx: DrizzleTransactionLike,
@@ -360,6 +392,35 @@ export async function enqueueMissingRunJobs(
     { db },
   );
   return missing;
+}
+
+// Queues speaker detection for room recordings that have no live job, under
+// fresh ids: pg-boss keeps a finished job's row, so resending the first id
+// (the run id) would be skipped.
+export async function enqueueMissingSpeakerDetectionJobs(
+  tx: DrizzleTransactionLike,
+  runs: DetectSpeakersJob[],
+): Promise<string[]> {
+  if (runs.length === 0) return [];
+  const instance = await startJobQueue();
+  const db = fromDrizzle(tx, sql);
+  const result = await db.executeSql(
+    `SELECT DISTINCT data->>'runId' AS "runId"
+     FROM ${PG_BOSS_SCHEMA}.job
+     WHERE name = ANY($1::text[])
+       AND state < '${LIVE_JOB_STATE_BOUND}'
+       AND data->>'runId' = ANY($2::text[])`,
+    [[JOB_QUEUES.detectSpeakers, JOB_QUEUES.detectSpeakersDead], runs.map((run) => run.runId)],
+  );
+  const live = new Set((result.rows as { runId: string }[]).map((row) => row.runId));
+  const missing = runs.filter((run) => !live.has(run.runId));
+  if (missing.length === 0) return [];
+  await instance.insert(
+    JOB_QUEUES.detectSpeakers,
+    missing.map((run) => ({ id: randomUUID(), data: run })),
+    { db },
+  );
+  return missing.map((run) => run.runId);
 }
 
 export interface ActiveJob {

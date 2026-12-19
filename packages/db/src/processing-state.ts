@@ -101,6 +101,12 @@ export function waitingRunJobId(jobId: string): string {
   return derivedJobId(`processing-run-wait:${jobId}`);
 }
 
+// Speaker detection waiting for the AI settings or an outage is tried again
+// under a job id derived from the job that put it to wait, like a run.
+export function waitingSpeakerDetectionJobId(jobId: string): string {
+  return derivedJobId(`speaker-detection-wait:${jobId}`);
+}
+
 // A clip waiting for the AI settings is checked again under a job id derived
 // from the job that put it to wait, so a redelivered job never starts a second
 // chain of checks.

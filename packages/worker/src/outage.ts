@@ -9,7 +9,7 @@ import {
   type ResolvedAiModel,
 } from "@rainbot/db";
 import { probeProvider } from "./ai/discovery.ts";
-import { providerBaseUrl, transcriptionEndpoint } from "./ai/models.ts";
+import { diarizationEndpoint, providerBaseUrl, transcriptionEndpoint } from "./ai/models.ts";
 import { AiServiceUnavailableError } from "./errors.ts";
 
 // Provider outages. When a request finds a provider unreachable the work
@@ -89,6 +89,7 @@ export function unreachable(
 // use, so a gateway that serves other paths cannot pass for the service.
 function probeUrl(target: ResolvedAiModel, reason: AiOutageWaitReason): string | null {
   if (reason === "transcription_unreachable") return transcriptionEndpoint(target.provider);
+  if (reason === "diarization_unreachable") return diarizationEndpoint(target.provider);
   const baseUrl = providerBaseUrl(target.provider);
   if (!baseUrl) return null;
   return `${baseUrl}/${target.provider.kind === "anthropic" ? "messages" : "chat/completions"}`;

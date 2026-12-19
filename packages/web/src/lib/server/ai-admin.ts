@@ -6,7 +6,7 @@ import {
   type AiProviderSummary,
   type AiReasoningEffort,
 } from "@rainbot/db";
-import { AI_JOB_LABELS, effortsFor, providerFitsJob } from "$lib/ai-settings";
+import { AI_JOB_LABELS, effortsFor, isAudioJob, providerFitsJob } from "$lib/ai-settings";
 
 // Reads "<job>.provider", "<job>.model" and "<job>.effort" for the given jobs.
 // A job whose provider is blank is left unset. Returns a message for the first
@@ -24,13 +24,18 @@ export function parseAssignments(
     const provider = providers.find((candidate) => candidate.id === providerId);
     if (!provider) return { message: `${label}: that provider no longer exists.` };
     if (!providerFitsJob(provider.kind, job)) {
-      return { message: `${label}: ${provider.name} can't transcribe audio.` };
+      return {
+        message:
+          job === "transcription"
+            ? `${label}: ${provider.name} can't transcribe audio.`
+            : `${label}: ${provider.name} can't do this job. Pick an OpenAI-compatible provider such as llama-swap or audio.cpp.`,
+      };
     }
     const model = String(formData.get(`${job}.model`) ?? "").trim();
     if (!model || model.length > 200) return { message: `${label}: pick a model.` };
     const effortValue = String(formData.get(`${job}.effort`) ?? "");
     let reasoningEffort: AiReasoningEffort | null = null;
-    if (effortValue && job !== "transcription") {
+    if (effortValue && !isAudioJob(job)) {
       if (
         !AI_REASONING_EFFORTS.includes(effortValue as AiReasoningEffort) ||
         !effortsFor(provider.kind).includes(effortValue as AiReasoningEffort)

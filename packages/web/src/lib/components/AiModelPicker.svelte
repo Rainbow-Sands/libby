@@ -5,6 +5,8 @@
     MODEL_KIND_LABELS,
     effortLabel,
     effortsFor,
+    isAudioJob,
+    jobModelKind,
     modelFitsJob,
     modelKind,
     providerFitsJob,
@@ -63,7 +65,7 @@
   const suited = $derived(models.filter((id) => modelFitsJob(id, job)));
   const unsuited = $derived(models.filter((id) => !modelFitsJob(id, job)));
   const efforts = $derived(provider ? effortsFor(provider.kind) : []);
-  const needs = $derived(MODEL_KIND_LABELS[job === "transcription" ? "speech-to-text" : "text"]);
+  const needs = $derived(MODEL_KIND_LABELS[jobModelKind(job)]);
 
   function pickProvider(id: string) {
     providerId = id;
@@ -124,7 +126,7 @@
       />
     {/if}
 
-    {#if job !== "transcription"}
+    {#if !isAudioJob(job)}
       <select
         class="input"
         name="{job}.effort"

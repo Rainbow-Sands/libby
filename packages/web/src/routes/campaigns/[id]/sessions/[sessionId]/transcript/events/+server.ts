@@ -3,6 +3,7 @@ import {
   compareTranscriptLines,
   getCampaignAccess,
   getCampaignCast,
+  getRoomProgress,
   getSessionDetail,
   getSessionProgress,
   listTranscribedSegments,
@@ -72,6 +73,9 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
       const advance = (latest: Date | null) => {
         if (latest && (!cursor || latest > cursor)) cursor = latest;
       };
+      let lastRoomProgress = "";
+      let tick = 0;
+      let room = true;
 
       void (async () => {
         try {
@@ -111,6 +115,16 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
             advance(segments.latestTranscribedAt);
 
             const current = JSON.stringify({ status, waitingFor, regeneration });
+            // A room recording also reports its steps, a little less often.
+            if (room && (tick++ % 3 === 0 || current !== lastProgress)) {
+              const roomProgress = await getRoomProgress(session.id);
+              room = roomProgress !== null;
+              const serialized = roomProgress ? JSON.stringify(roomProgress) : "";
+              if (roomProgress && serialized !== lastRoomProgress) {
+                lastRoomProgress = serialized;
+                controller.enqueue(event("progress", roomProgress));
+              }
+            }
             if (current !== lastProgress) {
               lastProgress = current;
               controller.enqueue(event("status", { status, waitingFor, regeneration }));
