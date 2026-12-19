@@ -1,0 +1,96 @@
+{
+  "recap": "**Halcyon** complained that the docking clamps released the **Gilded Mule** \"with reluctance,\" and **Captain Ida Marsh** formally suspended the AI's feelings about it. Before undocking, Marsh called **Broker Sato** to ask about the **Tern**'s crew; Sato answered before the question was finished — \"You are looking for a box, not people\" — and Marsh's Insight told her the answer had been rehearsed.\n\nThe Mule burned six hours to the debris field, where the Tern lay in three pieces. **Kip Oduya** matched the wreck's spin on an eighteen, and Marsh and the new deckhand went out on a grapple: Marsh pried a support beam free on a nineteen and the deckhand caught the black box. Kip played its last recording — **Ensign Tamsin Lowe** of the Tern, alive in hull section C, with maybe nine days of air six days ago.\n\nSection C spun faster. Kip rolled a nine, the Mule clipped the wreck and opened a small cargo bay breach. Marsh ordered the bay sealed, then crossed to the hatch with the deckhand, where something tapped back three, three, three. A voice came over the suit channel: \"Please tell me you're real.\"",
+  "leftOff": "The Mule is clamped against the Tern's hull section C after clipping the wreck, with a small cargo bay breach Kip has been ordered to seal. Marsh and the unnamed deckhand are at the section C hatch, having just promised the survivor they are real and are getting her out, with roughly three days of air estimated to remain inside.",
+  "openThreads": [
+    {
+      "title": "Recover the Tern's Black Box",
+      "status": "advanced",
+      "note": "The box was found in the Tern's aft section and physically recovered from last session's contract, but it has not been delivered to Broker Sato.",
+      "at": "0:13:00"
+    },
+    {
+      "title": "The survivor in hull section C",
+      "status": "new",
+      "note": "Ensign Tamsin Lowe is alive in the Tern's hull section C with an estimated three days of air; the Mule is damaged from the docking attempt and Marsh has promised to get her out.",
+      "at": "0:21:00"
+    },
+    {
+      "title": "Sato's lie about the Tern",
+      "status": "new",
+      "note": "Sato insisted the whole crew died and that she checked the manifest herself, but a survivor is alive; Marsh's Insight showed she had the answer prepared.",
+      "at": "0:16:00"
+    },
+    {
+      "title": "The Quiet Debt",
+      "status": "open",
+      "note": "Dormant thread from earlier sessions about what Captain Marsh owes on Vesper Ring; not mentioned this session.",
+      "at": null
+    }
+  ],
+  "loot": [
+    {
+      "item": "Tern black box",
+      "holder": null,
+      "note": "Pried free from under a support beam in the Tern's aft section and caught by the deckhand; taken aboard the Mule and played by Kip.",
+      "at": "0:13:00"
+    },
+    {
+      "item": "EVA suit with cracked visor seal",
+      "holder": "the deckhand",
+      "note": "Found damaged during the gear check, patched with tape but leaks slightly; the deckhand claimed it as his own.",
+      "at": "0:07:00"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "The deckhand's first-ever session ends with him catching the recovered black box as it floats free in the wreck.",
+      "quote": "I caught it! First session and I caught the box!",
+      "speaker": "the deckhand",
+      "at": "0:13:00"
+    },
+    {
+      "description": "The Mule clips the Tern's faster-spinning section C and springs a breach, and Halcyon reports it while still under Marsh's gag order.",
+      "quote": "We have a hull breach in the cargo bay. It is a small breach. I would describe my feelings about it, but they are suspended.",
+      "speaker": "Halcyon",
+      "at": "0:18:00"
+    },
+    {
+      "description": "After Marsh taps back three-three-three on the section C hatch, the survivor speaks for the first time.",
+      "quote": "Please tell me you're real.",
+      "speaker": "Ensign Tamsin Lowe",
+      "at": "0:21:00"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Ensign Tamsin Lowe",
+      "kind": "npc"
+    },
+    {
+      "name": "the deckhand",
+      "kind": "character"
+    },
+    {
+      "name": "Debris field",
+      "kind": "location"
+    },
+    {
+      "name": "Hull section C",
+      "kind": "location"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "Marsh got advantage on the athletics check to pry the support beam because two crew were working on it together.",
+      "at": "0:13:00"
+    },
+    {
+      "ruling": "Docking with the faster-spinning hull section C was ruled at piloting disadvantage.",
+      "at": "0:18:00"
+    },
+    {
+      "ruling": "A new player may run an unnamed 'deckhand' until they settle on a character name.",
+      "at": "0:00:00"
+    }
+  ]
+}

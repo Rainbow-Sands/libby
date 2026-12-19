@@ -26,6 +26,7 @@ import {
   TITLE_SYSTEM,
   WORLD_UPDATE_SYSTEM,
 } from "./prompts.ts";
+import { verifyLedgerQuotes, verifyRecapQuotes, type QuoteSource } from "./quotes.ts";
 import { normalizeTitle } from "./text.ts";
 
 export type CompleteObject = <T>(
@@ -49,6 +50,10 @@ export interface SessionMaterial {
   // The world's unresolved quests, or null before the world has any pages,
   // when open threads still come from the previous recap.
   quests: QuestState[] | null;
+  // The transcript's lines and cast, for checking quotes and times after the
+  // ledger and recap are written. Null skips the check (a plain-text
+  // transcript with nothing to check against).
+  quoteSource: QuoteSource | null;
 }
 
 export interface QuestState {
@@ -202,7 +207,14 @@ export async function createSessionLedger(
     tagged("earlier_session", formatPrevious(material.previous, material.quests)),
     tagged("transcript", material.transcript),
   ].join("\n\n");
-  return completeObject(prompt, SESSION_LEDGER_SYSTEM, sessionLedgerSchema, "session_ledger");
+  const ledger = await completeObject(
+    prompt,
+    SESSION_LEDGER_SYSTEM,
+    sessionLedgerSchema,
+    "session_ledger",
+  );
+  const normalized = normalizeLedger(ledger);
+  return material.quoteSource ? verifyLedgerQuotes(normalized, material.quoteSource) : normalized;
 }
 
 export async function createRecap(
@@ -217,9 +229,12 @@ export async function createRecap(
     tagged("ledger", JSON.stringify(ledger, null, 2)),
     tagged("transcript", material.transcript),
   ].join("\n\n");
-  const sections = normalizeRecap(
+  const normalized = normalizeRecap(
     await completeObject(prompt, RECAP_SYSTEM, recapSectionsSchema, "session_recap"),
   );
+  const sections = material.quoteSource
+    ? verifyRecapQuotes(normalized, material.quoteSource)
+    : normalized;
   return { sections, markdown: renderRecapMarkdown(sections) };
 }
 
@@ -357,15 +372,34 @@ export async function createRecapLinks(
     }));
 }
 
-// Models sometimes cite "1:23" or "01:23:00"; store one canonical form so the
-// page can link every citation into the transcript.
+// Models sometimes cite "17:00" or "01:23:00"; store one canonical form so
+// the page can link every citation into the transcript. Every marker ends in
+// ":00", so a two-part time ending in ":00" has lost its hours ("17:00" is
+// 0:17:00), and any other has lost its seconds ("1:23" is 1:23:00).
 function normalizeAt(at: string | null): string | null {
   const parts = at?.trim().split(":").map(Number);
   if (!parts || parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isInteger(n))) {
     return null;
   }
-  const [h, m, s] = parts.length === 3 ? parts : [0, parts[0], parts[1]];
+  const [h, m, s] =
+    parts.length === 3 ? parts : parts[1] === 0 ? [0, parts[0], 0] : [parts[0], parts[1], 0];
   return formatElapsed(h * 3600 + m * 60 + s);
+}
+
+// The ledger requires a time on every item, so one that can't be read is
+// kept as written rather than dropped.
+function normalizeLedger(ledger: SessionLedger): SessionLedger {
+  const times = <T extends { at: string }>(items: T[]) =>
+    items.map((item) => ({ ...item, at: normalizeAt(item.at) ?? item.at }));
+  return {
+    ...ledger,
+    events: times(ledger.events),
+    entities: times(ledger.entities),
+    loot: times(ledger.loot),
+    threads: times(ledger.threads),
+    quotes: times(ledger.quotes),
+    rulings: times(ledger.rulings),
+  };
 }
 
 function normalizeRecap(sections: RecapSections): RecapSections {

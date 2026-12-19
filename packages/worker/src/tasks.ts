@@ -22,6 +22,7 @@ import { classifyTranscriptionFailure } from "./transcription-http.ts";
 import { modelLabel, transcriptionEndpoint } from "./ai/models.ts";
 import { ALIAS_REFERENCES_SYSTEM } from "./prompts.ts";
 import { stripCodeFence } from "./text.ts";
+import { quoteSource, quoteTable } from "./quotes.ts";
 import {
   createRecap,
   createRecapLinks,
@@ -39,6 +40,7 @@ import {
   transcriptionTimeoutSeconds,
   formatTranscriptForInference,
   getCampaignCast,
+  getCampaignMeta,
   getPreviousSessionNotes,
   listEarlierSessionTitles,
   getWorldBeforeSession,
@@ -505,8 +507,9 @@ async function sessionMaterial(
   campaignId: string,
   sessionId: string,
 ): Promise<SessionInferenceInput> {
-  const [cast, previous, world, corrections, sessions, mentioned] = await Promise.all([
+  const [cast, meta, previous, world, corrections, sessions, mentioned] = await Promise.all([
     getCampaignCast(campaignId),
+    getCampaignMeta(campaignId),
     getPreviousSessionNotes(sessionId),
     getWorldBeforeSession(campaignId, sessionId),
     listWorldCorrections(campaignId),
@@ -534,6 +537,8 @@ async function sessionMaterial(
       world,
       corrections,
       quests,
+      // Once getCampaignTable lands, pass its table here instead.
+      quoteSource: quoteSource(transcript, quoteTable(cast, meta?.dmId ?? null)),
     },
     cast,
   };

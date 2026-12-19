@@ -184,6 +184,46 @@ relays as a 503 is not held, and covers errors from inside the stream too. Its m
 and is what the web app's `describeSessionFailure` reads to tell admins to
 pick a model with a larger context, then run it again.
 
+The ledger's and recap's times are normalized to "h:mm:ss". Every marker
+ends in ":00", so "17:00" is 0:17:00 and "1:23" is 1:23:00. After each of
+those calls, `quotes.ts` checks the quotes against the transcript
+(`verifyLedgerQuotes`, `verifyRecapQuotes`; no model call):
+
+- Words are compared ignoring case, punctuation, filler and curly quotes,
+  with contractions, slang ("gonna") and number words written out.
+- A quote is kept when a line holds 80% of its words in order and differs
+  by at most one word in five, and never when a negation ("not", "never",
+  "n't"…) is gained or lost, in the matched stretch or elsewhere in its
+  sentence ("I don't think I will kill him" is not "I will kill him"). A
+  condition ("if", "unless") before the stretch widens it to the sentence's
+  start. Single lines are tried first; a speaker's run of up to three lines
+  (each within 20 seconds of the last, skipping one interjection of three
+  words or fewer by someone else) only when no single line qualifies, or
+  when a run from the best line matches with fewer edits. Fewest edits win,
+  then the line nearest the cited minute (a marker covers the minute after
+  it), then the shortest. A quote split between two speakers is dropped.
+- A kept quote is replaced by the transcript's own words for the matched
+  stretch (filler and the commas around it removed, a closing quotation mark
+  it opened kept, capitalized), so it is always verbatim, and takes that
+  line's exact elapsed time.
+- Its speaker comes from the table (`QuoteTableMember`, the shape of
+  `TableMember` from the GM cast legend, PR #125): a current or former
+  player's character, else the username. Table talk (talking to Libby, about
+  snacks, the character sheet, next week…) and a line the model credited to
+  the player's own username keep the username, as the ledger schema asks.
+  A line by whoever ran the session keeps the model's speaker (the NPC)
+  unless it names someone else at the table, else "GM". That is the
+  campaign's GM when heard, else anyone whose lines describe the scene or
+  call for rolls at least twice (a stand-in, or a GM whose voice wasn't
+  named); with neither, every speaker is corrected.
+- A ledger quote that matches nothing is dropped; an epic moment keeps its
+  description and loses the quote and speaker. Any other `at` past the last
+  line is cut back to it in the ledger (which requires one) and cleared in
+  the recap.
+
+The eval's quote checks share the tokens and alignment; their `findQuote`
+stays lenient, to report how far a quote strays.
+
 ### World updates
 
 After a run completes, the worker enqueues `update-campaign-world`, another

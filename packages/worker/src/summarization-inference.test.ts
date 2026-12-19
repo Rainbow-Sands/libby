@@ -37,7 +37,7 @@ test("ledger and recap each make one structured call with the earlier session's 
       description: `Moment ${n}`,
       quote: null,
       speaker: null,
-      at: n === 1 ? "1:02" : null,
+      at: n === 1 ? "17:00" : null,
     })),
     newFaces: [],
     rulings: [],
@@ -83,9 +83,10 @@ test("ledger and recap each make one structured call with the earlier session's 
     ],
     corrections: ["The Salt Road is a trade route, never a person."],
     quests: null,
+    quoteSource: null,
   };
 
-  expect(await createSessionLedger(material, complete)).toBe(ledger);
+  expect(await createSessionLedger(material, complete)).toEqual(ledger);
   const recap = await createRecap(material, ledger, complete);
 
   expect(calls.map((call) => [call.system, call.name])).toEqual([
@@ -103,7 +104,8 @@ test("ledger and recap each make one structured call with the earlier session's 
   expect(calls[1].prompt).toContain("Alice: hello");
   expect(recap.sections.recap).toBe("The party reached **Hollowmere**.");
   expect(recap.sections.epicMoments).toHaveLength(3);
-  expect(recap.sections.epicMoments[0].at).toBe("0:01:02");
+  // Markers end in ":00": "17:00" has lost its hours, "1:23" its seconds.
+  expect(recap.sections.epicMoments[0].at).toBe("0:17:00");
   expect(recap.markdown).toContain("## Where we left off\n\nAt the cellar door.");
   expect(recap.markdown).toContain("- **The Missing Keeper** (Still open): Untouched.");
 });
@@ -112,7 +114,17 @@ test("open threads come from the world's quests once it has some", async () => {
   const prompts: string[] = [];
   const complete: CompleteObject = async <T>(prompt: string) => {
     prompts.push(prompt);
-    return {} as T;
+    const empty: SessionLedger = {
+      events: [],
+      entities: [],
+      loot: [],
+      threads: [],
+      quotes: [],
+      rulings: [],
+      uncertainties: [],
+      leftOff: "",
+    };
+    return empty as T;
   };
   await createSessionLedger(
     {
@@ -134,6 +146,7 @@ test("open threads come from the world's quests once it has some", async () => {
         },
         { name: "Lasting Strength damage", aliases: [], summary: "", sessionsSinceActive: 9 },
       ],
+      quoteSource: null,
     },
     complete,
   );
@@ -237,7 +250,7 @@ test("updates the world from the ledger and recap", async () => {
   expect(prompt).toContain("- Ilsa, played by kit");
   expect(prompt).toContain("<corrections>\n- Venn is a magister, not a magistra.\n</corrections>");
   expect(prompt).toContain('"index": 0');
-  expect(update.pages[0].newFacts[0].at).toBe("0:02:31");
+  expect(update.pages[0].newFacts[0].at).toBe("2:31:00");
 });
 
 function linkPage(slug: string, name: string, references: string[] = []) {
@@ -352,4 +365,66 @@ test("the title prompt is system-agnostic and forbids repeating earlier titles",
   expect(TITLE_SYSTEM).not.toMatch(/\bD&?D\b|DnD|Dungeons/i);
   expect(TITLE_SYSTEM).toContain("tabletop RPG");
   expect(TITLE_SYSTEM).toContain("Don't reuse or closely echo any of the earlier titles");
+});
+
+test("ledger and recap quotes are checked against the transcript when there is one", async () => {
+  const quoteSource = {
+    lines: [{ userId: "u-alice", username: "alice", text: "We ride at dawn!", seconds: 95 }],
+    durationSeconds: 95,
+    table: [
+      { userId: "u-alice", username: "alice", role: "player" as const, characterName: "Brenna" },
+    ],
+  };
+  const ledger: SessionLedger = {
+    events: [{ at: "1:00", summary: "They rode." }],
+    entities: [],
+    loot: [],
+    threads: [],
+    quotes: [
+      { speaker: "Brenna the Bold", text: "We ride at dawn", context: "", at: "0:01:00" },
+      { speaker: "alice", text: "Never again", context: "", at: "0:01:00" },
+    ],
+    rulings: [],
+    uncertainties: [],
+    leftOff: "",
+  };
+  const sections: RecapSections = {
+    recap: "They rode.",
+    leftOff: "",
+    openThreads: [],
+    loot: [],
+    epicMoments: [
+      { description: "The charge.", quote: "We ride at dawn!", speaker: "The bard", at: "1:00" },
+      { description: "A vow.", quote: "Never again", speaker: "Brenna", at: "0:01:00" },
+    ],
+    newFaces: [],
+    rulings: [],
+  };
+  const complete: CompleteObject = async <T>(
+    _prompt: string,
+    _system: string,
+    _schema: unknown,
+    name: string,
+  ) => (name === "session_ledger" ? ledger : sections) as T;
+  const material = {
+    transcript: "[0:00:00]\nalice: We ride at dawn!",
+    previous: null,
+    world: [],
+    corrections: [],
+    quests: null,
+    quoteSource,
+  };
+
+  const checked = await createSessionLedger(material, complete);
+  expect(checked.events[0].at).toBe("0:01:00");
+  expect(checked.quotes).toEqual([
+    { speaker: "Brenna", text: "We ride at dawn!", context: "", at: "0:01:35" },
+  ]);
+  const recap = await createRecap(material, ledger, complete);
+  expect(recap.sections.epicMoments).toEqual([
+    { description: "The charge.", quote: "We ride at dawn!", speaker: "Brenna", at: "0:01:35" },
+    { description: "A vow.", quote: null, speaker: null, at: "0:01:00" },
+  ]);
+  expect(recap.markdown).toContain('- The charge. "We ride at dawn!" (Brenna)');
+  expect(recap.markdown).toMatch(/^- A vow\.$/m);
 });

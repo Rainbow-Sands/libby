@@ -33,6 +33,7 @@ import {
   type WorldPageState,
 } from "@rainbot/db";
 import { unresolvedQuests, type SessionMaterial } from "../record-pipeline.ts";
+import { quoteSource } from "../quotes.ts";
 
 export const FIXTURES_DIR = fileURLToPath(new URL("../../eval/fixtures/", import.meta.url));
 
@@ -296,5 +297,15 @@ export function fixtureMaterial(fixture: Fixture): SessionMaterial {
     world,
     corrections: fixture.corrections,
     quests: unresolvedQuests(world, (page) => since.get(page.slug) ?? 0),
+    // Once fixtureTable lands with the GM cast legend, pass it here instead.
+    quoteSource: quoteSource(
+      fixture.transcript,
+      fixture.members.map(({ userId, username, role, characterName }) => ({
+        userId,
+        username,
+        role,
+        characterName,
+      })),
+    ),
   };
 }

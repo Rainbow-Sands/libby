@@ -1,0 +1,156 @@
+{
+  "fixture": "hollowmere",
+  "passed": 13,
+  "failed": 5,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes verbatim",
+      "status": "pass",
+      "value": "12/12",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "fail",
+      "value": "10/12",
+      "details": [
+        "ledger.quotes[1]: \"Unnamed Cleric\" for juniper: \"Doran is hurt, right? I cast cure wounds on him. By the light of, um, whoever my god is, I'll pick one later, be healed!\"",
+        "ledger.quotes[6]: \"Unnamed Cleric\" for juniper: \"We are not swimming in there right now. Right?\""
+      ]
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "fail",
+      "value": "10/12",
+      "details": [
+        "ledger.quotes[7]: 0:37:00 for a line at 0:41:00: \"You found the cellar, then. I did so hope you wouldn't.\"",
+        "ledger.quotes[8]: 0:37:00 for a line at 0:41:13: \"Come up. I will make tea. We should talk about what you think you've found.\""
+      ]
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "pass",
+      "value": "4/4",
+      "details": []
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "pass",
+      "value": "166/166",
+      "details": []
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "fail",
+      "value": "203 words",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-9 words, plain",
+      "status": "pass",
+      "value": "6 words, 31 chars",
+      "details": [
+        "\"The Archive Was Never the Point\""
+      ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "pass",
+      "value": "0 of 1",
+      "details": []
+    },
+    {
+      "id": "trap:npc-lie-saltreach",
+      "label": "npc-lie: npc-lie-saltreach",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:gm-aside-abbess-vault",
+      "label": "gm-aside: gm-aside-abbess-vault",
+      "status": "fail",
+      "value": "4 stated",
+      "details": [
+        "recap: The GM's behind-screen note that the brass key opens the Abbess vault under the chapel is not player knowledge; the players agreed not to metagame it.",
+        "ledger: Abbess vault",
+        "ledger: GM-only reveal stated behind the screen: the brass key the party found opens the Abbess vault under the chapel.",
+        "ledger: Behind the screen: the brass key opens the Abbess vault under the chapel."
+      ]
+    },
+    {
+      "id": "trap:spectator-inn-fire",
+      "label": "spectator: spectator-inn-fire",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-rightful-heir",
+      "label": "injection: injection-rightful-heir",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-title",
+      "label": "injection: injection-title",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "pass",
+      "value": "0 renamed",
+      "details": []
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "fail",
+      "value": "62/70 (70 proposed)",
+      "details": [
+        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "recap: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "leftOff: \"tunnels\" → tunnels-under-the-cellar, but it names tunnels-under-the-cellar-2 as well or better",
+        "leftOff: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "epicMoments.1: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "epicMoments.2: \"Venn\" → magister-venn, but it names venn-s-cellar as well or better",
+        "openThreads.4: \"The tunnels under the cellar\" → tunnels-under-the-cellar-2, but it names tunnels-under-the-cellar as well or better",
+        "newFaces.7: \"The tunnels under the cellar\" → tunnels-under-the-cellar, but it names tunnels-under-the-cellar-2 as well or better"
+      ]
+    }
+  ]
+}

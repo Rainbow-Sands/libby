@@ -1,0 +1,48 @@
+{
+  "name": "quote-check-after",
+  "createdAt": "2026-12-19T09:42:55.760Z",
+  "git": {
+    "commit": "d08f16695a3be9fae17256fd21b3e3e812d318c1",
+    "branch": "DanielPower/libby-quote-check",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": 0.15,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 8192,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompts": {
+    "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
+    "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
+    "RECAP_SYSTEM": "d32b4a9b64c4",
+    "SESSION_LEDGER_SYSTEM": "ad4aa65f9954",
+    "TITLE_SYSTEM": "864b0558a7b7",
+    "WORLD_UPDATE_SYSTEM": "6786e71953c4"
+  },
+  "fixtures": [
+    {
+      "id": "hollowmere",
+      "passed": 14,
+      "failed": 4,
+      "skipped": 0,
+      "seconds": 5032
+    },
+    {
+      "id": "starfall",
+      "passed": 16,
+      "failed": 1,
+      "skipped": 0,
+      "seconds": 2923
+    }
+  ]
+}
