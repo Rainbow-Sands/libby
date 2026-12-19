@@ -235,7 +235,8 @@ update, then re-enqueues itself until none remain:
   reads the world the previous one left; a session that finishes out of order
   later is not replayed (rebuilding the world will handle that).
 - The update is one structured call (`WORLD_UPDATE_SYSTEM`) over the current
-  world pages, the cast, the session ledger and the recap. It returns pages
+  world pages, the cast (the same legend the transcript opens with, with guests
+  taken from the recap's table stats), the session ledger and the recap. It returns pages
   touched, new facts, superseded fact ids, possible duplicates, name
   corrections and who features in each epic moment.
 - The ledger, recap and world update prompts include the campaign's
