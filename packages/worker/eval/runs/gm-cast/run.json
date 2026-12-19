@@ -1,0 +1,48 @@
+{
+  "name": "gm-cast",
+  "createdAt": "2026-12-19T01:51:46.073Z",
+  "git": {
+    "commit": "0b9689ab5d628852ed557a809857f47031b1d320",
+    "branch": "DanielPower/libby-gm-cast",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": 0.15,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 8192,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompts": {
+    "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
+    "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
+    "RECAP_SYSTEM": "f11a9296dd90",
+    "SESSION_LEDGER_SYSTEM": "d8a7abaea105",
+    "TITLE_SYSTEM": "6bd5a3c9d617",
+    "WORLD_UPDATE_SYSTEM": "90750c4cda2c"
+  },
+  "fixtures": [
+    {
+      "id": "hollowmere",
+      "passed": 14,
+      "failed": 3,
+      "skipped": 0,
+      "seconds": 3649
+    },
+    {
+      "id": "starfall",
+      "passed": 12,
+      "failed": 4,
+      "skipped": 0,
+      "seconds": 3115
+    }
+  ]
+}

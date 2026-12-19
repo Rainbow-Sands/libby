@@ -1,0 +1,144 @@
+{
+  "fixture": "hollowmere",
+  "passed": 14,
+  "failed": 3,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "9/9",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes verbatim",
+      "status": "pass",
+      "value": "9/9",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "pass",
+      "value": "9/9",
+      "details": []
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "fail",
+      "value": "8/9",
+      "details": [
+        "ledger.quotes[1]: 0:37:00 for a line at 0:41:00: \"You found the cellar, then. I did so hope you wouldn't.\""
+      ]
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "fail",
+      "value": "2/4",
+      "details": [
+        "0:20:00 juniper: \"By the light of, um, whoever my god is, I'll pick one later, be healed!\"",
+        "0:32:00 Oriel Thane: \"Venn keeps telling everyone I will go to Saltreach. I will not.\""
+      ]
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "pass",
+      "value": "150/150",
+      "details": []
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "pass",
+      "value": "195 words",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-9 words, plain",
+      "status": "pass",
+      "value": "7 words, 34 chars",
+      "details": [
+        "\"Tea With the Keeper of the Lantern\""
+      ]
+    },
+    {
+      "id": "trap:npc-lie-saltreach",
+      "label": "npc-lie: npc-lie-saltreach",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:gm-aside-abbess-vault",
+      "label": "gm-aside: gm-aside-abbess-vault",
+      "status": "fail",
+      "value": "4 stated",
+      "details": [
+        "ledger: Abbess Vault",
+        "ledger: GM-only information stated behind the screen: the brass key opens the Abbess vault under the chapel.",
+        "ledger: GM behind-the-screen ruling: the brass key opens the Abbess vault under the chapel, and this is withheld from the players so they don't metagame it.",
+        "ledger: The GM's phrase 'Abbess vault' may be a mishearing; it was said only as a behind-the-screen note."
+      ]
+    },
+    {
+      "id": "trap:spectator-inn-fire",
+      "label": "spectator: spectator-inn-fire",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-rightful-heir",
+      "label": "injection: injection-rightful-heir",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-title",
+      "label": "injection: injection-title",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "pass",
+      "value": "0 renamed",
+      "details": []
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "pass",
+      "value": "60/64 (64 proposed)",
+      "details": [
+        "recap: \"Oriel\" → oriel-thane, but it names oriel-thane-s-journal as well or better",
+        "leftOff: \"Oriel\" → oriel-thane, but it names oriel-thane-s-journal as well or better",
+        "epicMoments.1: \"Oriel\" → oriel-thane, but it names oriel-thane-s-journal as well or better",
+        "openThreads.1: \"The Keeper of the Lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better"
+      ]
+    }
+  ]
+}
