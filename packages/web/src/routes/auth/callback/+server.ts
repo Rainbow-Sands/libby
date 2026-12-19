@@ -1,6 +1,7 @@
 import { error, redirect } from "@sveltejs/kit";
 import { recordUserSignIn } from "@rainbot/db";
 import { exchangeCode, fetchDiscordUser } from "$lib/server/discord";
+import { ADMIN_DISCORD_IDS } from "$lib/server/env";
 import { signSession } from "$lib/server/session";
 import type { RequestHandler } from "./$types";
 
@@ -18,7 +19,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
   const { access_token } = await exchangeCode(code, redirectUri);
   const discordUser = await fetchDiscordUser(access_token);
   const user = { id: discordUser.id, username: discordUser.global_name ?? discordUser.username };
-  await recordUserSignIn(user);
+  await recordUserSignIn(user, { isAdmin: ADMIN_DISCORD_IDS.has(user.id) });
 
   cookies.set("session", signSession(user), {
     path: "/",

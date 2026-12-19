@@ -1,5 +1,6 @@
 import { building } from "$app/environment";
 import { env } from "$env/dynamic/private";
+import { parseAdminDiscordIds } from "@rainbot/db";
 
 function get(name: string, fallback?: string): string {
   const value = env[name];
@@ -19,3 +20,5 @@ export const S3_REGION = get("S3_REGION");
 // Encrypts the provider API keys saved on the admin page. @rainbot/db reads it
 // from process.env; asserting it here fails fast at startup.
 export const SECRETS_KEY = get("SECRETS_KEY");
+// Discord user IDs made admins when they sign in. Optional; it only grants admin.
+export const ADMIN_DISCORD_IDS = parseAdminDiscordIds(env.ADMIN_DISCORD_IDS);

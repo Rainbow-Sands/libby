@@ -44,6 +44,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `ai-settings.ts` — AI providers and per-job model assignments (defaults and
   campaign overrides), and `resolveAiModel`, which picks a job's model for a
   campaign and decrypts the provider's key.
+- `admin-ids.ts` — parses `ADMIN_DISCORD_IDS`, the Discord users the web app
+  makes admins at sign-in.
 - `secrets.ts` — AES-256-GCM encryption of provider API keys with
   `SECRETS_KEY`, read lazily.
 - `index.ts` — the package's **public API**. Export anything other packages need
@@ -140,8 +142,13 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   per-campaign advisory lock. `world_corrections` holds the "Libby will
   remember" notes; ledger, recap and world update prompts include the active
   ones, so a rebuilt world follows them too.
-- `users.is_admin` grants application-wide visibility into every campaign and
-  is managed manually.
+- `users.is_admin` grants application-wide visibility into every campaign,
+  the admin pages (AI providers and models, users), retries, and campaign
+  creation. Web sign-in sets it for the Discord IDs in `ADMIN_DISCORD_IDS`
+  (`parseAdminDiscordIds` in `admin-ids.ts`); it never clears it, so removing
+  an ID or revoking admin is a manual `UPDATE users SET is_admin = false`.
+- `users.subscription_status` gates campaign creation for non-admins
+  (`canCreateCampaigns`: admin or `active`); admins set it on the admin page.
 - A ready audio segment and its `transcribe-segment` job are committed in the
   same transaction. Completing the last segment after session close advances
   the run and enqueues its `advance-processing-run` job atomically.
