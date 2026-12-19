@@ -47,9 +47,26 @@ export type AiModelKind = "text" | "speech-to-text" | "embedding" | "other";
 const MODEL_KIND_PATTERNS: [AiModelKind, RegExp][] = [
   ["speech-to-text", /whisper|transcri|parakeet|canary|\bstt\b|speech to text|\basr\b/i],
   ["embedding", /embed|\bbge\b|\be5\b|\bgte\b|minilm|mpnet|colbert|rerank/i],
+  // Image, video and voice generators, and moderation classifiers.
   [
     "other",
-    /\btts\b|text to speech|dall e|gpt image|stable diffusion|\bsdxl\b|flux|moderation|kokoro/i,
+    new RegExp(
+      [
+        // Images
+        String.raw`\bimage\b|\bimagen\b|dall e|stable diffusion|\bsdxl\b|\bsd\s?[123]`,
+        String.raw`flux|midjourney|ideogram|recraft|seedream|\bhidream\b|playground v`,
+        // Video
+        String.raw`\bvideo\b|\bsora\b|\bveo\b|\bkling\b|seedance|\bwan\s?\d|\bltxv?\b`,
+        String.raw`cogvideo|\bmochi\b|\bhailuo\b|\bpika\b|\brunway\b|\bgen\s?[34]\b`,
+        // Voice and music
+        String.raw`\btts\b|text to speech|kokoro|\bxtts\b|orpheus|\bbark\b|parler|cosyvoice`,
+        String.raw`fish speech|\bstyletts|\bf5\b|chatterbox|\bdia\b|\bcsm\b|\bzonos\b`,
+        String.raw`elevenlabs|musicgen|\blyria\b|stable audio|\bsuno\b|\budio\b`,
+        // Moderation
+        "moderation",
+      ].join("|"),
+      "i",
+    ),
   ],
 ];
 
@@ -72,5 +89,5 @@ export const MODEL_KIND_LABELS: Record<AiModelKind, string> = {
   text: "a text model",
   "speech-to-text": "a speech-to-text model",
   embedding: "an embedding model",
-  other: "an image, voice or moderation model",
+  other: "an image, video, voice or moderation model",
 };

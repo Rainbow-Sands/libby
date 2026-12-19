@@ -12,6 +12,7 @@ import {
 import { listProviderModels } from "@rainbot/worker/ai";
 import { requireAdmin, requireAdminPage } from "$lib/server/admin";
 import { checkFailure } from "$lib/server/ai-admin";
+import { rememberPassedTest, takePassedTest } from "$lib/server/provider-tests";
 import { cleanName } from "$lib/server/campaign-access";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -76,6 +77,19 @@ function modelList(formData: FormData, field: string): string[] {
   return [...new Set(values)];
 }
 
+// The connection a test or save of these fields uses. A blank key falls back
+// to the saved one.
+function connectionFor(
+  fields: ProviderFields,
+  saved: { apiKey: string | null } | null,
+): { kind: AiProviderKind; baseUrl: string | null; apiKey: string | null } {
+  return {
+    kind: fields.kind,
+    baseUrl: fields.baseUrl,
+    apiKey: fields.removeKey ? null : fields.apiKey || saved?.apiKey || null,
+  };
+}
+
 // Drizzle wraps the driver's error in `cause`.
 function isUniqueViolation(failure: unknown): boolean {
   const thrown = failure as { code?: string; cause?: { code?: string } } | null;
@@ -86,35 +100,39 @@ export const actions: Actions = {
   // Lists the provider's models with the details typed so far. A blank key
   // falls back to the saved one.
   test: async ({ params, request, locals }) => {
-    await requireAdmin(locals.user);
+    const adminId = await requireAdmin(locals.user);
     const id = providerId(params.id);
     const fields = readFields(await request.formData());
     if ("message" in fields) return fail(400, { testError: fields.message });
     const saved = id ? await getAiProviderConnection(id) : null;
-    const apiKey = fields.removeKey ? null : fields.apiKey || saved?.apiKey || null;
+    const connection = connectionFor(fields, saved);
     try {
-      const models = await listProviderModels({
-        kind: fields.kind,
-        baseUrl: fields.baseUrl,
-        apiKey,
-      });
+      const models = await listProviderModels(connection);
+      const checkedAt = new Date();
       const unchanged =
         saved && saved.kind === fields.kind && saved.baseUrl === fields.baseUrl && !fields.apiKey;
-      if (unchanged) await recordAiProviderCheck(saved.id, { models });
+      if (unchanged) await recordAiProviderCheck(saved.id, { models }, checkedAt);
+      // Saving these exact details next records this test, at the time it ran.
+      rememberPassedTest(`${adminId}:${params.id}`, connection, { checkedAt, models });
       return { models };
     } catch (failure) {
+      // A failed test outranks an earlier pass of the same details.
+      takePassedTest(`${adminId}:${params.id}`, connection);
       return fail(400, { testError: checkFailure(failure) });
     }
   },
 
   save: async ({ params, request, locals }) => {
-    await requireAdmin(locals.user);
+    const adminId = await requireAdmin(locals.user);
     const id = providerId(params.id);
     const formData = await request.formData();
     const fields = readFields(formData);
     if ("message" in fields) return fail(400, { message: fields.message });
     if (!fields.name)
       return fail(400, { message: "Give the provider a name of up to 100 characters." });
+    // Read before saving, while a blank key still means the saved one.
+    const saved = id ? await getAiProviderConnection(id) : null;
+    const connection = connectionFor(fields, saved);
 
     const input = {
       name: fields.name,
@@ -137,10 +155,11 @@ export const actions: Actions = {
       }
       throw failure;
     }
-    // The page passed a connection test with exactly these details just
-    // before saving; keep that result rather than showing "Not tested".
-    if (savedId && formData.get("tested") === "on") {
-      await recordAiProviderCheck(savedId, { models: input.discoveredModels });
+    // This admin passed a connection test with exactly these details on this
+    // page; record it, as of when it ran, rather than showing "Not tested".
+    const passed = takePassedTest(`${adminId}:${params.id}`, connection);
+    if (savedId && passed) {
+      await recordAiProviderCheck(savedId, { models: passed.models }, passed.checkedAt);
     }
     throw redirect(303, "/admin/ai");
   },
