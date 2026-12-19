@@ -226,6 +226,8 @@ export {
   listHandledWorldUpdates,
   listSessionProblems,
   listStuckWorldUpdates,
+  markWorldHeadHandled,
+  reopenWorldHead,
   markSessionProblemHandled,
   markWorldUpdateHandled,
   reopenSessionProblem,

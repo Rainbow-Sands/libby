@@ -75,6 +75,10 @@ export interface ProblemView {
   fixHref: string | null;
   handledAt: Date | null;
   handledBy: string | null;
+  // A world-stuck entry an admin can mark handled instead of restarting: a
+  // chain stopped at a session from before session notes, whose only fix
+  // (rewriting old recaps) a dormant campaign may not want.
+  markable?: boolean;
 }
 
 const STEP_LABELS: Record<NonNullable<SessionProblem["step"]>, string> = {
@@ -409,8 +413,9 @@ export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): Pro
     worldRetry: false,
     fix: null,
     fixHref: null,
-    handledAt: null,
-    handledBy: null,
+    handledAt: update.handledAt,
+    handledBy: update.handledBy,
+    markable: update.stage === "needs-recap",
   };
 }
 
@@ -440,8 +445,8 @@ const STUCK_WORLD_TEXT: Record<
     reason: (since) =>
       `This session is from before session notes, so Libby has to rewrite its recap before adding it to the world. Nothing has been rewriting it for ${since}.`,
     label: "Rewrite old recaps",
-    confirm: (title, campaign) =>
-      `Rewrite the recaps of ${campaign}'s sessions from before session notes, starting with "${title}", so Libby can add them to the world? Their new recaps replace the old ones, one session at a time.`,
+    confirm: (_title, campaign) =>
+      `Have Libby rewrite ${campaign}'s older recaps, oldest first, so those sessions can join the world? Every session from before session notes gets a new recap in place of its old one.`,
   },
 };
 

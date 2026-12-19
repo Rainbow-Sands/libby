@@ -3,9 +3,14 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES, enqueueWorldUpdate, startJobQueue } from "./jobs.ts";
-import { countOpenSessionProblems, listStuckWorldUpdates } from "./session-problems.ts";
+import {
+  countOpenSessionProblems,
+  listStuckWorldUpdates,
+  markWorldHeadHandled,
+  reopenWorldHead,
+} from "./session-problems.ts";
 import { restartStuckWorldUpdate } from "./stuck-runs.ts";
-import { campaign, noRecap, page, record, session, update } from "./testing/world-fixtures.ts";
+import { DM, campaign, noRecap, page, record, session, update } from "./testing/world-fixtures.ts";
 import { recordWorldUpdateFailure, waitWorldUpdate } from "./world-store.ts";
 
 // A pending world update, held or retrying, whose campaign's world chain has
@@ -366,6 +371,47 @@ describe("a world chain stopped at a session with no world update", () => {
       kind: "live-job",
     });
     expect(await backfills()).toHaveLength(1);
+  });
+
+  // A dormant old campaign can come off the badge without rewriting its
+  // recaps, until the chain stops somewhere else.
+  it("marks a stop at a session from before ledgers handled while the chain stays there", async () => {
+    const campaignId = await campaign();
+    const { sessionId: old } = await unstartedSession(campaignId, 3, { ledger: false });
+    const unhandled = (await listStuckWorldUpdates())[0];
+    expect(unhandled).toMatchObject({ sessionId: old, handledAt: null });
+    expect(await countOpenSessionProblems()).toBe(1);
+
+    await markWorldHeadHandled(old, DM);
+    expect(await listStuckWorldUpdates()).toEqual([
+      expect.objectContaining({ sessionId: old, handledAt: expect.any(Date), handledBy: "Mira" }),
+    ]);
+    expect(await countOpenSessionProblems()).toBe(0);
+
+    await reopenWorldHead(old);
+    expect(await countOpenSessionProblems()).toBe(1);
+    await markWorldHeadHandled(old, DM);
+
+    // The world passes the session (its recap rewrite failed), and the chain
+    // stops at the next one: that is open again.
+    await db.execute(sql`
+      insert into world_updates (session_id, campaign_id, status, updated_at)
+      values (${old}, ${campaignId}, 'skipped', (now() at time zone 'UTC') - interval '3 hours')`);
+    const { sessionId: next } = await unstartedSession(campaignId, 2, { ledger: false });
+    expect(await listStuckWorldUpdates()).toEqual([
+      expect.objectContaining({ sessionId: next, stage: "needs-recap", handledAt: null }),
+    ]);
+    expect(await countOpenSessionProblems()).toBe(1);
+  });
+
+  it("never marks a chain that never started handled", async () => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2);
+    await markWorldHeadHandled(sessionId, DM);
+    expect(await listStuckWorldUpdates()).toEqual([
+      expect.objectContaining({ sessionId, stage: "not-started", handledAt: null }),
+    ]);
+    expect(await countOpenSessionProblems()).toBe(1);
   });
 
   it("is not listed while the chain is legitimately waiting", async () => {

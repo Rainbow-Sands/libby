@@ -10,8 +10,10 @@ import {
   listSessionProblems,
   listStuckWorldUpdates,
   markSessionProblemHandled,
+  markWorldHeadHandled,
   markWorldUpdateHandled,
   reopenSessionProblem,
+  reopenWorldHead,
   reopenWorldUpdate,
   restartStuckRun,
   restartStuckWorldUpdate,
@@ -100,12 +102,13 @@ const SESSION_ID = /^[\w-]{1,30}$/;
 
 type ProblemKey =
   | { kind: SessionProblemKind; runId: string }
-  // A failed world update belongs to its session, not to a run.
-  | { kind: "world"; sessionId: string };
+  // A failed world update belongs to its session, not to a run, and so does a
+  // world chain stopped at a session from before session notes.
+  | { kind: "world" | "world-stuck"; sessionId: string };
 
 function problemKey(formData: FormData): ProblemKey | null {
   const kind = formData.get("kind");
-  if (kind === "world") {
+  if (kind === "world" || kind === "world-stuck") {
     const sessionId = String(formData.get("sessionId") ?? "");
     return SESSION_ID.test(sessionId) ? { kind, sessionId } : null;
   }
@@ -116,7 +119,7 @@ function problemKey(formData: FormData): ProblemKey | null {
 }
 
 function keyOf(key: ProblemKey): string {
-  return key.kind === "world" ? `world:${key.sessionId}` : `${key.kind}:${key.runId}`;
+  return "sessionId" in key ? `${key.kind}:${key.sessionId}` : `${key.kind}:${key.runId}`;
 }
 
 // The run a stuck retry is for and the last progress the page showed, which
@@ -213,16 +216,18 @@ export const actions: Actions = {
     const userId = await requireAdmin(locals.user);
     const key = problemKey(await request.formData());
     if (!key) return fail(400, { message: "That problem couldn't be found." });
-    if (key.kind === "world") await markWorldUpdateHandled(key.sessionId, userId);
-    else await markSessionProblemHandled(key.runId, key.kind, userId);
+    if (!("sessionId" in key)) await markSessionProblemHandled(key.runId, key.kind, userId);
+    else if (key.kind === "world") await markWorldUpdateHandled(key.sessionId, userId);
+    else await markWorldHeadHandled(key.sessionId, userId);
     return { handled: keyOf(key) };
   },
   reopen: async ({ request, locals }) => {
     await requireAdmin(locals.user);
     const key = problemKey(await request.formData());
     if (!key) return fail(400, { message: "That problem couldn't be found." });
-    if (key.kind === "world") await reopenWorldUpdate(key.sessionId);
-    else await reopenSessionProblem(key.runId, key.kind);
+    if (!("sessionId" in key)) await reopenSessionProblem(key.runId, key.kind);
+    else if (key.kind === "world") await reopenWorldUpdate(key.sessionId);
+    else await reopenWorldHead(key.sessionId);
     return { reopened: keyOf(key) };
   },
   // The same retry as the session page's manage menu, answered here so the

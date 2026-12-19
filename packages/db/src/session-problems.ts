@@ -22,6 +22,7 @@ import {
   aiProviders,
   campaigns,
   handledSessionProblems,
+  handledWorldHeads,
   handledWorldUpdates,
   processingRuns,
   sessionArtifacts,
@@ -305,8 +306,9 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 // - World chains stuck with no job left to wake them
 //   (listStuckWorldUpdates: a pending update, or a session the chain never
 //   started), once per session; that session's world hold is not counted
-//   again. They are not marked handled: restarting one is the
-//   fix.
+//   again. Only a stop at a session from before ledgers can be marked
+//   handled (it is fixed by rewriting old recaps, which a dormant campaign
+//   may not want); the others are fixed by restarting them.
 // Holds, outages and busy providers clear themselves, so they are never
 // marked handled.
 export async function countOpenSessionProblems(): Promise<number> {
@@ -344,7 +346,7 @@ export function openSessionProblemsCountQuery(): SQL {
     select (
       (select count(*) from all_problems where handled_ms is null)
       + (select count(*) from held where session_id not in (select session_id from listed))
-      + (select count(*) from stuck_world)
+      + (select count(*) from stuck_world where handled_at is null)
       + (select count(*) from ${aiOutages}
           join ${aiProviders} on ${aiProviders.id} = ${aiOutages.providerId})
       + (select count(*) from ${aiBusyProviders}
@@ -399,6 +401,11 @@ export interface StuckWorldUpdate {
   waitingFor: AiWaitReason | null;
   error: string | null;
   attempts: number;
+  // A "needs-recap" stop an admin marked handled (markWorldHeadHandled),
+  // while the chain stays at that session. Other stages are never handled:
+  // restarting them is the fix.
+  handledAt: Date | null;
+  handledBy: string | null;
 }
 
 export type StuckWorldStage = "pending" | "not-started" | "needs-recap";
@@ -530,7 +537,15 @@ function stuckWorldUpdatesQuery() {
         )
         and head.at < ${stuckSince}
     )
-    select candidates.* from candidates
+    select candidates.*, ${handledWorldHeads.handledAt} as handled_at,
+      ${handledWorldHeads.handledByUserId} as handled_by_user_id
+    from candidates
+    -- An admin may mark a stop at a session from before ledgers handled, as
+    -- long as the chain stays at that session.
+    left join ${handledWorldHeads}
+      on candidates.stage = 'needs-recap'
+        and ${handledWorldHeads.campaignId} = candidates.campaign_id
+        and ${handledWorldHeads.sessionId} = candidates.session_id
     where not ${liveWorldJobSql(sql`candidates.campaign_id`)}
   `;
 }
@@ -547,9 +562,11 @@ export function stuckWorldUpdatesListQuery(): SQL {
       ${epochMs(s.startedAt)} as started_ms,
       ${campaigns.id} as campaign_id, ${campaigns.name} as campaign_name,
       stuck.stage, ${epochMs(sql`stuck.at`)} as at_ms,
-      ${w.waitingFor} as waiting_for, ${w.error} as error, coalesce(${w.attempts}, 0) as attempts
+      ${w.waitingFor} as waiting_for, ${w.error} as error, coalesce(${w.attempts}, 0) as attempts,
+      ${epochMs(sql`stuck.handled_at`)} as handled_ms, ${users.username} as handled_by
     from (${stuckWorldUpdatesQuery()}) stuck
     left join ${w} on ${w.sessionId} = stuck.session_id
+    left join ${users} on ${users.id} = stuck.handled_by_user_id
     join ${s} on ${s.id} = stuck.session_id
     join ${campaigns} on ${campaigns.id} = stuck.campaign_id
     order by stuck.at desc
@@ -569,6 +586,8 @@ export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
     waiting_for: AiWaitReason | null;
     error: string | null;
     attempts: number;
+    handled_ms: number | null;
+    handled_by: string | null;
   }>(stuckWorldUpdatesListQuery());
   return rows.map((row) => ({
     sessionId: row.session_id,
@@ -582,7 +601,30 @@ export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
     waitingFor: row.waiting_for,
     error: row.error,
     attempts: row.attempts,
+    handledAt: row.handled_ms === null ? null : new Date(row.handled_ms),
+    handledBy: row.handled_by,
   }));
+}
+
+// Marks a campaign's world chain, stopped at this session from before
+// ledgers ("needs-recap"), handled while it stays there. Marking it again at
+// the same session keeps the first admin and time; once the chain stops at
+// another session, the entry is open again.
+export async function markWorldHeadHandled(sessionId: string, userId: string): Promise<void> {
+  await db.execute(sql`
+    insert into ${handledWorldHeads} (campaign_id, session_id, handled_by_user_id)
+    select ${sessions.campaignId}, ${sessions.id}, ${userId}
+    from ${sessions} where ${sessions.id} = ${sessionId}
+    on conflict (campaign_id) do update set
+      session_id = excluded.session_id,
+      handled_by_user_id = excluded.handled_by_user_id,
+      handled_at = now()
+    where ${handledWorldHeads}.session_id <> excluded.session_id
+  `);
+}
+
+export async function reopenWorldHead(sessionId: string): Promise<void> {
+  await db.delete(handledWorldHeads).where(eq(handledWorldHeads.sessionId, sessionId));
 }
 
 // Whether the world update in the outer query has been marked handled since

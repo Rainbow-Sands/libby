@@ -16,8 +16,10 @@ const db = vi.hoisted(() => ({
   listSessionProblems: vi.fn(),
   markSessionProblemHandled: vi.fn(),
   markWorldUpdateHandled: vi.fn(),
+  markWorldHeadHandled: vi.fn(),
   reopenSessionProblem: vi.fn(),
   reopenWorldUpdate: vi.fn(),
+  reopenWorldHead: vi.fn(),
   listStuckWorldUpdates: vi.fn(),
   restartStuckRun: vi.fn(),
   restartStuckWorldUpdate: vi.fn(),
@@ -774,6 +776,8 @@ describe("stuck world updates", () => {
     waitingFor: "recaps_busy",
     error: "Home GPU/qwen is busy (429)",
     attempts: 2,
+    handledAt: null,
+    handledBy: null,
   };
   const form = { sessionId: stuck.sessionId, lastProgress: String(stuck.at.getTime()) };
   type View = {
@@ -861,6 +865,42 @@ describe("stuck world updates", () => {
       expect(view.reason).not.toMatch(/admin|Libby team|notified/i);
     }
     expect(data.counts.open).toBe(2);
+  });
+
+  // A dormant old campaign's stop at a session from before session notes can
+  // be marked handled instead of rewriting its recaps; other stops can't.
+  it("lets an admin mark a stop at a session from before session notes handled", async () => {
+    const needsRecap = {
+      ...stuck,
+      stage: "needs-recap" as const,
+      waitingFor: null,
+      error: null,
+      attempts: 0,
+    };
+    db.listStuckWorldUpdates.mockResolvedValue([
+      needsRecap,
+      { ...needsRecap, sessionId: "handled-1", handledAt: new Date(), handledBy: "Mira" },
+      { ...needsRecap, sessionId: "unstarted-1", stage: "not-started" },
+    ]);
+    type Marked = { problems: (View & { markable?: boolean })[]; counts: Data["counts"] };
+    const data = (await load(event(ADMIN))) as Marked;
+    expect(data.problems.map((view) => [view.key, view.markable])).toEqual([
+      [`world-stuck:${stuck.sessionId}`, true],
+      ["world-stuck:unstarted-1", false],
+    ]);
+    expect(data.counts).toMatchObject({ open: 2, handled: 1 });
+    const handled = (await load(event(ADMIN, {}, "?show=handled"))) as Marked;
+    expect(handled.problems.map((view) => view.key)).toEqual(["world-stuck:handled-1"]);
+
+    const key = { kind: "world-stuck", sessionId: stuck.sessionId };
+    expect((await outcome(() => actions.handle(event(DM, key)))).status).toBe(403);
+    expect(db.markWorldHeadHandled).not.toHaveBeenCalled();
+    expect(await actions.handle(event(ADMIN, key))).toEqual({
+      handled: `world-stuck:${stuck.sessionId}`,
+    });
+    expect(db.markWorldHeadHandled).toHaveBeenCalledWith(stuck.sessionId, ADMIN);
+    await actions.reopen(event(ADMIN, key));
+    expect(db.reopenWorldHead).toHaveBeenCalledWith(stuck.sessionId);
   });
 
   it("says when it started rewriting old recaps", async () => {

@@ -903,6 +903,24 @@ export const handledWorldUpdates = pgTable("handled_world_updates", {
   handledAt: timestamp("handled_at").defaultNow().notNull(),
 });
 
+// A campaign's world chain stopped at a session from before ledgers
+// (listStuckWorldUpdates' "needs-recap") that a site admin marked handled,
+// so dormant old campaigns can come off the badge without rewriting their
+// recaps. One row per campaign, naming the session the chain stood at: once
+// the chain stops at another session, the entry is open again.
+export const handledWorldHeads = pgTable("handled_world_heads", {
+  campaignId: uuid("campaign_id")
+    .references(() => campaigns.id, { onDelete: "cascade" })
+    .primaryKey(),
+  sessionId: varchar("session_id", { length: 30 })
+    .references(() => sessions.id, { onDelete: "cascade" })
+    .notNull(),
+  handledByUserId: varchar("handled_by_user_id", { length: 20 }).references(() => users.id, {
+    onDelete: "set null",
+  }),
+  handledAt: timestamp("handled_at").defaultNow().notNull(),
+});
+
 // A session problem on the admin failures page that a site admin marked
 // handled. A problem is one run's failure, gaps or stall, so a later run that
 // fails again shows up as new.

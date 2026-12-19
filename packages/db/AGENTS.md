@@ -161,7 +161,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   updates changed for `STUCK_PROCESSING_MS` (`worldHeadActivitySql`). The
   head is looked up only for campaigns with a finished session that has no
   world update (one anti-join), and the live-job check runs once over both
-  kinds (a materialized CTE, so it is not pushed into each branch).
+  kinds (a materialized CTE, so it is not pushed into each branch). A
+  `needs-recap` stop can be marked handled (`markWorldHeadHandled`,
+  `handled_world_heads`: one row per campaign naming the session), so a
+  dormant old campaign comes off the badge without rewriting its recaps; it
+  is open again once the chain stops at another session. Other stages are
+  never handled.
   The live-job checks (`liveRunJobSql`, `liveWorldJobSql`) test the run or
   campaign against an uncorrelated subquery, so the job table (which keeps
   finished jobs for a week) is read once per query, never once per run. The
@@ -496,6 +501,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   run that fails again is a new problem. `handled_world_updates` does the
   same for failed world updates, keyed by session with the update's
   `updated_at` at the time (`failed_at`): a retry that fails again moves
-  `updated_at`, so it is open again.
+  `updated_at`, so it is open again. `handled_world_heads` holds the world
+  chains stopped at a session from before ledgers that an admin marked
+  handled, one per campaign with that session.
 - Processing writes use conditional transitions so expired or redelivered
   pg-boss jobs are safe.
