@@ -59,7 +59,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `secrets.ts` — AES-256-GCM encryption of provider API keys with
   `SECRETS_KEY`, read lazily.
 - `*.db.test.ts` — Postgres-backed tests of the recording, transcription and
-  processing-run transitions; `testing/` holds their setup and fixtures. See
+  processing-run transitions, and of world page history (in a non-UTC session
+  time zone); `testing/` holds their setup and fixtures. See
   "Database tests" in the root `AGENTS.md`.
 - `index.ts` — the package's **public API**. Export anything other packages need
   from here; consumers import from `@rainbot/db`, never deep paths.
