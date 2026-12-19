@@ -612,7 +612,7 @@ describe("second review: the world version and old undo stamps", () => {
     expect(plan.refusal).toMatch(/after this one/);
   });
 
-  test("N7: a pre-0037 update that linked a character page to its player says so, and keeps both", async () => {
+  test("N7: a pre-0039 update that linked a character page to its player says so, and keeps both", async () => {
     const world = await twoSessionWorld();
     const later = await session(world.campaignId, 0);
     const first = update([
