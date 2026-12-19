@@ -235,13 +235,14 @@ export function attachRecordingSession(
 
   // Set once shutdown starts: no new activations from then on.
   let stopping = false;
+  const stopListening = () => {
+    stopping = true;
+    channelWatch.stop();
+    stopSupervising();
+    connection.receiver.speaking.off("start", speakingStartHandler);
+  };
   const ender = createSessionEnder({
-    stopListening: () => {
-      stopping = true;
-      channelWatch.stop();
-      stopSupervising();
-      connection.receiver.speaking.off("start", speakingStartHandler);
-    },
+    stopListening,
     waitForRegistrations: async () => {
       await Promise.allSettled(registrations);
     },
@@ -267,11 +268,44 @@ export function attachRecordingSession(
   let ended = false;
   // A failed shutdown stays registered (see releaseVoice), so /stop can retry it.
   const endSession = async (): Promise<void> => {
+    if (suspending) {
+      // The process is shutting down and already saving the clips. Mark the
+      // session closing so recovery finishes it after the restart instead of
+      // resuming it.
+      await Promise.allSettled(registrations);
+      await beginSessionShutdown(sessionId, runId);
+      await suspending;
+      return;
+    }
     await ender.end();
     if (ended) return;
     ended = true;
     if (getUnfinishedShutdown(guildId) === endSession) setUnfinishedShutdown(guildId, null);
     console.log(`[session] ended — ${guildId}:${sessionId}`);
+  };
+
+  // For a process shutdown (a deploy or container restart): save the clips in
+  // progress but leave the session open, so startup recovery rejoins voice and
+  // the players' session carries on. A clip not saved before the process exits
+  // keeps its file, and recovery saves it.
+  let suspending: Promise<void> | null = null;
+  const suspendSession = (): Promise<void> => {
+    // Already ending: let that finish (recovery completes it if cut short).
+    if (stopping && !suspending) return endSession();
+    suspending ??= (async () => {
+      stopListening();
+      await Promise.allSettled(registrations);
+      // Without abort, which kills ffmpeg and discards the clip: a clip still
+      // finishing when the process exits stays on disk for recovery.
+      await finishActiveActivations(
+        [...activeActivations].map(({ finish }) => ({ finish })),
+        { abortGraceMs: 0 },
+      );
+      if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+      await Promise.allSettled(uploads);
+      console.log(`[session] suspended for shutdown — ${guildId}:${sessionId}`);
+    })();
+    return suspending;
   };
 
   const channelWatch = watchVoiceChannel(client, guildId, channelId, () => {
@@ -283,6 +317,7 @@ export function attachRecordingSession(
     segmentCount: initialSegmentCount,
     startedAt,
     end: endSession,
+    suspend: suspendSession,
   });
 
   // The receiver emits "start" while handling the user's first packet, before

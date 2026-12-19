@@ -3,10 +3,18 @@ interface RecordingSession {
   // When recording began; a session resumed after a restart keeps its original start.
   startedAt: Date;
   end: () => Promise<void>;
+  // Stops recording for a process shutdown without ending the session: the
+  // active clips are finalized and uploaded, and the session stays open so
+  // startup recovery resumes it.
+  suspend: () => Promise<void>;
 }
 
 // One session per guild, multiple guilds per process.
 const activeSessions = new Map<string, RecordingSession>();
+
+export function getActiveSessions(): RecordingSession[] {
+  return [...activeSessions.values()];
+}
 
 export function getActiveSession(guildId: string): RecordingSession | null {
   return activeSessions.get(guildId) ?? null;
