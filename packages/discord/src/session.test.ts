@@ -62,6 +62,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("@rainbot/db", () => db);
 vi.mock("./clip-files.ts", () => clipFiles);
+const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn(async () => {}) }));
+vi.mock("./recording-notice.ts", () => notice);
 vi.mock("./env.ts", () => ({ EMPTY_CHANNEL_GRACE_MS: 120_000 }));
 vi.mock("prism-media", async () => {
   const fakes = await import("./testing/fake-voice.ts");
@@ -168,6 +170,7 @@ function attach(initialSegmentCount = 0) {
     SESSION,
     RUN,
     sessionDir,
+    "campaign-1",
     initialSegmentCount,
     new Date("2026-12-18T20:00:00Z"),
   );
@@ -580,6 +583,7 @@ describe("ending a session", () => {
 
     expect(worker.beginSessionShutdown).toHaveBeenCalledOnce();
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    expect(notice.closeRecordingNotice).toHaveBeenCalledOnce();
   });
 
   it("leaves voice and keeps the shutdown for /stop to retry when the database is down", async () => {
@@ -659,6 +663,12 @@ describe("ending a session", () => {
 
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect(getActiveSession(GUILD)).toBeNull();
+    // An hour after it started (see attach), the notice says it stopped.
+    expect(notice.closeRecordingNotice).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      RUN,
+      60 * 60_000,
+    );
   });
 });
 
@@ -685,6 +695,8 @@ describe("suspending a session for a process shutdown", () => {
     expect(clipFiles.removeSavedClips).not.toHaveBeenCalled();
     // Recovery rejoins it after the restart; nothing waits for /stop.
     expect(getUnfinishedShutdown(GUILD)).toBeNull();
+    // Recording carries on after the restart, so the notice keeps its button.
+    expect(notice.closeRecordingNotice).not.toHaveBeenCalled();
   });
 
   it("records nobody new while suspending", async () => {

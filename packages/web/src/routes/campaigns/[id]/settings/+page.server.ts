@@ -1,9 +1,12 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
+  RECORDING_CONTROLS,
   getCampaignReminder,
   getCampaignSettings,
   listAiAssignmentsForCampaign,
+  setCampaignRecordingControl,
   updateCampaignDetails,
+  type RecordingControl,
 } from "@rainbot/db";
 import { cleanName, requireCampaignManager } from "$lib/server/campaign-access";
 import { loginHref } from "$lib/login";
@@ -27,6 +30,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       name: settings.name,
       description: settings.description,
       guildName: settings.guildName,
+      recordingControl: settings.recordingControl,
     },
     // Read only here: admins set models under Admin › AI providers.
     aiModels: aiModels.map(({ job, providerName, model, overridden }) => ({
@@ -41,8 +45,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   };
 };
 
+function isRecordingControl(value: unknown): value is RecordingControl {
+  return RECORDING_CONTROLS.includes(value as RecordingControl);
+}
+
 export const actions: Actions = {
-  default: async ({ request, params, locals }) => {
+  details: async ({ request, params, locals }) => {
     if (!locals.user) throw error(401, "Please log in to change the campaign.");
     await requireCampaignManager(params.id, locals.user.id);
 
@@ -53,5 +61,18 @@ export const actions: Actions = {
 
     await updateCampaignDetails(params.id, { name, description: description || null });
     return { saved: true };
+  },
+  // Who may start and stop recording with /start, /stop and the Stop
+  // recording button in Discord.
+  recording: async ({ request, params, locals }) => {
+    if (!locals.user) throw error(401, "Please log in to change the campaign.");
+    await requireCampaignManager(params.id, locals.user.id);
+
+    const recordingControl = (await request.formData()).get("recordingControl");
+    if (!isRecordingControl(recordingControl)) {
+      return fail(400, { recordingMessage: "Choose who can start and stop recording." });
+    }
+    await setCampaignRecordingControl(params.id, recordingControl);
+    return { recordingSaved: true };
   },
 };

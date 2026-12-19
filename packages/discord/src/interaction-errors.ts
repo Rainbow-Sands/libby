@@ -3,14 +3,22 @@ import { MessageFlags } from "discord.js";
 const FALLBACK_MESSAGE =
   "Libby ran into a problem with that command and is looking into it. Please try it again in a moment.";
 
-// The parts of a repliable interaction the fallback reply needs.
+// The parts of a repliable interaction the fallback reply needs. A slash
+// command has a commandName, a button a customId.
 export interface RepliableInteraction {
-  commandName: string;
+  commandName?: string;
+  customId?: string;
   deferred: boolean;
   replied: boolean;
   reply(options: { content: string; flags: MessageFlags.Ephemeral }): Promise<unknown>;
   editReply(options: { content: string }): Promise<unknown>;
   followUp(options: { content: string; flags: MessageFlags.Ephemeral }): Promise<unknown>;
+}
+
+function describe(interaction: { commandName?: string; customId?: string }): string {
+  return interaction.commandName
+    ? `/${interaction.commandName}`
+    : `button ${interaction.customId ?? "(unknown)"}`;
 }
 
 // Tells the user their command failed, using whichever response is still
@@ -28,7 +36,7 @@ export async function sendFallbackReply(interaction: RepliableInteraction): Prom
       await interaction.reply({ content: FALLBACK_MESSAGE, flags: MessageFlags.Ephemeral });
     }
   } catch (error) {
-    console.error(`Could not send the error reply for /${interaction.commandName}:`, error);
+    console.error(`Could not send the error reply for ${describe(interaction)}:`, error);
   }
 }
 
@@ -42,7 +50,7 @@ export async function runCommand<T extends RepliableInteraction>(
   try {
     await handler(interaction);
   } catch (error) {
-    console.error(`/${interaction.commandName} failed:`, error);
+    console.error(`${describe(interaction)} failed:`, error);
     await sendFallbackReply(interaction);
   }
 }

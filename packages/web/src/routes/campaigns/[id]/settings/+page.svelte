@@ -24,7 +24,11 @@
     <p class="form-error" role="alert">{form.message}</p>
   {/if}
 
-  <form method="POST" use:enhance={() => async ({ update }) => update({ reset: false })}>
+  <form
+    method="POST"
+    action="?/details"
+    use:enhance={() => async ({ update }) => update({ reset: false })}
+  >
     <label class="field">
       Name
       <input class="input" name="name" value={data.campaign.name} maxlength="200" required />
@@ -60,6 +64,56 @@
   {/if}
 </div>
 
+<div class="panel recording">
+  <h2>Recording</h2>
+
+  {#if form?.recordingMessage}
+    <p class="form-error" role="alert">{form.recordingMessage}</p>
+  {/if}
+
+  <form
+    method="POST"
+    action="?/recording"
+    use:enhance={() => async ({ update }) => update({ reset: false })}
+  >
+    <fieldset>
+      <legend>Who can start and stop recording in Discord?</legend>
+      <label class="choice">
+        <input
+          type="radio"
+          name="recordingControl"
+          value="members"
+          checked={data.campaign.recordingControl === "members"}
+        />
+        <span>
+          <strong>Any campaign member</strong>
+          <span class="muted">The DM and every player.</span>
+        </span>
+      </label>
+      <label class="choice">
+        <input
+          type="radio"
+          name="recordingControl"
+          value="dm"
+          checked={data.campaign.recordingControl === "dm"}
+        />
+        <span>
+          <strong>Only the DM</strong>
+          <span class="muted">Players can still follow the live transcript.</span>
+        </span>
+      </label>
+    </fieldset>
+    <p class="muted">
+      This covers <code>/start</code>, <code>/stop</code> and the Stop recording button on the notice
+      Libby posts when a recording starts.
+    </p>
+    <div class="actions">
+      <button type="submit" class="btn">Save</button>
+      {#if form?.recordingSaved}<span role="status">Saved.</span>{/if}
+    </div>
+  </form>
+</div>
+
 <div class="panel ai">
   <h2>AI models</h2>
   <ul>
@@ -80,6 +134,52 @@
 </div>
 
 <style>
+  .recording {
+    margin-top: 1.25rem;
+  }
+  .recording h2 {
+    margin: 0 0 0.5rem;
+  }
+  .recording form {
+    margin-top: 0.5rem;
+  }
+  .recording p {
+    margin: 0;
+  }
+  fieldset {
+    display: grid;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    margin-bottom: 0.6rem;
+    padding: 0;
+  }
+  .choice {
+    display: flex;
+    gap: 0.7rem;
+    align-items: flex-start;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+    background: var(--surface);
+    cursor: pointer;
+  }
+  .choice:has(input:checked) {
+    border-color: var(--accent);
+  }
+  .choice input {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin-top: 0.3rem;
+    accent-color: var(--accent);
+  }
+  .choice > span {
+    display: grid;
+  }
   .ai {
     margin-top: 1.25rem;
   }

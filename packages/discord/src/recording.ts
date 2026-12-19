@@ -1,4 +1,7 @@
 interface RecordingSession {
+  sessionId: string;
+  // The campaign being recorded, whose setting decides who may stop it.
+  campaignId: string;
   segmentCount: number;
   // When recording began; a session resumed after a restart keeps its original start.
   startedAt: Date;

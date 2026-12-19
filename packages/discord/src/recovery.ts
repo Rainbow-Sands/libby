@@ -10,6 +10,7 @@ import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
 import { attachRecordingSession } from "./session.ts";
 import { getActiveSession } from "./recording.ts";
 import { removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
+import { closeRecordingNotice } from "./recording-notice.ts";
 
 // A session whose recovery throws is retried in the background with backoff,
 // so a database or storage outage at startup doesn't lose it and doesn't hold
@@ -34,6 +35,7 @@ interface RecoveryState {
 }
 
 async function closeRecoveredSession(
+  bot: Client,
   sessionId: string,
   runId: string,
   status: RecoverableSessionStatus,
@@ -45,6 +47,8 @@ async function closeRecoveredSession(
   } finally {
     await removeSavedClips(sessionId, sessionDir);
   }
+  // Nothing has recorded since the crash, and when it stopped isn't known.
+  await closeRecordingNotice(bot, runId);
 }
 
 async function recoverSession(
@@ -57,7 +61,7 @@ async function recoverSession(
   // be saved keeps its file and doesn't stop the session's recovery.
   const segmentCount = await saveUnsavedClips(session.id, session.runId, session.sessionDir);
   const close = () =>
-    closeRecoveredSession(session.id, session.runId, session.status, session.sessionDir);
+    closeRecoveredSession(bot, session.id, session.runId, session.status, session.sessionDir);
 
   if (session.status === "closing") {
     console.log(`[recovery] completing shutdown for session ${session.id}`);
@@ -95,6 +99,7 @@ async function recoverSession(
       session.id,
       session.runId,
       session.sessionDir,
+      session.campaignId,
       segmentCount,
       session.startedAt,
     );

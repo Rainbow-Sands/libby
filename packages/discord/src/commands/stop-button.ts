@@ -1,0 +1,72 @@
+import { MessageFlags, type ButtonInteraction } from "discord.js";
+import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
+import {
+  noticeIsLive,
+  noticeTranscriptUrl,
+  parseStopButtonId,
+  stoppedNotice,
+} from "../recording-notice.ts";
+import { checkRecordingControl } from "./recording-control.ts";
+import { formatDuration, privately } from "./replies.ts";
+import { UNFINISHED_SHUTDOWN_REPLY } from "./stop.ts";
+
+export const ALREADY_STOPPED_REPLY = "This recording has already stopped.";
+
+// The parts of a button click the handler uses.
+export type StopButtonInteraction = Pick<
+  ButtonInteraction,
+  "customId" | "guildId" | "user" | "message" | "reply" | "deferReply" | "editReply"
+>;
+
+// The recording notice's Stop recording button. It follows the same rule as
+// /stop, and every answer to the person who clicked is private: the notice
+// itself shows the table that the recording stopped.
+export async function stopButton(interaction: StopButtonInteraction): Promise<void> {
+  const sessionId = parseStopButtonId(interaction.customId);
+  const session = interaction.guildId ? getActiveSession(interaction.guildId) : null;
+
+  // A second click, or a click on the notice of an earlier recording.
+  if (!sessionId || !session || session.sessionId !== sessionId) {
+    await interaction.reply(privately(ALREADY_STOPPED_REPLY));
+    // While a shutdown is still finishing, it updates the notice itself.
+    if (!interaction.guildId || !getUnfinishedShutdown(interaction.guildId)) {
+      await repairNotice(interaction, sessionId);
+    }
+    return;
+  }
+
+  // Ending finalizes clips, which can take longer than Discord's 3 seconds.
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
+  if (!control.allowed) {
+    await interaction.editReply(control.reply);
+    return;
+  }
+
+  const duration = formatDuration(Date.now() - session.startedAt.getTime());
+  try {
+    // Leaving voice updates the notice (see session.ts).
+    await session.end();
+  } catch (error) {
+    console.error(`[stop button] could not end session ${sessionId}:`, error);
+    await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);
+    return;
+  }
+  await interaction.editReply(`Stopped. Libby recorded for ${duration}.`);
+}
+
+// A notice that still offers the button after its recording ended (Libby
+// couldn't edit it at the time) is closed now, without a length.
+async function repairNotice(
+  interaction: StopButtonInteraction,
+  sessionId: string | null,
+): Promise<void> {
+  const message = interaction.message;
+  const transcriptUrl = noticeTranscriptUrl(message);
+  if (!sessionId || !transcriptUrl || !noticeIsLive(message)) return;
+  try {
+    await message.edit(stoppedNotice(message.embeds[0]?.toJSON(), { sessionId, transcriptUrl }));
+  } catch (error) {
+    console.error(`[stop button] could not close the notice for session ${sessionId}:`, error);
+  }
+}

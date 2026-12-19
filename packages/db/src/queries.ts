@@ -6,6 +6,7 @@ import {
   type AiWaitReason,
   type CampaignMemberRole,
   type ProcessingRunKind,
+  type RecordingControl,
   type SessionStatus,
 } from "./domain.ts";
 import {
@@ -139,14 +140,24 @@ export interface CampaignMember {
   characterName: string | null;
 }
 
+export interface CampaignMeta {
+  guildId: string | null;
+  name: string;
+  dmId: string | null;
+  recordingControl: RecordingControl;
+}
+
 // Lightweight lookup for command authorization: which guild owns the campaign,
-// what it is called and who is its DM. Returns null if the campaign does not exist.
-export async function getCampaignMeta(
-  campaignId: string,
-): Promise<{ guildId: string | null; name: string; dmId: string | null } | null> {
+// what it is called, who is its DM and who may start and stop recording it.
+// Returns null if the campaign does not exist.
+export async function getCampaignMeta(campaignId: string): Promise<CampaignMeta | null> {
   const [[campaign], [dm]] = await Promise.all([
     db
-      .select({ guildId: campaigns.guildId, name: campaigns.name })
+      .select({
+        guildId: campaigns.guildId,
+        name: campaigns.name,
+        recordingControl: campaigns.recordingControl,
+      })
       .from(campaigns)
       .where(eq(campaigns.id, campaignId))
       .limit(1),
@@ -158,7 +169,7 @@ export async function getCampaignMeta(
   ]);
   if (!campaign) return null;
 
-  return { guildId: campaign.guildId, name: campaign.name, dmId: dm?.userId ?? null };
+  return { ...campaign, dmId: dm?.userId ?? null };
 }
 
 export interface CampaignCastMember {

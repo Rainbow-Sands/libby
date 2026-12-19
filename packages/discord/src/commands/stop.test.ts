@@ -6,6 +6,11 @@ const recording = vi.hoisted(() => ({
   getUnfinishedShutdown: vi.fn(),
 }));
 vi.mock("../recording.ts", () => recording);
+const db = vi.hoisted(() => ({ getCampaignMeta: vi.fn(), getCampaignAccess: vi.fn() }));
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...db,
+  canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+}));
 
 const { stop } = await import("./stop.ts");
 
@@ -15,6 +20,7 @@ function fakeInteraction(guildId: string | null = "guild-1") {
   return {
     guildId,
     commandName: "stop",
+    user: { id: "player-1" },
     reply: vi.fn(async () => {}),
     deferReply: vi.fn(async () => {}),
     editReply: vi.fn(async () => {}),
@@ -26,6 +32,13 @@ function fakeInteraction(guildId: string | null = "guild-1") {
 beforeEach(() => {
   vi.clearAllMocks();
   recording.getUnfinishedShutdown.mockReturnValue(null);
+  db.getCampaignMeta.mockResolvedValue({
+    guildId: "guild-1",
+    name: "The Sunken Library",
+    dmId: "dm-1",
+    recordingControl: "members",
+  });
+  db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: true, canAccess: true });
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-18T23:02:30Z"));
 });
@@ -58,6 +71,8 @@ describe("/stop", () => {
   it("announces the recording length publicly", async () => {
     const end = vi.fn(async () => {});
     recording.getActiveSession.mockReturnValue({
+      sessionId: "1766088000000",
+      campaignId: "campaign-1",
       segmentCount: 412,
       startedAt: new Date("2026-12-18T20:00:00Z"),
       end,
@@ -74,8 +89,37 @@ describe("/stop", () => {
     expect(interaction.deleteReply).toHaveBeenCalledOnce();
   });
 
+  it("refuses privately, and keeps recording, when only the DM may stop", async () => {
+    db.getCampaignMeta.mockResolvedValue({
+      guildId: "guild-1",
+      name: "The Sunken Library",
+      dmId: "dm-1",
+      recordingControl: "dm",
+    });
+    const end = vi.fn(async () => {});
+    recording.getActiveSession.mockReturnValue({
+      sessionId: "1766088000000",
+      campaignId: "campaign-1",
+      startedAt: new Date("2026-12-18T20:00:00Z"),
+      end,
+    });
+    const interaction = fakeInteraction();
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+    expect(interaction.editReply).toHaveBeenCalledWith(
+      "Libby only lets the DM of **The Sunken Library** stop recording.",
+    );
+    expect(db.getCampaignMeta).toHaveBeenCalledWith("campaign-1");
+    expect(end).not.toHaveBeenCalled();
+    expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
   it("reports a failed stop privately", async () => {
     recording.getActiveSession.mockReturnValue({
+      sessionId: "1766088000000",
+      campaignId: "campaign-1",
       segmentCount: 0,
       startedAt: new Date("2026-12-18T22:00:00Z"),
       end: vi.fn(async () => {

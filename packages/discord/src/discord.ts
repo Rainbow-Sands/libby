@@ -7,6 +7,8 @@ import { removePlayer } from "./commands/remove-player.ts";
 import { reminder } from "./commands/reminder.ts";
 import { skipRecapper } from "./commands/skip-recapper.ts";
 import { handleAskMessage } from "./ask/handler.ts";
+import { stopButton } from "./commands/stop-button.ts";
+import { parseStopButtonId } from "./recording-notice.ts";
 import { DISCORD_TOKEN, DISCORD_APPLICATION_ID } from "./env.ts";
 import { logClientErrors, runAutocomplete, runCommand } from "./interaction-errors.ts";
 
@@ -58,6 +60,11 @@ export const startBot = async () => {
       if (command && "autocomplete" in command) {
         await runAutocomplete(interaction, command.autocomplete);
       }
+      return;
+    }
+
+    if (interaction.isButton()) {
+      if (parseStopButtonId(interaction.customId)) await runCommand(interaction, stopButton);
       return;
     }
 

@@ -50,10 +50,12 @@ vi.mock("@rainbot/db", async (importOriginal) => {
       name: "The Sunken Library",
       description: null,
       guildName: "Guild",
+      recordingControl: "members",
     })),
     getCampaignReminder: vi.fn(async () => null),
     listAiAssignmentsForCampaign: vi.fn(async () => []),
     updateCampaignDetails: vi.fn(async () => {}),
+    setCampaignRecordingControl: vi.fn(async () => {}),
     getRecapRotation: vi.fn(async () => []),
     skipCampaignRecapper: vi.fn(async () => ({ status: "skipped" })),
     setCampaignReminderSchedule: vi.fn(async () => true),
@@ -185,11 +187,20 @@ const managerGates: Gate[] = [
   {
     name: "settings: save",
     run: (u) =>
-      call(settings.actions.default, u, {
+      call(settings.actions.details, u, {
         request: () => formRequest({ name: "Renamed", description: "" }),
       }),
     signedOut: 401,
     writes: () => [vi.mocked(db.updateCampaignDetails)],
+  },
+  {
+    name: "settings: who can record",
+    run: (u) =>
+      call(settings.actions.recording, u, {
+        request: () => formRequest({ recordingControl: "dm" }),
+      }),
+    signedOut: 401,
+    writes: () => [vi.mocked(db.setCampaignRecordingControl)],
   },
   { name: "schedule page", run: (u) => call(schedule.load, u), signedOut: "login" },
   {
@@ -346,12 +357,39 @@ describe("campaign home: Get started", () => {
 
 describe("manager actions", () => {
   it("saves the DM's changes", async () => {
-    await call(settings.actions.default, DM, {
+    await call(settings.actions.details, DM, {
       request: () => formRequest({ name: "  The   Drowned Stacks ", description: "" }),
     });
     expect(db.updateCampaignDetails).toHaveBeenCalledWith(CAMPAIGN, {
       name: "The Drowned Stacks",
       description: null,
+    });
+  });
+
+  it.each([
+    [DM, "dm"],
+    [ADMIN, "members"],
+  ] as const)("lets %s choose who can record (%s)", async (user, value) => {
+    const result = await call(settings.actions.recording, user, {
+      request: () => formRequest({ recordingControl: value }),
+    });
+    expect(result).toMatchObject({ kind: "ok", value: { recordingSaved: true } });
+    expect(db.setCampaignRecordingControl).toHaveBeenCalledWith(CAMPAIGN, value);
+  });
+
+  it("refuses a recording setting it doesn't know", async () => {
+    const result = await call(settings.actions.recording, DM, {
+      request: () => formRequest({ recordingControl: "everyone" }),
+    });
+    expect(result).toMatchObject({ kind: "fail", status: 400 });
+    expect(db.setCampaignRecordingControl).not.toHaveBeenCalled();
+  });
+
+  it("shows the DM the current recording setting", async () => {
+    const result = await call(settings.load, DM);
+    expect(result).toMatchObject({
+      kind: "ok",
+      value: { campaign: { recordingControl: "members" } },
     });
   });
 
