@@ -1,7 +1,7 @@
-import { and, eq, isNotNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, isNotNull, ne, notExists, notInArray, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { AiWaitReason, ProcessingRunStatus } from "./domain.ts";
-import { processingRuns } from "./schema.ts";
+import { processingRuns, sessionSegments } from "./schema.ts";
 
 // "began" when this call started the wait, "continued" when the run was
 // already waiting, null when the run has finished and does not wait.
@@ -58,10 +58,18 @@ export async function clearProcessingRunWait(runId: string): Promise<void> {
 // spending its attempts, so the run stops saying it waits, and shows that
 // error instead. The hold's time stays: the work has not got past the
 // trouble, so if it is held again the give-up clock (the worker's heldTooLong)
-// goes on from the first hold rather than starting over, and a provider that
-// mixes 429s or outages with the odd 500 still gives up in the end. It goes
-// once the work gets past (clearProcessingRunWait) or the run ends.
-export async function interruptProcessingRunWait(runId: string, message: string): Promise<void> {
+// goes on from the first hold rather than starting over. It goes once the
+// work gets past (clearProcessingRunWait) or the run ends.
+//
+// For a clip (`segmentId`), the run stays held while another of its clips is
+// still held: waiting again under a delayed job (pending, with the hold's
+// message, as waitSegmentTranscription leaves it). The last held clip to fail
+// in an ordinary way ends the wait.
+export async function interruptProcessingRunWait(
+  runId: string,
+  message: string,
+  segmentId?: string,
+): Promise<void> {
   await db
     .update(processingRuns)
     .set({ waitingFor: null, error: message, updatedAt: new Date() })
@@ -70,6 +78,21 @@ export async function interruptProcessingRunWait(runId: string, message: string)
         eq(processingRuns.id, runId),
         isNotNull(processingRuns.waitingFor),
         notInArray(processingRuns.status, ["done", "failed"]),
+        segmentId === undefined
+          ? undefined
+          : notExists(
+              db
+                .select({ one: sql`1` })
+                .from(sessionSegments)
+                .where(
+                  and(
+                    eq(sessionSegments.transcriptionRunId, runId),
+                    ne(sessionSegments.segmentId, segmentId),
+                    eq(sessionSegments.transcriptionStatus, "pending"),
+                    isNotNull(sessionSegments.error),
+                  ),
+                ),
+            ),
       ),
     );
 }

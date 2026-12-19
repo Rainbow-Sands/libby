@@ -257,10 +257,15 @@ export async function transcribeOne(
       return;
     }
     // Not held: the clip fails, or spends an attempt. A run that was held
-    // stops saying so (a busy hold would otherwise stay on every page while
-    // the clips use up their attempts), keeping the hold's time.
-    if (segment.runWaiting) {
-      await interruptProcessingRunWait(segment.runId, errorMessage(failure)).catch((waitError) =>
+    // stops saying so once no other clip is held (a busy hold would otherwise
+    // stay on every page while the clips use up their attempts), keeping the
+    // hold's time. A job stopped by a shutdown or a restart is neither.
+    if (segment.runWaiting && !signal?.aborted) {
+      await interruptProcessingRunWait(
+        segment.runId,
+        errorMessage(failure),
+        segment.segmentId,
+      ).catch((waitError) =>
         console.error(`[worker] could not end the wait of run ${segment.runId}:`, waitError),
       );
     }
@@ -813,10 +818,13 @@ export async function detectSpeakersOne(
       return;
     }
     // Not held: pg-boss retries it, spending an attempt. A run that was held
-    // stops saying so, keeping the hold's time.
-    await interruptProcessingRunWait(job.runId, errorMessage(failure)).catch((waitError) =>
-      console.error(`[speakers] could not end the wait of run ${job.runId}:`, waitError),
-    );
+    // stops saying so, keeping the hold's time. A job stopped by a shutdown
+    // or a restart is neither.
+    if (!signal?.aborted) {
+      await interruptProcessingRunWait(job.runId, errorMessage(failure)).catch((waitError) =>
+        console.error(`[speakers] could not end the wait of run ${job.runId}:`, waitError),
+      );
+    }
     throw failure;
   }
 }

@@ -1018,4 +1018,12 @@ describe("speaker detection", () => {
       expect.stringContaining("500 from the server"),
     );
   });
+
+  it("leaves the wait alone when the detection job was stopped", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    speakers.detectSpeakers.mockRejectedValue(new Error("This operation was aborted"));
+    await expect(detectSpeakersOne("job-1", job, stop.signal)).rejects.toThrow("aborted");
+    expect(db.interruptProcessingRunWait).not.toHaveBeenCalled();
+  });
 });

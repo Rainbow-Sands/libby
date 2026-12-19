@@ -646,6 +646,7 @@ describe("transcribeOne", () => {
     expect(db.interruptProcessingRunWait).toHaveBeenCalledWith(
       "run-1",
       expect.stringContaining("500 Internal Server Error"),
+      "segment-1",
     );
     expect(db.clearProcessingRunWait).not.toHaveBeenCalled();
     expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
@@ -660,6 +661,7 @@ describe("transcribeOne", () => {
     expect(db.interruptProcessingRunWait).toHaveBeenCalledWith(
       "run-1",
       expect.stringContaining("413 Content Too Large"),
+      "segment-1",
     );
     expect(db.failSegmentTranscription).toHaveBeenCalled();
   });
@@ -671,6 +673,17 @@ describe("transcribeOne", () => {
     await transcribeOne("job-1", job);
 
     expect(db.waitSegmentTranscription).toHaveBeenCalled();
+    expect(db.interruptProcessingRunWait).not.toHaveBeenCalled();
+  });
+
+  it("leaves the wait alone when the clip's job was stopped", async () => {
+    db.claimSegmentForTranscription.mockResolvedValue({ ...claimed, runWaiting: true });
+    const stop = new AbortController();
+    stop.abort();
+    tasks.transcribeSegment.mockRejectedValue(new Error("This operation was aborted"));
+
+    await expect(transcribeOne("job-1", job, stop.signal)).rejects.toThrow("aborted");
+
     expect(db.interruptProcessingRunWait).not.toHaveBeenCalled();
   });
 

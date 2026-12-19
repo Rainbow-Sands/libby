@@ -10,7 +10,12 @@ import type { AiBusy, ResolvedAiModel } from "@rainbot/db";
 
 const state = vi.hoisted(() => ({
   busy: null as AiBusy | null,
-  segments: new Map<string, { jobId: string; status: string; error: string | null }>(),
+  // `held`: waiting again under a delayed job, as waitSegmentTranscription
+  // leaves a clip (pending, with the hold's message).
+  segments: new Map<
+    string,
+    { jobId: string; status: string; error: string | null; held?: boolean }
+  >(),
   runWaitingSince: null as Date | null,
   runWaitingFor: null as string | null,
   queue: [] as { jobId: string; segmentId: string; runAt: number }[],
@@ -60,6 +65,7 @@ vi.mock("@rainbot/db", () => ({
   ) => {
     const segment = state.segments.get(segmentId);
     if (!segment || segment.jobId !== jobId || segment.status !== "pending") return null;
+    segment.held = false;
     return {
       jobId,
       runId,
@@ -85,7 +91,7 @@ vi.mock("@rainbot/db", () => ({
     const segment = state.segments.get(segmentId)!;
     if (segment.jobId !== jobId) return null;
     const nextJobId = `${jobId}+`;
-    Object.assign(segment, { jobId: nextJobId, error: message });
+    Object.assign(segment, { jobId: nextJobId, error: message, held: true });
     const began = state.runWaitingSince === null;
     state.runWaitingSince ??= new Date();
     state.runWaitingFor = reason;
@@ -110,8 +116,10 @@ vi.mock("@rainbot/db", () => ({
     state.runWaitingFor = null;
   },
   // The reason goes; the hold's time stays (run-waiting.ts).
-  interruptProcessingRunWait: async () => {
+  // Not while another clip of the run is still held.
+  interruptProcessingRunWait: async (_runId: string, _message: string, segmentId: string) => {
     if (state.runWaitingFor === null) return;
+    if ([...state.segments].some(([id, segment]) => id !== segmentId && segment.held)) return;
     state.runWaitingFor = null;
     state.interrupted.push({
       waitingFor: state.runWaitingFor,
@@ -283,28 +291,25 @@ describe("a busy transcription server", () => {
     expect(state.busy).toBeNull();
   });
 
-  // Held for a busy server, then a released request gets a 500: the clips
-  // are spending attempts now, so the run must stop saying it is busy. The
-  // hold's time stays, so when the server turns busy again the give-up clock
-  // goes on from the first hold; a clip that transcribes clears it all.
-  it("stops calling the run busy once a held clip fails with a 500, keeping the hold's time", async () => {
-    script = [429, 429, 500, 500, 429, 429];
+  // Held for a busy server, then the server answers 500 to everything for a
+  // while: the clips are spending attempts now, so the run must stop saying
+  // it is busy. Not at the first 500, while other clips are still held, but
+  // once the last held clip has failed too. The hold's time stays, so when
+  // the server turns busy again the give-up clock goes on from the first
+  // hold; a clip that transcribes clears it all.
+  it("stops calling the run busy once its held clips fail with 500s, keeping the hold's time", async () => {
+    script = [429, 429, ...Array.from({ length: 100 }, () => 500), 429, 429];
     await runJobsUntil(T0 + 60 * 60 * 1000);
 
     expect(statuses()).toEqual(SEGMENTS.map(() => "done"));
     const firstHold = state.waits[0]!.since;
     expect(firstHold).toBeLessThan(T0 + 60_000);
-    // The first 500 ended the wait, but not its time. (The second 500, and
-    // the lone 429 that starts the second busy period, since the 500s
-    // answered and ended the first, found it ended already.)
+    // Ended once, with no clip held any more, keeping its time.
     expect(state.interrupted).toEqual([{ waitingFor: null, since: firstHold }]);
     // Held again by the later 429s, under the same hold.
-    const later = state.waits.filter((wait) => wait.since !== firstHold);
-    expect(later).toEqual([]);
-    expect(state.waits.length).toBeGreaterThan(SEGMENTS.length);
-    // Each busy period's lone first 429 and the two 500s spent attempts;
-    // nothing else did.
-    expect(attemptsSpent).toBe(4);
+    const heldAgain = state.waits.filter((wait) => wait.since === firstHold);
+    expect(heldAgain.length).toBeGreaterThan(SEGMENTS.length);
+    expect(state.waits.every((wait) => wait.since === firstHold)).toBe(true);
     expect(state.runWaitingFor).toBeNull();
     expect(state.runWaitingSince).toBeNull();
   });
