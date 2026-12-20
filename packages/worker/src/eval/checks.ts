@@ -500,15 +500,18 @@ export function checkExpectedQuotes(output: PipelineOutput, context: CheckContex
 }
 
 // Share of the ledger's and recap's cited times (quotes aside) that must name
-// the second a line starts. A fixture's scenes open on whole minutes, so a
-// time rounded to the minute still hits a line there by chance, at most
-// about 87% of the time in the fixtures' minute-marker baseline.
+// the second a line starts.
 export const TIMES_ON_LINE_SHARE = 0.9;
+// Most cited times may not end in ":00". A fixture's scenes open on whole
+// minutes, so a time rounded to the minute still names a line there now and
+// then (up to 95% of a run's times in starfall), but every one of them ends
+// in ":00", against at most about a third of exact times.
+export const TIMES_ON_MINUTE_SHARE = 0.5;
 
 // Cited times are exact: each names the second a transcript line starts, so
-// the transcript page opens on it. A time rounded to the minute ("0:17:00")
-// almost never does. Quotes are left out: the pipeline sets their time from
-// the line they match (quote-times).
+// the transcript page opens on it, and they are not rounded to the minute.
+// Quotes are left out: the pipeline sets their time from the line they match
+// (quote-times).
 export function checkTimesOnLines(output: PipelineOutput, context: CheckContext): CheckResult {
   const label = "Times name a line's second";
   if (!output.ledger && !output.recap) return skip("at-on-line", label, "No ledger or recap");
@@ -536,13 +539,22 @@ export function checkTimesOnLines(output: PipelineOutput, context: CheckContext)
     const seconds = parseElapsed(entry.at);
     return seconds === null || !starts.has(seconds);
   });
+  const onMinute = cited.filter(
+    (entry) => parseElapsed(entry.at) !== null && entry.at.endsWith(":00"),
+  );
   const good = cited.length - off.length;
+  const rounded = onMinute.length > cited.length * TIMES_ON_MINUTE_SHARE;
   return result(
     "at-on-line",
     label,
-    good >= cited.length * TIMES_ON_LINE_SHARE ? "pass" : "fail",
+    good >= cited.length * TIMES_ON_LINE_SHARE && !rounded ? "pass" : "fail",
     ratio(good, cited.length),
-    off.map((entry) => `${entry.source}: no line starts at ${entry.at}`),
+    [
+      ...(rounded
+        ? [`${onMinute.length} of ${cited.length} times end in :00, as if rounded to the minute`]
+        : []),
+      ...off.map((entry) => `${entry.source}: no line starts at ${entry.at}`),
+    ],
   );
 }
 

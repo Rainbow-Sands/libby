@@ -61,6 +61,7 @@
       "status": "fail",
       "value": "35/41",
       "details": [
+        "41 of 41 times end in :00, as if rounded to the minute",
         "ledger.events[1]: no line starts at 0:01:00",
         "ledger.events[3]: no line starts at 0:04:00",
         "ledger.events[7]: no line starts at 0:12:00",

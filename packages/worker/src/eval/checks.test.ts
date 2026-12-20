@@ -379,7 +379,19 @@ test("checkTimesOnLines fails times rounded to the minute and passes exact ones"
   };
   const failed = checkTimesOnLines(output({ ledger: minutes, recap: rounded }), context);
   expect(failed).toMatchObject({ status: "fail", value: "1/4" });
-  expect(failed.details[0]).toBe("ledger.events[0]: no line starts at 0:00:00");
+  expect(failed.details).toEqual([
+    "4 of 4 times end in :00, as if rounded to the minute",
+    "ledger.events[0]: no line starts at 0:00:00",
+    "ledger.events[1]: no line starts at 0:01:00",
+    "recap.epicMoments[0]: no line starts at 0:01:00",
+  ]);
+
+  // Minute times can name lines when scenes open on whole minutes; they
+  // still fail.
+  const onTheMinute = { ...context, lines: [line(0, "gm", "Scene one."), line(60, "kat", "Two.")] };
+  expect(checkTimesOnLines(output({ ledger: minutes, recap: rounded }), onTheMinute)).toMatchObject(
+    { status: "fail", value: "3/4" },
+  );
   expect(checkTimesOnLines(output({}), context).status).toBe("skip");
 });
 

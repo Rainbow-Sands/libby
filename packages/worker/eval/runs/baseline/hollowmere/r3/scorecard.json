@@ -61,6 +61,7 @@
       "status": "fail",
       "value": "38/68",
       "details": [
+        "68 of 68 times end in :00, as if rounded to the minute",
         "ledger.events[0]: no line starts at 0:01:00",
         "ledger.events[1]: no line starts at 0:03:00",
         "ledger.events[2]: no line starts at 0:04:00",

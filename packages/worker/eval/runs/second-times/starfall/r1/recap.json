@@ -1,0 +1,86 @@
+{
+  "recap": "**Captain Ida Marsh** had barely left **Vesper Ring** when she called **Broker Sato** to ask what she knew about the **Tern**. Sato claimed the whole crew had died and that she'd checked the manifest herself; Marsh's insight told her the answer had been ready before the question was even finished. **Halcyon** complained about the docking clamps, then agreed to have its feelings suspended.\n\nIn the debris field, **Kip Oduya** matched the wreck's spin with an eighteen and the **Gilded Mule** held steady against the Tern's torn-open aft section. Marsh pried a support beam loose with a nineteen and reed — an unnamed deckhand in his first session, wearing a suit with a taped, leaking visor — caught the black box. Kip played its last recording: **Ensign Tamsin Lowe**, alive in hull section C, air for nine days, recorded six days ago. Three days left. Sato had lied.\n\nSection C spun faster than the rest; Kip's piloting roll failed and the Mule clipped the wreck, opening a small breach in the cargo bay. Marsh and reed crossed over to the section C hatch, tapped back at the three-tap signal, and heard a voice ask if they were real.",
+  "leftOff": "The Gilded Mule is clipped against the spinning hull section C of the Tern, with a small breach open in its cargo bay. Ida Marsh and reed are outside at the section C hatch, where a voice from inside has just asked them to confirm they're real and Marsh has promised to get her out.",
+  "openThreads": [
+    {
+      "title": "Recover the Tern's Black Box",
+      "status": "resolved",
+      "note": "The box from last session's Sato contract was pried out from under a support beam in the Tern's aft section and recovered aboard the Mule; whether Sato's contract is now settled was never discussed.",
+      "at": "0:13:42"
+    },
+    {
+      "title": "The survivor in hull section C",
+      "status": "new",
+      "note": "Ensign Tamsin Lowe's recording proved a survivor with roughly three days of air left; the party turned for section C, clipped the wreck getting there, and made contact at the hatch.",
+      "at": "0:16:41"
+    },
+    {
+      "title": "Sato's lie about the Tern's crew",
+      "status": "new",
+      "note": "Marsh sensed Sato had a prepared answer, then the black box proved Sato's claim that nobody survived was false; why she lied is unexplained.",
+      "at": "0:16:17"
+    },
+    {
+      "title": "The Mule's cargo bay breach",
+      "status": "new",
+      "note": "Marsh ordered Kip to seal the small breach from the collision with the Tern; whether it was actually sealed was never confirmed in play.",
+      "at": "0:18:42"
+    }
+  ],
+  "loot": [
+    {
+      "item": "The Tern's black box",
+      "holder": "reed",
+      "note": "Caught it as it floated free after Marsh pried up the support beam; Kip plugged it into the Mule and played the final recording.",
+      "at": "0:13:50"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "The ship AI's feelings were formally suspended by order of the captain.",
+      "quote": "Noted, Captain. Feelings suspended.",
+      "speaker": "Halcyon",
+      "at": "0:01:33"
+    },
+    {
+      "description": "Reed's very first session ended with him catching the contract prize.",
+      "quote": "I caught it! First session and I caught the box!",
+      "speaker": "reed",
+      "at": "0:13:50"
+    },
+    {
+      "description": "The black box's final recording overturned everything Broker Sato had said.",
+      "quote": "Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive.",
+      "speaker": "Ensign Tamsin Lowe",
+      "at": "0:16:04"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Ensign Tamsin Lowe",
+      "kind": "npc"
+    },
+    {
+      "name": "Tern hull section C",
+      "kind": "location"
+    },
+    {
+      "name": "Tern aft section",
+      "kind": "location"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "reed played without a registered character, as an unnamed new deckhand; his actions are credited to reed rather than to a role.",
+      "at": "0:00:20"
+    },
+    {
+      "ruling": "The athletics check to pry the support beam off the black box was rolled with advantage because two people were working on it.",
+      "at": "0:13:29"
+    },
+    {
+      "ruling": "Docking with the faster-spinning hull section C was ruled a piloting check at disadvantage.",
+      "at": "0:18:00"
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "recap": "**Captain Ida Marsh** put **Broker Sato** on screen before undocking to ask about the **Tern**'s crew. Sato claimed everyone died in the crash — \"you are looking for a box, not people\" — and answered before Marsh had finished the question, which Marsh read as a prepared line. **Kip Oduya** fixed the coolant pump with a wrench, **Halcyon** had its feelings about the docking clamps suspended, and the **Gilded Mule** burned six hours to the debris field.\n\nThe **Tern** lay in three big pieces. Halcyon found the black box beacon in the aft section and a faint power signature in hull section C. Kip matched the wreck's spin on an eighteen, and Marsh and Reed pried the support beam off the box until Reed caught it. Kip then played the last recording: **Ensign Tamsin Lowe**, alive in section C, air for maybe nine days — recorded six days ago. Sato had lied.\n\nDocking with the faster-spinning section C went badly; the Mule clipped the wreck and sprang a small cargo bay breach. Marsh had the bay sealed, took Reed to the section C hatch and tapped back at the three-tap knocking. A crackling voice asked them to confirm they were real.",
+  "leftOff": "The Gilded Mule is clipped against the Tern's spinning hull section C with a small breach in its cargo bay that Kip has been ordered to seal. Marsh and Reed are at the section C hatch, having just told the survivor over the suit channel that they are getting her out.",
+  "openThreads": [
+    {
+      "title": "Recover the Tern's Black Box",
+      "status": "advanced",
+      "note": "The box from last session's contract has been pried out of the Tern's aft section and read, but it has not been delivered to Broker Sato, and its recording turned up a survivor instead of only a box.",
+      "at": "0:13:42"
+    },
+    {
+      "title": "The survivor in hull section C",
+      "status": "new",
+      "note": "Ensign Tamsin Lowe is alive in the Tern's section C with roughly three days of air left; the party has made contact at the hatch and Marsh has promised to get her out.",
+      "at": "0:21:35"
+    },
+    {
+      "title": "Sato's lie about the Tern",
+      "status": "new",
+      "note": "Sato insisted nobody survived the crash and answered Marsh's question before it was finished; Lowe's recording contradicts her, so what is she hiding?",
+      "at": "0:16:17"
+    }
+  ],
+  "loot": [
+    {
+      "item": "Tern's black box",
+      "holder": "reed",
+      "note": "Pried free from under a support beam in the Tern's aft section and caught by Reed; taken aboard the Mule, where Kip plugged it in and played the last recording.",
+      "at": "0:13:42"
+    }
+  ],
+  "epicMoments": [
+    {
+      "description": "The ship AI took the Mule's departure personally, and the captain shut that down.",
+      "quote": "Captain, the docking clamps have released us with what I can only call reluctance. I find this hurtful.",
+      "speaker": "Halcyon",
+      "at": "0:01:15"
+    },
+    {
+      "description": "Playing the recovered black box turned a salvage job into a rescue.",
+      "quote": "This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive.",
+      "speaker": "Ensign Tamsin Lowe (recording)",
+      "at": "0:16:04"
+    },
+    {
+      "description": "Marsh tapped back at the knocking from inside the Tern, and something answered on the suit channel.",
+      "quote": "Please tell me you're real.",
+      "speaker": "Ensign Tamsin Lowe",
+      "at": "0:21:30"
+    }
+  ],
+  "newFaces": [
+    {
+      "name": "Ensign Tamsin Lowe",
+      "kind": "npc"
+    },
+    {
+      "name": "Hull section C",
+      "kind": "location"
+    }
+  ],
+  "rulings": [
+    {
+      "ruling": "Reed is playing without a registered character, as the new deckhand, and will pick a name before next session.",
+      "at": "0:00:20"
+    },
+    {
+      "ruling": "The athletics check to pry the support beam off the black box was rolled with advantage because two people were working on it.",
+      "at": "0:13:29"
+    },
+    {
+      "ruling": "Docking with the faster-spinning hull section C was rolled at disadvantage.",
+      "at": "0:18:00"
+    }
+  ]
+}

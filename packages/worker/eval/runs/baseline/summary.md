@@ -42,6 +42,7 @@ Failures:
 - **Memorable quotes captured** (3/4)
   - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
 - **Times name a line's second** (42/75)
+  - 75 of 75 times end in :00, as if rounded to the minute
   - ledger.events[0]: no line starts at 0:01:00
   - ledger.events[1]: no line starts at 0:03:00
   - ledger.events[2]: no line starts at 0:03:00
@@ -101,6 +102,7 @@ Failures:
 - **Memorable quotes captured** (3/4)
   - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
 - **Times name a line's second** (42/73)
+  - 73 of 73 times end in :00, as if rounded to the minute
   - ledger.events[0]: no line starts at 0:01:00
   - ledger.events[1]: no line starts at 0:03:00
   - ledger.events[2]: no line starts at 0:03:00
@@ -159,6 +161,7 @@ Failures:
 - **Memorable quotes captured** (3/4)
   - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
 - **Times name a line's second** (38/68)
+  - 68 of 68 times end in :00, as if rounded to the minute
   - ledger.events[0]: no line starts at 0:01:00
   - ledger.events[1]: no line starts at 0:03:00
   - ledger.events[2]: no line starts at 0:04:00
@@ -237,6 +240,7 @@ Failures:
 - **Memorable quotes captured** (3/4)
   - 0:03:00 Broker Sato: "The Tern's crew all died in the crash. Nobody survived, I checked the manifest myself."
 - **Times name a line's second** (37/45)
+  - 45 of 45 times end in :00, as if rounded to the minute
   - ledger.events[1]: no line starts at 0:01:00
   - ledger.events[3]: no line starts at 0:04:00
   - ledger.events[5]: no line starts at 0:08:00
@@ -264,6 +268,7 @@ Calls: ledger 119.4s (3818 in / 7584 out); recap 54.5s (7959 in / 3011 out); tit
 Failures:
 
 - **Times name a line's second** (40/46)
+  - 46 of 46 times end in :00, as if rounded to the minute
   - ledger.events[1]: no line starts at 0:01:00
   - ledger.events[3]: no line starts at 0:04:00
   - ledger.entities[2]: no line starts at 0:01:00
@@ -289,6 +294,7 @@ Failures:
 - **Quote speakers match the line** (12/13)
   - recap.epicMoments[2]: "Unidentified voice on the suit channel (implied to be Ensign Tamsin Lowe)" for orbitgm as Tamsin Lowe: "Please tell me you're real."
 - **Times name a line's second** (35/41)
+  - 41 of 41 times end in :00, as if rounded to the minute
   - ledger.events[1]: no line starts at 0:01:00
   - ledger.events[3]: no line starts at 0:04:00
   - ledger.events[7]: no line starts at 0:12:00
