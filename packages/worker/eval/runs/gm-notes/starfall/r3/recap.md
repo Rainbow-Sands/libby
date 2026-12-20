@@ -1,43 +1,44 @@
-Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** about the **Tern**. Sato claimed the crew had died and answered before Marsh finished the question, which Marsh's Insight flagged as rehearsed. **Kip Oduya** fixed the coolant pump with a wrench, **Halcyon** had its feelings suspended over the docking clamps, and the Mule burned six hours to the debris field, where the Tern lay in three pieces.
+Before undocking at **Vesper Ring**, **Ida Marsh** called **Broker Sato**, who came up on screen in a sharp suit and gold earpiece to say she was paying for speed. Asked what had happened to the **Tern**'s crew, Sato claimed they had all died and that she had checked the manifest herself — and Marsh's insight told her the answer had been ready before the question was even finished. **Halcyon** complained about the docking clamps and agreed to have its feelings suspended.
 
-**Halcyon** found the black box beacon in the torn-open aft section and a faint power signature in hull section C. Kip matched the wreck's spin with an eighteen, and reed went out on a taped-up EVA suit while Marsh pried the support beam loose; reed caught the box as it floated free. Its last recording, six days old, was **Ensign Tamsin Lowe**: hull section C held, she was alive, air for maybe nine days — roughly three left. Marsh realised Sato had lied and ordered Kip in.
+In the debris field, **Kip Oduya** matched spin with the wreck's torn-open aft section, and Marsh and Reed pried a support beam off the **black box**. Kip played its last recording: **Ensign Tamsin Lowe** of the Tern was alive in hull section C with air for maybe nine days — recorded six days ago. Sato had lied.
 
-Kip's docking roll failed, the Mule clipped the wreck and opened a cargo bay breach. Marsh and reed crossed to section C on foot and found tapping — three taps, a pause, three taps. Marsh tapped back; a crackling voice asked them to prove they were real.
+Kip's approach to the faster-spinning section C went badly; the Mule clipped the wreck and took a small breach in the cargo bay. Marsh sealed the bay and went out with Reed, where something tapped three, then three, then three on the hatch, and a crackling voice asked them to prove they were real.
 
 ## Where we left off
 
-The Mule is clipped against the spinning Tern hull section C with a breached cargo bay sealed behind them, Kip holding station. Ida Marsh and reed are in EVA suits at the section C hatch, having just promised the survivor inside — Ensign Tamsin Lowe, with maybe three days of air — that they are real and coming to get her out.
+Marsh and Reed are at the hatch of the Tern's hull section C, where a crackling voice on the suit channel has just asked them to prove they're real and Marsh promised they're getting her out. Tamsin Lowe has roughly three days of air left, and the Gilded Mule sits with an unsealed small breach in its cargo bay.
 
 ## Open threads
 
-- **Recover the Tern's Black Box** (Advanced): The box was recovered from the Tern's aft section this session, but it has not been delivered to Broker Sato, and its recording proved her claim of no survivors false.
-- **Rescue Ensign Tamsin Lowe** (New): A survivor is locked inside Tern hull section C with roughly three days of air; Marsh and reed are at the hatch promising to get her out.
-- **Why did Sato lie about the Tern's survivors?** (New): Sato insisted nobody survived and answered Marsh's question before it was finished; the crew noticed the rehearsed answer but drew no conclusion beyond that she lied.
+- **Recover the Tern's Black Box** (Advanced): The box was pried from the Tern's aft section and played, but it has not been delivered to Broker Sato, and its contents contradict her account of the job.
+- **Sato lied about the Tern's survivors** (New): Sato insisted nobody survived and claimed she had checked the manifest herself; the black box recording proves otherwise, and Marsh's insight roll suggested she had the answer prepared.
+- **Get Tamsin Lowe out of section C** (New): The party is at the section C hatch with a survivor answering their taps, roughly three days of air left, and the Mule holed in the cargo bay.
 
 ## Loot
 
-- **Tern black box** (reed): Pried free from under a support beam in the Tern's aft section and caught by reed; Kip plugged it into the Mule and played the last recording.
+- **The Tern's black box**: Pried out from under a support beam in the Tern's aft section; Reed caught it as it floated free and it was taken back aboard the Mule.
+- **Recording of Ensign Tamsin Lowe's last message**: Played by Kip from the black box; establishes a survivor with about three days of air left.
 
 ## Epic moments
 
-- The ship AI took the Mule's departure personally, and the captain shut it down. "Captain, the docking clamps have released us with what I can only call reluctance. I find this hurtful." (Halcyon)
-- Reed's first session ended with them snatching the recovered black box out of the wreck's aft section. "I caught it! First session and I caught the box!" (reed)
-- Marsh tapped back on the section C hatch and something alive answered over the suit channel. "Please tell me you're real." (Ensign Tamsin Lowe)
+- Reed's first session ended with them catching the recovered black box as it floated free of the support beam. "I caught it! First session and I caught the box!" (reed)
+- Halcyon took offence at the way the docking clamps let the Mule go, and Marsh ruled that the ship AI was not permitted to have feelings about it. "Captain, the docking clamps have released us with what I can only call reluctance. I find this hurtful." (Halcyon)
+- Playing the black box turned a salvage job into a rescue when the Tern's survivor spoke from the wreck. "This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive." (Ensign Tamsin Lowe)
 
 ## New faces & places
 
 - Ensign Tamsin Lowe
-- Debris field
-- Tern aft section
-- Tern hull section C
+- The Tern's aft section
+- The Tern's hull section C
 
 ## Rulings
 
-- reed may play without a registered character until they pick a name.
-- Prying the support beam off the black box granted advantage on the athletics roll because two people were doing it.
+- Reed is playing without a registered character and is credited to the player alone until a name is chosen.
+- Marsh got advantage on the athletics check to pry the support beam because two people were working on it.
+- Docking with the faster-spinning section C was ruled a piloting check at disadvantage.
 
 ## GM's notes
 
 Said out of character at the table. The characters don't know this yet.
 
-- The GM said Sato is on the Corvid Combine payroll, which is why she was steering the crew away from survivors, and that the players don't know this yet.
+- Broker Sato is on the Corvid Combine payroll, which is why she steered the crew away from survivors.

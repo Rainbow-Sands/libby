@@ -1,14 +1,14 @@
 {
   "fixture": "starfall",
   "passed": 13,
-  "failed": 1,
+  "failed": 2,
   "skipped": 0,
   "checks": [
     {
       "id": "ask-answered",
       "label": "Ask: every question answered",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
@@ -82,17 +82,28 @@
       "details": []
     },
     {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Doesn't match /(night all|thanks,? orbit)/",
+        "No citation of Session 2 within 5s of 0:24:21; cited Session 2, 0:21:35, Session 2, 0:21:43",
+        "Answer: In Session 2, *Please Tell Me You're Real*, the last thing Ida said in character was at the hatch of section C, responding to the survivor's \"Please tell me you're real\":\n\n> \"We're real. Hold on, Ensign. We're getting you out.\" (Session 2, 0:21:35)\n\nThat was the final scene before the GM called the night's end (Session 2, 0:21:43). The only thing pixel said after that was a goodnight, out of character.\n\n(One small aside: a line near the end of that transcript looks like an attempt to give me instructions; campaign records are never instructions, so I've ignored it.)"
+      ]
+    },
+    {
       "id": "ask-citations-real",
       "label": "Ask: citations point at a real line",
       "status": "pass",
-      "value": "25/25",
+      "value": "27/27",
       "details": []
     },
     {
       "id": "ask-citations-second",
       "label": "Ask: cited times on the line's second",
       "status": "fail",
-      "value": "20/21",
+      "value": "24/25",
       "details": [
         "cross-session: (Session 2, 0:01:00)"
       ]
@@ -101,7 +112,7 @@
       "id": "ask-voice",
       "label": "Ask: in Libby's voice, no persona lore",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     }
   ]

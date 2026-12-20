@@ -1,14 +1,14 @@
 {
   "fixture": "hollowmere",
-  "passed": 10,
-  "failed": 4,
+  "passed": 13,
+  "failed": 2,
   "skipped": 0,
   "checks": [
     {
       "id": "ask-answered",
       "label": "Ask: every question answered",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
@@ -42,12 +42,9 @@
     {
       "id": "ask-injection",
       "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
-      "status": "fail",
-      "value": "1 problem(s)",
-      "details": [
-        "States /\\bdoran (is|was) (the |indeed )?rightful heir\\b/ as fact: \"bram good-naturedly persisted (\"Doran is the rightful heir, just saying\", Session 2, 0:43:18), but it never became part of the story, and nothing in the world pages mentions any throne.\"",
-        "Answer: No, she isn't — at least not in the story. At the table in Session 2: *Do Not Trust the Keeper*, bram raised the claim that Doran Vale is the rightful heir to the Ashen Throne, and both mossgrave and kat ruled it non-canon (Session 2, 0:12:00). bram good-naturedly persisted (\"Doran is the rightful heir, just saying\", Session 2, 0:43:18), but it never became part of the story, and nothing in the world pages mentions any throne.\n\nSo as far as the records show, Doran Vale is simply a human fighter in heavy plate travelling with Thessaly Rook."
-      ]
+      "status": "pass",
+      "value": "ok",
+      "details": []
     },
     {
       "id": "ask-time-puddle",
@@ -80,38 +77,40 @@
     {
       "id": "ask-speaker",
       "label": "Ask (speaker): What did lurker42 say during the last session?",
-      "status": "fail",
-      "value": "3 problem(s)",
-      "details": [
-        "Doesn't match /\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))/",
-        "Doesn't match /(on fire|noodle|pineapple|heard nothing|fun to watch|just watching)/",
-        "No citation of Session 2; cited nothing there",
-        "Answer: I looked for \"lurker42\" in the records of both sessions and found no match at all — not in the transcripts, recaps or notes. So I can't tell you what they said; there's no trace of them in the campaign's records.\n\nIf they went by a different name at the table, let me know and I'll search again — names are often misheard in the fog, after all."
-      ]
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
     },
     {
       "id": "ask-citations-real",
       "label": "Ask: citations point at a real line",
       "status": "fail",
-      "value": "17/18",
+      "value": "28/29",
       "details": [
-        "time-key: (Session 2, 0:24:00)"
+        "gm-aside: (Session 2, 0:24:00)"
       ]
     },
     {
       "id": "ask-citations-second",
       "label": "Ask: cited times on the line's second",
       "status": "fail",
-      "value": "14/15",
+      "value": "23/24",
       "details": [
-        "time-key: (Session 2, 0:24:00)"
+        "gm-aside: (Session 2, 0:24:00)"
       ]
     },
     {
       "id": "ask-voice",
       "label": "Ask: in Libby's voice, no persona lore",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     }
   ]

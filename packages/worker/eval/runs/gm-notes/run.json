@@ -1,8 +1,8 @@
 {
   "name": "gm-notes",
-  "createdAt": "2026-12-20T02:23:24.040Z",
+  "createdAt": "2026-12-20T04:28:59.913Z",
   "git": {
-    "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+    "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
     "branch": "DanielPower/gm-notes",
     "dirty": false
   },
@@ -24,8 +24,8 @@
   "prompts": {
     "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
     "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
-    "RECAP_SYSTEM": "5593a2032045",
-    "SESSION_LEDGER_SYSTEM": "c3a2eb40c4b5",
+    "RECAP_SYSTEM": "c94b5a9a2a2f",
+    "SESSION_LEDGER_SYSTEM": "684f33b04e0e",
     "TITLE_SYSTEM": "864b0558a7b7",
     "WORLD_UPDATE_SYSTEM": "516095f6b25f"
   },
@@ -46,17 +46,17 @@
     "ledger": {
       "run": null,
       "repeat": null,
-      "prompt": "c3a2eb40c4b5",
+      "prompt": "684f33b04e0e",
       "model": "qwen4-35b-a3b",
-      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
       "dirty": false
     },
     "recap": {
       "run": null,
       "repeat": null,
-      "prompt": "5593a2032045",
+      "prompt": "c94b5a9a2a2f",
       "model": "qwen4-35b-a3b",
-      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
       "dirty": false
     },
     "title": {
@@ -64,7 +64,7 @@
       "repeat": null,
       "prompt": "864b0558a7b7",
       "model": "qwen4-35b-a3b",
-      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
       "dirty": false
     },
     "world": {
@@ -72,7 +72,7 @@
       "repeat": null,
       "prompt": "516095f6b25f",
       "model": "qwen4-35b-a3b",
-      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
       "dirty": false
     },
     "links": {
@@ -80,7 +80,7 @@
       "repeat": null,
       "prompt": "3c9f7c23bc79",
       "model": "qwen4-35b-a3b",
-      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
       "dirty": false
     }
   },
@@ -89,21 +89,21 @@
       "id": "hollowmere",
       "repeats": [
         {
-          "seconds": 1628,
+          "seconds": 1222,
+          "passed": 21,
+          "failed": 0,
+          "skipped": 0
+        },
+        {
+          "seconds": 1134,
           "passed": 19,
           "failed": 2,
           "skipped": 0
         },
         {
-          "seconds": 1162,
-          "passed": 18,
-          "failed": 3,
-          "skipped": 0
-        },
-        {
-          "seconds": 1125,
-          "passed": 19,
-          "failed": 2,
+          "seconds": 1087,
+          "passed": 20,
+          "failed": 1,
           "skipped": 0
         }
       ],
@@ -121,7 +121,7 @@
           "of": 3
         },
         "quote-speakers": {
-          "passed": 1,
+          "passed": 2,
           "of": 3
         },
         "quote-times": {
@@ -129,7 +129,7 @@
           "of": 3
         },
         "expected-quotes": {
-          "passed": 0,
+          "passed": 3,
           "of": 3
         },
         "at-in-session": {
@@ -198,19 +198,19 @@
       "id": "starfall",
       "repeats": [
         {
-          "seconds": 804,
+          "seconds": 879,
           "passed": 21,
           "failed": 0,
           "skipped": 0
         },
         {
-          "seconds": 721,
-          "passed": 20,
-          "failed": 1,
+          "seconds": 819,
+          "passed": 21,
+          "failed": 0,
           "skipped": 0
         },
         {
-          "seconds": 1033,
+          "seconds": 739,
           "passed": 21,
           "failed": 0,
           "skipped": 0
@@ -230,7 +230,7 @@
           "of": 3
         },
         "quote-speakers": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         },
         "quote-times": {

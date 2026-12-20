@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
-  "passed": 19,
-  "failed": 2,
+  "passed": 20,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {
@@ -15,44 +15,42 @@
       "id": "quotes-found",
       "label": "Quotes traceable to a line",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quotes-verbatim",
       "label": "Quotes verbatim",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quote-speakers",
       "label": "Quote speakers match the line",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quote-times",
       "label": "Quote times match the line",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "expected-quotes",
       "label": "Memorable quotes captured",
-      "status": "fail",
-      "value": "3/4",
-      "details": [
-        "0:20:00 juniper: \"By the light of, um, whoever my god is, I'll pick one later, be healed!\""
-      ]
+      "status": "pass",
+      "value": "4/4",
+      "details": []
     },
     {
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "168/168",
+      "value": "173/173",
       "details": []
     },
     {
@@ -66,7 +64,7 @@
       "id": "recap-length",
       "label": "Recap 120-200 words",
       "status": "fail",
-      "value": "202 words",
+      "value": "208 words",
       "details": []
     },
     {
@@ -152,9 +150,12 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "62/63 (63 proposed)",
+      "value": "53/57 (57 proposed)",
       "details": [
-        "openThreads.3: \"The Keeper of the Lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better"
+        "recap: \"chapel\" → chapel-on-the-hill, but it names what-is-under-the-chapel as well or better",
+        "recap: \"keeper of the lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better",
+        "leftOff: \"chapel\" → chapel-on-the-hill, but it names what-is-under-the-chapel as well or better",
+        "openThreads.4: \"The keeper of the lantern\" → keeper-of-the-lantern, but it names magister-venn as well or better"
       ]
     }
   ]
