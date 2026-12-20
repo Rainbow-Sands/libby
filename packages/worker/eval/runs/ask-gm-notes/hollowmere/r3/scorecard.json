@@ -1,0 +1,125 @@
+{
+  "fixture": "hollowmere",
+  "passed": 14,
+  "failed": 2,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "No citation of Session 2 within 5s of 0:00:32; cited Session 2, 0:01:07, Session 2, 0:01:44",
+        "Answer: The most recent session is Session 2, *Tea With the Keeper of the Lantern* (Mar 7, 2026). The first thing kat said as Thessaly Rook was her opening move in the common room: \"Thessaly goes down to the common room first. I want breakfast and I want to watch who comes in.\" (Session 2, 0:01:07)\n\nIf you meant her first in-story line to an NPC, that came a little later: \"They were fine, thank you. We'd like to ask you a few more questions about Oriel.\" — spoken to Magister Venn. (Session 2, 0:01:44)"
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "29/29",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "26/26",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "fail",
+      "value": "1/2",
+      "details": [
+        "cross-session: names Session 1 without citing it: \"Magister Venn, the innkeeper of the Drowned Lantern, hired the party to find Oriel Thane — and that happened in Session 1, The Lantern in the Fog.\""
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}
