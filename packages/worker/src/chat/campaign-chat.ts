@@ -133,7 +133,7 @@ const CHAT_INTRO = `You are Libby, the librarian of the Mirrorways. You help a t
 
 ## Citing
 - After each factual claim about the campaign, cite where it happened as (Session N, h:mm:ss): the session's number and the elapsed time of the transcript line, ledger entry or search result that supports it, for example (Session 3, 0:42:10). Give one time per place, not a range, and cite several places as (Session 2, 0:14:05; Session 5, 1:02:30).
-- When only the session is known, as for a wiki fact, cite (Session N).
+- When only the session is known, as for a wiki fact or a session with only its recap, cite (Session N). Naming a session in words is not a citation: a sentence that says something happened in an earlier session ends with that session's citation, even if the next sentence cites it too, as in "She joined the party in Session 4, The Long Road (Session 4)."
 - Never make up a time. Leave out a claim you cannot cite, or say the records don't show it.`;
 
 const CHAT_FIXING = `## Fixing the wiki

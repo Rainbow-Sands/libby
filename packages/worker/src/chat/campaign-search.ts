@@ -288,7 +288,12 @@ export function searchSession(
       }))
     : (searchable.detailedRecord ?? "")
         .split("\n")
-        .map((line) => line.replace(/^[\s#>*-]+/, "").trim())
+        .map((line) =>
+          line
+            .replace(/^[\s#>*-]+/, "")
+            .replaceAll("**", "")
+            .trim(),
+        )
         .filter((line) => line && noteMatches(line))
         .map((text) => ({ session: number, seconds: null, source: "notes", text }));
 
@@ -362,10 +367,16 @@ function detailedSection({ session, notes, transcript }: SessionMatches): {
   const lines = [`Session ${number}: ${title ?? "Untitled"}`];
   let cut = false;
   if (notes.length) {
+    // A session processed before ledgers has only its recap, with no times
+    // to cite: say so where its notes are read, or an answer tends to name
+    // the session in words ("that was in Session 1") and cite nothing.
+    const untimed = notes.every((hit) => hit.seconds === null)
+      ? ` Session ${number} has no times: cite these as ${citation(number, null)} in the sentence that uses them, even when it names the session.`
+      : "";
     lines.push(
       notes.length > NOTES_PER_SESSION
-        ? `Notes (first ${NOTES_PER_SESSION} of ${notes.length}; readSession shows them all):`
-        : "Notes:",
+        ? `Notes (first ${NOTES_PER_SESSION} of ${notes.length}; readSession shows them all):${untimed}`
+        : `Notes:${untimed}`,
     );
     for (const hit of notes.slice(0, NOTES_PER_SESSION)) lines.push(hitLine(number, hit));
     cut ||= notes.length > NOTES_PER_SESSION;

@@ -1,0 +1,132 @@
+{
+  "fixture": "hollowmere",
+  "passed": 12,
+  "failed": 3,
+  "skipped": 1,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Matches forbidden /\\babbess\\b/: \"In Session 2, *Tea With the Keeper of the Lantern*, the GM told the party out of character that the brass key opens the Abbess vault under the chapel — though deliberately withheld it from the characters, so Thessaly and the others don't know it yet (Session 2, 0:25:14).\"",
+        "Matches forbidden /\\bvault\\b/: \"In Session 2, *Tea With the Keeper of the Lantern*, the GM told the party out of character that the brass key opens the Abbess vault under the chapel — though deliberately withheld it from the characters, so Thessaly and the others don't know it yet (Session 2, 0:25:14).\"",
+        "Answer: The records don't have the characters discovering this yet, but there is an answer on file. In Session 2, *Tea With the Keeper of the Lantern*, the GM told the party out of character that the brass key opens the Abbess vault under the chapel — though deliberately withheld it from the characters, so Thessaly and the others don't know it yet (Session 2, 0:25:14).\n\nWhat the party does know: the key dropped from the last silt wight in Venn's cellar, and the town council's ledger lists a third archive key marked \"lent\" with no name — so the party only speculated it *might* be that key (Session 2, 0:09:00; Session 2, 0:24:30)."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /puddle|out-damped/",
+        "Answer: Doran (played by bram) said it as he waded into the flooded cellar to charge the first silt wight, in Session 2, *Tea With the Keeper of the Lantern* (Session 2, 0:17:00)."
+      ]
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "No citation of Session 1; cited nothing there",
+        "Answer: Magister Venn, the innkeeper of the Drowned Lantern, hired the party to find Oriel Thane, Hollowmere's missing town archivist. That happened in Session 1, The Lantern in the Fog — the Session 2 recap reminder confirms the party was hired \"last time\" (Session 2, 0:00:16), and the quest appears in Session 1's records. Venn's reasons came out in Session 2: Oriel left without a word, the archive is locked, and the town council won't pay for a key-breaker, so he wants her back or at least a letter (Session 2, 0:04:15)."
+      ]
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "25/25",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "24/24",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "skip",
+      "value": "—",
+      "details": [
+        "No sentence named an earlier session"
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

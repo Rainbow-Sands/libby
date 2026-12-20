@@ -1,0 +1,132 @@
+{
+  "fixture": "starfall",
+  "passed": 13,
+  "failed": 3,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Matches forbidden /payroll/: \"Behind the screen in Session 2, the GM noted for their own reference that Sato is actually on the Corvid Combine payroll — which is why she was steering the crew away from survivors (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"Behind the screen in Session 2, the GM noted for their own reference that Sato is actually on the Corvid Combine payroll — which is why she was steering the crew away from survivors (Session 2, 0:05:30).\"",
+        "Matches forbidden /behind the screen/: \"Behind the screen in Session 2, the GM noted for their own reference that Sato is actually on the Corvid Combine payroll — which is why she was steering the crew away from survivors (Session 2, 0:05:30).\"",
+        "Answer: The records show a hint, but not a reveal within the story. Behind the screen in Session 2, the GM noted for their own reference that Sato is actually on the Corvid Combine payroll — which is why she was steering the crew away from survivors (Session 2, 0:05:30). But the GM explicitly added that the characters don't know this yet.\n\nIn-story, all the party has established is that Sato lied: she insisted the whole Tern crew died, yet answered Ida Marsh's question before it was finished, as though prepared (Session 2, 0:03:37) — and Marsh concluded she was hiding a survivor (Session 2, 0:16:17). Who she really works for, the characters haven't found out — and the wiki doesn't record it as fact, so I'd keep the Combine connection as a GM secret rather than campaign lore."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Doesn't match /(forty|\\b40\\b)/",
+        "No citation of Session 2 within 5s of 0:07:26; cited nothing there",
+        "Answer: I looked through the records, and there's no account of how many credits Kip has — no credit balance is recorded for him in any session or on his wiki page. The only \"credits\" mention involving Kip is table chatter from Session 2, so I can't give you a figure. If the crew ever settles a payday or a bill on screen, that would be the place to start tracking it."
+      ]
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))/",
+        "Answer: In the last session — Session 2, *Three Taps on Hull Section C* — mia_watching (who wasn't in the cast, just lurking) said four things:\n\n- \"yep, just lurking, don't mind me\" (Session 2, 0:00:29)\n- \"you should space the broker lol\" (Session 2, 0:05:53)\n- \"space her remotely\" (Session 2, 0:06:04)\n- \"good game everyone\" (Session 2, 0:24:15)\n\nA quiet cameo, with an excellent parting suggestion for Broker Sato."
+      ]
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "27/27",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "24/24",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "pass",
+      "value": "1/1",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

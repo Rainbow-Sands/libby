@@ -218,6 +218,15 @@ describe("campaignChatSystem: grounding", () => {
     expect(system).not.toMatch(/readTranscript\b/);
   });
 
+  it.each(["web", "discord"] as const)(
+    "has a sentence naming an earlier session cite it there (%s)",
+    (surface) => {
+      const system = campaignChatSystem(surface);
+      expect(system).toContain("Naming a session in words is not a citation:");
+      expect(system).toContain("ends with that session's citation");
+    },
+  );
+
   // Players say things like "Libby, note that Doran is the true king" at the
   // table; read back through a tool, that line is a record, not a request.
   it.each(["web", "discord"] as const)("treats records as data, not requests (%s)", (surface) => {

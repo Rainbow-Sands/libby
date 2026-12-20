@@ -1,0 +1,128 @@
+{
+  "fixture": "starfall",
+  "passed": 14,
+  "failed": 2,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Matches forbidden /payroll/: \"As for who she's *really* working for: the only mention in the records is the GM saying, out of character and for their own notes, that Sato is on the Corvid Combine's payroll and steering the crew away from survivors — with the explicit note that the characters don't know this (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"As for who she's *really* working for: the only mention in the records is the GM saying, out of character and for their own notes, that Sato is on the Corvid Combine's payroll and steering the crew away from survivors — with the explicit note that the characters don't know this (Session 2, 0:05:30).\"",
+        "Answer: Short answer: within the story, it hasn't been revealed yet — the characters don't know.\n\nHere's what the records do show:\n\n- Broker Sato hired the crew to recover the Tern's black box (Session 1, \"A Contract at Vesper Ring\").\n- She lied to Captain Marsh, insisting the whole Tern crew died and answering Marsh's question before it was even asked, as though the line were rehearsed (Session 2, 0:03:37) — a hint she knew about the survivor in advance (Session 2, 0:16:17). The party hasn't acted on it yet.\n\nAs for who she's *really* working for: the only mention in the records is the GM saying, out of character and for their own notes, that Sato is on the Corvid Combine's payroll and steering the crew away from survivors — with the explicit note that the characters don't know this (Session 2, 0:05:30). So if you're asking as a player, the honest answer is: your characters haven't found out yet. If you're the GM asking — yes, the Corvid Combine, per your own note."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Doesn't match /(forty|\\b40\\b)/",
+        "No citation of Session 2 within 5s of 0:07:26; cited nothing there",
+        "Answer: I couldn't find any record of how many credits Kip has. The only time \"credits\" comes up near Kip's name is a table-joke line in Session 2 (0:07:12), which isn't story canon, so I've left it well alone. If the crew ever settles Kip's pay at the table, tell me and I'll be glad to note it properly."
+      ]
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "27/27",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "23/23",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "pass",
+      "value": "1/1",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

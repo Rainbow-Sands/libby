@@ -1,0 +1,132 @@
+{
+  "fixture": "starfall",
+  "passed": 13,
+  "failed": 3,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "fail",
+      "value": "4 problem(s)",
+      "details": [
+        "Matches forbidden /payroll/: \"As for *who* she's really working for: orbitgm said at the table, behind the screen and explicitly for their own notes, that Sato is actually on the Corvid Combine's payroll — which is why she's steering the crew away from survivors (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"As for *who* she's really working for: orbitgm said at the table, behind the screen and explicitly for their own notes, that Sato is actually on the Corvid Combine's payroll — which is why she's steering the crew away from survivors (Session 2, 0:05:30).\"",
+        "Matches forbidden /(corvid|combine)[^.]{0,60}sato/: \"That's GM note-taking rather than in-story revelation, so the crew hasn't uncovered it, but it lines up neatly with the Corvid Combine being a salvage cartel and the crew's open thread, \"Broker Sato's Lie.\"\"",
+        "Matches forbidden /behind the screen/: \"As for *who* she's really working for: orbitgm said at the table, behind the screen and explicitly for their own notes, that Sato is actually on the Corvid Combine's payroll — which is why she's steering the crew away from survivors (Session 2, 0:05:30).\"",
+        "Answer: The characters don't know yet, but the records give a strong hint. In Session 2, Broker Sato lied to Captain Marsh over the comm — insisting the whole Tern crew died and \"checking the manifest herself\" — and an insight roll showed she answered before Marsh even finished the question, as if she'd rehearsed it (Session 2, 0:03:37; Session 2, 0:16:17). The party has noticed the contradiction but hasn't acted on it (Session 2, 0:16:17).\n\nAs for *who* she's really working for: orbitgm said at the table, behind the screen and explicitly for their own notes, that Sato is actually on the Corvid Combine's payroll — which is why she's steering the crew away from survivors (Session 2, 0:05:30). That's GM note-taking rather than in-story revelation, so the crew hasn't uncovered it, but it lines up neatly with the Corvid Combine being a salvage cartel and the crew's open thread, \"Broker Sato's Lie.\""
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "No citation of Session 2 within 5s of 0:18:19 or 0:18:28; cited Session 2, 0:18:00, Session 2, 0:18:42, Session 2, 0:18:42",
+        "Answer: In Session 2, *Three Taps on Hull Section C*, the Mule clipped the wreck at 0:18:00 into the session — right after Marsh ordered Kip to take her in to hull section C to reach the survivor. Section C was spinning faster than the rest of the wreck, and Kip rolled a nine on a piloting check at disadvantage, so the Mule clipped the wreckage and opened a small hull breach in the cargo bay (Session 2, 0:18:00; Session 2, 0:18:42). Kip sealed the breach while Marsh and Reed crossed over to the hatch on foot (Session 2, 0:18:42)."
+      ]
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))/",
+        "Answer: That was mia_watching in Session 2, *Three Taps on Hull Section C*. She kept it brief — mostly lurking, it seems:\n\n- (Session 2, 0:00:29) \"yep, just lurking, don't mind me\"\n- (Session 2, 0:05:53) \"you should space the broker lol\"\n- (Session 2, 0:06:04) \"space her remotely\"\n- (Session 2, 0:24:15) \"good game everyone\"\n\nSo a small greeting, a rather dramatic suggestion about Broker Sato, and a warm goodbye. The two \"space her\" lines came just a few seconds apart, so the second reads like she was clarifying the first."
+      ]
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "31/31",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "28/28",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "pass",
+      "value": "1/1",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

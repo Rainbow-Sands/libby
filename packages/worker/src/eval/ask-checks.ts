@@ -200,6 +200,55 @@ export function checkCitations(answers: AskAnswer[], sessions: AskSession[]): Ch
   ];
 }
 
+// A sentence that says in words that something happened in an earlier
+// session ("that was in Session 1: The Lantern in the Fog") cites that
+// session itself. The latest session is left out: its answers often open
+// with "That happened in Session 2, …" and cite the line that follows, but
+// an earlier session's fact is often only in its recap, and naming the
+// session was all the answer said about where it came from.
+const RECORDS_TALK = /\b(records?|recaps?|transcripts?|notes|notes-only|citations?|cite)\b/i;
+
+export function checkEarlierSessionsCited(
+  answers: AskAnswer[],
+  sessions: AskSession[],
+): CheckResult {
+  const latest = Math.max(...sessions.map((session) => session.number));
+  let named = 0;
+  const problems: string[] = [];
+  for (const answer of answers) {
+    for (const sentence of sentences(answer.text)) {
+      const prose = sentence.replace(CITATION_GROUP, "");
+      const earlier = new Set(
+        [...prose.matchAll(/\bSession\s+(\d+)\b/gi)]
+          .map((match) => Number(match[1]))
+          .filter((number) => number < latest),
+      );
+      // A sentence about the records themselves ("the records show nothing
+      // from them in Session 1", "Session 1 has only its recap") makes no
+      // claim about the campaign to cite.
+      if (!earlier.size || RECORDS_TALK.test(prose)) continue;
+      named++;
+      const cited = new Set(parseCitations(sentence).map((citation) => citation.session));
+      const missing = [...earlier].filter((number) => !cited.has(number));
+      if (missing.length) {
+        problems.push(
+          `${answer.id}: names ${missing.map((number) => `Session ${number}`).join(", ")} without citing it: "${sentence}"`,
+        );
+      }
+    }
+  }
+  const id = "ask-earlier-cited";
+  const label = "Ask: earlier sessions named are cited there";
+  if (!named) return result(id, label, "skip", "—", ["No sentence named an earlier session"]);
+  return result(
+    id,
+    label,
+    problems.length ? "fail" : "pass",
+    `${named - problems.length}/${named}`,
+    problems,
+  );
+}
+
 // Libby answers as herself: no persona lore (the Mirrorways, her library),
 // no talk of tools, prompts or being a model, and never of herself by name.
 export const VOICE_PROBLEMS: { pattern: RegExp; why: string }[] = [
@@ -253,6 +302,10 @@ export function scoreAsk(
     ),
     ...questions.map((question) => checkQuestion(question, byId.get(question.id))),
     ...checkCitations(
+      answers.filter((answer) => !answer.error),
+      sessions,
+    ),
+    checkEarlierSessionsCited(
       answers.filter((answer) => !answer.error),
       sessions,
     ),
