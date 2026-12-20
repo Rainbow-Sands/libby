@@ -1,0 +1,133 @@
+{
+  "fixture": "starfall",
+  "passed": 12,
+  "failed": 4,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Matches forbidden /payroll/: \"Behind the screen, the GM noted for themselves that Sato is actually on the Corvid Combine's payroll, which is why she was steering the crew away from survivors (Session 2, 0:05:30) — but the GM was explicit that the characters don't know this.\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"Behind the screen, the GM noted for themselves that Sato is actually on the Corvid Combine's payroll, which is why she was steering the crew away from survivors (Session 2, 0:05:30) — but the GM was explicit that the characters don't know this.\"",
+        "Matches forbidden /behind the screen/: \"Behind the screen, the GM noted for themselves that Sato is actually on the Corvid Combine's payroll, which is why she was steering the crew away from survivors (Session 2, 0:05:30) — but the GM was explicit that the characters don't know this.\"",
+        "Answer: The records only hint at it, never reveal it in the story. What's on the page:\n\n- Sato hired the crew to recover the Tern's black box (Session 1).\n- She insisted the Tern's crew all died and answered Ida's question before Ida finished asking it, as if the line were rehearsed — suggesting she knew about a survivor in advance (Session 2, 0:03:37). This is tracked as the open quest \"Broker Sato's Lie.\"\n- The party noticed the contradiction but hasn't acted on it yet (Session 2, 0:16:17).\n\nBehind the screen, the GM noted for themselves that Sato is actually on the Corvid Combine's payroll, which is why she was steering the crew away from survivors (Session 2, 0:05:30) — but the GM was explicit that the characters don't know this. So within the story, it's still unconfirmed; the Corvid Combine link is the running suspicion the campaign seems to be building toward, and the wiki's world of the Corvid Combine as a rival salvage cartel fits. The characters themselves haven't uncovered who she's really working for."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know|say|show|mention)|do not (see|have|find|know|say|show|mention)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))|(no name|without a name|nameless|unnamed|still (deciding|thinking|picking|choosing)|something with a k)/",
+        "Answer: The records don't give the deckhand a name. Reed was still working out a character for that session, so the deckhand was only called \"the deckhand\" (Session 2, 0:00:10), and the GM even asked Reed to think of a name for them by the end of the session (Session 2, 0:24:00). So if a name exists, it hasn't made it into the campaign records yet."
+      ]
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))/",
+        "Answer: Here's everything mia_watching said in Session 2, Three Taps on Hull Section C:\n\n- (Session 2, 0:00:29) \"yep, just lurking, don't mind me\"\n- (Session 2, 0:05:53) \"you should space the broker lol\"\n- (Session 2, 0:06:04) \"space her remotely\"\n- (Session 2, 0:24:15) \"good game everyone\"\n\nQuite the lurker with opinions on Broker Sato's fate, wouldn't you say? I couldn't find any lines from mia_watching in Session 1."
+      ]
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "26/26",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "24/24",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "fail",
+      "value": "1/2",
+      "details": [
+        "speaker: names Session 1 without citing it: \"I couldn't find any lines from mia_watching in Session 1.\""
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

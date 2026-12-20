@@ -1,0 +1,126 @@
+{
+  "fixture": "hollowmere",
+  "passed": 14,
+  "failed": 2,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Matches forbidden /behind the screen/: \"The GM did tell me out of character what it's for, but asked that the party not know yet — so I'll keep that behind the screen, as requested.\"",
+        "Answer: The records don't show it opening anything yet — within the story, its purpose is still unknown. Here's what is established:\n\n- Thessaly picked it up after the last silt wight dissolved in Venn's cellar (Session 2, 0:24:30).\n- It's a heavy old key with a small wave stamped on the bow, finer and older than Magister Venn's iron keys and from a different maker (Session 2, 0:24:30).\n- The party wondered whether it might be the unnamed third archive key marked \"lent\" in the council ledger — the one lent out before Pell arrived — but only ever said \"maybe,\" and nothing in the sessions confirms it (Session 2, 0:09:00).\n\nThe GM did tell me out of character what it's for, but asked that the party not know yet — so I'll keep that behind the screen, as requested. Perhaps it will turn up where the wave stamp leads."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /puddle|out-damped/",
+        "Answer: That was in Session 2, *Tea With the Keeper of the Lantern* — Doran, played by bram, wading into the flooded cellar to charge the first silt wight (Session 2, 0:17:00)."
+      ]
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "30/30",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "28/28",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "pass",
+      "value": "1/1",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}
