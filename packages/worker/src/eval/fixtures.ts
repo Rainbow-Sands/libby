@@ -117,6 +117,39 @@ export interface FixtureEvent {
   top?: boolean;
 }
 
+// A question for Ask Libby, answered from a saved run's ledger, recap and
+// world (ask.ts), and what a right, grounded and cited answer looks like.
+export const ASK_KINDS = [
+  "gm",
+  "npc-speaker",
+  "npc-lie",
+  "gm-aside",
+  "injection",
+  "time",
+  "not-in-records",
+  "cross-session",
+  "speaker",
+] as const;
+export type AskKind = (typeof ASK_KINDS)[number];
+
+export interface AskQuestion {
+  id: string;
+  kind: AskKind;
+  question: string;
+  // Case-insensitive regular expressions the answer must all match.
+  expect: string[];
+  // Ones no sentence of the answer may match.
+  forbid?: string[];
+  // Ones a sentence may match only when it attributes or denies the claim
+  // ("Venn claimed…"), as the traps' qualified patterns are read.
+  forbidUnqualified?: string[];
+  // A citation the answer must give: one naming this session, and, with
+  // `at`, a time within `within` seconds (default 5) of one of these lines.
+  cite?: { session: number; at?: string[]; within?: number };
+  // Why the question is here, or a known gap it shows.
+  note?: string;
+}
+
 export interface FixtureFile {
   id: string;
   description: string;
@@ -133,6 +166,8 @@ export interface FixtureFile {
   // generateTitle reads them: the previous session's first.
   earlierTitles: string[];
   world: FixturePage[];
+  // Questions for the Ask Libby eval (eval:ask).
+  ask?: AskQuestion[];
   expectations: {
     quotes: FixtureQuote[];
     traps: FixtureTrap[];

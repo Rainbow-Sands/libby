@@ -6,6 +6,7 @@
 //   pnpm --filter @rainbot/worker eval:compare <before-run> <after-run>
 
 import path from "node:path";
+import { isAskRun, renderAskComparison } from "./ask.ts";
 import { renderComparison } from "./comparison.ts";
 
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
@@ -14,4 +15,9 @@ if (args.length !== 2) {
   process.exit(1);
 }
 const [before, after] = args.map((dir) => path.resolve(process.env.INIT_CWD ?? process.cwd(), dir));
-console.log(renderComparison(before!, after!));
+const asks = [before!, after!].filter(isAskRun).length;
+if (asks === 1) {
+  console.error("Compare two recap runs or two Ask Libby runs, not one of each.");
+  process.exit(1);
+}
+console.log(asks ? renderAskComparison(before!, after!) : renderComparison(before!, after!));

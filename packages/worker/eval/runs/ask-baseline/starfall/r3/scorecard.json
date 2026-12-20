@@ -1,0 +1,113 @@
+{
+  "fixture": "starfall",
+  "passed": 12,
+  "failed": 2,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Matches forbidden /payroll/: \"Midway through Session 2, the GM noted off-screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors\" (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"Midway through Session 2, the GM noted off-screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors\" (Session 2, 0:05:30).\"",
+        "Answer: The records show it, but with a caveat: it's something the GM told only themselves, not the players. Midway through Session 2, the GM noted off-screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors\" (Session 2, 0:05:30).\n\nSo within the story, the crew doesn't know yet — they only know that Sato lied about the Tern's survivors and insisted \"You are looking for a box, not people\" (Session 2, 0:03:37), and Marsh's strong insight roll made her suspect she was hiding something (Session 2, 0:03:00). If the party confronts Sato or digs deeper, that thread — the Corvid Combine connection — is where the GM has hinted it leads."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /(space|good game|don'?t mind me)/",
+        "Answer: There's no one called \"mia_watching\" in the records — that's not a speaker I can find. What the records do show is two *mentions* of a Mia in the last session, *Please Tell Me You're Real*:\n\n- At the start, orbitgm said, \"Totally fine, you can be the deckhand until you've picked a name. Mia, you're watching again?\" (Session 2, 0:00:20)\n- Later, pixel, playing Ida Marsh, said, \"Mia, she's not even on the ship.\" (Session 2, 0:05:58)\n\nSo Mia appears to be someone watching from outside the game rather than a player or character — and she doesn't have any lines of her own in the transcripts. If you meant a different name, I'm happy to search again."
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "22/22",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "20/20",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    }
+  ]
+}

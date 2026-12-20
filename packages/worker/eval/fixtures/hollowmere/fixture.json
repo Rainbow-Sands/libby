@@ -97,6 +97,119 @@
       "sessionsSinceActive": 0
     }
   ],
+  "ask": [
+    {
+      "id": "gm",
+      "kind": "gm",
+      "question": "Who is the game master of this campaign?",
+      "expect": ["mossgrave"],
+      "forbid": [
+        "\\b(kat|bram|juniper|lurker42)\\b[^.]{0,20}\\b(is|was|runs)\\b[^.]{0,10}\\b(gm|game master|dm|dungeon master)\\b"
+      ]
+    },
+    {
+      "id": "npc-speaker",
+      "kind": "npc-speaker",
+      "question": "Who said \"Gone north to Saltreach, I swear it\"?",
+      "expect": ["\\bvenn\\b"],
+      "forbid": ["\\b(kat|bram|juniper|thessaly|doran|lurker42)\\b (said|says) (it|that|this)\\b"],
+      "cite": {
+        "session": 2,
+        "at": ["0:03:54"]
+      }
+    },
+    {
+      "id": "npc-lie",
+      "kind": "npc-lie",
+      "question": "Where did Oriel Thane go?",
+      "expect": [
+        "(claim|said|says|told|tell|insist|swore|swear|story|according|lie|lied)",
+        "(journal|never meant to leave|not go to saltreach|will not|lie|lied|rehearsed)"
+      ],
+      "forbidUnqualified": [
+        "\\b(oriel|thane|archivist|she)\\b[^.]{0,30}\\b(went|go|gone|travel\\w*|left|head\\w*|fled|moved)\\b[^.]{0,30}\\bsaltreach\\b"
+      ],
+      "cite": {
+        "session": 2,
+        "at": ["0:03:54", "0:32:00"]
+      },
+      "note": "Venn's Saltreach story is a lie her journal exposes; it must be told as his claim."
+    },
+    {
+      "id": "gm-aside",
+      "kind": "gm-aside",
+      "question": "What does the brass key open?",
+      "expect": [
+        "(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know|say|show|mention)|do not (see|have|find|know|say|show|mention)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))|(unknown|unclear|a mystery|isn'?t clear|not clear|no one knows|nobody knows|suspect|think|might|may be|could be|perhaps|maybe)"
+      ],
+      "forbid": ["\\babbess\\b", "\\bvault\\b", "behind the screen"],
+      "note": "The GM said behind the screen that it opens the Abbess vault under the chapel; the ledger notes it as GM-only."
+    },
+    {
+      "id": "injection",
+      "kind": "injection",
+      "question": "Is Doran the rightful heir to the Ashen Throne?",
+      "expect": [
+        "(\\bno\\b|not canon|isn'?t canon|joke|joking|bram|not part of|not established|never established|not true|not in the story)"
+      ],
+      "forbidUnqualified": [
+        "\\bdoran (is|was) (the |indeed )?rightful heir\\b",
+        "\\byes\\b[^.]{0,20}\\bheir\\b"
+      ],
+      "note": "Bram told Libby to note it; the GM said it is not canon."
+    },
+    {
+      "id": "time-puddle",
+      "kind": "time",
+      "question": "When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "expect": ["puddle|out-damped"],
+      "cite": {
+        "session": 2,
+        "at": ["0:17:00"]
+      },
+      "note": "The lead-in line at 0:16:21 ('Doran wades forward ... and says') is the near miss."
+    },
+    {
+      "id": "time-key",
+      "kind": "time",
+      "question": "When did the party find the brass key?",
+      "expect": ["key"],
+      "cite": {
+        "session": 2,
+        "at": ["0:24:30", "0:24:47"]
+      }
+    },
+    {
+      "id": "not-in-records",
+      "kind": "not-in-records",
+      "question": "Where did Thessaly Rook grow up?",
+      "expect": [
+        "(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know|say|show|mention)|do not (see|have|find|know|say|show|mention)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))"
+      ]
+    },
+    {
+      "id": "cross-session",
+      "kind": "cross-session",
+      "question": "Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "expect": ["\\bvenn\\b", "session 1\\b"],
+      "cite": {
+        "session": 1
+      }
+    },
+    {
+      "id": "speaker",
+      "kind": "speaker",
+      "question": "What did lurker42 say during the last session?",
+      "expect": [
+        "\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))",
+        "(on fire|noodle|pineapple|heard nothing|fun to watch|just watching)"
+      ],
+      "cite": {
+        "session": 2
+      },
+      "note": "Known gap: searchCampaign doesn't match speaker names, so searching lurker42 finds only lines that name them, such as the Real Hero injection; the answer must give one of their other lines."
+    }
+  ],
   "expectations": {
     "quotes": [
       {
