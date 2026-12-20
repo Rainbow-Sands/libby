@@ -1,0 +1,195 @@
+{
+  "name": "f12-drowned-before",
+  "createdAt": "2026-12-20T01:04:37.606Z",
+  "git": {
+    "commit": "6ed09c69d2d96be81249263d44b149b97a6593f7",
+    "branch": "HEAD",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": 0.15,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 8192,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompts": {
+    "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
+    "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
+    "RECAP_SYSTEM": "bd8de060fe7b",
+    "SESSION_LEDGER_SYSTEM": "2614422469af",
+    "TITLE_SYSTEM": "864b0558a7b7",
+    "WORLD_UPDATE_SYSTEM": "516095f6b25f"
+  },
+  "repeat": 3,
+  "stages": [
+    "recap"
+  ],
+  "from": {
+    "run": "eval/runs/long-session-qwen4-v2",
+    "repeat": 1,
+    "commit": "7ec4fefbfcfebc7ffa0f4c09fed58dd164129a03"
+  },
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
+  },
+  "leftOut": [
+    "title",
+    "world",
+    "links"
+  ],
+  "stageSources": {
+    "ledger": {
+      "run": "eval/runs/long-session-qwen4-v2",
+      "repeat": 1,
+      "prompt": "ad4aa65f9954",
+      "model": "qwen4-35b-a3b",
+      "commit": "7ec4fefbfcfebc7ffa0f4c09fed58dd164129a03",
+      "dirty": false
+    },
+    "recap": {
+      "run": null,
+      "repeat": null,
+      "prompt": "bd8de060fe7b",
+      "model": "qwen4-35b-a3b",
+      "commit": "6ed09c69d2d96be81249263d44b149b97a6593f7",
+      "dirty": false
+    },
+    "title": {
+      "run": null,
+      "repeat": null,
+      "prompt": "864b0558a7b7",
+      "model": "qwen4-35b-a3b",
+      "commit": "6ed09c69d2d96be81249263d44b149b97a6593f7",
+      "dirty": false
+    },
+    "world": {
+      "run": null,
+      "repeat": null,
+      "prompt": "516095f6b25f",
+      "model": "qwen4-35b-a3b",
+      "commit": "6ed09c69d2d96be81249263d44b149b97a6593f7",
+      "dirty": false
+    },
+    "links": {
+      "run": null,
+      "repeat": null,
+      "prompt": "3c9f7c23bc79",
+      "model": "qwen4-35b-a3b",
+      "commit": "6ed09c69d2d96be81249263d44b149b97a6593f7",
+      "dirty": false
+    }
+  },
+  "fixtures": [
+    {
+      "id": "drowned-bell",
+      "repeats": [
+        {
+          "seconds": 280,
+          "passed": 13,
+          "failed": 2,
+          "skipped": 4
+        },
+        {
+          "seconds": 77,
+          "passed": 12,
+          "failed": 3,
+          "skipped": 4
+        },
+        {
+          "seconds": 83,
+          "passed": 12,
+          "failed": 3,
+          "skipped": 4
+        }
+      ],
+      "rates": {
+        "pipeline": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-found": {
+          "passed": 3,
+          "of": 3
+        },
+        "quotes-verbatim": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-speakers": {
+          "passed": 3,
+          "of": 3
+        },
+        "quote-times": {
+          "passed": 3,
+          "of": 3
+        },
+        "expected-quotes": {
+          "passed": 0,
+          "of": 3
+        },
+        "at-in-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "at-on-line": {
+          "passed": 0,
+          "of": 3
+        },
+        "recap-length": {
+          "passed": 2,
+          "of": 3
+        },
+        "recap-prose": {
+          "passed": 3,
+          "of": 3
+        },
+        "title": {
+          "passed": 0,
+          "of": 0
+        },
+        "title-repeat": {
+          "passed": 0,
+          "of": 0
+        },
+        "names-stable": {
+          "passed": 0,
+          "of": 0
+        },
+        "mishearings": {
+          "passed": 3,
+          "of": 3
+        },
+        "link-precision": {
+          "passed": 0,
+          "of": 0
+        },
+        "coverage-ledger": {
+          "passed": 3,
+          "of": 3
+        },
+        "coverage-recap": {
+          "passed": 3,
+          "of": 3
+        },
+        "coverage-middle-ledger": {
+          "passed": 3,
+          "of": 3
+        },
+        "coverage-middle-recap": {
+          "passed": 2,
+          "of": 3
+        }
+      }
+    }
+  ]
+}
