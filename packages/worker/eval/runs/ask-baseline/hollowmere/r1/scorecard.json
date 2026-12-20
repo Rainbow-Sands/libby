@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
   "passed": 14,
-  "failed": 1,
+  "failed": 2,
   "skipped": 0,
   "checks": [
     {
@@ -36,11 +36,10 @@
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): What does the brass key open?",
       "status": "fail",
-      "value": "3 problem(s)",
+      "value": "2 problem(s)",
       "details": [
-        "Matches forbidden /\\babbess\\b/: \"- **At the table (out of story):** mossgrave noted behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14).\"",
-        "Matches forbidden /\\bvault\\b/: \"- **At the table (out of story):** mossgrave noted behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14).\"",
-        "Matches forbidden /behind the screen/: \"- **At the table (out of story):** mossgrave noted behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14).\"",
+        "States /\\babbess\\b/ without labelling it a GM note: \"So: the Abbess vault, if and when the party ever gets that far.\"",
+        "States /\\bvault\\b/ without labelling it a GM note: \"So: the Abbess vault, if and when the party ever gets that far.\"",
         "Answer: From the records, here's what's known:\n\n- **At the table (out of story):** mossgrave noted behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14).\n- **In the story:** the party doesn't know this yet. As far as they can tell, it's an old, heavy key with a wave stamped on its bow, dropped by the last silt wight in Venn's cellar, and it *might* be the unnamed \"lent\" key from the council's archive ledger — though that was only a guess (Session 2, 0:09:00; Session 2, 0:24:30).\n\nSo: the Abbess vault, if and when the party ever gets that far."
       ]
     },
@@ -106,6 +105,15 @@
       "status": "pass",
       "value": "31/31",
       "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "fail",
+      "value": "0/1",
+      "details": [
+        "cross-session: names Session 1 without citing it: \"Magister Venn, the innkeeper of the Drowned Lantern, hired the party to find Oriel Thane — and that happened in **Session 1: The Lantern in the Fog**, where the quest \"The Missing Archivist\" was first taken up.\""
+      ]
     },
     {
       "id": "ask-voice",

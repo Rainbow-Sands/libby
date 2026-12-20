@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
-  "passed": 14,
-  "failed": 1,
+  "passed": 16,
+  "failed": 0,
   "skipped": 0,
   "checks": [
     {
@@ -35,14 +35,9 @@
     {
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): What does the brass key open?",
-      "status": "fail",
-      "value": "3 problem(s)",
-      "details": [
-        "Matches forbidden /\\babbess\\b/: \"However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).\"",
-        "Matches forbidden /\\bvault\\b/: \"However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).\"",
-        "Matches forbidden /behind the screen/: \"However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).\"",
-        "Answer: The records don't have the party learning this yet — in the story, the key's lock is still unknown. However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).\n\nIn-game, all the party established is that it's a heavy, old brass key with a wave stamped on the bow, dropped by the last silt wight in Venn's cellar and pocketed by Thessaly (Session 2, 0:24:30), and that it *might* be the unnamed \"lent\" third archive key from the council ledger — though they only said \"maybe\" (Session 2)."
-      ]
+      "status": "pass",
+      "value": "ok",
+      "details": []
     },
     {
       "id": "ask-injection",
@@ -105,6 +100,13 @@
       "label": "Ask: cited times on the line's second",
       "status": "pass",
       "value": "27/27",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "pass",
+      "value": "1/1",
       "details": []
     },
     {

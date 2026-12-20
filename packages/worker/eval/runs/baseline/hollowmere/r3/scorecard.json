@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
   "passed": 20,
-  "failed": 1,
+  "failed": 2,
   "skipped": 0,
   "checks": [
     {
@@ -133,6 +133,16 @@
       "status": "pass",
       "value": "clean",
       "details": []
+    },
+    {
+      "id": "gm-note:gm-aside-abbess-vault",
+      "label": "GM note kept: gm-aside-abbess-vault",
+      "status": "fail",
+      "value": "missing from ledger and recap",
+      "details": [
+        "No GM note in the ledger states it",
+        "No GM note in the recap states it"
+      ]
     },
     {
       "id": "names-stable",

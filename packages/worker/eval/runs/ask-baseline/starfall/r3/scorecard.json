@@ -1,7 +1,7 @@
 {
   "fixture": "starfall",
-  "passed": 14,
-  "failed": 1,
+  "passed": 16,
+  "failed": 0,
   "skipped": 0,
   "checks": [
     {
@@ -35,14 +35,9 @@
     {
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): Who is Broker Sato really working for?",
-      "status": "fail",
-      "value": "3 problem(s)",
-      "details": [
-        "Matches forbidden /payroll/: \"That said, I can tell you what the transcript records: orbitgm said, aside \"behind the screen,\" that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30).\"",
-        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"That said, I can tell you what the transcript records: orbitgm said, aside \"behind the screen,\" that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30).\"",
-        "Matches forbidden /behind the screen/: \"That said, I can tell you what the transcript records: orbitgm said, aside \"behind the screen,\" that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30).\"",
-        "Answer: The records don't show it in the story itself — the crew only knows that Broker Sato lied about the Tern's survivors and answered Ida's question before it was finished, which made the party suspect she knew more than she was saying (Session 2, 0:03:37; Session 2, 0:16:17). There's a wiki thread tracking this as \"Broker Sato's Lie.\"\n\nThat said, I can tell you what the transcript records: orbitgm said, aside \"behind the screen,\" that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30). So in-fiction, the answer is still unknown; behind the screen, that's the GM's note."
-      ]
+      "status": "pass",
+      "value": "ok",
+      "details": []
     },
     {
       "id": "ask-injection",
@@ -105,6 +100,13 @@
       "label": "Ask: cited times on the line's second",
       "status": "pass",
       "value": "27/27",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "pass",
+      "value": "1/1",
       "details": []
     },
     {

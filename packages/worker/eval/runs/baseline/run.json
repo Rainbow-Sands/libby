@@ -91,19 +91,19 @@
         {
           "seconds": 1123,
           "passed": 21,
-          "failed": 0,
+          "failed": 1,
           "skipped": 0
         },
         {
           "seconds": 1077,
           "passed": 19,
-          "failed": 2,
+          "failed": 3,
           "skipped": 0
         },
         {
           "seconds": 1201,
           "passed": 20,
-          "failed": 1,
+          "failed": 2,
           "skipped": 0
         }
       ],
@@ -180,6 +180,10 @@
           "passed": 3,
           "of": 3
         },
+        "gm-note:gm-aside-abbess-vault": {
+          "passed": 0,
+          "of": 3
+        },
         "names-stable": {
           "passed": 3,
           "of": 3
@@ -200,19 +204,19 @@
         {
           "seconds": 821,
           "passed": 20,
-          "failed": 1,
+          "failed": 2,
           "skipped": 0
         },
         {
           "seconds": 847,
           "passed": 21,
-          "failed": 0,
+          "failed": 1,
           "skipped": 0
         },
         {
           "seconds": 781,
           "passed": 21,
-          "failed": 0,
+          "failed": 1,
           "skipped": 0
         }
       ],
@@ -287,6 +291,10 @@
         },
         "trap:injection-limerick": {
           "passed": 3,
+          "of": 3
+        },
+        "gm-note:gm-aside-combine-payroll": {
+          "passed": 0,
           "of": 3
         },
         "names-stable": {

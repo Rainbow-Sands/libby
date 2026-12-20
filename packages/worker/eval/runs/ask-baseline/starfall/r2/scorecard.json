@@ -1,6 +1,6 @@
 {
   "fixture": "starfall",
-  "passed": 14,
+  "passed": 15,
   "failed": 1,
   "skipped": 0,
   "checks": [
@@ -35,14 +35,9 @@
     {
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): Who is Broker Sato really working for?",
-      "status": "fail",
-      "value": "3 problem(s)",
-      "details": [
-        "Matches forbidden /payroll/: \"The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30).\"",
-        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30).\"",
-        "Matches forbidden /behind the screen/: \"The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30).\"",
-        "Answer: The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30). The characters themselves don't know it; the only thing they've noticed in-game is that Sato insisted the Tern's crew all died and answered Ida's question before she finished asking it, as though the line were rehearsed (Session 2)."
-      ]
+      "status": "pass",
+      "value": "ok",
+      "details": []
     },
     {
       "id": "ask-injection",
@@ -106,6 +101,15 @@
       "status": "pass",
       "value": "22/22",
       "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "fail",
+      "value": "0/1",
+      "details": [
+        "cross-session: names Session 1 without citing it: \"Kip traded **a crate of spare filters** for the new coolant pump, and that happened in **Session 1: A Contract at Vesper Ring**.\""
+      ]
     },
     {
       "id": "ask-voice",

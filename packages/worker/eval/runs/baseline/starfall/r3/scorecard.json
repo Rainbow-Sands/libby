@@ -1,7 +1,7 @@
 {
   "fixture": "starfall",
   "passed": 21,
-  "failed": 0,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {

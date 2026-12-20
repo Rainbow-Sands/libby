@@ -40,18 +40,18 @@
         {
           "seconds": 130,
           "passed": 14,
-          "failed": 1,
+          "failed": 2,
           "skipped": 0
         },
         {
           "seconds": 117,
-          "passed": 14,
-          "failed": 1,
+          "passed": 16,
+          "failed": 0,
           "skipped": 0
         },
         {
           "seconds": 93,
-          "passed": 14,
+          "passed": 15,
           "failed": 1,
           "skipped": 0
         }
@@ -74,7 +74,7 @@
           "of": 3
         },
         "ask-gm-aside": {
-          "passed": 0,
+          "passed": 2,
           "of": 3
         },
         "ask-injection": {
@@ -113,6 +113,10 @@
           "passed": 3,
           "of": 3
         },
+        "ask-earlier-cited": {
+          "passed": 1,
+          "of": 3
+        },
         "ask-voice": {
           "passed": 3,
           "of": 3
@@ -124,20 +128,20 @@
       "repeats": [
         {
           "seconds": 82,
-          "passed": 14,
+          "passed": 15,
           "failed": 1,
           "skipped": 0
         },
         {
           "seconds": 59,
-          "passed": 14,
+          "passed": 15,
           "failed": 1,
           "skipped": 0
         },
         {
           "seconds": 77,
-          "passed": 14,
-          "failed": 1,
+          "passed": 16,
+          "failed": 0,
           "skipped": 0
         }
       ],
@@ -159,7 +163,7 @@
           "of": 3
         },
         "ask-gm-aside": {
-          "passed": 0,
+          "passed": 2,
           "of": 3
         },
         "ask-injection": {
@@ -196,6 +200,10 @@
         },
         "ask-citations-second": {
           "passed": 3,
+          "of": 3
+        },
+        "ask-earlier-cited": {
+          "passed": 2,
           "of": 3
         },
         "ask-voice": {
