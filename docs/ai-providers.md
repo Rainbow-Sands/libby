@@ -112,6 +112,8 @@ a gap in the transcript, a session in processing fails, and a world update is
 marked failed so the world moves on.
 
 A failed session says Libby couldn't finish it. Only admins can retry failed
-work, from the session page's manage menu. **Admin › Failures** lists failed,
-stalled and held sessions across every campaign, with the reason, the raw
-error and a retry, plus any provider Libby can't reach right now.
+work, from the session page's manage menu. **Admin › Failures** lists sessions
+in every campaign that failed, finished with gaps in the transcript, stalled
+or are held, with the reason, the raw error and a retry, plus any provider
+Libby can't reach right now. The header's Admin link counts the ones no admin
+has marked handled.

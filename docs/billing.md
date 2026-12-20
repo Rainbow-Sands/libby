@@ -2,8 +2,8 @@
 
 ## Who can run a campaign
 
-Opening a campaign takes one of the following. While billing is on, so do
-recording with `/start`, uploading audio and Ask Libby:
+A DM needs one of the following to open a campaign, and while billing is on,
+also to record with `/start`, upload audio or use Ask Libby:
 
 - being a site admin;
 - **free access** or **months of credit**, which admins give and take back on
@@ -24,8 +24,8 @@ Billing is on only when `PADDLE_API_KEY`, `PADDLE_CLIENT_TOKEN`,
 `PADDLE_WEBHOOK_SECRET` and `PADDLE_PRICE_ID` are all set. Setting some but
 not all of them stops the web app at startup.
 
-With billing off, only admins and DMs an admin gave free access open
-campaigns; there is no trial, no campaign pauses, and no page shows a price,
+With billing off, only admins and DMs an admin gave free access or credit
+open campaigns; there is no trial, no campaign pauses, and no page shows a price,
 a subscribe button, the account page or sponsorships. That is what a
 self-hosted install wants.
 
@@ -34,7 +34,9 @@ to the bot as well as the web app (`docker-compose.yml` does).
 
 Migration `0051_dm_subscriptions` gave every DM who existed before billing
 (and everyone an admin had set to active) free access for good, recorded in
-the audit trail as grandfathered.
+the audit trail as grandfathered. Free access includes opening campaigns, so
+an existing DM who wasn't set to active can now open more, even with billing
+off.
 
 ## How Paddle billing works
 

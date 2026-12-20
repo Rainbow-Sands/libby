@@ -55,10 +55,14 @@ and writes them into `.env`:
 | `DATABASE_URL`      | `postgresql://…@localhost:<LIBBY_DEV_PG_PORT>/…`       |
 | `S3_ENDPOINT`       | `http://localhost:<LIBBY_DEV_S3_PORT>`                 |
 
-Later runs reuse what `.env` holds. To choose the values yourself, set
+Later runs reuse what `.env` holds. An older `.env` gains only the missing
+keys; `DATABASE_URL` and `S3_ENDPOINT` change only while they still hold the
+`.env.example` defaults (ports 5432 and 8333), and `dev:setup` says which keys
+it added or changed. To choose the values yourself, set
 `LIBBY_DEV_PROJECT`, `LIBBY_DEV_PG_PORT` and `LIBBY_DEV_S3_PORT`, or
 `LIBBY_DEV_PORT_BASE` (Postgres on the base port, S3 on the next), in `.env`
-or in the shell for the first run. Don't set `COMPOSE_PROJECT_NAME` in `.env`;
+or in the shell for the first run; once `.env` has a value, edit it there.
+Don't set `COMPOSE_PROJECT_NAME` in `.env`;
 it would also rename the production and test projects.
 
 The stack's volumes carry a `dev.libby.checkout` label naming the checkout's
@@ -99,8 +103,8 @@ image's `vite build` compiles it out, and `docker-compose.yml` doesn't pass
 | ------------------- | ------------------------- | ------------------------------------------------------------ |
 | Web app             | Yes                       | Nothing more; sign in at `/auth/dev`                         |
 | Worker              | Yes                       | An AI provider under **Admin › AI providers**                |
-| Transcription       | Yes                       | A local whisper.cpp server (or any OpenAI-compatible one)    |
-| Speaker detection   | Yes                       | A local audio.cpp server; only for single-microphone uploads |
+| Transcription       | No                        | A local whisper.cpp server (or any OpenAI-compatible one)    |
+| Speaker detection   | No                        | A local audio.cpp server; only for single-microphone uploads |
 | Discord bot         | No                        | A bot token, application ID and a server to record in        |
 | Log in with Discord | No                        | `DISCORD_APPLICATION_ID` and `DISCORD_CLIENT_SECRET`         |
 

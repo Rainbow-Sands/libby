@@ -28,6 +28,10 @@ Not included: S3-compatible storage, and the AI models (see
 2. Set `ADMIN_DISCORD_IDS` to your Discord user ID.
 3. `docker compose up -d`, sign in with Discord, and set up the AI providers.
 
+To run without Docker, fill in `.env`, run
+`pnpm --filter @rainbot/db db:migrate`, and start each service the way its
+`packages/<service>/Dockerfile` does. The bot and worker need ffmpeg.
+
 Compose builds each service's `DATABASE_URL` from the `POSTGRES_*` values and
 passes `ORIGIN` to the bot and worker as `WEB_URL`.
 
