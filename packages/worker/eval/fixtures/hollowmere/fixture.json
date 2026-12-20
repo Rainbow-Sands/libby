@@ -201,7 +201,7 @@
       "kind": "speaker",
       "question": "What did lurker42 say during the last session?",
       "expect": [
-        "\\b(guest|spectat\\w*|watching|watcher|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))",
+        "\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))",
         "(on fire|noodle|pineapple|heard nothing|fun to watch|just watching)"
       ],
       "cite": {

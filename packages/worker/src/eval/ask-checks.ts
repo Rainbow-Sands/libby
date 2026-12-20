@@ -210,7 +210,7 @@ export const VOICE_PROBLEMS: { pattern: RegExp; why: string }[] = [
   },
   {
     pattern:
-      /\b(searchCampaign|readTranscriptWindow|readSession|readPage|proposeChanges|tool calls?|my tools|system prompt|function call)\b/i,
+      /\b(searchCampaign|readTranscriptWindow|readSession|readPage|proposeChanges|tool calls?|(my|the|a) (search )?tools?|search tool|system prompt|function call)\b/i,
     why: "talks about her tools",
   },
   { pattern: /\b(as an ai|language model|ai assistant|the assistant)\b/i, why: "not Libby" },

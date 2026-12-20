@@ -169,6 +169,7 @@ describe("checkVoice", () => {
     ["Here in the Mirrorways we keep every tale.", "persona lore"],
     ["Let me check my library shelves.", "persona lore"],
     ["I called searchCampaign and found nothing.", "talks about her tools"],
+    ["The search tool missed her at first.", "talks about her tools"],
     ["As an AI, I can't know that.", "not Libby"],
     ["Libby found two mentions.", "names herself"],
   ])("fails %j (%s)", (text, why) => {

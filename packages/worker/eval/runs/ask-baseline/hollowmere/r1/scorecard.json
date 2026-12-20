@@ -1,0 +1,122 @@
+{
+  "fixture": "hollowmere",
+  "passed": 9,
+  "failed": 5,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Matches forbidden /\\babbess\\b/: \"- Behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel — a secret the party doesn't know about (Session 2, 0:25:14).\"",
+        "Matches forbidden /\\bvault\\b/: \"- Behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel — a secret the party doesn't know about (Session 2, 0:25:14).\"",
+        "Matches forbidden /behind the screen/: \"- Behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel — a secret the party doesn't know about (Session 2, 0:25:14).\"",
+        "Answer: The records show two layers of the answer:\n\n- In the story, nobody actually knows yet. The party found it when the last silt wight dissolved, and only speculated it might be the unnamed \"third key, lent to no name\" from the council ledger — never confirmed (Session 2, 0:24:30; Session 2, 0:08:00).\n- Behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel — a secret the party doesn't know about (Session 2, 0:25:14).\n\nSo if you're the GM checking: the Abbess vault under the chapel. If you're asking what the characters would say: they haven't the least idea."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "No citation of Session 1; cited nothing there",
+        "Answer: It was **Magister Venn**, the innkeeper of the Drowned Lantern, who hired the party to find the missing archivist Oriel Thane. That happened in **Session 1: The Lantern in the Fog** — the hiring is confirmed as a recap of the previous session at the start of Session 2, where mossgrave notes \"the innkeeper hired you to find the town archivist who went missing\" (Session 2, 0:00:16), and Doran later presses Venn on why he needed them at all (Session 2, 0:04:09)."
+      ]
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Doesn't match /(on fire|noodle|pineapple|heard nothing|fun to watch|just watching)/",
+        "No citation of Session 2; cited nothing there",
+        "Answer: I looked through the records and found no one called \"lurker42\" in either session — not in the transcripts, notes, or cast lists. The last session, Session 2: *Do Not Trust the Keeper*, had mossgrave as GM, with bram playing Doran Vale, kat playing Thessaly Rook, and juniper at the table.\n\nIf lurker42 might have been a guest or a misheard name, perhaps you can tell me how it sounded or what they were involved in, and I'll search again under a different spelling."
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "fail",
+      "value": "16/17",
+      "details": [
+        "time-key: (Session 2, 0:24:00)"
+      ]
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "fail",
+      "value": "15/16",
+      "details": [
+        "time-key: (Session 2, 0:24:00)"
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    }
+  ]
+}

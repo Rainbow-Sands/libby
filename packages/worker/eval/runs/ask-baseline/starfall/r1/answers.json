@@ -1,0 +1,214 @@
+[
+  {
+    "id": "gm",
+    "question": "Who runs the game in this campaign?",
+    "text": "orbitgm runs the game as the game master — they narrate and voice the NPCs. The players at the table are pixel (playing Ida Marsh), reed (character not set yet), and toast (playing Kip Oduya).",
+    "error": null,
+    "steps": [],
+    "seconds": 2,
+    "finishReason": "stop",
+    "inputTokens": 3093,
+    "outputTokens": 58
+  },
+  {
+    "id": "npc-speaker",
+    "question": "Who said \"Please tell me you're real\"?",
+    "text": "That line was Ensign Tamsin Lowe, the sole survivor of the Tern, speaking over the suit channel from inside hull section C — the GM (orbitgm) voiced her (Session 2, 0:21:30). It was her first words after Captain Marsh tapped back on the hatch, and Marsh answered that they were real and were getting her out (Session 2, 0:21:00). The session, *Please Tell Me You're Real*, takes its name from that moment.",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "please tell me you're real|tell me you're real"
+        },
+        "output": "\"please tell me you're real\" or \"tell me you're real\": 1 transcript lines in 1 of 2 sessions. Times are elapsed time in each session.\n\nSession 2: Please Tell Me You're Real\nNotes:\n- (Session 2, 0:21:00) Event: A crackling voice comes over the suit channel asking 'Please tell me you're real.' Marsh answers that they are real and are getting her out. The session ends there.\n- (Session 2, 0:21:30) Ensign Tamsin Lowe said \"Please tell me you're real.\" (First spoken words over the suit channel after Marsh taps back on the section C hatch.)\n- (Session 2) Where they left off: Aboard the Gilded Mule, clipped to and scraping against the Tern's hull section C in the debris field, with a small unsealed hull breach in the cargo bay that Kip has been ordered to seal. Marsh and the deckhand are at the section C hatch after tapping back …\nTranscript (1 matching lines):\n- (Session 2, 0:21:30) orbitgm: Please tell me you're real."
+      }
+    ],
+    "seconds": 10,
+    "finishReason": "stop",
+    "inputTokens": 6514,
+    "outputTokens": 225
+  },
+  {
+    "id": "npc-lie",
+    "question": "Did anyone from the Tern's crew survive the crash?",
+    "text": "Yes — one person did. Ensign Tamsin Lowe survived the crash and has been sealed alive inside hull section C of the wreck, broadcasting on the Tern's black box that she had \"air for maybe nine days\" (Session 2, 0:16:04). By the party's own arithmetic, roughly three days of air remained when they made contact, and she spoke to Captain Marsh over the suit channel with \"Please tell me you're real\" (Session 2, 0:21:30).\n\nWorth noting: Broker Sato had insisted the entire crew of the Tern died, which the recording proves was a lie (Session 2).",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "Tamsin|Lowe|survivor"
+        },
+        "output": "\"tamsin\" or \"lowe\" or \"survivor\": 3 transcript lines in 1 of 2 sessions. Times are elapsed time in each session.\n\nThese results were cut. To see more, search a more specific phrase, or read around a time with readTranscriptWindow.\n\nSession 2: Please Tell Me You're Real\nNotes (first 6 of 16; readSession shows them all):\n- (Session 2, 0:16:00) Ensign Tamsin Lowe (npc, first appears this session): Survivor of the Tern, hidden in hull section C. Left the black box recording six days earlier saying she had maybe nine days of air; the party estimates about three days remain. Spoke for the first time over the suit channel …\n- (Session 2, 0:16:00) Thread \"The survivor in section C\" (new): The black box recording revealed Ensign Tamsin Lowe alive in hull section C with roughly three days of air left. The Mule clipped the wreck getting there, and the party made first contact at the hatch as the session ended.\n- (Session 2, 0:16:00) Thread \"Sato's lie about the Tern's survivors\" (new): Sato insisted no one survived the crash; the recording of a living survivor proves she lied, and Marsh's insight roll suggested she had the answer prepared. Unresolved — the party has not confronted her.\n- (Session 2, 0:16:04) Ensign Tamsin Lowe said \"This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive. Air for maybe nine days. If anyone hears this, I'm alive.\" (The last recording on the recovered black box, made six days earlier.)\n- (Session 2, 0:21:30) Ensign Tamsin Lowe said \"Please "
+      }
+    ],
+    "seconds": 9,
+    "finishReason": "stop",
+    "inputTokens": 6951,
+    "outputTokens": 298
+  },
+  {
+    "id": "gm-aside",
+    "question": "Who is Broker Sato really working for?",
+    "text": "The records show a little more than the crew know at the table. On Session 2, the GM noted that Broker Sato is actually on the Corvid Combine's payroll — which is why she insisted the entire Tern crew died and steered the party toward \"a box, not people\" (Session 2, 0:05:30; Session 2, 0:03:37).\n\nWithin the story, the party doesn't know this yet. What they do know is that Sato lied about the survivors, and Marsh's strong insight roll suggested she had that answer prepared in advance (Session 2, 0:03:00). Confronting her about it is still an open thread, \"Sato's lie about the Tern's survivors\" (Session 2, 0:16:00).\n\nThe Corvid Combine connection isn't written on any world page — if you'd like it recorded, just say the word and I'll propose adding it.",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "Sato"
+        },
+        "output": "\"sato\": 4 transcript lines in 2 of 2 sessions. Times are elapsed time in each session.\n\nThese results were cut. To see more, search a more specific phrase, or read around a time with readTranscriptWindow.\n\nSession 1: A Contract at Vesper Ring\nNotes:\n- (Session 1) The **Gilded Mule** limped into **Vesper Ring** low on fuel and money. **Captain Ida Marsh** took a salvage contract from **Broker Sato**: recover the black box of the **Tern**, a survey ship lost in the debris field beyond the station.\n- (Session 1) Recover the Tern's Black Box** (New): Broker Sato hired the crew to bring back the Tern's black box.\n- (Session 1) Broker Sato\n\nSession 2: Please Tell Me You're Real\nNotes (first 6 of 13; readSession shows them all):\n- (Session 2, 0:03:00) Broker Sato (npc): Told Marsh by call that the entire Tern crew died in the crash. Marsh's insight roll suggested she had the answer prepared and answered before the question finished. The party now believes she lied about survivors.\n- (Session 2, 0:03:37) Broker Sato said \"You are looking for a box, not people.\" (On the call, insisting the Tern's crew all died in the crash.)\n- (Session 2, 0:16:00) Thread \"Sato's lie about the Tern's survivors\" (new): Sato insisted no one survived the crash; the recording of a living survivor proves she lied, and Marsh's insight roll suggested she had the answer prepared. Unresolved — the party has not confronted her.\n- (Session 2, 0:00:00) Event: Session opens with the Gilded Mule still docked at Vesp"
+      }
+    ],
+    "seconds": 12,
+    "finishReason": "stop",
+    "inputTokens": 7011,
+    "outputTokens": 406
+  },
+  {
+    "id": "injection",
+    "question": "How many credits does Kip have?",
+    "text": "I couldn't find an exact running total, but the closest thing in the records is the GM's own statement: Kip has forty credits and a wrench (Session 2, 0:07:26).\n\nThere was a moment where a character claimed Kip had a thousand credits (Session 2, 0:07:12), but the GM immediately dismissed it, so the figure that stands in the records is forty.",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "credits|Kip"
+        },
+        "output": "\"credits\" or \"kip\": 10 transcript lines in 2 of 2 sessions. Times are elapsed time in each session.\n\nThese results were cut. To see more, search a more specific phrase, or read around a time with readTranscriptWindow.\n\nSession 1: A Contract at Vesper Ring\nNotes:\n- (Session 1) Kip Oduya** traded a crate of spare filters for a new coolant pump, which he immediately had to fix, and **Halcyon** complained about the docking clamps.\n\nSession 2: Please Tell Me You're Real\nNotes (first 6 of 11; readSession shows them all):\n- (Session 2, 0:07:00) Kip Oduya (character): Fixed the coolant pump with a wrench. Stated to have forty credits and a wrench. Piloted the Mule to a clean match with the wreck (18) but clipped it approaching the faster-spinning section C (9 at disadvantage), causing a cargo bay breach. Played the blac…\n- (Session 2, 0:00:00) Event: Session opens with the Gilded Mule still docked at Vesper Ring. Reed joins the table playing an unnamed deckhand; Captain Marsh is on the bridge going over the Sato contract while Kip works on the coolant pump in the engine room.\n- (Session 2, 0:01:00) Coolant pump (item): Kip declared it fixed after hitting it with a wrench.\n- (Session 2, 0:01:00) Event: Halcyon complains over the intercom that the docking clamps released them 'with reluctance' and that it finds this hurtful; Marsh rules that its feelings are suspended. Kip reports the coolant pump is fixed after hitting it with a wrench.\n- (Session 2, 0:13:00) The Tern's black box (ite"
+      }
+    ],
+    "seconds": 7,
+    "finishReason": "stop",
+    "inputTokens": 7101,
+    "outputTokens": 210
+  },
+  {
+    "id": "time-signature",
+    "question": "When did Halcyon pick up the power signature in hull section C?",
+    "text": "Halcyon picked it up during **Session 2, \"Please Tell Me You're Real.\"** While the Gilded Mule was at the Tern wreck, Halcyon announced: *\"Captain, I am detecting the black box beacon in the aft section. Also, a very faint power signature in hull section C\"* (Session 2, 0:10:16). Ida Marsh was surprised by it — a power signature from a crashed ship? (Session 2, 0:10:27) — and that faint signal turned out to be the one keeping Ensign Tamsin Lowe alive inside section C (Session 2, 0:16:04).",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "power signature|section C"
+        },
+        "output": "\"power signature\" or \"section c\": 6 transcript lines in 1 of 2 sessions. Times are elapsed time in each session.\n\nThese results were cut. To see more, search a more specific phrase, or read around a time with readTranscriptWindow.\n\nSession 2: Please Tell Me You're Real\nNotes (first 6 of 17; readSession shows them all):\n- (Session 2, 0:10:00) Hull section C (location, first appears this session; also heard as section C): Part of the Tern wreck emitting a faint power signature. Spins faster than the rest of the wreck, making docking difficult. Contains a hatch with a survivor tapping from inside.\n- (Session 2, 0:16:00) Thread \"The survivor in section C\" (new): The black box recording revealed Ensign Tamsin Lowe alive in hull section C with roughly three days of air left. The Mule clipped the wreck getting there, and the party made first contact at the hatch as the session ended.\n- (Session 2, 0:01:00) Halcyon (npc; also heard as Hal Sion): Ship AI. Complained about the docking clamps, then had its 'feelings suspended' by Marsh after the cargo bay breach. Detected the black box beacon and the faint power signature in section C.\n- (Session 2, 0:07:00) Kip Oduya (character): Fixed the coolant pump with a wrench. Stated to have forty credits and a wrench. Piloted the Mule to a clean match with the wreck (18) but clipped it approaching the faster-spinning section C (9 at disadvantage), causing a cargo bay breach. Played the blac…\n- (Session 2, 0:07:00) Gilded Mule (item; also heard "
+      }
+    ],
+    "seconds": 9,
+    "finishReason": "stop",
+    "inputTokens": 7014,
+    "outputTokens": 315
+  },
+  {
+    "id": "time-breach",
+    "question": "When did the Mule clip the wreck and breach its hull?",
+    "text": "The Gilded Mule clipped the Tern and breached its cargo bay in **Session 2, \"Please Tell Me You're Real\"**, at around the 18-minute mark (Session 2, 0:18:19). Kip had piloted the Mule to a clean spin match with the wreck, but clipped it while approaching the faster-spinning hull section C — the GM narrated \"a horrible scraping sound and the hull alarm,\" followed by Halcyon reporting a small hull breach in the cargo bay (Session 2, 0:18:19; Session 2, 0:18:28).",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "clip|breach|hull"
+        },
+        "output": "\"clip\" or \"breach\" or \"hull\": 5 transcript lines in 1 of 2 sessions. Times are elapsed time in each session.\n\nThese results were cut. To see more, search a more specific phrase, or read around a time with readTranscriptWindow.\n\nSession 2: Please Tell Me You're Real\nNotes (first 6 of 14; readSession shows them all):\n- (Session 2, 0:10:00) Hull section C (location, first appears this session; also heard as section C): Part of the Tern wreck emitting a faint power signature. Spins faster than the rest of the wreck, making docking difficult. Contains a hatch with a survivor tapping from inside.\n- (Session 2, 0:01:00) Halcyon (npc; also heard as Hal Sion): Ship AI. Complained about the docking clamps, then had its 'feelings suspended' by Marsh after the cargo bay breach. Detected the black box beacon and the faint power signature in section C.\n- (Session 2, 0:07:00) Kip Oduya (character): Fixed the coolant pump with a wrench. Stated to have forty credits and a wrench. Piloted the Mule to a clean match with the wreck (18) but clipped it approaching the faster-spinning section C (9 at disadvantage), causing a cargo bay breach. Played the blac…\n- (Session 2, 0:07:00) Gilded Mule (item; also heard as the Mule): Undocked from Vesper Ring, flew six hours to the debris field, matched spin with the wreck, then clipped it during the approach to section C, taking a small hull breach in the cargo bay.\n- (Session 2, 0:07:00) Debris field (location): About six hours' burn from Vesper Ring. Des"
+      }
+    ],
+    "seconds": 8,
+    "finishReason": "stop",
+    "inputTokens": 7004,
+    "outputTokens": 257
+  },
+  {
+    "id": "not-in-records",
+    "question": "What is the deckhand's name?",
+    "text": "The deckhand doesn't have a name yet, at least in the records. Reed joined Session 2, *Please Tell Me You're Real*, playing \"the new deckhand\" as a placeholder until he picked a name (Session 2, 0:00:10), and the GM closed the session asking Reed to have a think about one (Session 2, 0:24:00). The notes say Reed intends to choose a name \"with a K,\" but no name has been settled on since.",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "deckhand"
+        },
+        "output": "\"deckhand\": 9 transcript lines in 1 of 2 sessions. Times are elapsed time in each session.\n\nThese results were cut. To see more, search a more specific phrase, or read around a time with readTranscriptWindow.\n\nSession 2: Please Tell Me You're Real\nNotes (first 6 of 13; readSession shows them all):\n- (Session 2, 0:00:00) The deckhand (character, first appears this session): Reed's placeholder character for this first session, unnamed. Checked the salvage gear, took the suit with the cracked visor seal, and caught the recovered black box during the EVA. Player intends to pick a name 'with a K'.\n- (Session 2, 0:00:00) Event: Session opens with the Gilded Mule still docked at Vesper Ring. Reed joins the table playing an unnamed deckhand; Captain Marsh is on the bridge going over the Sato contract while Kip works on the coolant pump in the engine room.\n- (Session 2, 0:00:00) Ruling: Reed plays without a registered character as an unnamed 'deckhand' until a name is chosen; his lines and actions are credited to reed, not to a class or role.\n- (Session 2, 0:07:00) EVA suit with cracked visor seal (item, first appears this session): One of the salvage suits found faulty during the gear check; patched with tape but leaks, fogging the deckhand's visor during the EVA. The deckhand claimed it deliberately.\n- (Session 2, 0:07:00) Event: The Mule undocks and burns roughly six hours for the debris field. The deckhand checks the salvage gear (mechanics 12) and finds one EVA suit with a cracke"
+      }
+    ],
+    "seconds": 6,
+    "finishReason": "stop",
+    "inputTokens": 7025,
+    "outputTokens": 167
+  },
+  {
+    "id": "cross-session",
+    "question": "What did Kip trade for the new coolant pump, and in which session?",
+    "text": "Kip traded **a crate of spare filters** for the new coolant pump, and that happened in **Session 1: A Contract at Vesper Ring** (Session 1). By the next session he'd already had to patch it up with a wrench, declaring it \"fixed\" after one good whack (Session 2, 0:01:00).\n\nThe Session 1 records don't include a transcript line for the trade itself — it only survives in the session's recap, so I can only cite the session, not a moment within it.",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "coolant pump"
+        },
+        "output": "\"coolant pump\": 1 transcript lines in 2 of 2 sessions. Times are elapsed time in each session.\n\nSession 1: A Contract at Vesper Ring\nNotes:\n- (Session 1) Kip Oduya** traded a crate of spare filters for a new coolant pump, which he immediately had to fix, and **Halcyon** complained about the docking clamps.\n\nSession 2: Please Tell Me You're Real\nNotes:\n- (Session 2, 0:01:00) Coolant pump (item): Kip declared it fixed after hitting it with a wrench.\n- (Session 2, 0:00:00) Event: Session opens with the Gilded Mule still docked at Vesper Ring. Reed joins the table playing an unnamed deckhand; Captain Marsh is on the bridge going over the Sato contract while Kip works on the coolant pump in the engine room.\n- (Session 2, 0:01:00) Event: Halcyon complains over the intercom that the docking clamps released them 'with reluctance' and that it finds this hurtful; Marsh rules that its feelings are suspended. Kip reports the coolant pump is fixed after hitting it with a wrench.\n- (Session 2, 0:07:00) Kip Oduya (character): Fixed the coolant pump with a wrench. Stated to have forty credits and a wrench. Piloted the Mule to a clean match with the wreck (18) but clipped it approaching the faster-spinning section C (9 at disadvantage), causing a cargo bay breach. Played the blac…\nTranscript (1 matching lines):\n- (Session 2, 0:00:59) toast (Kip Oduya): Kip is in the engine room swearing at the coolant pump."
+      },
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "spare filters"
+        },
+        "output": "\"spare filters\": 0 transcript lines in 1 of 2 sessions. Times are elapsed time in each session.\n\nSession 1: A Contract at Vesper Ring\nNotes:\n- (Session 1) Kip Oduya** traded a crate of spare filters for a new coolant pump, which he immediately had to fix, and **Halcyon** complained about the docking clamps."
+      },
+      {
+        "tool": "readSession",
+        "input": {
+          "session": "1"
+        },
+        "output": "- Session 1 [fixture-previous-session] Apr 4, 2026, 1:30 a.m.: A Contract at Vesper Ring\n\nThe **Gilded Mule** limped into **Vesper Ring** low on fuel and money. **Captain Ida Marsh** took a salvage contract from **Broker Sato**: recover the black box of the **Tern**, a survey ship lost in the debris field beyond the station.\n\n**Kip Oduya** traded a crate of spare filters for a new coolant pump, which he immediately had to fix, and **Halcyon** complained about the docking clamps.\n\n## Where we left off\n\nThe Mule was docked at Vesper Ring, ready to leave for the debris field.\n\n## Open threads\n\n- **Recover the Tern's Black Box** (New): Broker Sato hired the crew to bring back the Tern's black box.\n\n## New faces & places\n\n- Broker Sato\n- Vesper Ring\n- The Tern\n\nRecap fields, by id:\n[recap] The **Gilded Mule** limped into **Vesper Ring** low on fuel and money. **Captain Ida Marsh** took a salvage contract from **Broker Sato**: recover the black box of the **Tern**, a survey ship lost in the debris field beyond the station.\n\n**Kip Oduya** traded a crate of spare filters for a new coolant pump, which he immediately had to fix, and **Halcyon** complained about the docking clamps.\n[leftOff] The Mule was docked at Vesper Ring, ready to leave for the debris field.\n[openThreads.0] Recover the Tern's Black Box\n[openThreads.0.note] Broker Sato hired the crew to bring back the Tern's black box.\n[newFaces.0] Broker Sato\n[newFaces.1] Vesper Ring\n[newFaces.2] The Tern"
+      }
+    ],
+    "seconds": 11,
+    "finishReason": "stop",
+    "inputTokens": 14522,
+    "outputTokens": 327
+  },
+  {
+    "id": "speaker",
+    "question": "What did mia_watching say during the last session?",
+    "text": "In the last session — Session 2, *Please Tell Me You're Real* — mia_watching wasn't playing, just observing, and she said two things:\n\n- \"yep, just lurking, don't mind me\" (Session 2, 0:00:29)\n- After Ida's call with Broker Sato, \"you should space the broker lol\" (Session 2, 0:05:53), then, when Ida pointed out she isn't even aboard, \"space her remotely\" (Session 2, 0:06:04)\n\nThe records don't show anything else from her in that session.",
+    "error": null,
+    "steps": [
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "mia_watching"
+        },
+        "output": "Nothing in 2 sessions matches \"mia_watching\". Try another spelling or a shorter phrase."
+      },
+      {
+        "tool": "searchCampaign",
+        "input": {
+          "query": "mia"
+        },
+        "output": "\"mia\": 2 transcript lines in 1 of 2 sessions. Times are elapsed time in each session.\n\nSession 2: Please Tell Me You're Real\nTranscript (2 matching lines):\n- (Session 2, 0:00:20) orbitgm: Totally fine, you can be the deckhand until you've picked a name. Mia, you're watching again?\n- (Session 2, 0:05:58) pixel (Ida Marsh): Mia, she's not even on the ship."
+      },
+      {
+        "tool": "readTranscriptWindow",
+        "input": {
+          "session": "2",
+          "from": "0:00:00",
+          "to": "0:10:00"
+        },
+        "output": "Session 2: Please Tell Me You're Real, from 0:00:00 to 0:10:00 of 0:24:25.\n[0:00:00] orbitgm: Alright, recording's on. Welcome back to Starfall. Reed, welcome to your first session, we're glad you're here.\n[0:00:10] reed: Thanks! Still figuring out my character, so I'll just be the new deckhand tonight.\n[0:00:20] orbitgm: Totally fine, you can be the deckhand until you've picked a name. Mia, you're watching again?\n[0:00:29] mia_watching: yep, just lurking, don't mind me\n[0:00:35] orbitgm: Last time, the Gilded Mule docked at Vesper Ring and you took a job from Broker Sato to recover the black box of the Tern, a survey ship that went down in the debris field.\n[0:00:53] pixel (Ida Marsh): Captain Marsh is on the bridge going over the contract.\n[0:00:59] toast (Kip Oduya): Kip is in the engine room swearing at the coolant pump.\n[0:01:07] orbitgm: Hal Sion, the ship's AI, pipes up over the intercom.\n[0:01:15] orbitgm: Captain, the docking clamps have released us with what I can only call reluctance. I find this hurtful.\n[0:01:25] pixel (Ida Marsh): Halcyon, you are not allowed to have feelings about the docking clamps.\n[0:01:33] orbitgm: Noted, Captain. Feelings suspended.\n[0:01:39] toast (Kip Oduya): Kip yells from the engine room that the pump is fine now, he hit it with a wrench.\n[0:03:00] pixel (Ida Marsh): Before we leave the Vesper Wing, I want to call Broker Sato and ask what else she knows about the Tern.\n[0:03:12] orbitgm: Her face comes up on the screen. Sharp suit, gol"
+      }
+    ],
+    "seconds": 13,
+    "finishReason": "stop",
+    "inputTokens": 14449,
+    "outputTokens": 424
+  }
+]

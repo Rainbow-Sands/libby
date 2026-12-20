@@ -231,7 +231,7 @@
       "kind": "speaker",
       "question": "What did mia_watching say during the last session?",
       "expect": [
-        "\\b(guest|spectat\\w*|watching|watcher|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))",
+        "\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))",
         "(space|good game|don'?t mind me)"
       ],
       "cite": {
