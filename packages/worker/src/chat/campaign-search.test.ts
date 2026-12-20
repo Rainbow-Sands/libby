@@ -170,7 +170,7 @@ describe("searchSession: GM notes", () => {
     expect(searchSession(noted, "vault").notes).toEqual([
       expect.objectContaining({
         seconds: 1514,
-        text: "GM's note (said out of character; the characters don't know this): The brass key opens the Abbess vault under the chapel.",
+        text: "GM's note (said out of character at the table; the characters don't know this yet): The brass key opens the Abbess vault under the chapel.",
       }),
     ]);
     expect(searchSession(noted, "brass key").notes.map((hit) => hit.text)).toEqual([
@@ -219,7 +219,7 @@ describe("searchSession: GM notes", () => {
     const output = formatCampaignSearch([crowded], "Broker Sato");
     expect(output).toContain("Notes (first 6 of 8");
     expect(output).toContain(
-      "GM's note (said out of character; the characters don't know this): Broker Sato is on the Corvid Combine payroll.",
+      "GM's note (said out of character at the table; the characters don't know this yet): Broker Sato is on the Corvid Combine payroll.",
     );
   });
 });

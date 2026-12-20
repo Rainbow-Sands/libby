@@ -174,7 +174,7 @@ function ledgerHits(
     if (matching(note.text)) {
       hits.push({
         seconds: parseElapsed(note.at),
-        text: `GM's note (said out of character; the characters don't know this): ${note.text}`,
+        text: `GM's note (said out of character at the table; the characters don't know this yet): ${note.text}`,
         rank: 0,
       });
     }

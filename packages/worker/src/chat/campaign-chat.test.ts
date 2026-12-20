@@ -250,6 +250,10 @@ describe("campaignChatSystem: grounding", () => {
     );
     expect(answering).toContain("Ledgers and recaps keep these as gmNotes");
     expect(answering).toContain('"The GM noted at the table, out of character, that…"');
+    // Everyone at the table heard it, so it is never framed as a secret.
+    expect(answering).toContain(
+      "The GM said it openly to everyone at the table, so never call a GM note a secret, a hint or hidden.",
+    );
     expect(answering).toContain(
       "Never tell an aside as something the characters know or as established in the story, and never propose it as a wiki fact.",
     );
