@@ -1,4 +1,5 @@
 import {
+  castLegendLines,
   describeSpellingCorrection,
   formatRecapFields,
   getWorldPageHistory,
@@ -9,6 +10,7 @@ import {
   type CampaignCastMember,
   type RecapSections,
   type SessionLedger,
+  type TableMember,
   type Transcript,
   type WorldPageContent,
   type WorldEditPreview,
@@ -127,6 +129,7 @@ const CHAT_INTRO = `You are Libby, the librarian of the Mirrorways. You help a t
 - "This page", "here", "this session" and questions with no clear subject refer to current_view.
 - A page's other names ("also" in the world index, "Other names" on a page) are kept on purpose, including earlier spellings kept after a spelling fix so old mentions still find the page. They are never mistakes or leftovers: leave them alone, and do not offer to remove or change them unless someone asks.
 - Refer to sessions by number and title.
+- The cast says who is at the table. The game master (GM) narrates and voices the NPCs, so credit an NPC's words to the NPC, not to the GM or a player. Anyone heard in a transcript who is not in the cast is a guest, not playing.
 
 ## Citing
 - After each factual claim about the campaign, cite where it happened as (Session N, h:mm:ss): the session's number and the elapsed time of the transcript line, ledger entry or search result that supports it, for example (Session 3, 0:42:10). Give one time per place, not a range, and cite several places as (Session 2, 0:14:05; Session 5, 1:02:30).
@@ -202,9 +205,24 @@ export function formatPageContent(
   return lines.join("\n");
 }
 
+// The cast legend the recap prompts open with, for the whole campaign: the
+// game master, the players and their characters, and every former player.
+// Former players are listed only when heard, and those in the table come from
+// recapped sessions, so they all were. Guests change from session to session,
+// so the prompt says what they are instead of listing them.
+export function campaignCastLines(table: TableMember[]): string[] {
+  const former = table.filter((member) => member.role === "former");
+  const lines = castLegendLines(
+    table,
+    former.map((member) => ({ userId: member.userId, name: member.username })),
+  );
+  return lines.length ? lines : ["- No campaign members are registered."];
+}
+
 export interface CampaignChatMaterial {
   campaignName: string;
-  cast: CampaignCastMember[];
+  // Every campaign member and former player, for the cast.
+  table: TableMember[];
   sessions: WorldSession[];
   world: WorldPageSummary[];
   corrections: string[];
@@ -218,9 +236,7 @@ export function buildCampaignSystem(
   material: CampaignChatMaterial,
   surface: ChatSurface = "web",
 ): SystemModelMessage {
-  const cast = material.cast.length
-    ? material.cast.map((member) => `- ${member.characterName}, played by ${member.username}`)
-    : ["- No player characters are registered."];
+  const cast = campaignCastLines(material.table);
   const content = [
     campaignChatSystem(surface),
     tagged("campaign", `Name: ${material.campaignName}\n\nCast:\n${cast.join("\n")}`),
