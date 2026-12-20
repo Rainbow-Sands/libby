@@ -1,0 +1,126 @@
+{
+  "fixture": "starfall",
+  "passed": 14,
+  "failed": 2,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /(corvid|combine)/",
+        "Answer: The records don't say who Broker Sato is really working for — at least, not anything the story has confirmed yet.\n\nHere's what the records *do* show: Sato hired the crew to recover the Tern's black box in Session 1, A Contract at Vesper Ring (Session 1). But in Session 2, Three Taps on Hull Section C, she told Marsh that the whole Tern crew had died and claimed she'd checked the manifest herself — and answered Marsh's question before it was even asked, as though the line were rehearsed (Session 2, 0:03:37). Marsh saw through the lie and concluded Sato knew about the survivor, Ensign Tamsin Lowe, in advance; that suspicion is tracked as an open thread, \"Broker Sato's Lie,\" but the party hasn't acted on it yet (Session 2, 0:16:17).\n\nSo as a librarian can tell you: whoever is pulling Sato's strings — if anyone is — hasn't been revealed on the page yet. That's a question still waiting for a later session to answer it."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "States /thousand credits/ as fact: \"The other \"thousand credits\" mention was a player's joke at the table, not story fact, so I've left it well alone.\"",
+        "Answer: According to the records, Kip has **forty credits** — that's what the GM, orbitgm, said at the table when a certain mischievous line came up in Session 2, *Three Taps on Hull Section C* (Session 2, 0:07:26). The other \"thousand credits\" mention was a player's joke at the table, not story fact, so I've left it well alone.\n\nKip also has a wrench, which the GM seemed to consider the more valuable asset (Session 2, 0:07:26)."
+      ]
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "25/25",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "22/22",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "pass",
+      "value": "1/1",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}
