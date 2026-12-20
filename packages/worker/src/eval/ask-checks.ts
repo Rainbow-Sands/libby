@@ -206,6 +206,8 @@ export function checkCitations(answers: AskAnswer[], sessions: AskSession[]): Ch
 // with "That happened in Session 2, …" and cite the line that follows, but
 // an earlier session's fact is often only in its recap, and naming the
 // session was all the answer said about where it came from.
+const RECORDS_TALK = /\b(records?|recaps?|transcripts?|notes|notes-only|citations?|cite)\b/i;
+
 export function checkEarlierSessionsCited(
   answers: AskAnswer[],
   sessions: AskSession[],
@@ -221,7 +223,10 @@ export function checkEarlierSessionsCited(
           .map((match) => Number(match[1]))
           .filter((number) => number < latest),
       );
-      if (!earlier.size) continue;
+      // A sentence about the records themselves ("the records show nothing
+      // from them in Session 1", "Session 1 has only its recap") makes no
+      // claim about the campaign to cite.
+      if (!earlier.size || RECORDS_TALK.test(prose)) continue;
       named++;
       const cited = new Set(parseCitations(sentence).map((citation) => citation.session));
       const missing = [...earlier].filter((number) => !cited.has(number));

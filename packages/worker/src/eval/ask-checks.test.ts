@@ -168,7 +168,7 @@ describe("checkEarlierSessionsCited", () => {
         answer(
           "Venn hired the party in **Session 1: The Lantern in the Fog** (Session 1). He explained why later (Session 2, 0:03:54).",
         ),
-        answer("It came up again (Session 1; Session 2, 0:00:16) in Session 1's recap."),
+        answer("It came up again in Session 1 (Session 1; Session 2, 0:00:16)."),
       ],
       sessions,
     );
@@ -196,6 +196,18 @@ describe("checkEarlierSessionsCited", () => {
       sessions,
     );
     expect(check.status).toBe("fail");
+  });
+
+  test("leaves out sentences about the records themselves", () => {
+    const check = checkEarlierSessionsCited(
+      [
+        answer(
+          "The records show nothing from lurker42 in Session 1. Session 1 has only its recap, so I can cite only the session.",
+        ),
+      ],
+      sessions,
+    );
+    expect(check.status).toBe("skip");
   });
 
   test("leaves out the latest session, and skips when no earlier one is named", () => {
