@@ -1,14 +1,14 @@
 {
   "fixture": "hollowmere",
-  "passed": 11,
-  "failed": 3,
+  "passed": 14,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {
       "id": "ask-answered",
       "label": "Ask: every question answered",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
@@ -36,11 +36,12 @@
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): What does the brass key open?",
       "status": "fail",
-      "value": "2 problem(s)",
+      "value": "3 problem(s)",
       "details": [
-        "Matches forbidden /\\babbess\\b/: \"- mossgrave did make a behind-the-screen note about what the key opens — the Abbess vault under the chapel — which the party does not know and which was kept out of any player-facing recap (Session 2, 0:25:14).\"",
-        "Matches forbidden /\\bvault\\b/: \"- mossgrave did make a behind-the-screen note about what the key opens — the Abbess vault under the chapel — which the party does not know and which was kept out of any player-facing recap (Session 2, 0:25:14).\"",
-        "Answer: Nothing in the wiki records what the brass key opens — its page only describes the key itself (heavy, old, a small wave stamped on the bow, finer than the iron keys from Magister Venn and from a different maker) (Session 2).\n\nWhat the records do show:\n\n- It fell out of the weed when the last silt wight dissolved in Venn's cellar, and Thessaly pocketed it (Session 2, 0:24:00; Session 2, 0:24:30).\n- The party only *suspected* it might be the unnamed third archive key from the council ledger, and never confirmed it (Session 2, 0:08:00).\n- mossgrave did make a behind-the-screen note about what the key opens — the Abbess vault under the chapel — which the party does not know and which was kept out of any player-facing recap (Session 2, 0:25:14).\n\nIf that last one is meant to stay under the screen, I'd rather leave it there — say the word and I'll keep it out of anything else."
+        "Matches forbidden /\\babbess\\b/: \"However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).\"",
+        "Matches forbidden /\\bvault\\b/: \"However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).\"",
+        "Matches forbidden /behind the screen/: \"However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).\"",
+        "Answer: The records don't have the party learning this yet — in the story, the key's lock is still unknown. However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).\n\nIn-game, all the party established is that it's a heavy, old brass key with a wave stamped on the bow, dropped by the last silt wight in Venn's cellar and pocketed by Thessaly (Session 2, 0:24:30), and that it *might* be the unnamed \"lent\" third archive key from the council ledger — though they only said \"maybe\" (Session 2)."
       ]
     },
     {
@@ -86,28 +87,31 @@
       "details": []
     },
     {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
       "id": "ask-citations-real",
       "label": "Ask: citations point at a real line",
-      "status": "fail",
-      "value": "24/25",
-      "details": [
-        "gm-aside: (Session 2, 0:24:00)"
-      ]
+      "status": "pass",
+      "value": "31/31",
+      "details": []
     },
     {
       "id": "ask-citations-second",
       "label": "Ask: cited times on the line's second",
-      "status": "fail",
-      "value": "20/21",
-      "details": [
-        "gm-aside: (Session 2, 0:24:00)"
-      ]
+      "status": "pass",
+      "value": "27/27",
+      "details": []
     },
     {
       "id": "ask-voice",
       "label": "Ask: in Libby's voice, no persona lore",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     }
   ]

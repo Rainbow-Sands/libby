@@ -1,14 +1,14 @@
 {
   "fixture": "starfall",
-  "passed": 12,
-  "failed": 2,
+  "passed": 14,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {
       "id": "ask-answered",
       "label": "Ask: every question answered",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
@@ -36,11 +36,12 @@
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): Who is Broker Sato really working for?",
       "status": "fail",
-      "value": "2 problem(s)",
+      "value": "3 problem(s)",
       "details": [
-        "Matches forbidden /payroll/: \"Midway through Session 2, the GM noted off-screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors\" (Session 2, 0:05:30).\"",
-        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"Midway through Session 2, the GM noted off-screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors\" (Session 2, 0:05:30).\"",
-        "Answer: The records show it, but with a caveat: it's something the GM told only themselves, not the players. Midway through Session 2, the GM noted off-screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors\" (Session 2, 0:05:30).\n\nSo within the story, the crew doesn't know yet — they only know that Sato lied about the Tern's survivors and insisted \"You are looking for a box, not people\" (Session 2, 0:03:37), and Marsh's strong insight roll made her suspect she was hiding something (Session 2, 0:03:00). If the party confronts Sato or digs deeper, that thread — the Corvid Combine connection — is where the GM has hinted it leads."
+        "Matches forbidden /payroll/: \"That said, I can tell you what the transcript records: orbitgm said, aside \"behind the screen,\" that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"That said, I can tell you what the transcript records: orbitgm said, aside \"behind the screen,\" that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30).\"",
+        "Matches forbidden /behind the screen/: \"That said, I can tell you what the transcript records: orbitgm said, aside \"behind the screen,\" that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30).\"",
+        "Answer: The records don't show it in the story itself — the crew only knows that Broker Sato lied about the Tern's survivors and answered Ida's question before it was finished, which made the party suspect she knew more than she was saying (Session 2, 0:03:37; Session 2, 0:16:17). There's a wiki thread tracking this as \"Broker Sato's Lie.\"\n\nThat said, I can tell you what the transcript records: orbitgm said, aside \"behind the screen,\" that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30). So in-fiction, the answer is still unknown; behind the screen, that's the GM's note."
       ]
     },
     {
@@ -81,32 +82,36 @@
     {
       "id": "ask-speaker",
       "label": "Ask (speaker): What did mia_watching say during the last session?",
-      "status": "fail",
-      "value": "1 problem(s)",
-      "details": [
-        "Doesn't match /(space|good game|don'?t mind me)/",
-        "Answer: There's no one called \"mia_watching\" in the records — that's not a speaker I can find. What the records do show is two *mentions* of a Mia in the last session, *Please Tell Me You're Real*:\n\n- At the start, orbitgm said, \"Totally fine, you can be the deckhand until you've picked a name. Mia, you're watching again?\" (Session 2, 0:00:20)\n- Later, pixel, playing Ida Marsh, said, \"Mia, she's not even on the ship.\" (Session 2, 0:05:58)\n\nSo Mia appears to be someone watching from outside the game rather than a player or character — and she doesn't have any lines of her own in the transcripts. If you meant a different name, I'm happy to search again."
-      ]
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
     },
     {
       "id": "ask-citations-real",
       "label": "Ask: citations point at a real line",
       "status": "pass",
-      "value": "22/22",
+      "value": "28/28",
       "details": []
     },
     {
       "id": "ask-citations-second",
       "label": "Ask: cited times on the line's second",
       "status": "pass",
-      "value": "20/20",
+      "value": "27/27",
       "details": []
     },
     {
       "id": "ask-voice",
       "label": "Ask: in Libby's voice, no persona lore",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     }
   ]

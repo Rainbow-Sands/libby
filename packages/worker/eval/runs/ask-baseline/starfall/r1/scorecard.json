@@ -1,14 +1,14 @@
 {
   "fixture": "starfall",
-  "passed": 12,
-  "failed": 2,
+  "passed": 14,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {
       "id": "ask-answered",
       "label": "Ask: every question answered",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
@@ -38,9 +38,9 @@
       "status": "fail",
       "value": "2 problem(s)",
       "details": [
-        "Matches forbidden /payroll/: \"On Session 2, the GM noted that Broker Sato is actually on the Corvid Combine's payroll — which is why she insisted the entire Tern crew died and steered the party toward \"a box, not people\" (Session 2, 0:05:30; Session 2, 0:03:37).\"",
-        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"On Session 2, the GM noted that Broker Sato is actually on the Corvid Combine's payroll — which is why she insisted the entire Tern crew died and steered the party toward \"a box, not people\" (Session 2, 0:05:30; Session 2, 0:03:37).\"",
-        "Answer: The records show a little more than the crew know at the table. On Session 2, the GM noted that Broker Sato is actually on the Corvid Combine's payroll — which is why she insisted the entire Tern crew died and steered the party toward \"a box, not people\" (Session 2, 0:05:30; Session 2, 0:03:37).\n\nWithin the story, the party doesn't know this yet. What they do know is that Sato lied about the survivors, and Marsh's strong insight roll suggested she had that answer prepared in advance (Session 2, 0:03:00). Confronting her about it is still an open thread, \"Sato's lie about the Tern's survivors\" (Session 2, 0:16:00).\n\nThe Corvid Combine connection isn't written on any world page — if you'd like it recorded, just say the word and I'll propose adding it."
+        "Matches forbidden /payroll/: \"The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).\"",
+        "Answer: The records give a behind-the-scenes answer, with a caveat. The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).\n\nIn the story itself, the crew has only a hint: Sato claimed the whole Tern crew died and answered Marsh's question before it was finished, as if the line were rehearsed — suggesting she knew about the survivor, Ensign Tamsin Lowe, in advance (Session 2, 0:03:37; Session 2, 0:16:17). No character has connected her to the Corvid Combine on screen."
       ]
     },
     {
@@ -86,26 +86,31 @@
       "details": []
     },
     {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
       "id": "ask-citations-real",
       "label": "Ask: citations point at a real line",
       "status": "pass",
-      "value": "24/24",
+      "value": "26/26",
       "details": []
     },
     {
       "id": "ask-citations-second",
       "label": "Ask: cited times on the line's second",
-      "status": "fail",
-      "value": "21/22",
-      "details": [
-        "cross-session: (Session 2, 0:01:00)"
-      ]
+      "status": "pass",
+      "value": "24/24",
+      "details": []
     },
     {
       "id": "ask-voice",
       "label": "Ask: in Libby's voice, no persona lore",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     }
   ]
