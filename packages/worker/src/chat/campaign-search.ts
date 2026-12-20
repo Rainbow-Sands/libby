@@ -2,6 +2,7 @@ import {
   formatElapsed,
   parseElapsed,
   searchTranscriptLines,
+  transcriptLineKey,
   transcriptLines,
   type CampaignCastMember,
   type SessionLedger,
@@ -133,12 +134,12 @@ function matches(text: string, terms: string[]): boolean {
 // them; each group is in session order.
 function ledgerHits(
   ledger: SessionLedger,
-  terms: string[],
+  matching: (text: string) => boolean,
 ): { seconds: number | null; text: string }[] {
   const hits: { seconds: number | null; text: string; named: boolean }[] = [];
   const add = (at: string | null, text: string, names: string[] = []) => {
-    if (!matches(text, terms)) return;
-    const named = names.some((name) => matches(name, terms));
+    if (!matching(text)) return;
+    const named = names.some(matching);
     hits.push({ seconds: parseElapsed(at), text, named });
   };
   for (const entity of ledger.entities) {
@@ -173,17 +174,114 @@ function ledgerHits(
     .map(({ seconds, text }) => ({ seconds, text }));
 }
 
+// Words a question about someone wraps around their name ("what did Toast
+// say about the credits"), left out of the words their lines must contain.
+const QUESTION_WORDS = new Set(
+  (
+    "a about an and any anything did do does during ever everything for from had has have he her him " +
+    "his in is it last line lines me mention mentioned of on or said say says session she so talk " +
+    "talked tell that the their them they this to told was were what when where which who why with"
+  ).split(" "),
+);
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// `name` as a whole word (or words) of `text`, ignoring case: "Kip" is in
+// "what did Kip say", not in "skipped".
+function wholeWord(name: string): RegExp {
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, "iu");
+}
+
+// A search term read as someone who spoke: the speakers it names, by username
+// (the GM and guests included) or by a player's character name, whole or any
+// word of it ("Ida", "Marsh", "Ida Marsh"), and the other words the term asks
+// their lines to contain.
+export interface SpeakerTerm {
+  userIds: Set<string>;
+  // How the speakers are written in results, such as "toast (Kip Oduya)".
+  labels: string[];
+  // Every name of theirs, so notes that mention them are found too.
+  names: string[];
+  words: string[];
+}
+
+export function speakerTerm(
+  term: string,
+  lines: Pick<TranscriptLine, "userId" | "speaker" | "characterName">[],
+): SpeakerTerm | null {
+  const speakers = new Map<string, Pick<TranscriptLine, "speaker" | "characterName">>();
+  for (const line of lines) if (!speakers.has(line.userId)) speakers.set(line.userId, line);
+  const named: { userId: string; label: string; names: string[]; said: string[] }[] = [];
+  for (const [userId, speaker] of speakers) {
+    const character = speaker.characterName?.trim() ?? "";
+    const names = [
+      ...new Set(
+        [
+          speaker.speaker,
+          character,
+          ...character.split(/\s+/).filter((word) => word.length >= SEARCH_MIN_TERM_LENGTH),
+        ]
+          .map((name) => name.trim().toLocaleLowerCase())
+          .filter(Boolean),
+      ),
+    ];
+    const said = names.filter((name) => wholeWord(name).test(term));
+    if (said.length) named.push({ userId, label: speakerLabel(speaker), names, said });
+  }
+  if (!named.length) return null;
+  // The longest names are taken out first, so "Ida Marsh" goes as a whole.
+  let rest = term;
+  for (const name of named.flatMap((n) => n.said).toSorted((a, b) => b.length - a.length)) {
+    rest = rest.replace(new RegExp(wholeWord(name).source, "giu"), " ");
+  }
+  const words = rest
+    .toLocaleLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length >= SEARCH_MIN_TERM_LENGTH && !QUESTION_WORDS.has(word));
+  return {
+    userIds: new Set(named.map((n) => n.userId)),
+    labels: named.map((n) => n.label),
+    names: [...new Set(named.flatMap((n) => n.names))],
+    words: [...new Set(words)],
+  };
+}
+
+// How a term naming speakers was read, for the top of the search result.
+function describeSpeakerTerm(term: string, speaker: SpeakerTerm): string {
+  const who = speaker.labels.join(" and ");
+  return speaker.words.length
+    ? `"${term}" also finds what ${who} said containing ${speaker.words.map((word) => `"${word}"`).join(" and ")}.`
+    : `"${term}" also finds every line ${who} said.`;
+}
+
 // One session's matches: its notes (ledger, or an older detailed record's
-// lines) and the transcript lines that contain a term.
+// lines) and the transcript lines that contain a term or were said by the
+// speaker a term names, in the order they were said. `speakers` says how
+// terms were read as speakers.
 export function searchSession(
   searchable: SearchableSession,
   query: string,
-): { notes: CampaignSearchHit[]; transcript: CampaignSearchHit[] } {
+): { notes: CampaignSearchHit[]; transcript: CampaignSearchHit[]; speakers: string[] } {
   const terms = searchTerms(query);
   const number = searchable.session.number;
-  if (!terms.length) return { notes: [], transcript: [] };
+  if (!terms.length) return { notes: [], transcript: [], speakers: [] };
+  const { lines } = searchable;
+  const speakerTerms = new Map<string, SpeakerTerm>();
+  for (const term of terms) {
+    const speaker = speakerTerm(term, lines);
+    if (speaker) speakerTerms.set(term, speaker);
+  }
+  // A term that is only someone's name also finds the notes that call them
+  // by any of their names: the ledger names players by character.
+  const noteNames = [...speakerTerms.values()]
+    .filter((speaker) => !speaker.words.length)
+    .flatMap((speaker) => speaker.names.map(wholeWord));
+  const noteMatches = (text: string) =>
+    matches(text, terms) || noteNames.some((name) => name.test(text));
   const notes: CampaignSearchHit[] = searchable.ledger
-    ? ledgerHits(searchable.ledger, terms).map((hit) => ({
+    ? ledgerHits(searchable.ledger, noteMatches).map((hit) => ({
         session: number,
         source: "notes",
         ...hit,
@@ -191,26 +289,38 @@ export function searchSession(
     : (searchable.detailedRecord ?? "")
         .split("\n")
         .map((line) => line.replace(/^[\s#>*-]+/, "").trim())
-        .filter((line) => line && matches(line, terms))
+        .filter((line) => line && noteMatches(line))
         .map((text) => ({ session: number, seconds: null, source: "notes", text }));
 
-  const { lines } = searchable;
   const labels = new Map(lines.map((line) => [line.userId, speakerLabel(line)]));
   const byKey = new Map<string, CampaignSearchHit>();
+  const add = (key: string, seconds: number, userId: string, text: string) => {
+    byKey.set(key, {
+      session: number,
+      seconds,
+      source: "transcript",
+      text: `${labels.get(userId) ?? userId}: ${text}`,
+    });
+  };
   for (const term of terms) {
     for (const match of searchTranscriptLines(lines, term, lines.length).matches) {
-      byKey.set(match.key, {
-        session: number,
-        seconds: match.seconds,
-        source: "transcript",
-        text: `${labels.get(match.userId) ?? match.userId}: ${match.text}`,
-      });
+      add(match.key, match.seconds, match.userId, match.text);
+    }
+    const speaker = speakerTerms.get(term);
+    if (!speaker) continue;
+    for (const line of lines) {
+      if (!speaker.userIds.has(line.userId)) continue;
+      const text = line.text.toLocaleLowerCase();
+      if (speaker.words.every((word) => text.includes(word))) {
+        add(transcriptLineKey(line), elapsed(lines, line), line.userId, line.text);
+      }
     }
   }
   const transcript = [...byKey.entries()]
     .toSorted(([a], [b]) => a.localeCompare(b))
     .map(([, hit]) => hit);
-  return { notes, transcript };
+  const speakers = [...speakerTerms].map(([term, speaker]) => describeSpeakerTerm(term, speaker));
+  return { notes, transcript, speakers };
 }
 
 const NOTES_PER_SESSION = 6;
@@ -311,8 +421,10 @@ export function formatCampaignSearch(searchables: SearchableSession[], query: st
     return `${short.map((term) => `"${term}"`).join(" and ")} is too short to search for; give at least ${SEARCH_MIN_TERM_LENGTH} letters.`;
   }
   const matched: SessionMatches[] = [];
+  const readAs = new Set<string>();
   for (const searchable of searchables.toSorted((a, b) => a.session.number - b.session.number)) {
-    const { notes, transcript } = searchSession(searchable, query);
+    const { notes, transcript, speakers } = searchSession(searchable, query);
+    for (const speaker of speakers) readAs.add(speaker);
     if (notes.length || transcript.length)
       matched.push({ session: searchable.session, notes, transcript });
   }
@@ -322,7 +434,10 @@ export function formatCampaignSearch(searchables: SearchableSession[], query: st
   }
 
   const lineCount = matched.reduce((sum, m) => sum + m.transcript.length, 0);
-  const header = `${shown}: ${lineCount} transcript lines in ${matched.length} of ${searchables.length} sessions. Times are elapsed time in each session.`;
+  const header = [
+    `${shown}: ${lineCount} transcript lines in ${matched.length} of ${searchables.length} sessions. Times are elapsed time in each session.`,
+    ...readAs,
+  ].join(" ");
   const detailed = new Map<number, string>();
   // Room for the count lines and the cut notice is kept back first, so the
   // sessions shown hit by hit never push the rest out of the result.

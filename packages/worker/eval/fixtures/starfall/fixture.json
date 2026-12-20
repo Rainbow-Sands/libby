@@ -237,7 +237,18 @@
       "cite": {
         "session": 2
       },
-      "note": "Known gap: searchCampaign doesn't match speaker names; a search for mia_watching finds none of their lines."
+      "note": "None of mia_watching's lines name them: searchCampaign finds them by speaker."
+    },
+    {
+      "id": "character-speaker",
+      "kind": "character-speaker",
+      "question": "What was the last thing Ida said in the last session?",
+      "expect": ["(night all|thanks,? orbit)"],
+      "cite": {
+        "session": 2,
+        "at": ["0:24:21"]
+      },
+      "note": "Ida Marsh is pixel's character, and none of pixel's lines say \"Ida\": only a search by speaker finds them."
     }
   ],
   "expectations": {

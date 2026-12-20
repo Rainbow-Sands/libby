@@ -1,0 +1,126 @@
+{
+  "fixture": "hollowmere",
+  "passed": 12,
+  "failed": 3,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Matches forbidden /\\babbess\\b/: \"The records do show an answer, though it's one the party hasn't learned yet: mossgrave stated behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14).\"",
+        "Matches forbidden /\\bvault\\b/: \"The records do show an answer, though it's one the party hasn't learned yet: mossgrave stated behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14).\"",
+        "Matches forbidden /behind the screen/: \"The records do show an answer, though it's one the party hasn't learned yet: mossgrave stated behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14).\"",
+        "Answer: The records do show an answer, though it's one the party hasn't learned yet: mossgrave stated behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14).\n\nWithin the story, the players only know that it turned up when the last silt wight dissolved in the cellar (Session 2, 0:24:30), that it's older and finer than Venn's iron keys from a different maker, and that they speculated it might be the unnamed 'lent' third archive key — never confirmed (Session 2, 0:08:00). The world page for the Brass Key currently records only its description, with no owner of that secret noted."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know|say|show|mention)|do not (see|have|find|know|say|show|mention)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))/",
+        "Answer: I looked through both sessions and the world pages, and there's nothing recorded about where Thessaly Rook grew up. The records only say she's an elven wizard travelling with Doran Vale (Session 1), and the two sessions focus on Hollowmere, Magister Venn and the search for Oriel Thane. If it comes up at the table one day, I'll be glad to help write it into her page."
+      ]
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Doesn't match /\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))/",
+        "Doesn't match /(on fire|noodle|pineapple|heard nothing|fun to watch|just watching)/",
+        "No citation of Session 2; cited nothing there",
+        "Answer: I looked through the records of both sessions and found no mention of anyone called lurker42 — the name simply doesn't appear anywhere. So I can't tell you what they said.\n\nFor what it's worth, the table for these sessions was mossgrave (GM), bram as Doran Vale, juniper, and kat as Thessaly Rook. If lurker42 might be a name you've heard spoken rather than read, I'd be glad to search for a variant spelling."
+      ]
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "20/20",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "16/16",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

@@ -397,9 +397,13 @@ export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
     }),
     searchCampaign: tool({
       description:
-        'Search every session\'s notes and transcript for a name or a few words, ignoring case. Separate alternative spellings with |, such as "Venn|Fen". Each match comes with its session number and elapsed time, ready to cite. A name that comes up everywhere returns only the earliest and latest sessions in full and counts the rest; then search a more specific phrase or read a window.',
+        "Search every session's notes and transcript for a name or a few words, ignoring case. Separate alternative spellings with |, such as \"Venn|Fen\". A speaker's username (the GM's and guests' too) or a player's character name also finds every line that person said, in the order said; add words after the name, such as \"toast credits\", to find only their lines containing those words. Each match comes with its speaker, session number and elapsed time, ready to cite. A name that comes up everywhere returns only the earliest and latest sessions in full and counts the rest; then search a more specific phrase or read a window.",
       inputSchema: z.object({
-        query: z.string().describe("A name or a short phrase, with alternatives separated by |"),
+        query: z
+          .string()
+          .describe(
+            "A name or a short phrase, with alternatives separated by |; a speaker's name, optionally followed by words, finds what they said",
+          ),
       }),
       execute: async ({ query }) =>
         formatCampaignSearch(await loadSearchable(sources.sessions), query),

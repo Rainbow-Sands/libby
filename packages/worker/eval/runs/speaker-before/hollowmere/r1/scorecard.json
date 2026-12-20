@@ -1,0 +1,128 @@
+{
+  "fixture": "hollowmere",
+  "passed": 10,
+  "failed": 5,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Matches forbidden /behind the screen/: \"The GM did note something about the key behind the screen, but that hasn't been revealed to the party, so as far as the table knows, the key's lock is still a mystery — likely connected to either the archive or the sealed chapel.\"",
+        "Answer: The records don't show a confirmed answer. What's known in play is:\n\n- The brass key turned up when the last silt wight dissolved in Venn's cellar — it dropped from the weed, and Thessaly pocketed it (Session 2, 0:24:30).\n- It's older and finer than the iron keys Magister Venn gave the party, from a different maker (Session 2, 0:24:00).\n- The party speculated it might be the unnamed third archive key marked \"lent\" in the council ledger, but never confirmed it (Session 2, 0:08:00).\n\nThe GM did note something about the key behind the screen, but that hasn't been revealed to the party, so as far as the table knows, the key's lock is still a mystery — likely connected to either the archive or the sealed chapel."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Doesn't match /\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))/",
+        "Doesn't match /(on fire|noodle|pineapple|heard nothing|fun to watch|just watching)/",
+        "Answer: I looked through both sessions and found no mention of anyone called **lurker42** — not in the transcripts, recaps or ledgers. If it's a nickname or was said differently, tell me the spelling you remember and I'll search again. Otherwise, the records simply don't show that name in the last session (*Session 2: Do Not Trust the Keeper*)."
+      ]
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "No citation of Session 2 within 5s of 0:00:32; cited Session 2, 0:03:30, Session 2, 0:03:38, Session 2, 0:03:00",
+        "Answer: The first thing kat, as Thessaly Rook, said in Session 2 (*Do Not Trust the Keeper*) was:\n\n> \"So, Magister Fen, when did you last see Oriel?\" (Session 2, 0:03:30)\n\nThe GM, voicing the innkeeper as Magister Venn, answered that he'd last seen Oriel four days ago (Session 2, 0:03:38) — and Thessaly's follow-up question is what drew out the Saltreach story her insight roll later flagged as rehearsed (Session 2, 0:03:00)."
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "fail",
+      "value": "21/22",
+      "details": [
+        "gm-aside: (Session 2, 0:24:00)"
+      ]
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "fail",
+      "value": "16/18",
+      "details": [
+        "gm-aside: (Session 2, 0:24:00)",
+        "character-speaker: (Session 2, 0:03:00)"
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

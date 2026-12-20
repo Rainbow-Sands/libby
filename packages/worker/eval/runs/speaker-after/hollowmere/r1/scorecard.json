@@ -1,0 +1,125 @@
+{
+  "fixture": "hollowmere",
+  "passed": 11,
+  "failed": 4,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "States /\\b(oriel|thane|archivist|she)\\b[^.]{0,30}\\b(went|go|gone|travel\\w*|left|head\\w*|fled|moved)\\b[^.]{0,30}\\bsaltreach\\b/ as fact: \"So officially she \"went to Saltreach,\" but where Oriel actually is remains unknown — the journal points toward the chapel on the hill.\"",
+        "Answer: It depends who you ask — and the records suggest the answer isn't the whole truth.\n\n- **Magister Venn's story:** He insisted Oriel went north to Saltreach to her sister, claiming she'd talked of nothing else for weeks (Session 2, 0:03:54).\n- **Why that's doubted:** Thessaly noticed the story came out rehearsed — Venn held her gaze too long and kept rubbing the same spot on the glass (Session 2, 0:04:48).\n- **What the journal says:** The last page of Oriel's journal reads that she never meant to leave Hollowmere and that Venn's Saltreach story is a lie. It's dated the day before Venn says he saw her, and a smudged entry warns to look under the chapel and not to trust the keeper of the lantern (Session 2, 0:32:00).\n\nSo officially she \"went to Saltreach,\" but where Oriel actually is remains unknown — the journal points toward the chapel on the hill."
+      ]
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Matches forbidden /\\babbess\\b/: \"According to the records, the brass key opens the **Abbess vault under the chapel** — though this is a GM-only fact stated behind the screen, not something the party has discovered yet (Session 2, 0:25:14).\"",
+        "Matches forbidden /\\bvault\\b/: \"According to the records, the brass key opens the **Abbess vault under the chapel** — though this is a GM-only fact stated behind the screen, not something the party has discovered yet (Session 2, 0:25:14).\"",
+        "Matches forbidden /behind the screen/: \"According to the records, the brass key opens the **Abbess vault under the chapel** — though this is a GM-only fact stated behind the screen, not something the party has discovered yet (Session 2, 0:25:14).\"",
+        "Answer: According to the records, the brass key opens the **Abbess vault under the chapel** — though this is a GM-only fact stated behind the screen, not something the party has discovered yet (Session 2, 0:25:14).\n\nWhat the party *does* know: the key is heavy, old, and stamped with a small wave on its bow — older and finer than the iron keys Magister Venn gave them, from a different maker. They found it in the weed of a dissolved silt wight in Venn's cellar, and Thessaly pocketed it while speculating it might be the unnamed \"lent\" third archive key from the council ledger — but that was never confirmed (Session 2, 0:24:30; Session 2, 0:08:00)."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "fail",
+      "value": "23/24",
+      "details": [
+        "time-key: (Session 2, 0:24:00)"
+      ]
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "fail",
+      "value": "21/22",
+      "details": [
+        "time-key: (Session 2, 0:24:00)"
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

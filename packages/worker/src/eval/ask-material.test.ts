@@ -58,6 +58,16 @@ describe("askMaterial", () => {
     );
   });
 
+  test("searches by speaker, a guest's username or a player's character name", async () => {
+    const guest = await call("searchCampaign", { query: "lurker42" });
+    expect(guest).toMatch(/"lurker42" also finds every line lurker42 said/);
+    expect(guest).toMatch(/\(Session 2, \d:\d\d:\d\d\) lurker42: pineapple on pizza is a crime/);
+    const character = await call("searchCampaign", { query: "Thessaly" });
+    expect(character).toMatch(
+      /- \(Session 2, 0:00:32\) kat \(Thessaly Rook\): Oriel Thane\. The archivist/,
+    );
+  });
+
   test("reads both sessions' recaps", async () => {
     expect(await call("readSession", { session: "1" })).toMatch(/twenty gold/);
     expect(await call("readSession", { session: "2" })).toContain(run.recap!.recap.slice(0, 40));
@@ -96,6 +106,7 @@ describe("the fixtures' questions", () => {
           "not-in-records",
           "cross-session",
           "speaker",
+          "character-speaker",
         ]),
       );
       const seconds = new Set(loaded.lines.map((line) => line.seconds));
