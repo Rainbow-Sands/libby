@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   checkCitations,
+  checkEarlierSessionsCited,
   checkQuestion,
   checkVoice,
   parseCitations,
@@ -160,6 +161,56 @@ describe("checkCitations", () => {
   });
 });
 
+describe("checkEarlierSessionsCited", () => {
+  test("passes an earlier session named and cited in the same sentence", () => {
+    const check = checkEarlierSessionsCited(
+      [
+        answer(
+          "Venn hired the party in **Session 1: The Lantern in the Fog** (Session 1). He explained why later (Session 2, 0:03:54).",
+        ),
+        answer("It came up again (Session 1; Session 2, 0:00:16) in Session 1's recap."),
+      ],
+      sessions,
+    );
+    expect(check.status).toBe("pass");
+    expect(check.value).toBe("2/2");
+  });
+
+  test("fails a sentence that names an earlier session but cites it only in the next", () => {
+    const check = checkEarlierSessionsCited(
+      [
+        answer(
+          "Venn hired the party, and that happened in **Session 1: The Lantern in the Fog**. The GM recapped it (Session 1; Session 2, 0:00:16).",
+        ),
+      ],
+      sessions,
+    );
+    expect(check.status).toBe("fail");
+    expect(check.value).toBe("0/1");
+    expect(check.details[0]).toContain("names Session 1 without citing it");
+  });
+
+  test("fails a sentence that cites another session than the one it names", () => {
+    const check = checkEarlierSessionsCited(
+      [answer("That was in Session 1, and Venn said so again (Session 2, 0:03:54).")],
+      sessions,
+    );
+    expect(check.status).toBe("fail");
+  });
+
+  test("leaves out the latest session, and skips when no earlier one is named", () => {
+    const check = checkEarlierSessionsCited(
+      [
+        answer(
+          "That happened in Session 2, *Do Not Trust the Keeper*. Venn said it (Session 2, 0:03:54).",
+        ),
+      ],
+      sessions,
+    );
+    expect(check.status).toBe("skip");
+  });
+});
+
 describe("checkVoice", () => {
   test("passes a plain answer in her own voice", () => {
     expect(checkVoice([answer("I couldn't find that in the records.")]).status).toBe("pass");
@@ -191,8 +242,10 @@ test("scoreAsk scores every question, then citations and voice", () => {
     "ask-q",
     "ask-citations-real",
     "ask-citations-second",
+    "ask-earlier-cited",
     "ask-voice",
   ]);
   expect(card.failed).toBe(0);
+  expect(card.skipped).toBe(1);
   expect(scoreAsk("f", [lie], [], sessions).checks[0]!.status).toBe("fail");
 });
