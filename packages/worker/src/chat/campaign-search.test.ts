@@ -311,6 +311,30 @@ describe("formatCampaignSearch", () => {
     expect(result).toMatch(/^"venn" or "fen": 3 transcript lines in 2 of 2 sessions/);
   });
 
+  it("tells how to cite the notes of a session with only its recap", () => {
+    const result = formatCampaignSearch([older, first], "Venn|Fen");
+    expect(result).toContain(
+      "Notes: Session 2 has no times: cite these as (Session 2) in the sentence that uses them, even when it names the session.",
+    );
+    // A session with a ledger has times on its notes.
+    expect(result).not.toContain("Session 1 has no times");
+  });
+
+  it("drops a recap's bold markers from its notes", () => {
+    const recapOnly = searchableSession(
+      session(2, "The Drowned Archive"),
+      {
+        ledger: null,
+        detailedRecord: "**Kip Oduya** traded a crate of **spare filters** for a pump.",
+        transcript: null,
+      },
+      CAST,
+    );
+    expect(formatCampaignSearch([recapOnly], "filters")).toContain(
+      "- (Session 2) Kip Oduya traded a crate of spare filters for a pump.",
+    );
+  });
+
   it("says how a term naming a speaker was read", () => {
     const result = formatCampaignSearch([first, table], "lurker42");
     expect(result).toMatch(

@@ -222,8 +222,8 @@ describe("campaignChatSystem: grounding", () => {
     "has a sentence naming an earlier session cite it there (%s)",
     (surface) => {
       const system = campaignChatSystem(surface);
-      expect(system).toContain("Naming a session in words is not a citation.");
-      expect(system).toContain("end that sentence with its citation");
+      expect(system).toContain("Naming a session in words is not a citation:");
+      expect(system).toContain("ends with that session's citation");
     },
   );
 
