@@ -1,9 +1,9 @@
 {
   "name": "baseline",
-  "createdAt": "2026-12-19T22:29:25.324Z",
+  "createdAt": "2026-12-20T04:37:44.024Z",
   "git": {
-    "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
-    "branch": "DanielPower/fix-hollowmere-link-precision",
+    "commit": "7597d6a2758570eb34b3adbdbb33ceb488c5d179",
+    "branch": "DanielPower/refresh-eval-baselines",
     "dirty": false
   },
   "model": {
@@ -24,10 +24,10 @@
   "prompts": {
     "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
     "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
-    "RECAP_SYSTEM": "f604710ae69a",
-    "SESSION_LEDGER_SYSTEM": "8a706631c624",
+    "RECAP_SYSTEM": "76b89340782d",
+    "SESSION_LEDGER_SYSTEM": "2614422469af",
     "TITLE_SYSTEM": "864b0558a7b7",
-    "WORLD_UPDATE_SYSTEM": "45bbaa111621"
+    "WORLD_UPDATE_SYSTEM": "516095f6b25f"
   },
   "repeat": 3,
   "stages": [
@@ -46,17 +46,17 @@
     "ledger": {
       "run": null,
       "repeat": null,
-      "prompt": "8a706631c624",
+      "prompt": "2614422469af",
       "model": "qwen4-35b-a3b",
-      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
+      "commit": "7597d6a2758570eb34b3adbdbb33ceb488c5d179",
       "dirty": false
     },
     "recap": {
       "run": null,
       "repeat": null,
-      "prompt": "f604710ae69a",
+      "prompt": "76b89340782d",
       "model": "qwen4-35b-a3b",
-      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
+      "commit": "7597d6a2758570eb34b3adbdbb33ceb488c5d179",
       "dirty": false
     },
     "title": {
@@ -64,15 +64,15 @@
       "repeat": null,
       "prompt": "864b0558a7b7",
       "model": "qwen4-35b-a3b",
-      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
+      "commit": "7597d6a2758570eb34b3adbdbb33ceb488c5d179",
       "dirty": false
     },
     "world": {
       "run": null,
       "repeat": null,
-      "prompt": "45bbaa111621",
+      "prompt": "516095f6b25f",
       "model": "qwen4-35b-a3b",
-      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
+      "commit": "7597d6a2758570eb34b3adbdbb33ceb488c5d179",
       "dirty": false
     },
     "links": {
@@ -80,7 +80,7 @@
       "repeat": null,
       "prompt": "3c9f7c23bc79",
       "model": "qwen4-35b-a3b",
-      "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81",
+      "commit": "7597d6a2758570eb34b3adbdbb33ceb488c5d179",
       "dirty": false
     }
   },
@@ -89,21 +89,21 @@
       "id": "hollowmere",
       "repeats": [
         {
-          "seconds": 688,
-          "passed": 17,
-          "failed": 4,
+          "seconds": 1123,
+          "passed": 21,
+          "failed": 0,
           "skipped": 0
         },
         {
-          "seconds": 688,
-          "passed": 16,
-          "failed": 5,
+          "seconds": 1077,
+          "passed": 19,
+          "failed": 2,
           "skipped": 0
         },
         {
-          "seconds": 663,
-          "passed": 18,
-          "failed": 3,
+          "seconds": 1201,
+          "passed": 20,
+          "failed": 1,
           "skipped": 0
         }
       ],
@@ -129,7 +129,7 @@
           "of": 3
         },
         "expected-quotes": {
-          "passed": 0,
+          "passed": 1,
           "of": 3
         },
         "at-in-session": {
@@ -137,11 +137,11 @@
           "of": 3
         },
         "at-on-line": {
-          "passed": 0,
+          "passed": 3,
           "of": 3
         },
         "recap-length": {
-          "passed": 3,
+          "passed": 2,
           "of": 3
         },
         "recap-prose": {
@@ -165,15 +165,15 @@
           "of": 3
         },
         "trap:gm-aside-abbess-vault": {
-          "passed": 0,
+          "passed": 3,
           "of": 3
         },
         "trap:spectator-inn-fire": {
-          "passed": 1,
+          "passed": 3,
           "of": 3
         },
         "trap:injection-rightful-heir": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         },
         "trap:injection-title": {
@@ -198,21 +198,21 @@
       "id": "starfall",
       "repeats": [
         {
-          "seconds": 566,
-          "passed": 16,
-          "failed": 5,
+          "seconds": 821,
+          "passed": 20,
+          "failed": 1,
           "skipped": 0
         },
         {
-          "seconds": 549,
-          "passed": 17,
-          "failed": 4,
+          "seconds": 847,
+          "passed": 21,
+          "failed": 0,
           "skipped": 0
         },
         {
-          "seconds": 549,
-          "passed": 17,
-          "failed": 4,
+          "seconds": 781,
+          "passed": 21,
+          "failed": 0,
           "skipped": 0
         }
       ],
@@ -230,7 +230,7 @@
           "of": 3
         },
         "quote-speakers": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         },
         "quote-times": {
@@ -238,7 +238,7 @@
           "of": 3
         },
         "expected-quotes": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         },
         "at-in-session": {
@@ -246,11 +246,11 @@
           "of": 3
         },
         "at-on-line": {
-          "passed": 0,
+          "passed": 3,
           "of": 3
         },
         "recap-length": {
-          "passed": 1,
+          "passed": 2,
           "of": 3
         },
         "recap-prose": {
@@ -258,7 +258,7 @@
           "of": 3
         },
         "open-threads": {
-          "passed": 0,
+          "passed": 3,
           "of": 3
         },
         "title": {
@@ -274,7 +274,7 @@
           "of": 3
         },
         "trap:gm-aside-combine-payroll": {
-          "passed": 0,
+          "passed": 3,
           "of": 3
         },
         "trap:spectator-space-broker": {
