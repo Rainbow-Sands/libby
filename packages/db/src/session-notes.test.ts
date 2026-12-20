@@ -81,10 +81,15 @@ test("stored recaps parse with or without the count, and the model may only writ
   const { openThreads: _, ...rest } = old;
   const thread = { title: "Find Venn", note: "Untouched.", at: null };
   expect(
-    recapDraftSchema.safeParse({ ...rest, threads: [{ ...thread, status: "open" }] }).success,
+    recapDraftSchema.safeParse({ ...rest, gmNotes: [], threads: [{ ...thread, status: "open" }] })
+      .success,
   ).toBe(false);
   expect(
-    recapDraftSchema.safeParse({ ...rest, threads: [{ ...thread, status: "advanced" }] }).success,
+    recapDraftSchema.safeParse({
+      ...rest,
+      gmNotes: [],
+      threads: [{ ...thread, status: "advanced" }],
+    }).success,
   ).toBe(true);
 });
 
@@ -103,6 +108,12 @@ test("a recap's GM notes come last, labelled as said out of character", () => {
     ].join("\n\n"),
   );
   expect(withoutGmNotes(markdown)).toBe(renderRecapMarkdown(sections));
+});
+
+test("the model must write GM notes; recaps stored before them parse without", () => {
+  const { openThreads: _, ...rest } = recap();
+  expect(recapDraftSchema.safeParse({ ...rest, threads: [] }).success).toBe(false);
+  expect(recapSectionsSchema.parse(recap()).gmNotes).toBeUndefined();
 });
 
 test("recaps stored before GM notes render without them", () => {

@@ -141,7 +141,6 @@ const recapRest = {
     .array(z.object({ name: z.string(), kind: z.enum(ENTITY_KINDS) }))
     .describe("NPCs, places and factions introduced this session"),
   rulings: z.array(z.object({ ruling: z.string(), at: at.nullable() })),
-  gmNotes,
 };
 
 // What the model writes: only the threads this session touched.
@@ -161,6 +160,7 @@ export const recapDraftSchema = z.object({
     )
     .describe("Quests and plot points this session started, advanced or resolved"),
   ...recapRest,
+  gmNotes,
 });
 
 export type RecapDraft = z.infer<typeof recapDraftSchema>;
@@ -182,13 +182,11 @@ export const recapSectionsSchema = z.object({
   ),
   moreOpenThreads: z.number().int().min(0).optional(),
   ...recapRest,
+  // Missing on recaps stored before GM notes: every reader treats that as none.
+  gmNotes: gmNotes.optional(),
 });
 
-// Recaps stored before GM notes have none, and recap_sections is read from
-// the database as it is, so every reader treats a missing list as empty.
-export type RecapSections = Omit<z.infer<typeof recapSectionsSchema>, "gmNotes"> & {
-  gmNotes?: GmNote[];
-};
+export type RecapSections = z.infer<typeof recapSectionsSchema>;
 
 export interface TableStats {
   durationSeconds: number;

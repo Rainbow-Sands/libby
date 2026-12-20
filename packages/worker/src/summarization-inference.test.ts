@@ -472,6 +472,7 @@ test("ledger and recap quotes are checked against the transcript when there is o
     ],
     newFaces: [],
     rulings: [],
+    gmNotes: [],
   };
   const complete: CompleteObject = async <T>(
     _prompt: string,
@@ -540,6 +541,7 @@ const EMPTY_LEDGER: SessionLedger = {
   rulings: [],
   uncertainties: [],
   leftOff: "",
+  gmNotes: [],
 };
 
 function draft(overrides: Partial<RecapDraft> = {}): RecapDraft {
@@ -551,6 +553,7 @@ function draft(overrides: Partial<RecapDraft> = {}): RecapDraft {
     epicMoments: [],
     newFaces: [],
     rulings: [],
+    gmNotes: [],
     ...overrides,
   };
 }
