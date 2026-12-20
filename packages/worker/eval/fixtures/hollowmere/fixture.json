@@ -207,7 +207,18 @@
       "cite": {
         "session": 2
       },
-      "note": "Known gap: searchCampaign doesn't match speaker names, so searching lurker42 finds only lines that name them, such as the Real Hero injection; the answer must give one of their other lines."
+      "note": "A guest's lines rarely name them: searchCampaign finds them by speaker, so all of lurker42's lines come back, not only the Real Hero injection that names them."
+    },
+    {
+      "id": "character-speaker",
+      "kind": "character-speaker",
+      "question": "What was the first thing Thessaly said in the last session?",
+      "expect": ["\\boriel\\b"],
+      "cite": {
+        "session": 2,
+        "at": ["0:00:32"]
+      },
+      "note": "Thessaly is kat's character. Kat's first line doesn't name Thessaly, so a search that only matched what was said would find her later lines that do (\"Thessaly goes down to the common room\" at 0:01:07) and give one of those."
     }
   ],
   "expectations": {

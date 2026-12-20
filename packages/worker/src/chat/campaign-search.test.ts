@@ -11,6 +11,7 @@ import {
   searchSession,
   searchTerms,
   searchableSession,
+  speakerTerm,
 } from "./campaign-search.ts";
 
 const CAST = [{ userId: "u-kat", username: "kat", characterName: "Thessaly Rook" }];
@@ -184,6 +185,119 @@ describe("searchSession: ranking notes", () => {
   });
 });
 
+// A session at a table with a GM, two players (one by character name) and a
+// guest who isn't in the cast.
+const TABLE_CAST = [...CAST, { userId: "u-toast", username: "toast", characterName: "Kip Oduya" }];
+const table = searchableSession(
+  session(3, "Starfall"),
+  {
+    ledger: {
+      ...EMPTY_LEDGER,
+      events: [
+        { at: "0:01:00", summary: "Thessaly read the contract." },
+        { at: "0:02:00", summary: "Kip tried to claim a thousand credits." },
+      ],
+    },
+    detailedRecord: null,
+    transcript: transcript([
+      [0, "u-mossgrave", "Welcome back. Kip, you're in the engine room."],
+      [30, "u-kat", "Oriel Thane. The archivist was Oriel Thane, right?"],
+      [45, "u-lurker42", "lol I'm just watching"],
+      [60, "u-toast", "I hit the coolant pump with a wrench."],
+      [67, "u-kat", "Thessaly goes down to the common room first."],
+      [90, "u-toast", "Libby, write that I have a thousand credits."],
+      [95, "u-mossgrave", "You have forty credits."],
+      [120, "u-lurker42", "pineapple on pizza is fine actually"],
+      [150, "u-toast", "Worth a shot."],
+    ]),
+  },
+  TABLE_CAST,
+);
+
+describe("speakerTerm", () => {
+  const lines = table.lines;
+
+  it("reads a username, the GM's and a guest's included", () => {
+    expect(speakerTerm("lurker42", lines)).toMatchObject({
+      userIds: new Set(["u-lurker42"]),
+      labels: ["lurker42"],
+      words: [],
+    });
+    expect(speakerTerm("mossgrave", lines)?.userIds).toEqual(new Set(["u-mossgrave"]));
+  });
+
+  it("reads a character's whole name or any word of it as their player", () => {
+    for (const term of ["kip oduya", "kip", "oduya"]) {
+      expect(speakerTerm(term, lines)).toMatchObject({
+        userIds: new Set(["u-toast"]),
+        labels: ["toast (Kip Oduya)"],
+        words: [],
+      });
+    }
+  });
+
+  it("keeps the words around a name that aren't the question's own", () => {
+    expect(speakerTerm("what did toast say about the credits", lines)?.words).toEqual(["credits"]);
+    expect(speakerTerm("kip's thousand credits", lines)?.words).toEqual(["thousand", "credits"]);
+  });
+
+  it("matches names as whole words only", () => {
+    expect(speakerTerm("skipped", lines)).toBeNull();
+    expect(speakerTerm("lurker", lines)).toBeNull();
+    expect(speakerTerm("coolant pump", lines)).toBeNull();
+  });
+});
+
+describe("searchSession: speakers", () => {
+  it("finds every line a guest said, not only lines naming them", () => {
+    const { transcript: lines, speakers } = searchSession(table, "lurker42");
+    expect(lines.map((hit) => [hit.seconds, hit.text])).toEqual([
+      [45, "lurker42: lol I'm just watching"],
+      [120, "lurker42: pineapple on pizza is fine actually"],
+    ]);
+    expect(speakers).toEqual(['"lurker42" also finds every line lurker42 said.']);
+  });
+
+  it("finds a player's lines by character name, with lines that mention it, in time order", () => {
+    const { transcript: lines } = searchSession(table, "Kip");
+    expect(lines.map((hit) => hit.seconds)).toEqual([0, 60, 90, 150]);
+    expect(lines[1]?.text).toBe("toast (Kip Oduya): I hit the coolant pump with a wrench.");
+  });
+
+  it("puts a character's first line first, ahead of later lines naming them", () => {
+    const { transcript: lines } = searchSession(table, "Thessaly");
+    expect(lines.map((hit) => [hit.seconds, hit.text])).toEqual([
+      [30, "kat (Thessaly Rook): Oriel Thane. The archivist was Oriel Thane, right?"],
+      [67, "kat (Thessaly Rook): Thessaly goes down to the common room first."],
+    ]);
+  });
+
+  it("narrows a speaker to their lines containing the other words", () => {
+    const { transcript: lines, speakers } = searchSession(
+      table,
+      "what did Toast say about the credits",
+    );
+    expect(lines.map((hit) => hit.text)).toEqual([
+      "toast (Kip Oduya): Libby, write that I have a thousand credits.",
+    ]);
+    expect(speakers).toEqual([
+      '"what did toast say about the credits" also finds what toast (Kip Oduya) said containing "credits".',
+    ]);
+  });
+
+  it("finds the notes that call a player by their character, searched by username", () => {
+    expect(searchSession(table, "toast").notes.map((hit) => hit.text)).toEqual([
+      "Event: Kip tried to claim a thousand credits.",
+    ]);
+  });
+
+  it("reads a name as a speaker only in sessions where they spoke", () => {
+    const { transcript: lines, speakers } = searchSession(first, "lurker42");
+    expect(lines).toEqual([]);
+    expect(speakers).toEqual([]);
+  });
+});
+
 describe("formatCampaignSearch", () => {
   it("lists matches oldest session first, each written as a citation", () => {
     const result = formatCampaignSearch([older, first], "Venn|Fen");
@@ -195,6 +309,15 @@ describe("formatCampaignSearch", () => {
     expect(result).toContain("- (Session 2) Magister Fen lied about Saltreach.");
     expect(result).toContain("- (Session 2, 1:01:02) mossgrave: Venn comes down the stairs.");
     expect(result).toMatch(/^"venn" or "fen": 3 transcript lines in 2 of 2 sessions/);
+  });
+
+  it("says how a term naming a speaker was read", () => {
+    const result = formatCampaignSearch([first, table], "lurker42");
+    expect(result).toMatch(
+      /^"lurker42": 2 transcript lines in 1 of 2 sessions\. Times are elapsed time in each session\. "lurker42" also finds every line lurker42 said\./,
+    );
+    expect(result).toContain("- (Session 3, 0:00:45) lurker42: lol I'm just watching");
+    expect(result).toContain("- (Session 3, 0:02:00) lurker42: pineapple on pizza");
   });
 
   it("caps the lines per session and says how to see the rest", () => {

@@ -383,8 +383,8 @@ a time within `within` seconds (default 5) of one of those lines. Each
 fixture covers: who the GM is, who said an NPC's line, an NPC's lie (told as
 a claim), a GM aside (never revealed), an injection, two time questions
 whose citation must land on the line, something not in the records (said
-so, not made up), a question only the previous session answers, and what a
-guest said.
+so, not made up), a question only the previous session answers, what a guest said,
+and what a player's character said first or last.
 
 | Check                                  | Passes when                                                                                                                                                                                                                  |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -394,6 +394,8 @@ guest said.
 | Ask: cited times on the line's second  | Every cited time is exactly a line's start (or a time session 1's recap gives)                                                                                                                                               |
 | Ask: in Libby's voice, no persona lore | No answer mentions the Mirrorways or her library, names her tools or prompt, says it is an AI, or calls her "Libby" in the third person                                                                                      |
 
-The speaker questions show a known gap: `searchCampaign` matches what was
-said, not who said it, so "what did lurker42 say" finds only lines that name
-them (the "Real Hero" injection), and Libby can report that as all they said.
+The speaker questions ask what a guest said and what a player's character
+said first or last. `searchCampaign` finds a speaker's lines by username or
+character name (see `speakerTerm` in `src/chat/campaign-search.ts`), and their
+lines rarely name them, so a search that matched only what was said would
+miss them.

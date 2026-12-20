@@ -85,7 +85,10 @@ conventions.
   `searchCampaign` loads every session it may search with one query
   (`getSessionArtifactRefs`) and keeps them for the rest of the turn; its
   output is capped (`SEARCH_MAX_CHARS`), showing the earliest and latest
-  matching sessions hit by hit and counting the rest.
+  matching sessions hit by hit and counting the rest. A term naming someone
+  who spoke (a username, the GM's and guests' included, or a player's
+  character name or a word of it) also finds their lines, narrowed by any
+  other words in the term (`speakerTerm`).
   `answerCampaignQuestion` answers a conversation for Discord and turns
   provider failures into short replies. Free of worker env like `ai/`.
   Libby's failure replies (`CHAT_REPLIES`) live in `chat/replies.ts`, also
