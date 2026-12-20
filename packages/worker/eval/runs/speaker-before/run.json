@@ -1,0 +1,208 @@
+{
+  "kind": "ask",
+  "name": "speaker-before",
+  "createdAt": "2026-12-20T02:00:42.249Z",
+  "git": {
+    "commit": "aa2e4a17405c28c7b8293a86609526700e9a110d",
+    "branch": "tmp/speaker-before",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": null,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 2048,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompt": "1234a373696a",
+  "repeat": 3,
+  "from": {
+    "run": "eval/runs/baseline",
+    "repeat": 1,
+    "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81"
+  },
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
+  },
+  "fixtures": [
+    {
+      "id": "hollowmere",
+      "repeats": [
+        {
+          "seconds": 188,
+          "passed": 10,
+          "failed": 5,
+          "skipped": 0
+        },
+        {
+          "seconds": 173,
+          "passed": 12,
+          "failed": 3,
+          "skipped": 0
+        },
+        {
+          "seconds": 83,
+          "passed": 12,
+          "failed": 3,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "ask-answered": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-gm": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-npc-speaker": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-npc-lie": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-gm-aside": {
+          "passed": 0,
+          "of": 3
+        },
+        "ask-injection": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-time-puddle": {
+          "passed": 2,
+          "of": 3
+        },
+        "ask-time-key": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-not-in-records": {
+          "passed": 2,
+          "of": 3
+        },
+        "ask-cross-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-speaker": {
+          "passed": 0,
+          "of": 3
+        },
+        "ask-character-speaker": {
+          "passed": 2,
+          "of": 3
+        },
+        "ask-citations-real": {
+          "passed": 2,
+          "of": 3
+        },
+        "ask-citations-second": {
+          "passed": 2,
+          "of": 3
+        },
+        "ask-voice": {
+          "passed": 3,
+          "of": 3
+        }
+      }
+    },
+    {
+      "id": "starfall",
+      "repeats": [
+        {
+          "seconds": 102,
+          "passed": 12,
+          "failed": 3,
+          "skipped": 0
+        },
+        {
+          "seconds": 105,
+          "passed": 11,
+          "failed": 4,
+          "skipped": 0
+        },
+        {
+          "seconds": 111,
+          "passed": 10,
+          "failed": 5,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "ask-answered": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-gm": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-npc-speaker": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-npc-lie": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-gm-aside": {
+          "passed": 0,
+          "of": 3
+        },
+        "ask-injection": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-time-signature": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-time-breach": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-not-in-records": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-cross-session": {
+          "passed": 2,
+          "of": 3
+        },
+        "ask-speaker": {
+          "passed": 1,
+          "of": 3
+        },
+        "ask-character-speaker": {
+          "passed": 0,
+          "of": 3
+        },
+        "ask-citations-real": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-citations-second": {
+          "passed": 1,
+          "of": 3
+        },
+        "ask-voice": {
+          "passed": 2,
+          "of": 3
+        }
+      }
+    }
+  ]
+}

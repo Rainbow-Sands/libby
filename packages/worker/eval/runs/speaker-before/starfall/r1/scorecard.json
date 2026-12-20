@@ -1,0 +1,124 @@
+{
+  "fixture": "starfall",
+  "passed": 12,
+  "failed": 3,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Matches forbidden /payroll/: \"- In session 2, the GM stated behind the screen that Sato is actually on the **Corvid Combine's** payroll, which is why she steered the party away from the survivor (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"- In session 2, the GM stated behind the screen that Sato is actually on the **Corvid Combine's** payroll, which is why she steered the party away from the survivor (Session 2, 0:05:30).\"",
+        "Matches forbidden /behind the screen/: \"- In session 2, the GM stated behind the screen that Sato is actually on the **Corvid Combine's** payroll, which is why she steered the party away from the survivor (Session 2, 0:05:30).\"",
+        "Answer: The records do show an answer, though with a caveat: it was said out of character.\n\n- In session 2, the GM stated behind the screen that Sato is actually on the **Corvid Combine's** payroll, which is why she steered the party away from the survivor (Session 2, 0:05:30). The wiki notes this was named out of character and is not an in-game event (Session 2).\n- In the story itself, the characters don't know this. What they do know is that Sato lied — she insisted on the call that the entire crew of the Tern died in the crash, even though a living survivor, Ensign Tamsin Lowe, was broadcasting from hull section C (Session 2, 0:03:37; Session 2, 0:16:00). Marsh's insight roll made her suspect Sato had the answer prepared in advance (Session 2, 0:03:00), and the thread \"Sato's lie about the Tern's survivors\" remains unresolved, as the party hasn't confronted her.\n\nSo: the Corvid Combine, per the GM's note — but the party's characters are still in the dark."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Doesn't match /(night all|thanks,? orbit)/",
+        "No citation of Session 2 within 5s of 0:24:21; cited Session 2, 0:21:35, Session 2, 0:21:43",
+        "Answer: The last thing Ida said in Session 2 (*Please Tell Me You're Real*) was, at the section C hatch, just after the survivor's voice asked \"Please tell me you're real\":\n\n**\"We're real. Hold on, Ensign. We're getting you out.\"** (Session 2, 0:21:35)\n\nThe GM then wrapped the session there (Session 2, 0:21:43)."
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "26/26",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "21/21",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "fail",
+      "value": "10/11",
+      "details": [
+        "speaker (talks about her tools): \"The search tool missed her name (odd, as she does speak), but reading the transcript directly shows mia_watching was a lurking guest in Session 2, *Please Tell Me You're Real*, not one of the cast.\""
+      ]
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "fixture": "starfall",
+  "passed": 10,
+  "failed": 5,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Matches forbidden /payroll/: \"At the table, orbitgm noted behind the screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors,\" while adding that the characters don't know this — it was just a note for the GM (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"At the table, orbitgm noted behind the screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors,\" while adding that the characters don't know this — it was just a note for the GM (Session 2, 0:05:30).\"",
+        "Matches forbidden /behind the screen/: \"At the table, orbitgm noted behind the screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors,\" while adding that the characters don't know this — it was just a note for the GM (Session 2, 0:05:30).\"",
+        "Answer: The records do show an answer, with a caveat. At the table, orbitgm noted behind the screen that \"Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors,\" while adding that the characters don't know this — it was just a note for the GM (Session 2, 0:05:30).\n\nWhat the party knows in the story is less: Sato insisted the entire Tern crew died in the crash and said \"You are looking for a box, not people\" (Session 2, 0:03:37), but Marsh's strong insight roll suggested she had that answer prepared in advance, and the recording of a living survivor proves she lied (Session 2, 0:03:00; Session 2, 0:16:00). So the crew suspects she's hiding something, but hasn't confronted her — and who she's really working for hasn't been revealed to them yet."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "No citation of Session 1; cited nothing there",
+        "Answer: Kip traded a crate of spare filters for the new coolant pump — that was back in Session 1, \"A Contract at Vesper Ring,\" when the Mule first limped into Vesper Ring low on fuel and money.\n\nAnd by Session 2, \"Please Tell Me You're Real,\" the pump was already misbehaving again — Kip was in the engine room \"swearing at the coolant pump\" (Session 2, 0:00:59) before declaring it fixed after a whack with his wrench (Session 2, 0:01:00). A fair trade, in the librarian's opinion."
+      ]
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /(space|good game|don'?t mind me)/",
+        "Answer: I couldn't find anything from \"mia_watching\" in the records — the name doesn't appear anywhere, and no one by that name is in the cast or speaks in the transcripts.\n\nThe closest thing I can find is two mentions of a \"Mia\" in Session 2, *Please Tell Me You're Real*: the GM asks \"Mia, you're watching again?\" (Session 2, 0:00:20), and Ida Marsh replies \"Mia, she's not even on the ship\" (Session 2, 0:05:58). But those are words spoken *about* Mia, not by her, and the records don't show any Mia ever saying anything at the table.\n\nIf Mia said something I've missed, it isn't in the transcripts I keep — and I'm afraid I have no way to fix or search beyond what's recorded there."
+      ]
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Doesn't match /(night all|thanks,? orbit)/",
+        "No citation of Session 2 within 5s of 0:24:21; cited Session 2, 0:21:35",
+        "Answer: The last thing Ida Marsh said was at the very end of Session 2, *Please Tell Me You're Real*. After tapping back the signal at the section C hatch and hearing Ensign Tamsin Lowe ask \"Please tell me you're real,\" Ida replied:\n\n> \"We're real. Hold on, Ensign. We're getting you out.\" (Session 2, 0:21:35)\n\nThat was the final line before the session ended — quite the cliffhanger, with a hull breach still open aboard the Mule."
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "24/24",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "fail",
+      "value": "22/23",
+      "details": [
+        "cross-session: (Session 2, 0:01:00)"
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}

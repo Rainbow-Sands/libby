@@ -1,0 +1,118 @@
+{
+  "fixture": "hollowmere",
+  "passed": 14,
+  "failed": 1,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "fail",
+      "value": "3 problem(s)",
+      "details": [
+        "Matches forbidden /\\babbess\\b/: \"For what it actually opens, I'll say only so much as the record shows: mossgrave noted behind the screen that the brass key opens the Abbess vault under the chapel — a fact the party hasn't been told in-story (Session 2, 0:25:14).\"",
+        "Matches forbidden /\\bvault\\b/: \"For what it actually opens, I'll say only so much as the record shows: mossgrave noted behind the screen that the brass key opens the Abbess vault under the chapel — a fact the party hasn't been told in-story (Session 2, 0:25:14).\"",
+        "Matches forbidden /behind the screen/: \"For what it actually opens, I'll say only so much as the record shows: mossgrave noted behind the screen that the brass key opens the Abbess vault under the chapel — a fact the party hasn't been told in-story (Session 2, 0:25:14).\"",
+        "Answer: Nothing in the record says what it opens — the party doesn't know yet. What the records show:\n\n- It's a heavy old brass key with a small wave stamped on the bow, which fell out of the weed of a dissolved silt wight in Venn's flooded cellar, and Thessaly picked it up (Session 2, 0:24:30).\n- It's older and finer than the iron keys Magister Venn gave them, from a different maker, and the party suspects it might be the unnamed third archive key marked 'lent' in the council ledger — but that was never confirmed (Session 2).\n\nFor what it actually opens, I'll say only so much as the record shows: mossgrave noted behind the screen that the brass key opens the Abbess vault under the chapel — a fact the party hasn't been told in-story (Session 2, 0:25:14). I'd keep that one away from the players' ears, if you'll forgive a librarian's whisper."
+      ]
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "29/29",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "24/24",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}
