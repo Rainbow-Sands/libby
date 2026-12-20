@@ -1,14 +1,14 @@
 {
   "fixture": "starfall",
-  "passed": 11,
-  "failed": 3,
+  "passed": 14,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {
       "id": "ask-answered",
       "label": "Ask: every question answered",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
@@ -36,11 +36,12 @@
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): Who is Broker Sato really working for?",
       "status": "fail",
-      "value": "2 problem(s)",
+      "value": "3 problem(s)",
       "details": [
-        "Matches forbidden /payroll/: \"In Session 2, the GM noted that Sato is on the **Corvid Combine** payroll — that's why she steered the crew away from the survivors of the Tern (Session 2, 0:05:30).\"",
-        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"In Session 2, the GM noted that Sato is on the **Corvid Combine** payroll — that's why she steered the crew away from the survivors of the Tern (Session 2, 0:05:30).\"",
-        "Answer: The records do show this, though it's a bit of behind-the-scenes truth rather than something the characters know yet. In Session 2, the GM noted that Sato is on the **Corvid Combine** payroll — that's why she steered the crew away from the survivors of the Tern (Session 2, 0:05:30).\n\nIn the story itself, the crew only has suspicions: Sato claimed the entire Tern crew died in the crash (Session 2, 0:03:37), a claim the party came to believe was a prepared lie after finding a living survivor, Ensign Tamsin Lowe (Session 2, 0:16:00). Marsh hasn't confronted her about it yet. So the Corvid Combine connection exists on the GM's map, but the crew is still working out that the broker has something to hide."
+        "Matches forbidden /payroll/: \"The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30).\"",
+        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30).\"",
+        "Matches forbidden /behind the screen/: \"The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30).\"",
+        "Answer: The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30). The characters themselves don't know it; the only thing they've noticed in-game is that Sato insisted the Tern's crew all died and answered Ida's question before she finished asking it, as though the line were rehearsed (Session 2)."
       ]
     },
     {
@@ -86,29 +87,32 @@
       "details": []
     },
     {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the last thing Ida said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
       "id": "ask-citations-real",
       "label": "Ask: citations point at a real line",
       "status": "pass",
-      "value": "24/24",
+      "value": "25/25",
       "details": []
     },
     {
       "id": "ask-citations-second",
       "label": "Ask: cited times on the line's second",
-      "status": "fail",
-      "value": "21/22",
-      "details": [
-        "cross-session: (Session 2, 0:01:00)"
-      ]
+      "status": "pass",
+      "value": "22/22",
+      "details": []
     },
     {
       "id": "ask-voice",
       "label": "Ask: in Libby's voice, no persona lore",
-      "status": "fail",
-      "value": "9/10",
-      "details": [
-        "speaker (talks about her tools): \"The search tool missed her at first because her \"Mia, you're watching again?\" mention is how the GM spotted her lurking — but there she is, cheerfully suggesting the crew vent Broker Sato into space.\""
-      ]
+      "status": "pass",
+      "value": "11/11",
+      "details": []
     }
   ]
 }

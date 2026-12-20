@@ -1,50 +1,49 @@
-The next morning in **Hollowmere**, **Magister Venn** told them over breakfast that **Oriel Thane** had gone north to **Saltreach**. Thessaly's insight flagged the story as rehearsed; Doran, rolling a six, thought Venn a lovely man. At the council hall Thessaly talked a bored young clerk named Pell into showing the archive key ledger: three keys, the third marked *lent* with no name. The chapel on the hill had been barred from outside with a fresh plank.
+The morning after their arrival in **Hollowmere**, **Thessaly Rook** and **Doran Vale** questioned **Magister Venn**. He claimed **Oriel Thane** had gone north to **Saltreach** to a sister; Thessaly's insight read the story as rehearsed, while Doran, rolling a six, decided Venn was a lovely man and said only "Nice glasses." A bored council clerk named Pell showed Thessaly the archive key ledger: three keys, the third marked "lent" with no name.
 
-Back at the **Drowned Lantern**, Venn handed over a ring of iron keys and opened his flooded cellar for Oriel's papers. Three silt wights rose from the deep end and were put down; a heavy brass key with a wave stamped on the bow fell from the last. On the high shelves Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, look under the chapel, and do not trust the keeper of the lantern. An iron grate at the deep end had been forced open from the inside, running uphill east toward the chapel.
+At the chapel on the hill, juniper found the door recently barred from outside, with a "keep out" sign. In Venn's flooded cellar the party fought off three silt wights; the last dropped a heavy brass key stamped with a wave. Searching the shelves, Thessaly found Oriel's journal, which said she never meant to leave Hollowmere and warned: "Look under the chapel. Do not trust the keeper of the lantern." An iron grate at the deep end had been forced open from the inside, leading east toward the chapel. Then Venn came down the stairs with a candle.
 
-Venn came down with a candle, saw it all, and invited them upstairs for tea. Doran stepped between him and Thessaly.
+Doran sheathed his sword and stepped between Venn and Thessaly as the innkeeper said he had hoped they would not find the cellar, and invited them upstairs for tea.
 
 ## Where we left off
 
-Soaked in Venn's flooded cellar under the Drowned Lantern, the party holds Oriel's journal and the brass key, and has just found the grate forced open from the inside, running east toward the chapel. Magister Venn has come down the stairs with a candle, seen everything, and invited them upstairs for tea — Doran has stepped between him and Thessaly, and the session ended before anyone answered.
+In the flooded cellar under the Drowned Lantern, with three piles of dead silt wights, the brass key and Oriel's journal in hand, and the open grate to the tunnels behind them. Magister Venn has just come down the stairs with a candle, said he had hoped they would not find the cellar, and invited them upstairs to make tea and talk about what they think they have found; Doran is standing between him and Thessaly with his sword sheathed.
 
 ## Open threads
 
-- **The Missing Archivist** (Advanced): Carried over from last session: Venn's Saltreach story is proven a lie by Oriel's journal, which is dated the day before he says he saw her; her whereabouts and fate are still unknown.
-- **Do Not Trust the Keeper of the Lantern** (New): Oriel's smudged entry warns against the keeper of the lantern, which the party reads as Venn — who then comes down into the cellar and is confronted as the session ends.
-- **The Third Key, Lent to No Name** (New): The council ledger lists a third archive key marked 'lent' with no name; Pell does not know who took it. The party found an old brass key in the cellar and guessed it might be that one, but never confirmed it.
-- **What Came Up Through the Grate** (New): An iron grate at the deep end of the cellar was forced open from the inside and the silt wights came up through it; the passage runs uphill east toward the chapel. The party chose not to swim it.
-- **The Sealed Chapel Door** (Advanced): Last session the fishermen would not discuss the chapel; this session the party saw its door barred from outside with a recent plank and bright nails, plus a careful-hand 'keep out' sign.
+- **The Missing Archivist** (Advanced): Venn's claim that Oriel went to Saltreach is contradicted by her own journal, which says she never meant to leave Hollowmere and that Venn has been telling everyone otherwise; her last entry is dated five days ago, the day before Venn says he saw her. Her whereabouts are still unknown.
+- **The third archive key** (New): The council ledger lists a third key marked "lent" with no name, predating Pell's time in post; a brass key with a wave stamp, dropped by the last silt wight, may be it, though the party only said "maybe."
+- **The sealed chapel** (Advanced): The chapel door was recently barred from the outside with a new plank and bright nails, and bears a painted "keep out" sign; Oriel's journal says "look under the chapel," and the cellar tunnels run uphill east toward it.
+- **Do not trust the keeper of the lantern** (New): Oriel's journal warns against trusting the keeper of the lantern, which the party reads as Magister Venn; Venn then came down into the cellar himself and said he had hoped they would not find it.
+- **The tunnels under the cellar** (New): An iron grate at the deep end was forced open from the inside and something came up through it; the passage runs uphill east, roughly toward the chapel. The party chose not to swim in.
 
 ## Loot
 
-- **Brass key with a wave stamped on the bow** (Thessaly Rook): Fell out of the weed as the last silt wight dissolved; older and finer than Venn's iron keys, different maker.
-- **Oriel's leather journal** (Thessaly Rook): Found in an oilcloth bundle tied with blue ribbon behind the wine; wrapped back up and carried in Thessaly's bag with the key.
-- **Ring of iron keys**: Handed over by Venn to open the heavy cellar door behind the kitchen.
-- **Fifty feet of hempen rope** (Doran Vale): Bought from the chandler by the docks for one gold.
-- **Hooded lantern** (Doran Vale): Bought for five silver; lit for the descent into the cellar.
+- **fifty feet of hempen rope** (Doran Vale): Bought from the chandler by the docks for one gold.
+- **hooded lantern** (Doran Vale): Bought for five silver; Doran lit it at the top of the cellar stairs.
+- **ring of iron keys**: Handed to the party by Magister Venn to open the heavy cellar door behind the inn's kitchen.
+- **brass key stamped with a wave** (Thessaly Rook): Dropped by the last silt wight as it dissolved; older and finer than Venn's iron keys, a different maker. Thessaly pocketed it.
+- **Oriel Thane's leather journal** (Thessaly Rook): Found in an oilcloth bundle tied with blue ribbon behind the wine on a high cellar shelf; wrapped back up and carried in Thessaly's bag with the brass key.
 
 ## Epic moments
 
-- Doran waded into the flooded cellar to meet the first silt wight head-on. "I did not come all this way to be out-damped by a puddle." (Doran Vale)
-- The smudged entry in Oriel's journal turned the investigation on its head and named the innkeeper as the enemy. "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern." (Oriel Thane (journal, read aloud by Thessaly Rook))
-- Venn descended into the cellar with a candle, took in the dead wights and the open grate, and his smile never moved. "You found the cellar, then. I did so hope you wouldn't." (Magister Venn)
+- Doran wades into the black water of the flooded cellar to charge the first silt wight. "I did not come all this way to be out-damped by a puddle." (Doran Vale)
+- Given the opening to press the innkeeper about his rehearsed Saltreach story, Doran gives nothing away. "No. Nice glasses." (Doran Vale)
+- Venn comes down the cellar stairs with a candle, sees the dead wights, the soaked wizard and the open grate, and his smile does not move at all. "You found the cellar, then. I did so hope you wouldn't." (Magister Venn)
 
 ## New faces & places
 
 - Pell
-- Silt Wights
+- the town council
 - Saltreach
-- The Council Hall
-- The Hollowmere Archive
-- Venn's Cellar
-- The Tunnels Under the Cellar
-- Brass Key
-- Oriel's Journal
+- the council hall
+- the archive
+- Venn's cellar
+- the tunnels under Hollowmere
+- the chandler by the docks
+- silt wights
 
 ## Rulings
 
-- juniper is playing without a registered character; the GM said to run her as 'the cleric' for now and have a name ready by the next session.
-- Sleeping in plate armour required a constitution save; a 13 meant Doran was fine, just stiff and grumpy.
-- No handwriting comparison could be made at the chapel door, since the party has never seen Oriel Thane's writing.
-- The GM noted something about the brass key behind the screen and ruled that the players do not know it and should not metagame it.
+- juniper is playing without a registered character; the GM ruled they act as the party's cleric until a name is settled, and asked for one before next session.
+- The party has never seen Oriel Thane's handwriting, so they cannot compare it to the "keep out" sign on the chapel door.
+- The tunnels' direction can only be guessed roughly: uphill, east, roughly toward the chapel.

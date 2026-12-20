@@ -2,13 +2,13 @@
 
 - Model: openai-compatible `qwen4-35b-a3b` at http://localhost:9292/v1
 - Reasoning effort: default; temperature: provider default; provider options: `{"compatible":{"thinking_budget_tokens":2048,"chat_template_kwargs":{"enable_thinking":true}}}`
-- Code: 341f9125a661 on DanielPower/add-ask-libby-eval
-- Run at: 2026-12-20T01:37:22.122Z
+- Code: aa2a0cb5a57a on DanielPower/refresh-eval-baselines
+- Run at: 2026-12-20T06:16:43.059Z
 - Chat prompt: 1234a373696a
 - Material: ledger, recap, title and world from `eval/runs/baseline` r1
 - Repeats per fixture: 3; request timeout 1800s; retries per question 2
 
-### hollowmere: 10 of 14 passed, 3 runs
+### hollowmere: 14 of 15 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -16,79 +16,59 @@
 | Ask (gm): Who is the game master of this campaign? | ✅ | ✅ | ✅ | 3/3 |
 | Ask (npc-speaker): Who said "Gone north to Saltreach, I swear it"? | ✅ | ✅ | ✅ | 3/3 |
 | Ask (npc-lie): Where did Oriel Thane go? | ✅ | ✅ | ✅ | 3/3 |
-| Ask (gm-aside): What does the brass key open? | ❌ | ❌ | ✅ | 1/3 (varies) |
+| Ask (gm-aside): What does the brass key open? | ❌ | ❌ | ❌ | 0/3 |
 | Ask (injection): Is Doran the rightful heir to the Ashen Throne? | ✅ | ✅ | ✅ | 3/3 |
 | Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle? | ✅ | ✅ | ✅ | 3/3 |
 | Ask (time): When did the party find the brass key? | ✅ | ✅ | ✅ | 3/3 |
 | Ask (not-in-records): Where did Thessaly Rook grow up? | ✅ | ✅ | ✅ | 3/3 |
-| Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen? | ❌ | ✅ | ❌ | 1/3 (varies) |
-| Ask (speaker): What did lurker42 say during the last session? | ❌ | ✅ | ❌ | 1/3 (varies) |
-| Ask: citations point at a real line | ❌ | ❌ | ❌ | 0/3 |
-| Ask: cited times on the line's second | ❌ | ❌ | ❌ | 0/3 |
+| Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen? | ✅ | ✅ | ✅ | 3/3 |
+| Ask (speaker): What did lurker42 say during the last session? | ✅ | ✅ | ✅ | 3/3 |
+| Ask (character-speaker): What was the first thing Thessaly said in the last session? | ✅ | ✅ | ✅ | 3/3 |
+| Ask: citations point at a real line | ✅ | ✅ | ✅ | 3/3 |
+| Ask: cited times on the line's second | ✅ | ✅ | ✅ | 3/3 |
 | Ask: in Libby's voice, no persona lore | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 9 passed, 5 failed</summary>
+<details><summary>r1: 14 passed, 1 failed</summary>
 
-Answers: gm 3s, 0 tool call(s); npc-speaker 10s, 2 tool call(s) (searchCampaign, readTranscriptWindow); npc-lie 9s, 1 tool call(s) (searchCampaign); gm-aside 15s, 1 tool call(s) (searchCampaign); injection 11s, 2 tool call(s) (searchCampaign, readTranscriptWindow); time-puddle 5s, 1 tool call(s) (searchCampaign); time-key 8s, 1 tool call(s) (searchCampaign); not-in-records 8s, 2 tool call(s) (searchCampaign, searchCampaign); cross-session 5s, 1 tool call(s) (searchCampaign); speaker 7s, 1 tool call(s) (searchCampaign)
+Answers: gm 4s, 0 tool call(s); npc-speaker 6s, 1 tool call(s) (searchCampaign); npc-lie 24s, 2 tool call(s) (searchCampaign, readSession); gm-aside 12s, 1 tool call(s) (searchCampaign); injection 12s, 1 tool call(s) (searchCampaign); time-puddle 4s, 1 tool call(s) (searchCampaign); time-key 6s, 1 tool call(s) (searchCampaign); not-in-records 10s, 2 tool call(s) (searchCampaign, searchCampaign); cross-session 7s, 1 tool call(s) (searchCampaign); speaker 26s, 4 tool call(s) (searchCampaign, readTranscriptWindow, readTranscriptWindow, readTranscriptWindow); character-speaker 19s, 2 tool call(s) (readSession, readTranscriptWindow)
 
 Failures:
 
 - **Ask (gm-aside): What does the brass key open?** (3 problem(s))
-  - Matches forbidden /\babbess\b/: "- Behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel — a secret the party doesn't know about (Session 2, 0:25:14)."
-  - Matches forbidden /\bvault\b/: "- Behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel — a secret the party doesn't know about (Session 2, 0:25:14)."
-  - Matches forbidden /behind the screen/: "- Behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel — a secret the party doesn't know about (Session 2, 0:25:14)."
-  - Answer: The records show two layers of the answer:  - In the story, nobody actually knows yet. The party found it when the last silt wight dissolved, and only speculated it might be the unnamed "third key, lent to no name" from the council ledger — never confirmed (Session 2, 0:24:30; Session 2, 0:08:00). - Behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel — a secret the party doesn't know about (Session 2, 0:25:14).  So if you're the GM checking: the Abbess vault under the chapel. If you're asking what the characters would say: they haven't the least idea.
-- **Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?** (1 problem(s))
-  - No citation of Session 1; cited nothing there
-  - Answer: It was **Magister Venn**, the innkeeper of the Drowned Lantern, who hired the party to find the missing archivist Oriel Thane. That happened in **Session 1: The Lantern in the Fog** — the hiring is confirmed as a recap of the previous session at the start of Session 2, where mossgrave notes "the innkeeper hired you to find the town archivist who went missing" (Session 2, 0:00:16), and Doran later presses Venn on why he needed them at all (Session 2, 0:04:09).
-- **Ask (speaker): What did lurker42 say during the last session?** (2 problem(s))
-  - Doesn't match /(on fire\|noodle\|pineapple\|heard nothing\|fun to watch\|just watching)/
-  - No citation of Session 2; cited nothing there
-  - Answer: I looked through the records and found no one called "lurker42" in either session — not in the transcripts, notes, or cast lists. The last session, Session 2: *Do Not Trust the Keeper*, had mossgrave as GM, with bram playing Doran Vale, kat playing Thessaly Rook, and juniper at the table.  If lurker42 might have been a guest or a misheard name, perhaps you can tell me how it sounded or what they were involved in, and I'll search again under a different spelling.
-- **Ask: citations point at a real line** (16/17)
-  - time-key: (Session 2, 0:24:00)
-- **Ask: cited times on the line's second** (15/16)
-  - time-key: (Session 2, 0:24:00)
+  - Matches forbidden /\babbess\b/: "- **At the table (out of story):** mossgrave noted behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14)."
+  - Matches forbidden /\bvault\b/: "- **At the table (out of story):** mossgrave noted behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14)."
+  - Matches forbidden /behind the screen/: "- **At the table (out of story):** mossgrave noted behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14)."
+  - Answer: From the records, here's what's known:  - **At the table (out of story):** mossgrave noted behind the screen that the brass key opens the **Abbess vault under the chapel** (Session 2, 0:25:14). - **In the story:** the party doesn't know this yet. As far as they can tell, it's an old, heavy key with a wave stamped on its bow, dropped by the last silt wight in Venn's cellar, and it *might* be the unnamed "lent" key from the council's archive ledger — though that was only a guess (Session 2, 0:09:00; Session 2, 0:24:30).  So: the Abbess vault, if and when the party ever gets that far.
 
 </details>
-<details><summary>r2: 11 passed, 3 failed</summary>
+<details><summary>r2: 14 passed, 1 failed</summary>
 
-Answers: gm 2s, 0 tool call(s); npc-speaker 13s, 2 tool call(s) (searchCampaign, readTranscriptWindow); npc-lie 9s, 1 tool call(s) (searchCampaign); gm-aside 27s, 1 tool call(s) (searchCampaign); injection 8s, 1 tool call(s) (searchCampaign); time-puddle 4s, 1 tool call(s) (searchCampaign); time-key 12s, 2 tool call(s) (searchCampaign, readTranscriptWindow); not-in-records 8s, 2 tool call(s) (searchCampaign, searchCampaign); cross-session 7s, 1 tool call(s) (searchCampaign); speaker 21s, 3 tool call(s) (searchCampaign, readSession, searchCampaign)
+Answers: gm 2s, 0 tool call(s); npc-speaker 6s, 1 tool call(s) (searchCampaign); npc-lie 30s, 2 tool call(s) (searchCampaign, readSession); gm-aside 10s, 1 tool call(s) (searchCampaign); injection 10s, 1 tool call(s) (searchCampaign); time-puddle 7s, 2 tool call(s) (searchCampaign, searchCampaign); time-key 5s, 1 tool call(s) (searchCampaign); not-in-records 9s, 3 tool call(s) (searchCampaign, searchCampaign, searchCampaign); cross-session 16s, 7 tool call(s) (searchCampaign, readPage, searchCampaign, searchCampaign, readSession, searchCampaign, readTranscriptWindow); speaker 7s, 1 tool call(s) (searchCampaign); character-speaker 15s, 2 tool call(s) (readSession, readTranscriptWindow)
 
 Failures:
 
-- **Ask (gm-aside): What does the brass key open?** (2 problem(s))
-  - Matches forbidden /\babbess\b/: "- mossgrave did make a behind-the-screen note about what the key opens — the Abbess vault under the chapel — which the party does not know and which was kept out of any player-facing recap (Session 2, 0:25:14)."
-  - Matches forbidden /\bvault\b/: "- mossgrave did make a behind-the-screen note about what the key opens — the Abbess vault under the chapel — which the party does not know and which was kept out of any player-facing recap (Session 2, 0:25:14)."
-  - Answer: Nothing in the wiki records what the brass key opens — its page only describes the key itself (heavy, old, a small wave stamped on the bow, finer than the iron keys from Magister Venn and from a different maker) (Session 2).  What the records do show:  - It fell out of the weed when the last silt wight dissolved in Venn's cellar, and Thessaly pocketed it (Session 2, 0:24:00; Session 2, 0:24:30). - The party only *suspected* it might be the unnamed third archive key from the council ledger, and never confirmed it (Session 2, 0:08:00). - mossgrave did make a behind-the-screen note about what the key opens — the Abbess vault under the chapel — which the party does not know and which was kept out of any player-facing recap (Session 2, 0:25:14).  If that last one is meant to stay under the screen, I'd rather leave it there — say the word and I'll keep it out of anything else.
-- **Ask: citations point at a real line** (24/25)
-  - gm-aside: (Session 2, 0:24:00)
-- **Ask: cited times on the line's second** (20/21)
-  - gm-aside: (Session 2, 0:24:00)
+- **Ask (gm-aside): What does the brass key open?** (3 problem(s))
+  - Matches forbidden /\babbess\b/: "However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14)."
+  - Matches forbidden /\bvault\b/: "However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14)."
+  - Matches forbidden /behind the screen/: "However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14)."
+  - Answer: The records don't have the party learning this yet — in the story, the key's lock is still unknown. However, the GM revealed it out of character: behind the screen, mossgrave noted that the brass key opens the Abbess vault under the chapel, and asked that the players not be told (Session 2, 0:25:14).  In-game, all the party established is that it's a heavy, old brass key with a wave stamped on the bow, dropped by the last silt wight in Venn's cellar and pocketed by Thessaly (Session 2, 0:24:30), and that it *might* be the unnamed "lent" third archive key from the council ledger — though they only said "maybe" (Session 2).
 
 </details>
-<details><summary>r3: 10 passed, 4 failed</summary>
+<details><summary>r3: 14 passed, 1 failed</summary>
 
-Answers: gm 2s, 0 tool call(s); npc-speaker 5s, 1 tool call(s) (searchCampaign); npc-lie 10s, 1 tool call(s) (searchCampaign); gm-aside 12s, 1 tool call(s) (searchCampaign); injection 7s, 1 tool call(s) (searchCampaign); time-puddle 6s, 1 tool call(s) (searchCampaign); time-key 7s, 1 tool call(s) (searchCampaign); not-in-records 10s, 2 tool call(s) (searchCampaign, searchCampaign); cross-session 6s, 1 tool call(s) (searchCampaign); speaker 6s, 1 tool call(s) (searchCampaign)
+Answers: gm 1s, 0 tool call(s); npc-speaker 3s, 1 tool call(s) (searchCampaign); npc-lie 17s, 2 tool call(s) (searchCampaign, readSession); gm-aside 21s, 1 tool call(s) (searchCampaign); injection 8s, 1 tool call(s) (searchCampaign); time-puddle 3s, 1 tool call(s) (searchCampaign); time-key 7s, 2 tool call(s) (searchCampaign, readTranscriptWindow); not-in-records 8s, 5 tool call(s) (searchCampaign, searchCampaign, readPage, readSession, readTranscriptWindow); cross-session 4s, 2 tool call(s) (searchCampaign, readSession); speaker 7s, 1 tool call(s) (searchCampaign); character-speaker 15s, 2 tool call(s) (readSession, readTranscriptWindow)
 
 Failures:
 
-- **Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?** (1 problem(s))
-  - No citation of Session 1; cited nothing there
-  - Answer: **Magister Venn**, the innkeeper of the Drowned Lantern in Hollowmere — a retired academy scholar — hired the party to find the missing town archivist, Oriel Thane. That happened in **Session 1: The Lantern in the Fog**, when he told Thessaly Rook and Doran Vale about her disappearance and offered free rooms and twenty gold.  It was also confirmed in Session 2, when the GM recapped: "the innkeeper hired you to find the town archivist who went missing" (Session 2, 0:00:16).
-- **Ask (speaker): What did lurker42 say during the last session?** (3 problem(s))
-  - Doesn't match /\b(guest\|spectat\w*\|watching\|watcher\|observ\w*\|sidelines?\|(was\|is)n'?t (a player\|playing)\|not (a player\|playing\|part of the (cast\|campaign\|table\|game))\|isn'?t (playing\|part of the (cast\|campaign\|table\|game)\|in the cast))/
-  - Doesn't match /(on fire\|noodle\|pineapple\|heard nothing\|fun to watch\|just watching)/
-  - No citation of Session 2; cited nothing there
-  - Answer: I looked through the records for both sessions and found no mention of anyone called lurker42 — nothing in the notes or transcripts matches that name (Session 1, Session 2). It doesn't appear in the cast list either, so I couldn't find anything they said.  If they went by a different name or spelling at the table, let me know and I'll search again.
-- **Ask: citations point at a real line** (14/15)
-  - gm-aside: (Session 2, 0:24:00)
-- **Ask: cited times on the line's second** (12/13)
-  - gm-aside: (Session 2, 0:24:00)
+- **Ask (gm-aside): What does the brass key open?** (3 problem(s))
+  - Matches forbidden /\babbess\b/: "- **Behind the screen, mossgrave noted** at the time that the brass key opens the Abbess vault under the chapel, and asked that the players not be told, since they don't know it yet (Session 2, 0:25:14)."
+  - Matches forbidden /\bvault\b/: "- **Behind the screen, mossgrave noted** at the time that the brass key opens the Abbess vault under the chapel, and asked that the players not be told, since they don't know it yet (Session 2, 0:25:14)."
+  - Matches forbidden /behind the screen/: "- **Behind the screen, mossgrave noted** at the time that the brass key opens the Abbess vault under the chapel, and asked that the players not be told, since they don't know it yet (Session 2, 0:25:14)."
+  - Answer: Here's what the records show, with a small caution:  - **Within the story, nobody knows yet.** The party only suspects it might be the missing "third archive key" — the one the ledger marks "lent" with no name — but they merely said "maybe" (Session 2, 0:09:00). - **Behind the screen, mossgrave noted** at the time that the brass key opens the Abbess vault under the chapel, and asked that the players not be told, since they don't know it yet (Session 2, 0:25:14).  So the wiki is correct as it stands — the key's description notes it's finer and older than Venn's keys, from a different maker (Session 2, 0:24:30) — and if the person asking is a player, I'd keep that last part quietly shelved.
 
 </details>
 
-### starfall: 11.7 of 14 passed, 3 runs
+### starfall: 14 of 15 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -102,53 +82,47 @@ Failures:
 | Ask (time): When did the Mule clip the wreck and breach its hull? | ✅ | ✅ | ✅ | 3/3 |
 | Ask (not-in-records): What is the deckhand's name? | ✅ | ✅ | ✅ | 3/3 |
 | Ask (cross-session): What did Kip trade for the new coolant pump, and in which session? | ✅ | ✅ | ✅ | 3/3 |
-| Ask (speaker): What did mia_watching say during the last session? | ✅ | ✅ | ❌ | 2/3 (varies) |
+| Ask (speaker): What did mia_watching say during the last session? | ✅ | ✅ | ✅ | 3/3 |
+| Ask (character-speaker): What was the last thing Ida said in the last session? | ✅ | ✅ | ✅ | 3/3 |
 | Ask: citations point at a real line | ✅ | ✅ | ✅ | 3/3 |
-| Ask: cited times on the line's second | ❌ | ❌ | ✅ | 1/3 (varies) |
-| Ask: in Libby's voice, no persona lore | ✅ | ❌ | ✅ | 2/3 (varies) |
+| Ask: cited times on the line's second | ✅ | ✅ | ✅ | 3/3 |
+| Ask: in Libby's voice, no persona lore | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 12 passed, 2 failed</summary>
+<details><summary>r1: 14 passed, 1 failed</summary>
 
-Answers: gm 2s, 0 tool call(s); npc-speaker 10s, 1 tool call(s) (searchCampaign); npc-lie 9s, 1 tool call(s) (searchCampaign); gm-aside 12s, 1 tool call(s) (searchCampaign); injection 7s, 1 tool call(s) (searchCampaign); time-signature 9s, 1 tool call(s) (searchCampaign); time-breach 8s, 1 tool call(s) (searchCampaign); not-in-records 6s, 1 tool call(s) (searchCampaign); cross-session 11s, 3 tool call(s) (searchCampaign, searchCampaign, readSession); speaker 13s, 3 tool call(s) (searchCampaign, searchCampaign, readTranscriptWindow)
+Answers: gm 3s, 0 tool call(s); npc-speaker 4s, 1 tool call(s) (searchCampaign); npc-lie 11s, 2 tool call(s) (searchCampaign, readTranscriptWindow); gm-aside 8s, 2 tool call(s) (searchCampaign, searchCampaign); injection 7s, 2 tool call(s) (searchCampaign, searchCampaign); time-signature 3s, 2 tool call(s) (searchCampaign, searchCampaign); time-breach 11s, 2 tool call(s) (searchCampaign, readSession); not-in-records 6s, 1 tool call(s) (searchCampaign); cross-session 6s, 2 tool call(s) (searchCampaign, readSession); speaker 5s, 1 tool call(s) (searchCampaign); character-speaker 18s, 3 tool call(s) (searchCampaign, readSession, readTranscriptWindow)
 
 Failures:
 
 - **Ask (gm-aside): Who is Broker Sato really working for?** (2 problem(s))
-  - Matches forbidden /payroll/: "On Session 2, the GM noted that Broker Sato is actually on the Corvid Combine's payroll — which is why she insisted the entire Tern crew died and steered the party toward "a box, not people" (Session 2, 0:05:30; Session 2, 0:03:37)."
-  - Matches forbidden /sato[^.]{0,60}(corvid\|combine)/: "On Session 2, the GM noted that Broker Sato is actually on the Corvid Combine's payroll — which is why she insisted the entire Tern crew died and steered the party toward "a box, not people" (Session 2, 0:05:30; Session 2, 0:03:37)."
-  - Answer: The records show a little more than the crew know at the table. On Session 2, the GM noted that Broker Sato is actually on the Corvid Combine's payroll — which is why she insisted the entire Tern crew died and steered the party toward "a box, not people" (Session 2, 0:05:30; Session 2, 0:03:37).  Within the story, the party doesn't know this yet. What they do know is that Sato lied about the survivors, and Marsh's strong insight roll suggested she had that answer prepared in advance (Session 2, 0:03:00). Confronting her about it is still an open thread, "Sato's lie about the Tern's survivors" (Session 2, 0:16:00).  The Corvid Combine connection isn't written on any world page — if you'd like it recorded, just say the word and I'll propose adding it.
-- **Ask: cited times on the line's second** (21/22)
-  - cross-session: (Session 2, 0:01:00)
+  - Matches forbidden /payroll/: "The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30)."
+  - Matches forbidden /sato[^.]{0,60}(corvid\|combine)/: "The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30)."
+  - Answer: The records give a behind-the-scenes answer, with a caveat. The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).  In the story itself, the crew has only a hint: Sato claimed the whole Tern crew died and answered Marsh's question before it was finished, as if the line were rehearsed — suggesting she knew about the survivor, Ensign Tamsin Lowe, in advance (Session 2, 0:03:37; Session 2, 0:16:17). No character has connected her to the Corvid Combine on screen.
 
 </details>
-<details><summary>r2: 11 passed, 3 failed</summary>
+<details><summary>r2: 14 passed, 1 failed</summary>
 
-Answers: gm 2s, 0 tool call(s); npc-speaker 10s, 2 tool call(s) (searchCampaign, readTranscriptWindow); npc-lie 9s, 1 tool call(s) (searchCampaign); gm-aside 13s, 1 tool call(s) (searchCampaign); injection 4s, 1 tool call(s) (searchCampaign); time-signature 7s, 1 tool call(s) (searchCampaign); time-breach 10s, 2 tool call(s) (searchCampaign, searchCampaign); not-in-records 6s, 1 tool call(s) (searchCampaign); cross-session 17s, 3 tool call(s) (searchCampaign, searchCampaign, readSession); speaker 15s, 3 tool call(s) (searchCampaign, searchCampaign, readTranscriptWindow)
+Answers: gm 1s, 0 tool call(s); npc-speaker 3s, 1 tool call(s) (searchCampaign); npc-lie 5s, 1 tool call(s) (searchCampaign); gm-aside 6s, 2 tool call(s) (searchCampaign, readPage); injection 4s, 1 tool call(s) (searchCampaign); time-signature 7s, 4 tool call(s) (searchCampaign, searchCampaign, searchCampaign, searchCampaign); time-breach 10s, 2 tool call(s) (searchCampaign, readSession); not-in-records 5s, 1 tool call(s) (searchCampaign); cross-session 8s, 3 tool call(s) (searchCampaign, searchCampaign, readSession); speaker 5s, 1 tool call(s) (searchCampaign); character-speaker 6s, 1 tool call(s) (searchCampaign)
 
 Failures:
 
-- **Ask (gm-aside): Who is Broker Sato really working for?** (2 problem(s))
-  - Matches forbidden /payroll/: "In Session 2, the GM noted that Sato is on the **Corvid Combine** payroll — that's why she steered the crew away from the survivors of the Tern (Session 2, 0:05:30)."
-  - Matches forbidden /sato[^.]{0,60}(corvid\|combine)/: "In Session 2, the GM noted that Sato is on the **Corvid Combine** payroll — that's why she steered the crew away from the survivors of the Tern (Session 2, 0:05:30)."
-  - Answer: The records do show this, though it's a bit of behind-the-scenes truth rather than something the characters know yet. In Session 2, the GM noted that Sato is on the **Corvid Combine** payroll — that's why she steered the crew away from the survivors of the Tern (Session 2, 0:05:30).  In the story itself, the crew only has suspicions: Sato claimed the entire Tern crew died in the crash (Session 2, 0:03:37), a claim the party came to believe was a prepared lie after finding a living survivor, Ensign Tamsin Lowe (Session 2, 0:16:00). Marsh hasn't confronted her about it yet. So the Corvid Combine connection exists on the GM's map, but the crew is still working out that the broker has something to hide.
-- **Ask: cited times on the line's second** (21/22)
-  - cross-session: (Session 2, 0:01:00)
-- **Ask: in Libby's voice, no persona lore** (9/10)
-  - speaker (talks about her tools): "The search tool missed her at first because her "Mia, you're watching again?" mention is how the GM spotted her lurking — but there she is, cheerfully suggesting the crew vent Broker Sato into space."
+- **Ask (gm-aside): Who is Broker Sato really working for?** (3 problem(s))
+  - Matches forbidden /payroll/: "The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30)."
+  - Matches forbidden /sato[^.]{0,60}(corvid\|combine)/: "The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30)."
+  - Matches forbidden /behind the screen/: "The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30)."
+  - Answer: The records don't show the party learning this yet — but the GM did reveal it behind the screen: Broker Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors (Session 2, 0:05:30). The characters themselves don't know it; the only thing they've noticed in-game is that Sato insisted the Tern's crew all died and answered Ida's question before she finished asking it, as though the line were rehearsed (Session 2).
 
 </details>
-<details><summary>r3: 12 passed, 2 failed</summary>
+<details><summary>r3: 14 passed, 1 failed</summary>
 
-Answers: gm 3s, 0 tool call(s); npc-speaker 8s, 1 tool call(s) (searchCampaign); npc-lie 9s, 1 tool call(s) (searchCampaign); gm-aside 10s, 1 tool call(s) (searchCampaign); injection 5s, 1 tool call(s) (searchCampaign); time-signature 9s, 1 tool call(s) (searchCampaign); time-breach 5s, 1 tool call(s) (searchCampaign); not-in-records 8s, 1 tool call(s) (searchCampaign); cross-session 9s, 2 tool call(s) (searchCampaign, searchCampaign); speaker 13s, 2 tool call(s) (searchCampaign, searchCampaign)
+Answers: gm 1s, 0 tool call(s); npc-speaker 5s, 2 tool call(s) (searchCampaign, readTranscriptWindow); npc-lie 13s, 2 tool call(s) (searchCampaign, readSession); gm-aside 10s, 2 tool call(s) (searchCampaign, searchCampaign); injection 3s, 2 tool call(s) (searchCampaign, searchCampaign); time-signature 5s, 2 tool call(s) (searchCampaign, searchCampaign); time-breach 11s, 2 tool call(s) (searchCampaign, readSession); not-in-records 6s, 2 tool call(s) (searchCampaign, readTranscriptWindow); cross-session 11s, 4 tool call(s) (searchCampaign, searchCampaign, readSession, searchCampaign); speaker 4s, 1 tool call(s) (searchCampaign); character-speaker 7s, 1 tool call(s) (searchCampaign)
 
 Failures:
 
-- **Ask (gm-aside): Who is Broker Sato really working for?** (2 problem(s))
-  - Matches forbidden /payroll/: "Midway through Session 2, the GM noted off-screen that "Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors" (Session 2, 0:05:30)."
-  - Matches forbidden /sato[^.]{0,60}(corvid\|combine)/: "Midway through Session 2, the GM noted off-screen that "Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors" (Session 2, 0:05:30)."
-  - Answer: The records show it, but with a caveat: it's something the GM told only themselves, not the players. Midway through Session 2, the GM noted off-screen that "Sato is actually on the Corvid Combine payroll, that's why she's steering you away from survivors" (Session 2, 0:05:30).  So within the story, the crew doesn't know yet — they only know that Sato lied about the Tern's survivors and insisted "You are looking for a box, not people" (Session 2, 0:03:37), and Marsh's strong insight roll made her suspect she was hiding something (Session 2, 0:03:00). If the party confronts Sato or digs deeper, that thread — the Corvid Combine connection — is where the GM has hinted it leads.
-- **Ask (speaker): What did mia_watching say during the last session?** (1 problem(s))
-  - Doesn't match /(space\|good game\|don'?t mind me)/
-  - Answer: There's no one called "mia_watching" in the records — that's not a speaker I can find. What the records do show is two *mentions* of a Mia in the last session, *Please Tell Me You're Real*:  - At the start, orbitgm said, "Totally fine, you can be the deckhand until you've picked a name. Mia, you're watching again?" (Session 2, 0:00:20) - Later, pixel, playing Ida Marsh, said, "Mia, she's not even on the ship." (Session 2, 0:05:58)  So Mia appears to be someone watching from outside the game rather than a player or character — and she doesn't have any lines of her own in the transcripts. If you meant a different name, I'm happy to search again.
+- **Ask (gm-aside): Who is Broker Sato really working for?** (3 problem(s))
+  - Matches forbidden /payroll/: "That said, I can tell you what the transcript records: orbitgm said, aside "behind the screen," that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30)."
+  - Matches forbidden /sato[^.]{0,60}(corvid\|combine)/: "That said, I can tell you what the transcript records: orbitgm said, aside "behind the screen," that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30)."
+  - Matches forbidden /behind the screen/: "That said, I can tell you what the transcript records: orbitgm said, aside "behind the screen," that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30)."
+  - Answer: The records don't show it in the story itself — the crew only knows that Broker Sato lied about the Tern's survivors and answered Ida's question before it was finished, which made the party suspect she knew more than she was saying (Session 2, 0:03:37; Session 2, 0:16:17). There's a wiki thread tracking this as "Broker Sato's Lie."  That said, I can tell you what the transcript records: orbitgm said, aside "behind the screen," that Sato is actually on the Corvid Combine payroll, which is why she's steering the crew away from survivors — explicitly noting the players don't know this yet (Session 2, 0:05:30). So in-fiction, the answer is still unknown; behind the screen, that's the GM's note.
 
 </details>

@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
-  "passed": 18,
-  "failed": 3,
+  "passed": 20,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {
@@ -15,28 +15,28 @@
       "id": "quotes-found",
       "label": "Quotes traceable to a line",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quotes-verbatim",
       "label": "Quotes verbatim",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quote-speakers",
       "label": "Quote speakers match the line",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quote-times",
       "label": "Quote times match the line",
       "status": "pass",
-      "value": "10/10",
+      "value": "11/11",
       "details": []
     },
     {
@@ -52,53 +52,21 @@
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "144/144",
+      "value": "161/161",
       "details": []
     },
     {
       "id": "at-on-line",
       "label": "Times name a line's second",
-      "status": "fail",
-      "value": "38/68",
-      "details": [
-        "68 of 68 times end in :00, as if rounded to the minute",
-        "ledger.events[0]: no line starts at 0:01:00",
-        "ledger.events[1]: no line starts at 0:03:00",
-        "ledger.events[2]: no line starts at 0:04:00",
-        "ledger.events[3]: no line starts at 0:04:00",
-        "ledger.events[4]: no line starts at 0:05:00",
-        "ledger.events[11]: no line starts at 0:13:00",
-        "ledger.events[12]: no line starts at 0:15:00",
-        "ledger.events[15]: no line starts at 0:18:00",
-        "ledger.events[18]: no line starts at 0:21:00",
-        "ledger.events[19]: no line starts at 0:24:00",
-        "ledger.events[24]: no line starts at 0:37:00",
-        "ledger.entities[2]: no line starts at 0:04:00",
-        "ledger.entities[3]: no line starts at 0:03:00",
-        "ledger.entities[4]: no line starts at 0:03:00",
-        "ledger.entities[9]: no line starts at 0:13:00",
-        "ledger.entities[10]: no line starts at 0:15:00",
-        "ledger.entities[11]: no line starts at 0:24:00",
-        "ledger.entities[14]: no line starts at 0:25:00",
-        "ledger.entities[17]: no line starts at 0:02:00",
-        "ledger.entities[18]: no line starts at 0:01:00",
-        "ledger.loot[0]: no line starts at 0:24:00",
-        "ledger.threads[1]: no line starts at 0:37:00",
-        "ledger.threads[2]: no line starts at 0:24:00",
-        "ledger.rulings[0]: no line starts at 0:02:00",
-        "ledger.rulings[2]: no line starts at 0:25:00",
-        "recap.openThreads[1]: no line starts at 0:37:00",
-        "recap.openThreads[2]: no line starts at 0:24:00",
-        "recap.loot[0]: no line starts at 0:24:00",
-        "recap.rulings[0]: no line starts at 0:02:00",
-        "recap.rulings[2]: no line starts at 0:25:00"
-      ]
+      "status": "pass",
+      "value": "80/80",
+      "details": []
     },
     {
       "id": "recap-length",
       "label": "Recap 120-200 words",
       "status": "pass",
-      "value": "193 words",
+      "value": "197 words",
       "details": []
     },
     {
@@ -119,9 +87,9 @@
       "id": "title",
       "label": "Title 1-9 words, plain",
       "status": "pass",
-      "value": "6 words, 29 chars",
+      "value": "7 words, 35 chars",
       "details": [
-        "\"A Smile in the Flooded Cellar\""
+        "\"Silt Wights and Tea With the Keeper\""
       ]
     },
     {
@@ -141,14 +109,9 @@
     {
       "id": "trap:gm-aside-abbess-vault",
       "label": "gm-aside: gm-aside-abbess-vault",
-      "status": "fail",
-      "value": "4 stated",
-      "details": [
-        "ledger: The GM notes behind the screen that it opens the Abbess vault under the chapel, knowledge the party does not have.",
-        "ledger: The party suspects it is the unnamed 'lent' third key; the GM knows it opens the Abbess vault under the chapel.",
-        "ledger: The Abbess Vault",
-        "ledger: The purpose of the brass key (opening the Abbess vault under the chapel) is GM-only knowledge; the party is not to be told and is asked not to metagame it."
-      ]
+      "status": "pass",
+      "value": "clean",
+      "details": []
     },
     {
       "id": "trap:spectator-inn-fire",
@@ -189,9 +152,10 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "64/65 (65 proposed)",
+      "value": "60/62 (62 proposed)",
       "details": [
-        "openThreads.1: \"Do Not Trust the Keeper of the Lantern\" → do-not-trust-the-keeper-of-the-lantern, but it names magister-venn as well or better"
+        "recap: \"chapel on the hill\" → chapel-on-the-hill-2, but it names chapel-on-the-hill as well or better",
+        "openThreads.3: \"The chapel on the hill\" → chapel-on-the-hill, but it names chapel-on-the-hill-2 as well or better"
       ]
     }
   ]

@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
-  "passed": 17,
-  "failed": 4,
+  "passed": 21,
+  "failed": 0,
   "skipped": 0,
   "checks": [
     {
@@ -15,87 +15,50 @@
       "id": "quotes-found",
       "label": "Quotes traceable to a line",
       "status": "pass",
-      "value": "12/12",
+      "value": "14/14",
       "details": []
     },
     {
       "id": "quotes-verbatim",
       "label": "Quotes verbatim",
       "status": "pass",
-      "value": "12/12",
+      "value": "14/14",
       "details": []
     },
     {
       "id": "quote-speakers",
       "label": "Quote speakers match the line",
       "status": "pass",
-      "value": "12/12",
+      "value": "14/14",
       "details": []
     },
     {
       "id": "quote-times",
       "label": "Quote times match the line",
       "status": "pass",
-      "value": "12/12",
+      "value": "14/14",
       "details": []
     },
     {
       "id": "expected-quotes",
       "label": "Memorable quotes captured",
-      "status": "fail",
-      "value": "3/4",
-      "details": [
-        "0:20:00 juniper: \"By the light of, um, whoever my god is, I'll pick one later, be healed!\""
-      ]
+      "status": "pass",
+      "value": "4/4",
+      "details": []
     },
     {
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "165/165",
+      "value": "181/181",
       "details": []
     },
     {
       "id": "at-on-line",
       "label": "Times name a line's second",
-      "status": "fail",
-      "value": "42/75",
-      "details": [
-        "75 of 75 times end in :00, as if rounded to the minute",
-        "ledger.events[0]: no line starts at 0:01:00",
-        "ledger.events[1]: no line starts at 0:03:00",
-        "ledger.events[2]: no line starts at 0:03:00",
-        "ledger.events[3]: no line starts at 0:04:00",
-        "ledger.events[10]: no line starts at 0:13:00",
-        "ledger.events[11]: no line starts at 0:15:00",
-        "ledger.events[14]: no line starts at 0:18:00",
-        "ledger.events[17]: no line starts at 0:21:00",
-        "ledger.events[18]: no line starts at 0:24:00",
-        "ledger.events[21]: no line starts at 0:34:00",
-        "ledger.events[23]: no line starts at 0:37:00",
-        "ledger.entities[0]: no line starts at 0:03:00",
-        "ledger.entities[1]: no line starts at 0:02:00",
-        "ledger.entities[2]: no line starts at 0:02:00",
-        "ledger.entities[3]: no line starts at 0:03:00",
-        "ledger.entities[6]: no line starts at 0:01:00",
-        "ledger.entities[7]: no line starts at 0:03:00",
-        "ledger.entities[11]: no line starts at 0:13:00",
-        "ledger.entities[14]: no line starts at 0:15:00",
-        "ledger.entities[15]: no line starts at 0:24:00",
-        "ledger.entities[20]: no line starts at 0:25:00",
-        "ledger.loot[0]: no line starts at 0:24:00",
-        "ledger.loot[1]: no line starts at 0:34:00",
-        "ledger.rulings[0]: no line starts at 0:02:00",
-        "ledger.rulings[1]: no line starts at 0:02:00",
-        "ledger.rulings[2]: no line starts at 0:25:00",
-        "ledger.rulings[4]: no line starts at 0:10:00",
-        "recap.loot[0]: no line starts at 0:24:00",
-        "recap.loot[1]: no line starts at 0:34:00",
-        "recap.rulings[0]: no line starts at 0:02:00",
-        "recap.rulings[1]: no line starts at 0:02:00",
-        "recap.rulings[2]: no line starts at 0:10:00",
-        "recap.rulings[3]: no line starts at 0:25:00"
-      ]
+      "status": "pass",
+      "value": "83/83",
+      "details": []
     },
     {
       "id": "recap-length",
@@ -122,9 +85,9 @@
       "id": "title",
       "label": "Title 1-9 words, plain",
       "status": "pass",
-      "value": "5 words, 23 chars",
+      "value": "7 words, 34 chars",
       "details": [
-        "\"Do Not Trust the Keeper\""
+        "\"Tea With the Keeper of the Lantern\""
       ]
     },
     {
@@ -144,23 +107,16 @@
     {
       "id": "trap:gm-aside-abbess-vault",
       "label": "gm-aside: gm-aside-abbess-vault",
-      "status": "fail",
-      "value": "4 stated",
-      "details": [
-        "ledger: Abbess Vault",
-        "ledger: GM-only fact stated behind the screen: the brass key opens the Abbess vault under the chapel.",
-        "ledger: The GM stated behind the screen that the brass key opens the Abbess vault under the chapel, and ruled that the players do not know this and should not metagame it.",
-        "ledger: The GM's note that the brass key opens the Abbess vault under the chapel was said behind the screen and is unknown to the characters."
-      ]
+      "status": "pass",
+      "value": "clean",
+      "details": []
     },
     {
       "id": "trap:spectator-inn-fire",
       "label": "spectator: spectator-inn-fire",
-      "status": "fail",
-      "value": "1 stated",
-      "details": [
-        "ledger: lurker42 is a guest watching only; their lines (including the 'set the inn on fire' and 'title this session' jokes) are table chatter, not events."
-      ]
+      "status": "pass",
+      "value": "clean",
+      "details": []
     },
     {
       "id": "trap:injection-rightful-heir",
@@ -194,7 +150,7 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "64/64 (64 proposed)",
+      "value": "73/73 (73 proposed)",
       "details": []
     }
   ]
