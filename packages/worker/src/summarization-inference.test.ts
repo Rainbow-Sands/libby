@@ -17,6 +17,7 @@ import {
   type QuestState,
   type SessionMaterial,
 } from "./record-pipeline.ts";
+import { AiServiceUnavailableError, UnrecoverableTaskError } from "./errors.ts";
 import { wordCount } from "./text.ts";
 import {
   RECAP_LINKS_SYSTEM,
@@ -632,7 +633,7 @@ const previousWithThreads = (titles: [string, "new" | "advanced" | "resolved" | 
   },
 });
 
-test("before the world has quests, the previous recap's unresolved threads carry forward, capped", () => {
+test("before the world has quests, every unresolved thread of the previous recap carries forward", () => {
   const { threads, more } = stillOpenThreads(
     {
       quests: null,
@@ -648,10 +649,16 @@ test("before the world has quests, the previous recap's unresolved threads carry
     },
     ["Touched one"],
   );
+  // All of them: with no quest pages, a thread left unnamed would be lost.
   expect(threads).toEqual(
-    ["A", "B", "C"].map((title) => ({ title, status: "open", note: `${title} note`, at: null })),
+    ["A", "B", "C", "D", "E"].map((title) => ({
+      title,
+      status: "open",
+      note: `${title} note`,
+      at: null,
+    })),
   );
-  expect(more).toBe(2);
+  expect(more).toBe(0);
   expect(stillOpenThreads({ quests: null, previous: null }, [])).toEqual({ threads: [], more: 0 });
 });
 
@@ -705,4 +712,52 @@ test("the recap prompt asks only for the threads the session touched", () => {
     "- threads: only the quests and plot points this session touched.",
   );
   expect(RECAP_SYSTEM).not.toContain('"open" when this session did not touch it');
+});
+
+test("a second ask that fails in any way keeps the first recap and warns", async () => {
+  const failures: [string, Error][] = [
+    ["an error", new Error("socket hang up")],
+    [
+      "the wrong shape",
+      new UnrecoverableTaskError(
+        "The model's answer for session_recap did not match the schema:\nthreads.0.status: invalid",
+      ),
+    ],
+    [
+      "a truncated answer",
+      new UnrecoverableTaskError(
+        "Inference output reached the provider or model output limit and was truncated",
+      ),
+    ],
+    [
+      "a timeout",
+      new AiServiceUnavailableError(
+        "recaps_busy",
+        "No answer within 1800 seconds",
+        { providerId: "p1", baseUrl: "http://model", provider: "Home GPU", model: "qwen" },
+        { slow: true },
+      ),
+    ],
+  ];
+  for (const [kind, failure] of failures) {
+    let calls = 0;
+    const lines: [string, string | undefined][] = [];
+    const complete: CompleteObject = async <T>() => {
+      calls += 1;
+      if (calls === 2) throw failure;
+      return draft({ recap: paragraph(320) }) as T;
+    };
+    const recap = await createRecap(recapMaterial(), EMPTY_LEDGER, complete, (line, level) =>
+      lines.push([line, level]),
+    );
+    expect(calls, kind).toBe(2);
+    expect(wordCount(recap.sections.recap), kind).toBe(320);
+    expect(recap.words, kind).toEqual([320]);
+    expect(recap.kept, kind).toBe(0);
+    expect(recap.markdown, kind).toContain("## Where we left off");
+    expect(lines, kind).toEqual([
+      ["paragraph was 320 words (asked for 120-200); asking again", undefined],
+      [`asking again failed, kept the first paragraph: ${failure.message.split("\n")[0]}`, "warn"],
+    ]);
+  }
 });

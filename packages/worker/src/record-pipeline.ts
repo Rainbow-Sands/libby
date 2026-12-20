@@ -11,6 +11,7 @@ import {
   worldUpdateSchema,
   castLegendLines,
   type PreviousSessionNotes,
+  type RecapDraft,
   type RecapLink,
   type RecapSections,
   type SessionLedger,
@@ -261,26 +262,32 @@ export function sameThread(names: string[], touched: string[]): boolean {
 // The quests still open that the session did not touch: from the world's
 // quest pages, leaving out dormant ones, most recently active first, at most
 // STILL_OPEN_SHOWN of them, and how many more the world has open. Before the
-// world has pages, the previous recap's unresolved threads carry forward.
+// world has pages, the previous recap's unresolved threads carry forward, all
+// of them: with no quest pages to count the rest from, a thread left unnamed
+// would never come back.
 export function stillOpenThreads(
   material: Pick<SessionMaterial, "quests" | "previous">,
   touched: string[],
 ): { threads: RecapThread[]; more: number } {
-  const candidates: RecapThread[] = material.quests
-    ? material.quests
-        .filter((quest) => quest.sessionsSinceActive < DORMANT_AFTER_SESSIONS)
-        .filter((quest) => !sameThread([quest.name, ...quest.aliases], touched))
-        .toSorted((a, b) => a.sessionsSinceActive - b.sessionsSinceActive)
-        .map((quest) => ({
-          title: quest.name,
-          status: "open",
-          note: summaryLine(quest.summary) || "Still open from an earlier session.",
-          at: null,
-        }))
-    : (material.previous?.recapSections?.sections.openThreads ?? [])
-        .filter((thread) => thread.status !== "resolved")
-        .filter((thread) => !sameThread([thread.title], touched))
-        .map((thread) => ({ ...thread, status: "open", at: null }));
+  if (!material.quests) {
+    const threads = (material.previous?.recapSections?.sections.openThreads ?? [])
+      .filter((thread) => thread.status !== "resolved")
+      .filter((thread) => !sameThread([thread.title], touched))
+      .map((thread): RecapThread => ({ ...thread, status: "open", at: null }));
+    return { threads, more: 0 };
+  }
+  const candidates = material.quests
+    .filter((quest) => quest.sessionsSinceActive < DORMANT_AFTER_SESSIONS)
+    .filter((quest) => !sameThread([quest.name, ...quest.aliases], touched))
+    .toSorted((a, b) => a.sessionsSinceActive - b.sessionsSinceActive)
+    .map(
+      (quest): RecapThread => ({
+        title: quest.name,
+        status: "open",
+        note: summaryLine(quest.summary) || "Still open from an earlier session.",
+        at: null,
+      }),
+    );
   return {
     threads: candidates.slice(0, STILL_OPEN_SHOWN),
     more: Math.max(0, candidates.length - STILL_OPEN_SHOWN),
@@ -304,13 +311,14 @@ function lengthNote(words: number): string {
   );
 }
 
-export type RecapLog = (line: string) => void;
+export type RecapLog = (line: string, level?: "warn") => void;
 
 export async function createRecap(
   material: SessionMaterial,
   ledger: SessionLedger,
   completeObject: CompleteObject,
-  log: RecapLog = (line) => console.log(`[recap] ${line}`),
+  log: RecapLog = (line, level) =>
+    (level === "warn" ? console.warn : console.log)(`[recap] ${line}`),
 ): Promise<{ sections: RecapSections; markdown: string; words: number[]; kept: number }> {
   const prompt = [
     tagged("world_glossary", formatWorldGlossary(material.world)),
@@ -329,12 +337,22 @@ export async function createRecap(
   let kept = 0;
   if (words[0] < retryBelow || words[0] > retryAbove) {
     log(`paragraph was ${words[0]} words (asked for ${min}-${max}); asking again`);
-    const second = await completeObject(
-      `${prompt}\n\n${lengthNote(words[0])}`,
-      RECAP_SYSTEM,
-      recapDraftSchema,
-      "session_recap",
-    );
+    // The first answer is a valid recap, so a second ask that fails in any
+    // way (an error, the wrong shape, a truncated answer, a timeout) keeps it
+    // rather than failing the stage and paying for the first call again.
+    let second: RecapDraft;
+    try {
+      second = await completeObject(
+        `${prompt}\n\n${lengthNote(words[0])}`,
+        RECAP_SYSTEM,
+        recapDraftSchema,
+        "session_recap",
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      log(`asking again failed, kept the first paragraph: ${reason.split("\n")[0]}`, "warn");
+      return finishRecap(material, draft, words, kept);
+    }
     words.push(wordCount(recapParagraph(second)));
     const better = recapLengthDistance(words[1]) < recapLengthDistance(words[0]);
     if (better) {
@@ -345,7 +363,15 @@ export async function createRecap(
   } else {
     log(`paragraph was ${words[0]} words (asked for ${min}-${max})`);
   }
+  return finishRecap(material, draft, words, kept);
+}
 
+function finishRecap(
+  material: SessionMaterial,
+  draft: RecapDraft,
+  words: number[],
+  kept: number,
+): { sections: RecapSections; markdown: string; words: number[]; kept: number } {
   const { threads, ...rest } = draft;
   const stillOpen = stillOpenThreads(
     material,

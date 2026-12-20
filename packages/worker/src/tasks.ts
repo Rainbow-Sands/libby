@@ -576,7 +576,8 @@ export async function recap(
     input.material,
     ledger,
     campaignCompleteObject(campaignId),
-    (line) => console.log(`[recap] session ${sessionId}: ${line}`),
+    (line, level) =>
+      (level === "warn" ? console.warn : console.log)(`[recap] session ${sessionId}: ${line}`),
   );
   return {
     markdown,
