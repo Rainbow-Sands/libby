@@ -72,6 +72,13 @@ export function formatElapsed(totalSeconds: number): string {
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+// The last of `starts` (seconds since the first line, in order) that began by
+// a cited second, or -1. Citations write whole seconds, rounded down, so a
+// turn 12.6 s in counts as begun by second 12.
+export function lastStartedBy(starts: number[], seconds: number): number {
+  return starts.findLastIndex((start) => Math.floor(start) <= seconds);
+}
+
 // "3 h 42 min", or "12 min" under an hour.
 export function formatDuration(totalSeconds: number): string {
   const minutes = Math.round(Math.max(0, totalSeconds) / 60);

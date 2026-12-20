@@ -37,7 +37,7 @@ test("ledger and recap each make one structured call with the earlier session's 
       description: `Moment ${n}`,
       quote: null,
       speaker: null,
-      at: n === 1 ? "17:00" : null,
+      at: n === 1 ? "17:00" : n === 2 ? "12:34" : null,
     })),
     newFaces: [],
     rulings: [],
@@ -104,8 +104,9 @@ test("ledger and recap each make one structured call with the earlier session's 
   expect(calls[1].prompt).toContain("Alice: hello");
   expect(recap.sections.recap).toBe("The party reached **Hollowmere**.");
   expect(recap.sections.epicMoments).toHaveLength(3);
-  // Markers end in ":00": "17:00" has lost its hours, "1:23" its seconds.
+  // A two-part time has lost its hours.
   expect(recap.sections.epicMoments[0].at).toBe("0:17:00");
+  expect(recap.sections.epicMoments[1].at).toBe("0:12:34");
   expect(recap.markdown).toContain("## Where we left off\n\nAt the cellar door.");
   expect(recap.markdown).toContain("- **The Missing Keeper** (Still open): Untouched.");
 });
@@ -267,7 +268,8 @@ test("updates the world from the ledger and recap", async () => {
   );
   expect(prompt).toContain("<corrections>\n- Venn is a magister, not a magistra.\n</corrections>");
   expect(prompt).toContain('"index": 0');
-  expect(update.pages[0].newFacts[0].at).toBe("2:31:00");
+  // A two-part time has lost its hours, as in the ledger.
+  expect(update.pages[0].newFacts[0].at).toBe("0:02:31");
 });
 
 function linkPage(slug: string, name: string, references: string[] = []) {

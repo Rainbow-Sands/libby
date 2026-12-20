@@ -90,6 +90,7 @@ export function checkStages(id: string, traps: FixtureTrap[]): Stage[] {
     case "quote-speakers":
     case "quote-times":
     case "expected-quotes":
+    case "at-on-line":
       return ["ledger", "recap"];
     case "at-in-session":
       return ["ledger", "recap", "world"];

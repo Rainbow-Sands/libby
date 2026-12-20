@@ -1,7 +1,7 @@
 {
   "fixture": "starfall",
   "passed": 16,
-  "failed": 3,
+  "failed": 4,
   "skipped": 0,
   "checks": [
     {
@@ -54,6 +54,23 @@
       "status": "pass",
       "value": "119/119",
       "details": []
+    },
+    {
+      "id": "at-on-line",
+      "label": "Times name a line's second",
+      "status": "fail",
+      "value": "37/45",
+      "details": [
+        "45 of 45 times end in :00, as if rounded to the minute",
+        "ledger.events[1]: no line starts at 0:01:00",
+        "ledger.events[3]: no line starts at 0:04:00",
+        "ledger.events[5]: no line starts at 0:08:00",
+        "ledger.entities[3]: no line starts at 0:01:00",
+        "ledger.entities[14]: no line starts at 0:01:00",
+        "ledger.entities[15]: no line starts at 0:05:00",
+        "ledger.rulings[3]: no line starts at 0:04:00",
+        "recap.rulings[3]: no line starts at 0:04:00"
+      ]
     },
     {
       "id": "recap-length",

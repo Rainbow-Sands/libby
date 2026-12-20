@@ -428,8 +428,9 @@ export function checkQuotes(output: PipelineOutput, context: CheckContext): Chec
     const seconds = parseElapsed(quote.at);
     if (seconds !== null) {
       timeTotal++;
-      // Markers come once a minute, so the cited marker is the line's own
-      // minute or, for a line just after a marker, the one before it.
+      // The pipeline sets a kept quote's time from its line, so this only
+      // fails when the eval's lenient match found another line. Up to two
+      // minutes before it is allowed, as when the times were minute markers.
       if (seconds <= match.line.seconds && match.line.seconds - seconds < 120) times++;
       else {
         wrongTime.push(
@@ -495,6 +496,65 @@ export function checkExpectedQuotes(output: PipelineOutput, context: CheckContex
     all(hits, expected.length),
     ratio(hits, expected.length),
     missed,
+  );
+}
+
+// Share of the ledger's and recap's cited times (quotes aside) that must name
+// the second a line starts.
+export const TIMES_ON_LINE_SHARE = 0.9;
+// Most cited times may not end in ":00". A fixture's scenes open on whole
+// minutes, so a time rounded to the minute still names a line there now and
+// then (up to 95% of a run's times in starfall), but every one of them ends
+// in ":00", against at most about a third of exact times.
+export const TIMES_ON_MINUTE_SHARE = 0.5;
+
+// Cited times are exact: each names the second a transcript line starts, so
+// the transcript page opens on it, and they are not rounded to the minute.
+// Quotes are left out: the pipeline sets their time from the line they match
+// (quote-times).
+export function checkTimesOnLines(output: PipelineOutput, context: CheckContext): CheckResult {
+  const label = "Times name a line's second";
+  if (!output.ledger && !output.recap) return skip("at-on-line", label, "No ledger or recap");
+  const cited: { source: string; at: string }[] = [];
+  const ledger = output.ledger;
+  if (ledger) {
+    for (const key of ["events", "entities", "loot", "threads", "rulings"] as const) {
+      ledger[key].forEach((item, index) =>
+        cited.push({ source: `ledger.${key}[${index}]`, at: item.at }),
+      );
+    }
+  }
+  const recap = output.recap;
+  if (recap) {
+    for (const key of ["openThreads", "loot", "epicMoments", "rulings"] as const) {
+      recap[key].forEach((item, index) => {
+        if (item.at === null || ("quote" in item && item.quote)) return;
+        cited.push({ source: `recap.${key}[${index}]`, at: item.at });
+      });
+    }
+  }
+  if (cited.length === 0) return skip("at-on-line", label, "No times cited");
+  const starts = new Set(context.lines.map((line) => Math.floor(line.seconds)));
+  const off = cited.filter((entry) => {
+    const seconds = parseElapsed(entry.at);
+    return seconds === null || !starts.has(seconds);
+  });
+  const onMinute = cited.filter(
+    (entry) => parseElapsed(entry.at) !== null && entry.at.endsWith(":00"),
+  );
+  const good = cited.length - off.length;
+  const rounded = onMinute.length > cited.length * TIMES_ON_MINUTE_SHARE;
+  return result(
+    "at-on-line",
+    label,
+    good >= cited.length * TIMES_ON_LINE_SHARE && !rounded ? "pass" : "fail",
+    ratio(good, cited.length),
+    [
+      ...(rounded
+        ? [`${onMinute.length} of ${cited.length} times end in :00, as if rounded to the minute`]
+        : []),
+      ...off.map((entry) => `${entry.source}: no line starts at ${entry.at}`),
+    ],
   );
 }
 
@@ -829,6 +889,7 @@ export function scoreFixture(
     ...checkQuotes(output, context),
     checkExpectedQuotes(output, context),
     checkTimes(output, context),
+    checkTimesOnLines(output, context),
     checkRecapLength(output),
     checkRecapProse(output),
     checkTitle(output),

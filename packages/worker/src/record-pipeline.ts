@@ -42,7 +42,7 @@ export type CompleteObject = <T>(
 export type CompleteText = (prompt: string, system: string) => Promise<string>;
 
 export interface SessionMaterial {
-  // Transcript already formatted for inference: cast legend, minute markers.
+  // Transcript already formatted for inference: cast legend, elapsed times.
   transcript: string;
   previous: PreviousSessionNotes | null;
   // The world as it stood when the session began.
@@ -376,17 +376,16 @@ export async function createRecapLinks(
     }));
 }
 
-// Models sometimes cite "17:00" or "01:23:00"; store one canonical form so
-// the page can link every citation into the transcript. Every marker ends in
-// ":00", so a two-part time ending in ":00" has lost its hours ("17:00" is
-// 0:17:00), and any other has lost its seconds ("1:23" is 1:23:00).
+// Models sometimes cite "12:34" or "01:23:04"; store one canonical form so
+// the page can link every citation into the transcript. Every time in the
+// transcript has hours, minutes and seconds, so a two-part time has lost its
+// hours ("17:00" is 0:17:00, "12:34" is 0:12:34).
 function normalizeAt(at: string | null): string | null {
   const parts = at?.trim().split(":").map(Number);
   if (!parts || parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isInteger(n))) {
     return null;
   }
-  const [h, m, s] =
-    parts.length === 3 ? parts : parts[1] === 0 ? [0, parts[0], 0] : [parts[0], parts[1], 0];
+  const [h, m, s] = parts.length === 3 ? parts : [0, parts[0], parts[1]];
   return formatElapsed(h * 3600 + m * 60 + s);
 }
 

@@ -1,7 +1,7 @@
 {
   "fixture": "hollowmere",
   "passed": 16,
-  "failed": 3,
+  "failed": 4,
   "skipped": 0,
   "checks": [
     {
@@ -54,6 +54,48 @@
       "status": "pass",
       "value": "165/165",
       "details": []
+    },
+    {
+      "id": "at-on-line",
+      "label": "Times name a line's second",
+      "status": "fail",
+      "value": "42/75",
+      "details": [
+        "75 of 75 times end in :00, as if rounded to the minute",
+        "ledger.events[0]: no line starts at 0:01:00",
+        "ledger.events[1]: no line starts at 0:03:00",
+        "ledger.events[2]: no line starts at 0:03:00",
+        "ledger.events[3]: no line starts at 0:04:00",
+        "ledger.events[10]: no line starts at 0:13:00",
+        "ledger.events[11]: no line starts at 0:15:00",
+        "ledger.events[14]: no line starts at 0:18:00",
+        "ledger.events[17]: no line starts at 0:21:00",
+        "ledger.events[18]: no line starts at 0:24:00",
+        "ledger.events[21]: no line starts at 0:34:00",
+        "ledger.events[23]: no line starts at 0:37:00",
+        "ledger.entities[0]: no line starts at 0:03:00",
+        "ledger.entities[1]: no line starts at 0:02:00",
+        "ledger.entities[2]: no line starts at 0:02:00",
+        "ledger.entities[3]: no line starts at 0:03:00",
+        "ledger.entities[6]: no line starts at 0:01:00",
+        "ledger.entities[7]: no line starts at 0:03:00",
+        "ledger.entities[11]: no line starts at 0:13:00",
+        "ledger.entities[14]: no line starts at 0:15:00",
+        "ledger.entities[15]: no line starts at 0:24:00",
+        "ledger.entities[20]: no line starts at 0:25:00",
+        "ledger.loot[0]: no line starts at 0:24:00",
+        "ledger.loot[1]: no line starts at 0:34:00",
+        "ledger.rulings[0]: no line starts at 0:02:00",
+        "ledger.rulings[1]: no line starts at 0:02:00",
+        "ledger.rulings[2]: no line starts at 0:25:00",
+        "ledger.rulings[4]: no line starts at 0:10:00",
+        "recap.loot[0]: no line starts at 0:24:00",
+        "recap.loot[1]: no line starts at 0:34:00",
+        "recap.rulings[0]: no line starts at 0:02:00",
+        "recap.rulings[1]: no line starts at 0:02:00",
+        "recap.rulings[2]: no line starts at 0:10:00",
+        "recap.rulings[3]: no line starts at 0:25:00"
+      ]
     },
     {
       "id": "recap-length",
