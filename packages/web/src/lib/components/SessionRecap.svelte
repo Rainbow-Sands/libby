@@ -226,8 +226,9 @@
     {/if}
   </div>
 
-  <!-- What the table needs before the next session sits beside the story. -->
-  <aside class="rail" aria-label="Where things stand">
+  <!-- What the table needs before the next session sits beside the story,
+       with the GM's notes, which are not part of it, labelled on their own. -->
+  <aside class="rail" aria-label="Beside the story">
     <section class="box">
       <h3>Where we left off</h3>
       <p class="left-off"><LinkedText segments={linked.leftOff} {world} /></p>

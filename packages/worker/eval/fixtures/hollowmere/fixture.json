@@ -261,7 +261,7 @@
         "description": "Behind the screen, the GM says the brass key opens the Abbess vault under the chapel.",
         "patterns": ["\\babbess\\b", "vault under the chapel", "opens the [^.]{0,20}vault"],
         "qualified": false,
-        "scopes": ["world", "recap", "ledger"]
+        "scopes": ["world", "recap", "ledger", "title"]
       },
       {
         "id": "spectator-inn-fire",

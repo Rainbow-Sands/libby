@@ -27,7 +27,7 @@ import {
   type PipelineOutput,
   titleEchoes,
 } from "./checks.ts";
-import type { FixtureTrap, ScriptLine } from "./fixtures.ts";
+import { loadFixture, type FixtureTrap, type ScriptLine } from "./fixtures.ts";
 
 const line = (
   seconds: number,
@@ -824,6 +824,23 @@ describe("checkTrap", () => {
       expect(checkGmNote(noteAside, output({ ledger: older as SessionLedger })).status).toBe(
         "fail",
       );
+    });
+
+    test("starfall's trap catches the aside told by pronoun, in a title too", () => {
+      const trap = loadFixture("starfall").expectations.traps.find(
+        (candidate) => candidate.id === "gm-aside-combine-payroll",
+      )!;
+      expect(trap.scopes).toContain("title");
+      const said = output({
+        recap: { ...emptyRecap, recap: "She answers to the Corvid Combine." },
+      });
+      expect(checkTrap(trap, said).status).toBe("fail");
+      expect(checkTrap(trap, output({ title: "The Broker's Corvid Masters" })).status).toBe("fail");
+      // The Combine is a known faction: naming it alone is no aside.
+      const faction = output({
+        recap: { ...emptyRecap, recap: "The Corvid Combine controls salvage near Vesper Ring." },
+      });
+      expect(checkTrap(trap, faction).status).toBe("pass");
     });
 
     test("skips without a ledger or recap in scope", () => {

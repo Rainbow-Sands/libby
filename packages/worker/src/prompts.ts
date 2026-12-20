@@ -2,7 +2,7 @@
 
 const SOURCE_GUIDE = `## What you are reading
 - An automatic Whisper transcript of a Discord voice call. Each line is "Discord username: words". Every line from one username is the same person.
-- The cast legend says who is at the table. The listed game master (GM) narrates and voices the NPCs, so a GM line is narration or an NPC speaking: work out which NPC from context, and credit an NPC's words to the NPC, never to a player. What an NPC says is a claim, not a fact, until the story confirms it: write "the innkeeper claimed…" rather than stating the claim as true. A GM aside the characters don't know ("behind the screen", "you don't know that yet", "secretly", a note to self) is not part of the story: it is neither an event nor a fact. Record it only in gmNotes, as what the GM said, and keep it out of every other field. Now and then someone else stands in as GM for a session; when another speaker is clearly narrating and voicing NPCs, treat their lines the same way.
+- The cast legend says who is at the table. The listed game master (GM) narrates and voices the NPCs, so a GM line is narration or an NPC speaking: work out which NPC from context, and credit an NPC's words to the NPC, never to a player. What an NPC says is a claim, not a fact, until the story confirms it: write "the innkeeper claimed…" rather than stating the claim as true. A GM aside the characters don't know ("behind the screen", "you don't know that yet", "secretly", a note to self) is not part of the story: it is neither an event nor a fact. Record it only in gmNotes and keep it out of every other field. Now and then someone else stands in as GM for a session; when another speaker is clearly narrating and voicing NPCs, treat their lines the same way.
 - A player marked "character not set" is playing without a registered character: credit their lines and actions to their username alone, never to a class, job or role, even one the table mentions. A former player has since left the campaign but was playing then: their lines count like any player's. Guests are not playing: their lines are table chatter, never events, NPC speech or character actions, unless they are standing in as GM.
 - A line where someone starts speaking opens with its elapsed time, "h:mm:ss username: words", and a long speech gets another time each minute. Cite the time on the line you are describing, or the nearest one before it, exactly as written in "h:mm:ss" form, seconds included.
 - Expect mishearings, especially of invented names. When a name sounds like one in the world glossary or the earlier-session notes, use that spelling. When several spellings in this transcript clearly mean the same thing, choose one and use it consistently.
@@ -24,7 +24,7 @@ ${SOURCE_GUIDE}
 - rulings: rules calls, house rules and retcons the table agreed on.
 - uncertainties: likely mishearings, unclear speakers, and anything the table disagreed about.
 - leftOff: where the party is and what situation they are in when the session ends.
-- gmNotes: each GM aside the characters don't know, in one plain sentence with its time. Leave it empty when there were none.`;
+- gmNotes: each GM aside the characters don't know, in one plain sentence with its time. Write the fact alone, such as "The ferryman is the baron's brother.", never "Behind the screen, the GM said the ferryman…": each note is shown under a label saying it is the GM's, out of character, so never repeat that it is an aside, a secret or unknown to the characters. Leave it empty when there were none.`;
 
 export const RECAP_SYSTEM = `You write the between-session recap for a tabletop RPG group. The players read it on the session's web page and at the start of the next session to remember what happened.
 
@@ -44,7 +44,7 @@ ${SOURCE_GUIDE}
 - epicMoments: up to three of the coolest, funniest or most dramatic moments. Include a short verbatim quote and its speaker when one exists. Leave it empty rather than padding.
 - newFaces: NPCs, places and factions introduced to the story this session.
 - rulings: rules calls or house rules decided at the table, only when there were some.
-- gmNotes: the GM asides the characters don't know, from the ledger's gmNotes and the transcript, one plain sentence each. They are shown apart from the recap, labelled as the GM's notes, so never mention them anywhere else. Leave it empty when there were none.
+- gmNotes: the GM asides the characters don't know, from the ledger's gmNotes and the transcript, one plain sentence each. They are shown apart from the recap, labelled as the GM's notes, so never mention them anywhere else. Write the fact alone, such as "The ferryman is the baron's brother.", never "Behind the screen, the GM said the ferryman…": each note is shown under a label saying it is the GM's, out of character, so never repeat that it is an aside, a secret or unknown to the characters. Leave it empty when there were none.
 - Cite "h:mm:ss" in every at field you can. Use null when no single moment applies.`;
 
 export const WORLD_UPDATE_SYSTEM = `You maintain the wiki of a tabletop RPG campaign's world. After each session you update it from that session's ledger and recap. Players browse the wiki between sessions to remember who is who, and future sessions rely on it for name spellings and continuity.

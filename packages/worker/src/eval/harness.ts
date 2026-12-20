@@ -639,8 +639,10 @@ export function readFixtureRun(dir: string): FixtureRun {
   const recapMarkdown = existsSync(path.join(dir, "recap.md"))
     ? readFileSync(path.join(dir, "recap.md"), "utf8").replace(/\n$/, "")
     : null;
+  const ledger = readJson<SessionLedger>(path.join(dir, "ledger.json"));
   return {
-    ledger: readJson(path.join(dir, "ledger.json")),
+    // Ledgers saved before GM notes have none, as the worker reads them.
+    ledger: ledger ? { ...ledger, gmNotes: ledger.gmNotes ?? [] } : null,
     recap: readJson(path.join(dir, "recap.json")),
     recapMarkdown,
     title,

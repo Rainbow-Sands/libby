@@ -11,8 +11,13 @@ describe("claims and GM asides", () => {
     );
     expect(prompt).toContain("A GM aside the characters don't know");
     expect(prompt).toContain('"behind the screen"');
+    expect(prompt).toContain("Record it only in gmNotes and keep it out of every other field.");
+    // The note is shown under its label, so its text is the fact alone.
     expect(prompt).toContain(
-      "Record it only in gmNotes, as what the GM said, and keep it out of every other field.",
+      'Write the fact alone, such as "The ferryman is the baron\'s brother."',
+    );
+    expect(prompt).toContain(
+      "never repeat that it is an aside, a secret or unknown to the characters",
     );
     expect(prompt).not.toContain("leave it out of every field");
     expect(prompt).toMatch(/^- gmNotes: /m);

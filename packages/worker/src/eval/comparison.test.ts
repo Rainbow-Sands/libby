@@ -100,7 +100,7 @@ test("a pinned comparison lists and counts only the checks the called stages fee
   };
   const output = renderComparison(copyBaseline(pin), copyBaseline(pin));
   expect(output).toContain("Only checks that read a stage both runs called (title) are listed.");
-  expect(output).toMatch(/### hollowmere: .* of 5 listed checks passed per run/);
+  expect(output).toMatch(/### hollowmere: .* of 6 listed checks passed per run/);
   expect(output).not.toContain("Quote speakers");
   expect(output).toContain("| Misheard spellings not used | 3/3 | 3/3 | 1.00 | partly copied |");
 });

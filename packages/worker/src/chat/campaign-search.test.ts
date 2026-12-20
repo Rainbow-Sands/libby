@@ -147,6 +147,41 @@ describe("searchSession", () => {
   });
 });
 
+describe("searchSession: GM notes", () => {
+  const noted = searchableSession(
+    session(3, "Do Not Trust the Keeper"),
+    {
+      ledger: {
+        ...EMPTY_LEDGER,
+        events: [{ at: "0:24:30", summary: "A brass key fell from the last silt wight." }],
+        gmNotes: [
+          { text: "The brass key opens the Abbess vault under the chapel.", at: "0:25:14" },
+        ],
+      },
+      detailedRecord: null,
+      transcript: null,
+    },
+    CAST,
+  );
+
+  it("finds a GM note by its own words, labelled as out of character", () => {
+    expect(searchSession(noted, "vault").notes).toEqual([
+      expect.objectContaining({
+        seconds: 1514,
+        text: "GM's note (said out of character; the characters don't know this): The brass key opens the Abbess vault under the chapel.",
+      }),
+    ]);
+    expect(searchSession(noted, "brass key").notes.map((hit) => hit.text)).toEqual([
+      "Event: A brass key fell from the last silt wight.",
+      expect.stringMatching(/^GM's note \(said out of character/),
+    ]);
+  });
+
+  it("doesn't match a GM note by its label", () => {
+    expect(searchSession(noted, "character").notes).toEqual([]);
+  });
+});
+
 describe("searchSession: ranking notes", () => {
   it("puts entries named after the term ahead of ones that only mention it", () => {
     const named = searchableSession(

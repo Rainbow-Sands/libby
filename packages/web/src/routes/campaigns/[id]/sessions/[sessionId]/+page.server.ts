@@ -25,6 +25,7 @@ import {
   listSpellingFixes,
   openProposedRenames,
   SessionDeletionError,
+  withoutGmNotes,
 } from "@rainbot/db";
 import {
   requestFailedTranscriptionRetry,
@@ -43,7 +44,8 @@ import type { Actions, PageServerLoad } from "./$types";
 function recapExcerpt(recap: string | null): string {
   if (!recap) return "A tabletop adventure recorded and remembered by Libby.";
 
-  const plainText = recap
+  // A link preview tells the story only, never the GM's notes.
+  const plainText = withoutGmNotes(recap)
     .replace(/\[([^\]]+)]\([^)]+\)/g, "$1")
     .replace(/[*_~`>#-]/g, " ")
     .replace(/\s+/g, " ")

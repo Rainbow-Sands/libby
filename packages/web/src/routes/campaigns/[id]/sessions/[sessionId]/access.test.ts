@@ -177,6 +177,18 @@ describe("session page", () => {
     });
   });
 
+  it("leaves the GM's notes out of the link preview", async () => {
+    session.current = sessionRow({
+      recap:
+        "The party found the drowned index.\n\n## GM's notes\n\nSaid out of character at the table. The characters don't know this yet.\n\n- The index is a mimic.",
+    });
+    const data = ((await call(page.load, null)) as { value: Record<string, unknown> }).value;
+    expect(data.preview).toEqual({
+      title: "Into the stacks",
+      description: "The party found the drowned index.",
+    });
+  });
+
   it.each([DM, PLAYER, ADMIN])("shows %s the whole session", async (user) => {
     const result = await call(page.load, user);
     const data = (result as { value: Record<string, unknown> }).value;

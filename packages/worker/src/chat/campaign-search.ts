@@ -166,6 +166,17 @@ function ledgerHits(
   }
   for (const ruling of ledger.rulings) add(ruling.at, `Ruling: ${ruling.ruling}`);
   add(null, `Where they left off: ${ledger.leftOff}`);
+  // An aside the characters don't know, found by its own words and labelled
+  // on every hit, so it is never read as part of the story.
+  for (const note of ledger.gmNotes) {
+    if (matching(note.text)) {
+      hits.push({
+        seconds: parseElapsed(note.at),
+        text: `GM's note (said out of character; the characters don't know this): ${note.text}`,
+        named: false,
+      });
+    }
+  }
   return hits
     .toSorted(
       (a, b) =>

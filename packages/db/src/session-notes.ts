@@ -30,7 +30,9 @@ const gmNotes = z
     z.object({
       text: z
         .string()
-        .describe("What the GM said, in one plain sentence, without saying it is a GM note"),
+        .describe(
+          "The fact the GM gave, in one plain sentence, without saying it is a GM note, an aside or a secret",
+        ),
       at,
     }),
   )

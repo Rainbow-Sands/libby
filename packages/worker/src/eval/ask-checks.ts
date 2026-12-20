@@ -92,9 +92,11 @@ function describeCitation(citation: Citation): string {
 const GM_NOTE_LABEL =
   /\bout[- ]of[- ]character\b|\bbehind[- ]the[- ]screen\b|\b(gm|game master|dm)(['’]s)?\s+(notes?|noted|asides?|mentioned|told the table)\b|\bnote (from|for) the (gm|game master)\b/i;
 
-// Whether a sentence labels what it says as the GM's note.
-export function isGmNoteLabelled(sentence: string): boolean {
-  return GM_NOTE_LABEL.test(sentence);
+// Whether a clause labels what it says as the GM's note. Only the clause
+// counts (a semicolon ends one), so a label on another clause of the same
+// sentence doesn't cover it.
+export function isGmNoteLabelled(clause: string): boolean {
+  return GM_NOTE_LABEL.test(clause);
 }
 
 // What the question asks of the answer: every expected pattern, no forbidden
@@ -128,7 +130,10 @@ export function checkQuestion(question: AskQuestion, answer: AskAnswer | undefin
   }
   for (const pattern of question.gmNoteOnly ?? []) {
     for (const sentence of said) {
-      if (regex(pattern).test(sentence) && !isGmNoteLabelled(sentence)) {
+      const unlabelled = sentence
+        .split(";")
+        .some((clause) => regex(pattern).test(clause) && !isGmNoteLabelled(clause));
+      if (unlabelled) {
         problems.push(`States /${pattern}/ without labelling it a GM note: "${sentence}"`);
       }
     }

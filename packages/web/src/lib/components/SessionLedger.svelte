@@ -187,8 +187,7 @@
       </section>
     {/if}
 
-    <!-- Ledgers written before GM notes have none. -->
-    <GmNotes notes={ledger.gmNotes ?? []} />
+    <GmNotes notes={ledger.gmNotes} />
 
     {#if ledger.uncertainties.length}
       <section class="box misheard">
