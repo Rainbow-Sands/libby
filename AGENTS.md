@@ -106,7 +106,7 @@ One **root `.env`** holds all dev variables. Dev scripts load it with
 `node --env-file=../../.env`; the web app's `vite.config.ts` and drizzle config
 call `loadEnvFile` on it. Each service asserts its own required vars at import
 time (see each package's `env.ts` / `lib/server/env.ts`) — follow that pattern
-when adding a variable. The full table is in `README.md`.
+when adding a variable. The full table is in `docs/deployment.md`.
 
 ## Deployment
 
@@ -116,7 +116,7 @@ runs Drizzle and pg-boss migrations before application services start. External
 dependencies: PostgreSQL, S3-compatible object storage, whisper.cpp server, an optional
 local/cloud language model provider, and ffmpeg (in the discord and worker images).
 Speaker detection for single-microphone uploads is another AI job, served by
-the admin's provider (audio.cpp, usually behind llama-swap); see `README.md`.
+the admin's provider (audio.cpp, usually behind llama-swap); see `docs/ai-providers.md`.
 
 ## Cross-cutting conventions
 

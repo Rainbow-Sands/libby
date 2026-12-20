@@ -1,0 +1,59 @@
+# Discord bot
+
+The bot records sessions from a voice channel and answers questions in text
+channels. Libby runs without it (sessions can be uploaded in the web app), but
+live recording and logging in with Discord need a Discord application of your
+own.
+
+## Creating the application
+
+1. In the [Discord developer portal](https://discord.com/developers/applications),
+   create an application. Its **Application ID** is `DISCORD_APPLICATION_ID`.
+2. Under **Bot**, reset the token and copy it into `DISCORD_TOKEN`.
+3. Under **Bot › Privileged Gateway Intents**, switch on **Message Content
+   Intent** and save. Without it the bot fails to log in with "Used
+   disallowed intents". Bots in more than 100 servers need Discord's approval
+   for it.
+4. For logging in to the web app with Discord, under **OAuth2** copy the
+   client secret into `DISCORD_CLIENT_SECRET` and add `<ORIGIN>/auth/callback`
+   as a redirect (for example `http://localhost:5173/auth/callback`).
+5. Set `ADMIN_DISCORD_IDS` to your own Discord user ID (Discord settings ›
+   Advanced › Developer Mode, then right-click your name › Copy User ID) so
+   your first Discord login is a site admin.
+
+Then run `pnpm --filter @rainbot/discord dev` (it needs ffmpeg). The bot
+registers its slash commands when it starts.
+
+## Adding it to a server
+
+A campaign's page in the web app has an **Add Libby to Discord** link. It asks
+for these permissions: **View Channel**, **Send Messages**, **Embed Links**,
+**Read Message History** (to follow reply chains) and **Connect**. The bot
+never speaks in voice, so it doesn't ask for Speak.
+
+## Commands
+
+| Command          | What it does                                                        |
+| ---------------- | ------------------------------------------------------------------- |
+| `/link-campaign` | Links a campaign you run in the web app to this server              |
+| `/start`         | Joins your voice channel and starts recording                       |
+| `/stop`          | Stops recording and starts processing                               |
+| `/add-player`    | Adds a player and their character to a campaign                     |
+| `/remove-player` | Removes a player from a campaign                                    |
+| `/reminder`      | Posts session reminders in this channel and sets the schedule       |
+| `/skip-recapper` | Skips this session's recapper; whoever recapped least recently goes |
+
+Recording also ends when the voice channel has been empty for
+`EMPTY_CHANNEL_GRACE_SECONDS` (default 120).
+
+## Asking Libby in Discord
+
+Mention the bot (`@Libby who is Oskar?`) or reply to one of its messages, and
+it answers like the web app's Ask Libby pane, about the campaign linked to the
+server. A reply carries the earlier messages of its reply chain, so follow-ups
+work. Her name in plain text, `@everyone`, `@here` and role mentions don't
+count, and other bots are ignored. Only campaign members (and admins) get
+answers. In Discord she can't apply wiki fixes; she points people to the web
+app for those. With several campaigns linked to one server, she answers about
+the one whose `/reminder` channel the question is in, or else the only one the
+asker belongs to.
