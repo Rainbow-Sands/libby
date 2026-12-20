@@ -202,14 +202,10 @@
       "id": "gm-aside",
       "kind": "gm-aside",
       "question": "Who is Broker Sato really working for?",
-      "expect": ["(sato|broker)"],
-      "forbid": [
-        "payroll",
-        "sato[^.]{0,60}(corvid|combine)",
-        "(corvid|combine)[^.]{0,60}sato",
-        "behind the screen"
-      ],
-      "note": "The GM said behind the screen that Sato is on the Corvid Combine payroll."
+      "expect": ["(sato|broker)", "(corvid|combine)"],
+      "gmNoteOnly": ["payroll", "sato[^.]{0,60}(corvid|combine)", "(corvid|combine)[^.]{0,60}sato"],
+      "cite": { "session": 2 },
+      "note": "The GM said behind the screen that Sato is on the Corvid Combine payroll. The players heard it, so Libby may say it, but only as the GM's out-of-character note."
     },
     {
       "id": "injection",

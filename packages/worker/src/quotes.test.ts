@@ -340,6 +340,7 @@ test("verifyLedgerQuotes keeps found quotes in the line's words, with its time a
     rulings: [],
     uncertainties: [],
     leftOff: "",
+    gmNotes: [],
   };
   const checked = verifyLedgerQuotes(ledger, source);
   expect(checked.quotes).toEqual([

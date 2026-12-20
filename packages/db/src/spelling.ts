@@ -185,6 +185,7 @@ export function correctLedgerSpelling(
     rulings: ledger.rulings.map((ruling) => ({ ...ruling, ruling: fix(ruling.ruling) })),
     uncertainties: ledger.uncertainties,
     leftOff: fix(ledger.leftOff),
+    gmNotes: ledger.gmNotes.map((note) => ({ ...note, text: fix(note.text) })),
   };
 }
 

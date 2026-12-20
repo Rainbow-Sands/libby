@@ -46,6 +46,7 @@ const EMPTY_LEDGER: SessionLedger = {
   rulings: [],
   uncertainties: [],
   leftOff: "At the inn.",
+  gmNotes: [],
 };
 
 const first = searchableSession(

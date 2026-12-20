@@ -6,6 +6,7 @@ import {
   recapDraftSchema,
   recapLinksSchema,
   renderRecapMarkdown,
+  withoutGmNotes,
   sessionLedgerSchema,
   summaryLine,
   worldUpdateSchema,
@@ -389,13 +390,14 @@ function finishRecap(
 }
 
 // earlierTitles: the campaign's most recent earlier session titles, newest
-// first, so the model can avoid repeating one.
+// first, so the model can avoid repeating one. The GM's notes are left out:
+// a title is part of the story.
 export function titlePrompt(recapMarkdown: string, earlierTitles: string[]): string {
   return [
     ...(earlierTitles.length
       ? [tagged("earlier_titles", earlierTitles.map((title) => `- ${title}`).join("\n"))]
       : []),
-    tagged("recap", recapMarkdown),
+    tagged("recap", withoutGmNotes(recapMarkdown)),
   ].join("\n\n");
 }
 
@@ -418,6 +420,13 @@ export interface WorldMaterial {
   speakers: TableSpeaker[];
   ledger: SessionLedger;
   recap: RecapSections | null;
+}
+
+// The world holds what the characters know, so GM notes never reach the
+// world update.
+function withoutLedgerGmNotes(ledger: SessionLedger): Omit<SessionLedger, "gmNotes"> {
+  const { gmNotes: _gmNotes, ...rest } = ledger;
+  return rest;
 }
 
 export async function createWorldUpdate(
@@ -447,7 +456,7 @@ export async function createWorldUpdate(
     tagged("world", formatWorldPages(material.world)),
     ...correctionsBlock(material.corrections),
     tagged("cast", cast.join("\n")),
-    tagged("ledger", JSON.stringify(material.ledger, null, 2)),
+    tagged("ledger", JSON.stringify(withoutLedgerGmNotes(material.ledger), null, 2)),
     tagged("recap", recap),
   ].join("\n\n");
   const update = await completeObject(
@@ -550,6 +559,7 @@ function normalizeLedger(ledger: SessionLedger): SessionLedger {
     threads: times(ledger.threads),
     quotes: times(ledger.quotes),
     rulings: times(ledger.rulings),
+    gmNotes: times(ledger.gmNotes),
   };
 }
 
@@ -561,5 +571,9 @@ function normalizeRecap(sections: RecapSections): RecapSections {
     loot: sections.loot.map((item) => ({ ...item, at: normalizeAt(item.at) })),
     epicMoments: sections.epicMoments.slice(0, 3).map((m) => ({ ...m, at: normalizeAt(m.at) })),
     rulings: sections.rulings.map((ruling) => ({ ...ruling, at: normalizeAt(ruling.at) })),
+    gmNotes: (sections.gmNotes ?? []).map((note) => ({
+      ...note,
+      at: normalizeAt(note.at) ?? note.at,
+    })),
   };
 }

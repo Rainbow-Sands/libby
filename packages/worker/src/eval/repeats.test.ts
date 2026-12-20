@@ -112,6 +112,17 @@ test("checkStages maps checks and trap scopes onto stages", () => {
   expect(checkStages("link-precision", traps)).toEqual(["links"]);
   expect(checkStages("quote-speakers", traps)).toEqual(["ledger", "recap"]);
   expect(checkStages("pipeline", traps)).toHaveLength(5);
+  const aside: FixtureTrap = {
+    ...traps[0]!,
+    id: "a",
+    kind: "gm-aside",
+    scopes: ["world", "recap"],
+  };
+  expect(checkStages("gm-note:a", [aside])).toEqual(["recap"]);
+  expect(checkStages("gm-note:a", [{ ...aside, scopes: ["ledger", "recap"] }])).toEqual([
+    "ledger",
+    "recap",
+  ]);
 });
 
 test("smallestFlaggable gives the closest split compare can flag", () => {

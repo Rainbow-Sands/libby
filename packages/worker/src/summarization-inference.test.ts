@@ -45,6 +45,7 @@ test("ledger and recap each make one structured call with the earlier session's 
     rulings: [],
     uncertainties: [],
     leftOff: "At the cellar door.",
+    gmNotes: [],
   };
   const sections: RecapSections = {
     recap: `# Recap\n${paragraph(150, "The party reached **Hollowmere**.")}`,
@@ -147,6 +148,7 @@ test("open threads come from the world's quests once it has some", async () => {
       rulings: [],
       uncertainties: [],
       leftOff: "",
+      gmNotes: [],
     };
     return empty as T;
   };
@@ -257,6 +259,7 @@ test("updates the world from the ledger and recap", async () => {
         rulings: [],
         uncertainties: [],
         leftOff: "At the abbey.",
+        gmNotes: [],
       },
       recap: {
         recap: "They sailed.",
@@ -429,6 +432,7 @@ test("ledger and recap quotes are checked against the transcript when there is o
     rulings: [],
     uncertainties: [],
     leftOff: "",
+    gmNotes: [],
   };
   const sections: RecapDraft = {
     recap: paragraph(150, "They rode."),

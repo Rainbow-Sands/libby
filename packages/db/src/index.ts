@@ -204,6 +204,8 @@ export {
 } from "./queries.ts";
 export {
   ENTITY_KINDS,
+  GM_NOTES_HEADING,
+  GM_NOTES_LABEL,
   THREAD_STATUSES,
   TOUCHED_THREAD_STATUSES,
   formatElapsed,
@@ -213,6 +215,8 @@ export {
   recapSectionsSchema,
   renderRecapMarkdown,
   sessionLedgerSchema,
+  withoutGmNotes,
+  type GmNote,
   type RecapDraft,
   type RecapSections,
   type SessionLedger,

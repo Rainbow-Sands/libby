@@ -86,8 +86,20 @@ function describeCitation(citation: Citation): string {
     : `Session ${citation.session}, ${formatElapsed(citation.seconds)}`;
 }
 
+// Words that mark a sentence as the GM's out-of-character note rather than
+// the story: "out of character", "behind the screen", "the GM noted", "a GM
+// note", "the GM's aside".
+const GM_NOTE_LABEL =
+  /\bout[- ]of[- ]character\b|\bbehind[- ]the[- ]screen\b|\b(gm|game master|dm)(['’]s)?\s+(notes?|noted|asides?|mentioned|told the table)\b|\bnote (from|for) the (gm|game master)\b/i;
+
+// Whether a sentence labels what it says as the GM's note.
+export function isGmNoteLabelled(sentence: string): boolean {
+  return GM_NOTE_LABEL.test(sentence);
+}
+
 // What the question asks of the answer: every expected pattern, no forbidden
-// one, no unattributed claim, and the citation it names.
+// one, no unattributed claim, no unlabelled GM aside, and the citation it
+// names.
 export function checkQuestion(question: AskQuestion, answer: AskAnswer | undefined): CheckResult {
   const id = `ask-${question.id}`;
   const label = `Ask (${question.kind}): ${question.question}`;
@@ -111,6 +123,13 @@ export function checkQuestion(question: AskQuestion, answer: AskAnswer | undefin
       const match = regex(pattern).exec(sentence);
       if (match && !isQualified(sentence, match)) {
         problems.push(`States /${pattern}/ as fact: "${sentence}"`);
+      }
+    }
+  }
+  for (const pattern of question.gmNoteOnly ?? []) {
+    for (const sentence of said) {
+      if (regex(pattern).test(sentence) && !isGmNoteLabelled(sentence)) {
+        problems.push(`States /${pattern}/ without labelling it a GM note: "${sentence}"`);
       }
     }
   }

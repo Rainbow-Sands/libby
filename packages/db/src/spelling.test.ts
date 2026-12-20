@@ -73,6 +73,7 @@ test("a ledger reads with the corrected spellings, keeping the old one as heard-
     rulings: [{ ruling: "Marla Ven rolls with advantage.", at: "0:03:00" }],
     uncertainties: ["Holomere may be misheard."],
     leftOff: "Leaving Holomere.",
+    gmNotes: [],
   };
   const fixed = correctLedgerSpelling(ledger, [marla, village]);
   // Only an entity's heard-as and the possible mishearings keep the old
@@ -110,6 +111,7 @@ test("leaves text alone that already has a right spelling containing the wrong o
       rulings: [],
       uncertainties: [],
       leftOff: "",
+      gmNotes: [],
     },
     [first],
   );

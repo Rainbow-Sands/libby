@@ -48,6 +48,7 @@ const ledger: SessionLedger = {
   rulings: [],
   uncertainties: [],
   leftOff: "At the cellar door.",
+  gmNotes: [],
 };
 
 function target(): ResolvedAiModel {
