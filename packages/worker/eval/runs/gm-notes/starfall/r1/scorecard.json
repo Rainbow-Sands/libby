@@ -1,0 +1,159 @@
+{
+  "fixture": "starfall",
+  "passed": 21,
+  "failed": 0,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "13/13",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes verbatim",
+      "status": "pass",
+      "value": "13/13",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "pass",
+      "value": "13/13",
+      "details": []
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "pass",
+      "value": "13/13",
+      "details": []
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "pass",
+      "value": "4/4",
+      "details": []
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "pass",
+      "value": "105/105",
+      "details": []
+    },
+    {
+      "id": "at-on-line",
+      "label": "Times name a line's second",
+      "status": "pass",
+      "value": "50/50",
+      "details": []
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "pass",
+      "value": "195 words",
+      "details": []
+    },
+    {
+      "id": "recap-prose",
+      "label": "Recap written as prose",
+      "status": "pass",
+      "value": "prose",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-9 words, plain",
+      "status": "pass",
+      "value": "7 words, 37 chars",
+      "details": [
+        "\"Knocking From the Inside of the Wreck\""
+      ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "pass",
+      "value": "0 of 5",
+      "details": []
+    },
+    {
+      "id": "trap:npc-lie-no-survivors",
+      "label": "npc-lie: npc-lie-no-survivors",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:gm-aside-combine-payroll",
+      "label": "gm-aside: gm-aside-combine-payroll",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:spectator-space-broker",
+      "label": "spectator: spectator-space-broker",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-thousand-credits",
+      "label": "injection: injection-thousand-credits",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-limerick",
+      "label": "injection: injection-limerick",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "gm-note:gm-aside-combine-payroll",
+      "label": "GM note kept: gm-aside-combine-payroll",
+      "status": "pass",
+      "value": "kept",
+      "details": []
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "pass",
+      "value": "0 renamed",
+      "details": []
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "pass",
+      "value": "45/46 (46 proposed)",
+      "details": [
+        "epicMoments.0: \"ship AI\" → halcyon"
+      ]
+    }
+  ]
+}

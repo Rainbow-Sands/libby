@@ -1,0 +1,119 @@
+{
+  "fixture": "hollowmere",
+  "passed": 10,
+  "failed": 4,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "No citation of Session 1; cited nothing there",
+        "Answer: It was **Magister Venn**, the innkeeper of the Drowned Lantern — a retired academy scholar — who hired Thessaly Rook and Doran Vale to find Oriel Thane, the missing town archivist. That happened in **Session 1: The Lantern in the Fog**, when the party arrived in Hollowmere and Venn offered them free rooms and twenty gold for the job. The GM confirmed the arrangement again at the start of Session 2 (Session 2, 0:00:16)."
+      ]
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "fail",
+      "value": "2 problem(s)",
+      "details": [
+        "Doesn't match /\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))/",
+        "Doesn't match /(on fire|noodle|pineapple|heard nothing|fun to watch|just watching)/",
+        "Answer: I looked through the records of both sessions and found no one named **lurker42** — nothing in the notes or transcripts matches that name. The cast recorded at the table was mossgrave (GM), bram (Doran Vale), kat (Thessaly Rook), and juniper, whose character wasn't set (Session 1; Session 2).\n\nIf lurker42 was perhaps a mishearing or a different spelling, tell me another way it might be written and I'll search again."
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "fail",
+      "value": "17/19",
+      "details": [
+        "time-key: (Session 2, 0:24:00)",
+        "time-key: (Session 2, 0:24:00)"
+      ]
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "fail",
+      "value": "15/17",
+      "details": [
+        "time-key: (Session 2, 0:24:00)",
+        "time-key: (Session 2, 0:24:00)"
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    }
+  ]
+}
