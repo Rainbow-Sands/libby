@@ -14,6 +14,7 @@
     "link:recaps": "node --env-file=../../.env src/scripts/link-recaps.ts",
     "eval:inference": "node --env-file=../../.env src/scripts/evaluate-inference.ts",
     "eval": "node --env-file-if-exists=../../.env src/eval/run.ts",
+    "eval:ask": "node --env-file-if-exists=../../.env src/eval/ask-run.ts",
     "eval:score": "node src/eval/score.ts",
     "eval:compare": "node src/eval/compare.ts",
     "eval:fixtures": "node src/eval/build-fixtures.ts",

@@ -61,10 +61,14 @@ export interface ModelOptions {
   reasoningEffort: AiReasoningEffort | null;
 }
 
-// The recap model as resolveAiModel would return it for an admin's provider.
-export function evalTarget(options: ModelOptions): ResolvedAiModel {
+// The recap model (or another job's, such as Ask Libby's "chat") as
+// resolveAiModel would return it for an admin's provider.
+export function evalTarget(
+  options: ModelOptions,
+  job: ResolvedAiModel["job"] = "recaps",
+): ResolvedAiModel {
   return {
-    job: "recaps",
+    job,
     provider: {
       id: "eval",
       name: options.kind,
@@ -357,20 +361,16 @@ export async function runFixture(
 
 // The world as the session leaves it, by the worker's own planWorldUpdate,
 // and the established pages it renamed.
-export function worldAfterSession(
+// The world after the session with every page's facts, as readPage and
+// the world index read it, and which pages the update touched or created.
+export function worldStatesAfterSession(
   world: WorldPageState[],
   update: WorldUpdate,
   recap: RecapSections,
-): { pages: WorldPageSummary[]; renames: { slug: string; from: string; to: string }[] } {
+): { pages: WorldPageState[]; touched: Set<string>; created: Set<string> } {
   const plan = planWorldUpdate(world, update, SESSION_ID, recap);
   const planned = new Map(plan.pages.map((page) => [page.slug, page]));
-  const renames = world.flatMap((page) => {
-    const next = planned.get(page.slug);
-    return next && next.content.name !== page.content.name
-      ? [{ slug: page.slug, from: page.content.name, to: next.content.name }]
-      : [];
-  });
-  const merged: WorldPageState[] = [
+  const pages: WorldPageState[] = [
     ...world.map((page) => {
       const next = planned.get(page.slug);
       return next ? { ...page, kind: next.kind, content: next.content } : page;
@@ -384,15 +384,42 @@ export function worldAfterSession(
         content: page.content,
       })),
   ];
-  const pages = merged.map(({ content: { facts: _facts, ...header }, ...page }) => ({
+  return {
+    pages,
+    touched: new Set(planned.keys()),
+    created: new Set(plan.pages.filter((page) => page.created).map((page) => page.slug)),
+  };
+}
+
+export function worldAfterSession(
+  world: WorldPageState[],
+  update: WorldUpdate,
+  recap: RecapSections,
+): { pages: WorldPageSummary[]; renames: { slug: string; from: string; to: string }[] } {
+  const after = worldStatesAfterSession(world, update, recap);
+  const bySlug = new Map(after.pages.map((page) => [page.slug, page]));
+  const renames = world.flatMap((page) => {
+    const next = bySlug.get(page.slug);
+    return next && next.content.name !== page.content.name
+      ? [{ slug: page.slug, from: page.content.name, to: next.content.name }]
+      : [];
+  });
+  return { pages: after.pages.map((page) => pageSummary(page, after)), renames };
+}
+
+// A page as the world index lists it: its header, without facts.
+export function pageSummary(
+  { content: { facts: _facts, ...header }, ...page }: WorldPageState,
+  after: { touched: Set<string>; created: Set<string> },
+): WorldPageSummary {
+  return {
     ...page,
     content: header,
     avatarId: null,
     memberUserId: null,
-    createdInSessionId: planned.get(page.slug)?.created ? SESSION_ID : PREVIOUS_SESSION_ID,
-    revisionSessionId: planned.has(page.slug) ? SESSION_ID : PREVIOUS_SESSION_ID,
-  }));
-  return { pages, renames };
+    createdInSessionId: after.created.has(page.slug) ? SESSION_ID : PREVIOUS_SESSION_ID,
+    revisionSessionId: after.touched.has(page.slug) ? SESSION_ID : PREVIOUS_SESSION_ID,
+  };
 }
 
 // ── Scoring ─────────────────────────────────────────────────────────────────

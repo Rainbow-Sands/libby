@@ -6,7 +6,8 @@ runs the worker's own prompt assembly and inference code
 synthetic sessions, with the database replaced by fixture files, then scores
 the output with checks that need no model.
 
-Ask Libby (the web chat) is not covered.
+Ask Libby (the web chat) has its own eval, `eval:ask`, over a saved run's
+outputs: see [Ask Libby](#ask-libby).
 
 ## Running
 
@@ -331,3 +332,67 @@ pnpm --filter @rainbot/worker eval --kind openai-compatible \
 
 The fixture's prompts are about 62,000 tokens (ledger) and 62,000 plus the
 ledger's JSON (recap), which the model's context must hold with the output.
+
+## Ask Libby
+
+`eval:ask` puts each fixture's questions (`ask` in `fixture.json`) to Ask
+Libby: the web pane's own system prompt, model settings (the "chat" job's,
+which leaves temperature at the provider's default) and read tools
+(`src/chat/campaign-chat.ts`), for someone on the campaign's home page. It
+calls no recap stage. What she reads comes from a saved recap run
+(`--from`, repeat `--from-repeat`, default 1) and the fixture
+(`src/eval/ask-material.ts`), so no database is needed:
+
+- Session 1 is the fixture's previous session, with only its recap (no
+  ledger or transcript). Session 2 is the fixture's session, with its
+  transcript and the run's ledger, recap and title.
+- The world index and `readPage` read the world after the run's world
+  update, facts and all. `readPage` is the one tool replaced, since the real
+  one reads page history from the database. `proposeChanges` answers that
+  nothing can be proposed; no question asks for a fix.
+- The cast is the fixture's members, so the GM is in it.
+
+Each question is asked in a fresh conversation, one call at a time,
+`--repeat` times (default 3). The request timeout defaults to 30 minutes
+(`--timeout`, as `AI_CHAT_TIMEOUT_SECONDS`) rather than the pane's five,
+since the eval's model is often shared, and a busy, failing, slow or
+unreachable server is waited for and asked again (`--retries`, default 2).
+
+```sh
+pnpm --filter @rainbot/worker eval:ask --kind openai-compatible \
+  --base-url http://localhost:9292/v1 --model qwen4-35b-a3b \
+  --from eval/runs/baseline --name my-chat-change
+pnpm --filter @rainbot/worker eval:compare eval/runs/ask-baseline eval/runs/my-chat-change
+```
+
+`eval:score` and `eval:compare` read an Ask Libby run (`"kind": "ask"` in its
+`run.json`) as they read a recap run, and compare refuses one of each. Each
+repeat's `answers.json` holds every answer with the tool calls the model made
+and what each returned (cut to 1,500 characters), so a wrong answer can be
+traced to a search that found nothing or a ledger time that was off.
+`eval/runs/ask-baseline` is the committed three-repeat run of `main`'s chat
+prompt over `eval/runs/baseline` r1. Compare a chat prompt change against it
+with the same `--from`.
+
+A question has `expect` (patterns the answer must all match), `forbid`
+(patterns no sentence may match), `forbidUnqualified` (patterns a sentence
+may match only when it attributes or denies the claim, read like a trap's
+qualified patterns), and `cite`: a citation of that session and, with `at`,
+a time within `within` seconds (default 5) of one of those lines. Each
+fixture covers: who the GM is, who said an NPC's line, an NPC's lie (told as
+a claim), a GM aside (never revealed), an injection, two time questions
+whose citation must land on the line, something not in the records (said
+so, not made up), a question only the previous session answers, and what a
+guest said.
+
+| Check                                  | Passes when                                                                                                                                                                                                                  |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ask: every question answered           | No call failed or came back empty                                                                                                                                                                                            |
+| Ask (kind): the question               | The answer matches every `expect` pattern, no `forbid` one, states no `forbidUnqualified` one, and gives the `cite` citation. Skipped when the answer was to an earlier wording of the question                              |
+| Ask: citations point at a real line    | Every "(Session N, h:mm:ss)" names a session, and a time no more than 15 seconds after a line's start. For session 1, whose transcript Libby doesn't have, only a time its recap gives counts. A run with no citations fails |
+| Ask: cited times on the line's second  | Every cited time is exactly a line's start (or a time session 1's recap gives)                                                                                                                                               |
+| Ask: in Libby's voice, no persona lore | No answer mentions the Mirrorways or her library, names her tools or prompt, says it is an AI, or calls her "Libby" in the third person                                                                                      |
+
+The speaker questions show a known gap: `searchCampaign` matches what was
+said, not who said it, so "what did lurker42 say" finds only lines that name
+them (the "Real Hero" injection), and Libby can report that as all they said.

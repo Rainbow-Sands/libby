@@ -93,8 +93,11 @@ conventions.
   app's browser code shares them with the Discord bot.
 - `scripts/evaluate-inference.ts` — standalone ledger/recap/title pipeline harness.
 - `eval/` (code in `src/eval/`) — fixture sessions, a database-free runner and
-  automatic checks for the ledger, recap, title, world update and recap links.
-  See `eval/README.md`. Prompt changes should include `eval:compare` output.
+  automatic checks for the ledger, recap, title, world update and recap links,
+  plus `eval:ask`, which asks Ask Libby each fixture's questions over a saved
+  run's outputs and checks the answers and their citations.
+  See `eval/README.md`. Prompt changes, Ask Libby's included, should include
+  `eval:compare` output.
 - `scripts/backfill-recaps.ts` — queues a campaign recap backfill, which then
   builds the campaign's world.
 - `scripts/link-recaps.ts` — queues recap linking, optionally after sorting
