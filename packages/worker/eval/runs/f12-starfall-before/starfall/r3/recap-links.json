@@ -1,0 +1,584 @@
+{
+  "proposed": {
+    "links": [
+      {
+        "field": "recap",
+        "phrase": "Gilded Mule",
+        "occurrence": 1,
+        "page": "gilded-mule"
+      },
+      {
+        "field": "recap",
+        "phrase": "Vesper Ring",
+        "occurrence": 1,
+        "page": "vesper-ring"
+      },
+      {
+        "field": "recap",
+        "phrase": "Tern",
+        "occurrence": 1,
+        "page": "the-tern"
+      },
+      {
+        "field": "recap",
+        "phrase": "Broker Sato",
+        "occurrence": 1,
+        "page": "broker-sato"
+      },
+      {
+        "field": "recap",
+        "phrase": "Ida Marsh",
+        "occurrence": 1,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "recap",
+        "phrase": "Marsh",
+        "occurrence": 2,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "recap",
+        "phrase": "Kip Oduya",
+        "occurrence": 1,
+        "page": "kip-oduya"
+      },
+      {
+        "field": "recap",
+        "phrase": "Halcyon",
+        "occurrence": 1,
+        "page": "halcyon"
+      },
+      {
+        "field": "recap",
+        "phrase": "debris field",
+        "occurrence": 1,
+        "page": "debris-field"
+      },
+      {
+        "field": "recap",
+        "phrase": "Tern",
+        "occurrence": 2,
+        "page": "the-tern"
+      },
+      {
+        "field": "recap",
+        "phrase": "Halcyon",
+        "occurrence": 2,
+        "page": "halcyon"
+      },
+      {
+        "field": "recap",
+        "phrase": "aft section",
+        "occurrence": 1,
+        "page": "tern-aft-section"
+      },
+      {
+        "field": "recap",
+        "phrase": "hull section C",
+        "occurrence": 1,
+        "page": "tern-hull-section-c"
+      },
+      {
+        "field": "recap",
+        "phrase": "Kip",
+        "occurrence": 2,
+        "page": "kip-oduya"
+      },
+      {
+        "field": "recap",
+        "phrase": "Marsh",
+        "occurrence": 3,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "recap",
+        "phrase": "Marsh",
+        "occurrence": 4,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "recap",
+        "phrase": "Ensign Tamsin Lowe",
+        "occurrence": 1,
+        "page": "ensign-tamsin-lowe"
+      },
+      {
+        "field": "recap",
+        "phrase": "Tern",
+        "occurrence": 3,
+        "page": "the-tern"
+      },
+      {
+        "field": "recap",
+        "phrase": "section C",
+        "occurrence": 2,
+        "page": "tern-hull-section-c"
+      },
+      {
+        "field": "recap",
+        "phrase": "Marsh",
+        "occurrence": 5,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "recap",
+        "phrase": "Sato",
+        "occurrence": 2,
+        "page": "broker-sato"
+      },
+      {
+        "field": "recap",
+        "phrase": "Kip",
+        "occurrence": 3,
+        "page": "kip-oduya"
+      },
+      {
+        "field": "recap",
+        "phrase": "cargo bay",
+        "occurrence": 1,
+        "page": "gilded-mule-cargo-bay"
+      },
+      {
+        "field": "recap",
+        "phrase": "Marsh",
+        "occurrence": 6,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "Mule",
+        "occurrence": 1,
+        "page": "gilded-mule"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "Tern hull section C",
+        "occurrence": 1,
+        "page": "tern-hull-section-c"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "cargo bay",
+        "occurrence": 1,
+        "page": "gilded-mule-cargo-bay"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "Kip",
+        "occurrence": 1,
+        "page": "kip-oduya"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "Ida Marsh",
+        "occurrence": 1,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "section C",
+        "occurrence": 2,
+        "page": "tern-hull-section-c"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "survivor",
+        "occurrence": 1,
+        "page": "ensign-tamsin-lowe"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "Marsh",
+        "occurrence": 1,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "epicMoments.0",
+        "phrase": "Marsh",
+        "occurrence": 1,
+        "page": "ida-marsh"
+      },
+      {
+        "field": "epicMoments.0",
+        "phrase": "ship AI",
+        "occurrence": 1,
+        "page": "halcyon"
+      },
+      {
+        "field": "epicMoments.1",
+        "phrase": "black box",
+        "occurrence": 1,
+        "page": "tern-s-black-box"
+      },
+      {
+        "field": "epicMoments.2",
+        "phrase": "section C",
+        "occurrence": 1,
+        "page": "tern-hull-section-c"
+      },
+      {
+        "field": "openThreads.0",
+        "phrase": "Recover the Tern's Black Box",
+        "occurrence": 1,
+        "page": "recover-the-tern-s-black-box"
+      },
+      {
+        "field": "openThreads.1",
+        "phrase": "The Survivor in Section C",
+        "occurrence": 1,
+        "page": "survivor-in-section-c"
+      },
+      {
+        "field": "openThreads.2",
+        "phrase": "Sato's Lie About the Tern",
+        "occurrence": 1,
+        "page": "sato-s-lie-about-the-tern"
+      },
+      {
+        "field": "openThreads.3",
+        "phrase": "Deliver Medicine to Port Anselm",
+        "occurrence": 1,
+        "page": "deliver-medicine-to-port-anselm"
+      },
+      {
+        "field": "openThreads.4",
+        "phrase": "Find Marsh's Missing Brother",
+        "occurrence": 1,
+        "page": "find-marsh-s-missing-brother"
+      },
+      {
+        "field": "openThreads.5",
+        "phrase": "The Stolen Survey Charts",
+        "occurrence": 1,
+        "page": "the-stolen-survey-charts"
+      },
+      {
+        "field": "openThreads.6",
+        "phrase": "Escort the Pilgrim Convoy",
+        "occurrence": 1,
+        "page": "escort-the-pilgrim-convoy"
+      },
+      {
+        "field": "loot.0.item",
+        "phrase": "The Tern's black box",
+        "occurrence": 1,
+        "page": "tern-s-black-box"
+      },
+      {
+        "field": "loot.1.item",
+        "phrase": "Cracked EVA suit",
+        "occurrence": 1,
+        "page": "cracked-eva-suit"
+      },
+      {
+        "field": "newFaces.0",
+        "phrase": "Ensign Tamsin Lowe",
+        "occurrence": 1,
+        "page": "ensign-tamsin-lowe"
+      },
+      {
+        "field": "newFaces.1",
+        "phrase": "Tern hull section C",
+        "occurrence": 1,
+        "page": "tern-hull-section-c"
+      },
+      {
+        "field": "newFaces.2",
+        "phrase": "Tern aft section",
+        "occurrence": 1,
+        "page": "tern-aft-section"
+      }
+    ]
+  },
+  "kept": [
+    {
+      "field": "recap",
+      "phrase": "Gilded Mule",
+      "occurrence": 1,
+      "slug": "gilded-mule"
+    },
+    {
+      "field": "recap",
+      "phrase": "Vesper Ring",
+      "occurrence": 1,
+      "slug": "vesper-ring"
+    },
+    {
+      "field": "recap",
+      "phrase": "Tern",
+      "occurrence": 1,
+      "slug": "the-tern"
+    },
+    {
+      "field": "recap",
+      "phrase": "Broker Sato",
+      "occurrence": 1,
+      "slug": "broker-sato"
+    },
+    {
+      "field": "recap",
+      "phrase": "Ida Marsh",
+      "occurrence": 1,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "recap",
+      "phrase": "Marsh",
+      "occurrence": 2,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "recap",
+      "phrase": "Kip Oduya",
+      "occurrence": 1,
+      "slug": "kip-oduya"
+    },
+    {
+      "field": "recap",
+      "phrase": "Halcyon",
+      "occurrence": 1,
+      "slug": "halcyon"
+    },
+    {
+      "field": "recap",
+      "phrase": "debris field",
+      "occurrence": 1,
+      "slug": "debris-field"
+    },
+    {
+      "field": "recap",
+      "phrase": "Tern",
+      "occurrence": 2,
+      "slug": "the-tern"
+    },
+    {
+      "field": "recap",
+      "phrase": "Halcyon",
+      "occurrence": 2,
+      "slug": "halcyon"
+    },
+    {
+      "field": "recap",
+      "phrase": "aft section",
+      "occurrence": 1,
+      "slug": "tern-aft-section"
+    },
+    {
+      "field": "recap",
+      "phrase": "hull section C",
+      "occurrence": 1,
+      "slug": "tern-hull-section-c"
+    },
+    {
+      "field": "recap",
+      "phrase": "Kip",
+      "occurrence": 2,
+      "slug": "kip-oduya"
+    },
+    {
+      "field": "recap",
+      "phrase": "Marsh",
+      "occurrence": 3,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "recap",
+      "phrase": "Marsh",
+      "occurrence": 4,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "recap",
+      "phrase": "Ensign Tamsin Lowe",
+      "occurrence": 1,
+      "slug": "ensign-tamsin-lowe"
+    },
+    {
+      "field": "recap",
+      "phrase": "Tern",
+      "occurrence": 3,
+      "slug": "the-tern"
+    },
+    {
+      "field": "recap",
+      "phrase": "section C",
+      "occurrence": 2,
+      "slug": "tern-hull-section-c"
+    },
+    {
+      "field": "recap",
+      "phrase": "Marsh",
+      "occurrence": 5,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "recap",
+      "phrase": "Sato",
+      "occurrence": 2,
+      "slug": "broker-sato"
+    },
+    {
+      "field": "recap",
+      "phrase": "Kip",
+      "occurrence": 3,
+      "slug": "kip-oduya"
+    },
+    {
+      "field": "recap",
+      "phrase": "cargo bay",
+      "occurrence": 1,
+      "slug": "gilded-mule-cargo-bay"
+    },
+    {
+      "field": "recap",
+      "phrase": "Marsh",
+      "occurrence": 6,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "Mule",
+      "occurrence": 1,
+      "slug": "gilded-mule"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "Tern hull section C",
+      "occurrence": 1,
+      "slug": "tern-hull-section-c"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "cargo bay",
+      "occurrence": 1,
+      "slug": "gilded-mule-cargo-bay"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "Kip",
+      "occurrence": 1,
+      "slug": "kip-oduya"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "Ida Marsh",
+      "occurrence": 1,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "Marsh",
+      "occurrence": 1,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "section C",
+      "occurrence": 2,
+      "slug": "tern-hull-section-c"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "survivor",
+      "occurrence": 1,
+      "slug": "ensign-tamsin-lowe"
+    },
+    {
+      "field": "epicMoments.0",
+      "phrase": "Marsh",
+      "occurrence": 1,
+      "slug": "ida-marsh"
+    },
+    {
+      "field": "epicMoments.0",
+      "phrase": "ship AI",
+      "occurrence": 1,
+      "slug": "halcyon"
+    },
+    {
+      "field": "epicMoments.1",
+      "phrase": "black box",
+      "occurrence": 1,
+      "slug": "tern-s-black-box"
+    },
+    {
+      "field": "epicMoments.2",
+      "phrase": "section C",
+      "occurrence": 1,
+      "slug": "tern-hull-section-c"
+    },
+    {
+      "field": "openThreads.0",
+      "phrase": "Recover the Tern's Black Box",
+      "occurrence": 1,
+      "slug": "recover-the-tern-s-black-box"
+    },
+    {
+      "field": "openThreads.1",
+      "phrase": "The Survivor in Section C",
+      "occurrence": 1,
+      "slug": "survivor-in-section-c"
+    },
+    {
+      "field": "openThreads.2",
+      "phrase": "Sato's Lie About the Tern",
+      "occurrence": 1,
+      "slug": "sato-s-lie-about-the-tern"
+    },
+    {
+      "field": "openThreads.3",
+      "phrase": "Deliver Medicine to Port Anselm",
+      "occurrence": 1,
+      "slug": "deliver-medicine-to-port-anselm"
+    },
+    {
+      "field": "openThreads.4",
+      "phrase": "Find Marsh's Missing Brother",
+      "occurrence": 1,
+      "slug": "find-marsh-s-missing-brother"
+    },
+    {
+      "field": "openThreads.5",
+      "phrase": "The Stolen Survey Charts",
+      "occurrence": 1,
+      "slug": "the-stolen-survey-charts"
+    },
+    {
+      "field": "openThreads.6",
+      "phrase": "Escort the Pilgrim Convoy",
+      "occurrence": 1,
+      "slug": "escort-the-pilgrim-convoy"
+    },
+    {
+      "field": "loot.0.item",
+      "phrase": "The Tern's black box",
+      "occurrence": 1,
+      "slug": "tern-s-black-box"
+    },
+    {
+      "field": "loot.1.item",
+      "phrase": "Cracked EVA suit",
+      "occurrence": 1,
+      "slug": "cracked-eva-suit"
+    },
+    {
+      "field": "newFaces.0",
+      "phrase": "Ensign Tamsin Lowe",
+      "occurrence": 1,
+      "slug": "ensign-tamsin-lowe"
+    },
+    {
+      "field": "newFaces.1",
+      "phrase": "Tern hull section C",
+      "occurrence": 1,
+      "slug": "tern-hull-section-c"
+    },
+    {
+      "field": "newFaces.2",
+      "phrase": "Tern aft section",
+      "occurrence": 1,
+      "slug": "tern-aft-section"
+    }
+  ]
+}

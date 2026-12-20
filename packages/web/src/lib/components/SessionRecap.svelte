@@ -10,7 +10,14 @@
   import WorldAvatar from "./WorldAvatar.svelte";
   import { linkMarkdown } from "$lib/linked-markdown";
   import { speakerHue } from "$lib/speakers";
-  import { avatarHref, worldPageHref, type WorldLinkPage, type WorldLinks } from "$lib/world";
+  import {
+    avatarHref,
+    moreOpenQuestsText,
+    questBoardHref,
+    worldPageHref,
+    type WorldLinkPage,
+    type WorldLinks,
+  } from "$lib/world";
 
   let {
     recap,
@@ -51,6 +58,9 @@
     const slug = byField.get(`newFaces.${index}`)?.[0]?.slug;
     return slug ? bySlug.get(slug) : undefined;
   }
+  // Quests still open beyond the few the recap names (none on recaps from
+  // before the list was capped).
+  const moreOpen = $derived(sections.moreOpenThreads ?? 0);
   const totalWords = $derived(recap.stats.speakers.reduce((sum, s) => sum + s.words, 0));
 
   const STATUS_LABELS = {
@@ -222,7 +232,7 @@
       <p class="left-off"><LinkedText segments={linked.leftOff} {world} /></p>
     </section>
 
-    {#if sections.openThreads.length}
+    {#if sections.openThreads.length || moreOpen}
       <section class="box">
         <h3>Open threads</h3>
         <ul class="threads">
@@ -237,6 +247,15 @@
             </li>
           {/each}
         </ul>
+        {#if moreOpen}
+          <p class="more-open">
+            {#if world}
+              <a href={questBoardHref(world.campaignId)}>{moreOpenQuestsText(moreOpen)}</a>
+            {:else}
+              {moreOpenQuestsText(moreOpen)}
+            {/if}
+          </p>
+        {/if}
       </section>
     {/if}
   </aside>
@@ -331,6 +350,11 @@
   }
   .threads strong {
     color: var(--accent);
+  }
+  .more-open {
+    margin: 0.8rem 0 0;
+    font-size: 0.92rem;
+    color: var(--ink-soft);
   }
   .why {
     font-size: 0.92rem;

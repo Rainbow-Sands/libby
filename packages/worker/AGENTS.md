@@ -170,10 +170,22 @@ leak spoilers), which keeps name spellings consistent:
    nobody reads it directly.
 2. `recapping` reads the ledger, the transcript, and the previous finished
    session's notes (`getPreviousSessionNotes`) and writes the sectioned recap.
-   Once the world has pages, open threads carry forward from its unresolved
-   quest pages rather than the previous recap's list, so a quest resolved
-   later or by hand stops being repeated. Quests untouched for 5 sessions are
-   listed as dormant and only appear in a recap when the session moves them.
+   The model writes only the threads the session touched (`new`, `advanced`,
+   `resolved`; `recapDraftSchema`). The quests still open are listed in code
+   (`stillOpenThreads`), from the world's unresolved quest pages once it has
+   pages (else all of the previous recap's unresolved threads, uncapped,
+   since nothing would count the rest), so their status
+   always matches the world and a quest resolved later or by hand stops being
+   repeated. Only the `STILL_OPEN_SHOWN` (3) most recently active untouched
+   quests are named; the rest are counted (`moreOpenThreads`), and the recap
+   links them to the world's quest board. Quests untouched for 5 sessions are
+   dormant: never listed or counted, and in a recap only when the session
+   moves them. The recap paragraph's words are counted (`wordCount`): one
+   under 80 or over 280 (`RECAP_WORDS`; the prompt asks for 120 to 200) is
+   asked for once more with its count, the answer closer to the range is
+   kept, and both counts are logged. A second ask that fails in any way (an
+   error, the wrong shape, truncation, a timeout or hold) keeps the first
+   recap and logs a warning, so it never fails the stage.
 3. `titling` titles the markdown rendering of the recap.
 
 The ledger and recap use AI SDK structured output with the zod schemas in

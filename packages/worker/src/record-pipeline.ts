@@ -3,14 +3,15 @@ import {
   formatElapsed,
   recapLinkFields,
   recapLinkIndex,
+  recapDraftSchema,
   recapLinksSchema,
-  recapSectionsSchema,
   renderRecapMarkdown,
   sessionLedgerSchema,
   summaryLine,
   worldUpdateSchema,
   castLegendLines,
   type PreviousSessionNotes,
+  type RecapDraft,
   type RecapLink,
   type RecapSections,
   type SessionLedger,
@@ -29,7 +30,7 @@ import {
   WORLD_UPDATE_SYSTEM,
 } from "./prompts.ts";
 import { verifyLedgerQuotes, verifyRecapQuotes, type QuoteSource } from "./quotes.ts";
-import { normalizeTitle } from "./text.ts";
+import { normalizeTitle, RECAP_WORDS, recapLengthDistance, wordCount } from "./text.ts";
 
 export type CompleteObject = <T>(
   prompt: string,
@@ -219,11 +220,106 @@ export async function createSessionLedger(
   return material.quoteSource ? verifyLedgerQuotes(normalized, material.quoteSource) : normalized;
 }
 
+// How many quests the session did not touch a recap lists by name, the most
+// recently active first. The threads the session touched come first and are
+// never cut, since they are what happened; these are only the reminders of
+// what else is waiting. Three is about the most a group picks up again next
+// session, and keeps the list to a glance beside a 200-word recap in a busy
+// campaign, where most open quests are background. The rest are counted
+// (moreOpenThreads) and the recap links to the world's quest board for them.
+export const STILL_OPEN_SHOWN = 3;
+
+type RecapThread = RecapSections["openThreads"][number];
+
+// A thread title or quest name for matching: case, punctuation, accents and a
+// leading "the" aside.
+export function threadKey(title: string): string {
+  return title
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/^the /, "");
+}
+
+// Whether a thread the session touched is this quest: the same name or one of
+// its other names, or one containing the other when the shorter is at least
+// two words ("Find the archivist" and "Find the missing archivist" are not,
+// but "The Drowned Bell" and "Raise the Drowned Bell" are).
+export function sameThread(names: string[], touched: string[]): boolean {
+  const keys = names.map(threadKey).filter(Boolean);
+  return touched.some((title) => {
+    const key = threadKey(title);
+    return keys.some((name) => {
+      if (name === key) return true;
+      const [short, long] = name.length < key.length ? [name, key] : [key, name];
+      return short.includes(" ") && ` ${long} `.includes(` ${short} `);
+    });
+  });
+}
+
+// The quests still open that the session did not touch: from the world's
+// quest pages, leaving out dormant ones, most recently active first, at most
+// STILL_OPEN_SHOWN of them, and how many more the world has open. Before the
+// world has pages, the previous recap's unresolved threads carry forward, all
+// of them: with no quest pages to count the rest from, a thread left unnamed
+// would never come back.
+export function stillOpenThreads(
+  material: Pick<SessionMaterial, "quests" | "previous">,
+  touched: string[],
+): { threads: RecapThread[]; more: number } {
+  if (!material.quests) {
+    const threads = (material.previous?.recapSections?.sections.openThreads ?? [])
+      .filter((thread) => thread.status !== "resolved")
+      .filter((thread) => !sameThread([thread.title], touched))
+      .map((thread): RecapThread => ({ ...thread, status: "open", at: null }));
+    return { threads, more: 0 };
+  }
+  const candidates = material.quests
+    .filter((quest) => quest.sessionsSinceActive < DORMANT_AFTER_SESSIONS)
+    .filter((quest) => !sameThread([quest.name, ...quest.aliases], touched))
+    .toSorted((a, b) => a.sessionsSinceActive - b.sessionsSinceActive)
+    .map(
+      (quest): RecapThread => ({
+        title: quest.name,
+        status: "open",
+        note: summaryLine(quest.summary) || "Still open from an earlier session.",
+        at: null,
+      }),
+    );
+  return {
+    threads: candidates.slice(0, STILL_OPEN_SHOWN),
+    more: Math.max(0, candidates.length - STILL_OPEN_SHOWN),
+  };
+}
+
+// The recap paragraph as stored: without a heading the model put on top.
+function recapParagraph(draft: { recap: string }): string {
+  return draft.recap.replace(/^\s*#+\s+[^\n]*\n+/, "").trim();
+}
+
+function lengthNote(words: number): string {
+  const { min, max } = RECAP_WORDS;
+  const how =
+    words > max
+      ? "keeping only the main beats of the whole session, from its start to its end"
+      : "covering more of the session's main beats, from its start to its end";
+  return tagged(
+    "length_note",
+    `Your recap paragraph was ${words} words, but it must be ${min} to ${max} words. Write the whole answer again, with a recap paragraph of ${min} to ${max} words, ${how}.`,
+  );
+}
+
+export type RecapLog = (line: string, level?: "warn") => void;
+
 export async function createRecap(
   material: SessionMaterial,
   ledger: SessionLedger,
   completeObject: CompleteObject,
-): Promise<{ sections: RecapSections; markdown: string }> {
+  log: RecapLog = (line, level) =>
+    (level === "warn" ? console.warn : console.log)(`[recap] ${line}`),
+): Promise<{ sections: RecapSections; markdown: string; words: number[]; kept: number }> {
   const prompt = [
     tagged("world_glossary", formatWorldGlossary(material.world)),
     ...correctionsBlock(material.corrections),
@@ -231,13 +327,65 @@ export async function createRecap(
     tagged("ledger", JSON.stringify(ledger, null, 2)),
     tagged("transcript", material.transcript),
   ].join("\n\n");
-  const normalized = normalizeRecap(
-    await completeObject(prompt, RECAP_SYSTEM, recapSectionsSchema, "session_recap"),
+
+  // The length is only asked for, so it is counted here. A paragraph far
+  // outside the range is asked for once more, with its count, and whichever
+  // answer is closer to the range is kept.
+  const { min, max, retryBelow, retryAbove } = RECAP_WORDS;
+  let draft = await completeObject(prompt, RECAP_SYSTEM, recapDraftSchema, "session_recap");
+  const words = [wordCount(recapParagraph(draft))];
+  let kept = 0;
+  if (words[0] < retryBelow || words[0] > retryAbove) {
+    log(`paragraph was ${words[0]} words (asked for ${min}-${max}); asking again`);
+    // The first answer is a valid recap, so a second ask that fails in any
+    // way (an error, the wrong shape, a truncated answer, a timeout) keeps it
+    // rather than failing the stage and paying for the first call again.
+    let second: RecapDraft;
+    try {
+      second = await completeObject(
+        `${prompt}\n\n${lengthNote(words[0])}`,
+        RECAP_SYSTEM,
+        recapDraftSchema,
+        "session_recap",
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      log(`asking again failed, kept the first paragraph: ${reason.split("\n")[0]}`, "warn");
+      return finishRecap(material, draft, words, kept);
+    }
+    words.push(wordCount(recapParagraph(second)));
+    const better = recapLengthDistance(words[1]) < recapLengthDistance(words[0]);
+    if (better) {
+      draft = second;
+      kept = 1;
+    }
+    log(`second paragraph was ${words[1]} words; kept the ${better ? "second" : "first"}`);
+  } else {
+    log(`paragraph was ${words[0]} words (asked for ${min}-${max})`);
+  }
+  return finishRecap(material, draft, words, kept);
+}
+
+function finishRecap(
+  material: SessionMaterial,
+  draft: RecapDraft,
+  words: number[],
+  kept: number,
+): { sections: RecapSections; markdown: string; words: number[]; kept: number } {
+  const { threads, ...rest } = draft;
+  const stillOpen = stillOpenThreads(
+    material,
+    threads.map((thread) => thread.title),
   );
+  const normalized = normalizeRecap({
+    ...rest,
+    openThreads: [...threads, ...stillOpen.threads],
+    moreOpenThreads: stillOpen.more,
+  });
   const sections = material.quoteSource
     ? verifyRecapQuotes(normalized, material.quoteSource)
     : normalized;
-  return { sections, markdown: renderRecapMarkdown(sections) };
+  return { sections, markdown: renderRecapMarkdown(sections), words, kept };
 }
 
 // earlierTitles: the campaign's most recent earlier session titles, newest
@@ -408,7 +556,7 @@ function normalizeLedger(ledger: SessionLedger): SessionLedger {
 function normalizeRecap(sections: RecapSections): RecapSections {
   return {
     ...sections,
-    recap: sections.recap.replace(/^\s*#+\s+[^\n]*\n+/, "").trim(),
+    recap: recapParagraph(sections),
     openThreads: sections.openThreads.map((t) => ({ ...t, at: normalizeAt(t.at) })),
     loot: sections.loot.map((item) => ({ ...item, at: normalizeAt(item.at) })),
     epicMoments: sections.epicMoments.slice(0, 3).map((m) => ({ ...m, at: normalizeAt(m.at) })),

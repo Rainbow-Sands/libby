@@ -1,13 +1,24 @@
 import { expect, test } from "vitest";
-import type { RecapSections, SessionLedger } from "@rainbot/db";
+import {
+  recapDraftSchema,
+  type RecapDraft,
+  type RecapSections,
+  type SessionLedger,
+} from "@rainbot/db";
 import {
   createRecap,
   createRecapLinks,
   createSessionLedger,
   createTitle,
   createWorldUpdate,
+  STILL_OPEN_SHOWN,
+  stillOpenThreads,
   type CompleteObject,
+  type QuestState,
+  type SessionMaterial,
 } from "./record-pipeline.ts";
+import { AiServiceUnavailableError, UnrecoverableTaskError } from "./errors.ts";
+import { wordCount } from "./text.ts";
 import {
   RECAP_LINKS_SYSTEM,
   RECAP_SYSTEM,
@@ -15,6 +26,13 @@ import {
   TITLE_SYSTEM,
   WORLD_UPDATE_SYSTEM,
 } from "./prompts.ts";
+
+// A recap paragraph of exactly n words, inside the asked-for range by default.
+function paragraph(n = 150, start = "The party travelled on."): string {
+  const words = start.split(" ");
+  while (words.length < n) words.push("onward");
+  return `${words.slice(0, n).join(" ")}.`;
+}
 
 test("ledger and recap each make one structured call with the earlier session's notes", async () => {
   const calls: { prompt: string; system: string; name: string }[] = [];
@@ -29,7 +47,7 @@ test("ledger and recap each make one structured call with the earlier session's 
     leftOff: "At the cellar door.",
   };
   const sections: RecapSections = {
-    recap: "# Recap\nThe party reached **Hollowmere**.",
+    recap: `# Recap\n${paragraph(150, "The party reached **Hollowmere**.")}`,
     leftOff: "At the cellar door.",
     openThreads: [{ title: "The Missing Keeper", status: "open", note: "Untouched.", at: null }],
     loot: [],
@@ -49,7 +67,8 @@ test("ledger and recap each make one structured call with the earlier session's 
     name: string,
   ) => {
     calls.push({ prompt, system, name });
-    return (name === "session_ledger" ? ledger : sections) as T;
+    const { openThreads: _, ...rest } = sections;
+    return (name === "session_ledger" ? ledger : { ...rest, threads: [] }) as T;
   };
   const material = {
     transcript: "[0:00:00]\nAlice: hello",
@@ -102,13 +121,17 @@ test("ledger and recap each make one structured call with the earlier session's 
     expect(call.prompt).toContain("- The Salt Road is a trade route, never a person.");
   }
   expect(calls[1].prompt).toContain("Alice: hello");
-  expect(recap.sections.recap).toBe("The party reached **Hollowmere**.");
+  expect(recap.sections.recap).toMatch(/^The party reached \*\*Hollowmere\*\*\. onward/);
+  expect(recap.words).toEqual([150]);
   expect(recap.sections.epicMoments).toHaveLength(3);
   // A two-part time has lost its hours.
   expect(recap.sections.epicMoments[0].at).toBe("0:17:00");
   expect(recap.sections.epicMoments[1].at).toBe("0:12:34");
   expect(recap.markdown).toContain("## Where we left off\n\nAt the cellar door.");
+  // Before the world has pages, the previous recap's unresolved threads
+  // carry forward in code.
   expect(recap.markdown).toContain("- **The Missing Keeper** (Still open): Untouched.");
+  expect(recap.sections.moreOpenThreads).toBe(0);
 });
 
 test("open threads come from the world's quests once it has some", async () => {
@@ -407,10 +430,10 @@ test("ledger and recap quotes are checked against the transcript when there is o
     uncertainties: [],
     leftOff: "",
   };
-  const sections: RecapSections = {
-    recap: "They rode.",
+  const sections: RecapDraft = {
+    recap: paragraph(150, "They rode."),
     leftOff: "",
-    openThreads: [],
+    threads: [],
     loot: [],
     epicMoments: [
       { description: "The charge.", quote: "We ride at dawn!", speaker: "The bard", at: "1:00" },
@@ -475,4 +498,266 @@ test("the ledger lists places the party visits even without a proper name", () =
   expect(SESSION_LEDGER_SYSTEM).toContain(
     "including places the party visits or explores, even ones known only by a description",
   );
+});
+
+const EMPTY_LEDGER: SessionLedger = {
+  events: [],
+  entities: [],
+  loot: [],
+  threads: [],
+  quotes: [],
+  rulings: [],
+  uncertainties: [],
+  leftOff: "",
+};
+
+function draft(overrides: Partial<RecapDraft> = {}): RecapDraft {
+  return {
+    recap: paragraph(),
+    leftOff: "At the lighthouse.",
+    threads: [],
+    loot: [],
+    epicMoments: [],
+    newFaces: [],
+    rulings: [],
+    ...overrides,
+  };
+}
+
+function quest(name: string, sessionsSinceActive: number, aliases: string[] = []): QuestState {
+  return { name, aliases, summary: `${name} is waiting. More later.`, sessionsSinceActive };
+}
+
+function recapMaterial(overrides: Partial<SessionMaterial> = {}): SessionMaterial {
+  return {
+    transcript: "Alice: hello",
+    previous: null,
+    world: [],
+    corrections: [],
+    quests: null,
+    quoteSource: null,
+    ...overrides,
+  };
+}
+
+test("the recap lists the threads the session touched, then the few most recently active quests still open", async () => {
+  const quests = [
+    quest("Pay the ferryman", 3),
+    quest("Find the Keeper", 1, ["The Missing Keeper"]),
+    quest("Raise the Drowned Bell", 0),
+    quest("Lasting Strength damage", 7),
+    quest("Map the reef", 0),
+    quest("The Salt Debt", 2),
+    quest("Warn the abbey", 4),
+    quest("Old grudge", 5),
+  ];
+  const touched = draft({
+    threads: [
+      // Matched by another name of the quest, case and "the" aside.
+      { title: "the missing keeper", status: "resolved", note: "Found him.", at: "0:10:00" },
+      // Matched because it contains the quest's two-word name.
+      {
+        title: "Settle the Salt Debt with Marla",
+        status: "advanced",
+        note: "Paid half.",
+        at: null,
+      },
+      { title: "Who rang the bell?", status: "new", note: "A bell rang at dawn.", at: null },
+    ],
+  });
+  let sent: { schema: unknown } | null = null;
+  const complete: CompleteObject = async <T>(_prompt: string, _system: string, schema: unknown) => {
+    sent = { schema };
+    return touched as T;
+  };
+  const recap = await createRecap(recapMaterial({ quests }), EMPTY_LEDGER, complete, () => {});
+
+  expect(STILL_OPEN_SHOWN).toBe(3);
+  expect(recap.sections.openThreads.map((thread) => [thread.status, thread.title])).toEqual([
+    ["resolved", "the missing keeper"],
+    ["advanced", "Settle the Salt Debt with Marla"],
+    ["new", "Who rang the bell?"],
+    // Untouched and not dormant, most recently active first, the world's
+    // order breaking ties.
+    ["open", "Raise the Drowned Bell"],
+    ["open", "Map the reef"],
+    ["open", "Pay the ferryman"],
+  ]);
+  expect(recap.sections.openThreads[3]).toEqual({
+    title: "Raise the Drowned Bell",
+    status: "open",
+    note: "Raise the Drowned Bell is waiting.",
+    at: null,
+  });
+  // "Warn the abbey" is open but not shown; the two dormant quests are left
+  // out, as before.
+  expect(recap.sections.moreOpenThreads).toBe(1);
+  expect(recap.markdown).toContain(
+    "- **Pay the ferryman** (Still open): Pay the ferryman is waiting.\n- And 1 more open quest in the world.",
+  );
+  // The model's schema has only the touched threads.
+  expect(sent!.schema).toBe(recapDraftSchema);
+});
+
+test("a quest the session touched is never listed again as still open", () => {
+  const { threads, more } = stillOpenThreads(
+    { quests: [quest("Find the archivist", 0), quest("The Bell", 0)], previous: null },
+    // A one-word name is matched only whole, so "Bell" doesn't swallow "Bellows".
+    ["Find the archivist!", "Fix the bellows"],
+  );
+  expect(threads.map((thread) => thread.title)).toEqual(["The Bell"]);
+  expect(more).toBe(0);
+});
+
+const previousWithThreads = (titles: [string, "new" | "advanced" | "resolved" | "open"][]) => ({
+  title: null,
+  startedAt: new Date("2026-10-10T00:00:00Z"),
+  recap: null,
+  recapSections: {
+    version: 1 as const,
+    sections: {
+      recap: "",
+      leftOff: "",
+      openThreads: titles.map(([title, status]) => ({
+        title,
+        status,
+        note: `${title} note`,
+        at: "0:05:00",
+      })),
+      loot: [],
+      epicMoments: [],
+      newFaces: [],
+      rulings: [],
+    },
+    stats: { durationSeconds: 0, speakers: [] },
+  },
+});
+
+test("before the world has quests, every unresolved thread of the previous recap carries forward", () => {
+  const { threads, more } = stillOpenThreads(
+    {
+      quests: null,
+      previous: previousWithThreads([
+        ["A", "open"],
+        ["Done", "resolved"],
+        ["Touched one", "new"],
+        ["B", "advanced"],
+        ["C", "open"],
+        ["D", "open"],
+        ["E", "open"],
+      ]),
+    },
+    ["Touched one"],
+  );
+  // All of them: with no quest pages, a thread left unnamed would be lost.
+  expect(threads).toEqual(
+    ["A", "B", "C", "D", "E"].map((title) => ({
+      title,
+      status: "open",
+      note: `${title} note`,
+      at: null,
+    })),
+  );
+  expect(more).toBe(0);
+  expect(stillOpenThreads({ quests: null, previous: null }, [])).toEqual({ threads: [], more: 0 });
+});
+
+test("a recap paragraph far outside 120-200 words is asked for once more, and the closer one kept", async () => {
+  const cases: { answers: number[]; kept: number; calls: number }[] = [
+    // Inside the range, or near it: no second call.
+    { answers: [150], kept: 150, calls: 1 },
+    { answers: [90], kept: 90, calls: 1 },
+    { answers: [260], kept: 260, calls: 1 },
+    // Far outside: asked again, the closer answer kept.
+    { answers: [40, 170], kept: 170, calls: 2 },
+    { answers: [400, 230], kept: 230, calls: 2 },
+    { answers: [320, 60], kept: 60, calls: 2 },
+    { answers: [30, 20], kept: 30, calls: 2 },
+  ];
+  for (const { answers, kept, calls } of cases) {
+    const prompts: string[] = [];
+    const lines: string[] = [];
+    const complete: CompleteObject = async <T>(prompt: string) => {
+      prompts.push(prompt);
+      return draft({ recap: paragraph(answers[prompts.length - 1]) }) as T;
+    };
+    const recap = await createRecap(recapMaterial(), EMPTY_LEDGER, complete, (line) =>
+      lines.push(line),
+    );
+    expect(prompts).toHaveLength(calls);
+    expect(wordCount(recap.sections.recap)).toBe(kept);
+    expect(recap.words).toEqual(answers);
+    expect(recap.kept).toBe(answers.indexOf(kept));
+    if (calls === 1) {
+      expect(lines).toEqual([`paragraph was ${answers[0]} words (asked for 120-200)`]);
+      continue;
+    }
+    // The second ask is the same prompt with the count.
+    expect(prompts[1].startsWith(prompts[0])).toBe(true);
+    expect(prompts[1].slice(prompts[0].length)).toContain(
+      `<length_note>\nYour recap paragraph was ${answers[0]} words, but it must be 120 to 200 words.`,
+    );
+    expect(prompts[1]).toContain(
+      answers[0] > 200 ? "keeping only the main beats" : "covering more",
+    );
+    expect(lines).toEqual([
+      `paragraph was ${answers[0]} words (asked for 120-200); asking again`,
+      `second paragraph was ${answers[1]} words; kept the ${kept === answers[1] ? "second" : "first"}`,
+    ]);
+  }
+});
+
+test("the recap prompt asks only for the threads the session touched", () => {
+  expect(RECAP_SYSTEM).toContain(
+    "- threads: only the quests and plot points this session touched.",
+  );
+  expect(RECAP_SYSTEM).not.toContain('"open" when this session did not touch it');
+});
+
+test("a second ask that fails in any way keeps the first recap and warns", async () => {
+  const failures: [string, Error][] = [
+    ["an error", new Error("socket hang up")],
+    [
+      "the wrong shape",
+      new UnrecoverableTaskError(
+        "The model's answer for session_recap did not match the schema:\nthreads.0.status: invalid",
+      ),
+    ],
+    [
+      "a truncated answer",
+      new UnrecoverableTaskError(
+        "Inference output reached the provider or model output limit and was truncated",
+      ),
+    ],
+    [
+      "a timeout",
+      new AiServiceUnavailableError(
+        "recaps_busy",
+        "No answer within 1800 seconds",
+        { providerId: "p1", baseUrl: "http://model", provider: "Home GPU", model: "qwen" },
+        { slow: true },
+      ),
+    ],
+  ];
+  for (const [kind, failure] of failures) {
+    let calls = 0;
+    const lines: [string, string | undefined][] = [];
+    const complete: CompleteObject = async <T>() => {
+      calls += 1;
+      if (calls === 2) throw failure;
+      return draft({ recap: paragraph(320) }) as T;
+    };
+    const recap = await createRecap(recapMaterial(), EMPTY_LEDGER, complete, (line, level) =>
+      lines.push([line, level]),
+    );
+    expect(calls, kind).toBe(2);
+    expect(wordCount(recap.sections.recap), kind).toBe(320);
+    expect(recap.words, kind).toEqual([320]);
+    expect(recap.kept, kind).toBe(0);
+    expect(recap.markdown, kind).toContain("## Where we left off");
+    expect(lines, kind).toEqual([
+      ["paragraph was 320 words (asked for 120-200); asking again", undefined],
+      [`asking again failed, kept the first paragraph: ${failure.message.split("\n")[0]}`, "warn"],
+    ]);
+  }
 });

@@ -90,19 +90,19 @@
       "repeats": [
         {
           "seconds": 688,
-          "passed": 16,
+          "passed": 17,
           "failed": 4,
           "skipped": 0
         },
         {
           "seconds": 688,
-          "passed": 15,
+          "passed": 16,
           "failed": 5,
           "skipped": 0
         },
         {
           "seconds": 663,
-          "passed": 17,
+          "passed": 18,
           "failed": 3,
           "skipped": 0
         }
@@ -145,6 +145,10 @@
           "of": 3
         },
         "recap-prose": {
+          "passed": 3,
+          "of": 3
+        },
+        "open-threads": {
           "passed": 3,
           "of": 3
         },
@@ -196,19 +200,19 @@
         {
           "seconds": 566,
           "passed": 16,
+          "failed": 5,
+          "skipped": 0
+        },
+        {
+          "seconds": 549,
+          "passed": 17,
           "failed": 4,
           "skipped": 0
         },
         {
           "seconds": 549,
           "passed": 17,
-          "failed": 3,
-          "skipped": 0
-        },
-        {
-          "seconds": 549,
-          "passed": 17,
-          "failed": 3,
+          "failed": 4,
           "skipped": 0
         }
       ],
@@ -251,6 +255,10 @@
         },
         "recap-prose": {
           "passed": 3,
+          "of": 3
+        },
+        "open-threads": {
+          "passed": 0,
           "of": 3
         },
         "title": {

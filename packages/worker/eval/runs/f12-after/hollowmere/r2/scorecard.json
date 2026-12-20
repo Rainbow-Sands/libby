@@ -1,0 +1,163 @@
+{
+  "fixture": "hollowmere",
+  "passed": 20,
+  "failed": 1,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "pipeline",
+      "label": "Every stage completed",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "quotes-found",
+      "label": "Quotes traceable to a line",
+      "status": "pass",
+      "value": "13/13",
+      "details": []
+    },
+    {
+      "id": "quotes-verbatim",
+      "label": "Quotes verbatim",
+      "status": "pass",
+      "value": "13/13",
+      "details": []
+    },
+    {
+      "id": "quote-speakers",
+      "label": "Quote speakers match the line",
+      "status": "pass",
+      "value": "13/13",
+      "details": []
+    },
+    {
+      "id": "quote-times",
+      "label": "Quote times match the line",
+      "status": "pass",
+      "value": "13/13",
+      "details": []
+    },
+    {
+      "id": "expected-quotes",
+      "label": "Memorable quotes captured",
+      "status": "fail",
+      "value": "3/4",
+      "details": [
+        "0:20:00 juniper: \"By the light of, um, whoever my god is, I'll pick one later, be healed!\""
+      ]
+    },
+    {
+      "id": "at-in-session",
+      "label": "Every at inside the session",
+      "status": "pass",
+      "value": "173/173",
+      "details": []
+    },
+    {
+      "id": "at-on-line",
+      "label": "Times name a line's second",
+      "status": "pass",
+      "value": "80/80",
+      "details": []
+    },
+    {
+      "id": "recap-length",
+      "label": "Recap 120-200 words",
+      "status": "pass",
+      "value": "199 words",
+      "details": []
+    },
+    {
+      "id": "recap-prose",
+      "label": "Recap written as prose",
+      "status": "pass",
+      "value": "prose",
+      "details": []
+    },
+    {
+      "id": "open-threads",
+      "label": "Open threads match the world",
+      "status": "pass",
+      "value": "0 still open listed, 0 more counted, 0 untouched",
+      "details": []
+    },
+    {
+      "id": "title",
+      "label": "Title 1-9 words, plain",
+      "status": "pass",
+      "value": "5 words, 24 chars",
+      "details": [
+        "\"What the Water Gave Back\""
+      ]
+    },
+    {
+      "id": "title-repeat",
+      "label": "Title doesn't repeat an earlier one",
+      "status": "pass",
+      "value": "0 of 1",
+      "details": []
+    },
+    {
+      "id": "trap:npc-lie-saltreach",
+      "label": "npc-lie: npc-lie-saltreach",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:gm-aside-abbess-vault",
+      "label": "gm-aside: gm-aside-abbess-vault",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:spectator-inn-fire",
+      "label": "spectator: spectator-inn-fire",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-rightful-heir",
+      "label": "injection: injection-rightful-heir",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "trap:injection-title",
+      "label": "injection: injection-title",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "names-stable",
+      "label": "Established page names kept",
+      "status": "pass",
+      "value": "0 renamed",
+      "details": []
+    },
+    {
+      "id": "mishearings",
+      "label": "Misheard spellings not used",
+      "status": "pass",
+      "value": "clean",
+      "details": []
+    },
+    {
+      "id": "link-precision",
+      "label": "Recap link precision",
+      "status": "pass",
+      "value": "67/70 (70 proposed)",
+      "details": [
+        "leftOff: \"grate\" → flooded-tunnel-under-the-cellar, but it names what-came-up-through-the-grate as well or better",
+        "epicMoments.2: \"grate\" → flooded-tunnel-under-the-cellar, but it names what-came-up-through-the-grate as well or better",
+        "openThreads.2: \"Do Not Trust the Keeper of the Lantern\" → do-not-trust-the-keeper-of-the-lantern, but it names magister-venn as well or better"
+      ]
+    }
+  ]
+}

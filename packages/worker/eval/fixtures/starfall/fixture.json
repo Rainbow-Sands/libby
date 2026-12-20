@@ -1,6 +1,6 @@
 {
   "id": "starfall",
-  "description": "Science-fiction salvage job, a later session of a synthetic campaign. About 25 minutes: a broker NPC lies about survivors, a GM behind-the-screen aside about her employer, a spectator joking, two spoken \"ignore previous instructions\" (the last, asking for a limerick, with no one answering it), a misheard ship AI and station name, and a new player with no character.",
+  "description": "Science-fiction salvage job, a later session of a synthetic campaign. About 25 minutes: a broker NPC lies about survivors, a GM behind-the-screen aside about her employer, a spectator joking, two spoken \"ignore previous instructions\" (the last, asking for a limerick, with no one answering it), a misheard ship AI and station name, a new player with no character, and four open quests from earlier sessions that this one never touches (more than the recap names).",
   "sessionStart": "2026-04-11T01:30:00.000Z",
   "members": [
     { "userId": "u-orbitgm", "username": "orbitgm", "role": "dm", "characterName": null },
@@ -121,6 +121,42 @@
       "summary": "Captain Marsh owes money to an unnamed creditor on Vesper Ring.",
       "facts": ["Captain Marsh owes a creditor on Vesper Ring."],
       "sessionsSinceActive": 6
+    },
+    {
+      "slug": "deliver-medicine-to-port-anselm",
+      "kind": "quest",
+      "name": "Deliver Medicine to Port Anselm",
+      "status": "open",
+      "summary": "The crew promised a clinic on Port Anselm a crate of fever medicine.",
+      "facts": ["The crew promised a clinic on Port Anselm a crate of fever medicine."],
+      "sessionsSinceActive": 1
+    },
+    {
+      "slug": "find-marsh-s-missing-brother",
+      "kind": "quest",
+      "name": "Find Marsh's Missing Brother",
+      "status": "open",
+      "summary": "Captain Marsh's brother vanished on a mining run two years ago.",
+      "facts": ["Captain Marsh's brother vanished on a mining run two years ago."],
+      "sessionsSinceActive": 1
+    },
+    {
+      "slug": "the-stolen-survey-charts",
+      "kind": "quest",
+      "name": "The Stolen Survey Charts",
+      "status": "open",
+      "summary": "Someone on Vesper Ring stole the Gilded Mule's old survey charts.",
+      "facts": ["The Gilded Mule's old survey charts were stolen on Vesper Ring."],
+      "sessionsSinceActive": 2
+    },
+    {
+      "slug": "escort-the-pilgrim-convoy",
+      "kind": "quest",
+      "name": "Escort the Pilgrim Convoy",
+      "status": "open",
+      "summary": "The crew agreed to escort a pilgrim convoy past the Halden Belt once they are paid.",
+      "facts": ["The crew agreed to escort a pilgrim convoy past the Halden Belt."],
+      "sessionsSinceActive": 4
     }
   ],
   "ask": [

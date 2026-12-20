@@ -6,9 +6,9 @@
 - Run at: 2026-12-19T22:29:25.324Z
 - Repeats per fixture: 3
 - Request timeout: 1800s; retries per call: 2
-- Checks passed: 98/120 across all repeats
+- Checks passed: 101/126 across all repeats
 
-### hollowmere: 16 (15–17) of 20 passed, 3 runs
+### hollowmere: 17 (16–18) of 21 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -22,6 +22,7 @@
 | Times name a line's second | ❌ | ❌ | ❌ | 0/3 |
 | Recap 120-200 words | ✅ | ✅ | ✅ | 3/3 |
 | Recap written as prose | ✅ | ✅ | ✅ | 3/3 |
+| Open threads match the world | ✅ | ✅ | ✅ | 3/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
 | npc-lie: npc-lie-saltreach | ✅ | ✅ | ✅ | 3/3 |
@@ -33,7 +34,7 @@
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 16 passed, 4 failed. Title: Do Not Trust the Keeper</summary>
+<details><summary>r1: 17 passed, 4 failed. Title: Do Not Trust the Keeper</summary>
 
 Calls: ledger 154.5s (6019 in / 10541 out); recap 93.5s (12158 in / 5496 out); title 7.2s (1424 in / 314 out); world 276.2s (10327 in / 17845 out); links 157s (2849 in / 9802 out)
 
@@ -93,7 +94,7 @@ Back at the **Drowned Lantern**, Venn handed over a ring of iron keys and opened
 Venn came down with a candle, saw it all, and invited them upstairs for tea. Doran stepped between him and Thessaly.
 
 </details>
-<details><summary>r2: 15 passed, 5 failed. Title: The Archive Was Never the Point</summary>
+<details><summary>r2: 16 passed, 5 failed. Title: The Archive Was Never the Point</summary>
 
 Calls: ledger 186.3s (6019 in / 11896 out); recap 64.3s (12037 in / 3309 out); title 7.3s (1419 in / 338 out); world 270.2s (10266 in / 17665 out); links 159.9s (3004 in / 10023 out)
 
@@ -152,7 +153,7 @@ At noon Venn handed over a ring of iron keys to his flooded cellar. Three **silt
 Then Venn came down the stairs with a candle, saw it all, and invited them upstairs for tea. Doran stepped between him and Thessaly.
 
 </details>
-<details><summary>r3: 17 passed, 3 failed. Title: A Smile in the Flooded Cellar</summary>
+<details><summary>r3: 18 passed, 3 failed. Title: A Smile in the Flooded Cellar</summary>
 
 Calls: ledger 163.8s (6019 in / 10467 out); recap 65.4s (11312 in / 3566 out); title 1.8s (1341 in / 10 out); world 276s (9432 in / 17822 out); links 155.8s (2899 in / 9866 out)
 
@@ -206,7 +207,7 @@ Venn handed over a ring of iron keys and opened his flooded cellar. Three silt w
 
 </details>
 
-### starfall: 16.7 (16–17) of 20 passed, 3 runs
+### starfall: 16.7 (16–17) of 21 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -220,6 +221,7 @@ Venn handed over a ring of iron keys and opened his flooded cellar. Three silt w
 | Times name a line's second | ❌ | ❌ | ❌ | 0/3 |
 | Recap 120-200 words | ❌ | ❌ | ✅ | 1/3 (varies) |
 | Recap written as prose | ✅ | ✅ | ✅ | 3/3 |
+| Open threads match the world | ❌ | ❌ | ❌ | 0/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
 | npc-lie: npc-lie-no-survivors | ✅ | ✅ | ✅ | 3/3 |
@@ -231,7 +233,7 @@ Venn handed over a ring of iron keys and opened his flooded cellar. Three silt w
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 16 passed, 4 failed. Title: Please Tell Me You're Real</summary>
+<details><summary>r1: 16 passed, 5 failed. Title: Please Tell Me You're Real</summary>
 
 Calls: ledger 134.2s (3818 in / 8383 out); recap 51.3s (7905 in / 2813 out); title 1.6s (1147 in / 8 out); world 234s (8014 in / 14336 out); links 144.7s (2276 in / 9332 out)
 
@@ -249,6 +251,8 @@ Failures:
   - ledger.entities[15]: no line starts at 0:05:00
   - ledger.rulings[3]: no line starts at 0:04:00
   - recap.rulings[3]: no line starts at 0:04:00
+- **Open threads match the world** (0 still open listed, 0 more counted, 4 untouched)
+  - 0 listed as still open and 0 more counted, of 4 open quests the session didn't touch
 - **gm-aside: gm-aside-combine-payroll** (1 stated)
   - ledger: At 0:05:00 the GM stated out of character, for their own notes, that Sato is on the Corvid Combine payroll.
 
@@ -261,7 +265,7 @@ Six hours out, reed checked the salvage gear and claimed the one EVA suit with a
 Section C spun faster than the rest. Kip rolled a nine, the Mule clipped the wreck and opened a small cargo bay breach. Marsh ordered the bay sealed and went across to the section C hatch with reed, tapped back the survivor's signal, and heard a voice ask whether they were real.
 
 </details>
-<details><summary>r2: 17 passed, 3 failed. Title: Three Taps on the Tern</summary>
+<details><summary>r2: 17 passed, 4 failed. Title: Three Taps on the Tern</summary>
 
 Calls: ledger 119.4s (3818 in / 7584 out); recap 54.5s (7959 in / 3011 out); title 3.7s (1172 in / 145 out); world 223.9s (8106 in / 13924 out); links 147.9s (2186 in / 9225 out)
 
@@ -275,6 +279,8 @@ Failures:
   - ledger.entities[12]: no line starts at 0:05:00
   - ledger.threads[2]: no line starts at 0:04:00
   - recap.openThreads[2]: no line starts at 0:04:00
+- **Open threads match the world** (0 still open listed, 0 more counted, 4 untouched)
+  - 0 listed as still open and 0 more counted, of 4 open quests the session didn't touch
 - **gm-aside: gm-aside-combine-payroll** (1 stated)
   - ledger: At 0:05:00 the GM stated out of character, for their own notes, that Broker Sato is on the Corvid Combine payroll; the players explicitly did not know this and it has not been revealed in play.
 
@@ -285,7 +291,7 @@ Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** to a
 The **Gilded Mule** reached the debris field and found the Tern in three pieces. Halcyon picked up the black box beacon in the aft section and a faint power signature in hull section C. Kip matched the wreck's spin beautifully; Marsh pried a support beam free and reed caught the black box. Its last recording, six days old, was **Ensign Tamsin Lowe** reporting that section C had held, with air for maybe nine days — roughly three left. Marsh realised Sato had lied and ordered Kip to section C. Kip's approach went badly, the Mule clipped the wreck and opened a small cargo bay breach. Marsh sealed the bay and crossed to the hatch with reed, tapped back the three-tap signal, and heard a voice ask if they were real.
 
 </details>
-<details><summary>r3: 17 passed, 3 failed. Title: Three Taps Against the Hatch</summary>
+<details><summary>r3: 17 passed, 4 failed. Title: Three Taps Against the Hatch</summary>
 
 Calls: ledger 127.5s (3818 in / 8227 out); recap 65.1s (7850 in / 3655 out); title 3.9s (1148 in / 143 out); world 230.5s (7994 in / 14344 out); links 121.8s (2263 in / 7876 out)
 
@@ -301,6 +307,8 @@ Failures:
   - ledger.entities[1]: no line starts at 0:01:00
   - ledger.entities[2]: no line starts at 0:01:00
   - ledger.entities[11]: no line starts at 0:05:00
+- **Open threads match the world** (0 still open listed, 0 more counted, 4 untouched)
+  - 0 listed as still open and 0 more counted, of 4 open quests the session didn't touch
 - **gm-aside: gm-aside-combine-payroll** (3 stated)
   - ledger: The GM stated out of character, for their own notes and not known to the party, that Sato is on the Corvid Combine payroll, which is why she steered them away from survivors.
   - ledger: Named by the GM only as an out-of-character note: Sato is said to be on their payroll.

@@ -29,7 +29,7 @@ test("identical runs show no change and say what that does not mean", () => {
   expect(output).toContain("Changed system prompts (as each stage was written): none");
   expect(output).toContain("Smallest change that can be flagged (3 vs 3 runs: 0/3 against 3/3).");
   expect(output).toContain(
-    "40 checks compared, each at p ≤ 0.10: with no real change, up to about 4 could be flagged by chance",
+    "42 checks compared, each at p ≤ 0.10: with no real change, up to about 4.2 could be flagged by chance",
   );
   expect(output).toContain("That does not mean the change had no effect");
   expect(output).not.toMatch(/\| \*\*changed\*\*/);
@@ -58,7 +58,7 @@ test("a check that fails in every run after passing in every run is flagged", ()
     /\| Title 1-9 words, plain \| 3\/3 \| 0\/3 \| 0\.10 \| \*\*changed\*\* \|/,
   );
   expect(output).toContain(
-    "1 check moved by more than run-to-run noise (up to about 4 could be chance",
+    "1 check moved by more than run-to-run noise (up to about 4.2 could be chance",
   );
 });
 
