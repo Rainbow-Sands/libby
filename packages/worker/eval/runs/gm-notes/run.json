@@ -1,0 +1,88 @@
+{
+  "name": "gm-notes",
+  "createdAt": "2026-12-20T02:23:24.040Z",
+  "git": {
+    "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+    "branch": "DanielPower/gm-notes",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": 0.15,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 8192,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompts": {
+    "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
+    "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
+    "RECAP_SYSTEM": "5593a2032045",
+    "SESSION_LEDGER_SYSTEM": "c3a2eb40c4b5",
+    "TITLE_SYSTEM": "864b0558a7b7",
+    "WORLD_UPDATE_SYSTEM": "516095f6b25f"
+  },
+  "repeat": 3,
+  "stages": [
+    "ledger",
+    "recap",
+    "title",
+    "world",
+    "links"
+  ],
+  "from": null,
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
+  },
+  "stageSources": {
+    "ledger": {
+      "run": null,
+      "repeat": null,
+      "prompt": "c3a2eb40c4b5",
+      "model": "qwen4-35b-a3b",
+      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "dirty": false
+    },
+    "recap": {
+      "run": null,
+      "repeat": null,
+      "prompt": "5593a2032045",
+      "model": "qwen4-35b-a3b",
+      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "dirty": false
+    },
+    "title": {
+      "run": null,
+      "repeat": null,
+      "prompt": "864b0558a7b7",
+      "model": "qwen4-35b-a3b",
+      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "dirty": false
+    },
+    "world": {
+      "run": null,
+      "repeat": null,
+      "prompt": "516095f6b25f",
+      "model": "qwen4-35b-a3b",
+      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "dirty": false
+    },
+    "links": {
+      "run": null,
+      "repeat": null,
+      "prompt": "3c9f7c23bc79",
+      "model": "qwen4-35b-a3b",
+      "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+      "dirty": false
+    }
+  },
+  "fixtures": []
+}

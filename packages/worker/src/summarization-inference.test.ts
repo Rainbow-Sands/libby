@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   recapDraftSchema,
+  renderRecapMarkdown,
   type RecapDraft,
   type RecapSections,
   type SessionLedger,
@@ -259,7 +260,7 @@ test("updates the world from the ledger and recap", async () => {
         rulings: [],
         uncertainties: [],
         leftOff: "At the abbey.",
-        gmNotes: [],
+        gmNotes: [{ text: "The bell opens the Abbess vault.", at: "0:25:14" }],
       },
       recap: {
         recap: "They sailed.",
@@ -269,6 +270,7 @@ test("updates the world from the ledger and recap", async () => {
         epicMoments: [{ description: "Ilsa leapt.", quote: null, speaker: null, at: null }],
         newFaces: [],
         rulings: [],
+        gmNotes: [{ text: "The bell opens the Abbess vault.", at: "0:25:14" }],
       },
     },
     complete,
@@ -278,6 +280,9 @@ test("updates the world from the ledger and recap", async () => {
   const { prompt, system, name } = call!;
   expect([system, name]).toEqual([WORLD_UPDATE_SYSTEM, "world_update"]);
   expect(prompt).toContain("[magister-venn] Magister Venn (npc, alive)");
+  // The world holds what the characters know: GM notes never reach it.
+  expect(prompt).not.toContain("Abbess");
+  expect(prompt).not.toContain("gmNotes");
   expect(prompt).toContain("Referred to as: the archivist");
   expect(prompt).toContain("Renamed from: Magister Fen");
   expect(prompt).toContain("#1 Kept the archive.");
@@ -404,6 +409,28 @@ test("a campaign's first title has no earlier titles block", async () => {
     return "Arrival";
   });
   expect(sent).toBe("<recap>\nThe party arrived.\n</recap>");
+});
+
+test("the title is written from the recap without the GM's notes", async () => {
+  let sent = "";
+  const markdown = renderRecapMarkdown({
+    recap: "The party found a brass key.",
+    leftOff: "In the cellar.",
+    openThreads: [],
+    loot: [],
+    epicMoments: [],
+    newFaces: [],
+    rulings: [],
+    gmNotes: [{ text: "The brass key opens the Abbess vault.", at: "0:25:14" }],
+  });
+  expect(markdown).toContain("Abbess vault");
+  await createTitle(markdown, [], async (prompt) => {
+    sent = prompt;
+    return "The Brass Key";
+  });
+  expect(sent).toContain("The party found a brass key.");
+  expect(sent).not.toContain("GM's notes");
+  expect(sent).not.toContain("Abbess");
 });
 
 test("the title prompt is system-agnostic and forbids repeating earlier titles", () => {

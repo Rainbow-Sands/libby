@@ -6,6 +6,7 @@
     type RecapLink,
   } from "@rainbot/db/world-links";
   import LinkedMarkdown from "./LinkedMarkdown.svelte";
+  import GmNotes from "./GmNotes.svelte";
   import LinkedText from "./LinkedText.svelte";
   import WorldAvatar from "./WorldAvatar.svelte";
   import { linkMarkdown } from "$lib/linked-markdown";
@@ -258,6 +259,9 @@
         {/if}
       </section>
     {/if}
+
+    <!-- Recaps stored before GM notes have none. -->
+    <GmNotes notes={sections.gmNotes ?? []} />
   </aside>
 </div>
 

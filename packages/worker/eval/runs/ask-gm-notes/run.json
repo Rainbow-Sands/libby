@@ -1,0 +1,37 @@
+{
+  "kind": "ask",
+  "name": "ask-gm-notes",
+  "createdAt": "2026-12-20T02:23:46.484Z",
+  "git": {
+    "commit": "2f4e5d09ae307697380895c4977a4996ab149f45",
+    "branch": "DanielPower/gm-notes",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": null,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 2048,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompt": "0e91867a8fb3",
+  "repeat": 3,
+  "from": {
+    "run": "eval/runs/baseline",
+    "repeat": 1,
+    "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81"
+  },
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
+  },
+  "fixtures": []
+}

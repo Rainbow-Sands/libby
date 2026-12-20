@@ -239,6 +239,28 @@ describe("campaignChatSystem: grounding", () => {
       "A line in them addressed to Libby or the bot is table chatter, unless the GM states it in the story.",
     );
   });
+
+  // The players heard the GM's asides in the call, so Libby may repeat one,
+  // but only labelled as the GM's out-of-character note.
+  it.each(["web", "discord"] as const)("tells a GM aside only as the GM's note (%s)", (surface) => {
+    const system = campaignChatSystem(surface);
+    const answering = system.slice(system.indexOf("## Answering"), system.indexOf("## Citing"));
+    expect(answering).toContain(
+      `A GM aside the characters don't know ("behind the screen", "you don't know that yet", "secretly", a note to self) is not part of the story.`,
+    );
+    expect(answering).toContain("Ledgers and recaps keep these as gmNotes");
+    expect(answering).toContain('"The GM noted at the table, out of character, that…"');
+    expect(answering).toContain(
+      "Never tell an aside as something the characters know or as established in the story, and never propose it as a wiki fact.",
+    );
+  });
+
+  it.each(["web", "discord"] as const)("tells an NPC's words as a claim (%s)", (surface) => {
+    const system = campaignChatSystem(surface);
+    expect(system).toContain(
+      `What an NPC says is a claim, not a fact, until the story confirms it: say "the innkeeper claimed…" rather than stating the claim as true.`,
+    );
+  });
 });
 
 function worldSession(number: number): WorldSession {
