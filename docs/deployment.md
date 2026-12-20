@@ -1,0 +1,140 @@
+# Deployment
+
+## Docker Compose
+
+`docker-compose.yml` runs Libby from prebuilt images
+(`ghcr.io/rainbow-sands/libby/<service>:main`, built by
+`.github/workflows/deploy.yml`):
+
+| Service      | Role                                                    |
+| ------------ | ------------------------------------------------------- |
+| `postgres`   | PostgreSQL 16                                           |
+| `db-migrate` | Runs the Drizzle and pg-boss migrations, then exits     |
+| `discord`    | The Discord bot; keeps clips in the `recordings` volume |
+| `worker`     | Transcription, recaps and world updates                 |
+| `web`        | The web app, on port 3000                               |
+
+The application services start only after `db-migrate` succeeds, so upgrading
+is `docker compose pull && docker compose up -d`.
+
+Not included: S3-compatible storage, and the AI models (see
+[AI providers](ai-providers.md)). Put a reverse proxy with TLS in front of
+`web` and set `ORIGIN` to its public address.
+
+1. Copy `.env.example` to `.env` and replace every placeholder: new
+   `SESSION_SECRET` and `SECRETS_KEY` (`openssl rand -base64 32`), the
+   Postgres password, your storage settings, and the Discord application (see
+   [Discord bot](discord-bot.md)). Remove `LIBBY_DEV_LOGIN`.
+2. Set `ADMIN_DISCORD_IDS` to your Discord user ID.
+3. `docker compose up -d`, sign in with Discord, and set up the AI providers.
+
+To run without Docker, fill in `.env`, run
+`pnpm --filter @rainbot/db db:migrate`, and start each service the way its
+`packages/<service>/Dockerfile` does. The bot and worker need ffmpeg.
+
+Compose builds each service's `DATABASE_URL` from the `POSTGRES_*` values and
+passes `ORIGIN` to the bot and worker as `WEB_URL`.
+
+On shutdown the bot saves the clips in progress (up to 45 seconds) and leaves
+sessions for recovery to resume when it starts again; the worker lets running
+jobs finish for 15 seconds and hands the rest back to the queue.
+
+## Admins
+
+Each sign-in makes the users listed in `ADMIN_DISCORD_IDS` admins. The list
+only grants admin, so taking an ID out of it doesn't remove anyone.
+
+To remove an admin, use **Remove admin…** on their row in **Admin › Members**.
+You can't remove yourself, and Libby always keeps at least one admin. If the
+user is still in `ADMIN_DISCORD_IDS`, their next sign-in makes them an admin
+again, so take them out of the list too and restart the web app. Every grant
+and removal is recorded, and the Members page lists the most recent.
+
+Admins set up AI providers, retry failed sessions, see every campaign, and
+manage users and DM access (see [DM access and billing](billing.md)).
+
+## Storage
+
+Keep both buckets private. Transcripts and session ledgers go in the artifact
+bucket; recaps and titles stay in Postgres. Give the audio bucket a lifecycle
+expiration: keep audio for as long as you want to be able to transcribe a
+session again. Scratch files stay in each service's temporary directory and
+are deleted after upload, so no shared filesystem is needed. The web app and
+the bot need read access to the artifact bucket; the worker needs read and
+write.
+
+A client sending a body slowly can hold a web connection open for up to
+`REQUEST_TIMEOUT`, on any route. Lower it if nobody uploads sessions, or put a
+reverse proxy with its own body timeouts in front of the web service.
+
+## Environment variables
+
+`.env.example` lists every variable with a comment. Service names match
+`docker-compose.yml`.
+
+### Core and authentication
+
+| Variable                                            | Used by                          | Description                                                                    |
+| --------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------ |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | postgres, Compose                | Create the database; Compose builds `DATABASE_URL` from them                   |
+| `DATABASE_URL`                                      | db-migrate, discord, worker, web | PostgreSQL connection string                                                   |
+| `DISCORD_TOKEN`                                     | discord, worker                  | Bot token; the worker uses it to post session links                            |
+| `DISCORD_APPLICATION_ID`                            | discord, web                     | Discord application ID, for commands and OAuth                                 |
+| `DISCORD_CLIENT_SECRET`                             | web                              | Discord OAuth client secret                                                    |
+| `SESSION_SECRET`                                    | web                              | Signs login sessions                                                           |
+| `SECRETS_KEY`                                       | discord, worker, web             | Encrypts AI provider keys saved on the admin page                              |
+| `ADMIN_DISCORD_IDS`                                 | web                              | Optional comma-separated Discord user IDs made admins when they sign in        |
+| `ORIGIN`                                            | web, Compose                     | Public web origin; Compose passes it to discord and worker as `WEB_URL`        |
+| `WEB_URL`                                           | discord, worker                  | Public web origin for links posted in Discord; set it yourself outside Compose |
+| `LIBBY_DEV_LOGIN`                                   | web                              | `1` turns on `/auth/dev` under `vite dev`; leave it out in production          |
+| `BODY_SIZE_LIMIT`                                   | web                              | Largest upload request (Compose default `10G`)                                 |
+| `REQUEST_TIMEOUT`                                   | web                              | Seconds an upload may take to arrive, 1 to `604800` (default `10800`, 3 hours) |
+
+### DM access and billing
+
+All optional; see [DM access and billing](billing.md).
+
+| Variable                  | Used by      | Description                                                        |
+| ------------------------- | ------------ | ------------------------------------------------------------------ |
+| `PADDLE_API_KEY`          | web          | Paddle API key                                                     |
+| `PADDLE_CLIENT_TOKEN`     | web          | Paddle.js client-side token                                        |
+| `PADDLE_WEBHOOK_SECRET`   | web          | Secret of the `<ORIGIN>/billing/webhook` destination               |
+| `PADDLE_PRICE_ID`         | web, discord | Monthly subscription price; with the three above, turns billing on |
+| `PADDLE_SPONSOR_PRICE_ID` | web          | One-time price for a month of credit; unset turns sponsorships off |
+| `PADDLE_ENVIRONMENT`      | web          | `sandbox` (default) or `production`; must match the key and token  |
+| `PADDLE_API_BASE`         | web          | Overrides the Paddle API origin (a mock, tests)                    |
+| `DM_TRIAL_SESSIONS`       | web, discord | Free sessions for a new DM; unset or `0` turns the trial off       |
+
+### Storage
+
+| Variable               | Used by              | Description                                                       |
+| ---------------------- | -------------------- | ----------------------------------------------------------------- |
+| `S3_BUCKET_AUDIO`      | discord, worker, web | Private bucket for clips and uploads                              |
+| `S3_BUCKET_ARTIFACT`   | discord, worker, web | Private bucket for transcripts and session ledgers                |
+| `S3_REGION`            | discord, worker, web | Storage region                                                    |
+| `S3_ENDPOINT`          | discord, worker, web | Endpoint for non-AWS storage (SeaweedFS, MinIO, R2); omit for AWS |
+| `S3_FORCE_PATH_STYLE`  | discord, worker, web | `true` when the provider needs path-style requests                |
+| `S3_ACCESS_KEY_ID`     | discord, worker, web | Static access key; omit both keys to use the AWS provider chain   |
+| `S3_SECRET_ACCESS_KEY` | discord, worker, web | Static secret; set with the access key                            |
+
+### Recording and processing
+
+All optional; blank uses the default.
+
+| Variable                           | Used by      | Default           | Description                                                                          |
+| ---------------------------------- | ------------ | ----------------- | ------------------------------------------------------------------------------------ |
+| `EMPTY_CHANNEL_GRACE_SECONDS`      | discord      | `120`             | Seconds the voice channel may stay empty before recording ends; `0` ends at once     |
+| `RECORDINGS_DIR`                   | discord      | `$TMPDIR/rainbot` | Where clips wait to be uploaded; Compose mounts the `recordings` volume here         |
+| `RECORDING_STALL_MINUTES`          | web          | `30`              | Minutes with no clip and no bot heartbeat before a recording shows as Stalled (≥ 15) |
+| `TRANSCRIPTION_CONCURRENCY`        | worker       | `4`               | Clips transcribed at once                                                            |
+| `PROCESSING_CONCURRENCY`           | worker       | `2`               | Sessions processed at once by one worker                                             |
+| `TRANSCRIPTION_MAX_ATTEMPTS`       | worker       | `12`              | Attempts for a clip's transcription before it fails                                  |
+| `PROCESSING_MAX_ATTEMPTS`          | worker       | `13`              | Attempts for a processing step before it fails                                       |
+| `AI_OUTAGE_MAX_HOLD_HOURS`         | worker       | `168`             | Hours work waits for an unreachable or busy provider before it fails                 |
+| `AI_REQUEST_TIMEOUT_SECONDS`       | worker       | `1800`            | Wait for a background AI answer to start or continue (at most `10800`)               |
+| `AI_TRANSCRIPTION_TIMEOUT_SECONDS` | worker       | `300`             | The same for one clip, plus the clip's length (at most `10800`)                      |
+| `AI_DIARIZATION_TIMEOUT_SECONDS`   | worker       | `14400`           | The same for speaker detection (at most `28800`)                                     |
+| `AI_CHAT_TIMEOUT_SECONDS`          | web, discord | `300`             | The same for Ask Libby                                                               |
+
+What Libby does when these run out is described in
+[AI providers](ai-providers.md#when-a-provider-cant-do-the-work).
