@@ -254,6 +254,10 @@ describe("campaignChatSystem: grounding", () => {
     expect(answering).toContain(
       "The GM said it openly to everyone at the table, so never call a GM note a secret, a hint or hidden.",
     );
+    // A closing summary of the aside is labelled too.
+    expect(answering).toContain(
+      'When you restate or sum up a GM note, the restatement keeps the label ("as the GM noted out of character") and never calls it private, secret or decided behind the scenes.',
+    );
     expect(answering).toContain(
       "Never tell an aside as something the characters know or as established in the story, and never propose it as a wiki fact.",
     );
