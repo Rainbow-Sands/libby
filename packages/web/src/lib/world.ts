@@ -44,6 +44,16 @@ export function worldPageHref(campaignId: string, slug: string, asOf: string | n
   return asOf ? `${base}?asOf=${encodeURIComponent(asOf)}` : base;
 }
 
+// The world's quest board, at its open column: where a recap's "and N more
+// open quests" leads.
+export function questBoardHref(campaignId: string): string {
+  return `/campaigns/${campaignId}/world?kind=quest#quests-open`;
+}
+
+export function moreOpenQuestsText(count: number): string {
+  return `And ${count} more open ${count === 1 ? "quest" : "quests"} in the world`;
+}
+
 export function avatarHref(campaignId: string, avatarId: string | null): string | null {
   return avatarId ? `/campaigns/${campaignId}/avatars/${avatarId}` : null;
 }

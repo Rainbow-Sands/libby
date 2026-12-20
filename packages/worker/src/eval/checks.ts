@@ -1,9 +1,10 @@
 // Automatic checks on one fixture's pipeline output. None of them call a
 // model, so they can be re-run on a saved run after a check changes.
 
-import { TITLE_MAX_WORDS } from "../text.ts";
+import { RECAP_WORDS, TITLE_MAX_WORDS, wordCount } from "../text.ts";
 import { commonWords, findQuote, QUOTE_MATCH_THRESHOLD, quoteTokens } from "../quotes.ts";
 import {
+  DORMANT_AFTER_SESSIONS,
   formatElapsed,
   nameKey,
   parseElapsed,
@@ -14,8 +15,11 @@ import {
   type WorldPageSummary,
   type WorldUpdate,
 } from "@rainbot/db";
+import { sameThread, STILL_OPEN_SHOWN, threadKey, type QuestState } from "../record-pipeline.ts";
 import { checkCoverage, type CoverageReport } from "./coverage.ts";
 import type { FixtureEvent, FixtureQuote, FixtureTrap, ScriptLine, TrapScope } from "./fixtures.ts";
+
+export { RECAP_WORDS, wordCount };
 
 export type CheckStatus = "pass" | "fail" | "skip";
 
@@ -50,6 +54,9 @@ export interface CheckContext {
   // People at the table, for deciding which speakers a line may have.
   members: { userId: string; username: string; role: string; characterName: string | null }[];
   world: WorldPageState[];
+  // The world's unresolved quests before the session (null before it has
+  // pages), with how many sessions ago each last came up.
+  quests?: QuestState[] | null;
   // The campaign's earlier session titles, newest first.
   earlierTitles?: string[];
   expectations: {
@@ -185,13 +192,6 @@ function ownedWords(name: string): string[] | null {
   const parts = name.split(/['\u2019]s\b/i);
   if (parts.length < 2) return null;
   return folded(nameWords(parts[parts.length - 1]));
-}
-
-export function wordCount(markdown: string): number {
-  return markdown
-    .replace(/[*_#`>[\]()]/g, " ")
-    .split(/\s+/)
-    .filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
 }
 
 export function sentences(text: string): string[] {
@@ -608,8 +608,6 @@ export function checkTimes(output: PipelineOutput, context: CheckContext): Check
   );
 }
 
-export const RECAP_WORDS = { min: 120, max: 200 };
-
 export function checkRecapLength(output: PipelineOutput): CheckResult {
   const label = `Recap ${RECAP_WORDS.min}-${RECAP_WORDS.max} words`;
   if (!output.recap) return skip("recap-length", label, "No recap");
@@ -619,6 +617,55 @@ export function checkRecapLength(output: PipelineOutput): CheckResult {
     label,
     words >= RECAP_WORDS.min && words <= RECAP_WORDS.max ? "pass" : "fail",
     `${words} words`,
+  );
+}
+
+// The recap's "still open" quests are the world's: every thread marked open
+// is an open, not dormant quest of the world before the session, no quest is
+// listed twice, at most STILL_OPEN_SHOWN are named, and those named plus the
+// count of the rest are every open quest the session didn't touch.
+const questNames = (quest: QuestState) => [quest.name, ...quest.aliases];
+
+export function checkOpenThreads(output: PipelineOutput, context: CheckContext): CheckResult {
+  const label = "Open threads match the world";
+  if (!output.recap) return skip("open-threads", label, "No recap");
+  if (!context.quests) return skip("open-threads", label, "The world has no pages");
+  const active = context.quests.filter(
+    (quest) => quest.sessionsSinceActive < DORMANT_AFTER_SESSIONS,
+  );
+  const threads = output.recap.openThreads;
+  const open = threads.filter((thread) => thread.status === "open");
+  const touched = threads
+    .filter((thread) => thread.status !== "open")
+    .map((thread) => thread.title);
+  const exact = (quest: QuestState, title: string) =>
+    questNames(quest).some((name) => threadKey(name) === threadKey(title));
+  const problems: string[] = [];
+  for (const thread of open) {
+    if (!active.some((quest) => exact(quest, thread.title))) {
+      problems.push(`"${thread.title}" is marked open but is no open, active quest of the world`);
+    }
+  }
+  for (const quest of context.quests) {
+    const listed = threads.filter((thread) => sameThread(questNames(quest), [thread.title]));
+    if (listed.length > 1) problems.push(`"${quest.name}" is listed ${listed.length} times`);
+  }
+  if (open.length > STILL_OPEN_SHOWN) {
+    problems.push(`${open.length} quests listed as still open, more than ${STILL_OPEN_SHOWN}`);
+  }
+  const untouched = active.filter((quest) => !sameThread(questNames(quest), touched)).length;
+  const more = output.recap.moreOpenThreads ?? 0;
+  if (open.length + more !== untouched) {
+    problems.push(
+      `${open.length} listed as still open and ${more} more counted, of ${untouched} open quests the session didn't touch`,
+    );
+  }
+  return result(
+    "open-threads",
+    label,
+    problems.length ? "fail" : "pass",
+    `${open.length} still open listed, ${more} more counted, ${untouched} untouched`,
+    problems,
   );
 }
 
@@ -892,6 +939,7 @@ export function scoreFixture(
     checkTimesOnLines(output, context),
     checkRecapLength(output),
     checkRecapProse(output),
+    checkOpenThreads(output, context),
     checkTitle(output),
     checkTitleNotReused(output, context),
     ...context.expectations.traps.map((trap) => checkTrap(trap, output)),

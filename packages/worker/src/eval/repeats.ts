@@ -96,6 +96,7 @@ export function checkStages(id: string, traps: FixtureTrap[]): Stage[] {
       return ["ledger", "recap", "world"];
     case "recap-length":
     case "recap-prose":
+    case "open-threads":
       return ["recap"];
     case "title":
     case "title-repeat":

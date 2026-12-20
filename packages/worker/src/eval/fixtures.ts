@@ -36,7 +36,7 @@ import {
   type WorldPageKind,
   type WorldPageState,
 } from "@rainbot/db";
-import { unresolvedQuests, type SessionMaterial } from "../record-pipeline.ts";
+import { unresolvedQuests, type QuestState, type SessionMaterial } from "../record-pipeline.ts";
 import { quoteSource } from "../quotes.ts";
 
 export const FIXTURES_DIR = fileURLToPath(new URL("../../eval/fixtures/", import.meta.url));
@@ -377,15 +377,21 @@ function previousNotes(fixture: FixtureFile): PreviousSessionNotes | null {
 
 // What tasks.ts's sessionMaterial reads from the database, built from the
 // fixture instead.
+// The world's unresolved quests before the session, each with how many
+// sessions ago it last came up.
+export function fixtureQuests(fixture: Fixture): QuestState[] | null {
+  const since = new Map(fixture.world.map((page) => [page.slug, page.sessionsSinceActive ?? 0]));
+  return unresolvedQuests(fixtureWorld(fixture), (page) => since.get(page.slug) ?? 0);
+}
+
 export function fixtureMaterial(fixture: Fixture): SessionMaterial {
   const world = fixtureWorld(fixture);
-  const since = new Map(fixture.world.map((page) => [page.slug, page.sessionsSinceActive ?? 0]));
   return {
     transcript: formatTranscriptForInference(fixture.transcript, fixtureTable(fixture)),
     previous: previousNotes(fixture),
     world,
     corrections: fixture.corrections,
-    quests: unresolvedQuests(world, (page) => since.get(page.slug) ?? 0),
+    quests: fixtureQuests(fixture),
     quoteSource: quoteSource(fixture.transcript, fixtureTable(fixture)),
   };
 }

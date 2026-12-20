@@ -1,6 +1,6 @@
 {
   "fixture": "hollowmere",
-  "passed": 17,
+  "passed": 18,
   "failed": 3,
   "skipped": 0,
   "checks": [
@@ -106,6 +106,13 @@
       "label": "Recap written as prose",
       "status": "pass",
       "value": "prose",
+      "details": []
+    },
+    {
+      "id": "open-threads",
+      "label": "Open threads match the world",
+      "status": "pass",
+      "value": "0 still open listed, 0 more counted, 0 untouched",
       "details": []
     },
     {

@@ -46,6 +46,7 @@ import {
   fixtureSpeakers,
   fixtureTable,
   fixtureMaterial,
+  fixtureQuests,
   fixtureWorld,
   loadFixture,
   PREVIOUS_SESSION_ID,
@@ -122,8 +123,10 @@ export interface FixtureRun {
   rawFailures: Record<string, string>;
   // The ledger and recap as the model wrote them, before the pipeline's own
   // clean-up (quotes checked against the transcript, times normalized), so a
-  // dropped quote can be told from one the model never wrote.
-  modelOutput: { ledger?: unknown; recap?: unknown };
+  // dropped quote can be told from one the model never wrote. `recap` is the
+  // answer the pipeline kept; when its length made it ask again, both answers
+  // are in `recapAnswers`, in order.
+  modelOutput: { ledger?: unknown; recap?: unknown; recapAnswers?: unknown[] };
   // Stages copied from another run instead of called (see RunOptions.pinned).
   pinned?: Stage[];
 }
@@ -195,6 +198,7 @@ export async function runFixture(
   };
   const material = fixtureMaterial(fixture);
   let proposedLinks: unknown = null;
+  const recapAnswers: unknown[] = [];
 
   async function timed<T>(
     stage: string,
@@ -274,7 +278,11 @@ export async function runFixture(
       return timed(stage, async () => {
         const data = await completeObject(target, prompt, system, schema, name);
         if (name === "recap_links") proposedLinks = data.object;
-        if (stage === "ledger" || stage === "recap") run.modelOutput[stage] = data.object;
+        if (stage === "ledger") run.modelOutput.ledger = data.object;
+        if (stage === "recap") {
+          recapAnswers.push(data.object);
+          run.modelOutput.recap ??= data.object;
+        }
         return { ...data, value: data.object };
       });
     };
@@ -304,7 +312,10 @@ export async function runFixture(
         material,
         fromPinned("ledger", run.ledger),
         structured("recap"),
+        (line) => log(`  recap: ${line}`),
       );
+      run.modelOutput.recap = recapAnswers[recap.kept];
+      if (recapAnswers.length > 1) run.modelOutput.recapAnswers = recapAnswers;
       run.recap = recap.sections;
       run.recapMarkdown = recap.markdown;
     } else {
@@ -446,6 +457,7 @@ export function scoreRun(fixture: Fixture, run: FixtureRun): Scorecard {
       durationSeconds: fixture.durationSeconds,
       members: fixture.members,
       world,
+      quests: fixtureQuests(fixture),
       earlierTitles: fixture.earlierTitles,
       expectations: fixture.expectations,
     },

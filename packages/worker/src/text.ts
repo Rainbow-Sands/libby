@@ -8,6 +8,24 @@ export function stripCodeFence(text: string): string {
   return match ? match[1].trim() : text;
 }
 
+// Words in a piece of markdown, ignoring its markup and lone punctuation.
+export function wordCount(markdown: string): number {
+  return markdown
+    .replace(/[*_#`>[\]()]/g, " ")
+    .split(/\s+/)
+    .filter((word) => /[\p{L}\p{N}]/u.test(word)).length;
+}
+
+// RECAP_SYSTEM and the recap schema ask for a 120 to 200 word paragraph.
+// Only one far outside it (under `retryBelow` or over `retryAbove`) is worth
+// asking for again: a 210-word recap reads as well as a 190-word one.
+export const RECAP_WORDS = { min: 120, max: 200, retryBelow: 80, retryAbove: 280 };
+
+// How far a word count is from RECAP_WORDS' range: 0 inside it.
+export function recapLengthDistance(words: number): number {
+  return Math.max(0, RECAP_WORDS.min - words, words - RECAP_WORDS.max);
+}
+
 // TITLE_SYSTEM asks for "under 10 words".
 export const TITLE_MAX_WORDS = 9;
 

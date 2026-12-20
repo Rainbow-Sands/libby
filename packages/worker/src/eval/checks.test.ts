@@ -4,6 +4,7 @@ import {
   checkExpectedQuotes,
   checkLinks,
   checkNames,
+  checkOpenThreads,
   checkQuotes,
   checkRecapLength,
   checkRecapProse,
@@ -985,4 +986,78 @@ test("scoreFixture records stage failures and skips what is missing", () => {
   expect(card.checks[0]).toMatchObject({ id: "pipeline", status: "fail" });
   expect(card.failed).toBe(1);
   expect(card.passed).toBe(0);
+});
+
+const quest = (name: string, sessionsSinceActive: number, aliases: string[] = []) => ({
+  name,
+  aliases,
+  summary: "",
+  sessionsSinceActive,
+});
+const thread = (title: string, status: "new" | "advanced" | "resolved" | "open") => ({
+  title,
+  status,
+  note: "",
+  at: null,
+});
+
+describe("checkOpenThreads", () => {
+  const quests = [
+    quest("Recover the Black Box", 0),
+    quest("Deliver Medicine", 1),
+    quest("Find the Brother", 1, ["The Missing Brother"]),
+    quest("The Stolen Charts", 2),
+    quest("Escort the Convoy", 4),
+    quest("The Quiet Debt", 6),
+  ];
+  const check = (openThreads: RecapSections["openThreads"], moreOpenThreads?: number) =>
+    checkOpenThreads(output({ recap: { ...emptyRecap, openThreads, moreOpenThreads } }), {
+      ...context,
+      quests,
+    });
+
+  test("passes the touched threads, a few open quests and the count of the rest", () => {
+    const result = check(
+      [
+        thread("Recover the Black Box", "advanced"),
+        thread("A new lead", "new"),
+        thread("Deliver Medicine", "open"),
+        thread("the missing brother", "open"),
+        thread("The Stolen Charts", "open"),
+      ],
+      1,
+    );
+    expect(result.status).toBe("pass");
+    expect(result.value).toBe("3 still open listed, 1 more counted, 4 untouched");
+  });
+
+  test("fails a made-up or dormant open quest, a long list, a repeat, or a wrong count", () => {
+    expect(
+      check([thread("Recover the Black Box", "advanced"), thread("The Quiet Debt", "open")], 3)
+        .details,
+    ).toEqual(['"The Quiet Debt" is marked open but is no open, active quest of the world']);
+    // A model listing every untouched quest, as recaps did before the cap.
+    expect(
+      check([
+        thread("Recover the Black Box", "resolved"),
+        ...["Deliver Medicine", "Find the Brother", "The Stolen Charts", "Escort the Convoy"].map(
+          (title) => thread(title, "open"),
+        ),
+      ]).details,
+    ).toEqual(["4 quests listed as still open, more than 3"]);
+    expect(
+      check(
+        [thread("Recover the Black Box", "advanced"), thread("Recover the Black Box", "open")],
+        3,
+      ).details,
+    ).toEqual(['"Recover the Black Box" is listed 2 times']);
+    expect(check([]).details).toEqual([
+      "0 listed as still open and 0 more counted, of 5 open quests the session didn't touch",
+    ]);
+  });
+
+  test("skips without a recap or before the world has pages", () => {
+    expect(checkOpenThreads(output(), { ...context, quests }).status).toBe("skip");
+    expect(checkOpenThreads(output({ recap: emptyRecap }), context).status).toBe("skip");
+  });
 });

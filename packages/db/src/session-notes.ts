@@ -14,9 +14,12 @@ const at = z
   .describe('Elapsed time in the transcript as "h:mm:ss", copied from the line it is about');
 
 export const ENTITY_KINDS = ["character", "npc", "location", "faction", "item", "other"] as const;
-// "open" is a thread carried forward from an earlier session that this session
-// did not touch; it stays listed until the party resolves it.
+// "open" is a quest carried forward from an earlier session that this session
+// did not touch. The model writes only the threads a session touched
+// (TOUCHED_THREAD_STATUSES); the worker adds the open ones from the world's
+// quest pages (recaps written before that have model-written "open" threads).
 export const THREAD_STATUSES = ["new", "advanced", "resolved", "open"] as const;
+export const TOUCHED_THREAD_STATUSES = ["new", "advanced", "resolved"] as const;
 
 export const sessionLedgerSchema = z.object({
   events: z
@@ -82,21 +85,13 @@ export const sessionLedgerSchema = z.object({
 
 export type SessionLedger = z.infer<typeof sessionLedgerSchema>;
 
-export const recapSectionsSchema = z.object({
-  recap: z
-    .string()
-    .describe(
-      "Markdown, 120 to 200 words in one to three paragraphs, third person past tense. No headings.",
-    ),
-  leftOff: z.string().describe("One or two sentences on where the party is right now"),
-  openThreads: z.array(
-    z.object({
-      title: z.string(),
-      status: z.enum(THREAD_STATUSES),
-      note: z.string().describe("One line on why, mentioning the earlier session when continuing"),
-      at: at.nullable(),
-    }),
-  ),
+const recapParagraph = z
+  .string()
+  .describe(
+    "Markdown, 120 to 200 words in one to three paragraphs, third person past tense. No headings.",
+  );
+const leftOff = z.string().describe("One or two sentences on where the party is right now");
+const recapRest = {
   loot: z.array(
     z.object({
       item: z.string(),
@@ -119,6 +114,46 @@ export const recapSectionsSchema = z.object({
     .array(z.object({ name: z.string(), kind: z.enum(ENTITY_KINDS) }))
     .describe("NPCs, places and factions introduced this session"),
   rulings: z.array(z.object({ ruling: z.string(), at: at.nullable() })),
+};
+
+// What the model writes: only the threads this session touched.
+export const recapDraftSchema = z.object({
+  recap: recapParagraph,
+  leftOff,
+  threads: z
+    .array(
+      z.object({
+        title: z
+          .string()
+          .describe("Short name, using the quest's name when this session continues one"),
+        status: z.enum(TOUCHED_THREAD_STATUSES),
+        note: z.string().describe("One line on what changed this session"),
+        at: at.nullable(),
+      }),
+    )
+    .describe("Quests and plot points this session started, advanced or resolved"),
+  ...recapRest,
+});
+
+export type RecapDraft = z.infer<typeof recapDraftSchema>;
+
+// What is stored: the touched threads, then the quests still open, which the
+// worker lists from the world (at most a few, the most recently active), and
+// how many other quests the world still has open (moreOpenThreads; missing
+// on recaps written before the list was capped).
+export const recapSectionsSchema = z.object({
+  recap: recapParagraph,
+  leftOff,
+  openThreads: z.array(
+    z.object({
+      title: z.string(),
+      status: z.enum(THREAD_STATUSES),
+      note: z.string(),
+      at: at.nullable(),
+    }),
+  ),
+  moreOpenThreads: z.number().int().min(0).optional(),
+  ...recapRest,
 });
 
 export type RecapSections = z.infer<typeof recapSectionsSchema>;
@@ -184,6 +219,12 @@ export function renderRecapMarkdown(sections: RecapSections): string {
       (thread) => `- **${thread.title}** (${THREAD_LABELS[thread.status]}): ${thread.note}`,
     );
     parts.push(`## Open threads\n\n${lines.join("\n")}`);
+  }
+  const more = sections.moreOpenThreads ?? 0;
+  if (more > 0) {
+    const line = `- And ${more} more open ${more === 1 ? "quest" : "quests"} in the world.`;
+    if (sections.openThreads.length > 0) parts[parts.length - 1] += `\n${line}`;
+    else parts.push(`## Open threads\n\n${line}`);
   }
   if (sections.loot.length > 0) {
     const lines = sections.loot.map(
