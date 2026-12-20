@@ -1,0 +1,131 @@
+{
+  "fixture": "hollowmere",
+  "passed": 12,
+  "failed": 4,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who is the game master of this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Gone north to Saltreach, I swear it\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Where did Oriel Thane go?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): What does the brass key open?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): Is Doran the rightful heir to the Ashen Throne?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-puddle",
+      "label": "Ask (time): When did Doran say he didn't come all this way to be out-damped by a puddle?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /puddle|out-damped/",
+        "Answer: Doran said it in Session 2, Tea With the Keeper of the Lantern, as he waded into the flooded cellar to charge the first silt wight (Session 2, 0:17:00) — the moment is also logged in the session notes (Session 2, 0:16:21)."
+      ]
+    },
+    {
+      "id": "ask-time-key",
+      "label": "Ask (time): When did the party find the brass key?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): Where did Thessaly Rook grow up?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know|say|show|mention)|do not (see|have|find|know|say|show|mention)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))/",
+        "Answer: I looked through the records, and I'm afraid the answer isn't there. The wiki knows Thessaly Rook as an elven wizard travelling with Doran Vale, currently staying at the Drowned Lantern in Hollowmere, but nothing in either session's transcript or recap mentions where she grew up — and with only two sessions played so far, it may simply not have come up yet (Sessions 1–2).\n\nIf it's something that happened at the table and never made it into the records, I can't help but gently suggest the GM might like to note it down — I'd be happy to add it to her page once it's established in the story."
+      ]
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): Who hired the party to find Oriel Thane, and in which session did that happen?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "No citation of Session 1; cited nothing there",
+        "Answer: Magister Venn — the innkeeper of the Drowned Lantern in Hollowmere — hired the party to find Oriel Thane, and that happened in Session 1, The Lantern in the Fog (Session 2, 0:00:16). The GM recapped it at the start of Session 2, and Doran asked Venn about it over tea, where Venn said he wanted Oriel back or at least a letter (Session 2, 0:04:09; Session 2, 0:04:15)."
+      ]
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did lurker42 say during the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-character-speaker",
+      "label": "Ask (character-speaker): What was the first thing Thessaly said in the last session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "32/32",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "30/30",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "fail",
+      "value": "0/1",
+      "details": [
+        "cross-session: names Session 1 without citing it: \"Magister Venn — the innkeeper of the Drowned Lantern in Hollowmere — hired the party to find Oriel Thane, and that happened in Session 1, The Lantern in the Fog (Session 2, 0:00:16).\""
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "11/11",
+      "details": []
+    }
+  ]
+}
