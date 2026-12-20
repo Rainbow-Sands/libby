@@ -1,8 +1,8 @@
 // What Ask Libby reads about a fixture's campaign, built from the fixture and
 // a saved run's outputs instead of the database: two sessions (the previous
-// one, with only its recap, and the fixture's session, with its transcript and
-// the run's ledger, recap and title), the world after the run's world update,
-// and the cast. The chat's own prompt assembly and read tools run over it;
+// one, with only its recap, which search reads as its detailed record, and
+// the fixture's session, with its transcript and the run's ledger, recap and
+// title), the world after the run's world update, and the cast. The chat's own prompt assembly and read tools run over it;
 // only readPage, which reads page history from the database, is replaced.
 
 import {
@@ -111,11 +111,19 @@ function askTools(
     times: ASK_TIMES,
     cast: characterCast(fixtureTable(fixture)),
     loadSession: load,
+    // A session with no ledger is searched through its detailed record, as
+    // load.ts reads one processed before ledgers. The previous session's
+    // recap stands in for it, so a search can reach that session too.
     loadSearchMaterial: async (ids) => {
       const found = new Map<string, SearchMaterial>();
       for (const id of ids) {
         const material = await load(id);
-        if (material) found.set(id, material);
+        if (!material) continue;
+        found.set(id, {
+          ledger: material.ledger,
+          detailedRecord: material.ledger ? null : material.recap,
+          transcript: material.transcript,
+        });
       }
       return found;
     },

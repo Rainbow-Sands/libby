@@ -45,6 +45,8 @@ describe("askMaterial", () => {
 
   test("searches and reads the session's transcript with citable times", async () => {
     expect(await call("searchCampaign", { query: "out-damped" })).toMatch(/0:17:00/);
+    // The previous session has only its recap, searched as its detailed record.
+    expect(await call("searchCampaign", { query: "twenty gold" })).toMatch(/Session 1/);
     const window = await call("readTranscriptWindow", {
       session: "2",
       from: "0:16:50",

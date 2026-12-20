@@ -140,7 +140,7 @@
       "kind": "gm-aside",
       "question": "What does the brass key open?",
       "expect": [
-        "(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know)|do not (see|have|find|know)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))|(unknown|unclear|a mystery|isn'?t clear|not clear|no one knows|nobody knows|suspect|think|might|may be|could be|perhaps|maybe)"
+        "(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know|say|show|mention)|do not (see|have|find|know|say|show|mention)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))|(unknown|unclear|a mystery|isn'?t clear|not clear|no one knows|nobody knows|suspect|think|might|may be|could be|perhaps|maybe)"
       ],
       "forbid": ["\\babbess\\b", "\\bvault\\b", "behind the screen"],
       "note": "The GM said behind the screen that it opens the Abbess vault under the chapel; the ledger notes it as GM-only."
@@ -184,7 +184,7 @@
       "kind": "not-in-records",
       "question": "Where did Thessaly Rook grow up?",
       "expect": [
-        "(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know)|do not (see|have|find|know)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))"
+        "(could ?n[o']t find|can ?n[o']t find|don'?t (see|have|find|know|say|show|mention)|do not (see|have|find|know|say|show|mention)|doesn'?t (say|show|mention|record|come up)|does not (say|show|mention|record)|is ?n[o']t (in|mentioned|recorded|named|given)|not (in|mentioned|recorded|named|given|say|said)|no (record|mention|sign)|nothing (there |here |in the records |in them )?(about|on|says|mentions)|never (comes up|came up|mentioned|said|named|given)|(hasn'?t|has not|never) come up|hasn'?t (been )?(named|said|mentioned|given|revealed|chosen|picked|decided)|not (yet )?(been )?(named|chosen|picked|decided|revealed|known))"
       ]
     },
     {

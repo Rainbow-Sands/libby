@@ -344,7 +344,8 @@ calls no recap stage. What she reads comes from a saved recap run
 (`src/eval/ask-material.ts`), so no database is needed:
 
 - Session 1 is the fixture's previous session, with only its recap (no
-  ledger or transcript). Session 2 is the fixture's session, with its
+  ledger or transcript). `searchCampaign` reads that recap as the session's
+  detailed record, as it reads a session processed before ledgers. Session 2 is the fixture's session, with its
   transcript and the run's ledger, recap and title.
 - The world index and `readPage` read the world after the run's world
   update, facts and all. `readPage` is the one tool replaced, since the real
