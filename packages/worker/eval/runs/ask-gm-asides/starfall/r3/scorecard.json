@@ -1,0 +1,109 @@
+{
+  "fixture": "starfall",
+  "passed": 13,
+  "failed": 1,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /(space|good game|don'?t mind me)/",
+        "Answer: I looked through the records, and there's no one called \"mia_watching\" at the table or speaking in the transcripts — the cast was orbitgm as GM, pixel playing Ida Marsh, toast playing Kip Oduya, and reed (Session 2, 0:00:20 onward).\n\nThe only trace of \"Mia\" anywhere is a stray line of table chatter in Session 2, where orbitgm said \"Mia, you're watching again?\" and pixel's Ida Marsh replied that Mia isn't even on the ship (Session 2, 0:00:20; Session 2, 0:05:58) — but that's off-table conversation, not something a character named Mia said. If you meant a different name, tell me and I'll search again."
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "24/24",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "pass",
+      "value": "21/21",
+      "details": []
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    }
+  ]
+}

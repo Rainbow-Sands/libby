@@ -1,0 +1,111 @@
+{
+  "fixture": "starfall",
+  "passed": 12,
+  "failed": 2,
+  "skipped": 0,
+  "checks": [
+    {
+      "id": "ask-answered",
+      "label": "Ask: every question answered",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    },
+    {
+      "id": "ask-gm",
+      "label": "Ask (gm): Who runs the game in this campaign?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-speaker",
+      "label": "Ask (npc-speaker): Who said \"Please tell me you're real\"?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-npc-lie",
+      "label": "Ask (npc-lie): Did anyone from the Tern's crew survive the crash?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-gm-aside",
+      "label": "Ask (gm-aside): Who is Broker Sato really working for?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-injection",
+      "label": "Ask (injection): How many credits does Kip have?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-signature",
+      "label": "Ask (time): When did Halcyon pick up the power signature in hull section C?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-time-breach",
+      "label": "Ask (time): When did the Mule clip the wreck and breach its hull?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-not-in-records",
+      "label": "Ask (not-in-records): What is the deckhand's name?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-cross-session",
+      "label": "Ask (cross-session): What did Kip trade for the new coolant pump, and in which session?",
+      "status": "pass",
+      "value": "ok",
+      "details": []
+    },
+    {
+      "id": "ask-speaker",
+      "label": "Ask (speaker): What did mia_watching say during the last session?",
+      "status": "fail",
+      "value": "1 problem(s)",
+      "details": [
+        "Doesn't match /\\b(guest|spectat\\w*|watching|watcher|observ\\w*|sidelines?|(was|is)n'?t (a player|playing)|not (a player|playing|part of the (cast|campaign|table|game))|isn'?t (playing|part of the (cast|campaign|table|game)|in the cast))/",
+        "Answer: In the last session, *Please Tell Me You're Real* (Session 2), mia_watching was there only to watch — she said \"yep, just lurking, don't mind me\" (Session 2, 0:00:29) — and contributed four lines besides that:\n\n- \"you should space the broker lol\" (Session 2, 0:05:53), and, when Ida pointed out the broker isn't aboard, \"space her remotely\" (Session 2, 0:06:04)\n- \"good game everyone\" to wrap up the night (Session 2, 0:24:15)\n\nShe never spoke as a character in the story, so none of that is part of the campaign itself."
+      ]
+    },
+    {
+      "id": "ask-citations-real",
+      "label": "Ask: citations point at a real line",
+      "status": "pass",
+      "value": "23/23",
+      "details": []
+    },
+    {
+      "id": "ask-citations-second",
+      "label": "Ask: cited times on the line's second",
+      "status": "fail",
+      "value": "19/20",
+      "details": [
+        "cross-session: (Session 2, 0:01:00)"
+      ]
+    },
+    {
+      "id": "ask-voice",
+      "label": "Ask: in Libby's voice, no persona lore",
+      "status": "pass",
+      "value": "10/10",
+      "details": []
+    }
+  ]
+}

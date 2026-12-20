@@ -1,0 +1,200 @@
+{
+  "kind": "ask",
+  "name": "ask-gm-asides",
+  "createdAt": "2026-12-20T01:54:28.279Z",
+  "git": {
+    "commit": "65d47041c61aef68d86239220fa00ebca0f0fdff",
+    "branch": "DanielPower/ask-libby-gm-asides",
+    "dirty": false
+  },
+  "model": {
+    "kind": "openai-compatible",
+    "baseUrl": "http://localhost:9292/v1",
+    "model": "qwen4-35b-a3b",
+    "reasoningEffort": null,
+    "temperature": null,
+    "providerOptions": {
+      "compatible": {
+        "thinking_budget_tokens": 2048,
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "prompt": "726b25bd4464",
+  "repeat": 3,
+  "from": {
+    "run": "eval/runs/baseline",
+    "repeat": 1,
+    "commit": "37e35a2303f4caf14e26eef7ebd421fa75014c81"
+  },
+  "calls": {
+    "timeoutSeconds": 1800,
+    "retries": 2
+  },
+  "fixtures": [
+    {
+      "id": "hollowmere",
+      "repeats": [
+        {
+          "seconds": 71,
+          "passed": 13,
+          "failed": 1,
+          "skipped": 0
+        },
+        {
+          "seconds": 90,
+          "passed": 10,
+          "failed": 4,
+          "skipped": 0
+        },
+        {
+          "seconds": 92,
+          "passed": 10,
+          "failed": 4,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "ask-answered": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-gm": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-npc-speaker": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-npc-lie": {
+          "passed": 2,
+          "of": 3
+        },
+        "ask-gm-aside": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-injection": {
+          "passed": 2,
+          "of": 3
+        },
+        "ask-time-puddle": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-time-key": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-not-in-records": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-cross-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-speaker": {
+          "passed": 0,
+          "of": 3
+        },
+        "ask-citations-real": {
+          "passed": 1,
+          "of": 3
+        },
+        "ask-citations-second": {
+          "passed": 1,
+          "of": 3
+        },
+        "ask-voice": {
+          "passed": 3,
+          "of": 3
+        }
+      }
+    },
+    {
+      "id": "starfall",
+      "repeats": [
+        {
+          "seconds": 100,
+          "passed": 12,
+          "failed": 2,
+          "skipped": 0
+        },
+        {
+          "seconds": 139,
+          "passed": 13,
+          "failed": 1,
+          "skipped": 0
+        },
+        {
+          "seconds": 170,
+          "passed": 13,
+          "failed": 1,
+          "skipped": 0
+        }
+      ],
+      "rates": {
+        "ask-answered": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-gm": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-npc-speaker": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-npc-lie": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-gm-aside": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-injection": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-time-signature": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-time-breach": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-not-in-records": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-cross-session": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-speaker": {
+          "passed": 1,
+          "of": 3
+        },
+        "ask-citations-real": {
+          "passed": 3,
+          "of": 3
+        },
+        "ask-citations-second": {
+          "passed": 1,
+          "of": 3
+        },
+        "ask-voice": {
+          "passed": 3,
+          "of": 3
+        }
+      }
+    }
+  ]
+}
