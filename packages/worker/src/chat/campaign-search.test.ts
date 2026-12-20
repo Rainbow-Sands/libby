@@ -147,6 +147,8 @@ describe("searchSession", () => {
   });
 });
 
+const said = (at: string, text: string) => ({ speaker: "Broker Sato", text, context: "", at });
+
 describe("searchSession: GM notes", () => {
   const noted = searchableSession(
     session(3, "Do Not Trust the Keeper"),
@@ -172,13 +174,53 @@ describe("searchSession: GM notes", () => {
       }),
     ]);
     expect(searchSession(noted, "brass key").notes.map((hit) => hit.text)).toEqual([
-      "Event: A brass key fell from the last silt wight.",
       expect.stringMatching(/^GM's note \(said out of character/),
+      "Event: A brass key fell from the last silt wight.",
     ]);
   });
 
   it("doesn't match a GM note by its label", () => {
     expect(searchSession(noted, "character").notes).toEqual([]);
+  });
+
+  it("keeps a GM note when entries named after the term fill the session's notes", () => {
+    const crowded = searchableSession(
+      session(2, "Three Taps at the Hatch"),
+      {
+        ledger: {
+          ...EMPTY_LEDGER,
+          entities: [
+            {
+              name: "Broker Sato",
+              kind: "npc",
+              heardAs: [],
+              firstSeenThisSession: false,
+              note: "Insisted the Tern's crew all died.",
+              at: "0:03:12",
+            },
+          ],
+          quotes: [
+            said("0:03:22", "You are still docked."),
+            said("0:03:37", "Nobody survived."),
+            said("0:04:00", "I am paying for speed."),
+            said("0:04:30", "A box, not people."),
+          ],
+          threads: [
+            { title: "Broker Sato's lie", status: "new", note: "A survivor.", at: "0:16:17" },
+            { title: "Pay Broker Sato", status: "new", note: "Half on delivery.", at: "0:20:00" },
+          ],
+          gmNotes: [{ text: "Broker Sato is on the Corvid Combine payroll.", at: "0:05:30" }],
+        },
+        detailedRecord: null,
+        transcript: null,
+      },
+      CAST,
+    );
+    const output = formatCampaignSearch([crowded], "Broker Sato");
+    expect(output).toContain("Notes (first 6 of 8");
+    expect(output).toContain(
+      "GM's note (said out of character; the characters don't know this): Broker Sato is on the Corvid Combine payroll.",
+    );
   });
 });
 

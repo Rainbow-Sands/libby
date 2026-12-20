@@ -128,19 +128,21 @@ function matches(text: string, terms: string[]): boolean {
   return terms.some((term) => haystack.includes(term));
 }
 
-// The ledger entries that mention a term, as one line each. Entries named
-// after it (an entity, thread, item or quote's speaker) come first, so the
-// person or thing asked about isn't crowded out by everything that mentions
-// them; each group is in session order.
+// The ledger entries that mention a term, as one line each. GM notes come
+// first: a session has few, and an aside about someone ("Sato is on the
+// Combine's payroll") is what a search for them would otherwise lose under
+// the notes cap. Entries named after the term (an entity, thread, item or
+// quote's speaker) come next, so the person or thing asked about isn't
+// crowded out by everything that mentions them; each group is in session
+// order.
 function ledgerHits(
   ledger: SessionLedger,
   matching: (text: string) => boolean,
 ): { seconds: number | null; text: string }[] {
-  const hits: { seconds: number | null; text: string; named: boolean }[] = [];
+  const hits: { seconds: number | null; text: string; rank: number }[] = [];
   const add = (at: string | null, text: string, names: string[] = []) => {
     if (!matching(text)) return;
-    const named = names.some(matching);
-    hits.push({ seconds: parseElapsed(at), text, named });
+    hits.push({ seconds: parseElapsed(at), text, rank: names.some(matching) ? 1 : 2 });
   };
   for (const entity of ledger.entities) {
     const first = entity.firstSeenThisSession ? ", first appears this session" : "";
@@ -173,15 +175,12 @@ function ledgerHits(
       hits.push({
         seconds: parseElapsed(note.at),
         text: `GM's note (said out of character; the characters don't know this): ${note.text}`,
-        named: false,
+        rank: 0,
       });
     }
   }
   return hits
-    .toSorted(
-      (a, b) =>
-        Number(b.named) - Number(a.named) || (a.seconds ?? Infinity) - (b.seconds ?? Infinity),
-    )
+    .toSorted((a, b) => a.rank - b.rank || (a.seconds ?? Infinity) - (b.seconds ?? Infinity))
     .map(({ seconds, text }) => ({ seconds, text }));
 }
 

@@ -89,7 +89,8 @@ conventions.
   who spoke (a username, the GM's and guests' included, or a player's
   character name or a word of it) also finds their lines, narrowed by any
   other words in the term (`speakerTerm`). A ledger's GM notes are searched too,
-  each hit labelled as the GM's note, said out of character.
+  each hit labelled as the GM's note, said out of character, and listed
+  first in its session so the notes cap never cuts one.
   `answerCampaignQuestion` answers a conversation for Discord and turns
   provider failures into short replies. Free of worker env like `ai/`.
   Libby's failure replies (`CHAT_REPLIES`) live in `chat/replies.ts`, also
