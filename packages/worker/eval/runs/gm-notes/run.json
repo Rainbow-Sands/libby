@@ -1,8 +1,8 @@
 {
   "name": "gm-notes",
-  "createdAt": "2026-12-20T04:28:59.913Z",
+  "createdAt": "2026-12-20T06:28:20.821Z",
   "git": {
-    "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
+    "commit": "fef24cc589796310a7434a514b3f6bc8d1924089",
     "branch": "DanielPower/gm-notes",
     "dirty": false
   },
@@ -24,7 +24,7 @@
   "prompts": {
     "ALIAS_REFERENCES_SYSTEM": "2a5fdcfd1b43",
     "RECAP_LINKS_SYSTEM": "3c9f7c23bc79",
-    "RECAP_SYSTEM": "c94b5a9a2a2f",
+    "RECAP_SYSTEM": "c1c58a28a57b",
     "SESSION_LEDGER_SYSTEM": "684f33b04e0e",
     "TITLE_SYSTEM": "864b0558a7b7",
     "WORLD_UPDATE_SYSTEM": "516095f6b25f"
@@ -48,15 +48,15 @@
       "repeat": null,
       "prompt": "684f33b04e0e",
       "model": "qwen4-35b-a3b",
-      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
+      "commit": "fef24cc589796310a7434a514b3f6bc8d1924089",
       "dirty": false
     },
     "recap": {
       "run": null,
       "repeat": null,
-      "prompt": "c94b5a9a2a2f",
+      "prompt": "c1c58a28a57b",
       "model": "qwen4-35b-a3b",
-      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
+      "commit": "fef24cc589796310a7434a514b3f6bc8d1924089",
       "dirty": false
     },
     "title": {
@@ -64,7 +64,7 @@
       "repeat": null,
       "prompt": "864b0558a7b7",
       "model": "qwen4-35b-a3b",
-      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
+      "commit": "fef24cc589796310a7434a514b3f6bc8d1924089",
       "dirty": false
     },
     "world": {
@@ -72,7 +72,7 @@
       "repeat": null,
       "prompt": "516095f6b25f",
       "model": "qwen4-35b-a3b",
-      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
+      "commit": "fef24cc589796310a7434a514b3f6bc8d1924089",
       "dirty": false
     },
     "links": {
@@ -80,7 +80,7 @@
       "repeat": null,
       "prompt": "3c9f7c23bc79",
       "model": "qwen4-35b-a3b",
-      "commit": "f7f06dfca282ecf490b90e8d461154f3dc23b958",
+      "commit": "fef24cc589796310a7434a514b3f6bc8d1924089",
       "dirty": false
     }
   },
@@ -89,20 +89,20 @@
       "id": "hollowmere",
       "repeats": [
         {
-          "seconds": 1222,
-          "passed": 21,
-          "failed": 0,
-          "skipped": 0
-        },
-        {
-          "seconds": 1134,
-          "passed": 19,
+          "seconds": 1351,
+          "passed": 20,
           "failed": 2,
           "skipped": 0
         },
         {
-          "seconds": 1087,
-          "passed": 20,
+          "seconds": 985,
+          "passed": 21,
+          "failed": 1,
+          "skipped": 0
+        },
+        {
+          "seconds": 1137,
+          "passed": 21,
           "failed": 1,
           "skipped": 0
         }
@@ -121,7 +121,7 @@
           "of": 3
         },
         "quote-speakers": {
-          "passed": 2,
+          "passed": 3,
           "of": 3
         },
         "quote-times": {
@@ -129,7 +129,7 @@
           "of": 3
         },
         "expected-quotes": {
-          "passed": 3,
+          "passed": 1,
           "of": 3
         },
         "at-in-session": {
@@ -141,10 +141,14 @@
           "of": 3
         },
         "recap-length": {
-          "passed": 1,
+          "passed": 2,
           "of": 3
         },
         "recap-prose": {
+          "passed": 3,
+          "of": 3
+        },
+        "open-threads": {
           "passed": 3,
           "of": 3
         },
@@ -189,7 +193,7 @@
           "of": 3
         },
         "link-precision": {
-          "passed": 3,
+          "passed": 2,
           "of": 3
         }
       }
@@ -198,21 +202,21 @@
       "id": "starfall",
       "repeats": [
         {
-          "seconds": 879,
+          "seconds": 977,
           "passed": 21,
-          "failed": 0,
+          "failed": 1,
           "skipped": 0
         },
         {
-          "seconds": 819,
+          "seconds": 579,
           "passed": 21,
-          "failed": 0,
+          "failed": 1,
           "skipped": 0
         },
         {
-          "seconds": 739,
+          "seconds": 488,
           "passed": 21,
-          "failed": 0,
+          "failed": 1,
           "skipped": 0
         }
       ],
@@ -238,7 +242,7 @@
           "of": 3
         },
         "expected-quotes": {
-          "passed": 3,
+          "passed": 2,
           "of": 3
         },
         "at-in-session": {
@@ -250,10 +254,14 @@
           "of": 3
         },
         "recap-length": {
-          "passed": 3,
+          "passed": 1,
           "of": 3
         },
         "recap-prose": {
+          "passed": 3,
+          "of": 3
+        },
+        "open-threads": {
           "passed": 3,
           "of": 3
         },

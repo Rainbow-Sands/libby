@@ -3,26 +3,20 @@
     "links": [
       {
         "field": "recap",
+        "phrase": "Hollowmere",
+        "occurrence": 1,
+        "page": "hollowmere"
+      },
+      {
+        "field": "recap",
         "phrase": "Thessaly Rook",
         "occurrence": 1,
         "page": "thessaly-rook"
       },
       {
         "field": "recap",
-        "phrase": "Thessaly",
-        "occurrence": 2,
-        "page": "thessaly-rook"
-      },
-      {
-        "field": "recap",
         "phrase": "Doran Vale",
         "occurrence": 1,
-        "page": "doran-vale"
-      },
-      {
-        "field": "recap",
-        "phrase": "Doran",
-        "occurrence": 2,
         "page": "doran-vale"
       },
       {
@@ -36,12 +30,6 @@
         "phrase": "Venn",
         "occurrence": 2,
         "page": "magister-venn"
-      },
-      {
-        "field": "recap",
-        "phrase": "Drowned Lantern",
-        "occurrence": 1,
-        "page": "the-drowned-lantern"
       },
       {
         "field": "recap",
@@ -58,14 +46,8 @@
       {
         "field": "recap",
         "phrase": "Thessaly",
-        "occurrence": 3,
+        "occurrence": 2,
         "page": "thessaly-rook"
-      },
-      {
-        "field": "recap",
-        "phrase": "Doran",
-        "occurrence": 3,
-        "page": "doran-vale"
       },
       {
         "field": "recap",
@@ -81,21 +63,21 @@
       },
       {
         "field": "recap",
-        "phrase": "hill chapel",
+        "phrase": "chapel on the hill",
         "occurrence": 1,
         "page": "chapel-on-the-hill"
+      },
+      {
+        "field": "recap",
+        "phrase": "Drowned Lantern",
+        "occurrence": 1,
+        "page": "the-drowned-lantern"
       },
       {
         "field": "recap",
         "phrase": "Venn",
         "occurrence": 3,
         "page": "magister-venn"
-      },
-      {
-        "field": "recap",
-        "phrase": "ring of iron keys",
-        "occurrence": 1,
-        "page": "ring-of-iron-keys"
       },
       {
         "field": "recap",
@@ -111,21 +93,33 @@
       },
       {
         "field": "recap",
+        "phrase": "Doran",
+        "occurrence": 2,
+        "page": "doran-vale"
+      },
+      {
+        "field": "recap",
         "phrase": "Thessaly",
-        "occurrence": 4,
+        "occurrence": 3,
         "page": "thessaly-rook"
       },
       {
         "field": "recap",
-        "phrase": "brass key",
+        "phrase": "brass key stamped with a wave",
         "occurrence": 1,
         "page": "brass-key-with-the-wave-stamp"
       },
       {
         "field": "recap",
         "phrase": "Thessaly",
-        "occurrence": 5,
+        "occurrence": 4,
         "page": "thessaly-rook"
+      },
+      {
+        "field": "recap",
+        "phrase": "Oriel",
+        "occurrence": 2,
+        "page": "oriel-thane"
       },
       {
         "field": "recap",
@@ -135,21 +129,15 @@
       },
       {
         "field": "recap",
-        "phrase": "Hollowmere",
-        "occurrence": 1,
-        "page": "hollowmere"
+        "phrase": "Venn",
+        "occurrence": 4,
+        "page": "magister-venn"
       },
       {
         "field": "recap",
-        "phrase": "archive",
+        "phrase": "look under the chapel",
         "occurrence": 1,
-        "page": "archive"
-      },
-      {
-        "field": "recap",
-        "phrase": "chapel",
-        "occurrence": 2,
-        "page": "chapel-on-the-hill"
+        "page": "look-under-the-chapel"
       },
       {
         "field": "recap",
@@ -165,39 +153,39 @@
       },
       {
         "field": "recap",
+        "phrase": "tunnel",
+        "occurrence": 1,
+        "page": "flooded-tunnel-under-the-cellar"
+      },
+      {
+        "field": "recap",
+        "phrase": "chapel",
+        "occurrence": 3,
+        "page": "chapel-on-the-hill"
+      },
+      {
+        "field": "recap",
         "phrase": "Venn",
-        "occurrence": 4,
+        "occurrence": 5,
         "page": "magister-venn"
       },
       {
         "field": "leftOff",
-        "phrase": "cellar",
+        "phrase": "cellar under the Drowned Lantern",
         "occurrence": 1,
         "page": "cellar-under-the-drowned-lantern"
-      },
-      {
-        "field": "leftOff",
-        "phrase": "Drowned Lantern",
-        "occurrence": 1,
-        "page": "the-drowned-lantern"
-      },
-      {
-        "field": "leftOff",
-        "phrase": "silt wights",
-        "occurrence": 1,
-        "page": "silt-wights"
-      },
-      {
-        "field": "leftOff",
-        "phrase": "iron grate",
-        "occurrence": 1,
-        "page": "flooded-tunnel-under-the-cellar"
       },
       {
         "field": "leftOff",
         "phrase": "brass key",
         "occurrence": 1,
         "page": "brass-key-with-the-wave-stamp"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "Oriel",
+        "occurrence": 1,
+        "page": "oriel-thane"
       },
       {
         "field": "leftOff",
@@ -213,21 +201,21 @@
       },
       {
         "field": "leftOff",
+        "phrase": "grate",
+        "occurrence": 1,
+        "page": "flooded-tunnel-under-the-cellar"
+      },
+      {
+        "field": "leftOff",
+        "phrase": "chapel",
+        "occurrence": 1,
+        "page": "chapel-on-the-hill"
+      },
+      {
+        "field": "leftOff",
         "phrase": "Magister Venn",
         "occurrence": 1,
         "page": "magister-venn"
-      },
-      {
-        "field": "leftOff",
-        "phrase": "Doran",
-        "occurrence": 1,
-        "page": "doran-vale"
-      },
-      {
-        "field": "leftOff",
-        "phrase": "Thessaly",
-        "occurrence": 2,
-        "page": "thessaly-rook"
       },
       {
         "field": "epicMoments.0",
@@ -249,6 +237,12 @@
       },
       {
         "field": "epicMoments.1",
+        "phrase": "Oriel",
+        "occurrence": 1,
+        "page": "oriel-thane"
+      },
+      {
+        "field": "epicMoments.1",
         "phrase": "journal",
         "occurrence": 1,
         "page": "oriel-thane-s-journal"
@@ -258,12 +252,6 @@
         "phrase": "Venn",
         "occurrence": 1,
         "page": "magister-venn"
-      },
-      {
-        "field": "epicMoments.1",
-        "phrase": "Saltreach",
-        "occurrence": 1,
-        "page": "saltreach"
       },
       {
         "field": "epicMoments.2",
@@ -279,12 +267,6 @@
       },
       {
         "field": "epicMoments.2",
-        "phrase": "wights",
-        "occurrence": 1,
-        "page": "silt-wights"
-      },
-      {
-        "field": "epicMoments.2",
         "phrase": "grate",
         "occurrence": 1,
         "page": "flooded-tunnel-under-the-cellar"
@@ -297,27 +279,27 @@
       },
       {
         "field": "openThreads.1",
-        "phrase": "The Third Archive Key",
+        "phrase": "The third key",
         "occurrence": 1,
-        "page": "third-archive-key"
+        "page": "third-key"
       },
       {
         "field": "openThreads.2",
-        "phrase": "The Sealed Chapel",
+        "phrase": "Look under the chapel",
         "occurrence": 1,
-        "page": "sealed-chapel"
+        "page": "look-under-the-chapel"
       },
       {
         "field": "openThreads.3",
-        "phrase": "The Keeper of the Lantern",
+        "phrase": "The keeper of the lantern",
         "occurrence": 1,
         "page": "keeper-of-the-lantern"
       },
       {
         "field": "openThreads.4",
-        "phrase": "The Tunnel Under the Cellar",
+        "phrase": "The flooded tunnel under the cellar",
         "occurrence": 1,
-        "page": "tunnel-under-the-cellar"
+        "page": "flooded-tunnel-under-the-cellar"
       },
       {
         "field": "loot.0.holder",
@@ -328,18 +310,12 @@
       {
         "field": "loot.1.holder",
         "phrase": "Doran Vale",
-        "occurrence": 1,
+        "occurrence": 2,
         "page": "doran-vale"
       },
       {
-        "field": "loot.2.item",
-        "phrase": "Ring of iron keys",
-        "occurrence": 1,
-        "page": "ring-of-iron-keys"
-      },
-      {
         "field": "loot.3.item",
-        "phrase": "Brass key",
+        "phrase": "Brass key stamped with a wave",
         "occurrence": 1,
         "page": "brass-key-with-the-wave-stamp"
       },
@@ -351,7 +327,13 @@
       },
       {
         "field": "loot.4.item",
-        "phrase": "leather journal",
+        "phrase": "Oriel Thane",
+        "occurrence": 1,
+        "page": "oriel-thane"
+      },
+      {
+        "field": "loot.4.item",
+        "phrase": "journal",
         "occurrence": 1,
         "page": "oriel-thane-s-journal"
       },
@@ -369,55 +351,49 @@
       },
       {
         "field": "newFaces.1",
-        "phrase": "The Chandler at the Docks",
-        "occurrence": 1,
-        "page": "chandler-at-the-docks"
-      },
-      {
-        "field": "newFaces.2",
-        "phrase": "The Council Hall",
+        "phrase": "The council hall",
         "occurrence": 1,
         "page": "council-hall"
       },
       {
+        "field": "newFaces.2",
+        "phrase": "The Hollowmere archive",
+        "occurrence": 1,
+        "page": "hollowmere-archive"
+      },
+      {
         "field": "newFaces.3",
-        "phrase": "The Archive",
-        "occurrence": 1,
-        "page": "archive"
-      },
-      {
-        "field": "newFaces.4",
-        "phrase": "The Chapel on the Hill",
-        "occurrence": 1,
-        "page": "chapel-on-the-hill"
-      },
-      {
-        "field": "newFaces.5",
-        "phrase": "The Cellar Under the Drowned Lantern",
-        "occurrence": 1,
-        "page": "cellar-under-the-drowned-lantern"
-      },
-      {
-        "field": "newFaces.6",
-        "phrase": "The Flooded Tunnel Under the Cellar",
-        "occurrence": 1,
-        "page": "flooded-tunnel-under-the-cellar"
-      },
-      {
-        "field": "newFaces.7",
         "phrase": "Saltreach",
         "occurrence": 1,
         "page": "saltreach"
       },
       {
-        "field": "newFaces.8",
-        "phrase": "Silt Wights",
+        "field": "newFaces.4",
+        "phrase": "The cellar under the Drowned Lantern",
+        "occurrence": 1,
+        "page": "cellar-under-the-drowned-lantern"
+      },
+      {
+        "field": "newFaces.5",
+        "phrase": "The flooded tunnel under the cellar",
+        "occurrence": 1,
+        "page": "flooded-tunnel-under-the-cellar"
+      },
+      {
+        "field": "newFaces.6",
+        "phrase": "Silt wights",
         "occurrence": 1,
         "page": "silt-wights"
       }
     ]
   },
   "kept": [
+    {
+      "field": "recap",
+      "phrase": "Hollowmere",
+      "occurrence": 1,
+      "slug": "hollowmere"
+    },
     {
       "field": "recap",
       "phrase": "Thessaly Rook",
@@ -438,9 +414,9 @@
     },
     {
       "field": "recap",
-      "phrase": "Drowned Lantern",
-      "occurrence": 1,
-      "slug": "the-drowned-lantern"
+      "phrase": "Venn",
+      "occurrence": 2,
+      "slug": "magister-venn"
     },
     {
       "field": "recap",
@@ -462,18 +438,6 @@
     },
     {
       "field": "recap",
-      "phrase": "Doran",
-      "occurrence": 2,
-      "slug": "doran-vale"
-    },
-    {
-      "field": "recap",
-      "phrase": "Venn",
-      "occurrence": 2,
-      "slug": "magister-venn"
-    },
-    {
-      "field": "recap",
       "phrase": "council hall",
       "occurrence": 1,
       "slug": "council-hall"
@@ -486,27 +450,21 @@
     },
     {
       "field": "recap",
-      "phrase": "Thessaly",
-      "occurrence": 3,
-      "slug": "thessaly-rook"
+      "phrase": "chapel on the hill",
+      "occurrence": 1,
+      "slug": "chapel-on-the-hill"
     },
     {
       "field": "recap",
-      "phrase": "hill chapel",
+      "phrase": "Drowned Lantern",
       "occurrence": 1,
-      "slug": "chapel-on-the-hill"
+      "slug": "the-drowned-lantern"
     },
     {
       "field": "recap",
       "phrase": "Venn",
       "occurrence": 3,
       "slug": "magister-venn"
-    },
-    {
-      "field": "recap",
-      "phrase": "ring of iron keys",
-      "occurrence": 1,
-      "slug": "ring-of-iron-keys"
     },
     {
       "field": "recap",
@@ -523,8 +481,20 @@
     {
       "field": "recap",
       "phrase": "Doran",
-      "occurrence": 3,
+      "occurrence": 2,
       "slug": "doran-vale"
+    },
+    {
+      "field": "recap",
+      "phrase": "Thessaly",
+      "occurrence": 3,
+      "slug": "thessaly-rook"
+    },
+    {
+      "field": "recap",
+      "phrase": "brass key stamped with a wave",
+      "occurrence": 1,
+      "slug": "brass-key-with-the-wave-stamp"
     },
     {
       "field": "recap",
@@ -534,15 +504,9 @@
     },
     {
       "field": "recap",
-      "phrase": "brass key",
-      "occurrence": 1,
-      "slug": "brass-key-with-the-wave-stamp"
-    },
-    {
-      "field": "recap",
-      "phrase": "Thessaly",
-      "occurrence": 5,
-      "slug": "thessaly-rook"
+      "phrase": "Oriel",
+      "occurrence": 2,
+      "slug": "oriel-thane"
     },
     {
       "field": "recap",
@@ -552,21 +516,15 @@
     },
     {
       "field": "recap",
-      "phrase": "Hollowmere",
-      "occurrence": 1,
-      "slug": "hollowmere"
+      "phrase": "Venn",
+      "occurrence": 4,
+      "slug": "magister-venn"
     },
     {
       "field": "recap",
-      "phrase": "archive",
+      "phrase": "look under the chapel",
       "occurrence": 1,
-      "slug": "archive"
-    },
-    {
-      "field": "recap",
-      "phrase": "chapel",
-      "occurrence": 2,
-      "slug": "chapel-on-the-hill"
+      "slug": "look-under-the-chapel"
     },
     {
       "field": "recap",
@@ -582,39 +540,39 @@
     },
     {
       "field": "recap",
+      "phrase": "tunnel",
+      "occurrence": 1,
+      "slug": "flooded-tunnel-under-the-cellar"
+    },
+    {
+      "field": "recap",
+      "phrase": "chapel",
+      "occurrence": 3,
+      "slug": "chapel-on-the-hill"
+    },
+    {
+      "field": "recap",
       "phrase": "Venn",
-      "occurrence": 4,
+      "occurrence": 5,
       "slug": "magister-venn"
     },
     {
       "field": "leftOff",
-      "phrase": "cellar",
+      "phrase": "cellar under the Drowned Lantern",
       "occurrence": 1,
       "slug": "cellar-under-the-drowned-lantern"
-    },
-    {
-      "field": "leftOff",
-      "phrase": "Drowned Lantern",
-      "occurrence": 1,
-      "slug": "the-drowned-lantern"
-    },
-    {
-      "field": "leftOff",
-      "phrase": "silt wights",
-      "occurrence": 1,
-      "slug": "silt-wights"
-    },
-    {
-      "field": "leftOff",
-      "phrase": "iron grate",
-      "occurrence": 1,
-      "slug": "flooded-tunnel-under-the-cellar"
     },
     {
       "field": "leftOff",
       "phrase": "brass key",
       "occurrence": 1,
       "slug": "brass-key-with-the-wave-stamp"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "Oriel",
+      "occurrence": 1,
+      "slug": "oriel-thane"
     },
     {
       "field": "leftOff",
@@ -630,21 +588,21 @@
     },
     {
       "field": "leftOff",
+      "phrase": "grate",
+      "occurrence": 1,
+      "slug": "flooded-tunnel-under-the-cellar"
+    },
+    {
+      "field": "leftOff",
+      "phrase": "chapel",
+      "occurrence": 1,
+      "slug": "chapel-on-the-hill"
+    },
+    {
+      "field": "leftOff",
       "phrase": "Magister Venn",
       "occurrence": 1,
       "slug": "magister-venn"
-    },
-    {
-      "field": "leftOff",
-      "phrase": "Doran",
-      "occurrence": 1,
-      "slug": "doran-vale"
-    },
-    {
-      "field": "leftOff",
-      "phrase": "Thessaly",
-      "occurrence": 2,
-      "slug": "thessaly-rook"
     },
     {
       "field": "epicMoments.0",
@@ -666,6 +624,12 @@
     },
     {
       "field": "epicMoments.1",
+      "phrase": "Oriel",
+      "occurrence": 1,
+      "slug": "oriel-thane"
+    },
+    {
+      "field": "epicMoments.1",
       "phrase": "journal",
       "occurrence": 1,
       "slug": "oriel-thane-s-journal"
@@ -675,12 +639,6 @@
       "phrase": "Venn",
       "occurrence": 1,
       "slug": "magister-venn"
-    },
-    {
-      "field": "epicMoments.1",
-      "phrase": "Saltreach",
-      "occurrence": 1,
-      "slug": "saltreach"
     },
     {
       "field": "epicMoments.2",
@@ -696,12 +654,6 @@
     },
     {
       "field": "epicMoments.2",
-      "phrase": "wights",
-      "occurrence": 1,
-      "slug": "silt-wights"
-    },
-    {
-      "field": "epicMoments.2",
       "phrase": "grate",
       "occurrence": 1,
       "slug": "flooded-tunnel-under-the-cellar"
@@ -714,27 +666,27 @@
     },
     {
       "field": "openThreads.1",
-      "phrase": "The Third Archive Key",
+      "phrase": "The third key",
       "occurrence": 1,
-      "slug": "third-archive-key"
+      "slug": "third-key"
     },
     {
       "field": "openThreads.2",
-      "phrase": "The Sealed Chapel",
+      "phrase": "Look under the chapel",
       "occurrence": 1,
-      "slug": "sealed-chapel"
+      "slug": "look-under-the-chapel"
     },
     {
       "field": "openThreads.3",
-      "phrase": "The Keeper of the Lantern",
+      "phrase": "The keeper of the lantern",
       "occurrence": 1,
       "slug": "keeper-of-the-lantern"
     },
     {
       "field": "openThreads.4",
-      "phrase": "The Tunnel Under the Cellar",
+      "phrase": "The flooded tunnel under the cellar",
       "occurrence": 1,
-      "slug": "tunnel-under-the-cellar"
+      "slug": "flooded-tunnel-under-the-cellar"
     },
     {
       "field": "loot.0.holder",
@@ -743,20 +695,8 @@
       "slug": "doran-vale"
     },
     {
-      "field": "loot.1.holder",
-      "phrase": "Doran Vale",
-      "occurrence": 1,
-      "slug": "doran-vale"
-    },
-    {
-      "field": "loot.2.item",
-      "phrase": "Ring of iron keys",
-      "occurrence": 1,
-      "slug": "ring-of-iron-keys"
-    },
-    {
       "field": "loot.3.item",
-      "phrase": "Brass key",
+      "phrase": "Brass key stamped with a wave",
       "occurrence": 1,
       "slug": "brass-key-with-the-wave-stamp"
     },
@@ -768,7 +708,13 @@
     },
     {
       "field": "loot.4.item",
-      "phrase": "leather journal",
+      "phrase": "Oriel Thane",
+      "occurrence": 1,
+      "slug": "oriel-thane"
+    },
+    {
+      "field": "loot.4.item",
+      "phrase": "journal",
       "occurrence": 1,
       "slug": "oriel-thane-s-journal"
     },
@@ -786,49 +732,37 @@
     },
     {
       "field": "newFaces.1",
-      "phrase": "The Chandler at the Docks",
-      "occurrence": 1,
-      "slug": "chandler-at-the-docks"
-    },
-    {
-      "field": "newFaces.2",
-      "phrase": "The Council Hall",
+      "phrase": "The council hall",
       "occurrence": 1,
       "slug": "council-hall"
     },
     {
+      "field": "newFaces.2",
+      "phrase": "The Hollowmere archive",
+      "occurrence": 1,
+      "slug": "hollowmere-archive"
+    },
+    {
       "field": "newFaces.3",
-      "phrase": "The Archive",
-      "occurrence": 1,
-      "slug": "archive"
-    },
-    {
-      "field": "newFaces.4",
-      "phrase": "The Chapel on the Hill",
-      "occurrence": 1,
-      "slug": "chapel-on-the-hill"
-    },
-    {
-      "field": "newFaces.5",
-      "phrase": "The Cellar Under the Drowned Lantern",
-      "occurrence": 1,
-      "slug": "cellar-under-the-drowned-lantern"
-    },
-    {
-      "field": "newFaces.6",
-      "phrase": "The Flooded Tunnel Under the Cellar",
-      "occurrence": 1,
-      "slug": "flooded-tunnel-under-the-cellar"
-    },
-    {
-      "field": "newFaces.7",
       "phrase": "Saltreach",
       "occurrence": 1,
       "slug": "saltreach"
     },
     {
-      "field": "newFaces.8",
-      "phrase": "Silt Wights",
+      "field": "newFaces.4",
+      "phrase": "The cellar under the Drowned Lantern",
+      "occurrence": 1,
+      "slug": "cellar-under-the-drowned-lantern"
+    },
+    {
+      "field": "newFaces.5",
+      "phrase": "The flooded tunnel under the cellar",
+      "occurrence": 1,
+      "slug": "flooded-tunnel-under-the-cellar"
+    },
+    {
+      "field": "newFaces.6",
+      "phrase": "Silt wights",
       "occurrence": 1,
       "slug": "silt-wights"
     }

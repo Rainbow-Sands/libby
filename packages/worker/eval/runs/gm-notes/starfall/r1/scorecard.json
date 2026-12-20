@@ -1,7 +1,7 @@
 {
   "fixture": "starfall",
   "passed": 21,
-  "failed": 0,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {
@@ -15,56 +15,58 @@
       "id": "quotes-found",
       "label": "Quotes traceable to a line",
       "status": "pass",
-      "value": "15/15",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quotes-verbatim",
       "label": "Quotes verbatim",
       "status": "pass",
-      "value": "15/15",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quote-speakers",
       "label": "Quote speakers match the line",
       "status": "pass",
-      "value": "15/15",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "quote-times",
       "label": "Quote times match the line",
       "status": "pass",
-      "value": "15/15",
+      "value": "11/11",
       "details": []
     },
     {
       "id": "expected-quotes",
       "label": "Memorable quotes captured",
-      "status": "pass",
-      "value": "4/4",
-      "details": []
+      "status": "fail",
+      "value": "3/4",
+      "details": [
+        "0:16:00 Tamsin Lowe: \"This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive.\""
+      ]
     },
     {
       "id": "at-in-session",
       "label": "Every at inside the session",
       "status": "pass",
-      "value": "118/118",
+      "value": "94/94",
       "details": []
     },
     {
       "id": "at-on-line",
       "label": "Times name a line's second",
       "status": "pass",
-      "value": "49/49",
+      "value": "44/44",
       "details": []
     },
     {
       "id": "recap-length",
       "label": "Recap 120-200 words",
       "status": "pass",
-      "value": "190 words",
+      "value": "185 words",
       "details": []
     },
     {
@@ -75,12 +77,19 @@
       "details": []
     },
     {
+      "id": "open-threads",
+      "label": "Open threads match the world",
+      "status": "pass",
+      "value": "3 still open listed, 1 more counted, 4 untouched",
+      "details": []
+    },
+    {
       "id": "title",
       "label": "Title 1-9 words, plain",
       "status": "pass",
-      "value": "5 words, 26 chars",
+      "value": "5 words, 23 chars",
       "details": [
-        "\"Please Tell Me You're Real\""
+        "\"Three Taps at the Hatch\""
       ]
     },
     {
@@ -150,10 +159,8 @@
       "id": "link-precision",
       "label": "Recap link precision",
       "status": "pass",
-      "value": "42/43 (43 proposed)",
-      "details": [
-        "epicMoments.1: \"ship AI\" → halcyon"
-      ]
+      "value": "51/51 (51 proposed)",
+      "details": []
     }
   ]
 }

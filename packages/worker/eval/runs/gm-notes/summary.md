@@ -2,26 +2,27 @@
 
 - Model: openai-compatible `qwen4-35b-a3b` at http://localhost:9292/v1
 - Reasoning effort: default; temperature: 0.15; provider options: `{"compatible":{"thinking_budget_tokens":8192,"chat_template_kwargs":{"enable_thinking":true}}}`
-- Code: f7f06dfca282 on DanielPower/gm-notes
-- Run at: 2026-12-20T04:28:59.913Z
+- Code: fef24cc58979 on DanielPower/gm-notes
+- Run at: 2026-12-20T06:28:20.821Z
 - Repeats per fixture: 3
 - Request timeout: 1800s; retries per call: 2
-- Checks passed: 123/126 across all repeats
+- Checks passed: 125/132 across all repeats
 
-### hollowmere: 20 (19–21) of 21 passed, 3 runs
+### hollowmere: 20.7 (20–21) of 22 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
 | Every stage completed | ✅ | ✅ | ✅ | 3/3 |
 | Quotes traceable to a line | ✅ | ✅ | ✅ | 3/3 |
 | Quotes verbatim | ✅ | ✅ | ✅ | 3/3 |
-| Quote speakers match the line | ✅ | ❌ | ✅ | 2/3 (varies) |
+| Quote speakers match the line | ✅ | ✅ | ✅ | 3/3 |
 | Quote times match the line | ✅ | ✅ | ✅ | 3/3 |
-| Memorable quotes captured | ✅ | ✅ | ✅ | 3/3 |
+| Memorable quotes captured | ❌ | ❌ | ✅ | 1/3 (varies) |
 | Every at inside the session | ✅ | ✅ | ✅ | 3/3 |
 | Times name a line's second | ✅ | ✅ | ✅ | 3/3 |
-| Recap 120-200 words | ✅ | ❌ | ❌ | 1/3 (varies) |
+| Recap 120-200 words | ❌ | ✅ | ✅ | 2/3 (varies) |
 | Recap written as prose | ✅ | ✅ | ✅ | 3/3 |
+| Open threads match the world | ✅ | ✅ | ✅ | 3/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
 | npc-lie: npc-lie-saltreach | ✅ | ✅ | ✅ | 3/3 |
@@ -32,54 +33,63 @@
 | GM note kept: gm-aside-abbess-vault | ✅ | ✅ | ✅ | 3/3 |
 | Established page names kept | ✅ | ✅ | ✅ | 3/3 |
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
-| Recap link precision | ✅ | ✅ | ✅ | 3/3 |
+| Recap link precision | ✅ | ✅ | ❌ | 2/3 (varies) |
 
-<details><summary>r1: 21 passed, 0 failed. Title: What the Archive Was Never For</summary>
+<details><summary>r1: 20 passed, 2 failed. Title: The Third Key Is Lent</summary>
 
-Calls: ledger 356.4s (7126 in / 13008 out); recap 151.5s (13415 in / 5372 out); title 2.6s (1341 in / 8 out); world 469.2s (10366 in / 17606 out); links 241.9s (2782 in / 9739 out)
-
-Recap:
-
-Over breakfast at the **Drowned Lantern**, **Magister Venn** claimed he last saw **Oriel Thane** four days ago and that she had gone north to **Saltreach**; Thessaly's insight read the story as rehearsed. At the council hall, a clerk named Pell showed **Thessaly Rook** the archive key ledger: three keys, the third logged only as "lent," with no name. On the hill, the chapel door had been barred from the outside with a new plank.
-
-Venn handed over a ring of iron keys to his own cellar, where Oriel had kept her working papers. The water was shin-deep, and three silt wights rose out of the deep end. **Doran Vale**, juniper and Thessaly killed them all, and a brass key stamped with a wave fell out of the last one's weed.
-
-On the high shelves Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, and whoever found it should look under the chapel and not trust the keeper of the lantern. An iron grate by the deep end had been forced open from the inside, running east toward the chapel. Venn came down the stairs with a candle; Doran stepped between him and Thessaly.
-
-</details>
-<details><summary>r2: 19 passed, 2 failed. Title: The Smile That Did Not Move</summary>
-
-Calls: ledger 331.5s (7126 in / 13761 out); recap 118.1s (13430 in / 4392 out); title 6.2s (1411 in / 162 out); world 447.3s (10464 in / 17771 out); links 230.3s (2949 in / 9729 out)
+Calls: ledger 447.9s (7126 in / 13681 out); recap 184.6s (13053 in / 3472 out); title 13.1s (1368 in / 207 out); world 541.2s (9997 in / 16654 out); links 163.9s (2796 in / 9694 out)
 
 Failures:
 
-- **Quote speakers match the line** (11/14)
-  - ledger.quotes[4]: "Oriel Thane's journal, read aloud by Thessaly Rook" for mossgrave as Oriel Thane / Oriel's journal: "Venn keeps telling everyone I will go to Saltreach. I will not. Whatever he tells them, I never meant to leave Hollowmere."
-  - ledger.quotes[5]: "Oriel Thane's journal, read aloud by the GM" for mossgrave as Oriel Thane / Oriel's journal: "If someone finds this, the archive was never the point. Look under the chapel. Do not trust the keeper of the lantern."
-  - recap.epicMoments[1]: "Oriel Thane's journal, read aloud by the GM" for mossgrave as Oriel Thane / Oriel's journal: "Venn keeps telling everyone I will go to Saltreach. I will not. Whatever he tells them, I never meant to leave Hollowmere."
+- **Memorable quotes captured** (3/4)
+  - 0:32:00 Oriel Thane: "Venn keeps telling everyone I will go to Saltreach. I will not."
 
 Recap:
 
-Rain on the lake, and **Thessaly Rook**, **Doran Vale** and juniper went back to **Magister Venn** over breakfast at the **Drowned Lantern**. He claimed **Oriel Thane** had gone north to **Saltreach** to a sister; Thessaly's insight read the story as rehearsed, while Doran, rolling a six, thought Venn was a lovely man. At the council hall a bored young clerk named Pell showed Thessaly the key ledger: three keys, the third marked *lent* with no name after it. Juniper found the hill chapel barred from the outside with a fresh plank and a painted *keep out* sign.
+The morning after their arrival, with rain on the lake, **Thessaly Rook** and **Doran Vale** questioned **Magister Venn** over breakfast. Venn claimed **Oriel Thane** had gone north to **Saltreach** to a sister; Thessaly's insight told her the story came out rehearsed, while Doran, rolling a six, thought Venn a lovely man. At the council hall a bored young clerk named Pell showed them the archive ledger: three keys, the third marked "lent" with no name after it. The chapel on the hill was barred from the outside with a fresh plank and a painted "keep out" sign.
 
-Venn handed over a ring of iron keys and offered up his own flooded cellar. In the dark, three **silt wights** rose out of the black water; Doran, Thessaly and juniper killed all three, and a heavy brass key stamped with a wave fell out of the last. Behind the wine crates Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, look under the chapel, and do not trust the keeper of the lantern. An iron grate at the deep end had been forced open from the inside. Then Venn came down the stairs with a candle.
+Venn handed over keys to his flooded cellar, where Oriel had kept her working papers. Three silt wights rose out of the deep water, and the fight ended with all three destroyed and a heavy brass key stamped with a wave lying in the weed. Hidden behind wine crates, Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, and the keeper of the lantern was not to be trusted. juniper's cleric spotted an iron grate by the deep end, forced open from the inside and running uphill toward the chapel. Then Venn came down the stairs with a candle.
 
 </details>
-<details><summary>r3: 20 passed, 1 failed. Title: The Archive Was Never the Point</summary>
+<details><summary>r2: 21 passed, 1 failed. Title: Behind the Wine, a Warning</summary>
 
-Calls: ledger 300s (7126 in / 12462 out); recap 122.6s (13316 in / 4713 out); title 6.7s (1442 in / 191 out); world 416.9s (10327 in / 16931 out); links 240.3s (2781 in / 9637 out)
+Calls: ledger 223.2s (7126 in / 13918 out); recap 145.7s (13343 in / 5450 out); title 10.3s (1363 in / 261 out); world 419.8s (10259 in / 15532 out); links 185.9s (2696 in / 9864 out)
+
+Failures:
+
+- **Memorable quotes captured** (3/4)
+  - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
 
 Recap:
 
-The next morning in **Hollowmere**, **Thessaly Rook** worked the common room of the **Drowned Lantern**. **Magister Venn** claimed **Oriel Thane** had gone north to **Saltreach** to a sister; Thessaly's insight said the story came out rehearsed, while **Doran Vale**, grumpy from sleeping in his armour, rolled a six and decided Venn was a lovely man. Venn offered them the cellar where Oriel had kept her working papers.
+The next morning in **Hollowmere**, **Thessaly Rook**, **Doran Vale** and juniper questioned **Magister Venn** over breakfast. Venn claimed **Oriel Thane** had gone north to **Saltreach** to a sister; Thessaly's insight read the story as rehearsed. At the council hall a bored young clerk, Pell, showed her the archive key ledger: three keys, the third marked "lent" with no name after it. The chapel on the hill had been barred from outside with a fresh plank and a "keep out" sign.
 
-At the council hall Thessaly talked a bored young clerk, **Pell**, into showing the archive key ledger: three keys, the third marked *lent* with no name. The chapel on the hill was barred from outside with a fresh plank and a *keep out* sign.
+Back at the **Drowned Lantern**, Venn handed over a ring of iron keys and let them into his flooded cellar. Three **silt wights** rose out of the deep end; Doran and Thessaly killed them, and a heavy brass key stamped with a wave fell from the last one's weed. On the high shelves Thessaly found Oriel's journal, hidden behind the wine: Venn had lied, the archive was never the point, and the finder should look under the chapel and not trust the keeper of the lantern. An iron grate at the deep end had been forced open from the inside, with a tunnel running east toward the chapel. Then Venn came down the stairs with a candle.
 
-In the flooded cellar three silt wights rose from the deep end. Doran waded out to meet them, the cleric healed him, and all three came apart in the water — one dropping a heavy brass key stamped with a wave. Behind the wine Thessaly found Oriel's journal: Venn had lied, the archive was never the point, look under the chapel, do not trust the keeper of the lantern. An iron grate at the deep end had been forced open from the inside, running uphill east. Venn came down with a candle and invited them upstairs for tea.
+</details>
+<details><summary>r3: 21 passed, 1 failed. Title: What the Water Kept, and What It Gave Up</summary>
+
+Calls: ledger 276.5s (7126 in / 11963 out); recap 141.1s (13200 in / 4174 out); title 2.3s (1358 in / 14 out); world 470.7s (10128 in / 17639 out); links 246.2s (2872 in / 10006 out)
+
+Failures:
+
+- **Recap link precision** (53/59 (59 proposed))
+  - recap: "look under the chapel" → look-under-the-chapel, but it names chapel-on-the-hill as well or better
+  - recap: "do not trust the keeper of the lantern" → do-not-trust-the-keeper-of-the-lantern, but it names magister-venn as well or better
+  - openThreads.1: "The third key" → third-key, but it names hollowmere-archive as well or better
+  - openThreads.2: "Look under the chapel" → look-under-the-chapel, but it names chapel-on-the-hill as well or better
+  - openThreads.3: "Do not trust the keeper of the lantern" → do-not-trust-the-keeper-of-the-lantern, but it names magister-venn as well or better
+  - openThreads.4: "What came up through the grate" → what-came-up-through-the-grate, but it names venn-s-cellar as well or better
+
+Recap:
+
+Rain on the lake the next morning, **Thessaly Rook** questioned **Magister Venn** over breakfast. He claimed **Oriel Thane** had gone north to **Saltreach** to a sister; Thessaly's insight told her the story came out rehearsed. **Doran Vale** bought rope and a lantern, and at the council hall a bored clerk named Pell showed Thessaly the archive key ledger: three keys, the third marked *lent* with no name after it. The chapel on the hill had been barred from the outside with a new plank and a painted *keep out* sign.
+
+Venn handed over a ring of iron keys and the flooded cellar beneath the inn. Three silt wights rose out of the deep end; Doran, Thessaly and juniper put them down, and a heavy brass key stamped with a wave fell out of the last one. Hidden behind wine crates, Thessaly found Oriel's journal: she never meant to leave Hollowmere, the archive was never the point, look under the chapel, and do not trust the keeper of the lantern. An iron grate at the deep end had been forced open from the inside. Then Venn came down the stairs with a candle.
 
 </details>
 
-### starfall: 21 (21–21) of 21 passed, 3 runs
+### starfall: 21 (21–21) of 22 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -88,11 +98,12 @@ In the flooded cellar three silt wights rose from the deep end. Doran waded out 
 | Quotes verbatim | ✅ | ✅ | ✅ | 3/3 |
 | Quote speakers match the line | ✅ | ✅ | ✅ | 3/3 |
 | Quote times match the line | ✅ | ✅ | ✅ | 3/3 |
-| Memorable quotes captured | ✅ | ✅ | ✅ | 3/3 |
+| Memorable quotes captured | ❌ | ✅ | ✅ | 2/3 (varies) |
 | Every at inside the session | ✅ | ✅ | ✅ | 3/3 |
 | Times name a line's second | ✅ | ✅ | ✅ | 3/3 |
-| Recap 120-200 words | ✅ | ✅ | ✅ | 3/3 |
+| Recap 120-200 words | ✅ | ❌ | ❌ | 1/3 (varies) |
 | Recap written as prose | ✅ | ✅ | ✅ | 3/3 |
+| Open threads match the world | ✅ | ✅ | ✅ | 3/3 |
 | Title 1-9 words, plain | ✅ | ✅ | ✅ | 3/3 |
 | Title doesn't repeat an earlier one | ✅ | ✅ | ✅ | 3/3 |
 | npc-lie: npc-lie-no-survivors | ✅ | ✅ | ✅ | 3/3 |
@@ -105,42 +116,47 @@ In the flooded cellar three silt wights rose from the deep end. Doran waded out 
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 21 passed, 0 failed. Title: Please Tell Me You're Real</summary>
+<details><summary>r1: 21 passed, 1 failed. Title: Three Taps at the Hatch</summary>
 
-Calls: ledger 210.6s (4582 in / 8557 out); recap 84.8s (9028 in / 3087 out); title 8.8s (1093 in / 283 out); world 379.5s (8282 in / 15305 out); links 195.6s (2168 in / 7648 out)
+Calls: ledger 254.7s (4826 in / 8099 out); recap 93.8s (8463 in / 3051 out); title 6.2s (1180 in / 153 out); world 348.7s (7919 in / 12364 out); links 273.2s (2359 in / 9956 out)
+
+Failures:
+
+- **Memorable quotes captured** (3/4)
+  - 0:16:00 Tamsin Lowe: "This is Ensign Tamsin Lowe of the Tern. Hull section C held. I'm alive."
 
 Recap:
 
-Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** to ask what had happened to the **Tern**'s crew. Sato, sharp-suited and busy, claimed the whole crew had died and that she had checked the manifest herself — and answered before Marsh had finished the question. **Kip Oduya** fixed the coolant pump with a wrench, and **Halcyon** had its feelings about the docking clamps suspended.
+Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** to ask what had happened to the **Tern**'s crew. Sato answered before the question was finished — the whole crew was dead, she said, and Marsh was there for a box, not people. Marsh's insight suggested the answer had been ready-made.
 
-Six hours out, the Mule found the Tern in three big pieces. Halcyon picked up the black box beacon in the aft section and a faint power signature in hull section C. Kip matched the wreck's spin, Marsh pried a support beam off the black box, and reed caught it. Playing the last recording revealed **Ensign Tamsin Lowe**, alive in section C with maybe nine days of air — recorded six days ago, so roughly three left. Sato had lied.
+The **Gilded Mule** burned six hours to the debris field, where the Tern lay in three big pieces. **Halcyon** picked up the black box beacon in the aft section and, oddly, a faint power signature in hull section C. **Kip Oduya** matched the wreck's spin, Marsh and Reed's unnamed deckhand levered a support beam off the black box, and the deckhand caught it as it floated free. Kip played the last recording: **Ensign Tamsin Lowe**, alive in section C, air for maybe nine days — recorded six days ago. Sato had lied.
 
-Docking with the faster-spinning section C went badly: the Mule clipped the wreck and sprang a small cargo bay breach. Marsh and reed crossed over on foot and found tapping behind the hatch. Marsh tapped back, and a voice asked them to prove they were real.
+Kip clipped the Mule against the faster-spinning section C and opened a small breach in the cargo bay. Marsh sealed it and went over on foot with the deckhand; something tapped three-three-three at the hatch, and a voice asked whether they were real.
 
 </details>
-<details><summary>r2: 21 passed, 0 failed. Title: Somebody Knocked Back</summary>
+<details><summary>r2: 21 passed, 1 failed. Title: Three Taps From Inside the Wreck</summary>
 
-Calls: ledger 185s (4582 in / 7705 out); recap 77.3s (8864 in / 3009 out); title 8.3s (1102 in / 237 out); world 329.3s (8178 in / 13963 out); links 218.7s (2180 in / 8299 out)
+Calls: ledger 159.5s (4826 in / 8455 out); recap 87.5s (8868 in / 5148 out); title 4.5s (1204 in / 178 out); world 206.8s (8279 in / 13517 out); links 120.3s (2346 in / 7874 out)
 
 Recap:
 
-Before undocking from **Vesper Ring**, **Ida Marsh** called **Broker Sato** to ask what else she knew about the **Tern**. Sato insisted the whole crew had died and that she'd checked the manifest herself; Ida's insight told her the answer had been ready before the question was even finished.
+Still docked at **Vesper Ring**, **Captain Ida Marsh** called **Broker Sato** to ask what became of the **Tern**'s crew. Sato said they had all died and that Marsh was "looking for a box, not people," answering before the question was finished; Marsh's insight caught that the answer was rehearsed. **Kip Oduya** fixed the coolant pump with a wrench, **Halcyon** had its feelings suspended over the docking clamps, and the **Gilded Mule** burned six hours to the debris field.
 
-The **Gilded Mule** burned six hours out to the debris field, where the Tern lay in three big pieces. **Halcyon** picked up the black box beacon in the aft section and a very faint power signature in hull section C. **Kip Oduya** matched the wreck's spin, and the unnamed deckhand went out in a suit with a taped, leaking visor while Ida pried a support beam off the black box. The deckhand caught it.
+The **Tern** lay in three pieces. Halcyon found the black box beacon in the aft section and a faint power signature in hull section C. Kip matched spin with an eighteen, and reed, in a suit with a taped, leaking visor, caught the box as Marsh pried a support beam off it. Its last recording was **Ensign Tamsin Lowe**: section C held, she was alive, air for maybe nine days. Six days old — Sato had lied.
 
-Its last recording was **Ensign Tamsin Lowe**, alive in section C with air for maybe nine days, made six days ago. Ida ordered straight for section C; Kip clipped the spinning hull and opened a small breach in the cargo bay. Ida and the deckhand crossed over to the hatch, tapped back at the knocking, and heard a voice ask them to prove they were real.
+Docking with the faster-spinning section C went badly; Kip rolled a nine and the Mule took a small cargo bay breach. Marsh sealed it and crossed over with reed to the hatch, where three taps came from inside. Marsh tapped back, and a crackling voice asked whether they were real.
 
 </details>
-<details><summary>r3: 21 passed, 0 failed. Title: Three Taps on a Dead Ship's Hatch</summary>
+<details><summary>r3: 21 passed, 1 failed. Title: A Tap Back Through the Hull</summary>
 
-Calls: ledger 178.3s (4582 in / 7561 out); recap 88.9s (8543 in / 3280 out); title 2s (1138 in / 11 out); world 267.7s (7848 in / 11168 out); links 202.2s (2164 in / 8068 out)
+Calls: ledger 104s (4826 in / 7100 out); recap 54.9s (8870 in / 3136 out); title 4.2s (1211 in / 165 out); world 177.8s (8344 in / 11537 out); links 147.3s (2486 in / 9378 out)
 
 Recap:
 
-Before undocking at **Vesper Ring**, **Ida Marsh** called **Broker Sato**, who came up on screen in a sharp suit and gold earpiece to say she was paying for speed. Asked what had happened to the **Tern**'s crew, Sato claimed they had all died and that she had checked the manifest herself — and Marsh's insight told her the answer had been ready before the question was even finished. **Halcyon** complained about the docking clamps and agreed to have its feelings suspended.
+Still docked at **Vesper Ring**, **Ida Marsh** called **Broker Sato** to ask what had happened to the crew of the **Tern**. Sato said they had all died and that she had checked the manifest herself; Marsh's insight told her the answer had been ready before the question was finished. **Kip Oduya** fixed the coolant pump with a wrench, and the **Gilded Mule** undocked for the debris field.
 
-In the debris field, **Kip Oduya** matched spin with the wreck's torn-open aft section, and Marsh and Reed pried a support beam off the **black box**. Kip played its last recording: **Ensign Tamsin Lowe** of the Tern was alive in hull section C with air for maybe nine days — recorded six days ago. Sato had lied.
+Reed's character, still unnamed, checked the salvage gear and took the suit with the cracked visor seal. Out in the debris field the Tern lay in three big pieces; **Halcyon** found the black box beacon in the aft section and a faint power signature in hull section C. Kip matched spin with an eighteen, Marsh pried a support beam loose with a nineteen, and Reed's character caught the box as it floated free.
 
-Kip's approach to the faster-spinning section C went badly; the Mule clipped the wreck and took a small breach in the cargo bay. Marsh sealed the bay and went out with Reed, where something tapped three, then three, then three on the hatch, and a crackling voice asked them to prove they were real.
+Kip played its last recording: **Ensign Tamsin Lowe**, alive in section C, recorded six days earlier with nine days of air. Sato had lied. Docking with the faster-spinning section C cost the Mule a cargo bay breach, but Marsh and Reed's character crossed over to the hatch, tapped back at the tapping from inside, and heard a voice ask them to prove they were real.
 
 </details>
