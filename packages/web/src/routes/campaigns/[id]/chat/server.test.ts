@@ -90,7 +90,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
   return {
     ...actual,
     ...fixture.accessQueries,
-    getCampaignCast: vi.fn(async () => []),
+    getCampaignTable: vi.fn(async () => []),
     listWorldSessions: vi.fn(async () => [
       {
         id: "55555555-5555-4555-8555-555555555555",
@@ -263,6 +263,19 @@ describe("POST /campaigns/[id]/chat: the asker's time zone", () => {
     );
     expect(system()).toContain("Jan 1, 2026, 12:00 a.m.: Into the stacks");
     expect(system()).toContain("in the person's time zone, UTC");
+  });
+});
+
+describe("POST /campaigns/[id]/chat: the cast", () => {
+  it("tells Libby who the game master is, beside the players", async () => {
+    vi.mocked(db.getCampaignTable).mockResolvedValueOnce([
+      { userId: DM, username: "mossgrave", role: "dm", characterName: null },
+      { userId: PLAYER, username: "kat", role: "player", characterName: "Thessaly Rook" },
+    ]);
+    await parts(await ask({ messages: [question("Who is the GM?")] }));
+    const system = JSON.stringify(script.prompts[0]);
+    expect(system).toContain("- mossgrave is the game master (GM)\\n- kat plays Thessaly Rook");
+    expect(system).toContain("narrates and voices the NPCs");
   });
 });
 

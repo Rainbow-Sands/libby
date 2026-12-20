@@ -1,7 +1,8 @@
 import {
+  characterCast,
   correctLedgerSpelling,
   correctSpellings,
-  getCampaignCast,
+  getCampaignTable,
   getCampaignName,
   getSessionArtifactRefs,
   getSessionDetail,
@@ -70,11 +71,11 @@ export async function loadCampaignChat(options: {
   const { campaignId, context, surface } = options;
   const times: ChatTimes =
     surface === "discord" ? "discord" : { timeZone: options.timeZone ?? "UTC" };
-  const [canAccess, campaignName, cast, allSessions, corrections, spelling, target] =
+  const [canAccess, campaignName, table, allSessions, corrections, spelling, target] =
     await Promise.all([
       options.canAccess,
       getCampaignName(campaignId),
-      getCampaignCast(campaignId),
+      getCampaignTable(campaignId),
       listWorldSessions(campaignId),
       listWorldCorrections(campaignId),
       listSpellingFixes(campaignId),
@@ -84,6 +85,8 @@ export async function loadCampaignChat(options: {
   if (!campaignName) return { ok: false, reason: "no-campaign" };
   if (!target) return { ok: false, reason: "no-model" };
   const model = languageModel(target);
+  // The players' characters, which the search tools put beside their lines.
+  const cast = characterCast(table);
 
   // A page viewed as of a session gets answers from what was known by then:
   // the world, the sessions and the tools all stop at that session.
@@ -175,7 +178,7 @@ export async function loadCampaignChat(options: {
     chat: {
       model,
       system: [
-        buildCampaignSystem({ campaignName, cast, sessions, world, corrections, times }, surface),
+        buildCampaignSystem({ campaignName, table, sessions, world, corrections, times }, surface),
         buildViewSystem(view, sessionMaterial),
       ],
       campaignName,

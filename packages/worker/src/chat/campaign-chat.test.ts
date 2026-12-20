@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Transcript, WorldSession } from "@rainbot/db";
+import type { TableMember, Transcript, WorldSession } from "@rainbot/db";
 import {
   buildCampaignSystem,
+  campaignCastLines,
   campaignChatSystem,
   campaignReadTools,
   type CampaignChatMaterial,
@@ -35,10 +36,48 @@ describe("campaignChatSystem", () => {
   });
 });
 
+describe("the cast", () => {
+  const table: TableMember[] = [
+    { userId: "u-gm", username: "mossgrave", role: "dm", characterName: null },
+    { userId: "u-kat", username: "kat", role: "player", characterName: "Thessaly Rook" },
+    { userId: "u-jun", username: "juniper", role: "player", characterName: null },
+    { userId: "u-old", username: "wren", role: "former", characterName: "Pell" },
+  ];
+
+  it("names the game master, the players, their characters and former players", () => {
+    expect(campaignCastLines(table)).toEqual([
+      "- mossgrave is the game master (GM)",
+      "- kat plays Thessaly Rook",
+      "- juniper (player, character not set)",
+      "- wren (former player, played Pell)",
+    ]);
+  });
+
+  it("says when the campaign has no members", () => {
+    expect(campaignCastLines([])).toEqual(["- No campaign members are registered."]);
+  });
+
+  it.each(["web", "discord"] as const)("puts the cast in the %s prompt", (surface) => {
+    const content = buildCampaignSystem({ ...material({ timeZone: "UTC" }), table }, surface)
+      .content as string;
+    expect(content).toContain(
+      "<campaign>\nName: The Mirrorways\n\nCast:\n- mossgrave is the game master (GM)\n- kat plays Thessaly Rook\n",
+    );
+  });
+
+  it.each(["web", "discord"] as const)("says who the GM and guests are on %s", (surface) => {
+    const prompt = campaignChatSystem(surface);
+    expect(prompt).toContain(
+      "The game master (GM) narrates and voices the NPCs, so credit an NPC's words to the NPC, not to the GM or a player.",
+    );
+    expect(prompt).toContain("not in the cast is a guest, not playing.");
+  });
+});
+
 // Session 2 started on Dec 19 at 10:42 p.m. in St. John's, already Dec 20 in UTC.
 const material = (times: ChatTimes): CampaignChatMaterial => ({
   campaignName: "The Mirrorways",
-  cast: [],
+  table: [],
   sessions: [
     {
       id: "s2",
