@@ -17,11 +17,10 @@ const storage = vi.hoisted(() => ({ uploadFile: vi.fn(), deleteObjects: vi.fn() 
 
 const audio = vi.hoisted(() => ({
   truncateClip: vi.fn(),
-  provesDamaged: vi.fn(),
 }));
 
 vi.mock("@rainbot/db", () => db);
-vi.mock("./clip-audio.ts", () => audio);
+vi.mock("./clip-cut.ts", () => audio);
 vi.mock("@rainbot/storage", () => ({
   audioObjectKey: (sessionId: string, segmentId: string, file: string) =>
     `audio/${sessionId}/${segmentId}${path.extname(file).toLowerCase() || ".ogg"}`,
@@ -51,7 +50,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetAllMocks();
   db.getRecordingStoppedAt.mockResolvedValue(null);
-  audio.truncateClip.mockResolvedValue(true);
+  audio.truncateClip.mockResolvedValue("cut");
   db.markSegmentReady.mockResolvedValue("queued");
   storage.deleteObjects.mockResolvedValue([]);
   db.markSegmentAudioFailed.mockResolvedValue(undefined);
@@ -83,7 +82,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     stop("2026-01-01T00:00:05.000Z");
     audio.truncateClip.mockImplementation(async () => {
       expect(storage.uploadFile).not.toHaveBeenCalled();
-      return true;
+      return "cut";
     });
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 5);
@@ -112,11 +111,10 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 12);
   });
 
-  it("is deleted when ffmpeg refuses the file, so nothing said after the stop is kept", async () => {
+  it("is deleted when nothing before the stop can be read, so nothing said after the stop is kept", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     stop("2026-01-01T00:00:05.000Z");
-    audio.truncateClip.mockRejectedValue(new Error("Invalid data found"));
-    audio.provesDamaged.mockReturnValue(true);
+    audio.truncateClip.mockResolvedValue("unreadable");
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).toHaveBeenCalledOnce();
     expect(storage.uploadFile).not.toHaveBeenCalled();
@@ -126,13 +124,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
   });
 
   it.each([
-    [
-      "it can't be cut for any other reason",
-      () => {
-        audio.truncateClip.mockRejectedValue(new Error("spawn ENOENT"));
-        audio.provesDamaged.mockReturnValue(false);
-      },
-    ],
+    ["it can't be cut", () => audio.truncateClip.mockRejectedValue(new Error("ENOSPC"))],
     [
       "nobody can say when that was",
       () => db.getRecordingStoppedAt.mockRejectedValue(new Error("database down")),
@@ -146,17 +138,16 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     expect(existsSync(clipPath)).toBe(true);
   });
 
-  it("is cut and saved by a later pass, once ffmpeg works again", async () => {
+  it("is cut and saved by a later pass, once the disk has room again", async () => {
     stop("2026-01-01T00:00:05.000Z");
     const again = { retryDelaysMs: [], alreadyFailed: true };
     const pass = () => completeAudioSegment("session-1", "run-1", clipPath, ref, again);
-    audio.truncateClip.mockRejectedValueOnce(new Error("spawn ENOENT"));
-    audio.provesDamaged.mockReturnValue(false);
-    await expect(pass()).rejects.toThrow("spawn ENOENT");
+    audio.truncateClip.mockRejectedValueOnce(new Error("ENOSPC"));
+    await expect(pass()).rejects.toThrow("ENOSPC");
     expect(existsSync(clipPath)).toBe(true);
     expect(storage.uploadFile).not.toHaveBeenCalled();
 
-    audio.truncateClip.mockResolvedValue(true);
+    audio.truncateClip.mockResolvedValue("cut");
     await pass();
     expect(audio.truncateClip).toHaveBeenLastCalledWith(clipPath, 5);
     const endedAt = "2026-01-01T00:00:05.000Z";
@@ -166,7 +157,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
 
   it("is discarded when nothing came before the stop", async () => {
     stop("2026-01-01T00:00:00.100Z");
-    audio.truncateClip.mockResolvedValue(false);
+    audio.truncateClip.mockResolvedValue("nothing");
     expect(await complete()).toBeUndefined();
     expect(storage.uploadFile).not.toHaveBeenCalled();
     expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();

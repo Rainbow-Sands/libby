@@ -1,7 +1,7 @@
 import { open } from "node:fs/promises";
 
 // Opus always counts its granule positions in 48 kHz samples.
-const OPUS_RATE = 48_000;
+export const OPUS_RATE = 48_000;
 // The longest an Ogg page can be (27-byte header, 255 lacing values, 255 x
 // 255 bytes of data): the last page starts within this many bytes of the end.
 const MAX_PAGE_BYTES = 27 + 255 + 255 * 255;
@@ -39,6 +39,17 @@ function pageAt(buffer: Buffer, at: number): Buffer | null {
   return oggCrc(page) === page.readUInt32LE(22) ? page : null;
 }
 
+// Every whole page of an Ogg file with a matching checksum, in order, whatever
+// damage lies between them.
+export function* oggPages(file: Buffer): Generator<Buffer> {
+  let at = file.indexOf(CAPTURE);
+  while (at >= 0) {
+    const page = pageAt(file, at);
+    if (page) yield page;
+    at = file.indexOf(CAPTURE, at + (page?.length ?? 1));
+  }
+}
+
 // The length in seconds of an Ogg Opus file (Discord's clips, the clips
 // speaker detection cuts), read from its last page's granule position less
 // the pre-skip in its OpusHead, without decoding it. Pages are trusted only
@@ -73,7 +84,7 @@ export async function oggOpusSeconds(file: string): Promise<number | null> {
 
 // The pre-skip of an Ogg Opus stream, from the OpusHead packet on its first
 // page; null when the file is not Ogg Opus.
-function opusPreSkip(head: Buffer): number | null {
+export function opusPreSkip(head: Buffer): number | null {
   if (!head.subarray(0, 4).equals(CAPTURE)) return null;
   const page = pageAt(head, 0);
   if (!page) return null;

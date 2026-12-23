@@ -23,7 +23,7 @@ import {
   type SegmentReadyResult,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
-import { provesDamaged, truncateClip } from "./clip-audio.ts";
+import { truncateClip } from "./clip-cut.ts";
 import type { SegmentRef } from "./types.ts";
 
 export function audioMimeType(filename: string): string {
@@ -119,7 +119,7 @@ const AFTER_STOP_MESSAGE = "Nothing in this clip was said before its session was
 // is cut too, which leaves a shorter one as it is. So is one that ended right
 // at the stop: that is what an uncut clip's row says (registerLateSegments).
 // Returns the clip's end, or "nothing" when none of it came before the stop,
-// or "unreadable" when ffmpeg says the file is damaged, so it can never be cut.
+// or "unreadable" when the file is too damaged to hold any of it.
 async function cutAtStop(
   sessionId: string,
   localPath: string,
@@ -130,16 +130,13 @@ async function cutAtStop(
     return { endedAt: ref.endedAt };
   }
   const seconds = (stoppedAt.getTime() - Date.parse(ref.timestamp)) / 1000;
-  try {
-    if (!(await truncateClip(localPath, seconds))) return "nothing";
-  } catch (error) {
-    if (!provesDamaged(error, localPath)) throw error;
+  const left = await truncateClip(localPath, seconds);
+  if (left === "unreadable") {
     console.error(
-      `[pipeline] segment ${ref.segmentId} can't be cut where its session was stopped; deleting it:`,
-      error,
+      `[pipeline] nothing before its session was stopped can be read in segment ${ref.segmentId}; deleting it`,
     );
-    return "unreadable";
   }
+  if (left !== "cut") return left;
   return { endedAt: ref.endedAt && stoppedAt.toISOString() };
 }
 

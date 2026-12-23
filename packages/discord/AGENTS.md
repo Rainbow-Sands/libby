@@ -306,9 +306,10 @@ A file that can't be read, moved or deleted is logged and never stops the
 other clips or the session. Before any clip is uploaded, `completeAudioSegment`
 asks when an admin stopped the session (`getRecordingStoppedAt`) and cuts off
 what came later, since the bot may have recorded on until it next reached the
-database; a clip that can't be cut (within 30s) is not uploaded, and tried again later. One
-that ffmpeg refuses to read can never be cut, so it is deleted and becomes a
-gap; one with nothing before the stop is deleted and discarded. A clip that finishes after its
+database; a clip that can't be cut (a full disk) is not uploaded, and tried again later. The
+cut (`clip-cut.ts` in `@rainbot/worker`) works on the file's Ogg pages, so all
+that can be read of a damaged clip is kept, each page at its own time. One
+with no readable audio before the stop is deleted and becomes a gap; one with nothing before the stop is deleted and discarded. A clip that finishes after its
 session closed (stopped from `/admin/failures` while the bot was away, or an
 upload retried later) still goes through `completeAudioSegment`, which saves
 it late (`markSegmentReady`) or, when refused for good, deletes its upload and
