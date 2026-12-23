@@ -1,5 +1,7 @@
 import { Events, type Client, type Guild, type VoiceState } from "discord.js";
 import { OldVoicePlace } from "./old-voice-place.ts";
+import { justLeftVoice } from "./recording.ts";
+import { endStarts } from "./start-attempt.ts";
 import { markEarlierSessionsStopped } from "./stop-mark.ts";
 import type { StopOutcome } from "./stop-outcome.ts";
 
@@ -101,6 +103,8 @@ function watchVoice(client: Client): () => void {
       if (!old.channelId || old.sessionId !== state.sessionId) recovery.place.renewed();
     } else if (!recovery.place.mayBeDropped()) {
       recovery.removedFromVoice = true;
+      // Whoever does that while a /start waits means it for that one too.
+      if (old.channelId && !justLeftVoice(state.guild.id)) endStarts(state.guild.id, "removed");
       markEarlierSessionsStopped(state.guild.id);
     }
   };

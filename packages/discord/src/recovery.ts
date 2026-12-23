@@ -34,7 +34,7 @@ import {
   wasReplaced,
   wasStartedHere,
 } from "./recording.ts";
-import { startsSettled } from "./open-recording.ts";
+import { startsSettled } from "./start-attempt.ts";
 import {
   beginRecovery,
   endRecovery,

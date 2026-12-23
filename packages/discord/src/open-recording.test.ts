@@ -5,13 +5,15 @@ const RecordingAlreadyOpenError = vi.hoisted(() => class extends Error {});
 const db = vi.hoisted(() => ({
   getRecoverableSessionsForGuild: vi.fn(),
   isRecordedElsewhere: vi.fn(),
+  isRecordingOpen: vi.fn(),
 }));
 const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
 const worker = vi.hoisted(() => ({
   startRecordingSession: vi.fn(),
   beginSessionShutdown: vi.fn(),
 }));
-vi.mock("@rainbot/db", () => ({ ...db, RecordingAlreadyOpenError }));
+const isDatabaseUnreachable = (error: Error) => error.message === "database down";
+vi.mock("@rainbot/db", () => ({ ...db, RecordingAlreadyOpenError, isDatabaseUnreachable }));
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("./recording-notice.ts", () => notice);
 vi.mock("./stop-outcome.ts", () => ({ SAVING_NOTE: "Saving." }));
@@ -256,6 +258,14 @@ it("does nothing when recovery gets back to the earlier recording first", async 
   await expect(openRecording(client, input, attach)).resolves.toBe(false);
   expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
   expect(getTakenOver("1")).toBeNull();
+});
+
+it("goes on with a session of its own whose answer was lost", async () => {
+  worker.startRecordingSession.mockRejectedValue(new RecordingAlreadyOpenError());
+  db.isRecordingOpen.mockImplementation(async (id, runId) => id === "2" && runId === "run-2");
+  await expect(openRecording(client, input, attach)).resolves.toBe(true);
+  expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+  expect(attach).toHaveBeenCalledOnce();
 });
 
 it("gives a second /start its turn when the first one fails", async () => {

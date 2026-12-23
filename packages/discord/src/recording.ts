@@ -49,7 +49,7 @@ export function getActiveSession(guildId: string): RecordingSession | null {
 
 export function setActiveSession(guildId: string, session: RecordingSession | null): void {
   if (session === null) {
-    activeSessions.delete(guildId);
+    if (activeSessions.delete(guildId)) leftVoiceAt.set(guildId, performance.now());
   } else {
     activeSessions.set(guildId, session);
     recordedHere.add(session.sessionId);
@@ -67,6 +67,16 @@ export function noteBeatHere(sessionId: string): void {
 
 export function wasRecordedHere(sessionId: string): boolean {
   return recordedHere.has(sessionId) || startedHere.has(sessionId);
+}
+
+// Discord's word that Libby left voice comes a little after she did so herself.
+const LEAVE_ECHO_MS = 10_000;
+const leftVoiceAt = new Map<string, number>();
+
+// Whether Discord may only now be saying that Libby left when a recording of this
+// process ended, which nobody else did.
+export function justLeftVoice(guildId: string): boolean {
+  return performance.now() - (leftVoiceAt.get(guildId) ?? -Infinity) < LEAVE_ECHO_MS;
 }
 
 // The sessions /start began in this process, from before their row is written.

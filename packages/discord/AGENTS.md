@@ -305,11 +305,19 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   that recording, however long it waits (`wasStartedHere`), and its answers don't say
   that nothing is recorded, or to run `/stop` again to retry. One given after it, by
   someone who may stop it, keeps it from recording, also when it ends another recording
-  (`start-under-way.ts`): `StartUnderWay.check()` is asked in the same tick as
-  `attachRecordingSession`. `/start` writes `failed-start.json` before the insert and
-  removes it in that tick, so a restart in between never resumes the session. After a restart `/start` still
+  (`start-attempt.ts`). After a restart `/start` still
   waits up to 30s for a session that may be resumed (`tryResumeNow`), but not for
   ones only being closed, and recovery resumes before it closes.
+- While the database is away (`isDatabaseUnreachable`), `/start` tries again until 2
+  minutes after the command, with the same session and run ids
+  (`start-attempt.ts`); a query that never answers counts against the same 2
+  minutes. It says privately that nothing is recorded yet, and again when it gives
+  up. It writes `failed-start.json` before the insert and removes it in the tick
+  that starts recording, so a restart in between never resumes the session. Until Libby
+  records, a `/stop` by someone who may stop it, a removal, or a moment with nobody in
+  the voice channel ends the attempt. As long as the database never said who may, a
+  `/stop` by anyone does while it is away. `StartAttempt.check()` is the
+  gate: it is asked in the same tick as `attachRecordingSession`.
 - When `/start` fails after it began to open the session, `closeFailedStart`
   closes that session by the ids `/start` made itself, since the insert may
   have been saved though its answer was lost. It registers with

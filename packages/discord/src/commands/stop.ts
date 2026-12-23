@@ -21,7 +21,7 @@ import {
   sessionPageUrl,
 } from "./replies.ts";
 import { noteStopAsked } from "../stop-mark.ts";
-import { startsUnderWay } from "../start-under-way.ts";
+import { startsUnderWay } from "../start-attempt.ts";
 import {
   outcomeTold,
   readStopNote,
@@ -173,7 +173,7 @@ async function tryReply(action: string, reply: () => Promise<unknown>): Promise<
   }
 }
 
-const ENDED_START_REPLY =
+export const ENDED_START_REPLY =
   "Libby wasn't recording yet, and now she won't start. Nothing was recorded.";
 const NOTHING_RECORDING_REPLY = "No recording is currently in progress.";
 // Said when the database takes long, until it is known.
