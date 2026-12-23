@@ -455,7 +455,7 @@ and run lock order", pins each pairing that once did):
   (a plain `UPDATE` that leaves the key alone is that). Anything that
   reaches `failRun` or the transcription barrier without taking a session
   lock first complies, since both lock the run before the session; for
-  example `markSegmentAudioFailed`, `markSegmentDiscarded` (the run first,
+  example `markSegmentAudioFailed`, `markSegmentDiscarded` (both the run first,
   since `markSegmentReady` may be saving the same clip), `completeSegmentTranscription`,
   `failSegmentTranscription`, `failSpeakerDetection`,
   `claimAggregationIfReady`, `failProcessingRun`,
@@ -489,9 +489,8 @@ and run lock order", pins each pairing that once did):
   waits for a run starting, so that run is seen, and never blocks the
   session writes of transactions holding a run. The run's share lock waits
   for the barrier (`FOR UPDATE`), so a run still transcribing counts the
-  clip. Run before clip is safe against `markSegmentAudioFailed` and
-  transcription completions (clip, then run), since they never work on a
-  clip this is saving.
+  clip. Run before clip is safe against transcription completions (clip,
+  then run), since they never work on a clip this is saving.
 
 ## Count round trips
 

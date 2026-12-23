@@ -17,14 +17,7 @@ const storage = vi.hoisted(() => ({ uploadFile: vi.fn(), deleteObjects: vi.fn() 
 
 const audio = vi.hoisted(() => ({
   truncateClip: vi.fn(),
-  FfmpegError: class FfmpegError extends Error {
-    constructor(
-      message: string,
-      readonly mediaFailure: boolean,
-    ) {
-      super(message);
-    }
-  },
+  provesDamaged: vi.fn(),
 }));
 
 vi.mock("@rainbot/db", () => db);
@@ -122,7 +115,8 @@ describe("a clip still being recorded when an admin stopped its session", () => 
   it("is deleted when ffmpeg refuses the file, so nothing said after the stop is kept", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     stop("2026-01-01T00:00:05.000Z");
-    audio.truncateClip.mockRejectedValue(new audio.FfmpegError("Invalid data found", true));
+    audio.truncateClip.mockRejectedValue(new Error("Invalid data found"));
+    audio.provesDamaged.mockReturnValue(true);
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).toHaveBeenCalledOnce();
     expect(storage.uploadFile).not.toHaveBeenCalled();
@@ -133,8 +127,11 @@ describe("a clip still being recorded when an admin stopped its session", () => 
 
   it.each([
     [
-      "ffmpeg fails for another reason",
-      () => audio.truncateClip.mockRejectedValue(new audio.FfmpegError("spawn ENOENT", false)),
+      "it can't be cut for any other reason",
+      () => {
+        audio.truncateClip.mockRejectedValue(new Error("spawn ENOENT"));
+        audio.provesDamaged.mockReturnValue(false);
+      },
     ],
     [
       "nobody can say when that was",

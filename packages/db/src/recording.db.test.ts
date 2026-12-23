@@ -709,6 +709,21 @@ describe("races", () => {
     for (const { audioStatus } of statuses) expect(["ready", "discarded"]).toContain(audioStatus);
   });
 
+  it("discards or fails a clip when both happen at once, without a deadlock", async () => {
+    const { sessionId, runId } = await startRecording();
+    const ids = Array.from({ length: 30 }, (_, i) => `clip-${i}`);
+    for (const id of ids) await registerRecordingSegment(sessionId, runId, clipRef(id));
+    await Promise.all(
+      ids.flatMap((id) => [
+        markSegmentDiscarded(sessionId, runId, id, "nothing before the stop"),
+        markSegmentAudioFailed(sessionId, runId, id, "no storage"),
+      ]),
+    );
+    const statuses = await getSegmentAudioStatuses(sessionId);
+    expect(statuses).toHaveLength(30);
+    for (const { audioStatus } of statuses) expect(["discarded", "failed"]).toContain(audioStatus);
+  });
+
   it("registers a clip either before a concurrent close or not at all", async () => {
     for (let attempt = 0; attempt < 10; attempt++) {
       const recording = await startRecording();

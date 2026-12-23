@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { oggOpusSeconds } from "./clip-length.ts";
 import { UnrecoverableTaskError } from "./errors.ts";
 
 // ffmpeg work shared by the jobs that cut an upload into clips: speaker
@@ -31,7 +32,10 @@ export async function ffmpeg(args: string[], loglevel = "error", timeoutMs = 0):
     return stderr;
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim();
-    throw new FfmpegError(`ffmpeg failed: ${stderr || String(error)}`, isMediaFailure(error));
+    throw new FfmpegError(`ffmpeg failed: ${stderr || String(error)}`, isMediaFailure(error), {
+      code: (error as { code?: unknown }).code,
+      stderr,
+    });
   }
 }
 
@@ -66,12 +70,41 @@ export function isMediaFailure(error: unknown): boolean {
 // the file itself (isMediaFailure), for those that retry everything else.
 export class FfmpegError extends UnrecoverableTaskError {
   readonly mediaFailure: boolean;
+  // Its exit status, or why it never started, and what it said.
+  readonly exit: { code?: unknown; stderr?: string };
 
-  constructor(message: string, mediaFailure: boolean) {
+  constructor(
+    message: string,
+    mediaFailure: boolean,
+    exit: { code?: unknown; stderr?: string } = {},
+  ) {
     super(message);
     this.name = "FfmpegError";
     this.mediaFailure = mediaFailure;
+    this.exit = exit;
   }
+}
+
+// What ffmpeg exits with when it caught a signal, and what the system does
+// when it can't run ffmpeg or load its libraries (no memory or file handles
+// left): never a word about the file.
+const NOT_ABOUT_THE_FILE = new Set([126, 127, 255]);
+
+// Whether ffmpeg itself said that it can't read this file. Stricter than
+// mediaFailure, for deciding to delete the only copy of a recording: anything
+// not said in so many words is no proof.
+export function provesDamaged(error: unknown, file: string): boolean {
+  if (!(error instanceof FfmpegError) || !error.mediaFailure) return false;
+  const { code, stderr } = error.exit;
+  if (typeof code !== "number" || NOT_ABOUT_THE_FILE.has(code) || !stderr) return false;
+  // "clip.ogg: End of file", or since ffmpeg 6 "Error opening input: End of file".
+  return stderr
+    .split("\n")
+    .some(
+      (line) =>
+        (line.includes(`${file}: `) || line.includes("Error opening input")) &&
+        /: (Invalid data found when processing input|End of file)\s*$/.test(line),
+    );
 }
 
 // 16 kHz mono 16-bit WAV, which every model and cut below reads.
@@ -107,10 +140,13 @@ export async function cutClip(
   ]);
 }
 
-// A recorded clip runs up to this much behind the real clock (the recorder
-// only fills pauses once it lags by 200ms, OpusGapFiller), so audio this
-// close to a cut may have been said after it.
-const CUT_MARGIN_SECONDS = 0.25;
+// A recorded clip runs up to about 220ms behind the real clock (the recorder
+// only fills pauses once it lags by 200ms, OpusGapFiller), and a cut falls
+// between two 20ms packets, so audio this close to one may have been said
+// after it.
+const CUT_MARGIN_SECONDS = 0.35;
+// How much shorter than asked a whole cut may come out.
+const CUT_TOLERANCE_SECONDS = 0.1;
 // As in the recorder: an Ogg Opus file smaller than this holds no audio.
 const MIN_CLIP_BYTES = 1024;
 // Copying a clip takes well under a second. Past this ffmpeg is stuck, and
@@ -118,8 +154,9 @@ const MIN_CLIP_BYTES = 1024;
 const CUT_TIMEOUT_MS = 30_000;
 
 // Drops everything said later than `seconds` into a recorded clip, without
-// encoding it again. The file is replaced only by a whole new one. Returns
-// false when nothing is left. A shorter clip keeps all its audio.
+// encoding it again. The file is replaced only by a whole new one, checked by
+// its length: ffmpeg 5 can exit 0 though the disk filled up. Returns false when
+// nothing is left. A shorter clip keeps all its audio.
 export async function truncateClip(
   file: string,
   seconds: number,
@@ -128,9 +165,18 @@ export async function truncateClip(
   const length = seconds - CUT_MARGIN_SECONDS;
   if (length <= 0) return false;
   const temporary = path.format({ ...path.parse(file), base: "", ext: ".cut" });
-  const args = ["-i", file, "-t", length.toFixed(3), "-c", "copy", "-f", "ogg", temporary];
+  const cut = ["-t", length.toFixed(3), "-c", "copy", "-flush_packets", "1", "-f", "ogg"];
   try {
-    await ffmpeg(args, "error", timeoutMs);
+    const said = await ffmpeg(["-xerror", "-i", file, ...cut, temporary], "error", timeoutMs);
+    if (SYSTEM_FAILURE.test(said)) throw new Error(`ffmpeg could not write the cut: ${said}`);
+    const before = await oggOpusSeconds(file);
+    const after = await oggOpusSeconds(temporary);
+    if (before === null || after === null) throw new Error(`could not check the cut of ${file}`);
+    if (after < Math.min(before, length) - CUT_TOLERANCE_SECONDS) {
+      throw new Error(
+        `the cut of ${file} is incomplete: ${after}s of ${Math.min(before, length)}s`,
+      );
+    }
     await rename(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
