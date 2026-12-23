@@ -25,11 +25,18 @@ import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts"
 // file, which the transcription server then fails to do anything with.
 const MIN_CLIP_BYTES = 1024;
 
-export function hasMeaningfulAudio(filePath: string): boolean {
+// Unreadable: the disk failed to say, which may pass. Such a clip may be the
+// only copy of its audio, so it is never counted as empty or missing: its file
+// and its segment stay as they are until someone looks again.
+export type ClipAudio = "usable" | "empty" | "missing" | "unreadable";
+
+export function checkClipAudio(filePath: string): ClipAudio {
   try {
-    return statSync(filePath).size >= MIN_CLIP_BYTES;
-  } catch {
-    return false;
+    return statSync(filePath).size >= MIN_CLIP_BYTES ? "usable" : "empty";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    console.error(`[session] could not read clip ${filePath}, leaving it for later:`, error);
+    return "unreadable";
   }
 }
 
@@ -81,8 +88,15 @@ function parseSidecar(segmentId: string, json: string): ClipSidecar {
   return { segmentId, runId, audioFile, timestamp, userId, username, endedAt };
 }
 
-async function listClips(sessionDir: string): Promise<string[]> {
-  return readdir(path.join(sessionDir, "clips")).catch(() => []);
+// Null when the disk fails to list them, which may pass.
+async function listClips(sessionDir: string): Promise<string[] | null> {
+  try {
+    return await readdir(path.join(sessionDir, "clips"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    console.error(`[session] could not list the clips in ${sessionDir}:`, error);
+    return null;
+  }
 }
 
 // Damaged: it says nothing useful, or the bot may not read it, and never will.
@@ -141,10 +155,12 @@ async function setAside(sessionDir: string, segmentId: string, reason: string): 
 
 // Registers the clips that have a sidecar, so they can be saved like any
 // other. A clip refused for good (its session was deleted, or stopped before
-// the clip began) is deleted, as is one with no usable audio. Rejects when a
-// clip couldn't be registered but may be later: the session must not close
-// without it. Two callers may do this at once: registering a clip twice
-// changes nothing.
+// the clip began) is deleted, as is one with no usable audio. One the disk
+// can't read now is left for the next time. Rejects when a clip couldn't be
+// registered but may be later: the session must not close without it. A folder
+// the disk can't list doesn't hold that up: its clips are registered once the
+// session has closed (unsaved-clips.ts). Two callers may do this at once:
+// registering a clip twice changes nothing.
 async function registerUnregisteredClips(
   sessionId: string,
   runId: string | null,
@@ -152,7 +168,7 @@ async function registerUnregisteredClips(
   skip: ReadonlySet<string>,
 ): Promise<void> {
   const byRun = new Map<string, ClipSidecar[]>();
-  for (const file of await listClips(sessionDir)) {
+  for (const file of (await listClips(sessionDir)) ?? []) {
     const { name: segmentId, ext } = path.parse(file);
     if (ext !== SIDECAR_EXTENSION) continue;
     // Also one that began since: its file is still too short, and would be
@@ -164,7 +180,9 @@ async function registerUnregisteredClips(
     if (typeof sidecar === "string" || (runId !== null && sidecar.runId !== runId)) continue;
     // A clip that has a row after all keeps it: with no usable audio,
     // saveUnsavedClips deals with the row.
-    if (!hasMeaningfulAudio(path.join(sessionDir, "clips", `${segmentId}.ogg`))) {
+    const audio = checkClipAudio(path.join(sessionDir, "clips", `${segmentId}.ogg`));
+    if (audio === "unreadable") continue;
+    if (audio !== "usable") {
       await removeClip(sessionDir, segmentId);
       continue;
     }
@@ -219,7 +237,7 @@ async function registerBatch(
 
 export interface Speakers {
   userIds: Set<string>;
-  // False when a sidecar can't be read, so someone may be missing.
+  // False when a sidecar or their folder can't be read, so someone may be missing.
   complete: boolean;
 }
 
@@ -230,12 +248,13 @@ export async function listSpeakers(
   before: Date,
 ): Promise<Speakers> {
   const userIds = new Set<string>();
-  let complete = true;
+  // The files first: one registered meanwhile is then in the database.
+  const files = await listClips(sessionDir);
+  let complete = files !== null;
   const add = (clip: { timestamp: string; userId?: string | null }) => {
     if (clip.userId && new Date(clip.timestamp) < before) userIds.add(clip.userId);
   };
-  // The files first: one registered meanwhile is then in the database.
-  for (const file of await listClips(sessionDir)) {
+  for (const file of files ?? []) {
     const { name: segmentId, ext } = path.parse(file);
     if (ext !== SIDECAR_EXTENSION) continue;
     const sidecar = await readSidecar(sessionDir, segmentId);
@@ -365,10 +384,11 @@ export function uploadsLeft(sessionId: string): Promise<void> | null {
 // (markSegmentReady still saves a late clip, or refuses it for good and the
 // upload and file are deleted); it discards no clip, but a clip left
 // `recording` with no usable audio becomes a gap, and files too short to
-// hold audio are deleted. Clips the database never heard of are registered
-// first (registerUnregisteredClips). Rejects when the database can't be
-// reached; a clip that only storage refuses keeps its file for the next try.
-// Returns the number of the session's clips.
+// hold audio are deleted. A clip the disk can't read now is left as it is, to
+// be tried again by the next call. Clips the database never heard of are
+// registered first (registerUnregisteredClips). Rejects when the database
+// can't be reached; a clip that only storage refuses keeps its file for the
+// next try. Returns the number of the session's clips.
 export async function saveUnsavedClips(
   sessionId: string,
   runId: string | null,
@@ -395,7 +415,9 @@ export async function saveUnsavedClips(
     const extension = path.extname(segment.audioObjectKey) || ".ogg";
     const audioFile = `clips/${segment.segmentId}${extension}`;
     const audioPath = path.join(sessionDir, audioFile);
-    if (hasMeaningfulAudio(audioPath)) {
+    const audio = checkClipAudio(audioPath);
+    if (audio === "unreadable") continue;
+    if (audio === "usable") {
       busyClips.add(segment.segmentId);
       queue.push({ segment, runId: segmentRunId, audioFile });
       continue;
@@ -493,6 +515,7 @@ export async function removeSavedClips(sessionId: string, sessionDir: string): P
   // Before the statuses: a clip registered meanwhile loses its sidecar, and
   // then has a status.
   const files = await listClips(sessionDir);
+  if (!files) return;
   const unregistered = new Set<string>();
   let statuses: Map<string, string>;
   try {
