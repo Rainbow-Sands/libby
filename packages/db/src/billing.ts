@@ -23,6 +23,8 @@ export interface DmAccount {
   billingSubscriptionId: string | null;
   hasDmAccess: boolean;
   dmCampaignCount: number;
+  // Null until their first web sign-in: a bot command can add someone first.
+  lastSeenAt: Date | null;
   trial: TrialState;
 }
 
@@ -50,6 +52,7 @@ export async function getDmAccount(userId: string): Promise<DmAccount | null> {
       subscriptionCancelsAtPeriodEnd: users.subscriptionCancelsAtPeriodEnd,
       billingCustomerId: users.billingCustomerId,
       billingSubscriptionId: users.billingSubscriptionId,
+      lastSeenAt: users.lastSeenAt,
       dmCampaignCount: sql<number>`(
         select count(*)::int from "campaign_members" "dm_of"
         where "dm_of"."user_id" = "users"."id" and "dm_of"."role" = 'dm'
@@ -62,6 +65,46 @@ export async function getDmAccount(userId: string): Promise<DmAccount | null> {
   if (!row) return null;
   const { trialUsed, ...account } = row;
   return { ...account, hasDmAccess: hasDmAccess(row), trial: trialState(trialUsed) };
+}
+
+// Creating a campaign takes DM access or trial sessions left. The one rule,
+// for the web app's pages and the bot's /link-campaign.
+export function mayCreateCampaigns(account: Pick<DmAccount, "hasDmAccess" | "trial">): boolean {
+  return account.hasDmAccess || account.trial.remaining > 0;
+}
+
+export async function canCreateCampaigns(userId: string): Promise<boolean> {
+  const account = await getDmAccount(userId);
+  return account !== null && mayCreateCampaigns(account);
+}
+
+// What the web app would let a Discord user do about running a game.
+export interface CampaignCreation {
+  allowed: boolean;
+  hasDmAccess: boolean;
+  billingEnabled: boolean;
+  trial: TrialState;
+}
+
+// Answers for people the web app has never seen, too: they start with the
+// whole trial, and signing in makes anyone in `adminIds` (ADMIN_DISCORD_IDS)
+// an admin. Someone who has signed in is judged by their row alone, since the
+// list only applies at sign-in.
+export async function getCampaignCreation(
+  userId: string,
+  adminIds: ReadonlySet<string>,
+): Promise<CampaignCreation> {
+  const account = await getDmAccount(userId);
+  const adminAtSignIn = !account?.lastSeenAt && adminIds.has(userId);
+  const standing = {
+    hasDmAccess: (account?.hasDmAccess ?? false) || adminAtSignIn,
+    trial: account?.trial ?? trialState(0),
+  };
+  return {
+    ...standing,
+    allowed: mayCreateCampaigns(standing),
+    billingEnabled: dmBillingEnabled(),
+  };
 }
 
 // Stores the billing customer made for a user, unless one is already stored

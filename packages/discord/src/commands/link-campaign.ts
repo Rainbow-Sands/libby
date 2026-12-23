@@ -4,9 +4,10 @@ import {
   type AutocompleteInteraction,
   type ChatInputCommandInteraction,
 } from "discord.js";
-import { getUnlinkedCampaignsForDm, linkCampaignToGuild } from "@rainbot/db";
-import { WEB_URL } from "../env.ts";
+import { getCampaignCreation, getUnlinkedCampaignsForDm, linkCampaignToGuild } from "@rainbot/db";
+import { ADMIN_DISCORD_IDS } from "../env.ts";
 import { NO_CAMPAIGN_VALUE } from "./autocomplete.ts";
+import { runYourOwnHint, runYourOwnReply } from "./dm-access.ts";
 import { privately } from "./replies.ts";
 
 // Campaigns are created in the web app. This attaches one to the server it is
@@ -28,16 +29,13 @@ export const linkCampaign = {
     const campaigns = await getUnlinkedCampaignsForDm(interaction.user.id);
     const matches = campaigns.filter((c) => c.name.toLowerCase().includes(focused)).slice(0, 25);
     if (matches.length === 0) {
-      // Selecting the hint runs the command, which explains where to create one.
-      await interaction.respond([
-        {
-          name:
-            campaigns.length === 0
-              ? "No campaigns waiting to be linked — create one in the Libby web app"
-              : "None of your unlinked campaigns match",
-          value: NO_CAMPAIGN_VALUE,
-        },
-      ]);
+      // Selecting the hint runs the command, which explains how to run a game.
+      let name = "None of your unlinked campaigns match";
+      if (campaigns.length === 0) {
+        const creation = await getCampaignCreation(interaction.user.id, ADMIN_DISCORD_IDS);
+        name = `No campaigns waiting to be linked — ${runYourOwnHint(creation)}`;
+      }
+      await interaction.respond([{ name, value: NO_CAMPAIGN_VALUE }]);
       return;
     }
     await interaction.respond(matches.map((c) => ({ name: c.name, value: c.id })));
@@ -54,14 +52,15 @@ export const linkCampaign = {
     if (!campaign) {
       // Only a campaign's DM may link it, so a player who runs this has nothing
       // to pick. Autocomplete only offers the caller's own unlinked campaigns.
-      await interaction.reply(
-        privately(
-          linkable.length === 0
-            ? "Only a campaign's DM can link it, and you have no campaigns waiting to be linked. " +
-                `To run your own, create one at ${WEB_URL}, then run this again.`
-            : "You can only link a campaign you run that isn't linked yet. Pick one from the list.",
-        ),
-      );
+      let content =
+        "You can only link a campaign you run that isn't linked yet. Pick one from the list.";
+      if (linkable.length === 0) {
+        const creation = await getCampaignCreation(interaction.user.id, ADMIN_DISCORD_IDS);
+        content =
+          "Only a campaign's DM can link it, and you have no campaigns waiting to be linked. " +
+          runYourOwnReply(creation);
+      }
+      await interaction.reply(privately(content));
       return;
     }
 

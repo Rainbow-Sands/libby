@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   isAdmin: vi.fn(async (_userId: string) => false),
+  getCampaignCreation: vi.fn(),
   getUnlinkedCampaignsForDm: vi.fn(),
   linkCampaignToGuild: vi.fn(),
   addCampaignMember: vi.fn(),
@@ -19,7 +20,10 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   // The real rule, so these tests check who it lets in.
   canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
 }));
-vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
+vi.mock("../env.ts", () => ({
+  WEB_URL: "https://libby.example",
+  ADMIN_DISCORD_IDS: new Set(),
+}));
 
 const { addPlayer } = await import("./add-player.ts");
 const { removePlayer } = await import("./remove-player.ts");
@@ -89,6 +93,13 @@ describe("DM-only commands run by a player", () => {
 
   it("/link-campaign privately tells a player only a campaign's DM can link it", async () => {
     db.getUnlinkedCampaignsForDm.mockResolvedValue([]);
+    // What each person is told about running their own is in link-campaign.test.ts.
+    db.getCampaignCreation.mockResolvedValue({
+      allowed: false,
+      hasDmAccess: false,
+      billingEnabled: false,
+      trial: { limit: 0, used: 0, remaining: 0 },
+    });
     const interaction = fakeCommand("player-1");
 
     await linkCampaign.handler(interaction as unknown as HandlerArg);
@@ -98,7 +109,7 @@ describe("DM-only commands run by a player", () => {
     expect(interaction.reply).toHaveBeenCalledExactlyOnceWith({
       content:
         "Only a campaign's DM can link it, and you have no campaigns waiting to be linked. " +
-        "To run your own, create one at https://libby.example, then run this again.",
+        "Libby is only taking on a few Dungeon Masters for now.",
       flags: MessageFlags.Ephemeral,
     });
   });

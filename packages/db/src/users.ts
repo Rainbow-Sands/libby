@@ -77,17 +77,6 @@ export function trialSessionsUsedSql(): SQL<number> {
   ) + "users"."dm_trial_sessions_deleted")`;
 }
 
-// Creating a campaign takes DM access or trial sessions left.
-export async function canCreateCampaigns(userId: string): Promise<boolean> {
-  const [user] = await db
-    .select({ access: hasDmAccessSql(), trialUsed: trialSessionsUsedSql() })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  if (!user) return false;
-  return user.access || user.trialUsed < dmTrialSessions();
-}
-
 export interface AdminUserSummary {
   id: string;
   username: string;

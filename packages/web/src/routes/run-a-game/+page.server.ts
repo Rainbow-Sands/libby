@@ -1,5 +1,5 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { dmTrialSessions, getDmAccount } from "@rainbot/db";
+import { dmTrialSessions, getDmAccount, mayCreateCampaigns } from "@rainbot/db";
 import { billing } from "$lib/server/billing";
 import { startSubscriptionCheckout } from "$lib/server/billing/service";
 import { loginHref } from "$lib/login";
@@ -19,10 +19,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   return {
     // Sent here from the new campaign form, and still without access.
     refused:
-      url.searchParams.get("from") === "new-campaign" &&
-      !!account &&
-      !account.hasDmAccess &&
-      account.trial.remaining === 0,
+      url.searchParams.get("from") === "new-campaign" && !!account && !mayCreateCampaigns(account),
     price: prices?.subscription ?? null,
     trialLimit: account?.trial.limit ?? dmTrialSessions(),
     trialRemaining: account?.trial.remaining ?? dmTrialSessions(),

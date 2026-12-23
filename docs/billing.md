@@ -30,7 +30,8 @@ a subscribe button, the account page or sponsorships. That is what a
 self-hosted install wants.
 
 `PADDLE_PRICE_ID` is also how the Discord bot knows billing is on, so give it
-to the bot as well as the web app (`docker-compose.yml` does).
+to the bot as well as the web app (`docker-compose.yml` does), along with
+`DM_TRIAL_SESSIONS`. `/start`, Ask Libby and `/link-campaign` answer from them.
 
 Migration `0051_dm_subscriptions` gave every DM who existed before billing
 (and everyone an admin had set to active) free access for good, recorded in

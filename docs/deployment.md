@@ -47,8 +47,8 @@ only grants admin, so taking an ID out of it doesn't remove anyone.
 To remove an admin, use **Remove admin…** on their row in **Admin › Members**.
 You can't remove yourself, and Libby always keeps at least one admin. If the
 user is still in `ADMIN_DISCORD_IDS`, their next sign-in makes them an admin
-again, so take them out of the list too and restart the web app. Every grant
-and removal is recorded, and the Members page lists the most recent.
+again, so take them out of the list too and restart the web app and the bot.
+Every grant and removal is recorded, and the Members page lists the most recent.
 
 Admins set up AI providers, retry failed sessions, see every campaign, and
 manage users and DM access (see [DM access and billing](billing.md)).
@@ -83,7 +83,7 @@ reverse proxy with its own body timeouts in front of the web service.
 | `DISCORD_CLIENT_SECRET`                             | web                              | Discord OAuth client secret                                                    |
 | `SESSION_SECRET`                                    | web                              | Signs login sessions                                                           |
 | `SECRETS_KEY`                                       | discord, worker, web             | Encrypts AI provider keys saved on the admin page                              |
-| `ADMIN_DISCORD_IDS`                                 | web                              | Optional comma-separated Discord user IDs made admins when they sign in        |
+| `ADMIN_DISCORD_IDS`                                 | web, discord                     | Optional comma-separated Discord user IDs made admins when they sign in        |
 | `ORIGIN`                                            | web, Compose                     | Public web origin; Compose passes it to discord and worker as `WEB_URL`        |
 | `WEB_URL`                                           | discord, worker                  | Public web origin for links posted in Discord; set it yourself outside Compose |
 | `LIBBY_DEV_LOGIN`                                   | web                              | `1` turns on `/auth/dev` under `vite dev`; leave it out in production          |
