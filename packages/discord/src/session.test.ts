@@ -453,6 +453,7 @@ describe("whether nobody spoke", () => {
     expect(stopOutcome.readStopOutcome.mock.calls.at(-1)?.[2]).toEqual({
       heardAll: true,
       strangersHeard: true,
+      restarted: false,
     });
   });
 

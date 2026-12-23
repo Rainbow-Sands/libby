@@ -21,8 +21,10 @@ import { readStopped, RECAP_ON_ITS_WAY, type StoppedRecap } from "./commands/dm-
 // - silent: nobody was recorded, for certain.
 // - strangers: only people from outside the session were, for certain, and
 //   their clips are gone.
-// - unplaced: somebody was recorded, but nothing tells whose the clips are, so
-//   none is in the session.
+// - unplaced: somebody was recorded, but after a restart nothing tells whose the
+//   clips are, so none is in the session.
+// - set-aside: somebody was recorded, but no clip could be put in the session,
+//   for another reason or one that isn't certain.
 // - finished: it is done already, so the recap link says the rest.
 // - unclosed: the database could not be told that it ended.
 // - unknown: the answer could not be read.
@@ -34,6 +36,7 @@ export type StopOutcome =
   | "silent"
   | "strangers"
   | "unplaced"
+  | "set-aside"
   | "finished"
   | "unclosed"
   | "unknown";
@@ -52,7 +55,9 @@ const NOTES: Record<Exclude<StopOutcome, RecapOutcome>, string | null> = {
   silent: "Libby didn't hear anyone speak, so there won't be a recap.",
   // Nothing to say about people who weren't part of it.
   strangers: null,
-  unplaced: null,
+  unplaced:
+    "After a restart, Libby couldn't tell whose voices she had recorded. She won't use that audio, so there won't be a recap.",
+  "set-aside": null,
   finished: null,
   unclosed: "Libby couldn't save the session yet and is looking into it.",
   unknown: null,
@@ -96,6 +101,10 @@ export interface ReadOutcomeOptions {
   heardAll?: boolean;
   // Whether it took out clips of people from outside the session.
   strangersHeard?: boolean;
+  // Whether the bot restarted during the session.
+  restarted?: boolean;
+  // Whether clips were just taken out because they may be a stranger's.
+  doubtful?: boolean;
 }
 
 // Nobody should wait long for the words of a message.
@@ -126,7 +135,12 @@ export async function readStopOutcome(
 async function read(
   sessionId: string,
   sessionDir: string,
-  { heardAll = false, strangersHeard = false }: ReadOutcomeOptions,
+  {
+    heardAll = false,
+    strangersHeard = false,
+    restarted = false,
+    doubtful = false,
+  }: ReadOutcomeOptions,
 ): Promise<StopOutcome> {
   const [progress, segments, files, setAside] = await Promise.all([
     getSessionProgress(sessionId),
@@ -142,7 +156,7 @@ async function read(
   // One of a stranger's that the disk won't delete is not the session's.
   const noted = readRemovedClips(sessionDir);
   const removed = Array.isArray(noted) ? noted : [];
-  const unsaved = files.some((segmentId) => {
+  const unsaved = files.map(nameOf).some((segmentId) => {
     if (removed.includes(segmentId)) return false;
     const status = statuses.get(segmentId);
     return status !== "ready" && status !== "discarded";
@@ -152,8 +166,14 @@ async function read(
   // written up without them, so neither "no recap" nor "a recap" is certain.
   if (!heard) {
     const unplaced =
-      setAside.length > 0 || segments.some(({ error }) => error === DOUBTFUL_CLIP_REASON);
-    if (unplaced && !unsaved && progress.status !== "failed") return "unplaced";
+      doubtful ||
+      segments.some(({ error }) => error === DOUBTFUL_CLIP_REASON) ||
+      // Nothing beside the clip says whose it is.
+      (restarted &&
+        setAside.some((file, _i, all) => isClip(file) && !all.includes(nameOf(file) + ".json")));
+    if ((unplaced || setAside.length > 0) && !unsaved && progress.status !== "failed") {
+      return unplaced ? "unplaced" : "set-aside";
+    }
     const silent = segments.every(
       ({ error }) =>
         error === EMPTY_CLIP_REASON || (strangersHeard && error === STRANGERS_CLIP_REASON),
@@ -176,7 +196,7 @@ async function read(
 export async function outcomeTold(sessionId: string, outcome: StopOutcome): Promise<void> {
   try {
     // The worker would say that it found no speech, which isn't so in the others.
-    if (["silent", "strangers", "unplaced"].includes(outcome))
+    if (["silent", "strangers", "unplaced", "set-aside"].includes(outcome))
       await settleNoSpeechNotice(sessionId);
     if (outcome === "failed") await settleFailureNotice(sessionId, "told");
     if (outcome === "unsaved") await settleFailureNotice(sessionId, "waiting");
@@ -188,10 +208,12 @@ export async function outcomeTold(sessionId: string, outcome: StopOutcome): Prom
   }
 }
 
+const nameOf = (file: string) => path.parse(file).name;
+const isClip = (file: string) => path.extname(file) === ".ogg";
+
 async function clipFiles(sessionDir: string, folder: "clips" | "unusable"): Promise<string[]> {
   try {
-    const files = await readdir(path.join(sessionDir, folder));
-    return files.map((file) => path.parse(file).name);
+    return await readdir(path.join(sessionDir, folder));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;

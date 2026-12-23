@@ -134,6 +134,8 @@ describe("readStopOutcome", () => {
     expect(await readStopOutcome("s1", dir, heard)).toBe("unknown");
     rows(STRANGERS_CLIP_REASON);
     expect(await readStopOutcome("s1", dir, { ...heard, heardAll: false })).toBe("unknown");
+    // Taken out by someone else, so this process can't tell what it was.
+    expect(await readStopOutcome("s1", dir, { heardAll: true })).toBe("unknown");
     segments("ready");
     expect(await readStopOutcome("s1", dir, heard)).toBe("recap");
   });
@@ -143,10 +145,24 @@ describe("readStopOutcome", () => {
     segments();
     expect(await readStopOutcome("s1", dir)).toBe("unknown");
     await writeFile(path.join(dir, "unusable", "clip.ogg"), "audio");
-    expect(await readStopOutcome("s1", dir)).toBe("unplaced");
-    expect(stopNote("unplaced")).toBeNull();
+    expect(await readStopOutcome("s1", dir, { restarted: true })).toBe("unplaced");
+    expect(stopNote("unplaced")).toBe(
+      "After a restart, Libby couldn't tell whose voices she had recorded. She won't use that audio, so there won't be a recap.",
+    );
     await outcomeTold("s1", "unplaced");
     expect(db.settleNoSpeechNotice).toHaveBeenCalledExactlyOnceWith("s1");
+    // Not while a clip of the session may still be used.
+    await clipsOnDisk("other");
+    expect(await readStopOutcome("s1", dir, { restarted: true })).toBe("unknown");
+    await rm(path.join(dir, "clips"), { recursive: true });
+    // Nor when that isn't why it was set aside.
+    expect(await readStopOutcome("s1", dir)).toBe("set-aside");
+    await writeFile(path.join(dir, "unusable", "clip.json"), "{}");
+    expect(await readStopOutcome("s1", dir, { restarted: true })).toBe("set-aside");
+    expect(stopNote("set-aside")).toBeNull();
+    await outcomeTold("s1", "set-aside");
+    expect(db.settleNoSpeechNotice).toHaveBeenCalledTimes(2);
+    expect(await readStopOutcome("s1", dir, { doubtful: true })).toBe("unplaced");
     // The rest of the session is written up, or it failed, which is told.
     segments("ready");
     expect(await readStopOutcome("s1", dir)).toBe("recap");

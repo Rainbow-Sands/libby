@@ -278,17 +278,16 @@ export async function removeStrangersClips(
 
 // Finishes a removal that a crash or the disk cut short (noteRemovedClips).
 // A file the disk still won't delete keeps the note, so that nothing registers
-// it, and is tried again later.
-export async function finishRemovingClips(sessionId: string, sessionDir: string): Promise<void> {
+// it, and is tried again later. Returns whether clips were taken out only because
+// they may be a stranger's.
+export async function finishRemovingClips(sessionId: string, sessionDir: string): Promise<boolean> {
   const segmentIds = readRemovedClips(sessionDir);
-  if (!segmentIds) return;
-  if (segmentIds === "damaged") {
-    await setDoubtfulClipsAside(sessionId, sessionDir);
-    return;
-  }
+  if (!segmentIds) return false;
+  if (segmentIds === "damaged") return setDoubtfulClipsAside(sessionId, sessionDir);
   if (await removeStrangersClips(sessionId, sessionDir, segmentIds)) {
     forgetRemovedClips(sessionDir);
   }
+  return false;
 }
 
 // When the list of the clips to remove is damaged: all that may have been on it,
@@ -330,8 +329,9 @@ interface DoubtfulClip {
 // Takes them out of the session. Those on disk are kept in unusable/, as they
 // may be the only copy of what someone from the session said. One that can't be
 // moved there stays as it is, since a discarded clip's file is deleted, and the
-// list stays too, so that nothing saves it and it is tried again.
-async function setDoubtfulClipsAside(sessionId: string, sessionDir: string): Promise<void> {
+// list stays too, so that nothing saves it and it is tried again. Returns whether
+// there were any to take out.
+async function setDoubtfulClipsAside(sessionId: string, sessionDir: string): Promise<boolean> {
   const doubtful = await listDoubtfulClips(sessionId, sessionDir);
   const left: DoubtfulClip[] = [];
   const out: string[] = [];
@@ -352,6 +352,7 @@ async function setDoubtfulClipsAside(sessionId: string, sessionDir: string): Pro
     throw new Error(`could not move stored clips of ${sessionId} that may be a stranger's`);
   }
   if (!left.length) forgetRemovedClips(sessionDir);
+  return out.length > 0;
 }
 
 export interface SaveClipsOptions {

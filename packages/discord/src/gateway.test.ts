@@ -491,6 +491,21 @@ describe("a gateway drop that starts a new session", () => {
     await until(() => expect(gateway.posts).toContain(voiceRejoinedMessage(true)));
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
   });
+
+  it("ends the session on a removal after it joined again with the same voice session", async () => {
+    const old = gateway.sessionId;
+    gateway.answerJoins = false;
+    await newSession(() => {});
+    await until(() => expect(gateway.joins).toEqual([VOICE]));
+    gateway.move(BOT, null, old);
+    await until(() => expect(gateway.joins).toEqual([VOICE, VOICE]));
+    gateway.move(BOT, VOICE, old);
+    voiceUp();
+    await until(() => expect(gateway.posts).toContain(voiceRejoinedMessage(true)));
+    gateway.move(BOT, null, old);
+    await ended();
+    await until(() => expect(gateway.posts).toContain(voiceLostNotice(REMOVED_REASON)));
+  });
 });
 
 describe("a gateway drop that resumes", () => {

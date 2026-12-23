@@ -352,7 +352,11 @@ export function attachRecordingSession(
 
   // Clips of people who aren't part of the session, on their way out.
   const removed = new Set<string>();
-  const whatWasHeard = () => ({ heardAll, strangersHeard: removed.size > 0 });
+  const whatWasHeard = () => ({
+    heardAll,
+    strangersHeard: removed.size > 0,
+    restarted: resumed,
+  });
   const removeStrangers = async (): Promise<boolean> => {
     const ids = [...removed];
     // At once, so nothing uploads them later.

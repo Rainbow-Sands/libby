@@ -837,7 +837,7 @@ describe("clips noted as being removed", () => {
       await writeFile(listFile(), "");
       const target = path.join(sessionDir, "unusable", "stranger-failed.ogg");
       Object.assign(failing, { path: target, code: "ENOSPC" });
-      await finishRemovingClips("session-1", sessionDir);
+      expect(await finishRemovingClips("session-1", sessionDir)).toBe(true);
       const discarded = () => worker.removeAudioSegments.mock.calls.at(-1)![1] as string[];
       expect(discarded().toSorted()).toEqual(["nobody-knows", "stranger", "stranger-stored"]);
       expect(readRemovedClips(sessionDir)).toBe("damaged");

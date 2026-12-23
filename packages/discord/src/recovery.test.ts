@@ -1157,10 +1157,16 @@ describe("a session that died while removing strangers' clips", () => {
     db.getRecoverableSessionsForGuild.mockResolvedValue([
       { ...recoverable("s1", "recording"), sessionDir },
     ]);
+    clipFiles.finishRemovingClips.mockResolvedValue(true);
     const { retries } = await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
     await retries;
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    // So that the notice can say what became of the recording.
+    expect(stopOutcome.readStopOutcome).toHaveBeenCalledExactlyOnceWith("s1", sessionDir, {
+      restarted: true,
+      doubtful: true,
+    });
   });
 
   it("has them removed though it was closed meanwhile", async () => {
