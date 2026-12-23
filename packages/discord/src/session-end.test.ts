@@ -190,4 +190,27 @@ describe("createSessionEnder", () => {
     expect(session.calls).toContain("waitForRegistrations");
     expect(session.db.status).toBe("transcribing");
   });
+
+  it("closes the session without waiting any longer for storage that hangs", async () => {
+    const session = fakeSession();
+    session.steps.waitForUploads = () => new Promise(() => {});
+    const aborted: boolean[] = [];
+    session.steps.saveLeftoverClips = async (signal) => void aborted.push(signal.aborted);
+
+    await createSessionEnder(session.steps, { ...options, saveTimeoutMs: 20 }).end();
+
+    expect(aborted).toEqual([true]);
+    expect(session.db.status).toBe("transcribing");
+    expect(session.calls.at(-1)).toBe("removeSavedClips");
+  });
+
+  it("gives uploads and leftover clips one shared time limit", async () => {
+    const session = fakeSession();
+    session.steps.saveLeftoverClips = (signal) =>
+      new Promise((resolve) => signal.addEventListener("abort", () => resolve()));
+
+    await createSessionEnder(session.steps, { ...options, saveTimeoutMs: 20 }).end();
+
+    expect(session.db.status).toBe("transcribing");
+  });
 });

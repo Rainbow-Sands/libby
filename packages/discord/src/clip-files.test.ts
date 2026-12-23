@@ -192,6 +192,61 @@ describe("saveUnsavedClips", () => {
   });
 });
 
+describe("saveUnsavedClips when storage hangs", () => {
+  it("stops waiting once told to, keeps the files and never uploads a clip twice at once", async () => {
+    const hanging = await writeClip("hanging");
+    const waiting = await writeClip("waiting");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      segment("hanging", "failed"),
+      segment("waiting", "failed"),
+      segment("no-file", "recording"),
+    ]);
+    let answer!: () => void;
+    worker.completeAudioSegment.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (answer = resolve)),
+    );
+    const stopWaiting = new AbortController();
+
+    const saving = saveUnsavedClips("session-1", "run-1", sessionDir, {
+      signal: stopWaiting.signal,
+    });
+    await vi.waitFor(() => expect(worker.completeAudioSegment).toHaveBeenCalledOnce());
+    // A clip without audio is settled before any upload can hold things up.
+    expect(worker.discardAudioSegment).toHaveBeenCalledOnce();
+    stopWaiting.abort();
+    await saving;
+
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(existsSync(hanging)).toBe(true);
+    expect(existsSync(waiting)).toBe(true);
+
+    // The first upload is still running, so only the other clip is tried.
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+    expect(worker.completeAudioSegment.mock.calls.map((call) => call[2])).toEqual([
+      hanging,
+      waiting,
+    ]);
+
+    answer();
+    await new Promise((resolve) => setImmediate(resolve));
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+    expect(worker.completeAudioSegment.mock.calls.filter((c) => c[2] === hanging)).toHaveLength(2);
+  });
+
+  it("never discards a clip whose upload finishes while the database is read", async () => {
+    // Its row was still `recording` when read; its file went with the upload.
+    const skip = new Set(["finishing"]);
+    db.getAudioSegmentsForRecovery.mockImplementation(async () => {
+      skip.delete("finishing");
+      return [segment("finishing", "recording")];
+    });
+
+    await saveUnsavedClips("session-1", "run-1", sessionDir, { skip });
+
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+});
+
 describe("removeSavedClips", () => {
   it("keeps the clips that are the only copy of their audio", async () => {
     const failed = await writeClip("failed");

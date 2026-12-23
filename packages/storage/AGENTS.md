@@ -6,7 +6,9 @@ Shared S3-compatible object storage and durable artifact loading. See the root
 - `object-storage.ts` owns the generic S3 client, configuration, and object-key
   helpers. World page avatars live in the artifact bucket under
   `campaigns/<id>/world/<page>/avatars/<sha256>.<ext>`, so an upload never
-  replaces an existing object.
+  replaces an existing object. Its client gives up on a connection after 10s and
+  on a request that moves no bytes for 2 minutes (`STORAGE_TIMEOUTS`); there is no
+  limit on how long an upload may take while it keeps moving.
 - `artifacts.ts` owns checksum verification and typed transcript/detailed-record
   loading.
 - Keep storage independent of worker and web internals. Artifact types and

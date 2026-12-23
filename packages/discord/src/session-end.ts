@@ -10,8 +10,10 @@ export interface SessionEndSteps {
   finishActivations: () => Promise<void>;
   // Leave voice and free the guild for a new /start.
   releaseVoice: () => void;
+  // Uploads still running when the ender stops waiting carry on.
   waitForUploads: () => Promise<void>;
-  saveLeftoverClips: () => Promise<void>;
+  // Must return soon after the signal aborts, starting no more uploads.
+  saveLeftoverClips: (signal: AbortSignal) => Promise<void>;
   // DB: closing -> transcribing.
   finishShutdown: () => Promise<void>;
   removeSavedClips: () => Promise<void>;
@@ -21,6 +23,8 @@ export interface SessionEndOptions {
   // Delays between attempts at each database transition.
   retryDelaysMs?: readonly number[];
   sleep?: (ms: number) => Promise<void>;
+  // How long to wait, in all, for uploads and leftover clips.
+  saveTimeoutMs?: number;
 }
 
 export interface SessionEnder {
@@ -43,7 +47,24 @@ export class SessionShutdownIncompleteError extends Error {
 // stays editable.
 export const SHUTDOWN_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 
+// Longer than one clip's retries (about a minute). Storage that hangs must not
+// hold the session `closing`, which also refuses the next /start.
+export const SAVE_TIMEOUT_MS = 90_000;
+
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// Waits for the promise, or until the signal aborts, whichever is first. The
+// work itself is not stopped, and its later rejection is ignored.
+export function unlessAborted(promise: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stopWaiting = () => resolve();
+    if (signal.aborted) stopWaiting();
+    signal.addEventListener("abort", stopWaiting, { once: true });
+    promise
+      .then(() => resolve(), reject)
+      .finally(() => signal.removeEventListener("abort", stopWaiting));
+  });
+}
 
 async function withRetry(
   label: string,
@@ -69,7 +90,11 @@ async function withRetry(
 
 export function createSessionEnder(
   steps: SessionEndSteps,
-  { retryDelaysMs = SHUTDOWN_RETRY_DELAYS_MS, sleep = defaultSleep }: SessionEndOptions = {},
+  {
+    retryDelaysMs = SHUTDOWN_RETRY_DELAYS_MS,
+    sleep = defaultSleep,
+    saveTimeoutMs = SAVE_TIMEOUT_MS,
+  }: SessionEndOptions = {},
 ): SessionEnder {
   let stopped = false;
   let begun = false;
@@ -109,23 +134,33 @@ export function createSessionEnder(
       }
     }
 
-    // An upload retries for longer than the finalize deadline, and closing
-    // the session while one is in progress would leave its clip behind.
-    await steps.waitForUploads();
+    // An upload retries for longer than the finalize deadline, so it gets
+    // more time here. One still running after that keeps its file and carries
+    // on: its clip stays `recording`, so the transcript waits for it.
+    const saving = new AbortController();
+    const saveTimer = setTimeout(() => {
+      console.error(
+        `[session] clips still uploading after ${saveTimeoutMs}ms, closing the session without waiting`,
+      );
+      saving.abort();
+    }, saveTimeoutMs);
     try {
+      await unlessAborted(steps.waitForUploads(), saving.signal);
       // Give clips whose upload failed during the session another chance
       // before the session closes on them.
       await steps
-        .saveLeftoverClips()
+        .saveLeftoverClips(saving.signal)
         .catch((error: unknown) =>
           console.error("[session] could not save leftover clips:", error),
         );
+      clearTimeout(saveTimer);
       await withRetry("finishing shutdown", steps.finishShutdown, retryDelaysMs, sleep).catch(
         (error: unknown) => {
           throw new SessionShutdownIncompleteError(error);
         },
       );
     } finally {
+      clearTimeout(saveTimer);
       // A clean-up failure must not hide why the shutdown failed.
       await steps
         .removeSavedClips()

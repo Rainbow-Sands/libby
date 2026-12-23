@@ -266,8 +266,8 @@ export function attachRecordingSession(
     waitForUploads: async () => {
       await Promise.allSettled(uploads);
     },
-    saveLeftoverClips: async () => {
-      await saveUnsavedClips(sessionId, runId, sessionDir, { skip: pendingSegments });
+    saveLeftoverClips: async (signal) => {
+      await saveUnsavedClips(sessionId, runId, sessionDir, { skip: pendingSegments, signal });
     },
     finishShutdown: () => finishSessionShutdown(sessionId, runId),
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),

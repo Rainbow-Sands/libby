@@ -8,6 +8,7 @@ import {
   markSegmentAudioFailed,
 } from "@rainbot/db";
 import { completeAudioSegment, discardAudioSegment } from "@rainbot/worker";
+import { unlessAborted } from "./session-end.ts";
 
 // An Ogg Opus file with only its mandatory header pages (OpusHead/OpusTags)
 // and no real audio is well under this. A stream error that fires almost
@@ -27,7 +28,14 @@ export function hasMeaningfulAudio(filePath: string): boolean {
 export interface SaveClipsOptions {
   // Clips another part of the recorder is still finalizing.
   skip?: ReadonlySet<string>;
+  // Once aborted no more uploads start, and one in progress is no longer
+  // waited for: it carries on, and its clip keeps its file until it is stored.
+  signal?: AbortSignal;
 }
+
+// Clips saveUnsavedClips is uploading, including any it stopped waiting for,
+// so a second call never uploads the same clip at the same time.
+const uploading = new Set<string>();
 
 // Saves every clip of the run that is not stored yet: one interrupted by a
 // crash, one whose upload failed, or one left `recording` because the database
@@ -42,35 +50,30 @@ export async function saveUnsavedClips(
   sessionId: string,
   runId: string | null,
   sessionDir: string,
-  { skip }: SaveClipsOptions = {},
+  { skip, signal }: SaveClipsOptions = {},
 ): Promise<number> {
+  // Taken before the database is read: a clip whose upload finishes meanwhile
+  // would still be listed as `recording` with its file gone, and be discarded.
+  const busy = new Set([...(skip ?? []), ...uploading]);
   const segments = await getAudioSegmentsForRecovery(sessionId);
-  // completeAudioSegment already retries for about a minute, so once one clip
-  // still fails, storage is down: the remaining clips get a single attempt
-  // each instead of a minute each, and keep their files for the next try.
-  let storageDown = false;
+  const withAudio: { segment: (typeof segments)[number]; runId: string; audioFile: string }[] = [];
+  // Clips without audio first: the session must not close before they are
+  // settled, and that needs no storage.
   for (const segment of segments) {
     const segmentRunId = segment.runId;
     if (segmentRunId === null || (runId !== null && segmentRunId !== runId)) continue;
     if (segment.audioStatus === "ready") continue;
-    if (skip?.has(segment.segmentId)) continue;
+    if (busy.has(segment.segmentId)) continue;
 
     const extension = path.extname(segment.audioObjectKey) || ".ogg";
     const audioFile = `clips/${segment.segmentId}${extension}`;
     const audioPath = path.join(sessionDir, audioFile);
+    if (hasMeaningfulAudio(audioPath)) {
+      withAudio.push({ segment, runId: segmentRunId, audioFile });
+      continue;
+    }
     try {
-      if (hasMeaningfulAudio(audioPath)) {
-        await completeAudioSegment(
-          sessionId,
-          segmentRunId,
-          audioPath,
-          { ...segment, audioFile },
-          storageDown ? { retryDelaysMs: [] } : {},
-        ).catch((error: unknown) => {
-          storageDown = true;
-          throw error;
-        });
-      } else if (segment.audioStatus === "recording" && runId !== null) {
+      if (segment.audioStatus === "recording" && runId !== null) {
         await discardAudioSegment(
           sessionId,
           segmentRunId,
@@ -93,9 +96,41 @@ export async function saveUnsavedClips(
         await rm(audioPath, { force: true });
       }
     } catch (error) {
-      // Keep going: a clip that still can't be saved keeps its local file.
-      console.error(`[session] could not save segment ${segment.segmentId}:`, error);
+      console.error(`[session] could not settle segment ${segment.segmentId}:`, error);
     }
+  }
+
+  // completeAudioSegment already retries for about a minute, so once one clip
+  // still fails, storage is down: the remaining clips get a single attempt
+  // each instead of a minute each, and keep their files for the next try.
+  let storageDown = false;
+  for (const { segment, runId: segmentRunId, audioFile } of withAudio) {
+    if (signal?.aborted) break;
+    // Another call took it while this one waited on an earlier clip. If that
+    // upload is done, its file is gone too.
+    if (uploading.has(segment.segmentId)) continue;
+    const audioPath = path.join(sessionDir, audioFile);
+    if (!hasMeaningfulAudio(audioPath)) continue;
+    uploading.add(segment.segmentId);
+    const save = async () => {
+      try {
+        await completeAudioSegment(
+          sessionId,
+          segmentRunId,
+          audioPath,
+          { ...segment, audioFile },
+          storageDown ? { retryDelaysMs: [] } : {},
+        );
+      } catch (error) {
+        // Keep going: a clip that still can't be saved keeps its local file.
+        storageDown = true;
+        console.error(`[session] could not save segment ${segment.segmentId}:`, error);
+      } finally {
+        uploading.delete(segment.segmentId);
+      }
+    };
+    const upload = save();
+    await (signal ? unlessAborted(upload, signal) : upload);
   }
   return segments.length;
 }

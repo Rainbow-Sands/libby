@@ -258,6 +258,30 @@ describe("attachRecordingSession", () => {
   });
 });
 
+describe("stopping while storage hangs", () => {
+  it("closes the session within about two minutes, leaving the upload running", async () => {
+    let answer!: () => void;
+    worker.completeAudioSegment.mockImplementation(
+      () => new Promise<void>((resolve) => (answer = resolve)),
+    );
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("hello"));
+    await settle();
+
+    let stopped = false;
+    const stopping = session.end().then(() => (stopped = true));
+    await vi.advanceTimersByTimeAsync(130_000);
+
+    expect(stopped).toBe(true);
+    await stopping;
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    // Not given up on: neither discarded nor taken for a leftover clip.
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    answer();
+    await settle();
+  });
+});
+
 describe("an activation", () => {
   it("records a speaker from the first packet and uploads the clip once they fall silent", async () => {
     const { receiver, session } = attach(2);

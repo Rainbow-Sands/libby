@@ -160,6 +160,11 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   stays refused until that row is closed. A failed shutdown isn't cached:
   `/stop` retries it (via `getUnfinishedShutdown`) and tells the user when it
   still can't save.
+- Shutdown waits at most 90s (`SAVE_TIMEOUT_MS`) for uploads and leftover
+  clips, so storage that hangs can't hold the session `closing`. An upload
+  still running then carries on: its clip stays `recording`, which holds the
+  transcript until it is saved (it joins the transcription) or fails (a gap,
+  its file kept).
 - ffmpeg's stderr must always be read (`clip-encoder.ts`). An unread pipe fills
   on a long clip and ffmpeg then blocks forever.
 - Discord stops sending packets while a speaker is quiet, and a clip only ends

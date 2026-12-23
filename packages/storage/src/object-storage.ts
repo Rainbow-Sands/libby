@@ -23,7 +23,27 @@ export interface ObjectStorageConfig {
     secretAccessKey: string;
   };
   forcePathStyle: boolean;
+  // Overrides for tests.
+  timeouts?: StorageTimeouts;
 }
+
+export interface StorageTimeouts {
+  // How long opening a connection may take.
+  connectMs: number;
+  // How long a request may go without sending or receiving a byte.
+  idleMs: number;
+}
+
+// Storage that accepts a request and never answers would otherwise hold it
+// forever. There is no limit on a request's whole length: a big upload on a
+// slow link is fine for as long as it keeps moving. Uploads are sent in parts
+// already read into memory, so a browser that sends its file slowly leaves no
+// request idle. The SDK tries a timed-out request three times in all.
+// Two minutes, because the kernel may hold a few MB of each part: on a slow
+// link the request looks idle here while that is still being sent.
+// The idle limit covers a request until its response starts, not a download
+// that stalls partway through its body.
+export const STORAGE_TIMEOUTS: StorageTimeouts = { connectMs: 10_000, idleMs: 120_000 };
 
 export interface UploadedArtifactObject {
   bucket: string;
@@ -159,11 +179,13 @@ export class ObjectStorage {
 
   constructor(config: ObjectStorageConfig) {
     this.#bucket = config.bucket;
+    const { connectMs, idleMs } = config.timeouts ?? STORAGE_TIMEOUTS;
     this.#client = new S3Client({
       region: config.region,
       endpoint: config.endpoint,
       forcePathStyle: config.forcePathStyle,
       credentials: config.credentials,
+      requestHandler: { connectionTimeout: connectMs, socketTimeout: idleMs },
     });
   }
 
