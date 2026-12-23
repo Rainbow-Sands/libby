@@ -5,7 +5,9 @@ import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals }) => {
   const billingEnabled = !!billing;
-  if (!locals.user) return { campaigns: [], canCreate: false, hasDmAccess: false, billingEnabled };
+  if (!locals.user) {
+    return { campaigns: [], canCreate: false, hasDmAccess: false, billingEnabled, trial: null };
+  }
   const [campaigns, stats, account] = await Promise.all([
     getCampaignsForUser(locals.user.id),
     getCampaignSessionStats(),
@@ -21,6 +23,7 @@ export const load: PageServerLoad = async ({ locals }) => {
     billingEnabled,
     canCreate,
     hasDmAccess,
+    trial: account?.trial ?? null,
     campaigns: campaigns.map((campaign) => ({
       ...campaign,
       sessionCount: stats.get(campaign.id)?.sessionCount ?? 0,

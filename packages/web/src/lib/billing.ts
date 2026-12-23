@@ -54,8 +54,19 @@ export const SUBSCRIPTION_LABELS: Record<SubscriptionStatus, string> = {
   canceled: "Ended",
 };
 
+// Why someone can't start a campaign while billing is on.
+export const NO_ACCESS = "you have no subscription, credit or free sessions.";
+
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
+}
+
+// "Your first session is", "Your first 3 sessions are": the start of a line
+// about the trial.
+export function firstSessions(count: number, detail = ""): string {
+  return count === 1
+    ? `Your first session${detail} is`
+    : `Your first ${count} sessions${detail} are`;
 }
 
 // Where a campaign's DM stands, reduced to what the campaign page shows: the

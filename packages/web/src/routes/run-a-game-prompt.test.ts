@@ -1,0 +1,243 @@
+import { render } from "svelte/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TrialState } from "@rainbot/db";
+import { PLAYER } from "../test/campaign-access.ts";
+import { formRequest, outcome, routeEvent } from "../test/route.ts";
+
+// What someone with no campaigns and no DM access is told about running a
+// game: with billing on, how to start in Libby; with billing off, that a site
+// admin gives access.
+
+const state = vi.hoisted(() => ({
+  billing: null as object | null,
+  trial: { limit: 0, used: 0, remaining: 0 } as TrialState,
+  hasDmAccess: false,
+  price: null as object | null,
+}));
+
+vi.mock("$app/forms", () => ({ enhance: () => {} }));
+vi.mock("$app/navigation", () => ({ goto: () => {} }));
+vi.mock("$app/state", () => ({ page: { url: new URL("http://localhost/") } }));
+vi.mock("$lib/server/billing", () => ({
+  get billing() {
+    return state.billing;
+  },
+}));
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@rainbot/db")>()),
+  getCampaignsForUser: vi.fn(async () => []),
+  getCampaignSessionStats: vi.fn(async () => new Map()),
+  canCreateCampaigns: vi.fn(async () => state.hasDmAccess || state.trial.remaining > 0),
+  createCampaign: vi.fn(async () => ({ id: "new-id" })),
+  getDmAccount: vi.fn(async () => ({
+    hasDmAccess: state.hasDmAccess,
+    subscriptionStatus: "none",
+    trial: state.trial,
+  })),
+}));
+
+const home = await import("./+page.server.ts");
+const { default: HomePage } = await import("./+page.svelte");
+const newCampaign = await import("./campaigns/new/+page.server.ts");
+const { default: NewCampaignPage } = await import("./campaigns/new/+page.svelte");
+const runAGame = await import("./run-a-game/+page.server.ts");
+const { default: RunAGamePage } = await import("./run-a-game/+page.svelte");
+const { createCampaign: createCampaignQuery } = await import("@rainbot/db");
+
+const NOBODY = /whoever|set Libby up|your admin|Libby admin|Libby team|few Dungeon Masters/i;
+
+const PRICE = { amount: 1000, currency: "CAD", interval: "month", intervalCount: 1 };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.hasDmAccess = false;
+  state.price = PRICE;
+});
+
+function read(body: string): { text: string; links: (string | undefined)[] } {
+  return {
+    text: body
+      .replace(/<!--.*?-->/g, "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/ ([.,])/g, "$1"),
+    links: [...body.matchAll(/<a[^>]*href="([^"]*)"/g)].map((match) => match[1]),
+  };
+}
+
+async function runAGamePage(path = "/run-a-game") {
+  const data = await runAGame.load(
+    routeEvent(runAGame.load, { user: PLAYER, url: `http://localhost${path}` }) as never,
+  );
+  const { body } = render(RunAGamePage, {
+    props: {
+      data: { ...(data as object), user: { id: PLAYER, username: PLAYER } } as never,
+      form: null,
+    },
+  });
+  return read(body);
+}
+
+async function homePage() {
+  const data = await home.load(routeEvent(home.load, { user: PLAYER }) as never);
+  const { body } = render(HomePage, {
+    props: { data: { ...(data as object), user: { id: PLAYER, username: PLAYER } } as never },
+  });
+  return read(body);
+}
+
+function createCampaign() {
+  return outcome(() =>
+    newCampaign.actions.default!(
+      routeEvent(newCampaign.actions.default!, {
+        user: PLAYER,
+        request: formRequest({ name: "Stormwreck", description: "Dragons & isles" }),
+      }) as never,
+    ),
+  );
+}
+
+describe("with billing on", () => {
+  beforeEach(() => {
+    state.billing = {
+      getPrices: async () => {
+        if (!state.price) throw new Error("Paddle is down");
+        return { subscription: state.price, sponsorMonth: null };
+      },
+    };
+    state.trial = { limit: 3, used: 0, remaining: 3 };
+  });
+
+  it("offers the free trial and links straight to a new campaign", async () => {
+    const { text, links } = await homePage();
+    expect(text).toContain(
+      "Want to run a game? Your first 3 sessions with Libby are free, no card needed. See what it costs after that.",
+    );
+    expect(links).toEqual(["/run-a-game", "/campaigns/new"]);
+    expect(text).not.toMatch(NOBODY);
+    // The link leads to the form, not a refusal.
+    expect(
+      await outcome(() =>
+        newCampaign.load(routeEvent(newCampaign.load, { user: PLAYER }) as never),
+      ),
+    ).toMatchObject({ kind: "ok", value: { trial: state.trial } });
+  });
+
+  it("counts only the free sessions left", async () => {
+    state.trial = { limit: 3, used: 2, remaining: 1 };
+    const { text, links } = await homePage();
+    expect(text).toContain("You have 1 free session left with Libby, no card needed.");
+    expect(text).not.toContain("first 3 sessions");
+    expect(links).toContain("/campaigns/new");
+  });
+
+  it.each([
+    ["used up", { limit: 3, used: 3, remaining: 0 }, "You've used your 3 free sessions. Subscribe"],
+    ["not offered", { limit: 0, used: 0, remaining: 0 }, "Want to run a game? Subscribe"],
+  ])("points at subscribing when the trial is %s", async (_case, trial, words) => {
+    state.trial = trial;
+    const { text, links } = await homePage();
+    expect(text).toContain(words);
+    expect(text).not.toMatch(/are free|sessions? left/);
+    expect(text).not.toMatch(NOBODY);
+    expect(links).toEqual(["/run-a-game"]);
+  });
+
+  it("says first session, not first 1 session, for a trial of one", async () => {
+    state.trial = { limit: 1, used: 0, remaining: 1 };
+    expect((await homePage()).text).toContain(
+      "Want to run a game? Your first session with Libby is free, no card needed.",
+    );
+    expect((await runAGamePage()).text).toContain("Your first session is on Libby.");
+    state.trial = { limit: 1, used: 1, remaining: 0 };
+    expect((await homePage()).text).toContain("You've used your 1 free session. Subscribe");
+  });
+
+  it.each([
+    ["the trial", false, { limit: 3, used: 0, remaining: 3 }],
+    ["DM access and a used-up trial", true, { limit: 3, used: 3, remaining: 0 }],
+    ["DM access and no trial", true, { limit: 0, used: 0, remaining: 0 }],
+  ])("creates the campaign for someone with %s", async (_case, hasDmAccess, trial) => {
+    state.hasDmAccess = hasDmAccess;
+    state.trial = trial;
+    expect(await createCampaign()).toMatchObject({
+      kind: "redirect",
+      location: "/campaigns/new-id/members",
+    });
+    expect(createCampaignQuery).toHaveBeenCalledOnce();
+  });
+
+  it("keeps what was typed when access ended before the form was sent", async () => {
+    state.trial = { limit: 0, used: 0, remaining: 0 };
+    const refused = await createCampaign();
+    expect(refused).toEqual({
+      kind: "fail",
+      status: 403,
+      data: { refused: true, name: "Stormwreck", description: "Dragons & isles" },
+    });
+    expect(createCampaignQuery).not.toHaveBeenCalled();
+    // SvelteKit then loads the page again for the same POST.
+    const data = await newCampaign.load(
+      routeEvent(newCampaign.load, { user: PLAYER, request: formRequest() }) as never,
+    );
+    const { body } = render(NewCampaignPage, {
+      props: { data: data as never, form: (refused as { data: unknown }).data as never },
+    });
+    expect(body).toContain('value="Stormwreck"');
+    expect(body).toContain("Dragons &amp; isles</textarea>");
+    const { text, links } = read(body);
+    expect(text).toContain(
+      "Libby can't start this campaign yet: you have no subscription, credit or free sessions. What you typed is still here.",
+    );
+    expect(links).toContain("/run-a-game");
+  });
+
+  it("says on Run a game why the new campaign form didn't open", async () => {
+    const why =
+      "Libby can't start a campaign for you yet: you have no subscription, credit or free sessions.";
+    state.trial = { limit: 0, used: 0, remaining: 0 };
+    const sent = await outcome(() =>
+      newCampaign.load(routeEvent(newCampaign.load, { user: PLAYER }) as never),
+    );
+    expect(sent).toMatchObject({ kind: "redirect", location: "/run-a-game?from=new-campaign" });
+    expect((await runAGamePage("/run-a-game?from=new-campaign")).text).toContain(why);
+    expect((await runAGamePage()).text).not.toContain(why);
+    // Reloaded after subscribing, it no longer holds.
+    state.hasDmAccess = true;
+    expect((await runAGamePage("/run-a-game?from=new-campaign")).text).not.toContain(why);
+  });
+
+  it("says so when the price can't be loaded", async () => {
+    expect((await runAGamePage()).text).toContain("$10 CAD a month");
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    state.price = null;
+    const { text } = await runAGamePage();
+    expect(text).toContain("Libby couldn't load the price right now. Try again in a minute.");
+    expect(text).not.toContain("$");
+  });
+});
+
+describe("with billing off", () => {
+  beforeEach(() => {
+    state.billing = null;
+    state.trial = { limit: 0, used: 0, remaining: 0 };
+  });
+
+  it("says a site admin gives access, with no trial, price or link", async () => {
+    const { text, links } = await homePage();
+    expect(text).toContain(
+      "Want to run a game? Libby needs a site admin to give you access first.",
+    );
+    expect(text).not.toMatch(/free|subscribe|cost/i);
+    expect(text).not.toMatch(NOBODY);
+    expect(links).toEqual([]);
+  });
+
+  it("says the same when a new campaign is refused", async () => {
+    expect(await createCampaign()).toEqual({
+      kind: "error",
+      status: 403,
+      message: "Libby needs a site admin to give you access before you can start a campaign.",
+    });
+  });
+});
