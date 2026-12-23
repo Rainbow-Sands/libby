@@ -239,7 +239,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
             // Site admins can end the wait themselves, so they read why.
             admin:
               access.isAdmin && state.pausedFor
-                ? { why: whyDmWaits(state.pausedFor, state.dm?.username ?? null) }
+                ? {
+                    why: whyDmWaits(state.pausedFor, state.dm?.username ?? null),
+                    dmName: state.dm?.username ?? null,
+                  }
                 : null,
           }),
           (cause: unknown) => {

@@ -10,10 +10,13 @@ vi.mock("$app/navigation", () => ({ invalidateAll: vi.fn(), goto: vi.fn() }));
 
 const { default: SessionPage } = await import("./+page.svelte");
 
-const HOW =
-  "Give them credit or free access on the Members page, and Libby will get to this session when its turn comes.";
+const how = (whom: string) =>
+  `Give ${whom} credit or free access on the Members page, and Libby will get to this session when its turn comes.`;
 
-function text(session: Record<string, unknown>, billingAdmin: { why: string | null } | null) {
+function text(
+  session: Record<string, unknown>,
+  billingAdmin: { why: string | null; dmName: string | null } | null,
+) {
   const { body } = render(SessionPage, {
     props: {
       form: null,
@@ -57,6 +60,7 @@ function text(session: Record<string, unknown>, billingAdmin: { why: string | nu
 }
 
 const WHY = "Morgan's credit has run out.";
+const KNOWN = { why: WHY, dmName: "Morgan" };
 
 it.each([
   ["a first recap", {}],
@@ -69,17 +73,17 @@ it.each([
     },
   ],
 ])("says once why %s waits, and how to end it", (_case, session) => {
-  expect(text(session, { why: WHY }).split(`${WHY} ${HOW}`)).toHaveLength(2);
-  const unknown = text(session, { why: null });
-  expect(unknown).toContain(HOW);
-  expect(unknown).not.toContain("null");
+  expect(text(session, KNOWN).split(`${WHY} ${how("them")}`)).toHaveLength(2);
+  // Without a reason nobody was named yet.
+  expect(text(session, { why: null, dmName: "Morgan" })).toContain(how("Morgan"));
+  expect(text(session, { why: null, dmName: null })).toContain(how("the DM"));
 });
 
 it("says nothing to others, or once it waits for something else", () => {
   expect(text({}, null)).not.toContain("Members page");
-  expect(text({ waitingFor: null }, { why: WHY })).not.toContain("Members page");
+  expect(text({ waitingFor: null }, KNOWN)).not.toContain("Members page");
   for (const status of ["summarizing", "recording", "done"]) {
     const held = { status, waitingFor: "recaps_no_model" };
-    expect(text(held, { why: WHY })).not.toContain("Members page");
+    expect(text(held, KNOWN)).not.toContain("Members page");
   }
 });

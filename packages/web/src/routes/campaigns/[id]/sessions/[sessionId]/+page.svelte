@@ -324,7 +324,7 @@
   {#if waitingFor === "billing" && data.billingAdmin}
     <span class="billing-admin">
       {data.billingAdmin.why}
-      Give them credit or free access on the <a href="/admin">Members page</a>, and Libby will get to this session when its turn comes.
+      Give {data.billingAdmin.why ? "them" : (data.billingAdmin.dmName ?? "the DM")} credit or free access on the <a href="/admin">Members page</a>, and Libby will get to this session when its turn comes.
     </span>
   {/if}
 {/snippet}
