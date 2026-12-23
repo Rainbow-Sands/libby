@@ -283,6 +283,14 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `discord-ask-answers.ts` — the Discord message ids of Libby's Ask Libby
   answers (`discord_ask_answers`), so the bot answers replies to them and
   nothing else of hers; pruned after 30 days whenever answers are recorded.
+- `unused-clips.ts` — how many clips of a session the Discord bot couldn't put
+  in it and keeps on its own disk (`unused_clips`, one row per session that ever had
+  any; `saveUnusedClips`), for the failures page (`listUnusedClips`) and the
+  session page (`getUnusedClips`, which counts them also once an admin deleted the
+  files). It keeps their segment ids, so that one that is gone and comes back isn't counted
+  twice. `noTranscript` says that the session is over without one or a recap, and nothing
+  about its other clips. An entry marked handled opens again only when the bot
+  finds a clip it hadn't seen.
 - `session-problems.ts` — the admin failures page's one query over every
   campaign: failed sessions, finished sessions with transcript gaps, and stuck
   runs (no change for `STUCK_PROCESSING_MS`, still closing
@@ -294,6 +302,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   finding its speakers is stuck only when pg-boss also has no live
   speaker-detection job, `liveRunJobSql`, since detection writes
   nothing while one attempt can take hours), plus marking them handled.
+  Clips the Discord bot couldn't use are listed apart (`unused-clips.ts`).
   A finished session whose transcript or recap lacks the names Who's who has,
   with no run going, is listed as `names`, by its newest run: every rewrite
   for new names that failed for good. One without lines or a transcribed clip

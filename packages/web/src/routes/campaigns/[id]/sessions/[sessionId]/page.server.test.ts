@@ -10,6 +10,9 @@ const db = vi.hoisted(() => ({
   canContinueFromClips: vi.fn(),
   countKeptTexts: vi.fn(),
   getTranscriptGapSummary: vi.fn(),
+  getUnusedClips: vi.fn(),
+  getFailedRegeneration: vi.fn(async () => null),
+  getWorldUpdateRetry: vi.fn(async () => null),
   getLatestRunError: vi.fn(),
   getRoomProgress: vi.fn(),
   getSessionDetail: vi.fn(),
@@ -98,6 +101,7 @@ beforeEach(() => {
   db.canContinueFromClips.mockResolvedValue(false);
   db.countKeptTexts.mockResolvedValue(0);
   db.getTranscriptGapSummary.mockResolvedValue({ clips: 0, seconds: 0, unknownLength: 0 });
+  db.getUnusedClips.mockResolvedValue(null);
   db.getLatestRunError.mockResolvedValue(
     "Processing exhausted its retry limit: No model is set for Recaps and world.",
   );
@@ -367,5 +371,36 @@ describe("the session page", () => {
     db.getSessionDetail.mockResolvedValue({ ...failed, status: "done" });
     expect((await loaded(DM)).failure).toBeNull();
     expect(db.getLatestRunError).not.toHaveBeenCalled();
+  });
+});
+
+describe("clips Libby couldn't use", () => {
+  const unusedFor = async (userId: string | null, session: Record<string, unknown>) => {
+    db.getSessionDetail.mockResolvedValue({ ...(await db.getSessionDetail()), ...session });
+    return ((await load(event(userId))) as { unusedClips: unknown }).unusedClips;
+  };
+
+  it("are counted for everyone who can view the session, and nobody else", async () => {
+    db.getUnusedClips.mockResolvedValue(3);
+    for (const userId of [ADMIN, DM, PLAYER]) {
+      expect(await unusedFor(userId, { status: "done" })).toBe(3);
+    }
+    expect(await unusedFor(null, { status: "done" })).toBeNull();
+  });
+
+  it("are counted for a failed session too, whatever it has", async () => {
+    db.getUnusedClips.mockResolvedValue(3);
+    for (const transcriptHasLines of [true, false]) {
+      expect(await unusedFor(PLAYER, { transcriptHasLines })).toBe(3);
+    }
+  });
+
+  it("aren't asked for while Libby is still at it", async () => {
+    db.getUnusedClips.mockResolvedValue(3);
+    // Not what this is about.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.getCampaignDmState.mockRejectedValue(new Error("no billing here"));
+    expect(await unusedFor(PLAYER, { status: "transcribing" })).toBeNull();
+    expect(db.getUnusedClips).not.toHaveBeenCalled();
   });
 });

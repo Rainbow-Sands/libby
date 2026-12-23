@@ -1084,6 +1084,32 @@ export const handledWorldHeads = pgTable("handled_world_heads", {
   handledAt: timestamp("handled_at").defaultNow().notNull(),
 });
 
+// How many clips of a session the Discord bot couldn't use and keeps on its own
+// disk (saveUnusedClips). A session that never had any has no row. Shown on the
+// failures page until the bot finds none, or an admin marks it handled; a clip
+// the bot hadn't seen opens it again.
+export const unusedClips = pgTable(
+  "unused_clips",
+  {
+    sessionId: varchar("session_id", { length: 30 })
+      .references(() => sessions.id, { onDelete: "cascade" })
+      .primaryKey(),
+    clips: integer("clips").notNull(),
+    // Every one ever found, by segment id (its file's name): what the session
+    // lacks, also once an admin deleted the files. One that comes back isn't new.
+    segmentIds: text("segment_ids").array().notNull(),
+    // When the bot last found a new one.
+    foundAt: timestamp("found_at", { withTimezone: true }).defaultNow().notNull(),
+    handledAt: timestamp("handled_at", { withTimezone: true }),
+    handledByUserId: varchar("handled_by_user_id", { length: 20 }).references(() => users.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [
+    check("unused_clips_clips_check", sql`${t.clips} >= 0 and cardinality(${t.segmentIds}) > 0`),
+  ],
+);
+
 // A session problem on the admin failures page that a site admin marked
 // handled. A problem is one run's failure, gaps or stall, so a later run that
 // fails again shows up as new.

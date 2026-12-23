@@ -15,6 +15,7 @@ root `AGENTS.md` for workspace-wide conventions.
 - `stop-outcome.ts` / `stop-report.ts` — what became of a stopped recording, and
   saying so in its notice.
 - `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
+- `unused-clips.ts` — tells the database which clips are in `unusable/`.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
 - `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
   choice, conversation and message-splitting rules, unit tested) and
@@ -503,6 +504,10 @@ leave the session open and try again: closing it would make the transcript
 without them. A clip nothing identifies
 (no segment and no readable sidecar), or that Postgres rejects, moves to
 `unusable/` in the session directory: its audio is kept, and holds nothing up.
+Which clips are there is saved for the failures page and the session page
+(`unused-clips.ts`) when recovery clears closed sessions and in every pass of
+`unsaved-clips.ts`, before either removes a directory. A folder the disk can't
+read, or a missing session directory, leaves the last count as it is.
 A file that can't be read, moved or deleted is logged and never stops the
 other clips or the session, except while clips are being removed: if the disk
 can't read that list (`removed-clips.json`) nothing is saved or closed, and with

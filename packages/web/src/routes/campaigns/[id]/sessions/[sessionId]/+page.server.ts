@@ -20,6 +20,7 @@ import {
   getSessionRecapLinks,
   getSessionWorldChanges,
   getTranscriptGapSummary,
+  getUnusedClips,
   getWorldSummary,
   getWorldUpdateAfterRegeneration,
   getWorldUpdateRetry,
@@ -177,6 +178,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       worldRetryNote: null,
       failedRegeneration: null,
       transcriptGaps: null,
+      unusedClips: null,
       roomProgress: null,
       billingLink: null,
       billingAdmin: null,
@@ -209,6 +211,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedRegeneration,
     runError,
     transcriptGaps,
+    unusedClips,
     ledger,
     detailedRecord,
     worldAfterRegeneration,
@@ -238,6 +241,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     session.status === "done" && session.regeneration?.kind !== "retranscription"
       ? getTranscriptGapSummary(session.id)
       : null,
+    finished ? getUnusedClips(session.id) : null,
     recordTab && session.ledgerArtifact ? loadSessionLedgerArtifact(session.ledgerArtifact) : null,
     recordTab && !session.ledgerArtifact && session.detailedRecordArtifact
       ? loadDetailedRecordArtifact(session.detailedRecordArtifact)
@@ -324,6 +328,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
           : null,
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
+    unusedClips,
     roomProgress,
     billingLink: billing?.link ?? null,
     billingAdmin: billing?.admin ?? null,

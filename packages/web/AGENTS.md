@@ -217,6 +217,12 @@ for workspace-wide conventions.
   nothing to run. One whose notes are withheld (`notes-withheld`) isn't
   listed: its "Left-out voice in recap" entry says what to do. "Mark handled" keys them by session and failure
   (`markWorldUpdateHandled`), so one that fails again comes back.
+  Clips the Discord bot couldn't use (`listUnusedClips`) are "Unused clips",
+  listed even beside another entry of the session: the folder on the bot's
+  computer, and nothing to run or download, since they may hold a stranger's
+  voice. The entry goes once the bot finds the folder empty; "Mark handled"
+  works without the bot. The session page says it to everyone who can open it,
+  as a count only (`missingAudioNote`), never why or where.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
   `loginHref(url)` (`$lib/login`), which is Libby's login page

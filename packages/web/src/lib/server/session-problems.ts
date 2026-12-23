@@ -4,6 +4,7 @@ import type {
   HandledWorldUpdate,
   SessionProblem,
   StuckWorldUpdate,
+  UnusedClipsProblem,
 } from "@rainbot/db";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
 import {
@@ -55,7 +56,8 @@ export interface ProblemView {
   // "world-stuck": its world update is pending with no job left to wake it
   // (listStuckWorldUpdates). Restarting it is the fix, so it is never marked
   // handled.
-  kind: SessionProblem["kind"] | "on-hold" | "world" | "world-stuck";
+  // "unused": the Discord bot keeps clips it couldn't use (listUnusedClips).
+  kind: SessionProblem["kind"] | "on-hold" | "world" | "world-stuck" | "unused";
   // A "names" problem's own label, when it is more than old names.
   label?: string;
   runId: string;
@@ -77,6 +79,8 @@ export interface ProblemView {
   worldRetry: boolean;
   // What to change before running a real failure again.
   fix: FailureFix | null;
+  // Where an "unused" entry's clips are, on the bot's computer.
+  folder?: string;
   // A hold's "Fix in AI providers" link: the hold clears itself once the
   // setting is fixed, so it has no other action.
   fixHref: string | null;
@@ -501,6 +505,52 @@ export function toStuckWorldUpdateView(update: StuckWorldUpdate, now: Date): Pro
   };
 }
 
+function unusedClipsReason({ clips, noTranscript }: UnusedClipsProblem): string {
+  const one = clips === 1;
+  const why = one
+    ? "Libby couldn't use 1 clip from this session. She couldn't be sure it belongs here, or couldn't add it."
+    : `Libby couldn't use ${clips} clips from this session. She couldn't be sure they belong here, or couldn't add them.`;
+  if (noTranscript) return `${why} There is no transcript and no recap.`;
+  return `${why} What was said in ${one ? "it" : "them"} isn't in the transcript.`;
+}
+
+const UNUSED_CLIP_FIX =
+  "Libby can't add it to the session any more, and running it again won't include it. The file is on the computer her Discord bot runs on, in the folder below. If the bot runs in Docker, the folder is inside its container. It may hold the voice of someone who wasn't part of the session, so listen only if you need to, and delete it when you're done. This entry goes away once the folder is empty.";
+const UNUSED_CLIPS_FIX =
+  "Libby can't add them to the session any more, and running it again won't include them. The files are on the computer her Discord bot runs on, in the folder below. If the bot runs in Docker, the folder is inside its container. They may hold the voice of someone who wasn't part of the session, so listen only if you need to, and delete them when you're done. This entry goes away once the folder is empty.";
+
+// Clips the Discord bot couldn't put in their session, listed apart from
+// whatever else is wrong with it. Nothing on the page acts on them: they are
+// only on the bot's disk, and may be of someone who wasn't part of the session.
+export function toUnusedClipsView(unused: UnusedClipsProblem): ProblemView {
+  return {
+    key: `unused:${unused.sessionId}`,
+    kind: "unused",
+    runId: "",
+    campaignId: unused.campaignId,
+    campaignName: unused.campaignName,
+    sessionId: unused.sessionId,
+    session: {
+      title: unused.sessionTitle,
+      number: unused.sessionNumber,
+      startedAt: unused.sessionStartedAt,
+    },
+    sessionHref: `/campaigns/${unused.campaignId}/sessions/${unused.sessionId}`,
+    sessionStartedAt: unused.sessionStartedAt,
+    at: unused.foundAt,
+    step: null,
+    reason: unusedClipsReason(unused),
+    error: null,
+    retry: null,
+    worldRetry: false,
+    fix: { text: unused.clips === 1 ? UNUSED_CLIP_FIX : UNUSED_CLIPS_FIX, href: null, label: null },
+    folder: `${unused.sessionDir}/unusable`,
+    fixHref: null,
+    handledAt: unused.handledAt,
+    handledBy: unused.handledBy,
+  };
+}
+
 const STUCK_WORLD_TEXT: Record<
   StuckWorldUpdate["stage"],
   {
@@ -565,7 +615,8 @@ function heldSessions(
   return [...held.values()];
 }
 
-// Every problem, failed or stuck world update and settings hold for the failures page,
+// Every problem, failed or stuck world update, settings hold and session with
+// unused clips for the failures page,
 // newest first. A session held once per stage is listed once, and not at all
 // when it is listed as failed or stuck. Holds for an outage are listed under the outage
 // instead (toOutageViews).
@@ -581,6 +632,7 @@ export function toFailureViews(
     failed: [],
     handled: [],
   },
+  unused: UnusedClipsProblem[] = [],
 ): ProblemView[] {
   const handled = new Map(worldUpdates.handled.map((entry) => [entry.sessionId, entry]));
   const stuck = worldUpdates.stuck ?? [];
@@ -590,6 +642,7 @@ export function toFailureViews(
       toWorldUpdateView(update, handled.get(update.sessionId)),
     ),
     ...stuck.map((update) => toStuckWorldUpdateView(update, now)),
+    ...unused.map(toUnusedClipsView),
     ...heldSessions(waits, "settings", listedSessions(problems, stuck)).map((wait) =>
       toHoldView(wait, now),
     ),

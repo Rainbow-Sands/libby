@@ -53,6 +53,7 @@ import { removeRestartNote } from "./restart-note.ts";
 import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 import { checkRecordingControl, loadRecordingControl } from "./commands/recording-control.ts";
+import { noteUnusedClips } from "./unused-clips.ts";
 import {
   forgetStopAskers,
   markStopped,
@@ -728,6 +729,7 @@ async function listClosedSessionDirs(
 async function clearClosedSessionClips(
   sessions: readonly { id: string; sessionDir: string }[],
 ): Promise<void> {
+  await noteUnusedClips(sessions);
   for (const session of sessions) {
     try {
       await finishRemovingClips(session.id, session.sessionDir);

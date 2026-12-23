@@ -116,6 +116,7 @@ export const fakeDb = {
         : [],
     ),
   getDeletedSessionIds: () => answer([]),
+  saveUnusedClips: () => answer(undefined),
   getSessionsMissingOnlyLateClips: () => answer([]),
   getSessionProgress: () => answer({ status: database.status }),
   waitsForMissingClips: () => answer(false),

@@ -22,6 +22,9 @@ const db = vi.hoisted(() => ({
   reopenWorldUpdate: vi.fn(),
   reopenWorldHead: vi.fn(),
   listStuckWorldUpdates: vi.fn(),
+  listUnusedClips: vi.fn(),
+  markUnusedClipsHandled: vi.fn(),
+  reopenUnusedClips: vi.fn(),
   restartStuckRun: vi.fn(),
   restartStuckWorldUpdate: vi.fn(),
   stopLostRecording: vi.fn(),
@@ -72,6 +75,7 @@ beforeEach(() => {
   db.listFailedWorldUpdates.mockResolvedValue([]);
   db.listHandledWorldUpdates.mockResolvedValue([]);
   db.listStuckWorldUpdates.mockResolvedValue([]);
+  db.listUnusedClips.mockResolvedValue([]);
 });
 
 describe("admin failures page", () => {
@@ -986,5 +990,79 @@ describe("stuck world updates", () => {
       actions.restartStuckWorld(event(ADMIN, { sessionId: stuck.sessionId, lastProgress: "x" })),
     );
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("clips Libby couldn't use", () => {
+  const unused = {
+    sessionId: "s1",
+    sessionTitle: "The Long Road",
+    sessionNumber: 1,
+    sessionStartedAt: new Date("2026-01-01T00:00:00Z"),
+    sessionDir: "/recordings/guild/s1",
+    campaignId: "c1",
+    campaignName: "C",
+    clips: 3,
+    noTranscript: false,
+    foundAt: new Date("2026-01-01T05:00:00Z"),
+    handledAt: null as Date | null,
+    handledBy: null as string | null,
+  };
+  type Listed = { problems: Record<string, unknown>[]; counts: unknown };
+  const view = async (over: Partial<typeof unused> = {}) => {
+    db.listUnusedClips.mockResolvedValue([{ ...unused, ...over }]);
+    return ((await load(event(ADMIN))) as Listed).problems[0]!;
+  };
+
+  it("lists the session with the folder, and nothing to run", async () => {
+    expect(await view()).toMatchObject({
+      key: "unused:s1",
+      kind: "unused",
+      at: unused.foundAt,
+      step: null,
+      error: null,
+      retry: null,
+      worldRetry: false,
+      fixHref: null,
+      folder: "/recordings/guild/s1/unusable",
+      reason:
+        "Libby couldn't use 3 clips from this session. She couldn't be sure they belong here, or couldn't add them. What was said in them isn't in the transcript.",
+      fix: {
+        text: "Libby can't add them to the session any more, and running it again won't include them. The files are on the computer her Discord bot runs on, in the folder below. If the bot runs in Docker, the folder is inside its container. They may hold the voice of someone who wasn't part of the session, so listen only if you need to, and delete them when you're done. This entry goes away once the folder is empty.",
+      },
+    });
+  });
+
+  it("words one clip, and a session without a transcript", async () => {
+    expect(await view({ clips: 1 })).toMatchObject({
+      reason:
+        "Libby couldn't use 1 clip from this session. She couldn't be sure it belongs here, or couldn't add it. What was said in it isn't in the transcript.",
+      fix: {
+        text: "Libby can't add it to the session any more, and running it again won't include it. The file is on the computer her Discord bot runs on, in the folder below. If the bot runs in Docker, the folder is inside its container. It may hold the voice of someone who wasn't part of the session, so listen only if you need to, and delete it when you're done. This entry goes away once the folder is empty.",
+      },
+    });
+    expect((await view({ noTranscript: true })).reason).toBe(
+      "Libby couldn't use 3 clips from this session. She couldn't be sure they belong here, or couldn't add them. There is no transcript and no recap.",
+    );
+    expect((await view({ noTranscript: true, clips: 1 })).reason).toBe(
+      "Libby couldn't use 1 clip from this session. She couldn't be sure it belongs here, or couldn't add it. There is no transcript and no recap.",
+    );
+  });
+
+  it("is marked handled and opened again by its session, for admins only", async () => {
+    const form = { kind: "unused", sessionId: "s1" };
+    expect((await outcome(() => actions.handle(event(DM, form)))).status).toBe(403);
+    expect((await outcome(() => actions.reopen(event(DM, form)))).status).toBe(403);
+    expect(db.markUnusedClipsHandled).not.toHaveBeenCalled();
+    expect(db.reopenUnusedClips).not.toHaveBeenCalled();
+    await actions.handle(event(ADMIN, form));
+    expect(db.markUnusedClipsHandled).toHaveBeenCalledExactlyOnceWith("s1", ADMIN);
+    await actions.reopen(event(ADMIN, form));
+    expect(db.reopenUnusedClips).toHaveBeenCalledExactlyOnceWith("s1");
+    db.listUnusedClips.mockResolvedValue([{ ...unused, handledAt: new Date(), handledBy: "Ada" }]);
+    expect((await load(event(ADMIN))) as Listed).toMatchObject({
+      problems: [],
+      counts: { open: 0, handled: 1, all: 1 },
+    });
   });
 });
