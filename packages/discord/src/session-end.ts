@@ -1,3 +1,5 @@
+import { createSaveLimit, unlessAborted, type SaveLimit, type SaveLimits } from "./save-limit.ts";
+
 // The steps of ending a recording session, in order. session.ts supplies the
 // real ones; tests supply fakes.
 export interface SessionEndSteps {
@@ -10,10 +12,11 @@ export interface SessionEndSteps {
   finishActivations: () => Promise<void>;
   // Leave voice and free the guild for a new /start.
   releaseVoice: () => void;
-  // Uploads still running when the ender stops waiting carry on.
-  waitForUploads: () => Promise<void>;
-  // Must return soon after the signal aborts, starting no more uploads.
-  saveLeftoverClips: (signal: AbortSignal) => Promise<void>;
+  // Calls saved for each clip saved meanwhile. Uploads still running when the
+  // ender stops waiting carry on.
+  waitForUploads: (saved: () => void) => Promise<void>;
+  // Must return soon after the limit's signal aborts.
+  saveLeftoverClips: (limit: SaveLimit) => Promise<void>;
   // DB: closing -> transcribing.
   finishShutdown: () => Promise<void>;
   removeSavedClips: () => Promise<void>;
@@ -23,8 +26,8 @@ export interface SessionEndOptions {
   // Delays between attempts at each database transition.
   retryDelaysMs?: readonly number[];
   sleep?: (ms: number) => Promise<void>;
-  // How long to wait, in all, for uploads and leftover clips.
-  saveTimeoutMs?: number;
+  // How long to wait for uploads and leftover clips together.
+  saveLimits?: SaveLimits;
 }
 
 export interface SessionEnder {
@@ -47,24 +50,7 @@ export class SessionShutdownIncompleteError extends Error {
 // stays editable.
 export const SHUTDOWN_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 
-// Longer than one clip's retries (about a minute). Storage that hangs must not
-// hold the session `closing`, which also refuses the next /start.
-export const SAVE_TIMEOUT_MS = 90_000;
-
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-// Waits for the promise, or until the signal aborts, whichever is first. The
-// work itself is not stopped, and its later rejection is ignored.
-export function unlessAborted(promise: Promise<unknown>, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const stopWaiting = () => resolve();
-    if (signal.aborted) stopWaiting();
-    signal.addEventListener("abort", stopWaiting, { once: true });
-    promise
-      .then(() => resolve(), reject)
-      .finally(() => signal.removeEventListener("abort", stopWaiting));
-  });
-}
 
 async function withRetry(
   label: string,
@@ -93,7 +79,7 @@ export function createSessionEnder(
   {
     retryDelaysMs = SHUTDOWN_RETRY_DELAYS_MS,
     sleep = defaultSleep,
-    saveTimeoutMs = SAVE_TIMEOUT_MS,
+    saveLimits,
   }: SessionEndOptions = {},
 ): SessionEnder {
   let stopped = false;
@@ -137,30 +123,24 @@ export function createSessionEnder(
     // An upload retries for longer than the finalize deadline, so it gets
     // more time here. One still running after that keeps its file and carries
     // on: its clip stays `recording`, so the transcript waits for it.
-    const saving = new AbortController();
-    const saveTimer = setTimeout(() => {
-      console.error(
-        `[session] clips still uploading after ${saveTimeoutMs}ms, closing the session without waiting`,
-      );
-      saving.abort();
-    }, saveTimeoutMs);
+    const limit = createSaveLimit(saveLimits);
     try {
-      await unlessAborted(steps.waitForUploads(), saving.signal);
+      await unlessAborted(steps.waitForUploads(limit.saved), limit.signal);
       // Give clips whose upload failed during the session another chance
       // before the session closes on them.
       await steps
-        .saveLeftoverClips(saving.signal)
+        .saveLeftoverClips(limit)
         .catch((error: unknown) =>
           console.error("[session] could not save leftover clips:", error),
         );
-      clearTimeout(saveTimer);
+      limit.stop();
       await withRetry("finishing shutdown", steps.finishShutdown, retryDelaysMs, sleep).catch(
         (error: unknown) => {
           throw new SessionShutdownIncompleteError(error);
         },
       );
     } finally {
-      clearTimeout(saveTimer);
+      limit.stop();
       // A clean-up failure must not hide why the shutdown failed.
       await steps
         .removeSavedClips()

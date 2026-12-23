@@ -263,11 +263,11 @@ export function attachRecordingSession(
       // Recording has stopped, whatever happens to the rest of the shutdown.
       void closeRecordingNotice(client, runId, Date.now() - startedAt.getTime());
     },
-    waitForUploads: async () => {
-      await Promise.allSettled(uploads);
+    waitForUploads: async (saved) => {
+      await Promise.allSettled([...uploads].map((upload) => upload.then(saved)));
     },
-    saveLeftoverClips: async (signal) => {
-      await saveUnsavedClips(sessionId, runId, sessionDir, { skip: pendingSegments, signal });
+    saveLeftoverClips: async (limit) => {
+      await saveUnsavedClips(sessionId, runId, sessionDir, { skip: pendingSegments, limit });
     },
     finishShutdown: () => finishSessionShutdown(sessionId, runId),
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),

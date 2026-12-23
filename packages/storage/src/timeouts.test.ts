@@ -1,5 +1,8 @@
+import { rm } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { ObjectStorage } from "./object-storage.ts";
@@ -13,7 +16,10 @@ afterEach(async () => {
   server = null;
 });
 
-async function storageAgainst(handler: Parameters<typeof createServer>[1]): Promise<ObjectStorage> {
+async function storageAgainst(
+  handler: Parameters<typeof createServer>[1],
+  idleMs = IDLE_MS,
+): Promise<ObjectStorage> {
   server = createServer(handler);
   await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -23,7 +29,7 @@ async function storageAgainst(handler: Parameters<typeof createServer>[1]): Prom
     bucket: "audio",
     credentials: { accessKeyId: "test", secretAccessKey: "test" },
     forcePathStyle: true,
-    timeouts: { connectMs: 1_000, idleMs: IDLE_MS },
+    timeouts: { connectMs: 1_000, idleMs },
   });
 }
 
@@ -93,5 +99,86 @@ describe("storage timeouts", () => {
     await expect(
       storage.uploadStream("k", Readable.from(slowly()), "audio/wav"),
     ).resolves.toBeUndefined();
+  }, 15_000);
+
+  it("fails a download whose body stops partway", async () => {
+    // From 6s up, the SDK drops its own timer when a response starts at once.
+    const storage = await storageAgainst((request, response) => {
+      request.resume();
+      response.writeHead(200, { "content-length": "1000" });
+      response.write("only the start");
+    }, 6_000);
+
+    const failures = await Promise.allSettled([
+      storage.downloadText("k"),
+      storage.downloadBytes("k"),
+      storage.downloadFile("k", path.join(tmpdir(), `libby-stalled-${process.pid}`)),
+    ]);
+    await rm(path.join(tmpdir(), `libby-stalled-${process.pid}`), { force: true });
+
+    expect(failures).toMatchObject(
+      Array.from({ length: 3 }, () => ({ status: "rejected", reason: { name: "TimeoutError" } })),
+    );
+  }, 15_000);
+
+  it("lets a download take longer than the idle limit while bytes keep coming", async () => {
+    const storage = await storageAgainst((request, response) => {
+      request.resume();
+      let left = 12;
+      response.writeHead(200, { "content-length": String(left) });
+      const timer = setInterval(() => {
+        response.write("x");
+        if (--left === 0) {
+          clearInterval(timer);
+          response.end();
+        }
+      }, IDLE_MS / 4);
+    });
+
+    await expect(storage.downloadText("k")).resolves.toBe("x".repeat(12));
+  }, 15_000);
+});
+
+describe("completing a large upload", () => {
+  const SIZE = 6 * 1024 * 1024;
+
+  // Storage that puts the parts together but answers too late, and no longer
+  // knows the upload when asked again.
+  async function slowToComplete(storedBytes: number): Promise<ObjectStorage> {
+    let completes = 0;
+    return storageAgainst((request, response) => {
+      request.resume().on("end", () => {
+        const query = new URL(request.url ?? "/", "http://s3.test").searchParams;
+        if (request.method === "HEAD") {
+          response.setHeader("content-length", String(storedBytes));
+          response.end();
+        } else if (query.has("uploads")) {
+          answer(
+            response,
+            "<InitiateMultipartUploadResult><UploadId>u</UploadId></InitiateMultipartUploadResult>",
+          );
+        } else if (request.method === "POST") {
+          if (++completes === 1) return;
+          response.statusCode = 404;
+          answer(response, "<Error><Code>NoSuchUpload</Code><Message>gone</Message></Error>");
+        } else answer(response);
+      });
+    });
+  }
+
+  it("counts as uploaded when storage finished after the idle limit", async () => {
+    const storage = await slowToComplete(SIZE);
+
+    await expect(
+      storage.uploadStream("k", Readable.from([Buffer.alloc(SIZE)]), "audio/wav"),
+    ).resolves.toBeUndefined();
+  }, 15_000);
+
+  it("fails when the stored object isn't the whole upload", async () => {
+    const storage = await slowToComplete(SIZE - 1);
+
+    await expect(
+      storage.uploadStream("k", Readable.from([Buffer.alloc(SIZE)]), "audio/wav"),
+    ).rejects.toMatchObject({ name: "NoSuchUpload" });
   }, 15_000);
 });

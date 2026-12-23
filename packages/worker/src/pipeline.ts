@@ -44,6 +44,11 @@ export function audioMimeType(filename: string): string {
 // its local file is kept so shutdown or recovery can try again.
 export const CLIP_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 
+// No retry starts later than this after the first attempt. Storage that hangs
+// takes minutes to fail one attempt (STORAGE_TIMEOUTS, three tries by the
+// SDK), which every retry would add again.
+export const CLIP_RETRY_WINDOW_MS = 120_000;
+
 export interface ClipRetryOptions {
   retryDelaysMs?: readonly number[];
 }
@@ -52,12 +57,13 @@ async function withRetry<T>(
   operation: () => Promise<T>,
   retryDelaysMs: readonly number[],
 ): Promise<T> {
+  const startedAt = Date.now();
   for (let attempt = 0; ; attempt++) {
     try {
       return await operation();
     } catch (error) {
       const delay = retryDelaysMs[attempt];
-      if (delay === undefined) throw error;
+      if (delay === undefined || Date.now() - startedAt + delay > CLIP_RETRY_WINDOW_MS) throw error;
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }

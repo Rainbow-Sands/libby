@@ -214,6 +214,18 @@ describe("completeAudioSegment", () => {
     expect(total).toBeLessThanOrEqual(65_000);
   });
 
+  it("doesn't start over on storage that takes minutes to fail", async () => {
+    storage.uploadFile.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 6 * 60_000));
+      throw new Error("timed out");
+    });
+
+    expect(await complete()).toEqual(new Error("timed out"));
+
+    expect(storage.uploadFile).toHaveBeenCalledOnce();
+    expect(existsSync(clipPath)).toBe(true);
+  });
+
   it("gives the database its own retries after a slow upload", async () => {
     failTimes(storage.uploadFile, 6);
     failTimes(db.markSegmentReady, 6);

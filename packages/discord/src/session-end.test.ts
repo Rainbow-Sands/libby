@@ -195,22 +195,15 @@ describe("createSessionEnder", () => {
     const session = fakeSession();
     session.steps.waitForUploads = () => new Promise(() => {});
     const aborted: boolean[] = [];
-    session.steps.saveLeftoverClips = async (signal) => void aborted.push(signal.aborted);
+    session.steps.saveLeftoverClips = async ({ signal }) => void aborted.push(signal.aborted);
 
-    await createSessionEnder(session.steps, { ...options, saveTimeoutMs: 20 }).end();
+    await createSessionEnder(session.steps, {
+      ...options,
+      saveLimits: { idleMs: 20, maxMs: 1000 },
+    }).end();
 
     expect(aborted).toEqual([true]);
     expect(session.db.status).toBe("transcribing");
     expect(session.calls.at(-1)).toBe("removeSavedClips");
-  });
-
-  it("gives uploads and leftover clips one shared time limit", async () => {
-    const session = fakeSession();
-    session.steps.saveLeftoverClips = (signal) =>
-      new Promise((resolve) => signal.addEventListener("abort", () => resolve()));
-
-    await createSessionEnder(session.steps, { ...options, saveTimeoutMs: 20 }).end();
-
-    expect(session.db.status).toBe("transcribing");
   });
 });

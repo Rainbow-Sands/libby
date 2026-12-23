@@ -19,6 +19,7 @@ vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
 
 const { removeSavedClips, saveUnsavedClips } = await import("./clip-files.ts");
+const { createSaveLimit } = await import("./save-limit.ts");
 
 let sessionDir: string;
 
@@ -174,63 +175,76 @@ describe("saveUnsavedClips", () => {
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
   });
 
-  it("keeps going after a clip still fails, trying the rest once each", async () => {
-    await writeClip("a");
-    await writeClip("b");
-    await writeClip("c");
-    db.getAudioSegmentsForRecovery.mockResolvedValue([
-      segment("a", "failed"),
-      segment("b", "failed"),
-      segment("c", "failed"),
-    ]);
+  it("keeps going after a clip still fails, trying the ones after it once each", async () => {
+    const ids = ["a", "b", "c", "d", "e", "f"];
+    for (const id of ids) await writeClip(id);
+    db.getAudioSegmentsForRecovery.mockResolvedValue(ids.map((id) => segment(id, "failed")));
     worker.completeAudioSegment.mockRejectedValueOnce(new Error("storage down"));
 
-    await expect(saveUnsavedClips("session-1", "run-1", sessionDir)).resolves.toBe(3);
+    await expect(saveUnsavedClips("session-1", "run-1", sessionDir)).resolves.toBe(6);
 
+    // The first four start together, before any has failed.
     const options = worker.completeAudioSegment.mock.calls.map((call) => call[4]);
-    expect(options).toEqual([{}, { retryDelaysMs: [] }, { retryDelaysMs: [] }]);
+    expect(options).toEqual([{}, {}, {}, {}, { retryDelaysMs: [] }, { retryDelaysMs: [] }]);
   });
 });
 
 describe("saveUnsavedClips when storage hangs", () => {
-  it("stops waiting once told to, keeps the files and never uploads a clip twice at once", async () => {
-    const hanging = await writeClip("hanging");
-    const waiting = await writeClip("waiting");
+  it("stops waiting at the limit, and still saves every clip once storage answers", async () => {
+    // More clips than are uploaded at once, all still `recording`.
+    const ids = ["a", "b", "c", "d", "e", "f"];
+    for (const id of ids) await writeClip(id);
     db.getAudioSegmentsForRecovery.mockResolvedValue([
-      segment("hanging", "failed"),
-      segment("waiting", "failed"),
+      ...ids.map((id) => segment(id, "recording")),
       segment("no-file", "recording"),
     ]);
-    let answer!: () => void;
-    worker.completeAudioSegment.mockImplementationOnce(
-      () => new Promise<void>((resolve) => (answer = resolve)),
+    const answers: (() => void)[] = [];
+    worker.completeAudioSegment.mockImplementation(
+      () => new Promise<void>((resolve) => answers.push(resolve)),
     );
-    const stopWaiting = new AbortController();
+    const limit = createSaveLimit({ idleMs: 20, maxMs: 1000 });
 
-    const saving = saveUnsavedClips("session-1", "run-1", sessionDir, {
-      signal: stopWaiting.signal,
-    });
-    await vi.waitFor(() => expect(worker.completeAudioSegment).toHaveBeenCalledOnce());
+    await saveUnsavedClips("session-1", "run-1", sessionDir, { limit });
+
+    expect(limit.signal.aborted).toBe(true);
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(4);
     // A clip without audio is settled before any upload can hold things up.
     expect(worker.discardAudioSegment).toHaveBeenCalledOnce();
-    stopWaiting.abort();
-    await saving;
+    for (const id of ids) {
+      expect(existsSync(path.join(sessionDir, "clips", `${id}.ogg`))).toBe(true);
+    }
 
-    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
-    expect(existsSync(hanging)).toBe(true);
-    expect(existsSync(waiting)).toBe(true);
-
-    // The first upload is still running, so only the other clip is tried.
+    // Another call leaves the clips being uploaded, or about to be, alone.
     await saveUnsavedClips("session-1", "run-1", sessionDir);
-    expect(worker.completeAudioSegment.mock.calls.map((call) => call[2])).toEqual([
-      hanging,
-      waiting,
-    ]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(4);
 
-    answer();
-    await new Promise((resolve) => setImmediate(resolve));
-    await saveUnsavedClips("session-1", "run-1", sessionDir);
-    expect(worker.completeAudioSegment.mock.calls.filter((c) => c[2] === hanging)).toHaveLength(2);
+    // Storage comes back: the clips not tried yet get their turn too, though
+    // nobody waits for them any more.
+    await vi.waitFor(() => {
+      for (const answer of answers) answer();
+      expect(worker.completeAudioSegment).toHaveBeenCalledTimes(6);
+    });
+    const tried = worker.completeAudioSegment.mock.calls.map((call) => call[3].segmentId);
+    expect(tried.toSorted()).toEqual(ids);
+  });
+
+  it("waits for slow but healthy storage well past the idle limit", async () => {
+    const ids = Array.from({ length: 24 }, (_, i) => `clip-${i}`);
+    for (const id of ids) await writeClip(id);
+    db.getAudioSegmentsForRecovery.mockResolvedValue(ids.map((id) => segment(id, "failed")));
+    let saved = 0;
+    worker.completeAudioSegment.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      saved++;
+    });
+    const limit = createSaveLimit({ idleMs: 200, maxMs: 10_000 });
+
+    // Six rounds of four: 360ms or more in all.
+    await saveUnsavedClips("session-1", "run-1", sessionDir, { limit });
+    limit.stop();
+
+    expect(limit.signal.aborted).toBe(false);
+    expect(saved).toBe(24);
   });
 
   it("never discards a clip whose upload finishes while the database is read", async () => {
