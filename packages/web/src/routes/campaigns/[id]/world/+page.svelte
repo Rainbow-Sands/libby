@@ -117,6 +117,9 @@
   {#if data.empty}
     <WorldEmptyNote note={data.empty} campaignId={data.campaign.id} />
   {:else}
+    {#if data.hold}
+      <WorldEmptyNote note={data.hold} campaignId={data.campaign.id} />
+    {/if}
     <div class="toolbar">
       <nav class="kinds" aria-label="Kinds of page">
         {#each kinds as kind (kind)}

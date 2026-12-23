@@ -1,13 +1,23 @@
 import type { WorldProgress } from "@rainbot/db";
-import { describe, expect, it } from "vitest";
-import { emptyWorldNote, type EmptyWorldPart } from "./world-empty.ts";
+import { describe, expect, it, vi } from "vitest";
+import type { BillingWaitLink } from "$lib/billing";
+import type { EmptyWorldPart } from "./world-empty.ts";
+
+vi.mock("$lib/server/billing", () => ({ billing: null }));
+const { emptyWorldNote, worldHoldNote } = await import("./world-empty.ts");
 
 const numbers = new Map([
   ["s1", 1],
   ["s2", 2],
   ["s3", 3],
 ]);
-const idle: WorldProgress = { writing: null, failed: [], unfinishedSessionId: null };
+const idle: WorldProgress = {
+  writing: null,
+  failed: [],
+  unfinishedSessionId: null,
+  unfinishedWaitsForBilling: false,
+  billingHold: null,
+};
 
 // Reads parts as the page shows them, a session link as [label](id).
 function text(line: EmptyWorldPart[] | null): string | null {
@@ -25,12 +35,17 @@ function text(line: EmptyWorldPart[] | null): string | null {
 
 function note(
   progress: Partial<WorldProgress>,
-  options: { isAdmin?: boolean; sessions?: Map<string, number> } = {},
+  options: {
+    isAdmin?: boolean;
+    sessions?: Map<string, number>;
+    billingLink?: BillingWaitLink;
+  } = {},
 ) {
   const result = emptyWorldNote({
     progress: { ...idle, ...progress },
     numbers: options.sessions ?? numbers,
     isAdmin: options.isAdmin ?? false,
+    billingLink: options.billingLink ?? null,
   });
   return { lines: result.lines.map(text), admin: text(result.adminLine) };
 }
@@ -112,7 +127,7 @@ describe("emptyWorldNote", () => {
         waitingFor: null,
         stalled: false,
         stopped: null,
-        blockedBy: { sessionId: "s2", reason: "active-run" },
+        blockedBy: { sessionId: "s2", reason: "active-run", waitsForBilling: false },
       },
     }).lines;
     expect(blocked.join(" ")).not.toContain("now.");
@@ -126,7 +141,7 @@ describe("emptyWorldNote", () => {
           waitingFor: null,
           stalled: false,
           stopped: null,
-          blockedBy: { sessionId: "s2", reason: "active-run" },
+          blockedBy: { sessionId: "s2", reason: "active-run", waitsForBilling: false },
         },
         unfinishedSessionId: "s2",
       }).lines,
@@ -143,7 +158,7 @@ describe("emptyWorldNote", () => {
           waitingFor: null,
           stalled: false,
           stopped: null,
-          blockedBy: { sessionId: "s1", reason: "active-run" },
+          blockedBy: { sessionId: "s1", reason: "active-run", waitsForBilling: false },
         },
       }).lines,
     ).toEqual([
@@ -159,7 +174,7 @@ describe("emptyWorldNote", () => {
           waitingFor: "recaps_no_model",
           stalled: false,
           stopped: null,
-          blockedBy: { sessionId: "s1", reason: "needs-recap" },
+          blockedBy: { sessionId: "s1", reason: "needs-recap", waitsForBilling: false },
         },
       }).lines,
     ).toEqual([
@@ -297,7 +312,7 @@ describe("emptyWorldNote", () => {
     it("says a session from before ledgers needs a new recap, and claims only what it has is safe", () => {
       const needsRecap = stopped(
         { stage: "needs-recap", hasRecap: false },
-        { sessionId: "s1", reason: "needs-recap" },
+        { sessionId: "s1", reason: "needs-recap", waitsForBilling: false },
       );
       expect(note(needsRecap, { isAdmin: true })).toEqual({
         lines: [
@@ -339,5 +354,74 @@ describe("emptyWorldNote", () => {
         "You can use Run again in [Session 1](s1)'s menu or on the [failures page](/admin/failures). You can use Restart this step on the [failures page](/admin/failures).",
       );
     });
+  });
+});
+
+const blocked = (sessionId: string, by: string, reason: "active-run" | "needs-recap") => ({
+  writing: {
+    sessionId,
+    waitingFor: null,
+    stalled: false,
+    stopped: null,
+    blockedBy: { sessionId: by, reason, waitsForBilling: true },
+  },
+});
+
+describe("a world that waits for a subscription", () => {
+  const billingLink = { href: "/run-a-game", label: "Subscribe" };
+  it.each([
+    [
+      "an earlier session's recap",
+      blocked("s3", "s2", "active-run"),
+      "Libby will write the first pages from [Session 3](s3) once [Session 2](s2) is recapped. That recap waits until a subscription is active for this campaign.",
+    ],
+    [
+      "the only recap so far",
+      { unfinishedSessionId: "s2", unfinishedWaitsForBilling: true },
+      "The world fills in as sessions are recapped. Its first pages appear once [Session 2](s2) is recapped, and that recap waits until a subscription is active for this campaign.",
+    ],
+    [
+      "an old session's recap rewrite",
+      blocked("s2", "s2", "needs-recap"),
+      "Libby will write the first pages from [Session 2](s2) once she has rewritten its recap. That waits until a subscription is active for this campaign.",
+    ],
+    [
+      "that rewrite once it has started",
+      blocked("s2", "s2", "active-run"),
+      "Libby will write the first pages from [Session 2](s2) once she has rewritten its recap. That waits until a subscription is active for this campaign.",
+    ],
+    [
+      "its first session's turn",
+      {
+        writing: {
+          ...blocked("s1", "s1", "active-run").writing,
+          blockedBy: null,
+          waitingFor: "billing" as const,
+        },
+      },
+      "Libby will write the first pages from [Session 1](s1) once a subscription is active for this campaign.",
+    ],
+  ])("says so for %s, and links to where to get one", (_, progress, words) => {
+    expect(note(progress).lines).toEqual([words]);
+    expect(note(progress, { billingLink }).lines).toEqual([`${words} [Subscribe](/run-a-game)`]);
+  });
+
+  it("notes above the pages which session waits, and that later ones follow it", () => {
+    const hold = (laterSessions: boolean | null, link: typeof billingLink | null = null) =>
+      worldHoldNote({
+        progress: {
+          ...idle,
+          billingHold: laterSessions === null ? null : { sessionId: "s2", laterSessions },
+        },
+        numbers,
+        billingLink: link,
+      })?.lines.map(text);
+    expect(hold(null)).toBeUndefined();
+    expect(hold(false, billingLink)).toEqual([
+      "Libby will add [Session 2](s2) to the world once a subscription is active for this campaign. [Subscribe](/run-a-game)",
+    ]);
+    expect(hold(true)).toEqual([
+      "Libby will add [Session 2](s2) to the world once a subscription is active for this campaign. The sessions after it wait their turn, because she writes the world in order.",
+    ]);
   });
 });

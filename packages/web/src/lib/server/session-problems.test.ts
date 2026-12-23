@@ -77,6 +77,21 @@ describe("toProblemView", () => {
     expect(retryable.fix?.href).toBe("/admin/ai");
   });
 
+  it("says a finished session never got its new names, why, and runs its recap again", () => {
+    const names = problem({ kind: "names", sessionStatus: "done", hasTranscript: true });
+    const unknown = toProblemView({ ...names, error: null }, now);
+    expect(unknown.reason).toBe(
+      "The names in Who's who changed since Libby wrote this recap, and she couldn't finish rewriting it.",
+    );
+    expect(unknown.retry).toMatchObject({ action: "regenerate", label: "Run again" });
+    const known = toProblemView({ ...names, error: "fetch failed" }, now);
+    expect(known.reason).toBe(`${unknown.reason} Libby couldn't reach its AI service.`);
+    expect(known.fix?.href).toBe("/admin/ai");
+    // Also when no clip can be transcribed any more: names don't need it.
+    const lost = { ...names, failedClips: 3, error: "No clip could be transcribed" };
+    expect(toProblemView(lost, now).retry?.action).toBe("regenerate");
+  });
+
   it("says how long a stuck run has gone without progress and offers to restart it", () => {
     const stuck = toProblemView(
       problem({ kind: "stuck", sessionStatus: "summarizing", error: null }),

@@ -321,6 +321,7 @@ export {
 export {
   completeProcessingRun,
   failProcessingRun,
+  type FailedRunOutcome,
   getProcessingRun,
   markNotificationComplete,
   markNotificationFailed,
@@ -627,7 +628,6 @@ export {
   getSpeakerDetectionTarget,
   isSpeakerSample,
   saveSpeakerAssignments,
-  startSpeakerReaggregation,
   useNewNames,
   type CreateRoomRecordingInput,
   type DetectedClip,

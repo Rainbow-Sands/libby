@@ -14,6 +14,7 @@
     failed: "Failed",
     partial: "Gaps",
     stuck: "Stuck",
+    names: "New names missing",
     "on-hold": "Waiting on AI settings",
     world: "World update failed",
     "world-stuck": "World update stuck",
@@ -68,7 +69,7 @@
   <h1>Failures</h1>
   <p class="muted">
     Sessions in every campaign that Libby couldn't finish, finished with gaps in the transcript,
-    couldn't add to the world, stopped making progress on (no change for 2 hours, or a recording that
+    couldn't rewrite with new names, couldn't add to the world, stopped making progress on (no change for 2 hours, or a recording that
     has sent no clip and no heartbeat for {data.recordingStallMinutes} minutes), or is holding until an AI setting is fixed or an AI service answers or has room again.
     Mark one handled once you've dealt with it; it comes back if a later attempt fails too. A hold
     clears itself once its setting is fixed, an outage once the service answers, a busy service
@@ -414,6 +415,7 @@
     background: var(--surface);
     min-width: 0;
   }
+  .problem.kind-names,
   .problem.kind-partial {
     border-left-color: var(--warn);
   }
@@ -490,6 +492,7 @@
     color: var(--accent-bright);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
+  .kind-names .kind,
   .kind-partial .kind {
     color: var(--warn);
     background: var(--warn-soft);

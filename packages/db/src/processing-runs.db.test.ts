@@ -1079,8 +1079,8 @@ describe("races", () => {
       const recording = await aggregatingSession();
       await storeAggregatedTranscript(recording.runId, artifactWrite(`t-${attempt}`));
       await storeRunLedger(recording.runId, artifactWrite(`l-${attempt}`));
+      // With no title: a run that has one publishes its recap when it fails.
       await storeRunRecap(recording.runId, "recap", recapSections);
-      await storeRunTitle(recording.runId, "title");
 
       const [completed] = await Promise.all([
         completeProcessingRun(recording.runId),

@@ -7,7 +7,6 @@ import {
   getSessionSpeakers,
   matchVoice,
   saveSpeakerAssignments,
-  startSpeakerReaggregation,
   wouldWaitForBilling,
   type SpeakerChoice,
 } from "@rainbot/db";
@@ -130,17 +129,6 @@ async function save(
   }
   if (result.status === "saved") return { saved: true };
 
-  // The session already went through the pipeline, so its transcript and
-  // recap are written again with the new names.
-  if (!result.runId) {
-    const session = await getSessionDetail(params.sessionId);
-    if (session?.transcriptArtifact && !(await startSpeakerReaggregation(params.sessionId))) {
-      return fail(409, {
-        message:
-          "Libby is still working on this session. Your names are saved; confirm again once she finishes and she'll rewrite it.",
-      });
-    }
-  }
   throw redirect(303, `/campaigns/${params.id}/sessions/${params.sessionId}`);
 }
 

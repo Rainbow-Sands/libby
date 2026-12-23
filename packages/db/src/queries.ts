@@ -24,6 +24,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
+import { recapNamesBehindSql } from "./speaker-naming.ts";
 import { stallSql, withStalls } from "./stuck-run-check.ts";
 import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
 import type { TableMember } from "./transcript.ts";
@@ -354,6 +355,10 @@ export interface SessionDetail {
   worldStalled: boolean;
   // A later run working on a finished session, which stays done meanwhile.
   regeneration: SessionRegeneration | null;
+  // Names in Who's who changed since the recap was written (always false
+  // unless it's a room recording). While no regeneration runs, that means
+  // Libby couldn't finish rewriting it.
+  recapNamesBehind: boolean;
 }
 
 // A regeneration, re-transcription or failed-clip retry of a finished
@@ -495,6 +500,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recap: sessions.recap,
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
+        recapNamesBehind: recapNamesBehindSql(),
         ...stallColumns(),
         ...worldStallColumns(),
         ...regenerationColumns,

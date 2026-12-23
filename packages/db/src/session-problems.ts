@@ -28,6 +28,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import { newestRunFailed } from "./run-failure.ts";
+import { namesBehindSql } from "./speaker-naming.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
@@ -123,6 +124,12 @@ function epochMs(column: unknown) {
 //   started, or it is recording and nothing has shown it alive (no clip
 //   registered and no bot heartbeat) for recordingStallMs()
 //   (stalledRecordingSql); `at` is then the last sign of life.
+// - names: the session is done, no run is going, and its recap or transcript
+//   doesn't have the names Who's who has now (namesBehindSql). A changed name
+//   starts a rewrite and a run picks up later changes itself, so this is one
+//   that failed for good, or one that published the recap it had because it
+//   couldn't write it again; its newest run says why. "Mark handled" is per
+//   run, so a retry that fails again is a new problem.
 function problemsQuery(options: { openOnly: boolean }) {
   const s = sessions;
   const r = processingRuns;
@@ -176,6 +183,17 @@ function problemsQuery(options: { openOnly: boolean }) {
       from ${s}
       where ${s.status} = 'closing' and ${s.activeRunId} is not null
         and ${s.startedAt} < now() - make_interval(secs => ${STUCK_RECORDING_MS / 1000})
+      union all
+      select 'names', ${s.id}, latest.id, latest.at, latest.failed_step
+      from ${s}
+      cross join lateral (
+        select ${r.id} as id, coalesce(${r.finishedAt}, ${r.updatedAt}) as at,
+          ${r.failedStep} as failed_step
+        from ${r} where ${r.sessionId} = ${s.id}
+        order by ${r.createdAt} desc limit 1
+      ) latest
+      where ${s.source} = 'room' and ${s.status} = 'done' and ${s.activeRunId} is null
+        and ${namesBehindSql()}
     )
     select p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
       ${s.title} as session_title, ${s.status} as session_status,
