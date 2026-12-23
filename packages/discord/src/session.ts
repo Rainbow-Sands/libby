@@ -53,6 +53,7 @@ import { startRecordingHeartbeat } from "./recording-heartbeat.ts";
 import { ClipRestarts } from "./clip-restarts.ts";
 import { endStarts } from "./start-attempt.ts";
 import { momentAgo, msSince, type Moment } from "./time-passed.ts";
+import { watchForAudio } from "./audio-watch.ts";
 import { createStreamErrorLog } from "./stream-error-log.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
 import { CHANNELS, SAMPLE_RATE, spawnClipEncoder, type ClipEncoder } from "./clip-encoder.ts";
@@ -181,6 +182,8 @@ function startActivation(
   // its encoder fails, or once none of the speaker's packets could be read for
   // as long as a silence that ends a clip.
   onOutcome: (outcome: "encoded" | "encoder failed" | "unreadable") => void,
+  // Called for each packet of the speaker's audio.
+  onAudio: () => void,
 ): ActiveActivation {
   const outputPath = path.join(sessionDir, ref.audioFile);
 
@@ -322,6 +325,7 @@ function startActivation(
   let lastPacketAt = performance.now();
   let noPacketTimer: ReturnType<typeof setTimeout> | undefined;
   const onPacket = () => {
+    onAudio();
     lastPacketAt = performance.now();
     clearTimeout(noPacketTimer);
   };
@@ -594,6 +598,7 @@ export function attachRecordingSession(
     channelWatch.stop();
     company.stop();
     voice.stop();
+    audioWatch.stop();
     stopWatchingGateway();
     heartbeat.stop();
     restarts.stop();
@@ -1403,6 +1408,7 @@ export function attachRecordingSession(
         heardAll = false;
         if (outcome === "encoder failed") restarts.failed(userId, performance.now() - startedAtMs);
       },
+      audioWatch.heard,
     );
     listening.set(userId, activation);
     activeActivations.add(activation);
@@ -1728,6 +1734,33 @@ export function attachRecordingSession(
       if (heardBack && channelWatch.emptySince !== null) beginWait();
       voice.voiceReplaced(inChannel, lostAt);
     },
+  });
+
+  // Tells people when Libby is in voice but gets no audio.
+  const audioWatch = watchForAudio({
+    bot: () => {
+      const guild = client.guilds.cache.get(guildId);
+      return (client.user && guild?.voiceStates.cache.get(client.user.id)) ?? null;
+    },
+    people: () => {
+      const channel = client.guilds.cache.get(guildId)?.channels.cache.get(channelWatch.channelId);
+      return channel?.isVoiceBased() ? [...channel.members.values()] : [];
+    },
+    recording: () =>
+      connection.state.status === VoiceConnectionStatus.Ready &&
+      isGatewayUp(client.guilds.cache.get(guildId)) &&
+      voice.mayRecord(),
+    reconnect: voice.reconnect,
+    warn: (message, wanted) =>
+      void postUntilSent(
+        `that no audio reaches ${sessionId}`,
+        async () => {
+          const takeBack = await postToSessionChannel(message);
+          // Posted so slowly that it is no longer true.
+          if (!wanted()) await takeBack?.();
+        },
+        { wanted, hopeless: isRefusedByDiscord },
+      ),
   });
 
   // After everything it may call is set up. A resumed session whose channel is

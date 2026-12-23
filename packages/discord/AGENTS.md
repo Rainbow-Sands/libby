@@ -13,6 +13,7 @@ root `AGENTS.md` for workspace-wide conventions.
 - `recovery.ts` — rejoin/resume running sessions after a restart.
 - `open-recording.ts` — opens the session of a `/start`, past earlier ones that
   are still closing.
+- `audio-watch.ts` — notices that Libby hears nobody.
 - `failed-start.ts` — closes the session of a `/start` that failed.
 - `stop-outcome.ts` / `stop-report.ts` — what became of a stopped recording, and
   saying so in its notice.
@@ -333,6 +334,13 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   there is no empty one on the web app and no "nobody spoke". `failed-start.json`
   says `"underway": true` meanwhile: after a restart, recovery doesn't join, and
   tells the channel that nothing was recorded.
+- Libby in voice without getting audio shows nowhere else, so `audio-watch.ts` looks
+  every 10 seconds. While someone unmuted is there and no packet could be read from
+  anybody for 5 minutes (15 once she heard someone on this connection), she connects
+  to voice again without leaving the channel (`reconnect` in `voice-connection.ts`),
+  once until she hears somebody. Nobody is told, unless she doesn't get back: then
+  it is a lost connection like any other. After 2 more minutes she posts that she
+  hears nobody. A server-deafened Libby says so at once.
 - No failed Discord reply keeps `/start` from recording. What a session has to say
   goes to the channel `/start` was run in, then to the voice channel's chat when
   that one refuses it, then in a DM to whoever ran `/start`.

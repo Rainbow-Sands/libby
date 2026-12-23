@@ -1367,3 +1367,73 @@ describe("a voice connection nobody was recorded on yet", () => {
     expect(onJoined).not.toHaveBeenCalled();
   });
 });
+
+describe("connecting again for a connection that brings no audio", () => {
+  const start = (readyOnJoin: () => boolean, options: Partial<VoiceConnectionSupervisor> = {}) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const fake = connect({ readyOnJoin });
+    return { ...fake, ...supervise(fake.connection, options) };
+  };
+
+  it("joins the same channel anew, and tells nobody", async () => {
+    const { connection, joins, notify, onLost, onUnconfirmed, reconnect, mayRecord } = start(
+      () => true,
+    );
+    reconnect();
+    expect(connection.state.status).not.toBe(VoiceConnectionStatus.Ready);
+    await vi.waitFor(() => expect(connection.state.status).toBe(VoiceConnectionStatus.Ready));
+    await sleep(50);
+    // It never leaves, which would look like a removal.
+    expect(joins).toEqual(["channel-1"]);
+    expect(notify).not.toHaveBeenCalled();
+    expect(onLost).not.toHaveBeenCalled();
+    expect(onUnconfirmed).not.toHaveBeenCalled();
+    expect(mayRecord()).toBe(true);
+  });
+
+  it("is a lost connection like any other when that fails", async () => {
+    let answering = false;
+    const { joins, notify, reconnect } = start(() => answering);
+    reconnect();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING));
+    expect(joins.length).toBeGreaterThan(0);
+    answering = true;
+    await vi.waitFor(() =>
+      expect(vi.mocked(notify).mock.calls).toEqual([
+        [VOICE_LOST_WARNING],
+        [VOICE_REJOINED_MESSAGE],
+      ]),
+    );
+  });
+
+  it("tells people when Discord goes away meanwhile", async () => {
+    let up = true;
+    const { notify, reconnect } = start(() => true, { gatewayUp: () => up });
+    reconnect();
+    up = false;
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledExactlyOnceWith(VOICE_LOST_WARNING));
+  });
+
+  it("lets a removal or an end of the session meanwhile win", async () => {
+    const removed = start(() => false);
+    removed.reconnect();
+    removed.voiceState(null);
+    expect(removed.onLost).toHaveBeenCalledExactlyOnceWith(REMOVED_REASON);
+    const { length } = removed.joins;
+    await sleep(50);
+    expect(removed.joins).toHaveLength(length);
+  });
+
+  it("does nothing once the session has ended, or without Discord", async () => {
+    let up = false;
+    const { connection, joins, stop, reconnect } = start(() => true, { gatewayUp: () => up });
+    reconnect();
+    up = true;
+    stop();
+    reconnect();
+    await sleep(20);
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+    expect(joins).toEqual([]);
+  });
+});

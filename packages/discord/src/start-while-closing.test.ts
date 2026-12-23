@@ -242,7 +242,7 @@ function createDiscord() {
     members: { cache: new Map() },
     voiceAdapterCreator: {},
   };
-  const members = new Map([["dm", { user: { bot: false } }]]);
+  const members = new Map([["dm", { user: { bot: false }, voice: {} }]]);
   guild.channels.cache.set("voice-1", { id: "voice-1", isVoiceBased: () => true, guild, members });
   const client = Object.assign(new EventEmitter(), {
     guilds: { cache: new Map([["guild-1", guild]]) },
@@ -682,7 +682,7 @@ describe("/start while the previous recording is still being closed", () => {
     discord.everyoneLeaves();
     await vi.advanceTimersByTimeAsync(60_000);
     await runUntilSettled(old.end());
-    discord.members.set("dm", { user: { bot: false } });
+    discord.members.set("dm", { user: { bot: false }, voice: {} });
     await runStart();
     const now = live();
     await vi.advanceTimersByTimeAsync(180_000);
