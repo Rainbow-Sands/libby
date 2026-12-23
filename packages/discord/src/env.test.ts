@@ -9,9 +9,8 @@ const REQUIRED = [
   "WEB_URL",
   "S3_BUCKET_AUDIO",
   "S3_REGION",
-  "S3_BUCKET_ARTIFACT",
-  "SECRETS_KEY",
 ];
+const FOR_ASK_LIBBY = ["S3_BUCKET_ARTIFACT", "SECRETS_KEY"];
 const errors = vi.spyOn(console, "error");
 
 async function adminIds(value: string | undefined): Promise<string[]> {
@@ -22,7 +21,7 @@ async function adminIds(value: string | undefined): Promise<string[]> {
 beforeEach(() => {
   vi.resetModules();
   errors.mockReset();
-  for (const name of REQUIRED) vi.stubEnv(name, "set");
+  for (const name of [...REQUIRED, ...FOR_ASK_LIBBY]) vi.stubEnv(name, "set");
 });
 
 afterEach(() => {
@@ -52,7 +51,27 @@ it.each([
   },
 );
 
-it("still refuses to start without a variable it needs", async () => {
-  vi.stubEnv("DISCORD_TOKEN", "");
-  await expect(import("./env.ts")).rejects.toThrow(/DISCORD_TOKEN/);
+it.each(REQUIRED)("still refuses to start without %s", async (name) => {
+  vi.stubEnv(name, "");
+  await expect(import("./env.ts")).rejects.toThrow(name);
+});
+
+it.each([
+  ["S3_BUCKET_ARTIFACT", ""],
+  ["SECRETS_KEY", ""],
+  ["AI_CHAT_TIMEOUT_SECONDS", "five"],
+])("turns off only Ask Libby when %s is '%s'", async (name, value) => {
+  expect((await import("./env.ts")).ASK_LIBBY_WORKS).toBe(true);
+  vi.resetModules();
+  vi.stubEnv(name, value);
+  expect((await import("./env.ts")).ASK_LIBBY_WORKS).toBe(false);
+  expect(errors).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(name));
+});
+
+it("uses the default for a bad EMPTY_CHANNEL_GRACE_SECONDS", async () => {
+  vi.stubEnv("EMPTY_CHANNEL_GRACE_SECONDS", "soon");
+  expect((await import("./env.ts")).EMPTY_CHANNEL_GRACE_MS).toBe(120_000);
+  expect(errors).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining("EMPTY_CHANNEL_GRACE_SECONDS"),
+  );
 });

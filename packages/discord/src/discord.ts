@@ -9,7 +9,7 @@ import { skipRecapper } from "./commands/skip-recapper.ts";
 import { handleAskMessage } from "./ask/handler.ts";
 import { stopButton } from "./commands/stop-button.ts";
 import { parseStopButtonId } from "./recording-notice.ts";
-import { DISCORD_TOKEN, DISCORD_APPLICATION_ID } from "./env.ts";
+import { ASK_LIBBY_WORKS, DISCORD_TOKEN, DISCORD_APPLICATION_ID } from "./env.ts";
 import { logClientErrors, runAutocomplete, runCommand } from "./interaction-errors.ts";
 
 const commands = {
@@ -31,18 +31,53 @@ export const registerCommands = async () => {
   });
 };
 
+const REGISTER_RETRY_MS = [5_000, 30_000, 60_000, 5 * 60_000];
+
+// Tries until Discord takes the commands: it keeps those of an earlier start
+// meanwhile, and nothing else waits for this. Never rejects.
+export async function keepRegisteringCommands(signal?: AbortSignal): Promise<void> {
+  const aborted = new Promise<void>((resolve) =>
+    signal?.addEventListener("abort", () => resolve(), { once: true }),
+  );
+  for (let tries = 0; ; tries++) {
+    if (signal?.aborted) return;
+    try {
+      await registerCommands();
+      return;
+    } catch (error) {
+      console.error("Could not register the commands, trying again:", error);
+    }
+    const delay = REGISTER_RETRY_MS[Math.min(tries, REGISTER_RETRY_MS.length - 1)];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([aborted, new Promise((resolve) => (timer = setTimeout(resolve, delay)))]);
+    clearTimeout(timer);
+  }
+}
+
+// GuildMessages and the privileged MessageContent intent let Libby see replies to
+// her and read the messages of a reply chain. MessageContent must be switched on
+// in the Discord developer portal (Bot › Privileged Gateway Intents), or Discord
+// refuses the login. Only Ask Libby needs it, so she then comes without.
 export const startBot = async () => {
   console.log("Starting the bot.");
+  try {
+    return await logIn({ canRead: true });
+  } catch (error) {
+    if (!(error instanceof Error) || !/disallowed intents/i.test(error.message)) throw error;
+    console.error(
+      "The Message Content intent is off in the Discord developer portal. Ask Libby is off in Discord; recording works as usual.",
+    );
+    return logIn({ canRead: false });
+  }
+};
+
+const logIn = async ({ canRead }: { canRead: boolean }) => {
   const bot = new Client({
-    // GuildMessages and the privileged MessageContent intent let Libby see
-    // replies to her and read the messages of a reply chain. MessageContent
-    // must be switched on in the Discord developer portal (Bot › Privileged
-    // Gateway Intents) or login fails.
     intents: [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.GuildMessages,
-      GatewayIntentBits.MessageContent,
+      ...(canRead ? [GatewayIntentBits.MessageContent] : []),
     ],
   });
   logClientErrors(bot);
@@ -79,10 +114,10 @@ export const startBot = async () => {
   });
 
   bot.on(Events.MessageCreate, (message) => {
-    void handleAskMessage(message);
+    void handleAskMessage(message, { closed: !canRead || !ASK_LIBBY_WORKS });
   });
 
-  bot.login(DISCORD_TOKEN);
+  await bot.login(DISCORD_TOKEN);
   await ready;
 
   return { bot };

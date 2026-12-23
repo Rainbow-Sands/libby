@@ -6,7 +6,7 @@ const db = vi.hoisted(() => ({
   startJobQueue: vi.fn(),
   isDatabaseUnreachable: vi.fn(),
 }));
-const discord = vi.hoisted(() => ({ registerCommands: vi.fn(), startBot: vi.fn() }));
+const discord = vi.hoisted(() => ({ keepRegisteringCommands: vi.fn(), startBot: vi.fn() }));
 const recovery = vi.hoisted(() => ({ recoverSessions: vi.fn() }));
 vi.mock("@rainbot/db", () => db);
 vi.mock("./discord.ts", () => discord);
@@ -52,7 +52,7 @@ it("limits the bot's queries before anything can query", async () => {
   const [limited] = db.limitQueries.mock.invocationCallOrder;
   for (const other of [
     db.startJobQueue,
-    discord.registerCommands,
+    discord.keepRegisteringCommands,
     discord.startBot,
     recovery.recoverSessions,
   ]) {
@@ -74,12 +74,23 @@ describe("starting without a database", () => {
     expect(unhandled).toEqual([]);
   });
 
-  it("still exits when the queue fails for another reason", async () => {
+  it("records too when the queue fails for another reason, and logs it", async () => {
     const error = new Error("permission denied for schema pgboss");
     db.startJobQueue.mockRejectedValue(error);
     db.isDatabaseUnreachable.mockReturnValue(false);
     await import("./index.ts");
     await settle();
-    expect(unhandled).toEqual([error]);
+    expect(recovery.recoverSessions).toHaveBeenCalledExactlyOnceWith(bot);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("job queue"), error);
+    expect(unhandled).toEqual([]);
   });
+});
+
+it("recovers sessions while Discord still refuses the commands", async () => {
+  db.startJobQueue.mockResolvedValue(undefined);
+  discord.keepRegisteringCommands.mockReturnValue(new Promise(() => {}));
+  await import("./index.ts");
+  await settle();
+  expect(discord.keepRegisteringCommands).toHaveBeenCalledOnce();
+  expect(recovery.recoverSessions).toHaveBeenCalledExactlyOnceWith(bot);
 });

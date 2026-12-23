@@ -1,5 +1,5 @@
 import { aiRequestTimeoutSeconds, parseAdminDiscordIds } from "@rainbot/db";
-import { emptyChannelGraceMs } from "./voice-channel-watch.ts";
+import { DEFAULT_EMPTY_CHANNEL_GRACE_MS, emptyChannelGraceMs } from "./voice-channel-watch.ts";
 
 function get(name: string): string {
   const value = process.env[name];
@@ -20,6 +20,30 @@ function adminDiscordIds(): ReadonlySet<string> {
   }
 }
 
+// As above: with a bad value the bot goes on with the default.
+function emptyChannelGrace(): number {
+  try {
+    return emptyChannelGraceMs(process.env.EMPTY_CHANNEL_GRACE_SECONDS);
+  } catch (err) {
+    console.error(`[env] ${err instanceof Error ? err.message : String(err)}. Using the default.`);
+    return DEFAULT_EMPTY_CHANNEL_GRACE_MS;
+  }
+}
+
+function askLibbyWorks(): boolean {
+  try {
+    get("S3_BUCKET_ARTIFACT");
+    get("SECRETS_KEY");
+    aiRequestTimeoutSeconds("chat");
+    return true;
+  } catch (err) {
+    console.error(
+      `[env] ${err instanceof Error ? err.message : String(err)}. Ask Libby is off in Discord; recording works as usual.`,
+    );
+    return false;
+  }
+}
+
 export const DISCORD_TOKEN = get("DISCORD_TOKEN");
 export const DISCORD_APPLICATION_ID = get("DISCORD_APPLICATION_ID");
 export const WEB_URL = get("WEB_URL");
@@ -29,11 +53,8 @@ export const ADMIN_DISCORD_IDS = adminDiscordIds();
 export const S3_BUCKET_AUDIO = get("S3_BUCKET_AUDIO");
 export const S3_REGION = get("S3_REGION");
 // Optional: how long an empty voice channel waits before the session ends.
-export const EMPTY_CHANNEL_GRACE_MS = emptyChannelGraceMs(process.env.EMPTY_CHANNEL_GRACE_SECONDS);
-// Ask Libby in Discord reads session artifacts and decrypts the AI
-// provider's key, like the web app's chat pane.
-export const S3_BUCKET_ARTIFACT = get("S3_BUCKET_ARTIFACT");
-export const SECRETS_KEY = get("SECRETS_KEY");
-// Optional: how long Ask Libby waits for the model (see @rainbot/db's
-// ai-timeouts.ts). Read here so a bad value stops the bot at startup.
-export const AI_CHAT_TIMEOUT_SECONDS = aiRequestTimeoutSeconds("chat");
+export const EMPTY_CHANNEL_GRACE_MS = emptyChannelGrace();
+// Ask Libby in Discord reads session artifacts, decrypts the AI provider's key
+// and waits a while for the model, like the web app's chat pane. Recording needs
+// none of that, so a bad value turns off only this. False when it is off.
+export const ASK_LIBBY_WORKS = askLibbyWorks();
