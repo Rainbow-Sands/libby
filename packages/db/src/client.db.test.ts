@@ -32,7 +32,12 @@ async function flakyProxy() {
       from.on("error", () => undefined);
       from.on("close", () => {
         sockets.delete(from);
-        if (!state.unnoticed) to.destroy();
+        // destroySoon() sends what was already received, such as a request to
+        // cancel a query, and then closes.
+        if (!state.unnoticed) {
+          if (state.hanging) to.destroy();
+          else to.destroySoon();
+        }
       });
     }
   });
