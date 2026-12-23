@@ -19,7 +19,7 @@ import { laterRunNotification } from "./run-notification.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSession } from "./run-session-status.ts";
 import { advanceTranscriptionBarrier, takeOverClips } from "./transcription.ts";
-import { lockWorld, rejoinWorld } from "./world-requeue.ts";
+import { lockWorld, putAwayNotesWithoutLines, rejoinWorld } from "./world-requeue.ts";
 
 export interface CreateRoomRecordingInput {
   id: string;
@@ -550,6 +550,8 @@ export async function saveSpeakerAssignments(
       }
       return { status: "confirmed", runId };
     }
+    // With the choice itself, so it doesn't depend on the rewrite.
+    if (changed) await putAwayNotesWithoutLines(tx, sessionId);
     const runId = first || changed ? await reaggregate(tx, sessionId) : null;
     if (changed && !runId) await rejoinWorld(tx, sessionId, session.campaignId);
     return { status: "confirmed", runId };

@@ -29,7 +29,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import { newestRunFailed } from "./run-failure.ts";
-import { transcriptSilentSql } from "./silent-transcript.ts";
+import { transcriptSilentSql, withoutLinesSql } from "./silent-transcript.ts";
 import { namesBehindSql, notesHoldLeftOutSql, recapLeftOutSql } from "./speaker-naming.ts";
 import { laterSessionApplied, worldUpdateRetry } from "./world-chain-sql.ts";
 import {
@@ -142,7 +142,8 @@ function epochMs(column: unknown) {
 //   that failed for good, or one that published the recap it had because it
 //   couldn't write it again; its newest run says why. A session without lines
 //   isn't listed when no clip of it was transcribed: no name can give it a
-//   recap, and its missing clips are listed as gaps. "Mark handled" is per run, so a retry that fails again is a new problem.
+//   recap, its missing clips are listed as gaps, and its old notes are put away
+//   whatever becomes of the run (putAwayNotesWithoutLines). "Mark handled" is per run, so a retry that fails again is a new problem.
 function problemsQuery(options: { openOnly: boolean }) {
   const s = sessions;
   const r = processingRuns;
@@ -207,10 +208,7 @@ function problemsQuery(options: { openOnly: boolean }) {
       ) latest
       where ${s.source} = 'room' and ${s.status} = 'done' and ${s.activeRunId} is null
         and ${namesBehindSql()}
-        and not (${transcriptSilentSql()} and not exists (
-          select 1 from ${seg} where ${seg.sessionId} = ${s.id}
-            and ${seg.transcriptionStatus} = 'completed' and ${seg.transcript} is not null
-        ))
+        and not ${withoutLinesSql()}
     )
     select p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
       ${s.title} as session_title, ${s.status} as session_status,

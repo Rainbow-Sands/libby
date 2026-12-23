@@ -50,6 +50,7 @@ vi.mock("./silent-transcript.ts", async () => {
     nothingToRecapSql: noLines,
     transcriptSilentSql: noLines,
     transcriptHasLinesSql: noLines,
+    withoutLinesSql: noLines,
     keptResultsSql: noLines,
   };
 });

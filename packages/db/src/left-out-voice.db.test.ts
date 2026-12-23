@@ -4,13 +4,15 @@ import { parkRun } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
+  completeProcessingRun,
   failProcessingRun,
+  reconcilePendingJobs,
   startInferenceRegeneration,
   storeRunLedger,
   storeRunRecap,
 } from "./processing-runs.ts";
 import { getPreviousSessionNotes, getSessionArtifactRefs, getSessionDetail } from "./queries.ts";
-import { sessionNamings, worldUpdates } from "./schema.ts";
+import { sessionArtifacts, sessionNamings, worldUpdates } from "./schema.ts";
 import { countOpenSessionProblems, listSessionProblems } from "./session-problems.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import {
@@ -19,10 +21,22 @@ import {
   useNewNames,
   type SpeakerChoice,
 } from "./speakers.ts";
-import { artifactWrite, jobs, session } from "./testing/fixtures.ts";
-import { NAMES, aggregate, named, namedRoom, writeUp } from "./testing/room-fixtures.ts";
+import {
+  artifactWrite,
+  jobs,
+  segment,
+  session,
+  silenceClips,
+  transcribeClip,
+  artifactsOf,
+} from "./testing/fixtures.ts";
+import { CLIPS, NAMES, aggregate, named, namedRoom, writeUp } from "./testing/room-fixtures.ts";
 import { noRecap, record, setRecap, unstartedSession, update } from "./testing/world-fixtures.ts";
-import { failRunWithoutSpeech } from "./transcription.ts";
+import {
+  failRunWithoutSpeech,
+  failSegmentTranscription,
+  startTranscriptRegeneration,
+} from "./transcription.ts";
 import {
   getWorldUpdateRetry,
   listFailedWorldUpdates,
@@ -82,6 +96,46 @@ const listed = async () =>
     voices,
     worldOpen,
   }));
+
+// Nobody left out, so a run that hears no speech keeps the notes (retireNotes).
+const EVERYONE_IN = named("Mae");
+const OUT_AGAIN: SpeakerChoice[] = EVERYONE_IN.map((choice) =>
+  choice.label === "speaker:2" ? { label: choice.label, kind: "ignore" } : choice,
+);
+
+async function roomWithEveryoneIn() {
+  const room = await finishedRoom();
+  const rewrite = (await save(room.sessionId, EVERYONE_IN))!;
+  await aggregate(rewrite);
+  await writeUp(rewrite);
+  await setRecap(room.sessionId, "recap");
+  return room;
+}
+
+const retranscribe = (sessionId: string) =>
+  startTranscriptRegeneration(
+    sessionId,
+    CLIPS.map(({ label, ...ref }) => ({ ...ref, userId: label })),
+  );
+
+// Transcribes everything again, and this time Whisper hears nothing.
+async function hearNothing(sessionId: string): Promise<string> {
+  const runId = await retranscribe(sessionId);
+  for (const { segmentId } of CLIPS) await transcribeClip(sessionId, segmentId);
+  await silenceClips(sessionId);
+  return runId;
+}
+
+async function finishWithoutSpeech(sessionId: string): Promise<void> {
+  const runId = await hearNothing(sessionId);
+  await aggregate(runId);
+  expect(await completeProcessingRun(runId)).toBe(true);
+}
+
+const notesInUse = async (sessionId: string) =>
+  (await artifactsOf(sessionId)).filter(
+    ({ kind, isCurrent }) => kind === "session_ledger" && isCurrent,
+  ).length;
 
 describe("the clips of a left out voice", () => {
   it("go by the voice, never by its name", async () => {
@@ -277,6 +331,70 @@ describe("the world and a voice left out since the notes were written", () => {
     }
   });
 
+  it("takes it with its old notes when the run hears no speech and the voice is back", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await failedRewrite(sessionId, OUT_AGAIN);
+    await markWorldUpdateSkipped(campaignId, sessionId);
+    const run = await hearNothing(sessionId);
+    await save(sessionId, named("May"));
+    await aggregate(run);
+    expect(await worldStatus(sessionId)).toBe("skipped");
+    const before = await queued();
+    expect(await completeProcessingRun(run)).toBe(true);
+    expect(await worldStatus(sessionId)).toBe("pending");
+    expect(await queued()).toBe(before + 1);
+    expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId });
+  });
+
+  it("leaves a run without speech alone when the world has the session, or it has no notes", async () => {
+    const applied = await roomWithEveryoneIn();
+    await record(applied.campaignId, applied.sessionId, update([]), noRecap);
+    const noNotes = await roomWithEveryoneIn();
+    await db
+      .update(sessionArtifacts)
+      .set({ isCurrent: false })
+      .where(eq(sessionArtifacts.sessionId, noNotes.sessionId));
+    await markWorldUpdateSkipped(noNotes.campaignId, noNotes.sessionId);
+    for (const [{ sessionId }, status] of [
+      [applied, "done"],
+      [noNotes, "skipped"],
+    ] as const) {
+      const run = await hearNothing(sessionId);
+      await aggregate(run);
+      const before = await queued();
+      expect(await completeProcessingRun(run)).toBe(true);
+      expect(await worldStatus(sessionId)).toBe(status);
+      expect(await queued()).toBe(before);
+    }
+  });
+
+  it("takes it with its old notes when no clip could be transcribed and the voice is back", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await failedRewrite(sessionId, OUT_AGAIN);
+    await markWorldUpdateSkipped(campaignId, sessionId);
+    const run = await retranscribe(sessionId);
+    await save(sessionId, named("May"));
+    expect(await worldStatus(sessionId)).toBe("skipped");
+    for (const { segmentId } of CLIPS) {
+      const jobId = (await segment(sessionId, segmentId))!.transcriptionJobId!;
+      await failSegmentTranscription(jobId, run, sessionId, segmentId, "whisper gave up");
+    }
+    expect((await session(sessionId)).activeRunId).toBeNull();
+    expect(await worldStatus(sessionId)).toBe("pending");
+  });
+
+  it("puts away notes from before the names their run's transcript has", async () => {
+    const { sessionId, runId } = await namedRoom();
+    await storeRunLedger(runId, artifactWrite("ledger"));
+    await storeRunRecap(runId, "recap", {} as SessionRecap);
+    await saveSpeakerAssignments(sessionId, WITHOUT_MAE, true);
+    expect(await useNewNames(runId)).toBe(true);
+    await aggregate(runId);
+    expect(await failProcessingRun(runId, "model broke")).toBe("published");
+    await finishWithoutSpeech(sessionId);
+    expect(await notesInUse(sessionId)).toBe(0);
+  });
+
   it("stays past it when a rewrite fails and the voice is still left out", async () => {
     const { sessionId, campaignId } = await finishedRoom();
     await failedRewrite(sessionId);
@@ -375,6 +493,130 @@ describe("the world and a voice left out since the notes were written", () => {
     write();
     await Promise.all([taking, saving]);
     expect((await session(sessionId)).activeRunId).toBeTruthy();
+  });
+});
+
+describe("the old notes of a session without speech", () => {
+  it("are put away with the choice itself, and never deleted", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    await finishWithoutSpeech(sessionId);
+    expect(await notesInUse(sessionId)).toBe(1);
+    expect(await failed()).toEqual(["available"]);
+    const stored = (await artifactsOf(sessionId)).length;
+
+    const rewrite = (await save(sessionId, OUT_AGAIN))!;
+    expect(await notesInUse(sessionId)).toBe(0);
+    expect((await artifactsOf(sessionId)).length).toBe(stored);
+    expect((await getSessionDetail(sessionId))!.notesWithheld).toBe(false);
+    // Nor does it matter that the rewrite fails: nothing is left to run again.
+    expect(await failProcessingRun(rewrite, "storage is down")).toBe("failed");
+    expect(await worldStatus(sessionId)).toBe("skipped");
+    expect(await failed()).toEqual([]);
+    expect(await listed()).toEqual([]);
+    expect(await countOpenSessionProblems()).toBe(0);
+  });
+
+  it("stay when only a name changes", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    await finishWithoutSpeech(sessionId);
+    const run = (await save(sessionId, named("May")))!;
+    await aggregate(run);
+    expect(await completeProcessingRun(run)).toBe(true);
+    expect(await notesInUse(sessionId)).toBe(1);
+    expect(await worldStatus(sessionId)).toBe("failed");
+  });
+
+  it("stay with a voice left out all along, and its session rejoins the world", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    await failedRewrite(sessionId);
+    await markWorldUpdateSkipped(campaignId, sessionId);
+    const run = await hearNothing(sessionId);
+    // speaker:3 stays left out, as when the notes were written.
+    await save(sessionId, NAMES.with(1, { label: "speaker:2", kind: "guest", name: "May" }));
+    await aggregate(run);
+    expect(await completeProcessingRun(run)).toBe(true);
+    expect(await notesInUse(sessionId)).toBe(1);
+    expect(await worldStatus(sessionId)).toBe("pending");
+  });
+
+  it.each([
+    ["fails", (runId: string) => failProcessingRun(runId, "storage is down")],
+    ["finds no speech with gaps", failRunWithoutSpeech],
+  ])("are left to a run that is going, and put away when it %s", async (_case, fail) => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    await finishWithoutSpeech(sessionId);
+    const run = await hearNothing(sessionId);
+    expect(await save(sessionId, OUT_AGAIN)).toBe(run);
+    expect(await notesInUse(sessionId)).toBe(1);
+    await fail(run);
+    expect(await notesInUse(sessionId)).toBe(0);
+    expect(await worldStatus(sessionId)).toBe("skipped");
+    expect(await countOpenSessionProblems()).toBe(0);
+  });
+
+  it("stay when the voice is back before the run that is going fails", async () => {
+    const { sessionId } = await roomWithEveryoneIn();
+    await finishWithoutSpeech(sessionId);
+    const run = await hearNothing(sessionId);
+    await save(sessionId, OUT_AGAIN);
+    await save(sessionId, EVERYONE_IN);
+    await failProcessingRun(run, "storage is down");
+    expect(await notesInUse(sessionId)).toBe(1);
+  });
+
+  it("are put away when a run without speech is published after the voice was left out", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    const run = await hearNothing(sessionId);
+    await save(sessionId, OUT_AGAIN);
+    await aggregate(run);
+    expect(await completeProcessingRun(run)).toBe(true);
+    expect(await notesInUse(sessionId)).toBe(0);
+    expect(await worldStatus(sessionId)).toBe("skipped");
+  });
+
+  it("are put away at the start when an earlier version left them", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    await finishWithoutSpeech(sessionId);
+    const fine = await roomWithEveryoneIn();
+    // A run that is going decides at its end.
+    const going = await roomWithEveryoneIn();
+    await finishWithoutSpeech(going.sessionId);
+    const run = await hearNothing(going.sessionId);
+    await save(going.sessionId, OUT_AGAIN);
+    // As before session_namings, and before the choice put them away.
+    await db.execute(sql`
+      update session_speakers set ignored = true, guest_name = null
+      where session_id = ${sessionId} and label = 'speaker:2'`);
+    await db.delete(sessionNamings);
+    await reconcilePendingJobs();
+    expect(await notesInUse(sessionId)).toBe(0);
+    expect(await worldStatus(sessionId)).toBe("skipped");
+    expect(await notesInUse(fine.sessionId)).toBe(1);
+    expect((await session(going.sessionId)).activeRunId).toBe(run);
+    expect(await notesInUse(going.sessionId)).toBe(1);
+  });
+
+  it("are settled once, whoever comes first: names, a run that ends, or the world", async () => {
+    for (let round = 0; round < 8; round++) {
+      const { sessionId, campaignId } = await roomWithEveryoneIn();
+      await finishWithoutSpeech(sessionId);
+      const step = await nextWorldStep(campaignId);
+      if (step.kind !== "next") throw new Error(step.kind);
+      const run = round % 2 ? await hearNothing(sessionId) : null;
+      const [outcome] = await Promise.all([
+        recordWorldUpdate(campaignId, sessionId, update([]), noRecap, [], step.worldVersion),
+        save(sessionId, OUT_AGAIN),
+        run ? failProcessingRun(run, "storage is down") : reconcilePendingJobs(),
+        retryWorldUpdate(sessionId),
+      ]);
+      expect(await notesInUse(sessionId)).toBe(0);
+      expect(await worldStatus(sessionId)).toBe(outcome === "recorded" ? "done" : undefined);
+    }
   });
 });
 

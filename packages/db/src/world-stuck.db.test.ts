@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES, enqueueWorldUpdate, startJobQueue } from "./jobs.ts";
+import { getSessionDetail } from "./queries.ts";
 import {
   countOpenSessionProblems,
   listStuckWorldUpdates,
@@ -152,6 +153,7 @@ describe("stuck world updates", () => {
       insert into session_speakers (session_id, label, ignored, position, talk_seconds, turns, samples)
       values (${sessionId}, 'speaker:1', true, 0, 1, '[]', '[]')`);
     expect(await nextWorldStep(campaignId)).toEqual({ kind: "skip", sessionId });
+    expect((await getSessionDetail(sessionId))!.notesWithheld).toBe(true);
     expect(await restartStuckWorldUpdate(sessionId, await stuckAt(sessionId))).toMatchObject({
       kind: "restarted",
     });

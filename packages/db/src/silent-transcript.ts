@@ -29,6 +29,16 @@ export function transcriptSilentSql(): SQL<boolean> {
   return silentTranscript(sql`true`);
 }
 
+// Whether it has no lines to write from either: no clip has a transcription,
+// so no name can give it a recap.
+export function withoutLinesSql(): SQL<boolean> {
+  return sql<boolean>`(${transcriptSilentSql()} and not exists (
+    select 1 from "session_segments" "heard"
+    where "heard"."session_id" = "sessions"."id"
+      and "heard"."transcription_status" = 'completed' and "heard"."transcript" is not null
+  ))`;
+}
+
 // Whether writing its recap again can't give one either: it has no lines, and
 // the names it was made with are the ones the session has now. With other names
 // a voice may be back, and the run puts the transcript together again first

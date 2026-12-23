@@ -389,7 +389,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   by `world-store.ts` and session-problems.ts without an import cycle.
 - `world-requeue.ts` — `lockWorld`, and what puts a failed or skipped world
   update back in the chain. `rejoinWorldAfter` wraps every way a run fails, so
-  a session skipped for withheld notes gets back in once they can be used.
+  a session skipped for withheld notes gets back in once they can be used; a
+  run that ends without lines does the same with the notes it leaves. A session
+  without lines never has withheld notes: `putAwayNotesWithoutLines` takes them
+  out of use with the choice in Who's who, or when the run that is going then
+  ends, and `reconcilePendingJobs` does it for ones from before. A failed world
+  update left without notes becomes skipped (`skipWithoutNotes`).
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run row first (see "Session and run lock order"). `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the

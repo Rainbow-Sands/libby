@@ -1,8 +1,10 @@
-import { and, eq, sql } from "drizzle-orm";
-import type { DatabaseTransaction } from "./client.ts";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { db, type DatabaseTransaction } from "./client.ts";
+import { utcClockTimestamp } from "./clock.ts";
 import type { WorldUpdateStatus } from "./domain.ts";
 import { enqueueWorldUpdate } from "./jobs.ts";
 import { processingRuns, sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
+import { withoutLinesSql } from "./silent-transcript.ts";
 import { notesHoldLeftOutSql } from "./speaker-naming.ts";
 import { worldUpdateRetry, type WorldUpdateRetry } from "./world-chain-sql.ts";
 
@@ -63,7 +65,8 @@ export async function requeueWorldUpdate(
 
 // Puts a session the world skipped because its notes held a left out voice back
 // in the chain once the voice is brought back and they can be used as they are,
-// with no run to do it. The caller holds the world lock.
+// with no run that writes new ones. Does nothing for a session the world has,
+// or one without notes. The caller holds the world lock.
 export async function rejoinWorld(
   tx: DatabaseTransaction,
   sessionId: string,
@@ -86,8 +89,101 @@ export async function rejoinWorld(
   if (session) await requeueWorldUpdate(tx, sessionId, campaignId, ["skipped"]);
 }
 
-// Runs `fail`, which ends a run that can't finish, and puts its session back
-// in the chain when the world skipped it and its notes can be used again: a
+// Takes the session's notes (those `which` holds for) out of use. They are
+// never deleted, only no longer current.
+export async function putAwayNotes(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  which?: SQL,
+): Promise<boolean> {
+  const put = await tx
+    .update(sessionArtifacts)
+    .set({ isCurrent: false })
+    .where(
+      and(
+        eq(sessionArtifacts.sessionId, sessionId),
+        eq(sessionArtifacts.isCurrent, true),
+        inArray(sessionArtifacts.kind, ["session_ledger", "detailed_record"]),
+        which,
+      ),
+    )
+    .returning({ id: sessionArtifacts.id });
+  return put.length > 0;
+}
+
+// Settles a failed world update of a session that has no notes any more as the
+// chain would: there is nothing for an admin to run again. The caller holds
+// the world lock, and knows that no recap backfill will give it notes.
+export async function skipWithoutNotes(tx: DatabaseTransaction, sessionId: string): Promise<void> {
+  await tx
+    .update(worldUpdates)
+    .set({
+      status: "skipped",
+      error: null,
+      waitingFor: null,
+      waitingSince: null,
+      waitingReasonSince: null,
+      updatedAt: utcClockTimestamp(),
+    })
+    .where(
+      and(
+        eq(worldUpdates.sessionId, sessionId),
+        eq(worldUpdates.status, "failed"),
+        sql`not exists (
+          select 1 from "session_artifacts" "notes" where "notes"."session_id" = ${sessionId}
+            and "notes"."is_current" and "notes"."kind" = 'session_ledger'
+        )`,
+      ),
+    );
+}
+
+const withheldWithoutLines = () =>
+  sql<boolean>`(${sessions.status} = 'done' and ${sessions.activeRunId} is null
+    and ${withoutLinesSql()} and ${notesHoldLeftOutSql()})`;
+
+// Puts away the notes of a finished session without lines once they may hold
+// what a voice left out since said. A rewrite would write no others, so this
+// never waits for one, which could fail. While a run is going it is left to
+// its end. Returns whether it did. The caller holds the world lock, or the session has
+// no failed world update.
+export async function putAwayNotesWithoutLines(
+  tx: DatabaseTransaction,
+  sessionId: string,
+): Promise<boolean> {
+  const [session] = await tx
+    .select({ withheld: withheldWithoutLines() })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId));
+  if (!session?.withheld || !(await putAwayNotes(tx, sessionId))) return false;
+  await skipWithoutNotes(tx, sessionId);
+  return true;
+}
+
+// The same for sessions left like that by a version of Libby that needed a
+// rewrite for it, which failed. Run at the worker's startup.
+export async function putAwayNotesLeftBehind(): Promise<number> {
+  const left = await db
+    .select({ id: sessions.id, campaignId: sessions.campaignId })
+    .from(sessions)
+    .where(and(eq(sessions.source, "room"), withheldWithoutLines()));
+  let done = 0;
+  // One at a time, and hardly ever any: each holds its world's lock.
+  for (const { id, campaignId } of left) {
+    const put = await db.transaction(async (tx) => {
+      // The locks saveSpeakerAssignments takes, in its order.
+      await lockWorld(tx, campaignId);
+      await tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, id)).for("update");
+      return putAwayNotesWithoutLines(tx, id);
+    });
+    if (put) done++;
+  }
+  return done;
+}
+
+// Runs `fail`, which ends a run that can't finish, and settles what the names
+// saved meanwhile did to the notes it leaves. They are put away when they are
+// withheld and there are no lines to write others from. And the session is put
+// back in the chain when the world skipped it and they can be used again: a
 // voice was brought back under another name, which this run couldn't write.
 // The world lock comes between the run and its session, as in publishRun.
 export async function rejoinWorldAfter<T>(
@@ -101,12 +197,18 @@ export async function rejoinWorldAfter<T>(
     .where(eq(processingRuns.id, runId))
     .for("update");
   if (!run) return fail();
-  const [skipped] = await tx
-    .select({ sessionId: worldUpdates.sessionId, campaignId: worldUpdates.campaignId })
+  const [settled] = await tx
+    .select({ campaignId: worldUpdates.campaignId })
     .from(worldUpdates)
-    .where(and(eq(worldUpdates.sessionId, run.sessionId), eq(worldUpdates.status, "skipped")));
-  if (skipped) await lockWorld(tx, skipped.campaignId);
+    .where(
+      and(
+        eq(worldUpdates.sessionId, run.sessionId),
+        inArray(worldUpdates.status, ["skipped", "failed"]),
+      ),
+    );
+  if (settled) await lockWorld(tx, settled.campaignId);
   const result = await fail();
-  if (skipped) await rejoinWorld(tx, skipped.sessionId, skipped.campaignId);
+  await putAwayNotesWithoutLines(tx, run.sessionId);
+  if (settled) await rejoinWorld(tx, run.sessionId, settled.campaignId);
   return result;
 }
