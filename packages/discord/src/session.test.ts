@@ -52,6 +52,9 @@ const voice = vi.hoisted(() => ({
     checkNow: ReturnType<typeof vi.fn>;
   }[],
   encoders: [] as FakeClipEncoder[],
+  // Every try to start an encoder, and whether they fail.
+  spawns: 0,
+  cannotSpawn: false,
 }));
 
 // Clip files are deleted synchronously, so a test sees the deletion as soon
@@ -80,6 +83,8 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import("./clip-encoder.ts")>()),
     spawnClipEncoder: (outputPath: string) => {
+      voice.spawns++;
+      if (voice.cannotSpawn) throw new Error("ffmpeg could not be started");
       const encoder = new FakeClipEncoder(outputPath);
       encoder.onInputEnd = () => events.push("clip input ended");
       voice.encoders.push(encoder);
@@ -127,7 +132,8 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
   },
 }));
 
-const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS } = await import("./session.ts");
+const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS, SPLIT_RETRY_MS } =
+  await import("./session.ts");
 const { getActiveSession, getUnfinishedShutdown, setActiveSession, setUnfinishedShutdown } =
   await import("./recording.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
@@ -220,6 +226,8 @@ beforeEach(() => {
   voice.supervisors.length = 0;
   voice.watches.length = 0;
   voice.encoders.length = 0;
+  voice.spawns = 0;
+  voice.cannotSpawn = false;
   FakeOpusDecoder.created = 0;
   sessionDir = mkdtempSync(path.join(tmpdir(), "libby-session-test-"));
 
@@ -592,9 +600,9 @@ describe("a speaker whose clip fails while they talk", () => {
       receiver.speak("alice", packet("a"));
     }
 
-    // At 0, 0, 0.5, 1.5, 3.5, 8.5, 23.5, 38.5 and 53.5 seconds or just after.
-    expect(voice.encoders.length).toBeGreaterThanOrEqual(8);
-    expect(voice.encoders.length).toBeLessThanOrEqual(9);
+    // At 0, 0, 0.5, 1.5, 3.5 seconds or just after, then every 5 seconds.
+    expect(voice.encoders.length).toBeGreaterThanOrEqual(14);
+    expect(voice.encoders.length).toBeLessThanOrEqual(16);
   });
 
   it("is recorded again once the wait is over, though they never paused", async () => {
@@ -602,6 +610,8 @@ describe("a speaker whose clip fails while they talk", () => {
     receiver.speak("alice", packet("a"));
     await settle();
     voice.encoders[0].crash();
+    await settle();
+    receiver.speak("alice", packet("a"));
     await settle();
     voice.encoders[1].crash();
     await settle();
@@ -634,6 +644,107 @@ describe("a speaker whose clip fails while they talk", () => {
     await settle();
 
     expect(voice.encoders).toHaveLength(2);
+  });
+});
+
+describe("a speaker whose clip fails as they finish talking", () => {
+  it.each(["encoder", "stream"])(
+    "has their next speech dated by when it began (%s)",
+    async (failure) => {
+      const { receiver } = attach();
+      receiver.speak("alice", packet("first"));
+      await settle();
+      // Still counted as speaking, but no packet follows.
+      if (failure === "encoder") voice.encoders[0].crash();
+      else receiver.fail("alice");
+      await settle();
+      expect(voice.encoders).toHaveLength(1);
+      receiver.pause("alice");
+
+      await vi.advanceTimersByTimeAsync(12_000);
+      receiver.speak("alice", packet("second"));
+      receiver.fallSilent("alice");
+      await settle();
+
+      expect(voice.encoders.map(clipAudio)).toEqual(["first", "second"]);
+      expect(worker.registerAudioSegment).toHaveBeenCalledTimes(2);
+      expect(worker.registerAudioSegment.mock.calls[1][2].timestamp).toBe(
+        "2026-12-18T21:00:12.000Z",
+      );
+    },
+  );
+
+  it("records nothing more once the session ends", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("first"));
+    await settle();
+    voice.encoders[0].crash();
+    await settle();
+    expect(receiver.subscriptions.size).toBe(1);
+
+    const ending = session.end();
+    receiver.speak("alice", packet("too late"));
+    await ending;
+    await settle();
+
+    expect(voice.encoders).toHaveLength(1);
+    expect(receiver.subscriptions.size).toBe(0);
+  });
+});
+
+it("keeps recording someone with a bad packet every few seconds", async () => {
+  const { receiver } = attach();
+  for (let i = 0; i < 20; i++) {
+    receiver.speak("alice", packet(`${i} `));
+    await settle(3);
+    await vi.advanceTimersByTimeAsync(2_000);
+    receiver.fail("alice");
+    await settle(3);
+  }
+
+  expect(voice.encoders.map(clipAudio)).toEqual(Array.from({ length: 20 }, (_, i) => `${i} `));
+});
+
+describe("an encoder that can't be started", () => {
+  it("is tried again with the backoff, and records nothing by halves", async () => {
+    voice.cannotSpawn = true;
+    const { receiver } = attach();
+    for (let ms = 0; ms < 2_000; ms += 20) {
+      receiver.speak("alice", packet("a"));
+      await settle(2);
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    // At 0, 0, 0.5 and 1.5 seconds.
+    expect(voice.spawns).toBe(4);
+    expect(worker.registerAudioSegment).not.toHaveBeenCalled();
+    expect(clipFiles.writeSidecar).not.toHaveBeenCalled();
+    expect(receiver.subscriptions.size).toBe(0);
+
+    voice.cannotSpawn = false;
+    await vi.advanceTimersByTimeAsync(1_500);
+    receiver.speak("alice", packet("back"));
+    receiver.fallSilent("alice");
+    await settle();
+    expect(voice.encoders.map(clipAudio)).toEqual(["back"]);
+  });
+
+  it("leaves a long clip going, and splits it later", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("one "));
+    await settle();
+    voice.cannotSpawn = true;
+    await vi.advanceTimersByTimeAsync(SPLIT_ANYWAY_MS);
+    receiver.speak("alice", packet("two "));
+    await settle();
+    expect(voice.spawns).toBe(2);
+    expect(voice.encoders[0].inputEnded).toBe(false);
+
+    voice.cannotSpawn = false;
+    await vi.advanceTimersByTimeAsync(SPLIT_RETRY_MS);
+    receiver.speak("alice", packet("three"));
+    receiver.fallSilent("alice");
+    await settle();
+    expect(voice.encoders.map(clipAudio)).toEqual(["one two ", "three"]);
   });
 });
 

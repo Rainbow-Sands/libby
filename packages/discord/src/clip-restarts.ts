@@ -1,14 +1,22 @@
-// When to start a speaker's next clip after one failed. Waits before each new
-// clip after a failure; the last one repeats. The first is none, since one
-// failure is usually a fluke. The rest keep a lasting problem, such as a full
-// disk, from starting an ffmpeg for every packet.
-export const RESTART_DELAYS_MS: readonly number[] = [0, 500, 1_000, 2_000, 5_000, 15_000];
+// When to start a speaker's next clip after one failed. After an encoder
+// failure, waits before each new clip; the last one repeats. The first is none,
+// since one failure is usually a fluke. The rest keep a lasting problem, such
+// as a full disk, from starting an ffmpeg for every packet.
+export const RESTART_DELAYS_MS: readonly number[] = [0, 500, 1_000, 2_000, 5_000];
 // A clip that recorded this long before failing worked, so its failure counts
 // as the first again.
-export const HEALTHY_CLIP_MS = 30_000;
+export const HEALTHY_CLIP_MS = 3_000;
+// A receive stream fails on a single bad packet and says nothing about the
+// encoder, so it never waits long: this only keeps a run of bad packets from
+// starting an ffmpeg for each.
+export const STREAM_CLIP_INTERVAL_MS = 500;
+
+export type ClipFailure = "encoder failed" | "stream failed";
 
 interface Speaker {
+  // Encoder failures in a row.
   failures: number;
+  streamFailedAt: number;
   // No clip starts before this time.
   retryAt: number;
   timer?: ReturnType<typeof setTimeout>;
@@ -25,11 +33,19 @@ export class ClipRestarts {
     this.resume = resume;
   }
 
-  failed(userId: string, clipMs: number): void {
+  failed(userId: string, failure: ClipFailure, clipMs: number): void {
     const speaker = this.speakers.get(userId);
-    const failures = clipMs >= HEALTHY_CLIP_MS ? 1 : (speaker?.failures ?? 0) + 1;
-    const delay = RESTART_DELAYS_MS[Math.min(failures, RESTART_DELAYS_MS.length) - 1]!;
-    this.speakers.set(userId, { ...speaker, failures, retryAt: Date.now() + delay });
+    let failures = clipMs >= HEALTHY_CLIP_MS ? 0 : (speaker?.failures ?? 0);
+    let streamFailedAt = speaker?.streamFailedAt ?? -Infinity;
+    let retryAt: number;
+    if (failure === "encoder failed") {
+      failures++;
+      retryAt = Date.now() + RESTART_DELAYS_MS[Math.min(failures, RESTART_DELAYS_MS.length) - 1]!;
+    } else {
+      retryAt = streamFailedAt + STREAM_CLIP_INTERVAL_MS;
+      streamFailedAt = Date.now();
+    }
+    this.speakers.set(userId, { ...speaker, failures, streamFailedAt, retryAt });
   }
 
   succeeded(userId: string): void {

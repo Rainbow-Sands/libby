@@ -167,13 +167,17 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   it wrote is saved), so one stuck clip can't keep the bot in voice.
 - A clip whose encoder or receive stream fails is saved with whatever it has,
   and only discarded when it holds no usable audio. If its speaker is still
-  talking they get a new clip at once, since Discord sends no "start" until
-  they pause. Repeated failures wait up to 15s between clips
-  (`clip-restarts.ts`), so a full disk doesn't start an ffmpeg per packet.
+  talking, their next packet starts a new clip (`resumeSpeaker`), since
+  Discord sends no "start" until they pause. The clip is never opened before
+  that packet: its timestamp would be wrong, and it would stay open if they
+  had finished. Repeated encoder failures, a failed start included, wait up to
+  5s between clips (`clip-restarts.ts`), so a full disk doesn't start an ffmpeg
+  per packet. A stream fails on one bad packet, so that waits at most 0.5s.
 - Someone who keeps talking gets a new clip at their first pause (over 100ms)
   after 5 minutes, or after 10 minutes without one. The old clip hands its
   receive stream to the new one synchronously (`handOver`), so every packet
-  lands in exactly one of them.
+  lands in exactly one of them. The new encoder starts first; if it can't, the
+  old clip goes on and the split is tried again 30s later.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
   (about 15s). If they still fail, the bot leaves voice anyway and the
   session's row stays `recording`/`closing` for startup recovery; `/start`

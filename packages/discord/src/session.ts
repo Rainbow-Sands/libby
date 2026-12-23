@@ -15,9 +15,9 @@ import {
 import { createSessionEnder } from "./session-end.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
 import { startRecordingHeartbeat } from "./recording-heartbeat.ts";
-import { ClipRestarts } from "./clip-restarts.ts";
+import { ClipRestarts, type ClipFailure } from "./clip-restarts.ts";
 import { finishActiveActivations, type FinalizableActivation } from "./session-shutdown.ts";
-import { CHANNELS, SAMPLE_RATE, spawnClipEncoder } from "./clip-encoder.ts";
+import { CHANNELS, SAMPLE_RATE, spawnClipEncoder, type ClipEncoder } from "./clip-encoder.ts";
 import { OpusGapFiller } from "./gap-filler.ts";
 import {
   joinRecordingVoiceChannel,
@@ -52,6 +52,9 @@ const CLIP_END_SILENCE_MS = 2000;
 // one bad clip can lose, and lets long speeches be transcribed as they go.
 export const SPLIT_AT_PAUSE_MS = 5 * 60_000;
 export const SPLIT_ANYWAY_MS = 10 * 60_000;
+// When the new clip's encoder can't start, the old clip goes on this long
+// before another try.
+export const SPLIT_RETRY_MS = 30_000;
 // One 20ms frame of silence, substituted for a packet the decoder couldn't
 // parse so a single bad packet doesn't leave an audible gap or resync issue.
 const SILENT_FRAME = Buffer.alloc(FRAME_SIZE * CHANNELS * 2);
@@ -59,32 +62,34 @@ interface ActiveActivation extends Required<FinalizableActivation> {
   // Settles once the clip stops receiving audio, before it is finalized.
   listening: Promise<void>;
   completed: Promise<void>;
-  startedAtMs: number;
+  // When a pause is a good place to split it.
+  splitAtMs: number;
+  // Whether it can still be handed over: false once the clip is ending.
+  receiving: () => boolean;
   // Ends the clip but keeps its receive stream open, for the speaker's next
-  // clip to take over. Null when the clip is already ending.
-  handOver: () => AudioReceiveStream | null;
+  // clip to take over.
+  handOver: () => AudioReceiveStream;
+}
+
+function subscribe(connection: RecordingVoiceConnection, userId: string): AudioReceiveStream {
+  return connection.receiver.subscribe(userId, {
+    end: { behavior: EndBehaviorType.AfterSilence, duration: CLIP_END_SILENCE_MS },
+  });
 }
 
 function startActivation(
   sessionDir: string,
   ref: SegmentRef,
-  connection: RecordingVoiceConnection,
+  ffmpegProcess: ClipEncoder,
+  audioStream: AudioReceiveStream,
   onDone: (endedAt: string) => Promise<void>,
   onDiscard: (reason: string) => Promise<void>,
-  // Called once the clip is encoded, or as soon as its encoder or receive
+  // Called once the clip is encoded, and as soon as its encoder or receive
   // stream fails, before it stops listening.
-  onOutcome: (outcome: "encoded" | "failed") => void,
-  // The stream handed over by the speaker's previous clip, if it was split.
-  handedOver?: AudioReceiveStream,
+  onOutcome: (outcome: "encoded" | ClipFailure) => void,
 ): ActiveActivation {
-  const startedAtMs = Date.now();
   const outputPath = path.join(sessionDir, ref.audioFile);
 
-  const audioStream =
-    handedOver ??
-    connection.receiver.subscribe(ref.userId, {
-      end: { behavior: EndBehaviorType.AfterSilence, duration: CLIP_END_SILENCE_MS },
-    });
   // The receiver drops this user's subscription when the stream closes, so a
   // new activation can subscribe from then on.
   let resolveListening!: () => void;
@@ -93,16 +98,12 @@ function startActivation(
   // Whisper's in-clip timestamps place each utterance correctly.
   const gapFiller = new OpusGapFiller();
 
-  const ffmpegProcess = spawnClipEncoder(outputPath, `${ref.userId}, ${ref.segmentId}`);
-
-  ffmpegProcess.on("error", (err) => console.error(`ffmpeg error (${ref.userId}):`, err));
-
   let finishing = false;
   let failed = false;
-  const fail = () => {
+  const fail = (failure: ClipFailure) => {
     if (failed) return;
     failed = true;
-    onOutcome("failed");
+    onOutcome(failure);
   };
   // When the speaker's audio stopped, kept so a lost clip's length is known.
   let endedAt: string | undefined;
@@ -190,9 +191,9 @@ function startActivation(
     return completed;
   };
 
+  const receiving = () => !finishing && !audioStream.destroyed && !audioStream.readableEnded;
   // Synchronous, so no packet arrives between this clip and the next.
-  const handOver = (): AudioReceiveStream | null => {
-    if (finishing || audioStream.destroyed || audioStream.readableEnded) return null;
+  const handOver = (): AudioReceiveStream => {
     audioStream.off("error", onStreamError);
     audioStream.off("end", onStreamEnd);
     audioStream.off("close", onStreamClose);
@@ -205,7 +206,7 @@ function startActivation(
   // activation (unlike a per-packet decode error) — finalize the clip.
   const onStreamError = (err: Error) => {
     console.error(`audio stream error (${ref.userId}):`, err);
-    fail();
+    fail("stream failed");
     void finish();
   };
   const onStreamEnd = () => {
@@ -237,13 +238,11 @@ function startActivation(
     // records nothing more. ffmpeg writes a clip out as it goes, so what came
     // before is as good as any other clip.
     if (code !== 0 || !stdinEnded) {
-      fail();
-      console.error(
-        `[session] encoder of segment ${ref.segmentId} failed (${signal ?? code}), keeping what it wrote`,
-      );
+      fail("encoder failed");
+      console.error(`[session] encoder of segment ${ref.segmentId} failed (${signal ?? code})`);
       void finish();
       opusDecoder.destroy();
-    } else if (!failed) {
+    } else {
       onOutcome("encoded");
     }
     try {
@@ -271,7 +270,8 @@ function startActivation(
     completed,
     finish,
     abort,
-    startedAtMs,
+    splitAtMs: Date.now() + SPLIT_AT_PAUSE_MS,
+    receiving,
     handOver,
   };
 }
@@ -305,6 +305,9 @@ export function attachRecordingSession(
   // not finished uploading yet.
   const listening = new Map<string, ActiveActivation>();
   const activeActivations = new Set<ActiveActivation>();
+  // Open receive streams of speakers whose clip failed, whose next packet
+  // starts a new one.
+  const awaitingPacket = new Map<string, AudioReceiveStream>();
   // Segments whose clip is still being recorded, encoded or uploaded, and
   // the uploads in progress.
   const pendingSegments = new Set<string>();
@@ -322,6 +325,7 @@ export function attachRecordingSession(
     stopSupervising();
     stopHeartbeat();
     restarts.stop();
+    for (const stream of awaitingPacket.values()) stream.destroy();
     connection.receiver.speaking.off("start", speakingStartHandler);
     // Nothing said from now on is recorded, however long the database takes
     // to close the session. What was already said is kept.
@@ -383,7 +387,7 @@ export function attachRecordingSession(
     suspending ??= (async () => {
       stopListening();
       await Promise.allSettled(registrations);
-      // Without abort, which kills ffmpeg and discards the clip: a clip still
+      // Without abort, which kills ffmpeg and cuts the clip short: a clip still
       // finishing when the process exits stays on disk for recovery.
       await finishActiveActivations(
         [...activeActivations].map(({ finish }) => ({ finish })),
@@ -436,7 +440,7 @@ export function attachRecordingSession(
     const current = listening.get(userId);
     if (current) {
       // They paused for a moment, a good place to split a long clip.
-      if (Date.now() - current.startedAtMs >= SPLIT_AT_PAUSE_MS) splitClip(userId, current);
+      if (Date.now() >= current.splitAtMs) splitClip(userId, current);
       return;
     }
     // Bots (music bots and the like) are not players. A member missing from
@@ -447,20 +451,78 @@ export function attachRecordingSession(
   };
 
   // Records someone whose clip failed while they were talking: Discord won't
-  // say they "start" speaking until they pause. If they have, it will.
+  // say they "start" speaking until they pause. If they have, it will. The new
+  // clip waits for their next packet, so it is dated by when they speak, and
+  // none is left open when they had just finished.
   const resumeSpeaker = (userId: string) => {
-    if (connection.receiver.speaking.users.has(userId)) speakingStartHandler(userId);
+    if (stopping || listening.has(userId) || awaitingPacket.has(userId)) return;
+    if (!connection.receiver.speaking.users.has(userId) || restarts.mustWait(userId)) return;
+    const stream = subscribe(connection, userId);
+    awaitingPacket.set(userId, stream);
+    stream.once("readable", () => {
+      if (awaitingPacket.get(userId) !== stream) return;
+      speakingStartHandler(userId);
+      // Not taken by a clip: don't hold on to what they say.
+      if (awaitingPacket.get(userId) === stream) stream.destroy();
+    });
+    stream.on("error", (err) => {
+      // Once a clip has the stream, it reports this.
+      if (awaitingPacket.get(userId) !== stream) return;
+      console.error(`audio stream error (${userId}):`, err);
+    });
+    stream.once("close", () => {
+      if (awaitingPacket.get(userId) !== stream) return;
+      awaitingPacket.delete(userId);
+      resumeSpeaker(userId);
+    });
   };
   const restarts = new ClipRestarts(resumeSpeaker);
 
-  const splitClip = (userId: string, activation: ActiveActivation) => {
-    if (stopping) return;
-    const stream = activation.handOver();
-    if (stream) startClip(userId, stream);
+  const startEncoder = (userId: string, segmentId: string): ClipEncoder | null => {
+    try {
+      return spawnClipEncoder(
+        path.join(sessionDir, `clips/${segmentId}.ogg`),
+        `${userId}, ${segmentId}`,
+      );
+    } catch (error) {
+      console.error(`[session] could not start an encoder (${userId}):`, error);
+      return null;
+    }
   };
 
-  const startClip = (userId: string, handedOver?: AudioReceiveStream) => {
+  const splitClip = (userId: string, activation: ActiveActivation) => {
+    if (stopping || !activation.receiving()) return;
     const segmentId = randomUUID();
+    // Before the old clip ends, which goes on if there is no new one.
+    const encoder = startEncoder(userId, segmentId);
+    if (!encoder) {
+      activation.splitAtMs = Date.now() + SPLIT_RETRY_MS;
+      return;
+    }
+    recordClip(userId, segmentId, encoder, activation.handOver());
+  };
+
+  const startClip = (userId: string) => {
+    const segmentId = randomUUID();
+    const encoder = startEncoder(userId, segmentId);
+    const awaiting = awaitingPacket.get(userId);
+    if (!encoder) {
+      restarts.failed(userId, "encoder failed", 0);
+      // Closing the stream resumes them.
+      if (awaiting) awaiting.destroy();
+      else resumeSpeaker(userId);
+      return;
+    }
+    awaitingPacket.delete(userId);
+    recordClip(userId, segmentId, encoder, awaiting ?? subscribe(connection, userId));
+  };
+
+  const recordClip = (
+    userId: string,
+    segmentId: string,
+    encoder: ClipEncoder,
+    stream: AudioReceiveStream,
+  ) => {
     segmentCounter++;
     // Resolve a readable label for the transcript. Use the account username so it
     // matches the username stored for campaign members; fall back to the id.
@@ -500,7 +562,8 @@ export function attachRecordingSession(
     const activation = startActivation(
       sessionDir,
       ref,
-      connection,
+      encoder,
+      stream,
       async (endedAt) => {
         const registration = await registered;
         if (registration !== "registered") {
@@ -525,9 +588,8 @@ export function attachRecordingSession(
       (outcome) => {
         if (outcome === "encoded") return restarts.succeeded(userId);
         failed = true;
-        restarts.failed(userId, Date.now() - startedAtMs);
+        restarts.failed(userId, outcome, Date.now() - startedAtMs);
       },
-      handedOver,
     );
     listening.set(userId, activation);
     activeActivations.add(activation);
@@ -535,9 +597,14 @@ export function attachRecordingSession(
     void activation.completed.finally(() => pendingSegments.delete(segmentId));
     // During a pause, leave it to their next "start", so the new clip is dated
     // by when they speak.
-    const splitTimer = setTimeout(() => {
-      if (connection.receiver.speaking.users.has(userId)) splitClip(userId, activation);
-    }, SPLIT_ANYWAY_MS);
+    let splitTimer: ReturnType<typeof setTimeout>;
+    const splitAfter = (ms: number) => {
+      splitTimer = setTimeout(() => {
+        splitAfter(SPLIT_RETRY_MS);
+        if (connection.receiver.speaking.users.has(userId)) splitClip(userId, activation);
+      }, ms);
+    };
+    splitAfter(SPLIT_ANYWAY_MS);
     void activation.listening.finally(() => {
       clearTimeout(splitTimer);
       if (listening.get(userId) !== activation) return;
