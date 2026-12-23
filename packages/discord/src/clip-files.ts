@@ -212,6 +212,35 @@ async function registerBatch(
   }
 }
 
+export interface Speakers {
+  userIds: Set<string>;
+  // False when a sidecar can't be read, so someone may be missing.
+  complete: boolean;
+}
+
+// Everyone who has a clip in the session from before then, registered or not.
+export async function listSpeakers(
+  sessionId: string,
+  sessionDir: string,
+  before: Date,
+): Promise<Speakers> {
+  const userIds = new Set<string>();
+  let complete = true;
+  const add = (clip: { timestamp: string; userId?: string | null }) => {
+    if (clip.userId && new Date(clip.timestamp) < before) userIds.add(clip.userId);
+  };
+  // The files first: one registered meanwhile is then in the database.
+  for (const file of await listClips(sessionDir)) {
+    const { name: segmentId, ext } = path.parse(file);
+    if (ext !== SIDECAR_EXTENSION) continue;
+    const sidecar = await readSidecar(sessionDir, segmentId);
+    if (typeof sidecar !== "string") add(sidecar);
+    else if (sidecar !== "missing") complete = false;
+  }
+  for (const segment of await getAudioSegmentsForRecovery(sessionId)) add(segment);
+  return { userIds, complete };
+}
+
 // The audio goes first: a clip without a sidecar is one nobody may delete.
 export async function removeClip(sessionDir: string, segmentId: string): Promise<void> {
   const clip = path.join(sessionDir, "clips", `${segmentId}.ogg`);

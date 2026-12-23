@@ -52,6 +52,9 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
 vi.mock("./recording-notice.ts", () => ({ closeRecordingNotice: vi.fn(async () => {}) }));
 vi.mock("./clip-files.ts", () => ({
   hasMeaningfulAudio: () => true,
+  writeSidecar: vi.fn(),
+  sidecarPath: (clipPath: string) => `${clipPath}.json`,
+  removeClip: vi.fn(async () => {}),
   saveUnsavedClips: vi.fn(async () => 0),
   removeSavedClips: vi.fn(async () => {}),
 }));
@@ -223,6 +226,8 @@ describe("a gateway drop that starts a new session", () => {
       worker.registerAudioSegment.mock.calls.find(([, , ref]) => ref.userId === id)![2].segmentId;
     const saved = () => worker.completeAudioSegment.mock.calls.map(([, , , ref]) => ref.segmentId);
     speak(ALICE);
+    connection()!.receiver.subscriptions.get(ALICE)!.destroy();
+    await until(() => expect(saved()).toEqual([clipOf(ALICE)]));
     gateway.down = true;
     await newSession(() => {
       voiceDown();
@@ -234,7 +239,7 @@ describe("a gateway drop that starts a new session", () => {
     });
     await ended();
     expect(saved()).toEqual([clipOf(ALICE)]);
-    expect(worker.removeAudioSegments).toHaveBeenCalledExactlyOnceWith(
+    expect(worker.removeAudioSegments).toHaveBeenCalledWith(
       "s1",
       [clipOf(MALLORY)],
       expect.any(String),

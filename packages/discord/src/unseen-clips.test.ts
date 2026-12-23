@@ -21,7 +21,8 @@ describe("trackUnseenClips", () => {
   it("names the clips a stranger began since the gateway was lost, and nobody else's", () => {
     const { clips } = track();
     clips.gatewayLost();
-    clips.add("a", "alice");
+    clips.add("a", "alice")();
+    pass(SECOND);
     clips.add("m", "mallory");
     clips.gatewayBack();
     expect(clips.ofStrangers()).toEqual(["m"]);
@@ -81,48 +82,41 @@ describe("trackUnseenClips", () => {
     expect(clips.ofStrangers()).toEqual([]);
   });
 
-  describe("when the session ends with nobody there to check", () => {
-    it("names a stranger's clips", () => {
-      const { clips } = track();
-      const stopped = clips.add("a", "alice");
-      pass(5 * SECOND);
-      stopped(Date.now());
-      pass(MINUTE);
-      clips.add("m", "mallory");
-      pass(10 * SECOND);
-      // Alice was heard shortly before, but not since Mallory was.
+  describe("with someone from the session heard in the same gap", () => {
+    const gap = () => {
+      const { clips, known } = track();
       clips.gatewayLost();
-      clips.gatewayBack();
-      expect(clips.ofStrangersAlone()).toEqual(["m"]);
-    });
+      return { clips, known, say: (id: string, who: string) => clips.add(id, who) };
+    };
 
-    it.each([
-      ["after them", 0, 20 * SECOND],
-      ["in the gap before them", 20 * SECOND, 0],
-    ])("names none if someone from the session was heard %s", (_when, before, after) => {
-      const { clips } = track();
-      clips.gatewayLost();
-      if (before) clips.add("a", "alice")(Date.now());
-      pass(before);
-      clips.add("g", "guest")(Date.now());
-      pass(after);
-      if (after) clips.add("a", "alice")(Date.now());
+    it("keeps a stranger's clip that began before theirs had ended", () => {
+      const { clips, say } = gap();
+      const alice = say("a", "alice");
       pass(MINUTE);
-      clips.gatewayBack();
-      expect(clips.ofStrangersAlone()).toEqual([]);
-      expect(clips.ofStrangers()).toEqual(["g"]);
-    });
-
-    it("names none if someone from the session was still talking", () => {
-      const { clips } = track();
-      const stopped = clips.add("a", "alice");
-      pass(5 * MINUTE);
-      clips.add("g", "guest");
+      say("during", "guest")();
+      pass(MINUTE);
+      alice();
       pass(SECOND);
-      stopped(Date.now());
-      clips.gatewayLost();
-      clips.gatewayBack();
-      expect(clips.ofStrangersAlone()).toEqual([]);
+      say("after", "guest")();
+      expect(clips.ofStrangers()).toEqual(["after"]);
+    });
+
+    it("keeps one from before they were heard at all", () => {
+      const { clips, say } = gap();
+      say("before", "guest")();
+      pass(MINUTE);
+      say("a", "alice")();
+      pass(SECOND);
+      say("after", "mallory")();
+      expect(clips.ofStrangers()).toEqual(["after"]);
+    });
+
+    it("keeps all while one of them is still talking", () => {
+      const { clips, say } = gap();
+      say("a", "alice");
+      pass(5 * MINUTE);
+      say("g", "guest");
+      expect(clips.ofStrangers()).toEqual([]);
     });
   });
 
@@ -130,6 +124,5 @@ describe("trackUnseenClips", () => {
     const { clips } = track();
     clips.add("m", "mallory");
     expect(clips.ofStrangers()).toEqual([]);
-    expect(clips.ofStrangersAlone()).toEqual([]);
   });
 });

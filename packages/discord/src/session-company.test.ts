@@ -48,6 +48,14 @@ describe("trackSessionCompany", () => {
     expect(company.who()).toBe("known");
   });
 
+  it("counts people it is told about who aren't there", () => {
+    const { company, set } = setup({ "voice-1": ["alice"] });
+    company.meet(["bob"]);
+    expect(company.knows("bob")).toBe(true);
+    set("voice-1", ["bob"]);
+    expect(company.who()).toBe("known");
+  });
+
   it("does not count bots, in the channel or in the session", () => {
     const { company, set } = setup({ "voice-1": ["alice", "bot-music"] });
     set("voice-1", ["bot-music", "bot-libby"]);

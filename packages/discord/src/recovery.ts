@@ -118,6 +118,7 @@ async function recoverSession(
       session.campaignId,
       segmentCount,
       session.startedAt,
+      true,
     );
   } catch (error) {
     console.error(`[recovery] could not resume session ${session.id}, ending it:`, error);

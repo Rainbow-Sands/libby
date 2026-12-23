@@ -200,6 +200,7 @@ describe("recoverSessions", () => {
       "campaign-1",
       42,
       new Date("2026-01-01T00:00:00.000Z"),
+      true,
     );
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
     expect(worker.finishSessionShutdown).not.toHaveBeenCalled();

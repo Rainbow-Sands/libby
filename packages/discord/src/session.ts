@@ -36,6 +36,7 @@ import { trackUnseenClips } from "./unseen-clips.ts";
 import { trackSessionCompany } from "./session-company.ts";
 import {
   hasMeaningfulAudio,
+  listSpeakers,
   removeClip,
   removeSavedClips,
   saveUnsavedClips,
@@ -296,7 +297,11 @@ export function attachRecordingSession(
   campaignId: string,
   initialSegmentCount = 0,
   startedAt = new Date(),
+  // Whether the session goes on after a restart, and may have people who aren't
+  // in the channel now.
+  resumed = false,
 ): void {
+  const attachedAt = new Date();
   mkdirSync(path.join(sessionDir, "clips"), { recursive: true });
 
   const connection = joinRecordingVoiceChannel(
@@ -339,8 +344,12 @@ export function attachRecordingSession(
     await removeAudioSegments(sessionId, ids, "Recorded someone from outside the session");
   };
 
-  const startRemoving = (segmentIds: string[]) => {
-    for (const id of segmentIds) removed.add(id);
+  const startRemoving = () => {
+    if (!knowsEveryone) {
+      console.error("[session] kept all clips: not sure who was there before the restart");
+      return;
+    }
+    for (const id of unseen.ofStrangers()) removed.add(id);
     removeStrangersClips().catch((err: unknown) =>
       console.error("[session] could not remove strangers' clips yet:", err),
     );
@@ -459,7 +468,7 @@ export function attachRecordingSession(
     },
     onEmpty: () => {
       console.log("[session] voice channel empty, auto-ending");
-      startRemoving(unseen.ofStrangersAlone());
+      startRemoving();
       endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
     },
   });
@@ -472,6 +481,10 @@ export function attachRecordingSession(
     end: endSession,
     suspend: suspendSession,
   });
+
+  // Bots (music bots and the like) are not players. A member missing from
+  // the cache is recorded, since we can't tell.
+  const isBot = (userId: string) => voiceChannel.guild.members.cache.get(userId)?.user.bot === true;
 
   // The receiver emits "start" while handling the user's first packet, before
   // it hands that packet to subscribers, so subscribing here synchronously
@@ -487,10 +500,7 @@ export function attachRecordingSession(
       if (Date.now() >= current.splitAtMs) splitClip(userId, current);
       return;
     }
-    // Bots (music bots and the like) are not players. A member missing from
-    // the cache is recorded, since we can't tell.
-    if (voiceChannel.guild.members.cache.get(userId)?.user.bot) return;
-    if (restarts.mustWait(userId)) return;
+    if (isBot(userId) || restarts.mustWait(userId)) return;
     startClip(userId);
   };
 
@@ -500,7 +510,7 @@ export function attachRecordingSession(
   // none is left open when they had just finished.
   const resumeSpeaker = (userId: string) => {
     if (stopping || !voice.mayRecord()) return;
-    if (listening.has(userId) || awaitingPacket.has(userId)) return;
+    if (isBot(userId) || listening.has(userId) || awaitingPacket.has(userId)) return;
     if (!connection.receiver.speaking.users.has(userId) || restarts.mustWait(userId)) return;
     const stream = subscribe(connection, userId);
     awaitingPacket.set(userId, stream);
@@ -708,17 +718,6 @@ export function attachRecordingSession(
     endSession().catch((err: unknown) => console.error("[session] closed-session end error:", err));
   };
 
-  // Tells Postgres the recording is alive while the bot is in voice or has
-  // not been away from it for long, so a long session is never taken for a
-  // lost one (stalledRecordingSql). A session closed elsewhere meanwhile is
-  // ended here too.
-  const heartbeat = startRecordingHeartbeat({
-    label: `${guildId}:${sessionId}`,
-    inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
-    beat: () => recordRecordingHeartbeat(sessionId, runId),
-    onSessionGone: endClosedSession,
-  });
-
   const company = trackSessionCompany(client, guildId, {
     channelId: () => channelWatch.channelId,
     recording: () => connection.state.status === VoiceConnectionStatus.Ready && voice.mayRecord(),
@@ -727,6 +726,40 @@ export function attachRecordingSession(
   });
 
   const unseen = trackUnseenClips(company.knows);
+
+  // Whoever spoke before a restart is part of the session too, though they may
+  // be away now. Tried again until the database answers. Never rejects.
+  let knowsEveryone = !resumed;
+  let meeting: Promise<void> | null = null;
+  const meetEarlierSpeakers = async (): Promise<void> => {
+    if (!resumed) return;
+    meeting ??= listSpeakers(sessionId, sessionDir, attachedAt).then(
+      ({ userIds, complete }) => {
+        company.meet(userIds);
+        knowsEveryone = complete;
+      },
+      (error: unknown) => {
+        meeting = null;
+        console.error("[session] could not look up who spoke before the restart yet:", error);
+      },
+    );
+    await meeting;
+  };
+  void meetEarlierSpeakers();
+
+  // Tells Postgres the recording is alive while the bot is in voice or has
+  // not been away from it for long, so a long session is never taken for a
+  // lost one (stalledRecordingSql). A session closed elsewhere meanwhile is
+  // ended here too.
+  const heartbeat = startRecordingHeartbeat({
+    label: `${guildId}:${sessionId}`,
+    inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
+    beat: () => {
+      void meetEarlierSpeakers();
+      return recordRecordingHeartbeat(sessionId, runId);
+    },
+    onSessionGone: endClosedSession,
+  });
 
   // Started last: a connection that is already gone ends the session at once.
   const voice = superviseVoiceConnection(connection, `${guildId}:${sessionId}`, {
@@ -743,7 +776,11 @@ export function attachRecordingSession(
         ? { lost: DENIED_REASON }
         : { channelId: target.id };
     },
-    stillOpen: () => isRecordingOpen(sessionId, runId),
+    stillOpen: async () => {
+      // Asked before anyone there is taken for a stranger.
+      await meetEarlierSpeakers();
+      return isRecordingOpen(sessionId, runId);
+    },
     onClosed: endClosedSession,
     company: company.who,
     onResumed: () => {
@@ -754,9 +791,7 @@ export function attachRecordingSession(
       for (const userId of connection.receiver.speaking.users.keys()) resumeSpeaker(userId);
     },
     onLost: (reason) => {
-      if (reason === STRANGERS_REASON) {
-        startRemoving(unseen.ofStrangers());
-      }
+      if (reason === STRANGERS_REASON) startRemoving();
       void postUntilSent(
         `the end of ${sessionId}`,
         () => postToSessionChannel(voiceLostNotice(reason)),

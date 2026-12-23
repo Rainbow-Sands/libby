@@ -527,9 +527,10 @@ export async function markSegmentDiscarded(
 
 // Discards clips that should not have been recorded, saved and transcribed
 // ones too, and lists their audio in orphaned_objects. Returns its object keys.
-// The clips are locked without a run, in a transaction of their own, so this
-// can't deadlock with markSegmentReady (run, then clip) or a transcription
-// completing (clip, then run); the barrier is looked at after.
+// Each clip has a transaction of its own that locks nothing else, so this can't
+// deadlock with a transaction holding several clips, nor with markSegmentReady
+// (run, then clip) or a transcription completing (clip, then run). The barrier
+// is looked at after. Safe to repeat, which finishes one that was cut short.
 export async function removeRecordedSegments(
   sessionId: string,
   segmentIds: readonly string[],
@@ -537,38 +538,37 @@ export async function removeRecordedSegments(
 ): Promise<string[]> {
   if (!segmentIds.length) return [];
   await startJobQueue();
-  const rows = await db.transaction(async (tx) => {
-    const gone = await tx
-      .update(sessionSegments)
-      .set({
-        audioStatus: "discarded",
-        transcriptionStatus: null,
-        transcriptionJobId: null,
-        transcript: null,
-        transcribedAt: null,
-        error: reason,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(sessionSegments.sessionId, sessionId),
-          inArray(sessionSegments.segmentId, [...segmentIds]),
-        ),
-      )
-      .returning({
-        objectKey: sessionSegments.audioObjectKey,
-        runId: sessionSegments.transcriptionRunId,
-      });
-    await listOrphanedAudioObjects(
-      gone.map((row) => row.objectKey),
-      tx,
-    );
-    return gone;
-  });
+  const objectKeys: string[] = [];
+  const runIds = new Set<string>();
+  for (const segmentId of segmentIds) {
+    await db.transaction(async (tx) => {
+      const [gone] = await tx
+        .update(sessionSegments)
+        .set({
+          audioStatus: "discarded",
+          transcriptionStatus: null,
+          transcriptionJobId: null,
+          transcript: null,
+          transcribedAt: null,
+          error: reason,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, segmentId)),
+        )
+        .returning({
+          objectKey: sessionSegments.audioObjectKey,
+          runId: sessionSegments.transcriptionRunId,
+        });
+      if (!gone) return;
+      await listOrphanedAudioObjects([gone.objectKey], tx);
+      objectKeys.push(gone.objectKey);
+      if (gone.runId) runIds.add(gone.runId);
+    });
+  }
   // One of them may have been the last clip a run awaited.
-  const runIds = new Set(rows.flatMap((row) => row.runId ?? []));
   for (const runId of runIds) await claimAggregationIfReady(runId);
-  return rows.map((row) => row.objectKey);
+  return objectKeys;
 }
 
 // The bot's sign of life for a recording it holds and is in voice for,

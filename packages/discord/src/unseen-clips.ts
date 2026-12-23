@@ -6,13 +6,13 @@ interface Clip {
   segmentId: string;
   userId: string;
   startedAt: number;
-  // When the speaker stopped, null while they talk.
+  // Null while it is being recorded.
   endedAt: number | null;
 }
 
 export interface UnseenClips {
-  // A clip has begun. Returns what to call once its speaker has stopped.
-  add: (segmentId: string, userId: string) => (stoppedAt: number) => void;
+  // A clip has begun. Returns what to call once it has ended.
+  add: (segmentId: string, userId: string) => () => void;
   // Discord stopped telling the bot who comes and goes.
   gatewayLost: (at?: number) => void;
   // The bot has been told who is in voice now.
@@ -20,12 +20,9 @@ export interface UnseenClips {
   // Someone from the session is there, and so everyone there is part of it.
   confirmed: () => void;
   // The clips, begun since the gateway was lost, of people the session never
-  // met.
+  // met, except those that began before the last of the session's people was
+  // done talking: a newcomer heard along with the group was probably part of it.
   ofStrangers: () => string[];
-  // The same, for a session that ends before anyone could be checked: none if
-  // someone from the session was heard too, since a newcomer was then probably
-  // talking with the group.
-  ofStrangersAlone: () => string[];
 }
 
 /**
@@ -39,12 +36,6 @@ export function trackUnseenClips(knows: (userId: string) => boolean): UnseenClip
   let lostAt: number | null = null;
   let backAt: number | null = null;
 
-  const strangersClips = (): Clip[] => {
-    if (lostAt === null) return [];
-    const since = lostAt - NOTICED_LATE_MS;
-    return clips.filter((clip) => clip.startedAt >= since && !knows(clip.userId));
-  };
-
   return {
     add: (segmentId, userId) => {
       const now = Date.now();
@@ -54,7 +45,7 @@ export function trackUnseenClips(knows: (userId: string) => boolean): UnseenClip
       if (lostAt === null) clips = clips.filter((c) => now - (c.endedAt ?? now) <= NOTICED_LATE_MS);
       const clip: Clip = { segmentId, userId, startedAt: now, endedAt: null };
       clips.push(clip);
-      return (stoppedAt) => (clip.endedAt = Math.max(clip.startedAt, stoppedAt));
+      return () => (clip.endedAt = Date.now());
     },
     gatewayLost: (at = Date.now()) => {
       lostAt ??= at;
@@ -69,16 +60,15 @@ export function trackUnseenClips(knows: (userId: string) => boolean): UnseenClip
       lostAt = backAt = null;
       clips = [];
     },
-    ofStrangers: () => strangersClips().map((clip) => clip.segmentId),
-    ofStrangersAlone: () => {
-      const theirs = strangersClips();
-      // Before the loss was noticed, only being heard after a stranger shows
-      // that the two were there together.
-      const since = Math.min(lostAt ?? 0, ...theirs.map((clip) => clip.startedAt));
-      const together = clips.some(
-        (clip) => knows(clip.userId) && (clip.endedAt ?? Date.now()) >= since,
+    ofStrangers: () => {
+      if (lostAt === null) return [];
+      const since = lostAt - NOTICED_LATE_MS;
+      const lastKnown = Math.max(
+        ...clips.filter((c) => knows(c.userId)).map((c) => c.endedAt ?? Infinity),
       );
-      return together ? [] : theirs.map((clip) => clip.segmentId);
+      return clips
+        .filter((c) => !knows(c.userId) && c.startedAt >= since && c.startedAt > lastKnown)
+        .map((c) => c.segmentId);
     },
   };
 }

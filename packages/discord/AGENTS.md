@@ -230,15 +230,17 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   (`session-company.ts`): it waits outside an empty channel,
   and ends the session if only other people are there. An outage of 6 hours ends
   it too. `mayRecord()` is the gate: ask it before recording anyone. When it
-  lets recording go on, clips start for everyone already talking, since the
-  receiver doesn't announce them again.
+  lets recording go on, everyone already talking gets a clip from their next
+  packet (`resumeSpeaker`), since the receiver doesn't announce them again.
+  Splits and clips that follow a failed one start from timers, so they ask too.
   Voice can come back before the gateway does, and the bot then records
   without seeing who comes. If the check then finds only other people, the clips
   begun since shortly before the loss by people the session never met are
-  removed from disk, Postgres and storage (`unseen-clips.ts`,
-  `removeAudioSegments`); all other clips stay. The same goes for a session
-  that ends on an empty channel before anyone could be checked, unless someone
-  from the session was heard in that gap too. The one
+  removed from disk, with their sidecars, and from Postgres and storage
+  (`unseen-clips.ts`, `removeAudioSegments`); all other clips stay. A clip that
+  began before the last of the session's people was done talking stays too, since
+  a newcomer heard along with the group was probably part of it. The same goes for a
+  session that ends on an empty channel before anyone could be checked. The one
   exception is a bot still listed in the same channel whose voice connection
   never dropped: it carries on without a check or a message. It asks to join that
   channel again so that its place in voice belongs to the new session
@@ -256,7 +258,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   session. A session that ends while the gateway is down can't tell Discord to
   take the bot out of voice, so `leaveForgottenChannels` leaves once the gateway
   is back. The people of the session are kept in memory only, so after a restart
-  they are whoever is in the channel when recovery rejoins.
+  they are whoever is in the channel when recovery rejoins and everyone who has a
+  clip in the session (`listSpeakers`). Until that list could be read, no clip
+  is removed.
   The empty-channel auto-end (`voice-channel-watch.ts`) follows the bot when it
   is moved to another channel. It waits a grace period (2 minutes,
   `EMPTY_CHANNEL_GRACE_SECONDS`) after the last human leaves, posting a notice

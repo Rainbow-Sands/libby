@@ -42,7 +42,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
 
-const { removeSavedClips, saveUnsavedClips, sidecarPath, writeSidecar } =
+const { listSpeakers, removeSavedClips, saveUnsavedClips, sidecarPath, writeSidecar } =
   await import("./clip-files.ts");
 const { createSaveLimit } = await import("./save-limit.ts");
 
@@ -560,5 +560,32 @@ describe("removeSavedClips", () => {
     await removeSavedClips("session-1", sessionDir);
 
     expect(existsSync(ready)).toBe(true);
+  });
+});
+
+describe("listSpeakers", () => {
+  const before = new Date("2026-01-01T00:00:01.000Z");
+
+  it("names everyone with a clip from before then, registered or not", async () => {
+    await writeUnregisteredClip("unregistered");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      { ...segment("saved", "ready"), userId: "user-2" },
+      { ...segment("new", "ready"), userId: "user-3", timestamp: "2026-01-01T00:00:02.000Z" },
+    ]);
+    expect(await listSpeakers("session-1", sessionDir, before)).toEqual({
+      userIds: new Set(["user-1", "user-2"]),
+      complete: true,
+    });
+  });
+
+  it("says when a sidecar can't be read", async () => {
+    const { sidecar } = await writeUnregisteredClip("damaged");
+    await writeFile(sidecar, "{");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([]);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await listSpeakers("session-1", sessionDir, before)).toEqual({
+      userIds: new Set(),
+      complete: false,
+    });
   });
 });
