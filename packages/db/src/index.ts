@@ -379,6 +379,7 @@ export {
   claimCampaignReminder,
   getCampaignReminder,
   getCampaignRemindersForChannel,
+  getClaimedCampaignReminders,
   getDueCampaignReminders,
   getRecapRotation,
   isRecapAssignmentCurrent,

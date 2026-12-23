@@ -137,13 +137,17 @@ command in `commands/registration.test.ts`.
 `/reminder` records the channel it was run in (`campaign_reminders`, one row per
 campaign) and replies with a link to the web app's schedule page, where the DM
 sets the weekly day, time and time zone plus the recap rotation. The scheduler
-claims each occurrence with a conditional update before posting, so overlapping
-polls send it once. One that was claimed but not posted, or whose claim's answer
-was lost, is tried again at every poll until the session starts (in memory, so
-not after a restart); an occurrence that started while the bot was down is
-skipped rather than sent late. Claiming also assigns recap duty, and
-`/skip-recapper` hands it to the next member in line. It names whom it skips, so
-trying it again after an error doesn't skip the next member too.
+claims each occurrence with a conditional update before posting, so of several
+bots one posts it. One that was claimed but not posted, or whose claim's answer was
+lost, is tried again at every poll until the session starts. Discord may have
+taken a try whose answer was lost, so a later try first looks for the reminder in
+the channel's latest messages, and a nonce covers the first minutes. After a
+restart, reminders claimed for a session still ahead are looked for the same way,
+and posted only when the channel shows that they are missing. An occurrence that
+started while the bot was down is skipped rather than sent late. Claiming also
+assigns recap duty, and `/skip-recapper` hands it to the next member in line. It
+names whom it skips, and remembers them until someone was told, so running it
+again after an error doesn't skip the next member too.
 
 ## Asking Libby in Discord
 

@@ -46,7 +46,7 @@ export interface AnnouncePayload {
   content?: string;
   embeds?: APIEmbed[];
   components?: APIActionRowComponent<APIComponentInMessageActionRow>[];
-  allowedMentions?: { parse: never[] };
+  allowedMentions?: { parse: never[]; users?: string[] };
 }
 
 // The parts of a deferred interaction `announce` needs.

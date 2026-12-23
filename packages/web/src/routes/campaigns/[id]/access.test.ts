@@ -227,7 +227,7 @@ const managerGates: Gate[] = [
   },
   {
     name: "schedule: skip the recapper",
-    run: (u) => call(schedule.actions.skip, u),
+    run: (u) => call(schedule.actions.skip, u, { request: () => formRequest({}) }),
     signedOut: 401,
     writes: () => [vi.mocked(db.skipCampaignRecapper)],
   },
@@ -385,6 +385,15 @@ describe("campaign home: Get started", () => {
 });
 
 describe("manager actions", () => {
+  it("skips the recapper the page showed", async () => {
+    const sessionAt = "2026-12-18T22:30:00.000Z";
+    await call(schedule.actions.skip, DM, {
+      request: () => formRequest({ recapper: PLAYER, sessionAt }),
+    });
+    const shown = { recapUserId: PLAYER, recapSessionAt: new Date(sessionAt) };
+    expect(db.skipCampaignRecapper).toHaveBeenCalledWith(CAMPAIGN, expect.any(Date), shown);
+  });
+
   it("saves the DM's changes", async () => {
     await call(settings.actions.details, DM, {
       request: () => formRequest({ name: "  The   Drowned Stacks ", description: "" }),

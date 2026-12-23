@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, lte, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, lte, notInArray, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import type { CampaignReminderSchedule } from "./schedule.ts";
 import { campaignMembers, campaignReminders, campaigns, users } from "./schema.ts";
@@ -74,6 +74,12 @@ export async function getDueCampaignReminders(until: Date): Promise<DueCampaignR
     .where(lte(campaignReminders.nextSessionAt, until))
     .orderBy(asc(campaignReminders.nextSessionAt));
   return rows.map(toReminder).filter((r): r is DueCampaignReminder => r.schedule !== null);
+}
+
+// Reminders claimed for a session that starts after `now`, posted or not.
+export async function getClaimedCampaignReminders(now: Date): Promise<CampaignReminder[]> {
+  const rows = await selectReminders().where(gt(campaignReminders.recapSessionAt, now));
+  return rows.map(toReminder);
 }
 
 export type ClaimedReminder = { claimed: false } | { claimed: true; recapUserId: string | null };
