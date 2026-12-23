@@ -9,16 +9,19 @@ const db = vi.hoisted(() => ({
   LOST_CLIP_MESSAGE: "lost",
   markSegmentReady: vi.fn(),
   markSegmentAudioFailed: vi.fn(),
+  markSegmentDiscarded: vi.fn(),
   removeRecordedSegments: vi.fn(),
   listOrphanedAudioObject: vi.fn(),
   retryWorldUpdate: vi.fn(),
 }));
 const storage = vi.hoisted(() => ({ uploadFile: vi.fn(), deleteObjects: vi.fn() }));
 
-const audio = vi.hoisted(() => ({ truncateClip: vi.fn() }));
+const audio = vi.hoisted(() => ({
+  truncateClip: vi.fn(),
+}));
 
 vi.mock("@rainbot/db", () => db);
-vi.mock("./clip-audio.ts", () => audio);
+vi.mock("./clip-cut.ts", () => audio);
 vi.mock("@rainbot/storage", () => ({
   audioObjectKey: (sessionId: string, segmentId: string, file: string) =>
     `audio/${sessionId}/${segmentId}${path.extname(file).toLowerCase() || ".ogg"}`,
@@ -48,7 +51,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   vi.resetAllMocks();
   db.getRecordingStoppedAt.mockResolvedValue(null);
-  audio.truncateClip.mockResolvedValue(true);
+  audio.truncateClip.mockResolvedValue("cut");
   db.markSegmentReady.mockResolvedValue("queued");
   storage.deleteObjects.mockResolvedValue([]);
   db.markSegmentAudioFailed.mockResolvedValue(undefined);
@@ -74,16 +77,17 @@ async function complete(): Promise<unknown> {
 }
 
 describe("a clip still being recorded when an admin stopped its session", () => {
+  const unusable = () => path.join(dir, "..", "unusable");
   const stop = (time: string) => db.getRecordingStoppedAt.mockResolvedValue(new Date(time));
 
   it("is cut at the stop before anything is uploaded", async () => {
     stop("2026-01-01T00:00:05.000Z");
     audio.truncateClip.mockImplementation(async () => {
       expect(storage.uploadFile).not.toHaveBeenCalled();
-      return true;
+      return "cut";
     });
     expect(await complete()).toBeUndefined();
-    expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 5);
+    expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 5, unusable());
     expect(storage.uploadFile).toHaveBeenCalledOnce();
     const endedAt = "2026-01-01T00:00:05.000Z";
     expect(db.markSegmentReady).toHaveBeenCalledWith("session-1", "run-1", "seg-1", endedAt);
@@ -97,14 +101,32 @@ describe("a clip still being recorded when an admin stopped its session", () => 
   });
 
   it("is left whole when it ended before the stop", async () => {
-    stop("2026-01-01T00:00:12.000Z");
+    stop("2026-01-01T00:00:12.001Z");
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).not.toHaveBeenCalled();
     expect(storage.uploadFile).toHaveBeenCalledOnce();
   });
 
+  it("is cut when its row says it ended at the stop, which is no sign that it was cut", async () => {
+    stop(ref.endedAt);
+    expect(await complete()).toBeUndefined();
+    expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 12, unusable());
+  });
+
+  it("is deleted when nothing before the stop can be read, so nothing said after the stop is kept", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stop("2026-01-01T00:00:05.000Z");
+    audio.truncateClip.mockResolvedValue("unreadable");
+    expect(await complete()).toBeUndefined();
+    expect(audio.truncateClip).toHaveBeenCalledOnce();
+    expect(storage.uploadFile).not.toHaveBeenCalled();
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledWith("session-1", "run-1", "seg-1", "lost");
+    expect(existsSync(clipPath)).toBe(false);
+    expect(console.error).toHaveBeenCalledOnce();
+  });
+
   it.each([
-    ["it can't be cut", () => audio.truncateClip.mockRejectedValue(new Error("ffmpeg failed"))],
+    ["it can't be cut", () => audio.truncateClip.mockRejectedValue(new Error("ENOSPC"))],
     [
       "nobody can say when that was",
       () => db.getRecordingStoppedAt.mockRejectedValue(new Error("database down")),
@@ -118,13 +140,52 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     expect(existsSync(clipPath)).toBe(true);
   });
 
-  it("becomes a gap when nothing came before the stop", async () => {
+  it("is cut and saved by a later pass, once the disk has room again", async () => {
+    stop("2026-01-01T00:00:05.000Z");
+    const again = { retryDelaysMs: [], alreadyFailed: true };
+    const pass = () => completeAudioSegment("session-1", "run-1", clipPath, ref, again);
+    audio.truncateClip.mockRejectedValueOnce(new Error("ENOSPC"));
+    await expect(pass()).rejects.toThrow("ENOSPC");
+    expect(existsSync(clipPath)).toBe(true);
+    expect(storage.uploadFile).not.toHaveBeenCalled();
+
+    audio.truncateClip.mockResolvedValue("cut");
+    await pass();
+    expect(audio.truncateClip).toHaveBeenLastCalledWith(clipPath, 5, unusable());
+    const endedAt = "2026-01-01T00:00:05.000Z";
+    expect(db.markSegmentReady).toHaveBeenCalledWith("session-1", "run-1", "seg-1", endedAt);
+    expect(existsSync(clipPath)).toBe(false);
+  });
+
+  it("is discarded when nothing came before the stop", async () => {
     stop("2026-01-01T00:00:00.100Z");
-    audio.truncateClip.mockResolvedValue(false);
+    audio.truncateClip.mockResolvedValue("nothing");
     expect(await complete()).toBeUndefined();
     expect(storage.uploadFile).not.toHaveBeenCalled();
-    expect(db.markSegmentAudioFailed).toHaveBeenCalledWith("session-1", "run-1", "seg-1", "lost");
+    expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
+    expect(db.markSegmentDiscarded).toHaveBeenCalledWith(
+      "session-1",
+      "run-1",
+      "seg-1",
+      "Nothing in this clip was said before its session was stopped",
+    );
     expect(existsSync(clipPath)).toBe(false);
+  });
+});
+
+describe("a clip deleted while its cut is being retried", () => {
+  it("is not tried again", async () => {
+    db.getRecordingStoppedAt.mockResolvedValue(new Date("2026-01-01T00:00:05.000Z"));
+    audio.truncateClip.mockRejectedValue(new Error("ENOSPC"));
+    const saving = completeAudioSegment("session-1", "run-1", clipPath, ref).catch(
+      () => "given up",
+    );
+    await vi.advanceTimersByTimeAsync(16_000);
+    const tries = audio.truncateClip.mock.calls.length;
+    await rm(clipPath);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await Promise.race([saving, Promise.resolve("still trying")])).toBe("given up");
+    expect(audio.truncateClip).toHaveBeenCalledTimes(tries);
   });
 });
 

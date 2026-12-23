@@ -49,7 +49,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `recording_stopped_at` when an admin stopped a lost recording, whose
   `ended_at` is only the end of its last registered clip, and `ended_at`
   otherwise. A clip that began before it but ran past it is cut there before
-  its upload (`completeAudioSegment` in `@rainbot/worker`). Such a clip is awaited while its run still records or
+  its upload (`completeAudioSegment` in `@rainbot/worker`), and its `ended_at`
+  is the stop from the start. So a clip whose end equals the stop may still be
+  uncut: only one that ended before it is saved as it is. Such a clip is awaited while its run still records or
   transcribes, and otherwise starts as a gap. It refuses every clip of a
   session listed in `deleted_sessions` (`getDeletedSessionIds`), and throws for
   one that is merely missing: the bot deletes audio on a refusal, so a wrong or
@@ -515,7 +517,8 @@ and run lock order", pins each pairing that once did):
   (a plain `UPDATE` that leaves the key alone is that). Anything that
   reaches `failRun` or the transcription barrier without taking a session
   lock first complies, since both lock the run before the session; for
-  example `markSegmentAudioFailed`, `completeSegmentTranscription`,
+  example `markSegmentAudioFailed`, `markSegmentDiscarded` (both the run first,
+  since `markSegmentReady` may be saving the same clip), `completeSegmentTranscription`,
   `failSegmentTranscription`, `failSpeakerDetection`,
   `claimAggregationIfReady`, `failProcessingRun`,
   `storeAggregatedTranscript`, `completeProcessingRun`,
@@ -556,8 +559,10 @@ and run lock order", pins each pairing that once did):
   waits for a run starting, so that run is seen, and never blocks the
   session writes of transactions holding a run. The run's share lock waits
   for the barrier (`FOR UPDATE`), so a run still transcribing counts the
-  clip. Run before clip is safe against `markSegmentAudioFailed` (clip, then
-  run), since it never works on a clip this is saving.
+  clip. Everything else that takes both (`markSegmentAudioFailed`,
+  `markSegmentDiscarded`, transcription completions) takes the run before
+  the clip too, except `parkSegment` (above) and `reconcilePendingJobs`, which
+  at the worker's startup updates clips without a job and then locks runs.
 - **Several clips** (`removeRecordedSegments`): one transaction per clip, which
   locks only that clip, and the barrier in a later one. Holding a clip while
   waiting for another can deadlock with a late clip or a transcription

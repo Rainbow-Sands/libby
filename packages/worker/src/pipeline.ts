@@ -25,7 +25,7 @@ import {
   type SegmentReadyResult,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
-import { truncateClip } from "./clip-audio.ts";
+import { truncateClip } from "./clip-cut.ts";
 import type { SegmentRef } from "./types.ts";
 
 export function audioMimeType(filename: string): string {
@@ -126,21 +126,33 @@ export async function registerLateAudioSegments(
   );
 }
 
+const AFTER_STOP_MESSAGE = "Nothing in this clip was said before its session was stopped";
+
 // Drops what a finished clip recorded after an admin stopped its session:
 // Libby must never keep that. A clip whose end isn't known (the bot crashed)
-// is cut too, which leaves a shorter one as it is. Returns the clip's end, or
-// null when none of it came before the stop.
+// is cut too, which leaves a shorter one as it is. So is one that ended right
+// at the stop: that is what an uncut clip's row says (registerLateSegments).
+// Returns the clip's end, or "nothing" when none of it came before the stop,
+// or "unreadable" when not one page of audio from before it can be read.
 async function cutAtStop(
   sessionId: string,
   localPath: string,
   ref: SegmentRef,
-): Promise<{ endedAt?: string } | null> {
+): Promise<{ endedAt?: string } | "nothing" | "unreadable"> {
   const stoppedAt = await getRecordingStoppedAt(sessionId);
-  if (!stoppedAt || (ref.endedAt && new Date(ref.endedAt) <= stoppedAt)) {
+  if (!stoppedAt || (ref.endedAt && new Date(ref.endedAt) < stoppedAt)) {
     return { endedAt: ref.endedAt };
   }
   const seconds = (stoppedAt.getTime() - Date.parse(ref.timestamp)) / 1000;
-  if (!(await truncateClip(localPath, seconds))) return null;
+  // Beside the session's clips/, where the recorder puts a clip it can't use.
+  const leftOutDir = path.join(path.dirname(localPath), "..", "unusable");
+  const left = await truncateClip(localPath, seconds, leftOutDir);
+  if (left === "unreadable") {
+    console.error(
+      `[pipeline] nothing before its session was stopped can be read in segment ${ref.segmentId}; deleting it`,
+    );
+  }
+  if (left !== "cut") return left;
   return { endedAt: ref.endedAt && stoppedAt.toISOString() };
 }
 
@@ -169,8 +181,12 @@ export async function completeAudioSegment(
     // try again.
     const hasFile = () => existsSync(localPath);
     const cut = await withRetry(() => cutAtStop(sessionId, localPath, ref), retryDelaysMs, hasFile);
-    if (!cut) {
-      await markSegmentAudioFailed(sessionId, runId, ref.segmentId, LOST_CLIP_MESSAGE);
+    if (typeof cut === "string") {
+      if (cut === "nothing") {
+        await markSegmentDiscarded(sessionId, runId, ref.segmentId, AFTER_STOP_MESSAGE);
+      } else {
+        await markSegmentAudioFailed(sessionId, runId, ref.segmentId, LOST_CLIP_MESSAGE);
+      }
       await unlink(localPath).catch(() => undefined);
       return "refused";
     }
