@@ -23,11 +23,13 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rainbot/db")>()),
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   ...db,
 }));
 
 let folder: string;
 const storage = {
+  bucket: "audio",
   downloadFile: (key: string, file: string) => copyFile(path.join(folder, key), file),
   uploadFile: async () => undefined,
   deleteObjects: async () => [],
@@ -71,8 +73,8 @@ beforeAll(async () => {
 afterAll(() => rm(folder, { recursive: true, force: true }));
 
 it("makes a file only ffmpeg can tell is no recording a gap, and splits the others", async () => {
-  await splitTrackOne(job("track-01"));
-  await splitTrackOne(job("track-02"));
+  await splitTrackOne("job-1", job("track-01"));
+  await splitTrackOne("job-2", job("track-02"));
 
   expect(db.failTrackSplit.mock.calls.map(([failed]) => failed)).toEqual([job("track-01")]);
   expect(db.completeTrackSplit).toHaveBeenCalledTimes(1);
