@@ -1,3 +1,4 @@
+import type { RememberedControl } from "./commands/recording-control.ts";
 import type { StopOutcome } from "./stop-outcome.ts";
 
 export interface RecordingSession {
@@ -8,6 +9,8 @@ export interface RecordingSession {
   segmentCount: number;
   // When recording began; a session resumed after a restart keeps its original start.
   startedAt: Date;
+  // Who may stop it, for when the database can't be asked.
+  control: RememberedControl;
   // Ends the session and says what became of it. Rejects when it could not be
   // closed in the database.
   end: () => Promise<StopOutcome>;
@@ -59,6 +62,10 @@ export function noteStartedHere(sessionId: string): void {
 export function wasStartedHere(sessionId: string): boolean {
   return startedHere.has(sessionId);
 }
+
+// Sessions this process knows to be closed in the database, whose directories
+// may still be there.
+export const closedSessions = new Set<string>();
 
 // Sessions being ended right now, for a process shutdown to wait for: they
 // leave voice, and the list above, long before they are saved and closed.

@@ -16,7 +16,7 @@ import {
   stopNote,
   type StopOutcome,
 } from "../stop-outcome.ts";
-import { checkRecordingControl } from "./recording-control.ts";
+import { checkStopControl } from "./recording-control.ts";
 
 export const UNFINISHED_SHUTDOWN_REPLY =
   "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.";
@@ -77,9 +77,12 @@ export const stop = {
     let session = getActiveSession(interaction.guildId);
     // A session recovery still has to get to must not be resumed after this.
     const recovering = !session && requestStop(interaction.guildId, interaction.user.id);
-    // Taken now: it may finish while the reply is being deferred. Calling it
-    // after that still says how the session ended.
+    // Both taken now: they may finish while the reply is being deferred, and
+    // still say how the session ended after that.
     const unfinished = getUnfinishedShutdown(interaction.guildId);
+    const trying = recovering
+      ? tryRecoveryNow(interaction.guildId, { tellsAll: !unfinished })
+      : null;
     if (!session && !recovering && !unfinished) {
       await interaction.reply(privately(NOTHING_RECORDING_REPLY));
       return;
@@ -95,10 +98,8 @@ export const stop = {
     const answerable = await deferPrivately(interaction);
 
     // With a shutdown to retry as well, that is what the answer is about.
-    if (recovering && unfinished) {
-      void tryRecoveryNow(interaction.guildId);
-    } else if (recovering) {
-      const tried = await tryRecoveryNow(interaction.guildId);
+    if (trying && !unfinished) {
+      const tried = await trying;
       // Resumed all the same: the person asking may not stop it, which they
       // are told below.
       session = getActiveSession(interaction.guildId);
@@ -148,7 +149,7 @@ export const stop = {
       return;
     }
 
-    const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
+    const control = await checkStopControl(interaction.user.id, session);
     if (!control.allowed) {
       await answerIfPossible(answerable, () => interaction.editReply(control.reply));
       return;

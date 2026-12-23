@@ -65,9 +65,24 @@ Who may start and stop recording is a campaign setting (`campaigns.recording_con
 any campaign member, the default, or only the DM; whoever `canManageCampaign`
 allows, the DM or a site admin, always can). The DM
 or a site admin changes it on the web app's campaign settings page.
-`commands/recording-control.ts` (`checkRecordingControl`) is the one check behind
-`/start`, `/stop` and the notice's Stop recording button; it reads Libby's own
-records only, never Discord server permissions. Refusals are private.
+`commands/recording-control.ts` holds the one rule behind `/start`, `/stop` and
+the notice's Stop recording button; it reads Libby's own records only, never
+Discord server permissions. Refusals are private.
+Stopping must work while the database is down, hangs or is slow: a recording
+keeps the last record of who may stop it, read again every minute
+(`rememberRecordingControl`), and `checkStopControl` goes by it when the database
+hasn't answered within 3s. That only decides what the person is told: a slow
+answer still counts, for them and for the record, so never put a short limit on
+the read itself. `/start` and recovery (`checkRecordingControl`) wait for it. A
+recording has one read under way at a time, which everyone shares.
+Someone the record doesn't allow is remembered, in memory and in
+`stop-asked.json`, and checked as soon as the database answers (asked again 5s
+after each try): the recording stops then if they may stop it, and otherwise the
+request is forgotten. The reply promises that only when the disk took the note, since a
+restart would forget it. Only the person who asked has seen that reply, so when
+the recording stops later because of it, before or after a restart,
+`postStopped` tells everyone in a new message, unless a `/stop` that waits for
+recovery is about to.
 
 `/start` posts a public notice (`recording-notice.ts`): an embed naming the
 campaign, the voice channel and who started it when, with a Stop recording
@@ -208,7 +223,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
 - Every ending except a shutdown of the bot first writes `stopped.json` into the
   session's directory (`stop-mark.ts`): `{"stoppedAt": "<ISO time>"}`, or null when
   the time isn't known. The write is synchronous, so the note is there before
-  anyone is told that the recording ended. `recordingHadEnded` is the one check
+  anyone is told that the recording ended. It is flushed to the disk in the
+  background, so a slow disk doesn't hold up leaving voice, and written again on
+  every later try to close the session, in case the disk refused it. `recordingHadEnded` is the one check
   before joining voice for an earlier session, whichever note says it (also the
   one of a `/start` that failed, which counts for its own run only): recovery
   closes such a session whatever its row says, with the time in the note.
@@ -220,9 +237,12 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   (`{"userIds": [...]}`) instead, because only the database knows whether those
   people may stop the recording. Recovery asks that before it joins. Both notes
   are removed once the session is closed in the database, and `stop-asked.json`
-  also when it is resumed.
+  also when it is resumed. Sessions known to be closed (`closedSessions`) get
+  neither, as each note is a wait for the disk.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
-  (about 15s, or 3 minutes when the database never answers). If they still fail, the
+  (about 15s, or up to 2 minutes when the database never answers: a call that
+  hangs is given up on after 5s, or 15s for the last step, and still counts if
+  it goes through later, however slow the database is). If they still fail, the
   session's row stays `recording`/`closing`; `/start` stays refused until that
   row is closed. A failed shutdown isn't cached: `unsaved-clips.ts` retries
   every one still registered (`addUnfinishedShutdown`) every 5 minutes, and so
@@ -439,7 +459,9 @@ records under the same run. It closes the session instead if she was removed,
 any of them may stop it (`checkRecordingControl`), or the guild has a newer
 recording. When she ends a recording because of the restart
 while people are still in its voice channel, `recovery-notice.ts` tells them in
-the channel `/start` was run in, unless someone asked for the stop.
+the channel `/start` was run in, unless someone asked for the stop. When a note
+of a stop stayed unreadable, someone may have stopped it before the restart, so
+the message then only says that she isn't recording any more.
 
 A session
 that can't be reattached to voice is ended instead of retried in voice. Segment IDs must remain globally unique so a restarted bot

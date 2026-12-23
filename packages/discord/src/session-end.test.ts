@@ -45,6 +45,8 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
+const never = () => new Promise<never>(() => {});
+
 describe("createSessionEnder", () => {
   it("runs the shutdown steps in order", async () => {
     const session = fakeSession();
@@ -173,10 +175,88 @@ describe("createSessionEnder", () => {
 
   it("has left voice before it waits for a clip, an upload or the database", () => {
     const session = fakeSession();
-    session.steps.finishActivations = () => new Promise<never>(() => {});
+    session.steps.finishActivations = () => never();
     session.steps.waitForRegistrations = () => new Promise<never>(() => {});
     void createSessionEnder(session.steps, options).end();
     expect(session.inVoice.value).toBe(false);
+  });
+
+  it("has left voice before a database that hangs is given up on", async () => {
+    const session = fakeSession();
+    session.steps.waitForRegistrations = never;
+    session.steps.beginShutdown = never;
+    const ending = createSessionEnder(session.steps, { ...options, beginTimeoutMs: 5 }).end();
+    expect(session.inVoice.value).toBe(false);
+    await expect(ending).rejects.toBeInstanceOf(SessionShutdownIncompleteError);
+
+    const closing = fakeSession();
+    closing.steps.finishShutdown = never;
+    closing.steps.removeSavedClips = never;
+    // Not held against the session: createShutdownFailures knows the code.
+    await expect(
+      createSessionEnder(closing.steps, { ...options, finishTimeoutMs: 5 }).end(),
+    ).rejects.toMatchObject({
+      name: "SessionShutdownIncompleteError",
+      cause: { code: "ETIMEDOUT" },
+    });
+  });
+
+  // Longer than any try is waited for, but it works every time.
+  it.each(["beginShutdown", "finishShutdown"] as const)(
+    "closes the session though %s always takes longer than a try",
+    async (step) => {
+      vi.useFakeTimers();
+      try {
+        for (const [ms, tries] of [
+          [4_000, 1],
+          [6_000, 1],
+          [10_000, step === "beginShutdown" ? 2 : 1],
+          [20_000, step === "beginShutdown" ? 3 : 2],
+        ] as const) {
+          const session = fakeSession();
+          const work = session.steps[step];
+          session.steps[step] = async () => {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+            await work();
+          };
+          const ending = createSessionEnder(session.steps).end();
+          await vi.advanceTimersByTimeAsync(60_000);
+          await ending;
+          expect(session.db.status).toBe("transcribing");
+          expect(session.calls.filter((call) => call === step).length).toBe(tries);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("closes it on a later call when no try was fast enough for the first", async () => {
+    vi.useFakeTimers();
+    try {
+      const session = fakeSession();
+      const begin = session.steps.beginShutdown;
+      session.steps.beginShutdown = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 60_000));
+        await begin();
+      };
+      const ender = createSessionEnder(session.steps);
+      const failed = expect(ender.end()).rejects.toBeInstanceOf(SessionShutdownIncompleteError);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await failed;
+      await ender.end();
+      expect(session.db.status).toBe("transcribing");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up on leftover clips whose database hangs, some time after the limit", async () => {
+    const { steps } = fakeSession();
+    steps.saveLeftoverClips = never;
+    const saveLimits = { idleMs: 5, maxMs: 5 };
+    const ender = createSessionEnder(steps, { ...options, saveLimits, finishTimeoutMs: 5 });
+    await expect(ender.end()).rejects.toBeInstanceOf(SessionShutdownIncompleteError);
   });
 
   it("shares one attempt between concurrent callers", async () => {

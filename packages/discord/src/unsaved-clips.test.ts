@@ -58,6 +58,7 @@ function recordHere(sessionId: string) {
     campaignId: "campaign-1",
     segmentCount: 0,
     startedAt: new Date(),
+    control: { record: () => null, check: vi.fn(), ask: () => true, stop: () => {} },
     end: async () => "recap",
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),

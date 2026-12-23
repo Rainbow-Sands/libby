@@ -2,17 +2,24 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { noteStartedHere } from "./recording.ts";
+import * as fsPromises from "node:fs/promises";
+import { closedSessions, noteStartedHere } from "./recording.ts";
 import { noteRemovedClips } from "./removed-clips.ts";
 import {
   forgetStopAskers,
   markEarlierSessionsStopped,
   markStopped,
+  noteAsker,
   noteStopAsked,
   readStopAskers,
   recordingHadEnded,
   removeStopNotes,
 } from "./stop-mark.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
 
 const STOPPED_AT = new Date("2026-12-18T23:02:30.123Z");
 let root: string;
@@ -24,6 +31,7 @@ beforeEach(() => {
   vi.stubEnv("RECORDINGS_DIR", root);
 });
 afterEach(() => {
+  closedSessions.clear();
   vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
@@ -86,6 +94,34 @@ describe("the mark of an ended recording", () => {
     writeFileSync(path.join(root, "file"), "");
     markStopped(path.join(root, "file"), STOPPED_AT);
     expect(console.error).toHaveBeenCalled();
+  });
+
+  it("replaces what a full disk left of an earlier try", () => {
+    mkdirSync(dir("s1"), { recursive: true });
+    writeFileSync(path.join(dir("s1"), "stopped.json"), "");
+    markStopped(dir("s1"), STOPPED_AT);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+  });
+
+  it("is flushed to the disk with its directory entry, which nothing waits for", async () => {
+    const synced: string[] = [];
+    let answer!: () => void;
+    const disk = new Promise<void>((resolve) => (answer = resolve));
+    vi.mocked(fsPromises.open).mockImplementation(async (file) => {
+      await disk;
+      const sync = async () => {
+        // Those of earlier tests may still be going.
+        if (String(file).startsWith(root)) synced.push(String(file));
+      };
+      return { sync, close: async () => {} } as never;
+    });
+    markStopped(dir("s1"), STOPPED_AT);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toMatchObject({ stoppedAt: STOPPED_AT });
+    expect(synced).toEqual([]);
+    answer();
+    await vi.waitFor(() =>
+      expect(synced).toEqual([path.join(dir("s1"), "stopped.json"), dir("s1")]),
+    );
   });
 
   it("isn't the only note that ends a recording: so does the one of strangers' clips", () => {
@@ -171,6 +207,22 @@ describe("a stop before recovery got to the server's sessions", () => {
     expect(readStopAskers(dir("s1"))).toEqual(["alice"]);
     expect(() => readStopAskers(dir("s2"))).toThrow("EISDIR");
     forgetStopAskers(dir("s2"));
+  });
+
+  it("leaves out sessions known to be closed, whose directories are still there", () => {
+    removeStopNotes(dir("s1"));
+    noteStopAsked("guild-1", "alice");
+    markEarlierSessionsStopped("guild-1");
+    expect(readStopAskers(dir("s1"))).toEqual([]);
+    expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
+    expect(readStopAskers(dir("s2"))).toEqual(["alice"]);
+  });
+
+  it("says whether a request is on the disk", () => {
+    expect(noteAsker(dir("s1"), "alice")).toBe(true);
+    mkdirSync(path.join(dir("s1"), "stop-asked.json.tmp"));
+    expect(noteAsker(dir("s1"), "alice")).toBe(true);
+    expect(noteAsker(dir("s1"), "bob")).toBe(false);
   });
 
   it("keeps who asked before when the disk is full", () => {

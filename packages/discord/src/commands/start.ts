@@ -145,6 +145,7 @@ export const start = {
         campaignId,
         null,
         startedAt,
+        control.record,
       );
       // Looked up now: it may have ended by the time the notice is posted.
       session = getActiveSession(guildId);
@@ -165,7 +166,7 @@ export const start = {
     const { note, waits } = await readStartNote(campaignId);
     const notice = recordingNotice({
       campaignId,
-      campaignName: control.campaignName,
+      campaignName: control.record.campaignName,
       sessionId,
       voiceChannelId: channelId,
       startedBy: interaction.user.id,

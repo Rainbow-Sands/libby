@@ -30,8 +30,12 @@ import {
   SAVING_NOTE,
   type StopOutcome,
 } from "./stop-outcome.ts";
-import { markStopped, removeStopNotes } from "./stop-mark.ts";
-import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
+import { forgetStopAskers, markStopped, noteAsker, removeStopNotes } from "./stop-mark.ts";
+import { outcomeAfterUploads, postStopped, reportOutcome } from "./stop-report.ts";
+import {
+  type RecordingControlRecord,
+  rememberRecordingControl,
+} from "./commands/recording-control.ts";
 import { startRecordingHeartbeat } from "./recording-heartbeat.ts";
 import { ClipRestarts } from "./clip-restarts.ts";
 import { createStreamErrorLog } from "./stream-error-log.ts";
@@ -381,6 +385,8 @@ export function attachRecordingSession(
   // nobody waits for storage to be recorded again.
   resumed: ResumedSession | null = null,
   startedAt = new Date(),
+  // Who may stop this recording, as read before it began.
+  control: RecordingControlRecord | null = null,
 ): void {
   mkdirSync(path.join(sessionDir, "clips"), { recursive: true });
 
@@ -448,6 +454,25 @@ export function attachRecordingSession(
     );
   };
 
+  const remembered = rememberRecordingControl(campaignId, control, {
+    note: (userId) => noteAsker(sessionDir, userId),
+    forget: () => forgetStopAskers(sessionDir),
+    stop: () => {
+      console.log(`[session] stopping ${guildId}:${sessionId}, as someone asked before`);
+      // Leaves voice, and is noted on disk, before anyone is told.
+      const ending = endSession();
+      const { tell } = postStopped(client, guildId, sessionId, findNotificationChannel, {
+        durationMs: recordedMs,
+      });
+      ending.catch((err: unknown) => {
+        console.error("[session] asked-for end error:", err);
+        tell("unclosed");
+      });
+      void closed.then(tell);
+      void settled.then((later) => later && tell(later));
+    },
+  });
+
   // Set once shutdown starts: no new activations from then on.
   let stopping = false;
   const stopListening = () => {
@@ -462,6 +487,7 @@ export function attachRecordingSession(
     for (const stream of awaitingPacket.values()) stream.destroy();
     restartNote?.stop();
     clearTimeout(askTimer);
+    remembered.stop();
     connection.receiver.speaking.off("start", speakingStartHandler);
     // Nothing said from now on is recorded, however long the database takes
     // to close the session. What was already said is kept.
@@ -482,6 +508,7 @@ export function attachRecordingSession(
     );
   // When recording ended for good, also noted on disk (stop-mark.ts).
   let stoppedAt: Date | null = null;
+  let closedInDatabase = false;
   const ender = createSessionEnder({
     stopListening,
     waitForRegistrations: async () => {
@@ -518,6 +545,7 @@ export function attachRecordingSession(
       // registration that was given up on may have reached Postgres since.
       if (removed.size && (await removeStrangers())) forgetRemovedClips(sessionDir);
       await finishSessionShutdown(sessionId, runId, stoppedAt ?? undefined);
+      closedInDatabase = true;
       removeStopNotes(sessionDir);
     },
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),
@@ -548,8 +576,10 @@ export function attachRecordingSession(
   // A failed shutdown stays registered (see releaseVoice), so it is retried.
   const endSession = async (): Promise<StopOutcome> => {
     // Before anything that needs the database, so that a restart while it is
-    // down never resumes this recording.
-    if (!stoppedAt) markStopped(sessionDir, (stoppedAt = new Date()));
+    // down never resumes this recording. Again on every later try, in case the
+    // disk refused it.
+    stoppedAt ??= new Date();
+    if (!closedInDatabase) markStopped(sessionDir, stoppedAt);
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
       // session closing so recovery finishes it after the restart instead of
@@ -687,6 +717,7 @@ export function attachRecordingSession(
     campaignId,
     segmentCount: 0,
     startedAt,
+    control: remembered,
     end: endSession,
     leftVoice,
     closed,

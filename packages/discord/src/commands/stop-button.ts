@@ -9,7 +9,7 @@ import {
 import { readStopped } from "./dm-access.ts";
 import { requestStop, tryRecoveryNow } from "../pending-recovery.ts";
 import { noteStopAsked } from "../stop-mark.ts";
-import { checkRecordingControl } from "./recording-control.ts";
+import { checkStopControl } from "./recording-control.ts";
 import { answerIfPossible, deferPrivately, formatDuration, privately } from "./replies.ts";
 import { UNFINISHED_SHUTDOWN_REPLY, UNKNOWN_RECORDING_REPLY } from "./stop.ts";
 
@@ -41,8 +41,9 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
     interaction.guildId &&
     requestStop(interaction.guildId, interaction.user.id, sessionId)
   ) {
+    const trying = tryRecoveryNow(interaction.guildId);
     answerable = await deferPrivately(interaction);
-    const tried = await tryRecoveryNow(interaction.guildId);
+    const tried = await trying;
     session = getActiveSession(interaction.guildId);
     if (!session && tried && !tried.settled) {
       await answerIfPossible(answerable, () => interaction.editReply(UNKNOWN_RECORDING_REPLY));
@@ -66,7 +67,7 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   // Ending finalizes clips, which can take longer than Discord's 3 seconds.
   // A click that can't be answered any more still stops the recording.
   answerable ??= await deferPrivately(interaction);
-  const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
+  const control = await checkStopControl(interaction.user.id, session);
   if (!control.allowed) {
     await answerIfPossible(answerable, () => interaction.editReply(control.reply));
     return;

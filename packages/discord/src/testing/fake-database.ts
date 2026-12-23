@@ -12,20 +12,32 @@ interface Row extends SegmentRef {
 
 export const database = {
   down: false,
+  // How long it takes to answer, always correctly.
+  slowMs: 0,
   status: "recording",
   rows: new Map<string, Row>(),
   // Clips queued for transcription, by who spoke.
   queued: [] as string[],
+  // Who plays in the campaign, whose members may all stop a recording.
+  members: [] as string[],
   // The open session recovery finds, if the test has one.
   session: null as RecoverableSession | null,
 };
 
 export function resetDatabase(): void {
-  Object.assign(database, { down: false, status: "recording", queued: [], session: null });
+  Object.assign(database, {
+    down: false,
+    slowMs: 0,
+    status: "recording",
+    queued: [],
+    members: [],
+    session: null,
+  });
   database.rows.clear();
 }
 
 async function reach(): Promise<void> {
+  if (database.slowMs) await new Promise((resolve) => setTimeout(resolve, database.slowMs));
   if (!database.down) return;
   throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
 }
@@ -117,7 +129,9 @@ export const fakeDb = {
     }),
   saveRecordingChannel: () => answer(undefined),
   isRecordingOpen: () => answer(database.status === "recording"),
-  getProcessingRun: async () => ({ notificationChannelId: TEXT }),
-  getCampaignMeta: async () => null,
+  getProcessingRun: () => answer({ notificationChannelId: TEXT }),
+  getCampaignMeta: () =>
+    answer({ name: "The Sunken Library", dmId: null, recordingControl: "members" }),
+  getCampaignRoleHolders: () => answer({ memberIds: database.members, adminIds: [] }),
   recordRecordingHeartbeat: () => answer(database.status === "recording"),
 };

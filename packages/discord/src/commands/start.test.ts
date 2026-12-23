@@ -7,7 +7,7 @@ const db = vi.hoisted(() => ({
   RecordingAlreadyOpenError: class extends Error {},
   getCampaignsForGuild: vi.fn(),
   getCampaignMeta: vi.fn(),
-  getCampaignAccess: vi.fn(),
+  getCampaignRoleHolders: vi.fn(),
   setRecordingNoticeMessage: vi.fn(async () => {}),
   getCampaignDmState: vi.fn(),
 }));
@@ -101,11 +101,7 @@ beforeEach(() => {
     calls.push("getCampaignMeta");
     return { guildId: "guild-1", name: "The Sunken Library", dmId: "dm-1", recordingControl };
   });
-  db.getCampaignAccess.mockImplementation(async () => ({
-    isAdmin: false,
-    isMember: true,
-    canAccess: true,
-  }));
+  db.getCampaignRoleHolders.mockResolvedValue({ memberIds: ["player-1", "user-1"], adminIds: [] });
   recordingControl = "members";
   db.getCampaignDmState.mockResolvedValue(dmState());
   worker.startRecordingSession.mockImplementation(async () => {
@@ -223,7 +219,7 @@ describe("/start", () => {
   });
 
   it("refuses someone outside the campaign privately", async () => {
-    db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: false, canAccess: false });
+    db.getCampaignRoleHolders.mockResolvedValue({ memberIds: [], adminIds: [] });
     const interaction = fakeInteraction();
 
     await start.handler(interaction as unknown as StartInteraction);

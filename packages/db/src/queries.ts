@@ -153,6 +153,21 @@ export async function getCampaignAccess(
   return { isAdmin: admin, isMember: member, canAccess: admin || member };
 }
 
+// Everyone getCampaignAccess would answer isMember or isAdmin for, for a
+// recording that must know them while the database is down.
+export async function getCampaignRoleHolders(
+  campaignId: string,
+): Promise<{ memberIds: string[]; adminIds: string[] }> {
+  const [members, admins] = await Promise.all([
+    db
+      .select({ id: campaignMembers.userId })
+      .from(campaignMembers)
+      .where(eq(campaignMembers.campaignId, campaignId)),
+    db.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)),
+  ]);
+  return { memberIds: members.map(({ id }) => id), adminIds: admins.map(({ id }) => id) };
+}
+
 export interface CampaignMember {
   id: string;
   username: string;
