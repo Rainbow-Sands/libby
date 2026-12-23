@@ -1,7 +1,8 @@
 import { and, eq, notInArray, sql } from "drizzle-orm";
-import type { DatabaseTransaction } from "./client.ts";
+import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob } from "./jobs.ts";
 import { failureNoticeJobId } from "./processing-state.ts";
+import { NOTICE_DELAY_SECONDS } from "./run-notification.ts";
 import { processingRuns, sessions } from "./schema.ts";
 
 // Whether a session's newest run failed: a regeneration of a finished session
@@ -22,9 +23,11 @@ export function newestRunFailed() {
 // that tells the channel the recap could not be made. The update only matches
 // a run that has not finished, so a retried or redelivered failure changes
 // nothing and queues nothing; the notice job's id is fixed per run as well.
-// Only the recording run posts one. A regeneration, re-transcription or retry
+// The recording run posts one. A regeneration, re-transcription or retry
 // carries the channel only to post its recap link when it succeeds; when it
-// fails too, its notification is dropped here and the channel hears nothing.
+// fails too, its notification is dropped here and the channel hears nothing,
+// unless the channel was only told that the recap waits for the audio
+// (settleFailureNotice): then the first later run to fail posts the notice.
 // Callers start the job queue before opening the transaction.
 //
 // Only a session that never finished becomes failed. When an earlier run of
@@ -51,10 +54,22 @@ export async function failRun(
       billingWaitingSince: null,
       updatedAt: new Date(),
       finishedAt: new Date(),
-      notificationStatus: sql`case when ${processingRuns.kind} = 'recording' then ${processingRuns.notificationStatus} end`,
+      notificationStatus: sql`case when ${processingRuns.kind} = 'recording' or (
+        exists (
+          select 1 from processing_runs first
+          where first.session_id = ${processingRuns.sessionId} and first.kind = 'recording'
+            and first.status = 'failed' and first.notification_channel_id is not null
+            and first.notification_status is null
+        ) and not exists (
+          select 1 from processing_runs told
+          where told.session_id = ${processingRuns.sessionId} and told.status = 'failed'
+            and told.notification_status in ('pending', 'completed')
+        )
+      ) then ${processingRuns.notificationStatus} end`,
     })
     .where(and(eq(processingRuns.id, runId), notInArray(processingRuns.status, ["done", "failed"])))
     .returning({
+      kind: processingRuns.kind,
       sessionId: processingRuns.sessionId,
       notificationChannelId: processingRuns.notificationChannelId,
       notificationStatus: processingRuns.notificationStatus,
@@ -71,7 +86,51 @@ export async function failRun(
     })
     .where(and(eq(sessions.id, run.sessionId), eq(sessions.activeRunId, runId)));
   if (run.notificationChannelId && run.notificationStatus === "pending") {
-    await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, failureNoticeJobId(runId));
+    await enqueueJob(
+      tx,
+      JOB_QUEUES.advanceProcessingRun,
+      { runId },
+      failureNoticeJobId(runId),
+      run.kind === "recording" ? NOTICE_DELAY_SECONDS : 0,
+    );
   }
   return true;
+}
+
+// Takes back the failure notice of a session's recording, because the channel
+// was told in the message about the stop. Call it only once that message was
+// really updated, so a failure is never silent. "told" counts as the notice
+// having been posted. "waiting" says only that the recap waits for the audio:
+// the notice's empty status then lets a later run that fails post it (failRun).
+// A notice posted already is left as it is.
+export async function settleFailureNotice(
+  sessionId: string,
+  told: "told" | "waiting",
+): Promise<void> {
+  await db
+    .update(processingRuns)
+    .set({ notificationStatus: told === "told" ? "completed" : null })
+    .where(
+      and(
+        eq(processingRuns.sessionId, sessionId),
+        eq(processingRuns.kind, "recording"),
+        eq(processingRuns.status, "failed"),
+        eq(processingRuns.notificationStatus, "pending"),
+      ),
+    );
+}
+
+// Takes back the notice that nobody spoke, because the message about the stop
+// says so already. The recording may still be on its way to done.
+export async function settleNoSpeechNotice(sessionId: string): Promise<void> {
+  await db
+    .update(processingRuns)
+    .set({ notificationStatus: "completed" })
+    .where(
+      and(
+        eq(processingRuns.sessionId, sessionId),
+        eq(processingRuns.kind, "recording"),
+        eq(processingRuns.notificationStatus, "pending"),
+      ),
+    );
 }

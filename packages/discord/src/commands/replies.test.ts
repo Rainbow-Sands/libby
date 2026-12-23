@@ -32,6 +32,15 @@ describe("announce", () => {
     expect(interaction.followUp).toHaveBeenCalledWith({ content: "Recording stopped." });
   });
 
+  it("still knows the public message when the private copy can't be removed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const interaction = fakeInteraction();
+    interaction.followUp.mockResolvedValue({ id: "public-1" } as never);
+    interaction.deleteReply.mockRejectedValue(new Error("Unknown interaction"));
+
+    await expect(announce(interaction, "Recording stopped.")).resolves.toBe("public-1");
+  });
+
   it("keeps the private copy when the public follow-up fails", async () => {
     const interaction = fakeInteraction();
     interaction.followUp.mockRejectedValue(new Error("missing access"));

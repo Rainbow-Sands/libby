@@ -266,13 +266,18 @@ export class ObjectStorage {
           name: "TimeoutError",
         }),
       );
-    const timer = setTimeout(stalled, this.#idleMs);
+    // Only waiting for storage counts, not a reader that takes its time.
+    const timer = setTimeout(() => {
+      if (watched.writableNeedDrain || body.readableEnded) timer.refresh();
+      else stalled();
+    }, this.#idleMs);
     const watched = new Transform({
       transform(chunk, _encoding, callback) {
         timer.refresh();
         callback(null, chunk);
       },
     });
+    watched.on("drain", () => timer.refresh());
     // A failure reaches the reader through `watched`.
     void pipeline(body, watched)
       .catch(() => undefined)

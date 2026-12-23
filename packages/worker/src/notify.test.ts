@@ -65,6 +65,16 @@ describe("sessionLinkPosted", () => {
     await expect(sessionLinkPosted(titled, "ready")).resolves.toBe(true);
   });
 
+  it("finds the note that nobody spoke, and words it with the link", async () => {
+    const url = "https://libby.example/campaigns/campaign-1/sessions/session-1";
+    const content = sessionMessage("no-speech", url);
+    expect(content).toBe(
+      `Libby didn't find any speech in this recording, so there won't be a recap: ${url}`,
+    );
+    channelReturns(200, [{ author: { bot: true }, content }]);
+    await expect(sessionLinkPosted(input, "no-speech")).resolves.toBe(true);
+  });
+
   it("posts anyway when the bot may not read the channel's history", async () => {
     channelReturns(403, { message: "Missing Access" });
     await expect(sessionLinkPosted(input)).resolves.toBe(false);

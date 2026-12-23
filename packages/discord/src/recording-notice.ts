@@ -11,7 +11,6 @@ import {
 import { getRecordingNotice } from "@rainbot/db";
 import { WEB_URL } from "./env.ts";
 import { formatDuration } from "./commands/replies.ts";
-import { RECAP_COMING, readStopped } from "./commands/dm-access.ts";
 
 // The public notice /start posts: what is being recorded, who started it and
 // when, a Stop recording button and a link to the live transcript. When the
@@ -20,6 +19,8 @@ import { RECAP_COMING, readStopped } from "./commands/dm-access.ts";
 
 const RECORDING_COLOR = 0xd83c3e;
 const STOPPED_COLOR = 0x80848e;
+
+const STOPPED_TITLE = "Recording stopped";
 
 const STOP_BUTTON_PREFIX = "stop-recording:";
 
@@ -54,6 +55,8 @@ export interface RecordingNoticeInput {
   waits?: boolean;
 }
 
+const NO_TRANSCRIPT_LABEL = "Session page";
+
 function buttons(sessionId: string, url: string, recording: boolean, noTranscript = false) {
   const transcript = recording ? "Live transcript" : "Transcript";
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -64,7 +67,7 @@ function buttons(sessionId: string, url: string, recording: boolean, noTranscrip
       .setDisabled(!recording),
     new ButtonBuilder()
       .setStyle(ButtonStyle.Link)
-      .setLabel(noTranscript ? "Session page" : transcript)
+      .setLabel(noTranscript ? NO_TRANSCRIPT_LABEL : transcript)
       .setURL(url),
   );
 }
@@ -96,8 +99,8 @@ export interface StoppedNoticeInput {
   // How long it recorded, when known (a session closed by recovery after a
   // crash doesn't know when it really stopped).
   durationMs?: number;
-  // What happens to the recap (readStopped); that it is coming by default.
-  recapNote?: string;
+  // What became of the session (stopNote), when known.
+  note?: string | null;
   // The session waits for billing and none of it is transcribed yet.
   noTranscript?: boolean;
 }
@@ -106,15 +109,17 @@ export interface StoppedNoticeInput {
 // (campaign, voice channel, who started it and when).
 export function stoppedNotice(previous: APIEmbed | undefined, input: StoppedNoticeInput) {
   const fields: APIEmbedField[] = previous?.fields ?? [];
+  // A notice that already says how long it recorded keeps saying so.
+  const known = previous?.title?.startsWith(STOPPED_TITLE) ? previous.title : STOPPED_TITLE;
   const embed = new EmbedBuilder()
     .setColor(STOPPED_COLOR)
     .setTitle(
       input.durationMs === undefined
-        ? "Recording stopped"
-        : `Recording stopped after ${formatDuration(input.durationMs)}`,
+        ? known
+        : `${STOPPED_TITLE} after ${formatDuration(input.durationMs)}`,
     )
-    .setDescription(input.recapNote ?? RECAP_COMING)
     .addFields(fields);
+  if (input.note) embed.setDescription(input.note);
   return {
     embeds: [embed.toJSON()],
     components: [buttons(input.sessionId, input.transcriptUrl, false, input.noTranscript).toJSON()],
@@ -126,6 +131,7 @@ interface NoticeButton {
   customId?: string | null;
   url?: string | null;
   disabled?: boolean | null;
+  label?: string | null;
 }
 
 function noticeButtons(message: Pick<Message, "components">): NoticeButton[] {
@@ -146,31 +152,55 @@ export function noticeTranscriptUrl(message: Pick<Message, "components">): strin
   return noticeButtons(message).find((button) => button.url)?.url ?? null;
 }
 
-// Edits a recording's notice to say it stopped. Safe to call more than once,
-// and for sessions without a notice. Never rejects: the notice is a courtesy,
-// and a failure to edit it must not get in the way of ending the session.
+function noticeHasNoTranscript(message: Pick<Message, "components">): boolean {
+  return noticeButtons(message).some((button) => button.label === NO_TRANSCRIPT_LABEL);
+}
+
+export interface CloseNoticeOptions {
+  durationMs?: number;
+  // By default the link button keeps what it says about there being one.
+  noTranscript?: boolean;
+  // Only a notice that still says one of these, or still offers its button, is
+  // edited.
+  onlyIfSaying?: readonly (string | null)[];
+}
+
+// Edits a recording's notice to say it stopped and what became of it. Safe to
+// call more than once, and for sessions without a notice. Returns whether the
+// notice was edited. Never rejects: the notice is a courtesy, and a failure to
+// edit it must not get in the way of ending the session.
 export async function closeRecordingNotice(
   client: Client,
   runId: string,
-  durationMs?: number,
-): Promise<void> {
+  note: string | null,
+  { durationMs, noTranscript, onlyIfSaying }: CloseNoticeOptions = {},
+): Promise<boolean> {
   try {
     const notice = await getRecordingNotice(runId);
-    if (!notice) return;
+    if (!notice) return false;
     const channel = await client.channels.fetch(notice.channelId);
-    if (!channel?.isTextBased()) return;
+    if (!channel?.isTextBased()) return false;
     const message = await channel.messages.fetch(notice.messageId);
-    // Don't replace a notice that already says how long it recorded.
-    if (durationMs === undefined && !noticeIsLive(message)) return;
+    const embed = message.embeds[0]?.toJSON();
+    if (
+      onlyIfSaying &&
+      !noticeIsLive(message) &&
+      !onlyIfSaying.includes(embed?.description ?? null)
+    ) {
+      return false;
+    }
     await message.edit(
-      stoppedNotice(message.embeds[0]?.toJSON(), {
+      stoppedNotice(embed, {
         sessionId: notice.sessionId,
         transcriptUrl: sessionPageUrl(WEB_URL, notice.campaignId, notice.sessionId),
         durationMs,
-        ...(await readStopped(notice.sessionId)),
+        note,
+        noTranscript: noTranscript ?? noticeHasNoTranscript(message),
       }),
     );
+    return true;
   } catch (error) {
     console.error(`[notice] could not update the recording notice for run ${runId}:`, error);
+    return false;
   }
 }

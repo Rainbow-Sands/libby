@@ -1,0 +1,202 @@
+import type { Client } from "discord.js";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => ({
+  getRecentlyStoppedRecordings: vi.fn(),
+  getSegmentAudioStatuses: vi.fn(),
+  getSessionProgress: vi.fn(),
+  getStoppedSessionWait: vi.fn(),
+  settleFailureNotice: vi.fn(),
+  settleNoSpeechNotice: vi.fn(),
+  waitsForMissingClips: vi.fn(),
+}));
+vi.mock("@rainbot/db", () => db);
+const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
+vi.mock("./recording-notice.ts", () => notice);
+
+const { outcomeTold, readStopNote, readStopOutcome, stopNote } = await import("./stop-outcome.ts");
+const { finishStoppedNotices } = await import("./stop-report.ts");
+
+const client = {} as Client;
+let dir: string;
+
+async function clipsOnDisk(...ids: string[]) {
+  await mkdir(path.join(dir, "clips"), { recursive: true });
+  for (const id of ids) await writeFile(path.join(dir, "clips", `${id}.ogg`), "audio");
+}
+const EMPTY = "Audio clip did not contain meaningful data";
+const segments = (...statuses: string[]) =>
+  db.getSegmentAudioStatuses.mockResolvedValue(
+    statuses.map((audioStatus, i) => ({
+      segmentId: `clip-${i}`,
+      audioStatus,
+      error: audioStatus === "discarded" ? EMPTY : null,
+    })),
+  );
+const status = (value: string) => db.getSessionProgress.mockResolvedValue({ status: value });
+
+beforeEach(async () => {
+  vi.resetAllMocks();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  dir = await mkdtemp(path.join(tmpdir(), "libby-stop-report-"));
+  db.waitsForMissingClips.mockResolvedValue(false);
+  db.settleFailureNotice.mockResolvedValue(undefined);
+  notice.closeRecordingNotice.mockResolvedValue(true);
+  status("processing");
+  segments("ready");
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("readStopOutcome", () => {
+  it("promises a recap once every clip is saved, even with saved files left on disk", async () => {
+    segments("ready", "discarded");
+    await clipsOnDisk("clip-0", "clip-1");
+    expect(await readStopOutcome("s1", dir)).toBe("recap");
+  });
+
+  it("warns of missing parts while a clip is only on disk", async () => {
+    segments("ready", "failed");
+    await clipsOnDisk("clip-1");
+    expect(await readStopOutcome("s1", dir)).toBe("recap-incomplete");
+  });
+
+  it("counts a clip the database doesn't know as not saved", async () => {
+    await clipsOnDisk("clip-0", "stranger");
+    expect(await readStopOutcome("s1", dir)).toBe("recap-incomplete");
+  });
+
+  it("says the recap waits only when Libby will start it herself", async () => {
+    status("failed");
+    segments("failed");
+    await clipsOnDisk("clip-0");
+    expect(await readStopOutcome("s1", dir)).toBe("failed");
+    db.waitsForMissingClips.mockResolvedValue(true);
+    expect(await readStopOutcome("s1", dir)).toBe("unsaved");
+  });
+
+  it("doesn't say Libby still has audio that is gone", async () => {
+    status("failed");
+    segments("failed");
+    db.waitsForMissingClips.mockResolvedValue(true);
+    expect(await readStopOutcome("s1", dir)).toBe("failed");
+  });
+
+  it("knows a session in which nobody spoke", async () => {
+    segments("discarded");
+    const heardAll = { heardAll: true };
+    expect(await readStopOutcome("s1", dir, heardAll)).toBe("silent");
+    // Though the worker was done with it already.
+    status("done");
+    expect(await readStopOutcome("s1", dir, heardAll)).toBe("silent");
+    segments();
+    await clipsOnDisk("stranger");
+    expect(await readStopOutcome("s1", dir, heardAll)).toBe("unknown");
+  });
+
+  it("doesn't say nobody spoke when it can't be sure", async () => {
+    segments("discarded");
+    // After a restart.
+    expect(await readStopOutcome("s1", dir)).toBe("unknown");
+    db.getSegmentAudioStatuses.mockResolvedValue([
+      { segmentId: "clip-0", audioStatus: "discarded", error: EMPTY },
+      { segmentId: "clip-1", audioStatus: "discarded", error: "ffmpeg was killed by SIGKILL" },
+    ]);
+    expect(await readStopOutcome("s1", dir, { heardAll: true })).toBe("unknown");
+  });
+
+  it.each([
+    ["is still being uploaded", "recording"],
+    ["failed to upload", "failed"],
+  ])("promises no recap while the only clip %s", async (_case, audioStatus) => {
+    segments(audioStatus);
+    await clipsOnDisk("clip-0");
+    expect(await readStopOutcome("s1", dir)).toBe("unsaved");
+  });
+
+  it("promises nothing more once the session is finished", async () => {
+    status("done");
+    expect(await readStopOutcome("s1", dir)).toBe("finished");
+    expect(stopNote("finished")).toBeNull();
+  });
+
+  it("says a session is unclosed while the database has it open", async () => {
+    status("closing");
+    expect(await readStopOutcome("s1", dir)).toBe("unclosed");
+  });
+
+  it("answers unknown when the database fails or hangs", async () => {
+    db.getSessionProgress.mockRejectedValue(new Error("down"));
+    expect(await readStopOutcome("s1", dir)).toBe("unknown");
+
+    vi.useFakeTimers();
+    db.getSessionProgress.mockReturnValue(new Promise(() => {}));
+    const outcome = readStopOutcome("s1", dir);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await outcome).toBe("unknown");
+  });
+});
+
+describe("the note while no audio is saved", () => {
+  it("says so when the recap waits for a subscription as well", async () => {
+    vi.stubEnv("WEB_URL", "https://libby.example");
+    db.getStoppedSessionWait.mockResolvedValue({
+      campaignId: "campaign-1",
+      waits: true,
+      transcribed: false,
+    });
+    const { note } = await readStopNote("unsaved", "s1");
+    vi.unstubAllEnvs();
+    expect(note).toBe(
+      "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap will be posted here once the audio is saved and this campaign has an active subscription. See <https://libby.example/campaigns/campaign-1>.",
+    );
+  });
+
+  it("promises the recap once it is saved otherwise", async () => {
+    db.getStoppedSessionWait.mockResolvedValue({ campaignId: "campaign-1", waits: false });
+    const { note } = await readStopNote("unsaved", "s1");
+    expect(note).toBe(
+      "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap has to wait until it's saved.",
+    );
+  });
+});
+
+describe("outcomeTold", () => {
+  it("never rejects", async () => {
+    db.settleFailureNotice.mockRejectedValue(new Error("down"));
+    await expect(outcomeTold("s1", "failed")).resolves.toBeUndefined();
+  });
+});
+
+describe("finishStoppedNotices", () => {
+  it("finishes only notices a restart left at an interim text", async () => {
+    db.getRecentlyStoppedRecordings.mockResolvedValue([
+      { runId: "run-1", sessionId: "s1", sessionDir: dir },
+    ]);
+
+    await finishStoppedNotices(client);
+
+    expect(notice.closeRecordingNotice).toHaveBeenCalledExactlyOnceWith(
+      client,
+      "run-1",
+      "The recap will be posted here when it's ready.",
+      {
+        noTranscript: false,
+        onlyIfSaying: [
+          "Libby is saving the audio.",
+          "Libby couldn't save the session yet and is looking into it.",
+        ],
+      },
+    );
+  });
+
+  it("never rejects when the database is down", async () => {
+    db.getRecentlyStoppedRecordings.mockRejectedValue(new Error("down"));
+    await expect(finishStoppedNotices(client)).resolves.toBeUndefined();
+  });
+});
