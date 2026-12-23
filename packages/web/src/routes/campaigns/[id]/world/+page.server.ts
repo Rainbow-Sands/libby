@@ -11,18 +11,21 @@ import {
   summaryLine,
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
-import { emptyWorldNote } from "$lib/server/world-empty";
+import { billing } from "$lib/server/billing";
+import { emptyWorldNote, worldBillingLink, worldHoldNote } from "$lib/server/world-empty";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) throw redirect(303, loginHref(url));
 
-  const [access, campaign, world, worldSessions, mentioned] = await Promise.all([
+  const [access, campaign, world, worldSessions, mentioned, billedProgress] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),
     getCampaignDetail(params.id),
     getWorldSummary(params.id),
     listWorldSessions(params.id),
     lastMentioned(params.id),
+    // Only billing holds up a world that has pages and is said so here.
+    billing ? getWorldProgress(params.id) : null,
   ]);
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
   if (!campaign) throw error(404, "Campaign not found.");
@@ -35,19 +38,26 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     ),
   );
 
-  // An empty world says why, from where its chain stands; it's rare and
-  // small, so the extra round trip only happens then.
+  // An empty world says why, from where its chain stands; without billing
+  // that extra round trip only happens then, since it's rare and small.
+  const progress =
+    billedProgress ?? (world.length === 0 ? await getWorldProgress(campaign.id) : null);
+  const billingLink =
+    progress &&
+    (await worldBillingLink(progress, campaign.id, {
+      userId: locals.user.id,
+      isMember: access.isMember,
+    }));
   const empty =
-    world.length === 0
-      ? emptyWorldNote({
-          progress: await getWorldProgress(campaign.id),
-          numbers,
-          isAdmin: access.isAdmin,
-        })
+    progress && world.length === 0
+      ? emptyWorldNote({ progress, numbers, isAdmin: access.isAdmin, billingLink })
       : null;
+  const hold =
+    progress && world.length > 0 ? worldHoldNote({ progress, numbers, billingLink }) : null;
 
   return {
     empty,
+    hold,
     campaign: { id: campaign.id, name: campaign.name },
     latestSession: latest || null,
     dormantAfter: DORMANT_AFTER_SESSIONS,

@@ -43,7 +43,7 @@ describe("a world chain stopped at a session with no world update", () => {
       sessionId,
       waitingFor: null,
       stalled: false,
-      blockedBy: { sessionId, reason: "needs-recap" },
+      blockedBy: { sessionId, reason: "needs-recap", waitsForBilling: false },
       // It has a transcript but no recap, so the note says only the transcript is safe.
       stopped: { stage: "needs-recap", handled: false, hasRecap: false, hasTranscript: true },
     });
@@ -90,11 +90,13 @@ describe("a world chain stopped at a session with no world update", () => {
         sessionId: next,
         waitingFor: null,
         stalled: false,
-        blockedBy: { sessionId: earlier, reason: "active-run" },
+        blockedBy: { sessionId: earlier, reason: "active-run", waitsForBilling: false },
         stopped: null,
       },
       failed: [],
       unfinishedSessionId: earlier,
+      unfinishedWaitsForBilling: false,
+      billingHold: null,
     });
   });
 
@@ -112,7 +114,7 @@ describe("a world chain stopped at a session with no world update", () => {
       sessionId: waiting,
       waitingFor: null,
       stalled: false,
-      blockedBy: { sessionId: other, reason: "active-run" },
+      blockedBy: { sessionId: other, reason: "active-run", waitsForBilling: false },
       stopped: null,
     });
 
@@ -162,7 +164,7 @@ describe("a world chain stopped at a session with no world update", () => {
       sessionId,
       waitingFor: null,
       stalled: false,
-      blockedBy: { sessionId, reason: "needs-recap" },
+      blockedBy: { sessionId, reason: "needs-recap", waitsForBilling: false },
       stopped: null,
     });
   });

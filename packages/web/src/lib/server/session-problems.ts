@@ -131,13 +131,12 @@ function problemReason(
     case "failed":
       return failure?.reason ?? "";
     case "partial": {
-      const clips = problem.lostClips + problem.failedClips;
-      const missing =
-        problem.missingSeconds > 0 ? `, about ${formatDuration(problem.missingSeconds)}` : "";
+      const { lost, failed, seconds } = problem.gaps;
+      const clips = lost + failed;
+      const missing = seconds > 0 ? `, about ${formatDuration(seconds)}` : "";
       const parts = [
-        problem.lostClips > 0 && `${plural(problem.lostClips, "clip", "clips")} never saved`,
-        problem.failedClips > 0 &&
-          `${plural(problem.failedClips, "clip", "clips")} Libby couldn't transcribe`,
+        lost > 0 && `${plural(lost, "clip", "clips")} never saved`,
+        failed > 0 && `${plural(failed, "clip", "clips")} Libby couldn't transcribe`,
       ].filter(Boolean);
       return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.`;
     }
@@ -156,6 +155,8 @@ function problemReason(
         return `Libby hasn't made progress finding who is speaking in this recording for ${sinceLabel(problem.at, now)}, and no job is working on it now. The worker may have stopped or lost its job.`;
       }
       return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
+    case "names":
+      return `The names in Who's who changed since Libby wrote this recap, and she couldn't finish rewriting it.${failure ? ` ${failure.reason}` : ""}`;
   }
 }
 
@@ -206,6 +207,14 @@ function problemRetry(
   const session = `"${title}"`;
   // Running it again can't fix this failure, whatever clips it left.
   if (failure && !failure.recoverable) return null;
+  // Names need no transcription, so clips that can never have one don't stop them.
+  if (problem.kind === "names") {
+    return {
+      ...sessionAction("regenerate"),
+      label: "Run again",
+      confirm: `Rewrite the recap and title of ${session} with the names in Who's who?`,
+    };
+  }
   if (problem.failedClips > 0) {
     const clips = plural(problem.failedClips, "failed clip", "failed clips");
     return {
@@ -253,7 +262,7 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
   // the server's zone; the page's own heading uses the reader's.
   const title = sessionTitle(session);
   const failure =
-    problem.kind === "failed"
+    problem.kind === "failed" || (problem.kind === "names" && problem.error)
       ? describeSessionFailure(problem.error, { retryableClips: problem.failedClips })
       : null;
   return {

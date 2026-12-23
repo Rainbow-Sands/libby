@@ -7,10 +7,12 @@ import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
 import {
   campaignMembers,
   processingRuns,
+  sessionArtifacts,
   sessionSegments,
   sessionSpeakers,
   sessions,
 } from "./schema.ts";
+import { namesChangedSql, namesInUseSql } from "./speaker-naming.ts";
 import { meanEmbedding } from "./speaker-turns.ts";
 import { failRun } from "./run-failure.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
@@ -361,25 +363,32 @@ export type SpeakerChoice =
 
 export type SaveSpeakersResult =
   | { status: "saved" }
-  // runId is the run that was waiting on these names; null when the session
-  // was already processed and needs startSpeakerReaggregation.
+  // runId is the run that uses these names: the one in progress, or the
+  // rewrite they started. Null when there was nothing to write again.
   | { status: "confirmed"; runId: string | null }
   | { status: "incomplete" }
   | { status: "not-found" };
 
-// Saves who each speaker is. Confirming needs every speaker named; it lets a
-// waiting run aggregate, or, for a session already summarized, asks the
-// caller to re-aggregate it.
+// Saves who each speaker is. Confirming needs every speaker named. It lets a
+// waiting run aggregate, and a session Libby already wrote up is written
+// again when a name really changed, unless what it shows has these names
+// already. Saving the same names again starts nothing, whatever became of an
+// earlier rewrite: only site admins retry one that failed. Once names are
+// confirmed, every later save confirms them too.
 export async function saveSpeakerAssignments(
   sessionId: string,
   choices: SpeakerChoice[],
   confirm: boolean,
 ): Promise<SaveSpeakersResult> {
+  await startJobQueue();
   return db.transaction(async (tx) => {
     // The session and run lock order (AGENTS.md): the active run first, then
     // the session no stronger than FOR NO KEY UPDATE, since confirming may
-    // advance that run's barrier.
-    let session: { source: SessionSource; activeRunId: string | null } | undefined;
+    // advance that run's barrier. With no active run confirming may start
+    // one, which takes the session FOR UPDATE.
+    let session:
+      | { source: SessionSource; activeRunId: string | null; confirmedAt: Date | null }
+      | undefined;
     // Each attempt is a savepoint: when the active run changed, rolling it
     // back releases that attempt's run and session locks, so the next one
     // takes the new run before the session again.
@@ -399,10 +408,14 @@ export async function saveSpeakerAssignments(
               .for("update");
           }
           const [locked] = await sp
-            .select({ source: sessions.source, activeRunId: sessions.activeRunId })
+            .select({
+              source: sessions.source,
+              activeRunId: sessions.activeRunId,
+              confirmedAt: sessions.speakersConfirmedAt,
+            })
             .from(sessions)
             .where(eq(sessions.id, sessionId))
-            .for("no key update");
+            .for(seen?.activeRunId ? "no key update" : "update");
           if (seen && locked && locked.activeRunId !== seen.activeRunId) throw moved;
           return locked;
         });
@@ -412,6 +425,8 @@ export async function saveSpeakerAssignments(
       }
     }
     if (session?.source !== "room") return { status: "not-found" };
+    const first = session.confirmedAt === null;
+    const confirming = confirm || !first;
 
     const labels = await tx
       .select({ label: sessionSpeakers.label })
@@ -419,63 +434,68 @@ export async function saveSpeakerAssignments(
       .where(eq(sessionSpeakers.sessionId, sessionId));
     const known = new Set(labels.map((row) => row.label));
     const byLabel = new Map(choices.filter((c) => known.has(c.label)).map((c) => [c.label, c]));
-    if (confirm && [...known].some((label) => (byLabel.get(label)?.kind ?? "unset") === "unset")) {
+    if (
+      confirming &&
+      [...known].some((label) => (byLabel.get(label)?.kind ?? "unset") === "unset")
+    ) {
       return { status: "incomplete" };
     }
 
-    // One statement for every speaker.
+    // One statement for every speaker; it only touches those whose name changed.
     const rows = [...byLabel.values()].map(
       (choice) =>
         sql`(${choice.label}, ${choice.kind === "member" ? choice.userId : null}::varchar, ${
           choice.kind === "guest" ? choice.name : null
         }::text, ${choice.kind === "ignore"}::boolean)`,
     );
+    let changed = false;
     if (rows.length > 0) {
-      await tx.execute(sql`
+      const updated = await tx.execute(sql`
         update ${sessionSpeakers}
         set user_id = choice.user_id, guest_name = choice.guest_name,
           ignored = choice.ignored, updated_at = now()
         from (values ${sql.join(rows, sql`, `)}) as choice(label, user_id, guest_name, ignored)
         where ${sessionSpeakers.sessionId} = ${sessionId}
-          and ${sessionSpeakers.label} = choice.label`);
+          and ${sessionSpeakers.label} = choice.label
+          and (${sessionSpeakers.userId}, ${sessionSpeakers.guestName}, ${sessionSpeakers.ignored})
+            is distinct from (choice.user_id, choice.guest_name, choice.ignored)
+        returning ${sessionSpeakers.label}`);
+      changed = updated.length > 0;
     }
-    if (!confirm) return { status: "saved" };
+    if (!confirming) return { status: "saved" };
 
-    await tx
-      .update(sessions)
-      .set({ speakersConfirmedAt: new Date() })
-      .where(eq(sessions.id, sessionId));
-    // A run that finished transcribing while it waited for names moves on now.
+    if (first || changed) {
+      await tx
+        .update(sessions)
+        .set({ speakersConfirmedAt: new Date() })
+        .where(eq(sessions.id, sessionId));
+    }
     if (session.activeRunId) {
-      await advanceTranscriptionBarrier(tx, session.activeRunId);
-      // One waiting for billing may wait for months, so its transcript gets the
+      const { activeRunId: runId } = session;
+      // A run that finished transcribing while it waited for names moves on now.
+      await advanceTranscriptionBarrier(tx, runId);
+      // One waiting for billing may wait for months, so its transcript gets new
       // names now. A run that is going finds them itself (useNewNames).
-      if (
-        await aggregateAgain(tx, session.activeRunId, isNotNull(processingRuns.billingWaitingSince))
-      ) {
-        const { activeRunId: runId } = session;
+      if (await aggregateAgain(tx, runId, isNotNull(processingRuns.billingWaitingSince))) {
         await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, randomUUID());
       }
+      return { status: "confirmed", runId };
     }
-    return { status: "confirmed", runId: session.activeRunId };
+    const runId = first || changed ? await reaggregate(tx, sessionId) : null;
+    return { status: "confirmed", runId };
   });
 }
 
-// Whether names were confirmed since the run in scope as processing_runs read
-// them for its transcript. The run keeps the time as JavaScript read it, in
-// milliseconds.
-export const namesChangedSql = sql<boolean>`(
-  "processing_runs"."speakers_confirmed_at" is not null and exists (
-    select 1 from "sessions" "named" where "named"."id" = "processing_runs"."session_id"
-      and date_trunc('milliseconds', "named"."speakers_confirmed_at")
-        <> "processing_runs"."speakers_confirmed_at"
-  )
-)`;
-
-// Sends a run past its transcript back to put that together again with the
-// names as they are now, which takes no AI. A regeneration of the recap alone
-// reads the published transcript, so it becomes one that makes its own.
-async function aggregateAgain(tx: DatabaseTransaction, runId: string, when: SQL): Promise<boolean> {
+// Sends a run past its transcript back to put that together again when the
+// session's names are no longer the ones it has, which takes no AI. A
+// regeneration of the recap alone reads the published transcript, so it
+// becomes one that makes its own. The run keeps the recap it wrote, if any, in
+// case it can't write another (publishWrittenRecap).
+async function aggregateAgain(
+  tx: DatabaseTransaction,
+  runId: string,
+  when?: SQL,
+): Promise<boolean> {
   const [run] = await tx
     .update(processingRuns)
     .set({
@@ -483,16 +503,9 @@ async function aggregateAgain(tx: DatabaseTransaction, runId: string, when: SQL)
       kind: sql`case when ${processingRuns.kind} = 'inference' then 'retranscription' else ${processingRuns.kind} end`,
       sourceTranscriptArtifactId: null,
       billingWaitingSince: null,
-      speakersConfirmedAt: null,
       updatedAt: new Date(),
     })
-    .where(
-      and(
-        eq(processingRuns.id, runId),
-        inArray(processingRuns.status, ["summarizing", "recapping", "titling"]),
-        when,
-      ),
-    )
+    .where(and(eq(processingRuns.id, runId), namesChangedSql(), when))
     .returning({ sessionId: processingRuns.sessionId });
   if (!run) return false;
   await takeOverClips(tx, run.sessionId, runId);
@@ -500,9 +513,8 @@ async function aggregateAgain(tx: DatabaseTransaction, runId: string, when: SQL)
 }
 
 // Before each step that writes from the transcript, and before the run
-// publishes: when names were confirmed since it was made, the run goes back
-// for them, once for each time they were (it then keeps the new time). Its
-// job carries on, so none is queued. The run is locked first, as confirming
+// publishes: when a name changed since it was made, the run goes back for the
+// names as they are now. Its job carries on, so none is queued. The run is locked first, as confirming
 // does.
 export async function useNewNames(
   runId: string,
@@ -514,7 +526,7 @@ export async function useNewNames(
       .from(processingRuns)
       .where(eq(processingRuns.id, runId))
       .for("update");
-    return aggregateAgain(own, runId, namesChangedSql);
+    return aggregateAgain(own, runId);
   });
 }
 
@@ -523,42 +535,40 @@ export async function useNewNames(
 // transcript and recap are rebuilt with the names without re-transcribing.
 // It never waits for a clip: one with no transcription keeps its published
 // line, or is a gap.
-// Null when another run holds the session.
-export async function startSpeakerReaggregation(sessionId: string): Promise<string | null> {
-  await startJobQueue();
-  const runId = randomUUID();
-  return db.transaction(async (tx) => {
-    const [session] = await tx
-      .select({
-        activeRunId: sessions.activeRunId,
-        published: sql<boolean>`exists (
-          select 1 from "session_artifacts" "artifact"
-          where "artifact"."session_id" = "sessions"."id"
-            and "artifact"."kind" = 'transcript' and "artifact"."is_current"
-        )`,
-      })
-      .from(sessions)
-      .where(eq(sessions.id, sessionId))
-      .for("update");
-    if (!session) throw new Error(`Session ${sessionId} was not found`);
-    if (session.activeRunId) return null;
+// Null when the session has no transcript to put them in, or shows these
+// names already. The caller holds the session FOR UPDATE, with no active run,
+// and started the job queue.
+async function reaggregate(tx: DatabaseTransaction, sessionId: string): Promise<string | null> {
+  const [due] = await tx
+    .select({ id: sessions.id })
+    .from(sessions)
+    .innerJoin(
+      sessionArtifacts,
+      and(
+        eq(sessionArtifacts.sessionId, sessions.id),
+        eq(sessionArtifacts.kind, "transcript"),
+        eq(sessionArtifacts.isCurrent, true),
+      ),
+    )
+    .where(and(eq(sessions.id, sessionId), sql`not ${namesInUseSql()}`));
+  if (!due) return null;
 
-    await tx.insert(processingRuns).values({
-      id: runId,
-      sessionId,
-      kind: "retranscription",
-      status: "transcribing",
-    });
-    await takeOverClips(tx, sessionId, runId);
-    await tx
-      .update(sessions)
-      // A finished session stays done, with its old transcript and recap,
-      // until the run publishes; one that never finished moves on.
-      .set({ activeRunId: runId, status: laterRunSessionStatus("transcribing") })
-      .where(eq(sessions.id, sessionId));
-    await advanceTranscriptionBarrier(tx, runId, { hasPublishedLines: session.published });
-    return runId;
+  const runId = randomUUID();
+  await tx.insert(processingRuns).values({
+    id: runId,
+    sessionId,
+    kind: "retranscription",
+    status: "transcribing",
   });
+  await takeOverClips(tx, sessionId, runId);
+  await tx
+    .update(sessions)
+    // A finished session stays done, with its old transcript and recap,
+    // until the run publishes; one that never finished moves on.
+    .set({ activeRunId: runId, status: laterRunSessionStatus("transcribing") })
+    .where(eq(sessions.id, sessionId));
+  await advanceTranscriptionBarrier(tx, runId, { hasPublishedLines: true });
+  return runId;
 }
 
 // Whether a segment id is one of a session's speaker samples, so only those

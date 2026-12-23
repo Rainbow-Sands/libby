@@ -37,7 +37,6 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     getSessionSpeakers: vi.fn(async () => state.speakers),
     getCampaignVoices: vi.fn(async () => new Map([[PLAYER, [1, 0, 0]]])),
     saveSpeakerAssignments: vi.fn(async () => ({ status: "saved" })),
-    startSpeakerReaggregation: vi.fn(async () => "run-2"),
   };
 });
 
@@ -146,14 +145,28 @@ describe("Who's who page", () => {
       "If you change a name, Libby will write the transcript and recap again once a subscription is active for this campaign.",
       "Save names",
     ],
-  ])("confirmed %s, waiting for billing %s: says when", async (confirmed, waits, words, button) => {
-    state.speakers = { ...state.speakers!, confirmedAt: confirmed ? new Date() : null };
-    vi.mocked(db.wouldWaitForBilling).mockResolvedValueOnce(waits);
-    const { value } = (await load(PLAYER)) as { value: object };
-    const { body } = render(SpeakersPage, { props: { data: value as never, form: null } });
-    expect(body.replace(/\s+/g, " ")).toContain(words);
-    expect(body).toMatch(new RegExp(`>\\s*${button}\\s*</button`));
-  });
+    [
+      true,
+      true,
+      "If you change a name, Libby will use it when she writes the recap, once a subscription is active for this campaign.",
+      "Save names",
+      "summarizing",
+    ],
+  ])(
+    "confirmed %s, waiting for billing %s: says when",
+    async (confirmed, waits, words, button, status = "done") => {
+      state.speakers = {
+        ...state.speakers!,
+        status,
+        confirmedAt: confirmed ? new Date() : null,
+      };
+      vi.mocked(db.wouldWaitForBilling).mockResolvedValueOnce(waits);
+      const { value } = (await load(PLAYER)) as { value: object };
+      const { body } = render(SpeakersPage, { props: { data: value as never, form: null } });
+      expect(body.replace(/\s+/g, " ")).toContain(words);
+      expect(body).toMatch(new RegExp(`>\\s*${button}\\s*</button`));
+    },
+  );
 
   it("opens when billing can't be read", async () => {
     vi.spyOn(console, "error").mockImplementationOnce(() => {});
@@ -227,27 +240,14 @@ describe("naming voices", () => {
       kind: "redirect",
       location: `/campaigns/${CAMPAIGN}/sessions/${SESSION}`,
     });
-    expect(db.startSpeakerReaggregation).not.toHaveBeenCalled();
   });
 
-  it("rewrites a finished session with the new names", async () => {
+  it("goes back to a finished session whether or not the names start a rewrite", async () => {
     state.session = { ...state.session!, status: "done", transcriptArtifact: {} as never };
-    vi.mocked(db.saveSpeakerAssignments).mockResolvedValueOnce({
-      status: "confirmed",
-      runId: null,
-    });
-    expect((await act("confirm", PLAYER)).kind).toBe("redirect");
-    expect(db.startSpeakerReaggregation).toHaveBeenCalledWith(SESSION);
-  });
-
-  it("says so when the session is busy and keeps the names", async () => {
-    state.session = { ...state.session!, status: "done", transcriptArtifact: {} as never };
-    vi.mocked(db.saveSpeakerAssignments).mockResolvedValueOnce({
-      status: "confirmed",
-      runId: null,
-    });
-    vi.mocked(db.startSpeakerReaggregation).mockResolvedValueOnce(null);
-    expect(await act("confirm", PLAYER)).toMatchObject({ kind: "fail", status: 409 });
+    for (const runId of ["run-2", null]) {
+      vi.mocked(db.saveSpeakerAssignments).mockResolvedValueOnce({ status: "confirmed", runId });
+      expect((await act("confirm", PLAYER)).kind).toBe("redirect");
+    }
   });
 
   it.each([OUTSIDER, REMOVED])("refuses %s", async (user) => {

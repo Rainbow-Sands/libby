@@ -10,12 +10,18 @@ import {
   isNull,
   lt,
   lte,
+  or,
   sql,
 } from "drizzle-orm";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { enqueueWorldUpdate } from "./jobs.ts";
-import { parkedRunHoldsWorldSql, worldBillingWaitSql } from "./billing-wait-sql.ts";
+import {
+  mayRunWaitSql,
+  parkedRunHoldsWorldSql,
+  runBillingWaitSql,
+  worldBillingWaitSql,
+} from "./billing-wait-sql.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
@@ -256,7 +262,8 @@ function eligibleForWorld(campaignId: string) {
 }
 
 // The campaign's sessions with a run in progress, oldest first, whether each
-// is parked for billing, and if so whether the world still needs it.
+// is parked for billing, and if so whether the world still needs it and
+// whether it waits for a subscription ("billing") or only for its turn.
 function activeRunSessions(campaignId: string) {
   return db
     .select({
@@ -264,6 +271,7 @@ function activeRunSessions(campaignId: string) {
       startedAt: sessions.startedAt,
       parked: sql<boolean>`${processingRuns.billingWaitingSince} is not null`,
       needed: parkedRunHoldsWorldSql(),
+      billingWait: runBillingWaitSql(),
     })
     .from(sessions)
     .leftJoin(processingRuns, eq(processingRuns.id, sessions.activeRunId))
@@ -623,11 +631,21 @@ export interface WorldProgress {
     sessionId: string;
     waitingFor: SessionWaitReason | null;
     stalled: boolean;
-    blockedBy: { sessionId: string; reason: "active-run" | "needs-recap" } | null;
+    // waitsForBilling: what it is blocked by waits for a subscription.
+    blockedBy: {
+      sessionId: string;
+      reason: "active-run" | "needs-recap";
+      waitsForBilling: boolean;
+    } | null;
     stopped: WorldHeadStop | null;
   } | null;
   failed: { sessionId: string; retry: WorldUpdateRetry }[];
   unfinishedSessionId: string | null;
+  // The unfinished session's recap waits for a subscription.
+  unfinishedWaitsForBilling: boolean;
+  // The first session the world can't have until a subscription is active for
+  // the campaign, and whether later ones wait behind it.
+  billingHold: { sessionId: string; laterSessions: boolean } | null;
 }
 
 export interface WorldHeadStop {
@@ -649,7 +667,7 @@ const currentArtifact = (kind: SessionArtifactKind) => sql<boolean>`exists (
 )`;
 
 export async function getWorldProgress(campaignId: string): Promise<WorldProgress> {
-  const [[candidate], activeRuns, failed, [unfinished]] = await Promise.all([
+  const [[candidate], activeRuns, failed, [unfinished], [newest]] = await Promise.all([
     db
       .select({
         sessionId: sessions.id,
@@ -668,6 +686,12 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
         hasTranscript: currentArtifact("transcript"),
         hasRecap: sql<boolean>`${sessions.recapSections} is not null`,
         regenerationFailed: newestRunFailed(),
+        // The recap backfill stopped here until a subscription is active.
+        backfillWaits: sql<boolean>`exists (
+          select 1 from "campaign_billing_waits" "wait"
+          where "wait"."session_id" = "sessions"."id" and "wait"."work" = 'backfill'
+            and not ${mayRunWaitSql("sessions")}
+        )`,
       })
       .from(sessions)
       .leftJoin(worldUpdates, eq(worldUpdates.sessionId, sessions.id))
@@ -684,8 +708,27 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
     db
       .select({ sessionId: sessions.id })
       .from(sessions)
-      .where(and(eq(sessions.campaignId, campaignId), inArray(sessions.status, SESSION_UNFINISHED)))
+      // One the world has gone past adds nothing any more.
+      .where(
+        and(
+          eq(sessions.campaignId, campaignId),
+          inArray(sessions.status, SESSION_UNFINISHED),
+          gt(sessions.startedAt, latestAppliedStart(campaignId)),
+        ),
+      )
       .orderBy(asc(sessions.startedAt))
+      .limit(1),
+    db
+      .select({ startedAt: sessions.startedAt })
+      .from(sessions)
+      // The newest session still to be added, so not one that failed.
+      .where(
+        and(
+          eq(sessions.campaignId, campaignId),
+          or(inArray(sessions.status, SESSION_UNFINISHED), eligibleForWorld(campaignId)),
+        ),
+      )
+      .orderBy(desc(sessions.startedAt))
       .limit(1),
   ]);
   // Not every session waiting for billing holds it up (nextWorldStep).
@@ -694,10 +737,27 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       !session.parked || !candidate || (session.needed && session.startedAt <= candidate.startedAt),
   );
   const blockedBy = active
-    ? { sessionId: active.id, reason: "active-run" as const }
+    ? {
+        sessionId: active.id,
+        reason: "active-run" as const,
+        waitsForBilling: active.billingWait === "billing",
+      }
     : candidate && candidateStep(candidate) === "needs-recap"
-      ? { sessionId: candidate.sessionId, reason: "needs-recap" as const }
+      ? {
+          sessionId: candidate.sessionId,
+          reason: "needs-recap" as const,
+          waitsForBilling: candidate.backfillWaits,
+        }
       : null;
+  // The world is written in order, so the earliest is what holds it up.
+  const held = [
+    ...activeRuns
+      .filter((session) => session.parked && session.needed && session.billingWait === "billing")
+      .map((session) => ({ sessionId: session.id, startedAt: session.startedAt })),
+    ...(candidate && (candidate.waitingFor === "billing" || candidate.backfillWaits)
+      ? [candidate]
+      : []),
+  ].toSorted((a, b) => a.startedAt.getTime() - b.startedAt.getTime())[0];
   // Only a quiet pending update costs a look at the job table, through the
   // same memo as the session pages.
   // Likewise a quiet stop at a session with no world update (which means no
@@ -730,10 +790,25 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       : null,
     failed,
     unfinishedSessionId: unfinished?.sessionId ?? null,
+    unfinishedWaitsForBilling: activeRuns.some(
+      (session) => session.id === unfinished?.sessionId && session.billingWait === "billing",
+    ),
+    billingHold: held
+      ? {
+          sessionId: held.sessionId,
+          laterSessions: newest !== undefined && newest.startedAt > held.startedAt,
+        }
+      : null,
   };
 }
 
-const SESSION_UNFINISHED: SessionStatus[] = ["recording", "closing", "transcribing", "summarizing"];
+const SESSION_UNFINISHED: SessionStatus[] = [
+  "recording",
+  "detecting",
+  "closing",
+  "transcribing",
+  "summarizing",
+];
 
 // Holds a session's world update while no model is set for it, or its
 // provider cannot be reached, without spending its attempts, so it carries on

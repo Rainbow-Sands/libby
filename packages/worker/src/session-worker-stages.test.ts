@@ -158,7 +158,7 @@ function baseRun(overrides: Partial<ProcessingRunData> = {}): ProcessingRunData 
     failureNoticePosted: false,
     waitingFor: null,
     waitingSince: null,
-    speakersConfirmedAt: null,
+    naming: null,
     namesChanged: false,
     startedAt: new Date(0),
     ...overrides,
@@ -1238,10 +1238,10 @@ describe("work waiting for billing", () => {
 
   it("puts the transcript together again, before asking billing, when names changed", async () => {
     db.useNewNames.mockResolvedValue(true);
-    const named = new Date("2026-12-20T10:00:00Z");
+    const named = "the new names";
     db.getProcessingRun
       .mockResolvedValueOnce(baseRun({ status: "summarizing", namesChanged: true }))
-      .mockResolvedValueOnce(baseRun({ status: "aggregating", speakersConfirmedAt: named }))
+      .mockResolvedValueOnce(baseRun({ status: "aggregating", naming: named }))
       .mockResolvedValue(baseRun({ status: "summarizing" }));
     db.claimInference.mockResolvedValue(false);
     await processRun("job-1", { runId: "run-1" });

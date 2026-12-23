@@ -28,7 +28,13 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     // Pure helpers the loads use (nameKey, WEEKDAYS, parseTimeOfDay, ...).
     ...actual,
     ...accessQueries,
-    getWorldProgress: vi.fn(async () => ({ writing: null, failed: [], unfinishedSessionId: null })),
+    getWorldProgress: vi.fn(async () => ({
+      writing: null,
+      failed: [],
+      unfinishedSessionId: null,
+      unfinishedWaitsForBilling: false,
+      billingHold: null,
+    })),
     getWorldSummary: vi.fn(async () => []),
     getLatestRunErrors: vi.fn(async () => new Map()),
     countFailedTranscriptions: vi.fn(async () => 0),

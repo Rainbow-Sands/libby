@@ -29,7 +29,7 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     lostClips: 0,
     failedClips: 0,
     transcribedClips: 3,
-    missingSeconds: 0,
+    gaps: { lost: 0, failed: 0, seconds: 0 },
     handledAt: null,
     handledBy: null,
     ...overrides,
@@ -61,7 +61,11 @@ describe("toProblemView", () => {
 
   it("counts a partial transcript's gaps and runs only saved audio again", () => {
     const lostOnly = toProblemView(
-      problem({ kind: "partial", sessionStatus: "done", lostClips: 2, missingSeconds: 330 }),
+      problem({
+        kind: "partial",
+        sessionStatus: "done",
+        gaps: { lost: 2, failed: 0, seconds: 330 },
+      }),
       now,
     );
     expect(lostOnly.reason).toBe(
@@ -70,11 +74,31 @@ describe("toProblemView", () => {
     expect(lostOnly.retry).toBeNull();
     expect(lostOnly.fix).toBeNull();
     const retryable = toProblemView(
-      problem({ kind: "partial", sessionStatus: "done", lostClips: 1, failedClips: 1 }),
+      problem({
+        kind: "partial",
+        sessionStatus: "done",
+        failedClips: 3,
+        gaps: { lost: 1, failed: 1, seconds: 0 },
+      }),
       now,
     );
     expect(retryable.retry?.label).toBe("Run again");
     expect(retryable.fix?.href).toBe("/admin/ai");
+  });
+
+  it("says a finished session never got its new names, why, and runs its recap again", () => {
+    const names = problem({ kind: "names", sessionStatus: "done", hasTranscript: true });
+    const unknown = toProblemView({ ...names, error: null }, now);
+    expect(unknown.reason).toBe(
+      "The names in Who's who changed since Libby wrote this recap, and she couldn't finish rewriting it.",
+    );
+    expect(unknown.retry).toMatchObject({ action: "regenerate", label: "Run again" });
+    const known = toProblemView({ ...names, error: "fetch failed" }, now);
+    expect(known.reason).toBe(`${unknown.reason} Libby couldn't reach its AI service.`);
+    expect(known.fix?.href).toBe("/admin/ai");
+    // Also when no clip can be transcribed any more: names don't need it.
+    const lost = { ...names, failedClips: 3, error: "No clip could be transcribed" };
+    expect(toProblemView(lost, now).retry?.action).toBe("regenerate");
   });
 
   it("says how long a stuck run has gone without progress and offers to restart it", () => {
