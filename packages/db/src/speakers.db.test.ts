@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as pause } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { parkRun } from "./billing-waits.ts";
+import { parkRun, releaseRun } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
   completeProcessingRun,
+  getProcessingRun,
   reconcilePendingJobs,
   startInferenceRegeneration,
   storeAggregatedTranscript,
@@ -26,6 +28,7 @@ import {
   getSpeakerDetectionTarget,
   saveSpeakerAssignments,
   startSpeakerReaggregation,
+  useNewNames,
   waitSpeakerDetection,
   type DetectedClip,
   type DetectedSpeaker,
@@ -425,6 +428,120 @@ describe("naming voices while the recap waits for billing", () => {
     });
     expect(await getTranscriptSegments(rewrite)).toHaveLength(2);
     expect((await session(room.sessionId)).status).toBe("done");
+  });
+});
+
+// As the worker does: the run first, then the names, then the transcript.
+async function aggregate(runId: string, meanwhile?: () => Promise<unknown>): Promise<void> {
+  const read = await getProcessingRun(runId);
+  await meanwhile?.();
+  const artifact = artifactWrite("transcript");
+  expect(await storeAggregatedTranscript(runId, artifact, read!.speakersConfirmedAt)).toBe(true);
+}
+const changed = async (runId: string) => (await getProcessingRun(runId))!.namesChanged;
+
+describe("names confirmed after the transcript was made", () => {
+  const named = (name: string) =>
+    NAMES.map((choice) => ({ ...choice, kind: "guest" as const, name }));
+
+  async function aggregated() {
+    const room = await uploadRoom();
+    await addGm(room.campaignId);
+    await detected(room);
+    for (const { segmentId } of CLIPS) await transcribeClip(room.sessionId, segmentId);
+    await saveSpeakerAssignments(room.sessionId, NAMES, true);
+    await aggregate(room.runId);
+    return room;
+  }
+  it("send a run back for them once for each change", async () => {
+    const { sessionId, runId } = await aggregated();
+    expect(await changed(runId)).toBe(false);
+    expect(await useNewNames(runId)).toBe(false);
+
+    await pause(2);
+    await saveSpeakerAssignments(sessionId, named("Aunt Mae"), true);
+    expect((await run(runId)).status).toBe("summarizing");
+    expect(await changed(runId)).toBe(true);
+    expect(await useNewNames(runId)).toBe(true);
+    expect((await run(runId)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(runId)).every((s) => s.username === "Aunt Mae")).toBe(true);
+    await aggregate(runId);
+    expect(await changed(runId)).toBe(false);
+    expect(await useNewNames(runId)).toBe(false);
+  });
+
+  it("are found when a second change lands while the first is put together", async () => {
+    const { sessionId, runId } = await aggregated();
+    await parkRun(runId, "summarizing");
+    await pause(2);
+    await saveSpeakerAssignments(sessionId, named("First"), true);
+    await aggregate(runId, async () => {
+      await pause(2);
+      await saveSpeakerAssignments(sessionId, named("Second"), true);
+    });
+    expect(await useNewNames(runId)).toBe(true);
+    await aggregate(runId);
+    expect(await useNewNames(runId)).toBe(false);
+  });
+
+  it("are found after billing came back first, and when the run parks just after", async () => {
+    const { sessionId, runId } = await aggregated();
+    await parkRun(runId, "summarizing");
+    expect(await releaseRun(runId)).toBe(true);
+    await pause(2);
+    await saveSpeakerAssignments(sessionId, named("Late"), true);
+    await parkRun(runId, "summarizing");
+    expect(await releaseRun(runId)).toBe(true);
+    expect(await useNewNames(runId)).toBe(true);
+  });
+
+  it("keep a run from publishing the old ones, and it publishes the new", async () => {
+    const { sessionId, runId } = await aggregated();
+    const finish = async () => {
+      await storeRunLedger(runId, artifactWrite("ledger"));
+      await storeRunRecap(runId, "recap", {} as SessionRecap);
+      await storeRunTitle(runId, "title");
+      return completeProcessingRun(runId);
+    };
+    await pause(2);
+    await saveSpeakerAssignments(sessionId, named("Late"), true);
+    expect(await finish()).toBe(false);
+    expect((await run(runId)).status).toBe("aggregating");
+    expect((await session(sessionId)).activeRunId).toBe(runId);
+    await aggregate(runId);
+    expect(await finish()).toBe(true);
+    expect((await session(sessionId)).status).toBe("done");
+  });
+
+  it("are used or left to a rewrite, never lost, when they race the end of the run", async () => {
+    for (let round = 0; round < 10; round++) {
+      const { sessionId, runId } = await aggregated();
+      await storeRunLedger(runId, artifactWrite("ledger"));
+      await storeRunRecap(runId, "recap", {} as SessionRecap);
+      await storeRunTitle(runId, "title");
+      await pause(2);
+      const [completed, saved] = await Promise.all([
+        completeProcessingRun(runId),
+        saveSpeakerAssignments(sessionId, named("Late"), true),
+      ]);
+      // Done first: the caller starts a rewrite. Named first: the run goes back.
+      expect(saved).toEqual({ status: "confirmed", runId: completed ? null : runId });
+      expect((await run(runId)).status).toBe(completed ? "done" : "aggregating");
+    }
+  });
+
+  it("turn a running recap rewrite into one with its own transcript", async () => {
+    const { sessionId, runId } = await aggregated();
+    await storeRunLedger(runId, artifactWrite("ledger"));
+    await storeRunRecap(runId, "recap", {} as SessionRecap);
+    await storeRunTitle(runId, "title");
+    await completeProcessingRun(runId);
+    const rewrite = await startInferenceRegeneration(sessionId);
+    expect(await useNewNames(rewrite)).toBe(false);
+    await pause(2);
+    await saveSpeakerAssignments(sessionId, named("Late"), true);
+    expect(await useNewNames(rewrite)).toBe(true);
+    expect(await run(rewrite)).toMatchObject({ kind: "retranscription", status: "aggregating" });
   });
 });
 

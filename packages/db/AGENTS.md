@@ -219,6 +219,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   stopped recording's Discord message, answer before anything is parked. `releaseRun` locks the run, then its clips that have no job;
   `parkSegment` locks a clip that has one, then the run, so the two never
   wait for each other.
+  Waiting work must not hide work that may run. A parked run holds up the
+  world only for later sessions, and only while the world needs its ledger
+  (`parkedRunHoldsWorldSql`, shared by `nextWorldStep`, `getWorldProgress` and
+  the stuck rules); `nextRecapLinkStep` passes over recaps it may not link and
+  names one to wait at once only those are left. The world is still written
+  strictly in order, so a session it needs first does hold up later ones.
 - `billing-wait-sql.ts` — the SQL for the same rules, shared with the
   failures page and the session pages. A parked run is not stuck or stalled,
   however old, unless billing is active, its turn has come and nothing in its
@@ -443,8 +449,11 @@ and run lock order", pins each pairing that once did):
   `FOR NO KEY UPDATE`, each try in a savepoint: when the active run changed,
   rolling the savepoint back releases its locks before it tries again with
   the new run. When that run waits for billing past its transcript, confirming
-  sends it back to `aggregating` (`renameWaitingRun`), so the recap is written
-  with the new names once it is released.
+  sends it back to `aggregating`, so its transcript has the new names while it
+  waits. Any other run finds them itself: it keeps the
+  `speakers_confirmed_at` its transcript was made with
+  (`storeAggregatedTranscript`), and `useNewNames` sends it back once for each
+  later one, before every inference stage and before it publishes.
 - **Starting a run** (for example `startFailedTranscriptionRetry`,
   `startTranscriptRegeneration`, `startInferenceRegeneration` and
   `startSpeakerReaggregation`): lock the session `FOR UPDATE` first, and lock

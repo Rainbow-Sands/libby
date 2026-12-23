@@ -1,0 +1,1 @@
+ALTER TABLE "processing_runs" ADD COLUMN "speakers_confirmed_at" timestamp with time zone;

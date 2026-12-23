@@ -412,6 +412,10 @@ export const processingRuns = pgTable(
     // Unlike waiting_for no job wakes it and it never gives up: the run is
     // parked here until releaseBillingWaits queues its work again.
     billingWaitingSince: timestamp("billing_waiting_since"),
+    // For a room recording, the sessions.speakers_confirmed_at its transcript's
+    // names are from. Names confirmed since send the run back to put the
+    // transcript together again (useNewNames). Null until it has one.
+    speakersConfirmedAt: timestamp("speakers_confirmed_at", { withTimezone: true }),
     // The status a failed run was in when it failed: the step that failed.
     // Null for runs that have not failed and for failures from before it was kept.
     failedStep: varchar("failed_step", { length: 20 }).$type<ProcessingRunStatus>(),

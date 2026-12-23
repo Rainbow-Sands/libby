@@ -533,7 +533,8 @@ the recap backfill. **A new AI step must ask too.** Told no, or when the check
 errors or takes over 10 seconds, the step parks its work in Postgres (`parkSegment`,
 `parkRun`, `parkCampaignWork`) and the job ends without queueing another, so
 no pg-boss expiry, retention or retry limit can lose it, and no give-up clock
-runs. Splitting a per-player track uses ffmpeg alone, so it doesn't ask.
+runs. A parked world chain or backfill still queues recap links, which
+otherwise start only when the world chain finishes. Splitting a per-player track uses ffmpeg alone, so it doesn't ask.
 
 `sweepBillingWaits` runs once a minute and starts what may run. A DM's payment
 starts it at once from the web app; the sweep covers whatever that missed and

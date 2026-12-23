@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { firstTimeSql, mayRunAiSql } from "./billing-wait-sql.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { listSpellingFixes } from "./spelling-fixes.ts";
 import { correctSpellings } from "./spelling.ts";
@@ -33,17 +34,25 @@ export type RecapLinkStep =
       // Which version of the recap is being linked.
       recapHash: string;
     }
+  // Only recaps that wait for the DM's billing are left.
+  | { kind: "billing"; sessionId: string }
   | { kind: "finished" };
 
 // The oldest session whose recap has no links for its current text, or only
 // links rebased from an older text. A recap that failed to link is not
-// retried until it changes or is cleared.
+// retried until it changes or is cleared. Recaps whose links need billing the
+// DM doesn't have are passed over, so none of them hides one that may be
+// linked. With only those left, it names the one billing would let through
+// first (a first linking needs no more than a later one), so the chain can
+// wait at it for them all.
 export async function nextRecapLinkStep(campaignId: string): Promise<RecapLinkStep> {
+  const allowed = mayRunAiSql("sessions", "links");
   const [row] = await db
     .select({
       sessionId: sessions.id,
       recapSections: sessions.recapSections,
       recapHash: currentHash,
+      allowed,
     })
     .from(sessions)
     .innerJoin(worldUpdates, eq(worldUpdates.sessionId, sessions.id))
@@ -60,9 +69,13 @@ export async function nextRecapLinkStep(campaignId: string): Promise<RecapLinkSt
         ),
       ),
     )
-    .orderBy(asc(sessions.startedAt))
+    .orderBy(
+      sql`case when ${allowed} then 0 when ${firstTimeSql("sessions", "links")} then 1 else 2 end`,
+      asc(sessions.startedAt),
+    )
     .limit(1);
   if (!row?.recapSections) return { kind: "finished" };
+  if (!row.allowed) return { kind: "billing", sessionId: row.sessionId };
   return {
     kind: "next",
     sessionId: row.sessionId,

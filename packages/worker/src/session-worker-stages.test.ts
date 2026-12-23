@@ -37,6 +37,7 @@ const db = vi.hoisted(() => ({
   parkCampaignWork: vi.fn(),
   nextWorldStep: vi.fn(),
   nextRecapLinkStep: vi.fn(),
+  useNewNames: vi.fn(),
   nextBackfillStep: vi.fn(),
   startInferenceRegeneration: vi.fn(),
   releaseBillingWaits: vi.fn(),
@@ -50,6 +51,7 @@ const db = vi.hoisted(() => ({
   storeRunTitle: vi.fn(),
   completeProcessingRun: vi.fn(),
   enqueueWorldUpdate: vi.fn(),
+  enqueueRecapLinks: vi.fn(),
   failProcessingRun: vi.fn(),
   exhaustProcessingRun: vi.fn(),
   enqueueRecapLinkNotice: vi.fn(),
@@ -154,6 +156,8 @@ function baseRun(overrides: Partial<ProcessingRunData> = {}): ProcessingRunData 
     failureNoticePosted: false,
     waitingFor: null,
     waitingSince: null,
+    speakersConfirmedAt: null,
+    namesChanged: false,
     startedAt: new Date(0),
     ...overrides,
   };
@@ -1193,6 +1197,41 @@ describe("work waiting for billing", () => {
       {},
     ]);
     expect(db.startInferenceRegeneration).not.toHaveBeenCalled();
+    // The recaps already in the world are linked while the rest waits.
+    expect(db.enqueueRecapLinks.mock.calls).toEqual([[payload], [payload]]);
+  });
+
+  it("parks at the session the world or the recap links name", async () => {
+    const billing = { kind: "billing", sessionId: "session-1" };
+    db.nextWorldStep.mockResolvedValue(billing);
+    db.nextRecapLinkStep.mockResolvedValue(billing);
+    const payload = { campaignId: "campaign-1" };
+    await updateCampaignWorldStep(payload);
+    await linkCampaignRecapsStep(payload);
+    expect(db.parkCampaignWork.mock.calls).toEqual([
+      ["campaign-1", "world", "session-1"],
+      ["campaign-1", "links", "session-1"],
+    ]);
+    expect(db.enqueueRecapLinks).toHaveBeenCalledExactlyOnceWith(payload);
+    expect(db.claimInference).not.toHaveBeenCalled();
+  });
+
+  it("puts the transcript together again, before asking billing, when names changed", async () => {
+    db.useNewNames.mockResolvedValue(true);
+    const named = new Date("2026-12-20T10:00:00Z");
+    db.getProcessingRun
+      .mockResolvedValueOnce(baseRun({ status: "summarizing", namesChanged: true }))
+      .mockResolvedValueOnce(baseRun({ status: "aggregating", speakersConfirmedAt: named }))
+      .mockResolvedValue(baseRun({ status: "summarizing" }));
+    db.claimInference.mockResolvedValue(false);
+    await processRun("job-1", { runId: "run-1" });
+    expect(db.useNewNames).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(db.storeAggregatedTranscript).toHaveBeenCalledExactlyOnceWith(
+      "run-1",
+      expect.anything(),
+      named,
+    );
+    expect(db.parkRun).toHaveBeenCalledExactlyOnceWith("run-1", "summarizing");
   });
 
   it("stops between steps when billing lapses, and goes on from there", async () => {

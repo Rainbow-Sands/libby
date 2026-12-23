@@ -182,29 +182,43 @@ describe("/stop", () => {
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
 
-  it("retries an unfinished shutdown and announces it once it succeeds", async () => {
+  it.each([
+    [false, "The recap will be posted here when it's ready."],
+    [
+      true,
+      "Libby will keep the recording and post the recap here once this campaign has an active subscription. See <https://libby.example/campaigns/campaign-1>.",
+    ],
+  ])("retries an unfinished shutdown, and with waiting %s says so", async (waits, words) => {
+    vi.stubEnv("WEB_URL", "https://libby.example/");
+    db.getStoppedSessionWait.mockResolvedValue({
+      campaignId: "campaign-1",
+      waits,
+      transcribed: false,
+    });
     recording.getActiveSession.mockReturnValue(null);
     const retry = vi.fn(async () => {});
-    recording.getUnfinishedShutdown.mockReturnValue(retry);
+    recording.getUnfinishedShutdown.mockReturnValue({ sessionId: "session-9", retry });
     const interaction = fakeInteraction();
 
     await stop.handler(interaction as unknown as StopInteraction);
+    vi.unstubAllEnvs();
 
+    expect(db.getStoppedSessionWait).toHaveBeenCalledWith("session-9");
     expect(retry).toHaveBeenCalledOnce();
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(interaction.followUp).toHaveBeenCalledWith({
-      content:
-        "Libby has saved the previous recording. The recap will be posted here when it's ready.",
+      content: `Libby has saved the previous recording. ${words}`,
     });
   });
 
   it("says privately when retrying an unfinished shutdown fails again", async () => {
     recording.getActiveSession.mockReturnValue(null);
-    recording.getUnfinishedShutdown.mockReturnValue(
-      vi.fn(async () => {
+    recording.getUnfinishedShutdown.mockReturnValue({
+      sessionId: "session-9",
+      retry: vi.fn(async () => {
         throw new Error("database still down");
       }),
-    );
+    });
     vi.spyOn(console, "error").mockImplementation(() => {});
     const interaction = fakeInteraction();
 

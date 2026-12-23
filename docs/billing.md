@@ -47,7 +47,10 @@ then they **wait**:
   regeneration or new names for its voices, needs active billing, or a trial
   with sessions left (it uses none of them). Otherwise it waits as well, and
   the session keeps its old results until then. Names given on **Who's who**
-  are always saved at once.
+  are always saved at once, and a recap still to be written uses them.
+- What waits for a finished session never holds up another session that may go
+  on. The world is still written in order, so a session it doesn't have yet
+  does hold up the ones after it.
 - If the worker can't check billing, the work waits and is checked again
   within a minute.
 - A session still waiting two hours after billing became active and its turn

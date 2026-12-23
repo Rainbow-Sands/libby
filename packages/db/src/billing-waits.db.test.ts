@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { eq, inArray, sql, type SQL } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applySubscriptionSnapshot, getDmAccount, setBillingCustomer } from "./billing.ts";
@@ -15,7 +16,11 @@ import { db } from "./client.ts";
 import { grantDmCredit, revokeDmCredit, setDmFreeAccess } from "./dm-access.ts";
 import type { ProcessingRunStatus } from "./domain.ts";
 import { JOB_QUEUES } from "./jobs.ts";
-import { failProcessingRun, reconcilePendingJobs } from "./processing-runs.ts";
+import {
+  failProcessingRun,
+  reconcilePendingJobs,
+  startInferenceRegeneration,
+} from "./processing-runs.ts";
 import { getSessionDetail } from "./queries.ts";
 import { deleteSession, getSessionDeletionPlan } from "./session-deletion.ts";
 import { beginClosingSession, finishClosingSession, markSegmentReady } from "./recording.ts";
@@ -30,7 +35,15 @@ import {
   worldRecapLinkRuns,
   worldUpdates,
 } from "./schema.ts";
-import { countOpenSessionProblems, listAiSettingsWaits, listSessionProblems } from "./index.ts";
+import {
+  countOpenSessionProblems,
+  getWorldProgress,
+  listAiSettingsWaits,
+  listSessionProblems,
+  listStuckWorldUpdates,
+  nextRecapLinkStep,
+  nextWorldStep,
+} from "./index.ts";
 import {
   artifactWrite,
   jobs,
@@ -42,6 +55,7 @@ import {
   transcribeClip,
   type RecordingFixture,
 } from "./testing/fixtures.ts";
+import { campaign as worldCampaign, unstartedSession } from "./testing/world-fixtures.ts";
 
 // AI work waiting for a DM's billing, against a real Postgres
 // (`pnpm test:db`): what parks, what starts it again, in which order, and
@@ -533,6 +547,133 @@ describe("getStoppedSessionWait", () => {
     // The session on the last slot goes ahead; the next one waits.
     expect(await claimInference(sessionId)).toBe(true);
     expect((await getStoppedSessionWait(sessionId))?.waits).toBe(false);
+  });
+});
+
+const settle = (campaignId: string, sessionId: string, status: "done" | "skipped" | "failed") =>
+  db.insert(worldUpdates).values({
+    campaignId,
+    sessionId,
+    status,
+    updatedAt: new Date(Date.now() - 3 * 3_600_000),
+  });
+async function parkRewrite(sessionId: string): Promise<string> {
+  const runId = await startInferenceRegeneration(sessionId);
+  expect(await claimInference(sessionId, { inTurn: true })).toBe(false);
+  await parkRun(runId, "summarizing");
+  return runId;
+}
+
+describe("a finished session's parked rewrite", () => {
+  // A is finished on the trial, and with it, its rewrite waits for good; B is
+  // finished on the trial's other slot.
+  async function twoFinished(): Promise<{ campaignId: string; a: string; b: string }> {
+    process.env.DM_TRIAL_SESSIONS = "2";
+    const campaignId = await worldCampaign();
+    await db.update(campaignMembers).set({ role: "player" }).where(eq(campaignMembers.role, "dm"));
+    await db.insert(campaignMembers).values({ campaignId, userId: DM, role: "dm" });
+    const ids: string[] = [];
+    for (const daysAgo of [5, 4]) {
+      const { sessionId } = await unstartedSession(campaignId, daysAgo);
+      await db
+        .update(sessions)
+        .set({
+          billingBasis: "trial",
+          recapSections: { sections: { daysAgo }, stats: { speakers: [] } } as never,
+        })
+        .where(eq(sessions.id, sessionId));
+      ids.push(sessionId);
+    }
+    return { campaignId, a: ids[0]!, b: ids[1]! };
+  }
+  it.each(["done", "skipped", "failed"] as const)(
+    "doesn't hold up a later session's first world update, its own being %s",
+    async (status) => {
+      const { campaignId, a, b } = await twoFinished();
+      await settle(campaignId, a, status);
+      await parkRewrite(a);
+      expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId: b });
+      expect(await claimInference(b, { work: "world" })).toBe(true);
+      expect((await getWorldProgress(campaignId)).writing).toMatchObject({
+        sessionId: b,
+        blockedBy: null,
+      });
+      // The failures page's rule: with its job lost, B's update is stuck.
+      expect((await listStuckWorldUpdates()).map((row) => row.sessionId)).toEqual([b]);
+    },
+  );
+
+  it("doesn't hold up the session's own first world update either", async () => {
+    const { campaignId, a } = await twoFinished();
+    await parkRewrite(a);
+    expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId: a });
+    expect((await getWorldProgress(campaignId)).writing).toMatchObject({ blockedBy: null });
+  });
+
+  it("holds the world while it is what gives the session a ledger", async () => {
+    const { campaignId, a } = await twoFinished();
+    await db.delete(sessionArtifacts).where(eq(sessionArtifacts.kind, "session_ledger"));
+    await parkRewrite(a);
+    expect(await nextWorldStep(campaignId)).toEqual({ kind: "billing", sessionId: a });
+    await parkCampaignWork(campaignId, "world", a);
+    // Its world update may run, but not the rewrite it needs: no sweep wakes it.
+    expect(await releaseBillingWaits()).toBe(0);
+    expect((await getSessionDetail(a))?.waitingFor).toBe("billing");
+    expect(await listStuckWorldUpdates()).toEqual([]);
+  });
+
+  it("holds nothing up once the world has gone past the session", async () => {
+    const { campaignId, a, b } = await twoFinished();
+    await db.delete(sessionArtifacts).where(eq(sessionArtifacts.sessionId, a));
+    await db.update(sessions).set({ status: "summarizing" }).where(eq(sessions.id, a));
+    await settle(campaignId, b, "done");
+    const { sessionId: c } = await unstartedSession(campaignId, 3);
+    const runId = randomUUID();
+    await db.insert(processingRuns).values({
+      id: runId,
+      sessionId: a,
+      kind: "retranscription",
+      status: "summarizing",
+      billingWaitingSince: new Date(),
+    });
+    await db.update(sessions).set({ activeRunId: runId }).where(eq(sessions.id, a));
+    expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId: c });
+  });
+
+  it("hides no first links behind links that must wait, and those are linked later", async () => {
+    const { campaignId, a, b } = await twoFinished();
+    await settle(campaignId, a, "done");
+    await settle(campaignId, b, "done");
+    const linked = (sessionId: string, recapHash: string) =>
+      db.insert(worldRecapLinkRuns).values({ campaignId, sessionId, recapHash, status: "done" });
+    await linked(a, "of an older recap");
+    const step = await nextRecapLinkStep(campaignId);
+    expect(step).toMatchObject({ kind: "next", sessionId: b });
+    expect(await claimInference(b, { work: "links" })).toBe(true);
+    await linked(b, (step as { recapHash: string }).recapHash);
+
+    expect(await nextRecapLinkStep(campaignId)).toEqual({ kind: "billing", sessionId: a });
+    await parkCampaignWork(campaignId, "links", a);
+    expect(await releaseBillingWaits()).toBe(0);
+    await subscribe();
+    expect(await db.select().from(campaignBillingWaits)).toEqual([]);
+    expect(await nextRecapLinkStep(campaignId)).toMatchObject({ kind: "next", sessionId: a });
+  });
+
+  it("waits at first links before later ones, since billing lets those through first", async () => {
+    const { campaignId, a, b } = await twoFinished();
+    process.env.DM_TRIAL_SESSIONS = "1";
+    await db.update(sessions).set({ billingBasis: "access" });
+    await settle(campaignId, a, "done");
+    await settle(campaignId, b, "done");
+    await db
+      .insert(worldRecapLinkRuns)
+      .values({ campaignId, sessionId: a, recapHash: "old", status: "done" });
+    expect(await nextRecapLinkStep(campaignId)).toEqual({ kind: "billing", sessionId: b });
+    await parkCampaignWork(campaignId, "links", b);
+    process.env.DM_TRIAL_SESSIONS = "2";
+    expect(await releaseBillingWaits()).toBe(1);
+    expect(await nextRecapLinkStep(campaignId)).toMatchObject({ kind: "next", sessionId: b });
   });
 });
 

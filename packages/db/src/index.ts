@@ -618,6 +618,7 @@ export {
   isSpeakerSample,
   saveSpeakerAssignments,
   startSpeakerReaggregation,
+  useNewNames,
   type CreateRoomRecordingInput,
   type DetectedClip,
   type DetectedSpeaker,

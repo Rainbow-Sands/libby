@@ -47,6 +47,7 @@ import {
   storeRunLedger,
   storeRunRecap,
   storeRunTitle,
+  useNewNames,
   waitProcessingRun,
   waitSegmentTranscription,
   waitWorldUpdate,
@@ -400,7 +401,7 @@ async function aggregateRun(run: ProcessingRunData): Promise<void> {
     JSON.stringify(transcript),
     "application/json",
   );
-  if (!(await storeAggregatedTranscript(run.id, artifact))) return;
+  if (!(await storeAggregatedTranscript(run.id, artifact, run.speakersConfirmedAt))) return;
   if (transcript.segments.length === 0 && (await completeProcessingRun(run.id))) {
     await enqueueWorldUpdate({ campaignId: run.campaignId });
   }
@@ -549,6 +550,8 @@ export async function processRun(
         await claimAggregationIfReady(run.id);
         return;
       }
+      // Voices named since the transcript was made: it is put together again.
+      if (run.namesChanged && (await useNewNames(run.id))) continue;
       // Billing can lapse between stages, so each asks. The run keeps what it
       // has so far and goes on from this stage once billing is active.
       if (
@@ -636,6 +639,7 @@ export async function backfillCampaignStep(payload: BackfillCampaignRecapsJob): 
     // session keeps the one it has.
     if (!(await inferenceAllowed(step.sessionId))) {
       await parkCampaignWork(payload.campaignId, "backfill", step.sessionId);
+      await enqueueRecapLinks(payload);
       return;
     }
     try {
@@ -664,6 +668,14 @@ export function worldUpdateRetrySeconds(attempts: number): number {
   return Math.min(300, 10 * 2 ** Math.max(0, attempts - 1));
 }
 
+// Parks the world chain at a session. Recaps of the sessions already in the
+// world are linked meanwhile: the chain may not finish, which is when it asks
+// for that, for months.
+async function parkWorld(payload: UpdateCampaignWorldJob, sessionId: string): Promise<void> {
+  await parkCampaignWork(payload.campaignId, "world", sessionId);
+  await enqueueRecapLinks(payload);
+}
+
 // One step of a campaign's world: apply the oldest finished session the world
 // has not seen, then continue with the next. A live session finishing, or a
 // recap backfill completing, starts the chain.
@@ -685,7 +697,7 @@ export async function updateCampaignWorldStep(
       await enqueueWorldUpdate(payload, BACKFILL_POLL_SECONDS);
       return;
     case "billing":
-      await parkCampaignWork(payload.campaignId, "world", step.sessionId);
+      await parkWorld(payload, step.sessionId);
       return;
     case "needs-recap":
       console.log(
@@ -699,7 +711,7 @@ export async function updateCampaignWorldStep(
       return;
     case "next":
       if (!(await inferenceAllowed(step.sessionId, { work: "world" }))) {
-        await parkCampaignWork(payload.campaignId, "world", step.sessionId);
+        await parkWorld(payload, step.sessionId);
         return;
       }
       try {
@@ -814,7 +826,7 @@ export async function linkCampaignRecapsStep(
 ): Promise<void> {
   const step = await nextRecapLinkStep(payload.campaignId);
   if (step.kind === "finished") return;
-  if (!(await inferenceAllowed(step.sessionId, { work: "links" }))) {
+  if (step.kind === "billing" || !(await inferenceAllowed(step.sessionId, { work: "links" }))) {
     await parkCampaignWork(payload.campaignId, "links", step.sessionId);
     return;
   }

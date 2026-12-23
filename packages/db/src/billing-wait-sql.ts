@@ -40,7 +40,7 @@ export type SessionAiWork = "run" | "world" | "links";
 // of its own, or it could be repeated for free without end. A session is
 // "done" from its first finished run on, also while a later one runs or after
 // one failed.
-function firstTimeSql(alias: string, work: SessionAiWork): SQL<boolean> {
+export function firstTimeSql(alias: string, work: SessionAiWork): SQL<boolean> {
   const s = sql.identifier(alias);
   switch (work) {
     case "run":
@@ -83,11 +83,52 @@ export function mayRunAiSql(alias = "sessions", work: SessionAiWork = "run"): SQ
   )`;
 }
 
+// Whether a run of the session in scope as `alias`, parked for billing, keeps
+// the world chain from later sessions: only while the world still needs what
+// it makes. The world has not settled the session, nor gone past it, and no
+// earlier run gave it a ledger. A finished session's parked rewrite may wait
+// for good, and the world can be written without it.
+export function parkedRunHoldsWorldSql(alias = "sessions"): SQL<boolean> {
+  const s = sql.identifier(alias);
+  return sql<boolean>`(
+    not exists (
+      select 1 from "world_updates" "settled"
+      where "settled"."session_id" = ${s}."id" and "settled"."status" <> 'pending'
+    )
+    and not exists (
+      select 1 from "world_updates" "past" join "sessions" "past_session"
+        on "past_session"."id" = "past"."session_id"
+      where "past"."campaign_id" = ${s}."campaign_id" and "past"."status" = 'done'
+        and "past_session"."started_at" >= ${s}."started_at"
+    )
+    and not exists (
+      select 1 from "session_artifacts" "ledger"
+      where "ledger"."session_id" = ${s}."id" and "ledger"."is_current"
+        and "ledger"."kind" = 'session_ledger'
+    )
+  )`;
+}
+
+// Whether the world chain, parked at the session, may go on: its world update
+// may run, and no parked run that it needs first is still held.
+function worldMayRunSql(alias: string): SQL<boolean> {
+  const s = sql.identifier(alias);
+  return sql<boolean>`(${mayRunAiSql(alias, "world")} and (
+    ${mayRunAiSql(alias)}
+    or not ${parkedRunHoldsWorldSql(alias)}
+    or not exists (
+      select 1 from "processing_runs" "needed_run"
+      where "needed_run"."id" = ${s}."active_run_id"
+        and "needed_run"."billing_waiting_since" is not null
+    )
+  ))`;
+}
+
 // The same for the campaign work of the campaign_billing_waits row in scope as
 // "wait". A backfill regenerates the session, so it goes by a run's rule.
 export function mayRunWaitSql(alias: string): SQL<boolean> {
   return sql<boolean>`(case "wait"."work"
-    when 'world' then ${mayRunAiSql(alias, "world")}
+    when 'world' then ${worldMayRunSql(alias)}
     when 'links' then ${mayRunAiSql(alias, "links")}
     else ${mayRunAiSql(alias)}
   end)`;
@@ -185,11 +226,11 @@ export function worldParkedSql(campaignId: SQL): SQL<boolean> {
 
 // Whether the active run of the session in scope as `active` keeps the world
 // chain from taking a session that started at `startedAt`. Any run in progress
-// does, except one parked for billing for a later session: that may wait for
-// months, and the world applies this one first anyway.
+// does, except one parked for billing, which may wait for months: that only
+// does for an earlier session the world still needs it for.
 export function holdsUpWorldSql(startedAt: SQL): SQL<boolean> {
   return sql<boolean>`("active"."active_run_id" is not null and not (
-    "active"."started_at" > ${startedAt}
+    ("active"."started_at" > ${startedAt} or not ${parkedRunHoldsWorldSql("active")})
     and exists (
       select 1 from "processing_runs" "parked_run"
       where "parked_run"."id" = "active"."active_run_id"
@@ -200,22 +241,22 @@ export function holdsUpWorldSql(startedAt: SQL): SQL<boolean> {
 
 // How a billing wait shows on the pages: "billing" while billing is inactive,
 // "billing_queued" once it is active and the work waits for its turn.
-const waitReason = (work: SessionAiWork) =>
-  sql`case when ${mayRunAiSql("sessions", work)} then 'billing_queued' else 'billing' end`;
+const waitReason = (mayRun: SQL<boolean>) =>
+  sql`case when ${mayRun} then 'billing_queued' else 'billing' end`;
 
 // The billing wait of the run in scope as processing_runs, of the session in
 // scope as sessions. Null when the run isn't waiting for billing.
 export function runBillingWaitSql(): SQL<"billing" | "billing_queued" | null> {
   return sql<
     "billing" | "billing_queued" | null
-  >`case when "processing_runs"."billing_waiting_since" is not null then ${waitReason("run")} end`;
+  >`case when "processing_runs"."billing_waiting_since" is not null then ${waitReason(mayRunAiSql())} end`;
 }
 
 // The same for the world update of the session in scope as sessions: its
 // campaign's world chain is parked at it.
 export function worldBillingWaitSql(): SQL<"billing" | "billing_queued" | null> {
   return sql<"billing" | "billing_queued" | null>`(
-    select ${waitReason("world")} from "campaign_billing_waits" "wait"
+    select ${waitReason(worldMayRunSql("sessions"))} from "campaign_billing_waits" "wait"
     where "wait"."session_id" = "sessions"."id" and "wait"."work" = 'world'
   )`;
 }

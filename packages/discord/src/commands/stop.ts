@@ -11,8 +11,6 @@ import { checkRecordingControl } from "./recording-control.ts";
 
 export const UNFINISHED_SHUTDOWN_REPLY =
   "Libby stopped recording but couldn't save the session, and is looking into it. Run `/stop` again to retry; otherwise Libby will finish saving it the next time Libby restarts.";
-const SHUTDOWN_RETRIED_MESSAGE =
-  "Libby has saved the previous recording. The recap will be posted here when it's ready.";
 
 export const stop = {
   data: new SlashCommandBuilder()
@@ -29,20 +27,21 @@ export const stop = {
     if (!session) {
       // An earlier stop left voice but could not close the session; retry it.
       // Recording has already stopped, so this only saves what was recorded.
-      const retry = getUnfinishedShutdown(interaction.guildId);
-      if (!retry) {
+      const unfinished = getUnfinishedShutdown(interaction.guildId);
+      if (!unfinished) {
         await interaction.reply(privately("No recording is currently in progress."));
         return;
       }
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       try {
-        await retry();
+        await unfinished.retry();
       } catch (error) {
         console.error(`[stop] could not finish shutdown in ${interaction.guildId}:`, error);
         await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);
         return;
       }
-      await announce(interaction, SHUTDOWN_RETRIED_MESSAGE);
+      const { recapNote } = await readStopped(unfinished.sessionId);
+      await announce(interaction, `Libby has saved the previous recording. ${recapNote}`);
       return;
     }
 

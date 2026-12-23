@@ -15,7 +15,7 @@ import {
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { enqueueWorldUpdate } from "./jobs.ts";
-import { worldBillingWaitSql } from "./billing-wait-sql.ts";
+import { parkedRunHoldsWorldSql, worldBillingWaitSql } from "./billing-wait-sql.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
@@ -255,14 +255,15 @@ function eligibleForWorld(campaignId: string) {
   );
 }
 
-// The campaign's sessions with a run in progress, oldest first, and whether
-// each is parked for billing.
+// The campaign's sessions with a run in progress, oldest first, whether each
+// is parked for billing, and if so whether the world still needs it.
 function activeRunSessions(campaignId: string) {
   return db
     .select({
       id: sessions.id,
       startedAt: sessions.startedAt,
       parked: sql<boolean>`${processingRuns.billingWaitingSince} is not null`,
+      needed: parkedRunHoldsWorldSql(),
     })
     .from(sessions)
     .leftJoin(processingRuns, eq(processingRuns.id, sessions.activeRunId))
@@ -279,7 +280,9 @@ function activeRunSessions(campaignId: string) {
 //
 // A run in progress holds the chain up, except one waiting for billing: a
 // later session's is ignored (it may wait for months, and this session goes
-// first anyway), and an earlier one's parks the chain with it.
+// first anyway), as is a rewrite of a session the world has or can write
+// already (parkedRunHoldsWorldSql). Any other parks the chain with it, since
+// the world is only ever written in order.
 export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
   const [active, version] = await Promise.all([
     activeRunSessions(campaignId),
@@ -303,7 +306,9 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
     .orderBy(asc(sessions.startedAt), asc(sessions.id))
     .limit(1);
   if (!candidate) return { kind: "finished" };
-  const parked = active.find((session) => session.startedAt <= candidate.startedAt);
+  const parked = active.find(
+    (session) => session.needed && session.startedAt <= candidate.startedAt,
+  );
   if (parked) return { kind: "billing", sessionId: parked.id };
 
   const artifacts = await db
@@ -683,9 +688,10 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       .orderBy(asc(sessions.startedAt))
       .limit(1),
   ]);
-  // A later session waiting for billing holds nothing up (nextWorldStep).
+  // Not every session waiting for billing holds it up (nextWorldStep).
   const active = activeRuns.find(
-    (session) => !session.parked || !candidate || session.startedAt <= candidate.startedAt,
+    (session) =>
+      !session.parked || !candidate || (session.needed && session.startedAt <= candidate.startedAt),
   );
   const blockedBy = active
     ? { sessionId: active.id, reason: "active-run" as const }
