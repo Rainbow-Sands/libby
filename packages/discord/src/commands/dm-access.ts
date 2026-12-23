@@ -46,6 +46,16 @@ export function stoppedWaitNote(campaignId: string): string {
   return `Libby will keep the recording and post the recap here once this campaign has an active subscription. ${seeCampaign(campaignId)}`;
 }
 
+// The same when some of its audio isn't saved yet.
+export function incompleteWaitNote(campaignId: string): string {
+  return `Libby hasn't been able to save some of the audio yet. She still has it and will keep trying. The recap may miss parts, and will be posted here once this campaign has an active subscription. ${seeCampaign(campaignId)}`;
+}
+
+// The same when none of it is saved yet.
+export function unsavedWaitNote(campaignId: string): string {
+  return `Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap will be posted here once the audio is saved and this campaign has an active subscription. ${seeCampaign(campaignId)}`;
+}
+
 // Added to the public "started recording" message while the DM is on the
 // trial. The state was read before this session started, so it is not counted yet.
 function trialNote(state: CampaignDmState): string | null {
@@ -134,15 +144,40 @@ export async function readStartNote(
     : { note: null, waits: false };
 }
 
+export interface StoppedRecap {
+  // It waits for a subscription.
+  waits: boolean;
+  recapNote: string;
+  // The note while some of the audio isn't saved yet.
+  incompleteNote: string;
+  // The note while none of it is.
+  unsavedNote: string;
+  noTranscript: boolean;
+}
+
+export const RECAP_ON_ITS_WAY: StoppedRecap = {
+  waits: false,
+  recapNote: RECAP_COMING,
+  incompleteNote:
+    "The recap will be posted here when it's ready, but it may miss parts. Libby hasn't been able to save some of the audio yet. She still has it and will keep trying.",
+  unsavedNote:
+    "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap has to wait until it's saved.",
+  noTranscript: false,
+};
+
 // What a stopped recording's message says about its recap, and whether its
 // session page has no transcript to link to yet. It asks whether the session
 // would wait, not whether it does: the last clips may still be uploading, with
 // nothing parked yet. One on the last trial slot goes ahead, and one already
 // finished (closed late, after a restart) waits for nothing.
-export async function readStopped(
-  sessionId: string,
-): Promise<{ recapNote: string; noTranscript: boolean }> {
+export async function readStopped(sessionId: string): Promise<StoppedRecap> {
   const state = await billingWords(() => getStoppedSessionWait(sessionId));
-  if (!state?.waits) return { recapNote: RECAP_COMING, noTranscript: false };
-  return { recapNote: stoppedWaitNote(state.campaignId), noTranscript: !state.transcribed };
+  if (!state?.waits) return RECAP_ON_ITS_WAY;
+  return {
+    waits: true,
+    recapNote: stoppedWaitNote(state.campaignId),
+    incompleteNote: incompleteWaitNote(state.campaignId),
+    unsavedNote: unsavedWaitNote(state.campaignId),
+    noTranscript: !state.transcribed,
+  };
 }

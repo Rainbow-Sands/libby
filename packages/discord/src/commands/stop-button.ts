@@ -57,15 +57,22 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   }
 
   const duration = formatDuration(Date.now() - session.startedAt.getTime());
+  const ending = session.end();
+  // Handled below; the reply in between must not leave it unhandled.
+  ending.catch(() => undefined);
+  await Promise.race([session.leftVoice, ending.catch(() => undefined)]);
+  // The notice says what becomes of the recording (see session.ts).
+  await interaction
+    .editReply(`Stopped. Libby recorded for ${duration}.`)
+    .catch((error: unknown) => console.error("[stop button] could not reply:", error));
   try {
-    // Leaving voice updates the notice (see session.ts).
-    await session.end();
+    await ending;
   } catch (error) {
     console.error(`[stop button] could not end session ${sessionId}:`, error);
-    await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);
-    return;
+    await interaction
+      .editReply(UNFINISHED_SHUTDOWN_REPLY)
+      .catch((failure: unknown) => console.error("[stop button] could not reply:", failure));
   }
-  await interaction.editReply(`Stopped. Libby recorded for ${duration}.`);
 }
 
 // A notice that still offers the button after its recording ended (Libby
@@ -78,9 +85,14 @@ async function repairNotice(
   const transcriptUrl = noticeTranscriptUrl(message);
   if (!sessionId || !transcriptUrl || !noticeIsLive(message)) return;
   try {
-    const stopped = await readStopped(sessionId);
+    const { waits, recapNote, noTranscript } = await readStopped(sessionId);
     await message.edit(
-      stoppedNotice(message.embeds[0]?.toJSON(), { sessionId, transcriptUrl, ...stopped }),
+      stoppedNotice(message.embeds[0]?.toJSON(), {
+        sessionId,
+        transcriptUrl,
+        noTranscript,
+        note: waits ? recapNote : null,
+      }),
     );
   } catch (error) {
     console.error(`[stop button] could not close the notice for session ${sessionId}:`, error);

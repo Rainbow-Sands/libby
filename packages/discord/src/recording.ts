@@ -1,3 +1,5 @@
+import type { StopOutcome } from "./stop-outcome.ts";
+
 interface RecordingSession {
   sessionId: string;
   // The campaign being recorded, whose setting decides who may stop it.
@@ -5,7 +7,17 @@ interface RecordingSession {
   segmentCount: number;
   // When recording began; a session resumed after a restart keeps its original start.
   startedAt: Date;
-  end: () => Promise<void>;
+  // Ends the session and says what became of it. Rejects when it could not be
+  // closed in the database.
+  end: () => Promise<StopOutcome>;
+  // Settles once the bot has left voice, well before end() when storage is slow.
+  leftVoice: Promise<void>;
+  // Settles once the session is closed in the database, however many tries of
+  // end() that took.
+  closed: Promise<StopOutcome>;
+  // Settles after closed, once uploads that were still going then have ended,
+  // with what became of the session after all. Null when nothing was going.
+  settled: Promise<StopOutcome | null>;
   // Stops recording for a process shutdown without ending the session: the
   // active clips are finalized and uploaded, and the session stays open so
   // startup recovery resumes it.
@@ -36,14 +48,18 @@ export function setActiveSession(guildId: string, session: RecordingSession | nu
 // minutes by unsaved-clips.ts. A session's own shutdown removes itself once it
 // is closed.
 //
-// Says what it did: closed the session, marked it failed, found nothing open,
-// or could not tell yet whether anything is (closeGuildLater). It rejects when
+// Says what became of the session. "nothing-open" when there was none, and
+// "unlisted" when that couldn't be told yet (closeGuildLater). It rejects when
 // a session is still open.
 export type ShutdownResult =
-  | { did: "closed" | "failed"; sessionId: string }
-  | { did: "nothing-open" | "unknown" };
-// stopAsked: someone is asking for it, rather than Libby trying again herself.
-export type FinishShutdown = (stopAsked?: boolean) => Promise<ShutdownResult>;
+  | { outcome: StopOutcome; sessionId: string }
+  | { outcome: "nothing-open" | "unlisted" };
+export interface FinishShutdown {
+  // stopAsked: someone is asking for it, rather than Libby trying again herself.
+  (stopAsked?: boolean): Promise<ShutdownResult>;
+  // Whether there is a session to close isn't known until it is called.
+  unsure?: boolean;
+}
 const unfinishedShutdowns = new Map<string, Set<FinishShutdown>>();
 
 export function getUnfinishedShutdown(guildId: string): FinishShutdown | null {

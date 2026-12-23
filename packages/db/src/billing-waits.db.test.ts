@@ -23,7 +23,13 @@ import {
 } from "./processing-runs.ts";
 import { getSessionDetail } from "./queries.ts";
 import { deleteSession, getSessionDeletionPlan } from "./session-deletion.ts";
-import { beginClosingSession, finishClosingSession, markSegmentReady } from "./recording.ts";
+import {
+  beginClosingSession,
+  finishClosingSession,
+  markSegmentAudioFailed,
+  markSegmentReady,
+  registerRecordingSegment,
+} from "./recording.ts";
 import {
   campaignBillingWaits,
   campaignMembers,
@@ -46,6 +52,7 @@ import {
 } from "./index.ts";
 import {
   artifactWrite,
+  clipRef,
   jobs,
   recordClip,
   run,
@@ -518,6 +525,19 @@ describe("a session Libby has finished", () => {
 });
 
 describe("getStoppedSessionWait", () => {
+  it("counts a session that failed for want of its clips, but no other failure", async () => {
+    const { sessionId, runId } = await recording();
+    await registerRecordingSegment(sessionId, runId, clipRef("late"));
+    await markSegmentAudioFailed(sessionId, runId, "late", "S3 down");
+    await beginClosingSession(sessionId, runId);
+    await finishClosingSession(sessionId, runId);
+    expect((await session(sessionId)).status).toBe("failed");
+    expect((await getStoppedSessionWait(sessionId))?.waits).toBe(true);
+
+    await db.update(processingRuns).set({ error: "The recap model is missing" });
+    expect((await getStoppedSessionWait(sessionId))?.waits).toBe(false);
+  });
+
   it("says whether any of a waiting session is transcribed", async () => {
     const made = await recording();
     await subscribe();

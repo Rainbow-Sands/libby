@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { MessageFlags, type Client } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { StopOutcome } from "../stop-outcome.ts";
 
 const recording = vi.hoisted(() => ({
   getActiveSession: vi.fn(),
@@ -11,6 +12,8 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
   getStoppedSessionWait: vi.fn(),
+  settleFailureNotice: vi.fn(async () => {}),
+  settleNoSpeechNotice: vi.fn(async () => {}),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...db,
@@ -30,8 +33,10 @@ function fakeInteraction(guildId: string | null = "guild-1") {
     reply: vi.fn(async () => {}),
     deferReply: vi.fn(async () => {}),
     editReply: vi.fn(async () => {}),
-    followUp: vi.fn(async () => {}),
+    followUp: vi.fn(async () => ({ id: "public-1" })),
     deleteReply: vi.fn(async () => {}),
+    channelId: "text-1",
+    client: { channels: { fetch: vi.fn(async () => channel) } },
   };
 }
 
@@ -39,6 +44,31 @@ function recoveringBot(): Client {
   const guilds = { cache: new Map([["guild-1", { id: "guild-1" }]]) };
   return Object.assign(new EventEmitter(), { guilds, user: null }) as unknown as Client;
 }
+
+// The channel as an ordinary bot sees it, without the interaction.
+const channel = { isTextBased: () => true, messages: { edit: vi.fn(async () => {}) } };
+
+function activeSession(
+  end: () => Promise<StopOutcome>,
+  leftVoice = Promise.resolve(),
+  closed: Promise<StopOutcome> = new Promise(() => {}),
+  settled: Promise<StopOutcome | null> = Promise.resolve(null),
+) {
+  recording.getActiveSession.mockReturnValue({
+    sessionId: "1766088000000",
+    campaignId: "campaign-1",
+    segmentCount: 412,
+    startedAt: new Date("2026-12-18T20:00:00Z"),
+    end,
+    leftVoice,
+    closed,
+    settled,
+  });
+}
+
+const SAVING = "Recording stopped after 3h 02m. Libby is saving the audio.";
+const UNFINISHED =
+  "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -84,61 +114,197 @@ describe("/stop", () => {
     });
   });
 
-  it("announces the recording length publicly", async () => {
-    const end = vi.fn(async () => {});
-    recording.getActiveSession.mockReturnValue({
-      sessionId: "1766088000000",
-      campaignId: "campaign-1",
-      segmentCount: 412,
-      startedAt: new Date("2026-12-18T20:00:00Z"),
-      end,
-    });
+  it("says at once that recording stopped, and edits in the rest once it is known", async () => {
+    let finish!: (outcome: StopOutcome) => void;
+    let leave!: () => void;
+    const end = vi.fn(() => new Promise<StopOutcome>((resolve) => (finish = resolve)));
+    activeSession(end, new Promise<void>((resolve) => (leave = resolve)));
     const interaction = fakeInteraction();
 
-    await stop.handler(interaction as unknown as StopInteraction);
-
-    const message =
-      "Recording stopped after 3h 02m. The recap will be posted here when it's ready.";
+    const handled = stop.handler(interaction as unknown as StopInteraction);
+    await vi.waitFor(() => expect(end).toHaveBeenCalledOnce());
+    // Not before Libby has really left voice.
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    leave();
+    await vi.waitFor(() => expect(interaction.deleteReply).toHaveBeenCalledOnce());
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(end).toHaveBeenCalledOnce();
-    expect(interaction.followUp).toHaveBeenCalledWith({ content: message });
-    expect(interaction.deleteReply).toHaveBeenCalledOnce();
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({ content: SAVING });
+
+    finish("recap");
+    await handled;
+    expect(interaction.editReply).toHaveBeenLastCalledWith({
+      message: "public-1",
+      content: "Recording stopped after 3h 02m. The recap will be posted here when it's ready.",
+    });
+    expect(db.settleFailureNotice).not.toHaveBeenCalled();
   });
 
   it.each([
     [
+      "recap-incomplete",
+      " The recap will be posted here when it's ready, but it may miss parts. Libby hasn't been able to save some of the audio yet. She still has it and will keep trying.",
+    ],
+    [
+      "unsaved",
+      " Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap has to wait until it's saved.",
+    ],
+    ["failed", " Libby couldn't transcribe this session and is looking into it."],
+    ["silent", " Libby didn't hear anyone speak, so there won't be a recap."],
+    ["unknown", ""],
+  ] as const)("says what became of the recording: %s", async (outcome, note) => {
+    activeSession(async () => outcome);
+    const interaction = fakeInteraction();
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(interaction.editReply).toHaveBeenLastCalledWith({
+      message: "public-1",
+      content: `Recording stopped after 3h 02m.${note}`,
+    });
+  });
+
+  it.each([
+    ["failed", "told"],
+    ["unsaved", "waiting"],
+  ] as const)(
+    "takes back the worker's failure notice once it said so: %s",
+    async (outcome, told) => {
+      activeSession(async () => outcome);
+
+      await stop.handler(fakeInteraction() as unknown as StopInteraction);
+
+      expect(db.settleFailureNotice).toHaveBeenCalledExactlyOnceWith("1766088000000", told);
+    },
+  );
+
+  it("takes back the notice that nobody spoke once it said so", async () => {
+    activeSession(async () => "silent");
+    await stop.handler(fakeInteraction() as unknown as StopInteraction);
+    expect(db.settleNoSpeechNotice).toHaveBeenCalledExactlyOnceWith("1766088000000");
+  });
+
+  it("says it again once uploads that hung have ended", async () => {
+    let settle!: (outcome: StopOutcome) => void;
+    activeSession(
+      async () => "unsaved",
+      Promise.resolve(),
+      Promise.resolve("unsaved"),
+      new Promise((resolve) => (settle = resolve)),
+    );
+    const interaction = fakeInteraction();
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    settle("failed");
+
+    await vi.waitFor(() =>
+      expect(db.settleFailureNotice).toHaveBeenLastCalledWith("1766088000000", "told"),
+    );
+    expect(interaction.editReply).toHaveBeenLastCalledWith({
+      message: "public-1",
+      content:
+        "Recording stopped after 3h 02m. Libby couldn't transcribe this session and is looking into it.",
+    });
+  });
+
+  it("edits the message itself once the interaction has expired", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    activeSession(async () => "failed");
+    const interaction = fakeInteraction();
+    interaction.editReply.mockImplementation((async (reply: unknown) => {
+      if (typeof reply === "object") throw new Error("Invalid Webhook Token");
+    }) as never);
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(interaction.client.channels.fetch).toHaveBeenCalledWith("text-1");
+    expect(channel.messages.edit).toHaveBeenCalledExactlyOnceWith(
+      "public-1",
+      "Recording stopped after 3h 02m. Libby couldn't transcribe this session and is looking into it.",
+    );
+    expect(db.settleFailureNotice).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the worker's failure notice when no message could be edited", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    activeSession(async () => "failed");
+    const interaction = fakeInteraction();
+    interaction.editReply.mockImplementation((async (reply: unknown) => {
+      if (typeof reply === "object") throw new Error("Invalid Webhook Token");
+    }) as never);
+    channel.messages.edit.mockRejectedValueOnce(new Error("Missing Access"));
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(db.settleFailureNotice).not.toHaveBeenCalled();
+  });
+
+  it("gives the news privately, and keeps the failure notice, without a public message", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    activeSession(async () => "failed");
+    const interaction = fakeInteraction();
+    interaction.followUp.mockRejectedValue(new Error("Missing Access"));
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(interaction.editReply).toHaveBeenLastCalledWith(
+      "Recording stopped after 3h 02m. Libby couldn't transcribe this session and is looking into it.",
+    );
+    expect(db.settleFailureNotice).not.toHaveBeenCalled();
+  });
+
+  it("stops the recording even when Discord refuses every reply", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const end = vi.fn(async () => "recap" as const);
+    activeSession(end);
+    const interaction = fakeInteraction();
+    interaction.editReply.mockRejectedValue(new Error("Discord is down"));
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(end).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [
+      "waits for a subscription with audio unsaved",
+      "recap-incomplete",
+      () => {},
+      "Libby hasn't been able to save some of the audio yet. She still has it and will keep trying. The recap may miss parts, and will be posted here once this campaign has an active subscription. See <https://libby.example/campaigns/campaign-1>.",
+    ],
+    [
       "waits for a subscription",
+      "recap",
       () => {},
       "Libby will keep the recording and post the recap here once this campaign has an active subscription. See <https://libby.example/campaigns/campaign-1>.",
     ],
     [
       "can't read billing",
+      "recap",
       () => db.getStoppedSessionWait.mockRejectedValue(new Error("db down")),
       "The recap will be posted here when it's ready.",
     ],
-  ])("says what happens to the recap when it %s", async (_case, arrange, words) => {
-    vi.stubEnv("WEB_URL", "https://libby.example/");
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    db.getStoppedSessionWait.mockResolvedValue({
-      campaignId: "campaign-1",
-      waits: true,
-      transcribed: false,
-    });
-    arrange();
-    recording.getActiveSession.mockReturnValue({
-      sessionId: "1766088000000",
-      campaignId: "campaign-1",
-      startedAt: new Date("2026-12-18T20:00:00Z"),
-      end: vi.fn(async () => {}),
-    });
-    const interaction = fakeInteraction();
-    await stop.handler(interaction as unknown as StopInteraction);
-    vi.unstubAllEnvs();
-    expect(interaction.followUp).toHaveBeenCalledWith({
-      content: `Recording stopped after 3h 02m. ${words}`,
-    });
-    expect(db.getStoppedSessionWait).toHaveBeenCalledWith("1766088000000");
-  });
+  ] as const)(
+    "says what happens to the recap when it %s",
+    async (_case, outcome, arrange, words) => {
+      vi.stubEnv("WEB_URL", "https://libby.example/");
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      db.getStoppedSessionWait.mockResolvedValue({
+        campaignId: "campaign-1",
+        waits: true,
+        transcribed: false,
+      });
+      arrange();
+      activeSession(async () => outcome);
+      const interaction = fakeInteraction();
+      await stop.handler(interaction as unknown as StopInteraction);
+      vi.unstubAllEnvs();
+      expect(interaction.editReply).toHaveBeenLastCalledWith({
+        message: "public-1",
+        content: `Recording stopped after 3h 02m. ${words}`,
+      });
+      expect(db.getStoppedSessionWait).toHaveBeenCalledWith("1766088000000");
+    },
+  );
 
   it("refuses privately, and keeps recording, when only the DM may stop", async () => {
     db.getCampaignMeta.mockResolvedValue({
@@ -167,87 +333,60 @@ describe("/stop", () => {
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
 
-  it("reports a failed stop privately", async () => {
-    recording.getActiveSession.mockReturnValue({
-      sessionId: "1766088000000",
-      campaignId: "campaign-1",
-      segmentCount: 0,
-      startedAt: new Date("2026-12-18T22:00:00Z"),
-      end: vi.fn(async () => {
+  it("says a failed stop publicly, how to retry privately, and the rest once it is closed", async () => {
+    let close!: (outcome: StopOutcome) => void;
+    activeSession(
+      async () => {
         throw new Error("boom");
-      }),
-    });
+      },
+      Promise.resolve(),
+      new Promise((resolve) => (close = resolve)),
+    );
     vi.spyOn(console, "error").mockImplementation(() => {});
     const interaction = fakeInteraction();
 
     await stop.handler(interaction as unknown as StopInteraction);
 
-    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.",
+    expect(interaction.editReply).toHaveBeenLastCalledWith({
+      message: "public-1",
+      content:
+        "Recording stopped after 3h 02m. Libby couldn't save the session yet and is looking into it.",
+    });
+    expect(interaction.followUp).toHaveBeenLastCalledWith({
+      content: UNFINISHED,
+      flags: MessageFlags.Ephemeral,
+    });
+
+    close("recap");
+    await vi.waitFor(() =>
+      expect(interaction.editReply).toHaveBeenLastCalledWith({
+        message: "public-1",
+        content: "Recording stopped after 3h 02m. The recap will be posted here when it's ready.",
+      }),
     );
-    expect(interaction.followUp).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [false, "The recap will be posted here when it's ready."],
-    [
-      true,
-      "Libby will keep the recording and post the recap here once this campaign has an active subscription. See <https://libby.example/campaigns/campaign-1>.",
-    ],
-  ])("retries an unfinished shutdown, and with waiting %s says so", async (waits, words) => {
-    vi.stubEnv("WEB_URL", "https://libby.example/");
-    db.getStoppedSessionWait.mockResolvedValue({
-      campaignId: "campaign-1",
-      waits,
-      transcribed: false,
-    });
-    recording.getActiveSession.mockReturnValue(null);
-    const retry = vi.fn(async () => ({ did: "closed", sessionId: "session-9" }));
-    recording.getUnfinishedShutdown.mockReturnValue(retry);
-    const interaction = fakeInteraction();
-
-    await stop.handler(interaction as unknown as StopInteraction);
-    vi.unstubAllEnvs();
-
-    expect(db.getStoppedSessionWait).toHaveBeenCalledWith("session-9");
-    expect(retry).toHaveBeenCalledExactlyOnceWith(true);
-    expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(interaction.followUp).toHaveBeenCalledWith({
-      content: `Libby has saved the previous recording. ${words}`,
-    });
   });
 
   it.each([
     ["nothing-open", "No recording is currently in progress."],
     [
-      "unknown",
+      "unlisted",
       "Libby isn't recording right now. She can't check yet whether an earlier recording is still open, but will keep trying. If she starts recording again, use `/stop` again.",
     ],
   ])("claims no recording was saved when the result is %s", async (result, reply) => {
     recording.getActiveSession.mockReturnValue(null);
-    recording.getUnfinishedShutdown.mockReturnValue(vi.fn(async () => ({ did: result })));
-    const interaction = fakeInteraction();
-
-    await stop.handler(interaction as unknown as StopInteraction);
-
-    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(reply);
-    expect(interaction.followUp).not.toHaveBeenCalled();
-  });
-
-  it("says so when the previous recording failed", async () => {
-    recording.getActiveSession.mockReturnValue(null);
     recording.getUnfinishedShutdown.mockReturnValue(
-      vi.fn(async () => ({ did: "failed", sessionId: "session-9" })),
+      Object.assign(
+        vi.fn(async () => ({ outcome: result })),
+        { unsure: true },
+      ),
     );
     const interaction = fakeInteraction();
 
     await stop.handler(interaction as unknown as StopInteraction);
 
-    expect(interaction.followUp).toHaveBeenCalledWith({
-      content:
-        "The previous recording has stopped. Libby couldn't transcribe this session and is looking into it.",
-    });
+    // Nor that it is being saved.
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(reply);
+    expect(interaction.followUp).not.toHaveBeenCalled();
   });
 
   it("is remembered while recovery may still resume a recording", async () => {
@@ -268,6 +407,36 @@ describe("/stop", () => {
       endRecovery("guild-1");
     }
   });
+
+  it.each([
+    [
+      "recap",
+      "Libby has saved the previous recording. The recap will be posted here when it's ready.",
+    ],
+    [
+      "failed",
+      "The previous recording has stopped. Libby couldn't transcribe this session and is looking into it.",
+    ],
+    ["unknown", "The previous recording has stopped."],
+  ] as const)(
+    "retries an unfinished shutdown and says how it went: %s",
+    async (outcome, message) => {
+      recording.getActiveSession.mockReturnValue(null);
+      const retry = vi.fn(async () => ({ outcome, sessionId: "session-9" }));
+      recording.getUnfinishedShutdown.mockReturnValue(retry);
+      const interaction = fakeInteraction();
+
+      await stop.handler(interaction as unknown as StopInteraction);
+
+      expect(retry).toHaveBeenCalledExactlyOnceWith(true);
+      expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
+      expect(interaction.editReply).toHaveBeenNthCalledWith(
+        1,
+        "Recording has already stopped. Libby is still saving it.",
+      );
+      expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({ content: message });
+    },
+  );
 
   it("says privately when retrying an unfinished shutdown fails again", async () => {
     recording.getActiveSession.mockReturnValue(null);

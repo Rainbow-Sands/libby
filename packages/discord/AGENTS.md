@@ -11,6 +11,8 @@ root `AGENTS.md` for workspace-wide conventions.
 - `session.ts` — voice join, per-activation recording, workflow signalling.
 - `recording.ts` — in-memory `activeSessions` map (keyed by guildId).
 - `recovery.ts` — rejoin/resume running sessions after a restart.
+- `stop-outcome.ts` / `stop-report.ts` — what became of a stopped recording, and
+  saying so in its notice.
 - `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
 - `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
@@ -70,8 +72,21 @@ button (`customId` `stop-recording:<sessionId>`, routed in `discord.ts` to
 the processing run, and `closeRecordingNotice` edits it to "Recording stopped
 after …" with the button disabled whenever recording stops: in `releaseVoice`
 for /stop, the button, an empty channel or a lost connection, and in recovery
-(without a length) for a session a crash ended. A suspend for a deploy leaves it
-live. A click on a stale notice gets a private "already stopped" and disables
+(without a length) for a session a crash ended. The notice and `/stop`'s public
+message first say Libby is saving the audio. Once the session is closed,
+`readStopOutcome` reads from the database and the clips left on disk what
+became of it, and both are edited to say that: a recap is only promised when
+there will be one. `/stop` edits its message as an ordinary channel message once
+the interaction's 15 minutes are over. When an edit that says the session failed,
+or that nobody spoke, succeeded, `outcomeTold` takes back the worker's own
+notice; otherwise that is posted as usual. "Nobody spoke" is only said by the
+process that recorded the whole session, and only when every clip was empty.
+Uploads that outlast the shutdown are tracked by session (`uploadsLeft`); once
+they end, the outcome is read and told again. A recap that waits for billing is
+worded by `readStopped`. At startup `finishStoppedNotices` finishes notices a
+restart left at an interim text or still live (`/stop`'s own message isn't stored, so it
+stays). A suspend for a deploy leaves the
+notice live. A click on a stale notice gets a private "already stopped" and disables
 the button if it was still live.
 
 Every command sets `setContexts(InteractionContextType.Guild)` and none sets

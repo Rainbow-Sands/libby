@@ -30,7 +30,7 @@ import {
 } from "./schema.ts";
 import { worldHeadActivitySql, worldHeadSql } from "./session-problems.ts";
 import { readWithoutJit } from "./stuck-run-check.ts";
-import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { advanceTranscriptionBarrier, failedForMissingClips } from "./transcription.ts";
 
 // Billing never stops a recording, an upload or a campaign being set up. It
 // only holds the AI work: every job asks claimInference before it calls a
@@ -114,8 +114,8 @@ export async function wouldWaitForBilling(sessionId: string): Promise<boolean> {
 
 export interface StoppedSessionWait {
   campaignId: string;
-  // Its first recap would wait for billing: never for a session that finished
-  // or failed.
+  // Its first recap would wait for billing: never for a session that finished,
+  // or failed for good. One that failed for want of its clips is started again.
   waits: boolean;
   // Some of it is transcribed already.
   transcribed: boolean;
@@ -125,7 +125,8 @@ export interface StoppedSessionWait {
 export async function getStoppedSessionWait(sessionId: string): Promise<StoppedSessionWait | null> {
   const [row] = await db.execute<{ [K in keyof StoppedSessionWait]: StoppedSessionWait[K] }>(sql`
     select ${sessions.campaignId} as "campaignId",
-      ${sessions.status} not in ('done', 'failed') and not ${mayRunAiSql()} as waits,
+      (${sessions.status} not in ('done', 'failed') or ${failedForMissingClips()})
+        and not ${mayRunAiSql()} as waits,
       exists (
         select 1 from ${sessionSegments}
         where ${sessionSegments.sessionId} = ${sessions.id}

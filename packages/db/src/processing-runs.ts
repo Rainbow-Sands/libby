@@ -30,7 +30,7 @@ import {
 import { recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { failRun } from "./run-failure.ts";
-import { laterRunNotification } from "./run-notification.ts";
+import { laterRunNotification, NOTICE_DELAY_SECONDS } from "./run-notification.ts";
 import { laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { namesChangedSql, sessionNamingSql } from "./speaker-naming.ts";
@@ -512,13 +512,20 @@ export async function waitProcessingRun(
 
 // Queues the job that posts a finished run's recap link to the /start
 // channel. It has its own retries, so an outage that used up most of a run's
-// attempts does not leave the link a few short ones.
+// attempts does not leave the link a few short ones. A recording in which
+// nobody spoke has no recap; its notice waits for the bot to say so itself
+// (settleNoSpeechNotice).
 export async function enqueueRecapLinkNotice(runId: string): Promise<void> {
   const boss = await startJobQueue();
+  const [run] = await db
+    .select({ kind: processingRuns.kind, recap: processingRuns.recap })
+    .from(processingRuns)
+    .where(eq(processingRuns.id, runId));
+  const noSpeech = run?.kind === "recording" && !run.recap;
   await boss.send(
     JOB_QUEUES.advanceProcessingRun,
     { runId, notice: "ready" },
-    { id: recapLinkJobId(runId) },
+    { id: recapLinkJobId(runId), ...(noSpeech ? { startAfter: NOTICE_DELAY_SECONDS } : {}) },
   );
 }
 
@@ -590,7 +597,7 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
       status: "summarizing",
       sourceTranscriptArtifactId: transcriptArtifact.id,
       transcriptNaming: transcriptArtifact.naming,
-      ...laterRunNotification(sessionId),
+      ...(await laterRunNotification(tx, sessionId)),
     });
     await tx
       .update(sessions)
