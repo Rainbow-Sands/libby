@@ -15,7 +15,7 @@ import { meanEmbedding } from "./speaker-turns.ts";
 import { failRun } from "./run-failure.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSessionStatus } from "./run-session-status.ts";
-import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { advanceTranscriptionBarrier, takeOverClips } from "./transcription.ts";
 
 export interface CreateRoomRecordingInput {
   id: string;
@@ -495,16 +495,7 @@ async function aggregateAgain(tx: DatabaseTransaction, runId: string, when: SQL)
     )
     .returning({ sessionId: processingRuns.sessionId });
   if (!run) return false;
-  await tx
-    .update(sessionSegments)
-    .set({ transcriptionRunId: runId, updatedAt: new Date() })
-    .where(
-      and(
-        eq(sessionSegments.sessionId, run.sessionId),
-        eq(sessionSegments.audioStatus, "ready"),
-        eq(sessionSegments.transcriptionStatus, "completed"),
-      ),
-    );
+  await takeOverClips(tx, run.sessionId, runId);
   return true;
 }
 
@@ -528,15 +519,24 @@ export async function useNewNames(
 }
 
 // Puts confirmed names on a session that already went through the pipeline:
-// a new run takes over every transcribed clip and aggregates again, so the
+// a new run takes over every saved clip and aggregates again, so the
 // transcript and recap are rebuilt with the names without re-transcribing.
+// It never waits for a clip: one with no transcription keeps its published
+// line, or is a gap.
 // Null when another run holds the session.
 export async function startSpeakerReaggregation(sessionId: string): Promise<string | null> {
   await startJobQueue();
   const runId = randomUUID();
   return db.transaction(async (tx) => {
     const [session] = await tx
-      .select({ activeRunId: sessions.activeRunId })
+      .select({
+        activeRunId: sessions.activeRunId,
+        published: sql<boolean>`exists (
+          select 1 from "session_artifacts" "artifact"
+          where "artifact"."session_id" = "sessions"."id"
+            and "artifact"."kind" = 'transcript' and "artifact"."is_current"
+        )`,
+      })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .for("update");
@@ -549,23 +549,14 @@ export async function startSpeakerReaggregation(sessionId: string): Promise<stri
       kind: "retranscription",
       status: "transcribing",
     });
-    await tx
-      .update(sessionSegments)
-      .set({ transcriptionRunId: runId, updatedAt: new Date() })
-      .where(
-        and(
-          eq(sessionSegments.sessionId, sessionId),
-          eq(sessionSegments.audioStatus, "ready"),
-          eq(sessionSegments.transcriptionStatus, "completed"),
-        ),
-      );
+    await takeOverClips(tx, sessionId, runId);
     await tx
       .update(sessions)
       // A finished session stays done, with its old transcript and recap,
       // until the run publishes; one that never finished moves on.
       .set({ activeRunId: runId, status: laterRunSessionStatus("transcribing") })
       .where(eq(sessions.id, sessionId));
-    await advanceTranscriptionBarrier(tx, runId);
+    await advanceTranscriptionBarrier(tx, runId, { hasPublishedLines: session.published });
     return runId;
   });
 }

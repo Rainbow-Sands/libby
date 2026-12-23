@@ -40,6 +40,7 @@ import {
   runActivitySql,
   runJobAliveSql,
 } from "./stuck-run-check.ts";
+import { publishedGapSql } from "./transcription.ts";
 
 // When a run counts as stuck (STUCK_PROCESSING_MS, and the exceptions for
 // speaker detection and held runs) lives in stuck-run-check.ts, shared with
@@ -112,8 +113,8 @@ function epochMs(column: unknown) {
 // Every problem, open or handled, newest first, in one query:
 // - failed: the session is failed; its newest run is the one that failed.
 // - partial: the session is done and its current transcript has gaps: a clip
-//   whose audio was never saved, or one Whisper gave up on in the run that
-//   wrote the transcript (the same gaps the session page reports).
+//   whose audio was never saved, or one Whisper gave up on by the time the
+//   transcript was made (publishedGapSql, as the session page reports).
 // - stuck: the session's active run is past recording and neither it nor any
 //   of its clips has changed for STUCK_PROCESSING_MS (a regeneration of a
 //   finished session included; a room recording still finding its speakers,
@@ -150,9 +151,7 @@ function problemsQuery(options: { openOnly: boolean }) {
         and exists (
           select 1 from ${seg}
           where ${seg.sessionId} = ${s.id}
-            and (${seg.audioStatus} = 'failed'
-              or (${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'failed'
-                and ${seg.transcriptionRunId} = ${a.generatedByRunId}))
+            and ${publishedGapSql()}
         )
       union all
       select 'stuck', ${s.id}, ${r.id}, activity.at, ${r.status}
