@@ -1,5 +1,5 @@
 import { setTimeout as pause } from "node:timers/promises";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { parkRun, releaseRun } from "./billing-waits.ts";
 import { db } from "./client.ts";
@@ -386,6 +386,13 @@ async function keepLines(runId: string, published: TranscriptSegment[]): Promise
   await keepPublishedLines(runId, lines);
   return lines.map((line) => line.segmentId);
 }
+
+async function hearNothing(sessionId: string, segmentIds: string[]): Promise<void> {
+  for (const id of segmentIds) await transcribeClip(sessionId, id, null);
+}
+
+const lines = async (runId: string) =>
+  (await getTranscriptSegments(runId)).map((line) => line.segmentId);
 
 const rename = async (sessionId: string, names: SpeakerChoice[] = RENAMED) => {
   const saved = await saveSpeakerAssignments(sessionId, names, true);
@@ -785,6 +792,83 @@ describe("new names for a transcript with a gap", () => {
       "",
       published[1]!.text,
     ]);
+  });
+
+  // The clips lost their text to code from before they kept it.
+  describe("when the provider hears nothing in clips that lost their text", () => {
+    async function lost(segmentIds: string[]) {
+      const { sessionId, published } = await halfLost(CLIPS.map(({ segmentId }) => segmentId));
+      await db
+        .update(sessionSegments)
+        .set({ transcript: null, transcriptionStatus: "failed", error: "NoSuchKey" })
+        .where(
+          and(
+            eq(sessionSegments.sessionId, sessionId),
+            inArray(sessionSegments.segmentId, segmentIds),
+          ),
+        );
+      return { sessionId, published };
+    }
+    const all = CLIPS.map(({ segmentId }) => segmentId);
+    // The third voice is left out.
+    const shown = ["turn-00001", "turn-00002"];
+    const regenerate = (sessionId: string) =>
+      startTranscriptRegeneration(
+        sessionId,
+        CLIPS.map((ref) => ({ ...ref, userId: ref.label })),
+      );
+
+    it("bring them back for new names, after a regeneration", async () => {
+      const { sessionId, published } = await lost(all);
+      const again = await regenerate(sessionId);
+      await hearNothing(sessionId, all);
+      expect((await run(again)).status).toBe("failed");
+
+      const rerun = await rename(sessionId);
+      expect(await keepLines(rerun, published)).toEqual(shown);
+      expect(await lines(rerun)).toEqual(shown);
+      expect(await getTranscriptGaps(sessionId, rerun)).toEqual([]);
+      expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 2 });
+    });
+
+    it("bring them back in a retry of only those clips", async () => {
+      const { sessionId, published } = await lost(["turn-00002", "turn-00003"]);
+      const retry = await startFailedTranscriptionRetry(sessionId);
+      await hearNothing(sessionId, ["turn-00002", "turn-00003"]);
+      expect((await run(retry)).status).toBe("aggregating");
+      expect(await keepLines(retry, published)).toEqual(["turn-00002"]);
+      expect(await lines(retry)).toEqual(shown);
+    });
+
+    it("bring none back once the run got words: those clips are silent", async () => {
+      const { sessionId, published } = await lost(all);
+      const again = await regenerate(sessionId);
+      await hearNothing(sessionId, ["turn-00001", "turn-00002"]);
+      await transcribeClip(sessionId, "turn-00003");
+      expect((await run(again)).status).toBe("aggregating");
+      expect(await keepLines(again, published)).toEqual([]);
+      await failProcessingRun(again, "stopped");
+      expect(await keepLines(await rename(sessionId), published)).toEqual([]);
+    });
+
+    it("bring them back when a later try gives the clips up", async () => {
+      const { sessionId, published } = await lost(all);
+      await regenerate(sessionId);
+      await hearNothing(sessionId, all);
+      await regenerate(sessionId);
+      await giveUp(sessionId);
+      expect(await keepLines(await rename(sessionId), published)).toEqual(shown);
+    });
+
+    it("leave a clip without a published line silent, not a gap", async () => {
+      const { sessionId, published } = await lost(all);
+      await regenerate(sessionId);
+      await hearNothing(sessionId, all);
+      const rerun = await rename(sessionId);
+      await keepLines(rerun, published.slice(1));
+      expect(await lines(rerun)).toEqual(["turn-00002"]);
+      expect(await getTranscriptGaps(sessionId, rerun)).toEqual([]);
+    });
   });
 
   it("bring back no line of a voice left out, or of a clip discarded or deleted", async () => {

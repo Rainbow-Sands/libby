@@ -9,6 +9,7 @@ import {
   isNotNull,
   isNull,
   ne,
+  notInArray,
   or,
   sql,
   type SQL,
@@ -129,7 +130,8 @@ export async function claimSegmentForTranscription(
 // A null transcript means that no speech was heard. One clip can't tell real
 // silence from a provider that hears nothing, so a clip that had text keeps it
 // until its run is decided (settleSilentClips), with HEARD_NOTHING_MESSAGE as
-// its error.
+// its error. So does one that lost its text before, as the published transcript
+// may still have its line (getPublishedLinesToKeep).
 export async function completeSegmentTranscription(
   jobId: string,
   runId: string,
@@ -147,7 +149,12 @@ export async function completeSegmentTranscription(
         ...(transcript
           ? { transcript, error: null }
           : {
-              error: sql`case when ${sessionSegments.transcript} is not null then ${HEARD_NOTHING_MESSAGE} end`,
+              error: sql`case when ${sessionSegments.transcript} is not null
+                or (${sessionSegments.transcribedAt} is null and exists (
+                  select 1 from ${sessionArtifacts}
+                  where ${sessionArtifacts.sessionId} = ${sessionSegments.sessionId}
+                    and ${sessionArtifacts.kind} = 'transcript' and ${sessionArtifacts.isCurrent}))
+                then ${HEARD_NOTHING_MESSAGE} end`,
             }),
         transcribedAt: new Date(),
         updatedAt: new Date(),
@@ -168,12 +175,41 @@ export async function completeSegmentTranscription(
 
 // Whether the clip in scope still has what an earlier transcription heard: its
 // text stays on it while it is transcribed again, until the new text is
-// stored. A clip that heard nothing has no text; that one keeps transcribed_at.
+// stored. A clip that heard nothing has no text; that one keeps transcribed_at,
+// unless nobody decided that it is silent (undecidedWithoutText).
 function hasEarlierResult(): SQL<boolean> {
   const seg = sessionSegments;
-  return sql<boolean>`(${seg.transcriptionStatus} is not distinct from 'completed'
+  return sql<boolean>`((${seg.transcriptionStatus} is not distinct from 'completed'
+      and not ${undecidedWithoutText()})
     or ${seg.transcript} is not null
     or (${seg.transcriptionStatus} in ('pending', 'processing') and ${seg.transcribedAt} is not null))`;
+}
+
+// Whether the clip in scope has no text and its provider heard nothing, while
+// its run got no words out of any clip: it may be silent, or have lost its text
+// before (completeSegmentTranscription).
+function undecidedWithoutText(): SQL<boolean> {
+  const seg = sessionSegments;
+  return sql<boolean>`(${seg.transcriptionStatus} is not distinct from 'completed'
+    and ${seg.transcript} is null
+    and coalesce(${seg.error} in (${HEARD_NOTHING_MESSAGE}, ${HEARD_NOTHING_BEFORE_MESSAGE}), false))`;
+}
+
+// Whether the run the clip in scope is in got words out of any clip of the
+// session, so its provider works.
+function runHeardWords(sessionId: string): SQL<boolean> {
+  return sql<boolean>`${sessionSegments.transcriptionRunId} in (
+    select "own"."transcription_run_id" from ${sessionSegments} "own"
+    where "own"."session_id" = ${sessionId} and "own"."transcription_job_id" is not null
+      and "own"."transcription_status" = 'completed' and "own"."transcript" is not null
+      and "own"."error" is null)`;
+}
+
+// The error of a finished clip that another run takes over. That run clears the
+// job ids runHeardWords reads, so what it says is kept in the error.
+function errorTakenOver(sessionId: string): SQL {
+  return sql`case when ${sessionSegments.error} = ${HEARD_NOTHING_MESSAGE} and ${runHeardWords(sessionId)}
+    then ${HEARD_NOTHING_BEFORE_MESSAGE} else ${sessionSegments.error} end`;
 }
 
 // transcribed_at for a clip that is transcribed again: the mark
@@ -282,6 +318,11 @@ const NO_CLIP_MESSAGE = "No clip could be transcribed";
 // heard no speech.
 const HEARD_NOTHING_MESSAGE = "The transcription service heard no speech in this clip";
 
+// The same once a later try got words out of another clip: the service works
+// again, so admins needn't hear of it (countKeptTexts).
+const HEARD_NOTHING_BEFORE_MESSAGE =
+  "The transcription service heard no speech in this clip while it heard none in any";
+
 // Gives a run that only puts a transcript together again every saved clip of
 // its session. Nothing transcribes for it, so a clip whose new transcription
 // never came keeps its earlier one, and one without any is a gap, unless the
@@ -299,9 +340,9 @@ export async function takeOverClips(
     .update(sessionSegments)
     .set({
       transcriptionRunId: runId,
-      transcriptionStatus: sql`case when ${heard} then 'completed' else 'failed' end`,
+      transcriptionStatus: sql`case when ${completed} or ${heard} then 'completed' else 'failed' end`,
       transcriptionJobId: null,
-      error: sql`case when ${completed} then ${sessionSegments.error} else coalesce(${sessionSegments.error}, ${NEVER_TRANSCRIBED_MESSAGE}) end`,
+      error: sql`case when ${completed} then ${errorTakenOver(sessionId)} else coalesce(${sessionSegments.error}, ${NEVER_TRANSCRIBED_MESSAGE}) end`,
       updatedAt: new Date(),
     })
     .where(and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.audioStatus, "ready")));
@@ -465,7 +506,9 @@ async function gotNothingNew(
 ): Promise<boolean> {
   const own = clips.filter((clip) => clip.ownJob);
   if (own.length === 0 || clips.some(hasNewText)) return false;
-  if (own.every((clip) => clip.error !== null) || own.some((clip) => clip.hasText)) return true;
+  const heardNothing = own.some((clip) => clip.error === HEARD_NOTHING_MESSAGE && !clip.hasText);
+  if (own.some((clip) => clip.hasText)) return true;
+  if (!heardNothing && own.every((clip) => clip.error !== null)) return true;
   if (clips.some((clip) => clip.hasText)) return false;
   const [session] = await tx
     .select({ hasLines: transcriptHasLinesSql() })
@@ -555,7 +598,9 @@ export interface PublishedLinesToKeep {
 }
 
 // The clips this run has no transcription of, and the published transcript,
-// which may still have their lines: a later re-transcription lost them. Null
+// which may still have their lines: a later re-transcription lost them. One in
+// which a provider heard nothing is among them while nobody decided that it is
+// silent; without a line it stays silent rather than become a gap. Null
 // when there are none, or nothing is published.
 export async function getPublishedLinesToKeep(runId: string): Promise<PublishedLinesToKeep | null> {
   const rows = await db
@@ -573,7 +618,7 @@ export async function getPublishedLinesToKeep(runId: string): Promise<PublishedL
       and(
         eq(sessionSegments.transcriptionRunId, runId),
         eq(sessionSegments.audioStatus, "ready"),
-        eq(sessionSegments.transcriptionStatus, "failed"),
+        withoutTranscription(),
       ),
     );
   if (!rows[0]) return null;
@@ -585,10 +630,14 @@ export async function getPublishedLinesToKeep(runId: string): Promise<PublishedL
   };
 }
 
+function withoutTranscription(): SQL | undefined {
+  return or(eq(sessionSegments.transcriptionStatus, "failed"), undecidedWithoutText());
+}
+
 // Gives clips their published lines back as their transcription, under the
-// voice the clip has, so names go on as on any other. Only a clip the run
-// gave up on takes one: a transcription of its own wins, also one that heard
-// nothing. Why the clip was given up on stays, as in failSegmentTranscription.
+// voice the clip has, so names go on as on any other. Only a clip without a
+// transcription takes one: its own wins, also one that is silent. Why the clip
+// was given up on stays, as in failSegmentTranscription.
 export async function keepPublishedLines(runId: string, lines: TranscriptSegment[]): Promise<void> {
   for (let start = 0; start < lines.length; start += 500) {
     const now = new Date();
@@ -609,7 +658,7 @@ export async function keepPublishedLines(runId: string, lines: TranscriptSegment
           eq(sessionSegments.transcriptionRunId, runId),
           sql`${sessionSegments.segmentId} = line.value->>'segmentId'`,
           eq(sessionSegments.audioStatus, "ready"),
-          eq(sessionSegments.transcriptionStatus, "failed"),
+          withoutTranscription(),
         ),
       );
   }
@@ -778,7 +827,8 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Transc
 export interface KeptTexts {
   // The last try failed; the clip's audio may be gone.
   failed: number;
-  // The last try heard no speech, nor in any other clip of its run.
+  // The last try heard no speech, nor in any other clip of its run, and no
+  // later try has got words out of another clip.
   silent: number;
 }
 
@@ -790,7 +840,7 @@ export async function countKeptTexts(sessionId: string): Promise<KeptTexts> {
   const [row] = await db
     .select({
       failed: sql<number>`(count(*) filter (where not ${silent}))::int`,
-      silent: sql<number>`(count(*) filter (where ${silent}))::int`,
+      silent: sql<number>`(count(*) filter (where ${silent} and not ${runHeardWords(sessionId)}))::int`,
     })
     .from(sessionSegments)
     .where(
@@ -799,7 +849,10 @@ export async function countKeptTexts(sessionId: string): Promise<KeptTexts> {
         eq(sessionSegments.audioStatus, "ready"),
         eq(sessionSegments.transcriptionStatus, "completed"),
         isNotNull(sessionSegments.error),
-        ne(sessionSegments.error, NEVER_TRANSCRIBED_MESSAGE),
+        notInArray(sessionSegments.error, [
+          NEVER_TRANSCRIBED_MESSAGE,
+          HEARD_NOTHING_BEFORE_MESSAGE,
+        ]),
         isNotNull(sessionSegments.transcript),
         sql`not exists (
           select 1 from ${sessionSpeakers}
@@ -1253,7 +1306,12 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
     await tx
       .update(sessionSegments)
       // Without its job: this run doesn't transcribe it.
-      .set({ transcriptionRunId: runId, transcriptionJobId: null, updatedAt: new Date() })
+      .set({
+        transcriptionRunId: runId,
+        transcriptionJobId: null,
+        error: errorTakenOver(sessionId),
+        updatedAt: new Date(),
+      })
       .where(
         and(
           eq(sessionSegments.sessionId, sessionId),

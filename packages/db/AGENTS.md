@@ -87,6 +87,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   out of any clip, the provider works, and those clips lose their text as
   silent; if not, they keep it. Only clips the run transcribed count, those with
   a `transcription_job_id`: a run that takes over a finished clip clears it.
+  A clip that lost its text to older code gets the same error when nothing is
+  heard in it, if the session has a published transcript: it is undecided
+  (`undecidedWithoutText`), so `getPublishedLinesToKeep` gives it its line back.
+  Without a line it stays silent and is no gap. Once the run a clip is in got
+  words, the admin note leaves its kept text out (`runHeardWords`); a run that
+  takes the clip over then writes `HEARD_NOTHING_BEFORE_MESSAGE`.
   When they gave a finished session nothing new (`gotNothingNew`), the run fails
   and its results stay; a session that never finished goes on with the text it
   has. So a session of nothing but invented text can't be cleared by
