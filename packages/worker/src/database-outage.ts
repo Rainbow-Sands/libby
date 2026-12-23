@@ -2,6 +2,7 @@ import {
   isDatabaseRefusing,
   isDatabaseUnreachable,
   isFromDatabase,
+  isQueryCanceled,
   pingDatabase,
   releaseActiveJobs,
   renewJobClaims,
@@ -25,8 +26,8 @@ import { formatDuration } from "./outage.ts";
 
 const WATCH_MS = 5_000;
 const RETRY_MS = 1_000;
-// How often in a row the same work may lose its connection while the database
-// answers otherwise. After that the work itself is what breaks it, such as a
+// How often in a row the same work may lose its connection, or be canceled at
+// its time limit, while the database answers otherwise. After that the work itself is what breaks it, such as a
 // statement too big for the server's memory, and it spends attempts like any
 // other failure. A database that refuses everyone doesn't count.
 const MAX_BREAKS = 5;
@@ -109,8 +110,10 @@ export async function isDatabaseAway(error: unknown): Promise<boolean> {
 }
 
 // Does what needs the database, and nothing else, waiting for it as long as it
-// takes. `work` may have been done before its connection broke, so it must be
-// safe to repeat.
+// takes. A query canceled at its time limit (limitQueries) is tried again too:
+// most likely it waited for a lock, which a connection that died holds for a
+// minute at most. `work` may have been done all the same, so it must be safe to
+// repeat.
 export async function onceDatabaseAnswers<T>(work: () => Promise<T>): Promise<T> {
   let broken = 0;
   while (true) {
@@ -118,7 +121,8 @@ export async function onceDatabaseAnswers<T>(work: () => Promise<T>): Promise<T>
       return await work();
     } catch (error) {
       // Whatever server it names, `work` only asks the database.
-      if (!isDatabaseUnreachable(error) || spent.has(error as object)) throw error;
+      if (spent.has(error as object)) throw error;
+      if (!isDatabaseUnreachable(error) && !isQueryCanceled(error)) throw error;
       broken = (await checkDatabase()) && !isDatabaseRefusing(error) ? broken + 1 : 0;
       if (broken > MAX_BREAKS) {
         spent.add(error as object);

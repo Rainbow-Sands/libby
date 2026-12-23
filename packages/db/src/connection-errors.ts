@@ -81,6 +81,14 @@ export function isDatabaseRefusing(error: unknown): boolean {
   );
 }
 
+// Whether Postgres canceled a query, usually one that waited for a lock longer
+// than limitQueries allows. Its transaction was rolled back, unless what was
+// canceled was the answer to its commit.
+export function isQueryCanceled(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (error as { code?: unknown }).code === "57014" || isQueryCanceled(error.cause);
+}
+
 // Whether an error says itself that it came from the database. Not every one
 // does: one whose address couldn't be looked up when a transaction began looks
 // like that of any other server (isDatabaseUnreachable is true of those too).

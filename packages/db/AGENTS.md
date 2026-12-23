@@ -7,7 +7,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 
 - `schema.ts` — table definitions; the single source of truth for the data model.
 - `client.ts` — the `db` instance. `limitQueries` gives each query of the
-  process a time limit; only the bot calls it (see "Query limits").
+  process a time limit; the bot and the worker call it (see "Query limits").
 - `clock.ts` — `utcClockTimestamp`, the database's clock for timestamp columns.
 - `domain.ts` — shared literal values and types for persisted roles and states.
 - `campaigns.ts` — campaign/member mutations.
@@ -635,21 +635,28 @@ connections.
 
 ## Query limits
 
-The bot calls `limitQueries()` before its first query: a query is canceled
+The bot and the worker call `limitQueries()` before their first query: a query is canceled
 after 30 seconds, waiting for a connection and for locks included, and fails
 with `QUERY_TIMEOUT` at once, or 5 seconds later when the server doesn't
 answer. In a transaction each statement gets its own 30 seconds, and the wait for
 the transaction's connection comes on top. `isDatabaseUnreachable` counts only the second as an outage, for which
-recovery never marks a session failed. Everything the bot does with the
+recovery never marks a session failed. Everything they do with the
 database must therefore fit in 30 seconds per query and be safe to try again:
 a query that ran out of time may have committed. Unused connections are closed after
 30 seconds, since after a network failure each dead one would cost another
 query its limit. Postgres itself ends a transaction it hears nothing more of for
 60 seconds (`idle_in_transaction_session_timeout`): it may not notice a dead
 connection for hours, and an unfinished `/start` would hold its server's place
-in `sessions_open_guild_unique` all that time. pg-boss's own connections get the same limits in the bot: it
+in `sessions_open_guild_unique` all that time. pg-boss's own connections get the same limits: it
 reads its queues on them, also in the middle of a transaction that sends the
-first job of a queue. The worker, the web app and migrations have no limit.
+first job of a queue. The worker stores a model's answer again when its query was
+canceled (`onceDatabaseAnswers`). Its startup and hourly queries, and
+pg-boss's cleanup, have to fit too: with 20,000 sessions they do easily.
+
+The web app calls `limitIdleTransactions()`, so only the last of these limits holds
+there: its queries may take their time, but **no transaction may wait for a
+request's body, the storage or a model**, since Postgres would end it after a
+minute. Migrations have no limit.
 
 ## Session and run lock order
 

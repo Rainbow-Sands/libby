@@ -1,5 +1,10 @@
+import { limitQueries } from "@rainbot/db";
 import { warnAboutSharedBucket } from "@rainbot/storage";
 import { runSessionWorker } from "./session-worker.ts";
+
+// A query on a connection gone silent would hold up its job, and all that
+// waits for it, for many minutes.
+limitQueries();
 
 const controller = new AbortController();
 let stopping = false;

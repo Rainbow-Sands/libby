@@ -532,6 +532,10 @@ long it takes.
 - Work that loses its connection 6 times in a row while the database answers
   otherwise breaks it itself (a statement too big for the server, say), and
   spends an attempt like any other failure.
+- A query is canceled after 30 seconds (`limitQueries`, see "Query limits" in
+  `packages/db/AGENTS.md`), so a silent network is noticed. `onceDatabaseAnswers` tries a
+  canceled one again as well, at most 6 times: it most likely waited for a lock. Anywhere
+  else it spends an attempt.
 - Clips are fetched in batches, which pg-boss settles together, so a clip goes
   back only once the rest of its batch is through (`JobBatch`).
 - `watchDatabase` asks every 5 seconds. When the database is back it renews this

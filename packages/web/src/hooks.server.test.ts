@@ -3,6 +3,10 @@ import { SESSION_MAX_AGE_SECONDS, signSessionToken } from "$lib/server/session-t
 import { fakeCookies } from "./test/route.ts";
 
 const billing = vi.hoisted(() => ({ configured: false }));
+const limits = vi.hoisted(() => [] as unknown[][]);
+vi.mock("@rainbot/db", () => ({
+  limitIdleTransactions: (...args: unknown[]) => void limits.push(args),
+}));
 
 vi.mock("$lib/server/env", () => ({
   SESSION_SECRET: "hook-test-secret",
@@ -40,6 +44,10 @@ async function run(cookieValues: Record<string, string>) {
 afterEach(() => {
   vi.useRealTimers();
   billing.configured = false;
+});
+
+it("has Postgres end transactions that go silent, from the start", () => {
+  expect(limits).toEqual([[]]);
 });
 
 describe("handle", () => {

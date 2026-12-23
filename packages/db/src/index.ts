@@ -241,7 +241,7 @@ export {
   type SessionRecap,
   type TableStats,
 } from "./session-notes.ts";
-export { isDataError, limitQueries } from "./client.ts";
+export { isDataError, limitIdleTransactions, limitQueries } from "./client.ts";
 export {
   beginClosingSession,
   createRecordingSession,
@@ -733,7 +733,12 @@ export {
   type PlannedClip,
   type SpeakerAssignment,
 } from "./speaker-turns.ts";
-export { isDatabaseRefusing, isDatabaseUnreachable, isFromDatabase } from "./connection-errors.ts";
+export {
+  isDatabaseRefusing,
+  isDatabaseUnreachable,
+  isFromDatabase,
+  isQueryCanceled,
+} from "./connection-errors.ts";
 export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";
 export { type KeptResults } from "./silent-transcript.ts";
 export { pingDatabase, putBackLapsedJob, renewJobClaims } from "./database-outage.ts";

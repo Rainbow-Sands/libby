@@ -19,6 +19,10 @@ const failedQuery = () => {
   const cause = Object.assign(new Error("write CONNECTION_CLOSED"), { code: "CONNECTION_CLOSED" });
   return new Error("Failed query: select 1", { cause });
 };
+const canceled = () => {
+  const cause = Object.assign(new Error("canceling statement"), { code: "57014" });
+  return new Error("Failed query: update", { cause });
+};
 
 const readOnly = () => {
   const cause = Object.assign(new Error("cannot execute UPDATE in a read-only transaction"), {
@@ -228,6 +232,29 @@ describe("work that a connection still refuses while the database answers", () =
       await running;
     }
     expect(db.releaseActiveJobs).toHaveBeenCalledTimes(20);
+  });
+});
+
+describe("work whose query is canceled at its time limit", () => {
+  it("is done again, as what held the lock lets go of it", async () => {
+    const store = vi
+      .fn(async () => "stored")
+      .mockRejectedValueOnce(canceled())
+      .mockRejectedValueOnce(canceled());
+    const saved = outage.onceDatabaseAnswers(store);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await saved).toBe("stored");
+    expect(store).toHaveBeenCalledTimes(3);
+  });
+
+  it("fails after six tries, and spends its attempt", async () => {
+    const store = vi.fn(() => Promise.reject(canceled()));
+    const running = outage.runJob(jobs, "queue", job, () => outage.onceDatabaseAnswers(store));
+    const failed = expect(running).rejects.toThrow("Failed query");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await failed;
+    expect(store).toHaveBeenCalledTimes(6);
+    expect(db.releaseActiveJobs).not.toHaveBeenCalled();
   });
 });
 
