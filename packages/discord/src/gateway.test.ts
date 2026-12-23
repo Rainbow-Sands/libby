@@ -408,6 +408,20 @@ describe("a gateway drop that starts a new session", () => {
     );
   });
 
+  it("takes the old session's late leave for an outage though someone muted the bot first", async () => {
+    const old = gateway.sessionId;
+    gateway.answerJoins = false;
+    await newSession(() => {});
+    await until(() => expect(gateway.joins).toEqual([VOICE]));
+    gateway.move(BOT, VOICE, old);
+    gateway.answerJoins = true;
+    gateway.move(BOT, null, old);
+    await until(() => expect(gateway.joins).toEqual([VOICE, VOICE]));
+    voiceUp();
+    await until(() => expect(gateway.posts).toContain(voiceRejoinedMessage(true)));
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+  });
+
   it("gives the old session one minute in all, however many new ones begin", async () => {
     const old = gateway.sessionId;
     gateway.answerJoins = false;
@@ -476,6 +490,21 @@ describe("a gateway drop that starts a new session", () => {
     voiceUp();
     await until(() => expect(gateway.posts).toContain(voiceRejoinedMessage(true)));
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+  });
+
+  it("ends the session on a removal after it joined again with the same voice session", async () => {
+    const old = gateway.sessionId;
+    gateway.answerJoins = false;
+    await newSession(() => {});
+    await until(() => expect(gateway.joins).toEqual([VOICE]));
+    gateway.move(BOT, null, old);
+    await until(() => expect(gateway.joins).toEqual([VOICE, VOICE]));
+    gateway.move(BOT, VOICE, old);
+    voiceUp();
+    await until(() => expect(gateway.posts).toContain(voiceRejoinedMessage(true)));
+    gateway.move(BOT, null, old);
+    await ended();
+    await until(() => expect(gateway.posts).toContain(voiceLostNotice(REMOVED_REASON)));
   });
 });
 

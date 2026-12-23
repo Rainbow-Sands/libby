@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -644,6 +644,52 @@ describe("a guild whose sessions can't be listed at startup", () => {
       await expect(recoverAfter(client, { 1: () => leave(client) })).resolves.toBe("closed");
     });
 
+    // Someone mutes or moves her, or she joins anew, which has another session.
+    const stay = (client: Client, sessionId: string) =>
+      emit(
+        client,
+        "voiceStateUpdate",
+        { channelId: "channel-s1", sessionId: "old" },
+        { ...left("libby"), channelId: "channel-s1", sessionId },
+      );
+
+    it("still resumes when someone muted her before Discord cleared that entry", async () => {
+      const client = bot();
+      showInVoice(client);
+      const steps = { 10: () => stay(client, "old"), 20: () => leave(client) };
+      await expect(recoverAfter(client, steps)).resolves.toBe("resumed");
+    });
+
+    it("grants no second minute for having been muted", async () => {
+      const client = bot();
+      showInVoice(client);
+      const steps = {
+        10: () => stay(client, "old"),
+        50: () => emit(client, "shardReady", 0),
+        70: () => leave(client),
+      };
+      await expect(recoverAfter(client, steps)).resolves.toBe("closed");
+    });
+
+    it("takes a leave for a removal once she joined after another, in the same session", async () => {
+      const client = bot();
+      showInVoice(client);
+      const back = { ...left("libby"), channelId: "channel-s1", sessionId: "old" };
+      const steps = {
+        10: () => leave(client),
+        20: () => emit(client, "voiceStateUpdate", { ...left("libby"), sessionId: "old" }, back),
+        30: () => leave(client),
+      };
+      await expect(recoverAfter(client, steps)).resolves.toBe("closed");
+    });
+
+    it("takes a leave for a removal once she has joined anew", async () => {
+      const client = bot();
+      showInVoice(client);
+      const steps = { 10: () => stay(client, "new"), 20: () => leave(client) };
+      await expect(recoverAfter(client, steps)).resolves.toBe("closed");
+    });
+
     it("gives a later gateway session its own minute", async () => {
       const client = bot();
       const steps = {
@@ -1085,7 +1131,7 @@ describe("a session that died while removing strangers' clips", () => {
   let sessionDir: string;
   beforeEach(async () => {
     sessionDir = await mkdtemp(path.join(tmpdir(), "libby-removal-test-"));
-    noteRemovedClips(sessionDir, ["stranger"]);
+    noteRemovedClips(sessionDir, ["stranger"], ["alice"]);
   });
   afterEach(() => rm(sessionDir, { recursive: true, force: true }));
 
@@ -1104,6 +1150,23 @@ describe("a session that died while removing strangers' clips", () => {
     expect(clipFiles.finishRemovingClips).toHaveBeenLastCalledWith("s1", sessionDir);
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect(posted()).toEqual([]);
+  });
+
+  it("is not resumed either when the list of them is damaged", async () => {
+    await writeFile(path.join(sessionDir, "removed-clips.json"), "");
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { ...recoverable("s1", "recording"), sessionDir },
+    ]);
+    clipFiles.finishRemovingClips.mockResolvedValue(true);
+    const { retries } = await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    await retries;
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    // So that the notice can say what became of the recording.
+    expect(stopOutcome.readStopOutcome).toHaveBeenCalledExactlyOnceWith("s1", sessionDir, {
+      restarted: true,
+      doubtful: true,
+    });
   });
 
   it("has them removed though it was closed meanwhile", async () => {
