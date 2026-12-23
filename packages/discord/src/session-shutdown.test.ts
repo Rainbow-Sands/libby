@@ -176,6 +176,27 @@ describe("createProcessShutdown", () => {
     expect(order).toEqual(["suspend 1", "suspend 2", "disconnect", "exit 0"]);
   });
 
+  it("waits for a session already being ended, however it goes", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const exit = vi.fn();
+    let fail!: (error: Error) => void;
+    const endings = [new Promise<void>((_, reject) => (fail = reject))];
+    const shutdown = createProcessShutdown({
+      sessions: () => [],
+      endings: () => endings,
+      disconnect: () => {},
+      exit,
+    });
+
+    const done = shutdown("SIGTERM");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(exit).not.toHaveBeenCalled();
+    fail(new Error("database down"));
+    await done;
+    expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
   it("exits after the deadline when clips are still saving", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "log").mockImplementation(() => {});

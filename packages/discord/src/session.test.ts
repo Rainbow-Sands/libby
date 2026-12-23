@@ -26,6 +26,8 @@ const worker = vi.hoisted(() => ({
   finishSessionShutdown: vi.fn(),
 }));
 const db = vi.hoisted(() => ({
+  failProcessingRun: vi.fn(),
+  isDatabaseUnreachable: (error: Error) => String(error.cause ?? error).includes("down"),
   getProcessingRun: vi.fn(),
   getStoppedSessionWait: vi.fn(async () => null),
   isRecordingOpen: vi.fn(),
@@ -168,8 +170,13 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
 
 const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS, SPLIT_RETRY_MS } =
   await import("./session.ts");
-const { getActiveSession, getUnfinishedShutdown, removeUnfinishedShutdown, setActiveSession } =
-  await import("./recording.ts");
+const {
+  getActiveSession,
+  getEndings,
+  getUnfinishedShutdown,
+  removeUnfinishedShutdown,
+  setActiveSession,
+} = await import("./recording.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
@@ -1001,7 +1008,7 @@ describe("a clip that goes on for minutes", () => {
 });
 
 describe("ending a session", () => {
-  it("stops listening, finishes clips, closes the session, then leaves voice and frees the guild", async () => {
+  it("stops listening, leaves voice and frees the guild, finishes clips, then closes the session", async () => {
     const { receiver, session, connection } = attach();
     receiver.speak("alice", packet("mid-sentence"));
     await settle();
@@ -1012,11 +1019,11 @@ describe("ending a session", () => {
     expect(events).toEqual([
       "stopped watching",
       "stopped supervising",
-      "began shutdown",
       // Speech in progress when /stop ran is kept.
+      "left voice",
+      "began shutdown",
       "clip input ended",
       "uploaded alice",
-      "left voice",
       "saved leftover clips",
       "finished shutdown",
       "removed saved clips",
@@ -1045,6 +1052,7 @@ describe("ending a session", () => {
 
     const ending = session.end();
     await settle();
+    expect(events).toContain("left voice");
     expect(events).not.toContain("removed saved clips");
 
     upload.resolve("refused");
@@ -1053,7 +1061,6 @@ describe("ending a session", () => {
     expect(events.slice(events.indexOf("uploading alice"))).toEqual([
       "uploading alice",
       "refused alice",
-      "left voice",
       "saved leftover clips",
       "finished shutdown",
       "removed saved clips",
@@ -1145,7 +1152,7 @@ describe("ending a session", () => {
     // Nothing more is recorded meanwhile.
     receiver.speak("alice", packet(" after stop"));
     await settle();
-    expect(connection.destroyCount).toBe(0);
+    expect(connection.destroyCount).toBe(1);
     await vi.advanceTimersByTimeAsync(5_000);
     await settle();
     await ending;
@@ -1189,7 +1196,7 @@ describe("ending a session", () => {
     expect(worker.registerAudioSegment).not.toHaveBeenCalled();
   });
 
-  it("aborts a clip whose encoder is stuck and saves what it wrote, so the bot still leaves voice", async () => {
+  it("aborts a clip whose encoder is stuck and saves what it wrote, long after leaving voice", async () => {
     const { receiver, session } = attach();
     receiver.speak("alice", packet("words"));
     await settle();
@@ -1197,7 +1204,10 @@ describe("ending a session", () => {
 
     const ending = session.end();
     await settle();
-    expect(events).not.toContain("left voice");
+    expect(events).toContain("left voice");
+    expect(events).not.toContain("finished shutdown");
+    // For a process shutdown, which must not cut it short.
+    expect(getEndings()).toHaveLength(1);
 
     await vi.advanceTimersByTimeAsync(30_000);
     await settle();
@@ -1206,7 +1216,8 @@ describe("ending a session", () => {
     expect(voice.encoders[0].signalCode).toBe("SIGKILL");
     expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
-    expect(events).toContain("left voice");
+    expect(events).toContain("finished shutdown");
+    expect(getEndings()).toEqual([]);
   });
 
   it("shares one shutdown between concurrent ends", async () => {
@@ -1892,6 +1903,70 @@ describe("while the check of who is there has not passed", () => {
   );
 });
 
+describe("a session that can't be closed for an error of its own", () => {
+  // The passes of unsaved-clips.ts, five minutes apart.
+  async function passes(count: number) {
+    for (let pass = 0; pass < count; pass++) {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await runUntilSettled(retryUnsavedClips(path.join(sessionDir, "none")));
+    }
+  }
+
+  async function failToEnd(error: Error) {
+    worker.finishSessionShutdown.mockRejectedValue(error);
+    const { session } = attach();
+    await expect(runUntilSettled(session.end())).rejects.toThrow("could not be closed");
+    return session;
+  }
+
+  it("is marked failed after three passes, so /start works again", async () => {
+    const session = await failToEnd(new Error("corrupt session"));
+    await passes(2);
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
+
+    await passes(1);
+
+    expect(db.failProcessingRun).toHaveBeenCalledExactlyOnceWith(
+      RUN,
+      "Session could not be closed: corrupt session",
+    );
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
+    // What /stop's own message follows.
+    await expect(session.closed).resolves.toBe("failed");
+    await expect(session.settled).resolves.toBeNull();
+    await vi.waitFor(() =>
+      expect(noticeNotes().at(-1)).toBe(
+        "Libby couldn't transcribe this session and is looking into it.",
+      ),
+    );
+  });
+
+  it("isn't for pressing /stop three times in a row", async () => {
+    await failToEnd(new Error("corrupt session"));
+    for (let i = 0; i < 3; i++) {
+      await expect(runUntilSettled(getUnfinishedShutdown(GUILD)!(true))).rejects.toThrow();
+    }
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("never is while the database can't be reached", async () => {
+    await failToEnd(new Error("database down"));
+    await passes(5);
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
+  });
+
+  it("stays to be closed when it can't be marked failed either", async () => {
+    await failToEnd(new Error("corrupt session"));
+    db.failProcessingRun.mockRejectedValueOnce(new Error("database down"));
+    await passes(3);
+    expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
+    await passes(1);
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
+  });
+});
+
 describe("suspending a session for a process shutdown", () => {
   it("saves the clips in progress and leaves voice without closing the session", async () => {
     const { receiver, session, connection } = attach();
@@ -2095,10 +2170,10 @@ describe("the recording heartbeat", () => {
     expect(events).toEqual([
       "stopped watching",
       "stopped supervising",
+      "left voice",
       "began shutdown",
       "clip input ended",
       "uploaded alice",
-      "left voice",
       "saved leftover clips",
       "finished shutdown",
       "removed saved clips",
@@ -2142,7 +2217,6 @@ describe("the recording heartbeat", () => {
     expect(events.slice(events.indexOf("uploading alice"))).toEqual([
       "uploading alice",
       "alice saved",
-      "left voice",
       "saved leftover clips",
       "finished shutdown",
       "removed saved clips",

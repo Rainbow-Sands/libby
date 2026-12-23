@@ -1,4 +1,5 @@
-import { MessageFlags } from "discord.js";
+import { EventEmitter } from "node:events";
+import { MessageFlags, type Client } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
@@ -25,6 +26,9 @@ vi.mock("../session.ts", () => session);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
 const { start } = await import("./start.ts");
+const { beginRecovery, endRecovery, firstTryDone, keepTrying } =
+  await import("../pending-recovery.ts");
+const { wasStartedHere } = await import("../recording.ts");
 
 // Records the order of every Discord response and database call.
 const calls: string[] = [];
@@ -164,6 +168,32 @@ describe("/start", () => {
     });
     expect(db.setRecordingNoticeMessage).toHaveBeenCalledWith("run-1", "notice-1");
     expect(interaction.reply).not.toHaveBeenCalled();
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("lets recovery deal with an earlier recording first, at once", async () => {
+    const guilds = { cache: new Map([["guild-1", { id: "guild-1" }]]) };
+    beginRecovery(Object.assign(new EventEmitter(), { guilds, user: null }) as unknown as Client);
+    void keepTrying("guild-1", [600_000], async () => {
+      calls.push("recovered");
+      return true;
+    });
+    firstTryDone("guild-1");
+    try {
+      await start.handler(fakeInteraction() as unknown as StartInteraction);
+    } finally {
+      endRecovery("guild-1");
+    }
+    expect(calls.slice(0, 3)).toEqual(["deferReply", "recovered", "hasOpenRecordingForGuild"]);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("is known as this process's own before its row is written", async () => {
+    worker.startRecordingSession.mockImplementation(async ({ id }: { id: string }) => {
+      expect(wasStartedHere(id)).toBe(true);
+      return "run-1";
+    });
+    await start.handler(fakeInteraction() as unknown as StartInteraction);
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
   });
 

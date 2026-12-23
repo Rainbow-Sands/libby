@@ -1,11 +1,6 @@
-import {
-  InteractionContextType,
-  MessageFlags,
-  SlashCommandBuilder,
-  type CommandInteraction,
-} from "discord.js";
+import { InteractionContextType, SlashCommandBuilder, type CommandInteraction } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown, type ShutdownResult } from "../recording.ts";
-import { requestStop } from "../pending-recovery.ts";
+import { requestStop, tryRecoveryNow, type TriedRecovery } from "../pending-recovery.ts";
 import {
   announce,
   answerIfPossible,
@@ -35,6 +30,22 @@ async function closedMessage(outcome: StopOutcome, sessionId: string): Promise<s
     : "The previous recording has stopped.";
 }
 
+// What /stop answers when recovery had the server's earlier recording in hand.
+async function tellRecovered(
+  interaction: CommandInteraction,
+  tried: TriedRecovery | null,
+): Promise<void> {
+  const [first, ...others] = tried?.closed ?? [];
+  if (tried && !tried.settled) await interaction.editReply(UNKNOWN_RECORDING_REPLY);
+  else if (!first) await interaction.editReply(NOTHING_RECORDING_REPLY);
+  // Several at once: no one of them stands for the others.
+  else
+    await announce(
+      interaction,
+      await closedMessage(others.length ? "unknown" : first.outcome, first.sessionId),
+    );
+}
+
 // A reply that can't be sent or edited (Discord is down, or the interaction's
 // 15 minutes are over) must never get in the way of stopping.
 async function tryReply(action: string, reply: () => Promise<unknown>): Promise<void> {
@@ -62,20 +73,48 @@ export const stop = {
       return;
     }
 
-    const session = getActiveSession(interaction.guildId);
+    let session = getActiveSession(interaction.guildId);
+    // A session recovery still has to get to must not be resumed after this.
+    const recovering = !session && requestStop(interaction.guildId, interaction.user.id);
+    // Taken now: it may finish while the reply is being deferred. Calling it
+    // after that still says how the session ended.
+    const unfinished = getUnfinishedShutdown(interaction.guildId);
+    if (!session && !recovering && !unfinished) {
+      await interaction.reply(privately(NOTHING_RECORDING_REPLY));
+      return;
+    }
+
+    // Finalizing clips can take longer than Discord's 3-second window to reply.
+    // The deferred reply is private, so whatever is refused or fails stays
+    // private; what happened to the recording is told publicly. A /stop that
+    // can't be answered any more still stops: the notice then says that the
+    // recording ended.
+    const answerable = await deferPrivately(interaction);
+
+    // With a shutdown to retry as well, that is what the answer is about.
+    if (recovering && unfinished) {
+      void tryRecoveryNow(interaction.guildId);
+    } else if (recovering) {
+      const tried = await tryRecoveryNow(interaction.guildId);
+      // Resumed all the same: the person asking may not stop it, which they
+      // are told below.
+      session = getActiveSession(interaction.guildId);
+      if (!session && !getUnfinishedShutdown(interaction.guildId)) {
+        await tryReply("say how recovery went", () => tellRecovered(interaction, tried));
+        return;
+      }
+    }
+
     if (!session) {
       // An earlier stop left voice but could not close the session; retry it.
       // Recording has already stopped, so this only saves what was recorded.
-      const retry = getUnfinishedShutdown(interaction.guildId);
-      // A session recovery still has to get to must not be resumed after this.
-      const recovering = requestStop(interaction.guildId, interaction.user.id);
+      const retry = unfinished ?? getUnfinishedShutdown(interaction.guildId);
       if (!retry) {
-        await interaction.reply(
-          privately(recovering ? UNKNOWN_RECORDING_REPLY : NOTHING_RECORDING_REPLY),
+        await tryReply("say nothing is recording", () =>
+          interaction.editReply(NOTHING_RECORDING_REPLY),
         );
         return;
       }
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const retrying = retry(true);
       // Handled below; the reply in between must not leave it unhandled.
       retrying.catch(() => undefined);
@@ -104,11 +143,6 @@ export const stop = {
       return;
     }
 
-    // Finalizing clips can take longer than Discord's 3-second window to reply.
-    // The deferred reply is private so a failure stays private; a successful
-    // stop is announced publicly. A /stop that can't be answered any more still
-    // stops: the notice then says that the recording ended.
-    const answerable = await deferPrivately(interaction);
     const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
     if (!control.allowed) {
       await answerIfPossible(answerable, () => interaction.editReply(control.reply));

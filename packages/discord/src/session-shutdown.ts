@@ -59,6 +59,9 @@ export interface SuspendableSession {
 export interface ProcessShutdownOptions {
   // The sessions recording when the signal arrives.
   sessions: () => Iterable<SuspendableSession>;
+  // Sessions already being ended, which have left voice. One not closed in the
+  // database before the process exits would be resumed after the restart.
+  endings?: () => Iterable<Promise<unknown>>;
   // Disconnects from Discord once the sessions are suspended.
   disconnect: () => Promise<void> | void;
   exit: (code: number) => void;
@@ -70,11 +73,11 @@ export interface ProcessShutdownOptions {
   now?: () => number;
 }
 
-async function suspend(session: SuspendableSession): Promise<void> {
+async function suspend(session: SuspendableSession | Promise<unknown>): Promise<void> {
   try {
-    await session.suspend();
+    await ("suspend" in session ? session.suspend() : session);
   } catch (error) {
-    console.error("[shutdown] could not suspend session:", error);
+    console.error("[shutdown] could not suspend or end session:", error);
   }
 }
 
@@ -93,6 +96,7 @@ export const REPEAT_SIGNAL_MS = 1_000;
 // signal a while later exits at once.
 export function createProcessShutdown({
   sessions,
+  endings = () => [],
   disconnect,
   exit,
   timeoutMs = SHUTDOWN_TIMEOUT_MS,
@@ -112,9 +116,9 @@ export function createProcessShutdown({
 
     // Every session stops taking new clips right away, before any waiting.
     // Then sessions that appeared meanwhile get the same, until none are new.
-    const suspended = new Set<SuspendableSession>();
+    const suspended = new Set<SuspendableSession | Promise<unknown>>();
     const suspendNew = async (): Promise<void> => {
-      const fresh = [...sessions()].filter((session) => !suspended.has(session));
+      const fresh = [...sessions(), ...endings()].filter((session) => !suspended.has(session));
       if (fresh.length === 0) return;
       for (const session of fresh) suspended.add(session);
       await Promise.all(fresh.map(suspend));
