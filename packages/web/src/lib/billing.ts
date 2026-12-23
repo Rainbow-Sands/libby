@@ -57,9 +57,9 @@ export const SUBSCRIPTION_LABELS: Record<SubscriptionStatus, string> = {
 // Why someone can't start a campaign while billing is on: the end of a
 // sentence.
 export function noAccess(refusal: CampaignRefusal): string {
-  return refusal === "subscription_ended"
-    ? "your subscription has ended."
-    : "you have no subscription, credit or free sessions.";
+  if (refusal === "subscription_ended") return "your subscription has ended.";
+  if (refusal === "credit_ended") return "your credit has run out.";
+  return "you have no subscription, credit or free sessions.";
 }
 
 export function plural(count: number, one: string, many = `${one}s`): string {
@@ -83,9 +83,8 @@ export interface CampaignStanding {
   onTrial: boolean;
   trialRemaining: number;
   trialLimit: number;
-  // Why a paused campaign is paused: the DM used up the trial without ever
-  // subscribing, or their subscription or credit ran out.
-  pausedFor: "trial_used" | "lapsed" | null;
+  // Why a paused campaign is paused; null while it isn't.
+  pausedFor: CampaignRefusal | null;
   billingEnabled: boolean;
   canSponsor: boolean;
 }

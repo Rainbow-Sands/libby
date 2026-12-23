@@ -80,6 +80,11 @@
           Your Libby subscription has ended. Renew and Libby picks up right where you left off;
           everything she recorded is still on the shelf.
         </p>
+      {:else if data.refusal === "credit_ended"}
+        <p>
+          Your Libby credit has run out. Subscribe and Libby picks up right where you left off;
+          everything she recorded is still on the shelf.
+        </p>
       {:else if data.trialLimit > 0}
         {#if data.trialRemaining === data.trialLimit}
           <p>{firstSessions(data.trialLimit)} on Libby. No card needed to start.</p>

@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   trial: { limit: 0, used: 0, remaining: 0 } as TrialState,
   hasDmAccess: false,
   subscriptionStatus: "none" as SubscriptionStatus,
+  dmCreditUntil: null as Date | null,
   price: null as object | null,
 }));
 
@@ -32,6 +33,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   getDmAccount: vi.fn(async () => ({
     hasDmAccess: state.hasDmAccess,
     subscriptionStatus: state.subscriptionStatus,
+    dmCreditUntil: state.dmCreditUntil,
     trial: state.trial,
   })),
 }));
@@ -55,6 +57,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.hasDmAccess = false;
   state.subscriptionStatus = "none";
+  state.dmCreditUntil = null;
   state.price = PRICE;
 });
 
@@ -245,6 +248,32 @@ describe("with billing on", () => {
     expect(offer.buttons).toEqual(["Subscribe now"]);
     expect(text + offer.text).not.toMatch(/subscription has ended|Renew/);
     expect(await createCampaign()).toMatchObject({ kind: "redirect" });
+  });
+
+  it.each([
+    ["with the trial used up", { limit: 3, used: 10, remaining: 0 }],
+    ["with no trial", { limit: 0, used: 10, remaining: 0 }],
+  ])("says credit ran out, and offers to subscribe, %s", async (_case, trial) => {
+    state.dmCreditUntil = new Date("2026-01-01");
+    state.trial = trial;
+    const { text, links } = await homePage();
+    expect(text).toContain(
+      "Want to run a game? Your Libby credit has run out. Subscribe and Libby will keep the record while you keep the table.",
+    );
+    expect(links).toEqual(["/run-a-game"]);
+    const offer = await runAGamePage("/run-a-game?from=new-campaign");
+    expect(offer.text).toContain(
+      "Libby can't start a campaign for you yet: your credit has run out.",
+    );
+    expect(offer.text).toContain(
+      "Your Libby credit has run out. Subscribe and Libby picks up right where you left off; everything she recorded is still on the shelf.",
+    );
+    expect(offer.buttons).toEqual(["Subscribe"]);
+    expect(text + offer.text).not.toMatch(/free session|subscription has ended|Renew/);
+    expect(await createCampaign()).toMatchObject({
+      kind: "fail",
+      data: { refusal: "credit_ended" },
+    });
   });
 
   // "active" covers a subscription cancelled but paid up to its period's end.

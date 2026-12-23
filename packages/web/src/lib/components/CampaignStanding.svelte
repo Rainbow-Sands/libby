@@ -16,20 +16,28 @@
       </p>
     {:else if standing.isDm}
       <p>
-        Your subscription has ended, so Libby is holding off on new recordings, uploads and questions.
+        {#if standing.pausedFor === "subscription_ended"}
+          Your subscription has ended,
+        {:else if standing.pausedFor === "credit_ended"}
+          Your credit has run out,
+        {:else}
+          You don't have a subscription,
+        {/if}
+        so Libby is holding off on new recordings, uploads and questions.
         Every session, recap and world page is still here for you and your players, and nothing will be
-        deleted. Renew and she'll pick up right where you left off.
+        deleted. {standing.pausedFor === "subscription_ended" ? "Renew" : "Subscribe"} and she'll pick up right where you left off.
       </p>
     {:else}
       <p>
-        Libby is holding off on new recordings until {dmName} renews their subscription. Every session,
+        Libby is holding off on new recordings until {dmName}
+        {standing.pausedFor === "subscription_ended" ? "renews their subscription" : "subscribes"}. Every session,
         recap and world page stays right here, and nothing will be deleted.
       </p>
     {/if}
     <div class="actions">
       {#if standing.isDm && standing.billingEnabled}
         <a class="btn" href="/run-a-game">
-          {standing.pausedFor === "trial_used" ? "Subscribe" : "Renew"}
+          {standing.pausedFor === "subscription_ended" ? "Renew" : "Subscribe"}
         </a>
       {/if}
       {#if standing.canSponsor}

@@ -242,21 +242,53 @@ describe("/start", () => {
     expect(interaction.editReply).not.toHaveBeenCalled();
   });
 
-  it("refuses privately while the campaign is paused, naming the DM", async () => {
+  it.each([
+    ["subscription_ended", "renews"],
+    ["credit_ended", "subscribes"],
+    ["trial_used", "subscribes"],
+    ["not_subscribed", "subscribes"],
+  ])("refuses privately while paused for %s, naming the DM", async (pausedFor, until) => {
     db.getCampaignDmState.mockResolvedValue(
-      dmState({ canRun: false, pausedFor: "lapsed", trial: { limit: 3, used: 5, remaining: 0 } }),
+      dmState({ canRun: false, pausedFor, trial: { limit: 3, used: 5, remaining: 0 } }),
     );
     const interaction = fakeInteraction();
 
     await start.handler(interaction as unknown as StartInteraction);
 
     expect(interaction.editReply).toHaveBeenCalledWith(
-      expect.stringMatching(
-        /^Libby has paused recording for \*\*Mirrorways\*\* until Morgan renews\./,
+      expect.stringContaining(
+        `Libby has paused recording for **Mirrorways** until Morgan ${until}. `,
       ),
     );
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
     expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "subscription_ended",
+      "Your Libby subscription has ended, so recording is paused for **Mirrorways**. Nothing has been deleted. Renew at <https://libby.example/account> and she'll pick up right where you left off.",
+    ],
+    [
+      "credit_ended",
+      "Your Libby credit has run out, so recording is paused for **Mirrorways**. Nothing has been deleted. Subscribe at <https://libby.example/run-a-game> and she'll pick up right where you left off.",
+    ],
+    [
+      "not_subscribed",
+      "You don't have a Libby subscription, so recording is paused for **Mirrorways**. Nothing has been deleted. Subscribe at <https://libby.example/run-a-game> and she'll pick up right where you left off.",
+    ],
+  ])("tells the DM why when paused for %s", async (pausedFor, words) => {
+    vi.stubEnv("WEB_URL", "https://libby.example/");
+    db.getCampaignDmState.mockResolvedValue(
+      dmState({ dm: { id: "user-1", username: "Morgan" }, canRun: false, pausedFor }),
+    );
+    const interaction = fakeInteraction();
+
+    await start.handler(interaction as unknown as StartInteraction);
+    vi.unstubAllEnvs();
+
+    expect(interaction.editReply).toHaveBeenCalledWith(words);
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });
 
   it("tells the DM their trial is used up", async () => {

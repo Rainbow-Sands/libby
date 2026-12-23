@@ -47,7 +47,9 @@
       {:else}
         <p class="muted">
           Want to run a game?
-          {#if data.trial && data.trial.limit > 0}
+          {#if data.refusal === "credit_ended"}
+            Your Libby credit has run out.
+          {:else if data.trial && data.trial.limit > 0}
             You've used your {plural(data.trial.limit, "free session")}.
           {/if}
           Subscribe and Libby will keep the record while you keep the table.

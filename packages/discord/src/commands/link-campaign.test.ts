@@ -156,6 +156,12 @@ describe("/link-campaign with nothing to link", () => {
       RENEW_HINT,
     ],
     [
+      "billing on, credit ran out",
+      creation(true, false, 3, 10, "credit_ended"),
+      `Your Libby credit has run out. ${SUBSCRIBE}`,
+      "your credit has run out, subscribe in the Libby web app",
+    ],
+    [
       "billing off, subscription ended",
       creation(false, false, 0, 10, "subscription_ended"),
       `${FEW}.`,

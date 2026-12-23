@@ -250,7 +250,16 @@ describe("getCampaignCreation", () => {
 
 // Why the web app and /link-campaign refuse a campaign.
 describe("the reason a campaign is refused", () => {
-  const refusalFor = async () => (await getCampaignCreation(DM, new Set())).refusal;
+  // The DM's campaign must be paused for the same reason, and only then.
+  const refusalFor = async () => {
+    const { allowed, refusal } = await getCampaignCreation(DM, new Set());
+    expect(allowed).toBe(refusal === null);
+    expect(await getCampaignDmState(campaignId)).toMatchObject({
+      canRun: allowed,
+      pausedFor: refusal,
+    });
+    return refusal;
+  };
   const subscription = async (overrides: Partial<SubscriptionSnapshot>) => {
     await setBillingCustomer(DM, "cus_1");
     await applySubscriptionSnapshot("cus_1", snapshot(overrides));
@@ -289,13 +298,22 @@ describe("the reason a campaign is refused", () => {
     expect(await refusalFor()).toBeNull();
   });
 
-  it("stays the trial once credit runs out, or no subscription without a trial", async () => {
-    await useTrial();
+  it("is the credit that ran out, unless a subscription ended too", async () => {
     await db
       .update(users)
       .set({ dmCreditUntil: new Date(Date.now() - DAY) })
       .where(eq(users.id, DM));
-    expect(await refusalFor()).toBe("trial_used");
+    // Trial sessions left still run.
+    expect(await refusalFor()).toBeNull();
+    await useTrial();
+    expect(await refusalFor()).toBe("credit_ended");
+    delete process.env.DM_TRIAL_SESSIONS;
+    expect(await refusalFor()).toBe("credit_ended");
+    await subscription({ status: "canceled" });
+    expect(await refusalFor()).toBe("subscription_ended");
+  });
+
+  it("is having no subscription when there was never anything else", async () => {
     delete process.env.DM_TRIAL_SESSIONS;
     expect(await refusalFor()).toBe("not_subscribed");
   });
@@ -444,13 +462,13 @@ describe("subscriptions", () => {
     expect(account).toMatchObject({ subscriptionStatus: "active", hasDmAccess: true });
   });
 
-  it("pauses as lapsed once a paid subscription ends", async () => {
+  it("pauses for the subscription once a paid subscription ends", async () => {
     for (let i = 0; i < 3; i++) await addSession("done");
     await setBillingCustomer(DM, "cus_1");
     await applySubscriptionSnapshot("cus_1", snapshot({ status: "canceled" }));
     expect(await getCampaignDmState(campaignId)).toMatchObject({
       canRun: false,
-      pausedFor: "lapsed",
+      pausedFor: "subscription_ended",
     });
   });
 });

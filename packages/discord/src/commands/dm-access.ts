@@ -23,11 +23,19 @@ export function pausedReply(
   if (isDm && state.pausedFor === "trial_used") {
     return `You've used your ${sessions(state.trial.limit)}, so Libby has paused recording for **${campaign.name}**. Everything she's written down is still on the shelf. Subscribe at ${link("/run-a-game")} and she'll be back at the table.`;
   }
+  if (isDm && state.pausedFor !== "subscription_ended") {
+    const why =
+      state.pausedFor === "credit_ended"
+        ? "Your Libby credit has run out"
+        : "You don't have a Libby subscription";
+    return `${why}, so recording is paused for **${campaign.name}**. Nothing has been deleted. Subscribe at ${link("/run-a-game")} and she'll pick up right where you left off.`;
+  }
   if (isDm) {
     return `Your Libby subscription has ended, so recording is paused for **${campaign.name}**. Nothing has been deleted. Renew at ${link("/account")} and she'll pick up right where you left off.`;
   }
   const dm = state.dm?.username ?? "the DM";
-  return `Libby has paused recording for **${campaign.name}** until ${dm} renews. Every session and recap is still at ${link(`/campaigns/${campaign.id}`)}.`;
+  const until = state.pausedFor === "subscription_ended" ? "renews" : "subscribes";
+  return `Libby has paused recording for **${campaign.name}** until ${dm} ${until}. Every session and recap is still at ${link(`/campaigns/${campaign.id}`)}.`;
 }
 
 // Added to the public "started recording" message while the DM is on the
@@ -69,8 +77,10 @@ export function runYourOwnReply({
   if (refusal === "subscription_ended") {
     return `Your Libby subscription has ended. To run a game, renew at ${link("/account")} and Libby will keep the record while you keep the table.`;
   }
-  const used = refusal === "trial_used" ? `You've used your ${sessions(trial.limit)}. ` : "";
-  return `${used}To run a game, subscribe at ${link("/run-a-game")} and Libby will keep the record while you keep the table.`;
+  let why = "";
+  if (refusal === "credit_ended") why = "Your Libby credit has run out. ";
+  if (refusal === "trial_used") why = `You've used your ${sessions(trial.limit)}. `;
+  return `${why}To run a game, subscribe at ${link("/run-a-game")} and Libby will keep the record while you keep the table.`;
 }
 
 // The same for /link-campaign's picker. Discord caps a choice's name at 100
@@ -89,6 +99,9 @@ export function runYourOwnHint({
   if (!billingEnabled) return FEW_DMS;
   if (refusal === "subscription_ended") {
     return "your subscription has ended, renew in the Libby web app";
+  }
+  if (refusal === "credit_ended") {
+    return "your credit has run out, subscribe in the Libby web app";
   }
   return refusal === "trial_used"
     ? "free trial used up, subscribe in the Libby web app"
