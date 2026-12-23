@@ -17,8 +17,14 @@ vi.mock("@rainbot/db", () => db);
 const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
 vi.mock("./recording-notice.ts", () => notice);
 
-const { outcomeTold, readStopNote, readStopOutcome, stopNote, STRANGERS_CLIP_REASON } =
-  await import("./stop-outcome.ts");
+const {
+  DOUBTFUL_CLIP_REASON,
+  outcomeTold,
+  readStopNote,
+  readStopOutcome,
+  stopNote,
+  STRANGERS_CLIP_REASON,
+} = await import("./stop-outcome.ts");
 const { noteRemovedClips } = await import("./removed-clips.ts");
 const { finishStoppedNotices } = await import("./stop-report.ts");
 
@@ -129,6 +135,30 @@ describe("readStopOutcome", () => {
     expect(await readStopOutcome("s1", dir, { ...heard, heardAll: false })).toBe("unknown");
     segments("ready");
     expect(await readStopOutcome("s1", dir, heard)).toBe("recap");
+  });
+
+  it("has the worker say nothing when nothing tells whose the clips are", async () => {
+    await mkdir(path.join(dir, "unusable"));
+    segments();
+    expect(await readStopOutcome("s1", dir)).toBe("unknown");
+    await writeFile(path.join(dir, "unusable", "clip.ogg"), "audio");
+    expect(await readStopOutcome("s1", dir)).toBe("unplaced");
+    expect(stopNote("unplaced")).toBeNull();
+    await outcomeTold("s1", "unplaced");
+    expect(db.settleNoSpeechNotice).toHaveBeenCalledExactlyOnceWith("s1");
+    // The rest of the session is written up, or it failed, which is told.
+    segments("ready");
+    expect(await readStopOutcome("s1", dir)).toBe("recap");
+    segments();
+    status("failed");
+    expect(await readStopOutcome("s1", dir)).toBe("unknown");
+
+    await rm(path.join(dir, "unusable"), { recursive: true });
+    status("processing");
+    db.getSegmentAudioStatuses.mockResolvedValue([
+      { segmentId: "clip-0", audioStatus: "discarded", error: DOUBTFUL_CLIP_REASON },
+    ]);
+    expect(await readStopOutcome("s1", dir)).toBe("unplaced");
   });
 
   it("doesn't say nobody spoke when it can't be sure", async () => {

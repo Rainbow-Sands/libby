@@ -16,7 +16,7 @@ import {
   type SegmentRef,
 } from "@rainbot/worker";
 import { forgetRemovedClips, readRemovedClips, readSessionPeople } from "./removed-clips.ts";
-import { STRANGERS_CLIP_REASON } from "./stop-outcome.ts";
+import { DOUBTFUL_CLIP_REASON, STRANGERS_CLIP_REASON } from "./stop-outcome.ts";
 import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts";
 
 // An Ogg Opus file with only its mandatory header pages (OpusHead/OpusTags)
@@ -82,8 +82,14 @@ function parseSidecar(segmentId: string, json: string): ClipSidecar {
   return { segmentId, runId, audioFile, timestamp, userId, username, endedAt };
 }
 
+// Rejects when the disk fails to say: no clips would be a wrong answer.
 async function listClips(sessionDir: string): Promise<string[]> {
-  return readdir(path.join(sessionDir, "clips")).catch(() => []);
+  try {
+    return await readdir(path.join(sessionDir, "clips"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
 }
 
 // Damaged: it says nothing useful, or the bot may not read it, and never will.
@@ -288,45 +294,64 @@ export async function finishRemovingClips(sessionId: string, sessionDir: string)
 // When the list of the clips to remove is damaged: all that may have been on it,
 // which is every clip of someone not known to have been in the session. Without
 // a list of those people either, that is every clip not stored yet. Stored ones
-// are then left alone, as they may be the whole session.
-async function listDoubtfulClips(sessionId: string, sessionDir: string): Promise<string[]> {
+// are then left alone, as they may be the whole session. Rejects when the disk
+// or the database fails to say whose a clip is, which may pass.
+async function listDoubtfulClips(sessionId: string, sessionDir: string): Promise<DoubtfulClip[]> {
   const known = readSessionPeople(sessionDir);
   const people = new Set(known);
-  const doubtful = new Set<string>();
-  const sure = new Set<string>();
-  const sort = (segmentId: string, userId: string | null) =>
-    (userId !== null && people.has(userId) ? sure : doubtful).add(segmentId);
   // The files first: one registered meanwhile is then in the database.
-  for (const segmentId of new Set((await listClips(sessionDir)).map(segmentOf))) {
-    const sidecar = await readSidecar(sessionDir, segmentId);
-    sort(segmentId, typeof sidecar === "string" ? null : sidecar.userId);
+  const onDisk = new Set((await listClips(sessionDir)).map(segmentOf));
+  const segments = new Map(
+    (await getAudioSegmentsForRecovery(sessionId)).map((segment) => [segment.segmentId, segment]),
+  );
+  const doubtful: DoubtfulClip[] = [];
+  for (const segmentId of new Set([...onDisk, ...segments.keys()])) {
+    const segment = segments.get(segmentId);
+    const stored = segment?.audioStatus === "ready";
+    if (stored && !known) continue;
+    let userId = segment?.userId;
+    if (!segment) {
+      const sidecar = await readSidecar(sessionDir, segmentId);
+      if (sidecar === "unreadable") throw new Error(`can't tell yet whose clip ${segmentId} is`);
+      if (typeof sidecar !== "string") userId = sidecar.userId;
+    }
+    if (userId && people.has(userId)) continue;
+    doubtful.push({ segmentId, onDisk: onDisk.has(segmentId), stored });
   }
-  for (const { segmentId, userId, audioStatus } of await getAudioSegmentsForRecovery(sessionId)) {
-    if (known || audioStatus !== "ready") sort(segmentId, userId);
-    else sure.add(segmentId);
-  }
-  return [...doubtful].filter((segmentId) => !sure.has(segmentId));
+  return doubtful;
+}
+
+interface DoubtfulClip {
+  segmentId: string;
+  onDisk: boolean;
+  stored: boolean;
 }
 
 // Takes them out of the session. Those on disk are kept in unusable/, as they
-// may be the only copy of what someone from the session said.
+// may be the only copy of what someone from the session said. One that can't be
+// moved there stays as it is, since a discarded clip's file is deleted, and the
+// list stays too, so that nothing saves it and it is tried again.
 async function setDoubtfulClipsAside(sessionId: string, sessionDir: string): Promise<void> {
   const doubtful = await listDoubtfulClips(sessionId, sessionDir);
-  const onDisk = new Set((await listClips(sessionDir)).map(segmentOf));
-  console.error(
-    `[session] the list of strangers' clips of ${sessionId} is damaged: leaving out ${doubtful.length} clip(s) that may be theirs, ${doubtful.filter((id) => onDisk.has(id)).length} of them kept in ${path.join(sessionDir, "unusable")}`,
-  );
-  let moved = true;
-  for (const segmentId of doubtful) {
-    if (!onDisk.has(segmentId)) continue;
-    if (!(await setAside(sessionDir, segmentId, "it may be a stranger's"))) moved = false;
+  const left: DoubtfulClip[] = [];
+  const out: string[] = [];
+  let kept = 0;
+  for (const clip of doubtful) {
+    if (!clip.onDisk) out.push(clip.segmentId);
+    else if (await setAside(sessionDir, clip.segmentId, "it may be a stranger's")) {
+      out.push(clip.segmentId);
+      kept++;
+    } else left.push(clip);
   }
-  await removeAudioSegments(
-    sessionId,
-    doubtful,
-    "May have recorded someone from outside the session",
+  console.error(
+    `[session] the list of strangers' clips of ${sessionId} is damaged: left out ${out.length} clip(s) that may be theirs, ${kept} of them kept in ${path.join(sessionDir, "unusable")}; ${left.length} could not be moved yet`,
   );
-  if (moved) forgetRemovedClips(sessionDir);
+  await removeAudioSegments(sessionId, out, DOUBTFUL_CLIP_REASON);
+  // It would be in the transcript if the session closed now.
+  if (left.some((clip) => clip.stored)) {
+    throw new Error(`could not move stored clips of ${sessionId} that may be a stranger's`);
+  }
+  if (!left.length) forgetRemovedClips(sessionDir);
 }
 
 export interface SaveClipsOptions {
@@ -432,7 +457,9 @@ export async function saveUnsavedClips(
   // Clips on their way out must not come back.
   const noted = readRemovedClips(sessionDir);
   const removed =
-    noted === "damaged" ? await listDoubtfulClips(sessionId, sessionDir) : (noted ?? []);
+    noted === "damaged"
+      ? (await listDoubtfulClips(sessionId, sessionDir)).map(({ segmentId }) => segmentId)
+      : (noted ?? []);
   const busy = new Set([...(skip ?? []), ...busyClips, ...removed]);
   await registerUnregisteredClips(sessionId, runId, sessionDir, busy);
   const segments = await getAudioSegmentsForRecovery(sessionId);
@@ -546,10 +573,11 @@ export async function removeSavedClips(sessionId: string, sessionDir: string): P
   const clipsDir = path.join(sessionDir, "clips");
   // Before the statuses: a clip registered meanwhile loses its sidecar, and
   // then has a status.
-  const files = await listClips(sessionDir);
+  let files: string[];
   const unregistered = new Set<string>();
   let statuses: Map<string, string>;
   try {
+    files = await listClips(sessionDir);
     for (const file of files) {
       if (path.extname(file) !== SIDECAR_EXTENSION) continue;
       const segmentId = segmentOf(file);
@@ -590,7 +618,11 @@ export async function removeSavedClips(sessionId: string, sessionDir: string): P
     return;
   }
   await rmdir(clipsDir).catch(() => undefined);
-  // What a crash left of a note it cut short.
-  if (readRemovedClips(sessionDir) === null) forgetRemovedClips(sessionDir);
+  try {
+    // What a crash left of a note it cut short.
+    if (readRemovedClips(sessionDir) === null) forgetRemovedClips(sessionDir);
+  } catch (error) {
+    console.error(`[session] could not look for a removal note in ${sessionDir}:`, error);
+  }
   await rmdir(sessionDir).catch(() => undefined);
 }

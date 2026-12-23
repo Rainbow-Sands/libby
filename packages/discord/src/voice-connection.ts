@@ -105,6 +105,8 @@ export function joinRecordingVoiceChannel(
       presence.place.renewed();
       return;
     }
+    // Being put in a channel after this is a new place, whatever its id.
+    presence.voiceSession = null;
     if (!presence.joined || presence.removed) return;
     const expired = !presence.isCurrent() && presence.place.mayBeDropped();
     console.log(

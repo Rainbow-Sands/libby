@@ -21,18 +21,36 @@ const worker = vi.hoisted(() => ({
 
 // One file the disk refuses to read or delete.
 const failing = vi.hoisted(() => ({ path: "", code: "" }));
+const refuse = vi.hoisted(() => (file: unknown) => {
+  if (failing.path && file === failing.path) {
+    throw Object.assign(new Error(failing.code), { code: failing.code });
+  }
+});
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    readFileSync: (...args: Parameters<typeof fs.readFileSync>) => {
+      refuse(args[0]);
+      return fs.readFileSync(...args);
+    },
+  };
+});
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  const refuse = (file: unknown) => {
-    if (failing.path && file === failing.path) {
-      throw Object.assign(new Error(failing.code), { code: failing.code });
-    }
-  };
   return {
     ...fs,
     readFile: async (...args: Parameters<typeof fs.readFile>) => {
       if (failing.code !== "" && !failing.path.endsWith("registered.json")) refuse(args[0]);
       return fs.readFile(...args);
+    },
+    readdir: async (...args: Parameters<typeof fs.readdir>) => {
+      refuse(args[0]);
+      return fs.readdir(...args);
+    },
+    rename: async (...args: Parameters<typeof fs.rename>) => {
+      refuse(args[1]);
+      return fs.rename(...args);
     },
     rm: async (...args: Parameters<typeof fs.rm>) => {
       refuse(args[0]);
@@ -790,6 +808,58 @@ describe("clips noted as being removed", () => {
       expect(await readdir(sessionDir)).toEqual(
         expect.not.arrayContaining(["session-people.json"]),
       );
+    });
+
+    const clipsLeft = async () => (await readdir(path.join(sessionDir, "clips"))).toSorted();
+    it.each([
+      ["the list, which is whole", "removed-clips.json", null],
+      ["the people", "session-people.json", ""],
+      ["the folder of clips", "clips", ""],
+      ["a clip's sidecar", "clips/late.json", ""],
+    ])("change nothing while the disk can't read %s", async (_what, file, content) => {
+      if (content !== null) await writeFile(listFile(), content);
+      const before = await clipsLeft();
+      Object.assign(failing, { path: path.join(sessionDir, file), code: "EMFILE" });
+      await expect(finishRemovingClips("session-1", sessionDir)).rejects.toThrow();
+      await expect(saveUnsavedClips("session-1", null, sessionDir)).rejects.toThrow();
+      failing.path = "";
+      // Nothing discarded, deleted or moved, and it is tried again.
+      expect(await clipsLeft()).toEqual(before);
+      expect(existsSync(path.join(sessionDir, "unusable"))).toBe(false);
+      expect(worker.removeAudioSegments).not.toHaveBeenCalled();
+      expect(worker.registerLateAudioSegments).not.toHaveBeenCalled();
+      expect(readRemovedClips(sessionDir)).not.toBeNull();
+      await saveUnsavedClips("session-1", null, sessionDir);
+      expect(worker.registerLateAudioSegments).toHaveBeenCalledOnce();
+    });
+
+    it("neither discard nor delete one that can't be moved, and move it later", async () => {
+      await writeFile(listFile(), "");
+      const target = path.join(sessionDir, "unusable", "stranger-failed.ogg");
+      Object.assign(failing, { path: target, code: "ENOSPC" });
+      await finishRemovingClips("session-1", sessionDir);
+      const discarded = () => worker.removeAudioSegments.mock.calls.at(-1)![1] as string[];
+      expect(discarded().toSorted()).toEqual(["nobody-knows", "stranger", "stranger-stored"]);
+      expect(readRemovedClips(sessionDir)).toBe("damaged");
+      db.getSegmentAudioStatuses.mockResolvedValue([segment("stranger-failed", "failed")]);
+      await removeSavedClips("session-1", sessionDir);
+      expect(await clipsLeft()).toContain("stranger-failed.ogg");
+
+      failing.path = "";
+      await finishRemovingClips("session-1", sessionDir);
+      expect(kept("stranger-failed")).toBe(true);
+      expect(discarded()).toContain("stranger-failed");
+      expect(readRemovedClips(sessionDir)).toBeNull();
+    });
+
+    it("keep the session open while a stored one can't be moved", async () => {
+      await writeFile(listFile(), "");
+      await writeClip("stranger-stored");
+      const target = path.join(sessionDir, "unusable", "stranger-stored.ogg");
+      Object.assign(failing, { path: target, code: "ENOSPC" });
+      await expect(finishRemovingClips("session-1", sessionDir)).rejects.toThrow("stored clips");
+      expect(worker.removeAudioSegments.mock.calls[0]![1]).not.toContain("stranger-stored");
+      expect(await clipsLeft()).toContain("stranger-stored.ogg");
     });
 
     it("leave what is stored alone when nobody can say who was in the session", async () => {

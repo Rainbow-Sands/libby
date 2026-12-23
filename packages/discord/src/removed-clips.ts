@@ -47,37 +47,42 @@ function writeList(sessionDir: string, name: string, items: Iterable<string>): v
 }
 
 // The clips whose removal is not finished, null without any. "damaged" when
-// there is a list that can't be read: the session was ending all the same.
+// what the list says makes no sense: the session was ending all the same. Throws
+// when the disk fails to say, which may pass.
 export function readRemovedClips(sessionDir: string): string[] | "damaged" | null {
   return readList(sessionDir, CLIPS_FILE);
 }
 
-// Everyone who was in the session when the list was made, null when that can't
-// be read.
+// Everyone who was in the session when the list was made, null when nothing
+// says so. Throws like readRemovedClips.
 export function readSessionPeople(sessionDir: string): string[] | null {
   const people = readList(sessionDir, PEOPLE_FILE);
   return people === "damaged" ? null : people;
 }
 
 function readList(sessionDir: string, name: string): string[] | "damaged" | null {
-  const file = path.join(sessionDir, name);
+  let json: string;
   try {
-    const items: unknown = JSON.parse(readFileSync(file, "utf8"));
-    if (Array.isArray(items) && items.length && items.every((item) => typeof item === "string")) {
-      return items;
-    }
-    console.error(`[session] ${file} is damaged`);
+    json = readFileSync(path.join(sessionDir, name), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    console.error(`[session] ${file} can't be read:`, error);
+    throw error;
   }
-  return "damaged";
+  let items: unknown;
+  try {
+    items = JSON.parse(json);
+  } catch {
+    return "damaged";
+  }
+  const whole =
+    Array.isArray(items) && items.length > 0 && items.every((item) => typeof item === "string");
+  return whole ? (items as string[]) : "damaged";
 }
 
 export function forgetRemovedClips(sessionDir: string): void {
   try {
-    // The list goes last: while it is there, the people may be needed.
-    for (const name of [PEOPLE_FILE, CLIPS_FILE]) {
+    // The list goes first: while it is there, the people may be needed.
+    for (const name of [CLIPS_FILE, PEOPLE_FILE]) {
       rmSync(path.join(sessionDir, `${name}.tmp`), { force: true });
       rmSync(path.join(sessionDir, name), { force: true });
     }

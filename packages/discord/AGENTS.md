@@ -263,9 +263,11 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   clips (`removed-clips.ts`) names them until they are gone, so that nothing saves
   or registers them. Recovery and the passes of `unsaved-clips.ts` finish the
   removal after a crash, and recovery then ends the session instead of resuming it.
-  A list that is damaged ends it too. Then only clips of people who were in the
+  A list whose content is damaged ends it too (one the disk fails to read is
+  tried again: an error is never a reason to discard, delete or move a clip). Then only clips of people who were in the
   session (`session-people.json`, written with the list) are saved. The others
-  leave the session, and those still on disk are kept in `unusable/`; without that
+  leave the session, and those still on disk are kept in `unusable/`, where one
+  that can't be moved yet stays untouched with the list; without that
   file either, clips stored already stay. The same goes for a
   session that ends on an empty channel before anyone could be checked. The one
   exception is a bot still listed in the same channel whose voice connection

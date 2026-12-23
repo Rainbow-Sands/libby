@@ -20,6 +20,8 @@ import { readStopped, RECAP_ON_ITS_WAY, type StoppedRecap } from "./commands/dm-
 // - silent: nobody was recorded, for certain.
 // - strangers: only people from outside the session were, for certain, and
 //   their clips are gone.
+// - unplaced: somebody was recorded, but nothing tells whose the clips are, so
+//   none is in the session.
 // - finished: it is done already, so the recap link says the rest.
 // - unclosed: the database could not be told that it ended.
 // - unknown: the answer could not be read.
@@ -30,6 +32,7 @@ export type StopOutcome =
   | "failed"
   | "silent"
   | "strangers"
+  | "unplaced"
   | "finished"
   | "unclosed"
   | "unknown";
@@ -48,6 +51,7 @@ const NOTES: Record<Exclude<StopOutcome, RecapOutcome>, string | null> = {
   silent: "Libby didn't hear anyone speak, so there won't be a recap.",
   // Nothing to say about people who weren't part of it.
   strangers: null,
+  unplaced: null,
   finished: null,
   unclosed: "Libby couldn't save the session yet and is looking into it.",
   unknown: null,
@@ -80,6 +84,9 @@ export const EMPTY_CLIP_REASON = "Audio clip did not contain meaningful data";
 
 // Why a clip of someone from outside the session was taken out of it.
 export const STRANGERS_CLIP_REASON = "Recorded someone from outside the session";
+
+// The same for one that may have been a stranger's.
+export const DOUBTFUL_CLIP_REASON = "May have recorded someone from outside the session";
 
 export interface ReadOutcomeOptions {
   // Whether this process saw the whole recording and lost none of it. What was
@@ -120,10 +127,11 @@ async function read(
   sessionDir: string,
   { heardAll = false, strangersHeard = false }: ReadOutcomeOptions,
 ): Promise<StopOutcome> {
-  const [progress, segments, files] = await Promise.all([
+  const [progress, segments, files, setAside] = await Promise.all([
     getSessionProgress(sessionId),
     getSegmentAudioStatuses(sessionId),
-    clipFiles(sessionDir),
+    clipFiles(sessionDir, "clips"),
+    clipFiles(sessionDir, "unusable"),
   ]);
   if (!progress) return "unknown";
   if (progress.status === "recording" || progress.status === "closing") return "unclosed";
@@ -142,6 +150,9 @@ async function read(
   // Clips the database never heard of are saved later, but this session is
   // written up without them, so neither "no recap" nor "a recap" is certain.
   if (!heard) {
+    const unplaced =
+      setAside.length > 0 || segments.some(({ error }) => error === DOUBTFUL_CLIP_REASON);
+    if (unplaced && !unsaved && progress.status !== "failed") return "unplaced";
     const silent = segments.every(
       ({ error }) =>
         error === EMPTY_CLIP_REASON || (strangersHeard && error === STRANGERS_CLIP_REASON),
@@ -163,8 +174,9 @@ async function read(
 // the worker's own notice would then only repeat it. Never rejects.
 export async function outcomeTold(sessionId: string, outcome: StopOutcome): Promise<void> {
   try {
-    // The worker would say that it found no speech, which isn't so either.
-    if (outcome === "silent" || outcome === "strangers") await settleNoSpeechNotice(sessionId);
+    // The worker would say that it found no speech, which isn't so in the others.
+    if (["silent", "strangers", "unplaced"].includes(outcome))
+      await settleNoSpeechNotice(sessionId);
     if (outcome === "failed") await settleFailureNotice(sessionId, "told");
     if (outcome === "unsaved") await settleFailureNotice(sessionId, "waiting");
   } catch (error) {
@@ -172,9 +184,9 @@ export async function outcomeTold(sessionId: string, outcome: StopOutcome): Prom
   }
 }
 
-async function clipFiles(sessionDir: string): Promise<string[]> {
+async function clipFiles(sessionDir: string, folder: "clips" | "unusable"): Promise<string[]> {
   try {
-    const files = await readdir(path.join(sessionDir, "clips"));
+    const files = await readdir(path.join(sessionDir, folder));
     return files.map((file) => path.parse(file).name);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];

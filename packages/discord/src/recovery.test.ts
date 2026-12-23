@@ -664,6 +664,18 @@ describe("a guild whose sessions can't be listed at startup", () => {
       await expect(recoverAfter(client, steps)).resolves.toBe("closed");
     });
 
+    it("takes a leave for a removal once she joined after another, in the same session", async () => {
+      const client = bot();
+      showInVoice(client);
+      const back = { ...left("libby"), channelId: "channel-s1", sessionId: "old" };
+      const steps = {
+        10: () => leave(client),
+        20: () => emit(client, "voiceStateUpdate", { ...left("libby"), sessionId: "old" }, back),
+        30: () => leave(client),
+      };
+      await expect(recoverAfter(client, steps)).resolves.toBe("closed");
+    });
+
     it("takes a leave for a removal once she has joined anew", async () => {
       const client = bot();
       showInVoice(client);
