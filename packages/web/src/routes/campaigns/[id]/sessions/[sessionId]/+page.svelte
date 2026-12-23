@@ -105,6 +105,7 @@
       step: regeneration?.step ?? null,
       stalled,
       worldStalled,
+      kept: data.kept,
     }),
   );
   let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor, stalled));
@@ -751,6 +752,8 @@
           changes={data.worldChanges}
           campaignId={data.session.campaignId}
           sessionId={data.session.id}
+          kept={data.kept}
+          sessionDone={sessionStatus === "done"}
           sessionFailed={sessionStatus === "failed"}
           {worldStalled}
           worldStallShown={!regeneration && Boolean(progress.worldStallNotice)}

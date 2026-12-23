@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   SESSION_PROBLEM_KINDS: ["failed", "partial", "stuck", "names"],
   isAdmin: vi.fn(),
+  getSessionDetail: vi.fn(),
   // As in @rainbot/db's domain.ts.
   aiHeldJob: (reason: string) => reason.split("_")[0],
   isAiOutageWait: (reason: string | null) => reason?.endsWith("_unreachable") ?? false,
@@ -62,6 +63,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // Site admin is the only thing that counts; campaign roles never do.
   db.isAdmin.mockImplementation(async (userId: string) => userId === ADMIN);
+  db.getSessionDetail.mockResolvedValue({ recap: "They walked.", transcriptHasLines: true });
   db.listSessionProblems.mockResolvedValue([]);
   db.listAiSettingsWaits.mockResolvedValue([]);
   db.listAiOutages.mockResolvedValue([]);
@@ -536,6 +538,8 @@ describe("sessions on hold for the AI settings", () => {
 });
 
 describe("failed world updates", () => {
+  const WORLD_PASSED =
+    "A later session has been added to the world since, and Libby adds sessions in order, so she can't add this one any more. Its recap and transcript are safe.";
   const update = {
     sessionId: "manual-1797647341029-4d155592",
     sessionTitle: null,
@@ -546,6 +550,7 @@ describe("failed world updates", () => {
     attempts: 13,
     failedAt: new Date("2026-12-11T02:00:00Z"),
     retry: "available",
+    kept: { hasRecap: true, hasTranscript: true },
   };
   type View = {
     key: string;
@@ -589,8 +594,9 @@ describe("failed world updates", () => {
     const later = byKey.get("world:s-later")!;
     expect(later.worldRetry).toBe(false);
     expect(later.fix).toBeNull();
-    expect(later.reason).toMatch(/later session .* has been added to the world/);
-    expect(later.reason).toMatch(/Only rebuilding the world from this session can add it\./);
+    expect(later.reason).toBe(
+      `Libby gave up adding this session to the world after 13 attempts. ${WORLD_PASSED} Mark this handled once you've seen it.`,
+    );
 
     const unfinished = byKey.get("world:s-unfinished")!;
     expect(unfinished.worldRetry).toBe(false);
@@ -643,6 +649,32 @@ describe("failed world updates", () => {
     ]);
   });
 
+  it("doesn't ask to mark one handled that already is", async () => {
+    db.listFailedWorldUpdates.mockResolvedValue([{ ...update, retry: "later-sessions" }]);
+    db.listHandledWorldUpdates.mockResolvedValue([
+      { sessionId: update.sessionId, handledAt: new Date(), handledBy: "Mira" },
+    ]);
+    const handled = (await load(event(ADMIN, {}, "?show=handled"))) as Data;
+    expect(handled.problems[0].reason).toMatch(/Its recap and transcript are safe\.$/);
+  });
+
+  it("calls nothing safe that a session passed by a later one doesn't have", async () => {
+    const kept = { hasRecap: false, hasTranscript: false };
+    db.listFailedWorldUpdates.mockResolvedValue([{ ...update, retry: "later-sessions", kept }]);
+    const data = (await load(event(ADMIN))) as Data;
+    expect(data.problems[0].reason).toMatch(
+      /can't add this one any more\. Mark this handled once you've seen it\.$/,
+    );
+
+    db.getSessionDetail.mockResolvedValue({ recap: null, transcriptHasLines: false });
+    worker.requestWorldUpdateRetry.mockResolvedValueOnce({ kind: "later-sessions" });
+    expect(
+      await actions.retryWorldUpdate(event(ADMIN, { sessionId: update.sessionId })),
+    ).toMatchObject({
+      data: { message: expect.stringMatching(/can't add this one any more\.$/) },
+    });
+  });
+
   it("marks one handled and reopens it by session", async () => {
     const form = { kind: "world", sessionId: update.sessionId };
     expect(await actions.handle(event(ADMIN, form))).toEqual({
@@ -679,9 +711,9 @@ describe("failed world updates", () => {
     expect(worker.requestWorldUpdateRetry).toHaveBeenCalledWith(update.sessionId);
 
     const refusals = {
-      "later-sessions": /Only rebuilding the world from this session can add it\./,
+      "later-sessions": WORLD_PASSED,
       "session-unfinished":
-        /A regeneration that finishes puts the world update back in line by itself\./,
+        /puts the world update back in line by itself, unless a later session has been added to the world by then\./,
       "not-failed": /isn't failed any more/,
     };
     for (const [kind, message] of Object.entries(refusals)) {
@@ -927,7 +959,10 @@ describe("stuck world updates", () => {
       ["moved", /moved on since this page loaded/],
       ["waiting", /waiting on another session first/],
       ["live-job", /^Libby still has a world job queued or running/],
-      ["later-sessions", /later session of this campaign has been added/],
+      [
+        "later-sessions",
+        /^A later session has been added to the world since, .* Its recap and transcript are safe\.$/,
+      ],
       ["session-unfinished", /isn't finished/],
     ] as const) {
       db.restartStuckWorldUpdate.mockResolvedValue({ kind });

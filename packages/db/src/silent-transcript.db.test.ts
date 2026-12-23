@@ -45,7 +45,14 @@ import {
   hasTranscribedLines,
   startTranscriptRegeneration,
 } from "./transcription.ts";
-import { getWorldProgress, markWorldUpdateSkipped, nextWorldStep } from "./world-store.ts";
+import {
+  getSessionWorldChanges,
+  getWorldProgress,
+  listFailedWorldUpdates,
+  markWorldUpdateSkipped,
+  nextWorldStep,
+  recordWorldUpdateFailure,
+} from "./world-store.ts";
 
 // Finished sessions whose transcript has no lines: nobody spoke, or everyone
 // who did is left out in Who's who.
@@ -150,7 +157,10 @@ describe("the world and a session without lines", () => {
       .set({ updatedAt: past, finishedAt: past })
       .where(eq(processingRuns.id, runId));
     expect(await listStuckWorldUpdates()).toMatchObject([{ sessionId, stage: "not-started" }]);
-    expect((await getWorldProgress(campaignId)).writing?.stopped?.stage).toBe("not-started");
+    expect((await getWorldProgress(campaignId)).writing).toMatchObject({
+      stopped: { stage: "not-started" },
+      kept: { hasRecap: false, hasTranscript: false },
+    });
   });
 });
 
@@ -206,12 +216,49 @@ describe("a recap for a session without lines", () => {
     const { sessionId, campaignId } = await silentRoom(OUT);
     const later = await reachesNext(campaignId, sessionId);
     await record(campaignId, later, update([]), noRecap);
+    // Without notes it has nothing to be too late with.
+    expect(await getSessionWorldChanges(sessionId)).toMatchObject({ tooLate: false });
     const back = await rename(sessionId, NAMES);
     await aggregate(back);
     expect(await writeUp(back)).toBe(true);
     expect((await session(sessionId)).recap).toBe("recap");
-    expect(await worldStatus(sessionId)).toBe("skipped");
+    expect(await getSessionWorldChanges(sessionId)).toMatchObject({
+      status: "skipped",
+      tooLate: true,
+    });
     expect(await nextWorldStep(campaignId)).toEqual({ kind: "finished" });
+  });
+
+  it("isn't called safe once everyone is left out of one whose world update failed", async () => {
+    const room = await namedRoom();
+    const { sessionId, campaignId } = room;
+    await writeUp(room.runId);
+    await setRecap(sessionId, "recap");
+    expect(await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1)).toMatchObject({
+      status: "failed",
+    });
+    const kept = async () => [
+      (await listFailedWorldUpdates())[0]!.kept,
+      (await getWorldProgress(campaignId)).failed[0]!.kept,
+    ];
+    const both = { hasRecap: true, hasTranscript: true };
+    expect(await kept()).toEqual([both, both]);
+    expect((await getSessionDetail(sessionId))!.transcriptHasLines).toBe(true);
+
+    const later = await unstartedSession(campaignId, 0);
+    await record(campaignId, later.sessionId, update([]), noRecap);
+    await leaveOut(sessionId);
+    const neither = { hasRecap: false, hasTranscript: false };
+    expect(await kept()).toEqual([neither, neither]);
+    expect(await getSessionWorldChanges(sessionId)).toMatchObject({
+      status: "failed",
+      tooLate: true,
+      hasNotes: false,
+    });
+    expect(await getSessionDetail(sessionId)).toMatchObject({
+      recap: null,
+      transcriptHasLines: false,
+    });
   });
 
   it("is not asked for on the failures page when every clip was lost", async () => {
@@ -293,6 +340,11 @@ describe("the notes of a session that lost its lines", () => {
         ),
       );
     expect(ledger!.generatedByRunId).toBe(runId);
+    // The notes don't make the recap or the transcript safe.
+    expect(await getSessionDetail(sessionId)).toMatchObject({
+      recap: null,
+      transcriptHasLines: false,
+    });
 
     await leaveOut(sessionId);
     expect(await currentKinds(sessionId)).toEqual(["transcript"]);

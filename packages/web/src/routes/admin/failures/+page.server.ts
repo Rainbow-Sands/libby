@@ -1,6 +1,7 @@
 import { fail } from "@sveltejs/kit";
 import {
   SESSION_PROBLEM_KINDS,
+  getSessionDetail,
   listAiAssignments,
   listAiBusy,
   listAiOutages,
@@ -30,6 +31,7 @@ import {
   toFailureViews,
   toOutageViews,
 } from "$lib/server/session-problems";
+import { worldPassedMessage } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
 
 const VIEWS = ["open", "handled", "all"] as const;
@@ -137,6 +139,15 @@ function stuckKey(formData: FormData): { runId: string; lastProgress: number } |
 const MOVED_MESSAGE =
   "That session has moved on since this page loaded, so Libby left it alone. Reload to see where it is now.";
 
+// Why a session a later one passed can't be added, with what of it is safe.
+async function passedMessage(sessionId: string): Promise<string> {
+  const session = await getSessionDetail(sessionId);
+  return worldPassedMessage({
+    hasRecap: Boolean(session?.recap ?? session?.recapSections),
+    hasTranscript: session?.transcriptHasLines ?? false,
+  });
+}
+
 export const actions: Actions = {
   restartStuck: async ({ request, locals }) => {
     await requireAdmin(locals.user);
@@ -187,8 +198,7 @@ export const actions: Actions = {
         });
       case "later-sessions":
         return fail(409, {
-          message:
-            "A later session of this campaign has been added to the world since, so this one can't be fitted in. Only rebuilding the world from this session can add it.",
+          message: await passedMessage(sessionId),
         });
       case "session-unfinished":
         return fail(409, {
@@ -250,13 +260,12 @@ export const actions: Actions = {
         };
       case "later-sessions":
         return fail(409, {
-          message:
-            "A later session of this campaign has been added to the world since, so this one can't be fitted in. Only rebuilding the world from this session can add it.",
+          message: await passedMessage(sessionId),
         });
       case "session-unfinished":
         return fail(409, {
           message:
-            "This session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes puts the world update back in line by itself.",
+            "This session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes puts the world update back in line by itself, unless a later session has been added to the world by then.",
         });
       case "not-failed":
         return fail(409, {

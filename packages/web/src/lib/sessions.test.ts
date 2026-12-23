@@ -5,7 +5,6 @@ import {
   STALLED_RECORDING_NOTE,
   STALLED_SUMMARY,
   WORLD_STALLED_LABEL,
-  WORLD_STALLED_NOTE,
   WORLD_STALLED_SUMMARY,
   findHint,
   roomStepRow,
@@ -13,7 +12,6 @@ import {
   hasRecordedSession,
   recapEmptyText,
   regenerationBanner,
-  WORLD_UPDATE_FAILED_TEXT,
   deletionWarning,
   sessionProgressNote,
   sessionState,
@@ -21,9 +19,16 @@ import {
   sessionWaitNotice,
   transcriptNote,
   failedWorldNote,
+  safeNote,
+  worldPassedMessage,
+  worldStalledNote,
+  worldTooLateText,
+  worldUpdateFailedText,
   worldRetryBlockedMessage,
   sessionWaitSummary,
 } from "./sessions.ts";
+
+const KEPT = { hasRecap: true, hasTranscript: true };
 
 // A session waiting for its DM's billing: a state of its own, never a failure
 // or a hold, and always clear that Libby has the recording.
@@ -359,7 +364,7 @@ describe("sessionState", () => {
 
   it("says a finished session's stalled world update stopped, never On hold", () => {
     for (const waitingFor of [null, ...AI_WAIT_REASONS]) {
-      expect(sessionState({ status: "done", waitingFor, worldStalled: true })).toEqual({
+      expect(sessionState({ status: "done", waitingFor, worldStalled: true, kept: KEPT })).toEqual({
         phase: "done",
         label: "Done",
         note: sessionProgressNote("done"),
@@ -368,7 +373,7 @@ describe("sessionState", () => {
           "Libby stopped partway through adding this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.",
       });
     }
-    expect(WORLD_STALLED_NOTE).not.toMatch(/pick (it|this) back up/i);
+    expect(worldStalledNote(KEPT)).not.toMatch(/pick (it|this) back up/i);
     expect(WORLD_STALLED_SUMMARY).toBe(
       "Libby stopped adding this to the world and is looking into it",
     );
@@ -600,14 +605,14 @@ describe("worldRetryBlockedMessage", () => {
     );
   });
 
-  it("says a later session in the world means a rebuild, with no retry promised", () => {
+  it("says a later session in the world keeps this one out, with no retry promised", () => {
     for (const kind of ["inference", "retranscription"] as const) {
       const message = worldRetryBlockedMessage(
         { status: "done", regeneration: { kind } },
         "later-sessions",
       );
       expect(message).toBe(
-        "A later session is already in the world, so adding this one needs a full world rebuild.",
+        "A later session is already in the world, and Libby adds sessions in order, so she can't add this one any more.",
       );
       expect(message).not.toMatch(/retry|will add/i);
     }
@@ -623,11 +628,40 @@ describe("worldRetryBlockedMessage", () => {
   });
 });
 
+describe("safeNote", () => {
+  const transcriptOnly = { hasRecap: false, hasTranscript: true };
+  const nothing = { hasRecap: false, hasTranscript: false };
+
+  it("names only what the session has", () => {
+    expect(safeNote([KEPT], "Its")).toBe(" Its recap and transcript are safe.");
+    expect(safeNote([transcriptOnly], "This session's")).toBe(
+      " This session's transcript is safe.",
+    );
+    expect(safeNote([{ hasRecap: true, hasTranscript: false }], "Its")).toBe(" Its recap is safe.");
+    expect(safeNote([nothing], "Its")).toBe("");
+  });
+
+  it("names of several only what each of them has", () => {
+    expect(safeNote([KEPT, KEPT], "Its")).toBe(" Their recaps and transcripts are safe.");
+    expect(safeNote([KEPT, transcriptOnly], "Its")).toBe(" Their transcripts are safe.");
+    expect(safeNote([KEPT, nothing], "Its")).toBe("");
+  });
+
+  it("ends every text about a world update", () => {
+    for (const text of [worldUpdateFailedText, worldTooLateText, worldStalledNote]) {
+      expect(text(KEPT)).toMatch(/\. This session's recap and transcript are safe\.$/);
+      expect(text(transcriptOnly)).toMatch(/\. This session's transcript is safe\.$/);
+      expect(text(nothing)).not.toMatch(/safe/);
+    }
+    expect(worldPassedMessage(nothing)).toMatch(/can't add this one any more\.$/);
+  });
+});
+
 describe("failedWorldNote", () => {
-  const plain = WORLD_UPDATE_FAILED_TEXT;
+  const plain = worldUpdateFailedText(KEPT);
 
   it("says Libby will try again after a recap rewrite while nothing later is in the world", () => {
-    expect(failedWorldNote({ kind: "inference" }, "available")).toBe(
+    expect(failedWorldNote({ kind: "inference" }, "available", KEPT)).toBe(
       "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.",
     );
   });
@@ -638,16 +672,16 @@ describe("failedWorldNote", () => {
     );
     // Libby owns it: no time promised, no retry offered, nobody said to be told.
     expect(plain).not.toMatch(/soon|once|retry|try again|admin|team|notif|told/i);
-    expect(failedWorldNote(null, null)).toBe(plain);
-    expect(failedWorldNote({ kind: "inference" }, "later-sessions")).toBe(plain);
-    expect(failedWorldNote({ kind: "inference" }, "later-pending")).toBe(plain);
+    expect(failedWorldNote(null, null, KEPT)).toBe(plain);
+    expect(failedWorldNote({ kind: "inference" }, "later-sessions", KEPT)).toBe(plain);
+    expect(failedWorldNote({ kind: "inference" }, "later-pending", KEPT)).toBe(plain);
     // A re-transcription that hears nothing writes no ledger.
-    expect(failedWorldNote({ kind: "retranscription" }, "available")).toBe(plain);
+    expect(failedWorldNote({ kind: "retranscription" }, "available", KEPT)).toBe(plain);
   });
 
   it("never mentions anyone but Libby", () => {
     for (const after of ["available", "later-sessions", "later-pending", null] as const) {
-      expect(failedWorldNote({ kind: "inference" }, after)).not.toMatch(
+      expect(failedWorldNote({ kind: "inference" }, after, KEPT)).not.toMatch(
         /admin|team|notified|retry/i,
       );
     }
