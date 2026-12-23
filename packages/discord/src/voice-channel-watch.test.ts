@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Events, type Client } from "discord.js";
+import { Events, Status, type Client } from "discord.js";
 import {
   DEFAULT_EMPTY_CHANNEL_GRACE_MS,
   describeDuration,
@@ -26,6 +26,9 @@ function fakeGuild(id: string, channels: Record<string, string[]>) {
     new Map(ids.map((m) => [m, { user: { bot: m === BOT_ID || m.startsWith("music") } }]));
   return {
     id,
+    available: true,
+    shard: { status: Status.Ready as Status },
+    voiceStates: { cache: new Map<string, { channelId: string | null }>() },
     channels: {
       cache: new Map(
         Object.entries(channels).map(([channelId, ids]) => [
@@ -273,6 +276,86 @@ describe("watchVoiceChannel checkNow", () => {
     vi.advanceTimersByTime(GRACE_MS * 2);
     expect(onGraceStart).not.toHaveBeenCalled();
     expect(onEmpty).not.toHaveBeenCalled();
+  });
+});
+
+describe("watchVoiceChannel while the gateway is down", () => {
+  function emptied() {
+    const guild = fakeGuild("guild-1", { "channel-1": [BOT_ID], "channel-2": ["bob"] });
+    const watching = setup(GRACE_MS, guild);
+    watching.watch.checkNow();
+    expect(watching.onGraceStart).toHaveBeenCalledTimes(1);
+    guild.shard.status = Status.Connecting;
+    vi.advanceTimersByTime(10 * GRACE_MS);
+    expect(watching.onEmpty).not.toHaveBeenCalled();
+    return { ...watching, guild };
+  }
+
+  it("gives an empty channel a new grace period once the gateway is back, then ends", () => {
+    const { guild, onEmpty, onGraceStart } = emptied();
+
+    guild.shard.status = Status.Ready;
+    vi.advanceTimersByTime(1_000);
+    expect(onGraceStart).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(GRACE_MS - 1);
+    expect(onEmpty).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries on when someone came back meanwhile", () => {
+    const { guild, onEmpty, onGraceCancel } = emptied();
+
+    guild.channels.cache.get("channel-1")!.members.set("alice", { user: { bot: false } });
+    guild.shard.status = Status.Ready;
+    vi.advanceTimersByTime(10 * GRACE_MS);
+    expect(onGraceCancel).toHaveBeenCalledTimes(1);
+    expect(onEmpty).not.toHaveBeenCalled();
+  });
+
+  it("waits while Discord says the server is unavailable", () => {
+    const guild = fakeGuild("guild-1", { "channel-1": [BOT_ID] });
+    const { watch, onEmpty } = setup(GRACE_MS, guild);
+    watch.checkNow();
+    guild.available = false;
+    vi.advanceTimersByTime(2 * GRACE_MS);
+    expect(onEmpty).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting once stopped", () => {
+    const { guild, watch, onEmpty, onGraceStart } = emptied();
+    watch.stop();
+    guild.shard.status = Status.Ready;
+    vi.advanceTimersByTime(2 * GRACE_MS);
+    expect(onGraceStart).toHaveBeenCalledTimes(1);
+    expect(onEmpty).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("checks the channel when a new gateway session replaces the voice states", () => {
+    const guild = fakeGuild("guild-1", { "channel-1": [BOT_ID] });
+    const { client, watch, onEmpty } = setup(GRACE_MS, guild);
+
+    client.emit(Events.GuildAvailable, fakeGuild("guild-2", { "channel-1": [] }));
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(onEmpty).not.toHaveBeenCalled();
+
+    client.emit(Events.GuildAvailable, guild);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+
+    watch.stop();
+    expect(client.listenerCount(Events.GuildAvailable)).toBe(0);
+  });
+
+  it("follows a move that happened meanwhile", () => {
+    const guild = fakeGuild("guild-1", { "channel-1": [], "channel-2": [BOT_ID, "bob"] });
+    const { client, watch, onGraceStart } = setup(GRACE_MS, guild);
+    guild.voiceStates.cache.set(BOT_ID, { channelId: "channel-2" });
+
+    client.emit(Events.GuildAvailable, guild);
+    expect(watch.channelId).toBe("channel-2");
+    expect(onGraceStart).not.toHaveBeenCalled();
   });
 });
 

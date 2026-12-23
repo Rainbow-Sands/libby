@@ -1,4 +1,4 @@
-import { MessageFlags, type ButtonInteraction } from "discord.js";
+import type { ButtonInteraction } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
 import {
   noticeIsLive,
@@ -9,7 +9,7 @@ import {
 import { readStopped } from "./dm-access.ts";
 import { requestStop } from "../pending-recovery.ts";
 import { checkRecordingControl } from "./recording-control.ts";
-import { formatDuration, privately } from "./replies.ts";
+import { answerIfPossible, deferPrivately, formatDuration, privately } from "./replies.ts";
 import { UNFINISHED_SHUTDOWN_REPLY, UNKNOWN_RECORDING_REPLY } from "./stop.ts";
 
 export const ALREADY_STOPPED_REPLY = "This recording has already stopped.";
@@ -49,10 +49,11 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   }
 
   // Ending finalizes clips, which can take longer than Discord's 3 seconds.
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  // A click that can't be answered any more still stops the recording.
+  const answerable = await deferPrivately(interaction);
   const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
   if (!control.allowed) {
-    await interaction.editReply(control.reply);
+    await answerIfPossible(answerable, () => interaction.editReply(control.reply));
     return;
   }
 
@@ -62,16 +63,14 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   ending.catch(() => undefined);
   await Promise.race([session.leftVoice, ending.catch(() => undefined)]);
   // The notice says what becomes of the recording (see session.ts).
-  await interaction
-    .editReply(`Stopped. Libby recorded for ${duration}.`)
-    .catch((error: unknown) => console.error("[stop button] could not reply:", error));
+  await answerIfPossible(answerable, () =>
+    interaction.editReply(`Stopped. Libby recorded for ${duration}.`),
+  );
   try {
     await ending;
   } catch (error) {
     console.error(`[stop button] could not end session ${sessionId}:`, error);
-    await interaction
-      .editReply(UNFINISHED_SHUTDOWN_REPLY)
-      .catch((failure: unknown) => console.error("[stop button] could not reply:", failure));
+    await answerIfPossible(answerable, () => interaction.editReply(UNFINISHED_SHUTDOWN_REPLY));
   }
 }
 

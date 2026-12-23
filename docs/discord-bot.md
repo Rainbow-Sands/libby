@@ -44,7 +44,14 @@ never speaks in voice, so it doesn't ask for Speak.
 | `/skip-recapper` | Skips this session's recapper; whoever recapped least recently goes |
 
 Recording also ends when the voice channel has been empty for
-`EMPTY_CHANNEL_GRACE_SECONDS` (default 120).
+`EMPTY_CHANNEL_GRACE_SECONDS` (default 120), or when someone disconnects the
+bot from it. If the bot loses its connection instead, it keeps trying to rejoin
+for up to six hours; nothing is recorded meanwhile. If it
+was away for more than a couple of minutes, or can't tell whether someone
+disconnected it meanwhile, it carries on only once someone who was in the
+channel during the session is there, and ends the session if only other people
+are. Recording also ends if the bot is removed from the server or loses View
+Channel or Connect.
 
 ## Asking Libby in Discord
 

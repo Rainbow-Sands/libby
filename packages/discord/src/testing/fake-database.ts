@@ -1,0 +1,114 @@
+// A small database that can be unreachable, behind the parts of @rainbot/db and
+// @rainbot/worker that recording, recovery and the passes over unsaved clips
+// use. It holds one session.
+import { rm } from "node:fs/promises";
+import type { RecoverableSession } from "@rainbot/db";
+import type { SegmentRef } from "@rainbot/worker";
+
+interface Row extends SegmentRef {
+  audioStatus: "recording" | "ready" | "discarded";
+}
+
+export const database = {
+  down: false,
+  status: "recording",
+  rows: new Map<string, Row>(),
+  // Clips queued for transcription, by who spoke.
+  queued: [] as string[],
+  // The open session recovery finds, if the test has one.
+  session: null as RecoverableSession | null,
+};
+
+export function resetDatabase(): void {
+  Object.assign(database, { down: false, status: "recording", queued: [], session: null });
+  database.rows.clear();
+}
+
+async function reach(): Promise<void> {
+  if (!database.down) return;
+  throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+}
+
+async function answer<T>(value: T): Promise<T> {
+  await reach();
+  return value;
+}
+
+const RUN = "run-1";
+const isOpen = () => database.status === "recording" || database.status === "closing";
+
+function register(ref: SegmentRef) {
+  if (!database.rows.has(ref.segmentId)) {
+    database.rows.set(ref.segmentId, { ...ref, audioStatus: "recording" });
+  }
+}
+
+export const fakeWorker = {
+  registerAudioSegment: async (_session: string, _run: string, ref: SegmentRef) => {
+    await reach();
+    register(ref);
+  },
+  registerLateAudioSegments: async (_session: string, _run: string, refs: SegmentRef[]) => {
+    await reach();
+    refs.forEach(register);
+    return { refused: [], unusable: [] };
+  },
+  completeAudioSegment: async (_session: string, _run: string, file: string, ref: SegmentRef) => {
+    await reach();
+    database.rows.get(ref.segmentId)!.audioStatus = "ready";
+    database.queued.push(ref.userId);
+    await rm(file);
+  },
+  discardAudioSegment: async (_session: string, _run: string, segmentId: string) => {
+    await reach();
+    database.rows.get(segmentId)!.audioStatus = "discarded";
+  },
+  removeAudioSegments: async (_session: string, segmentIds: string[]) => {
+    await reach();
+    for (const id of segmentIds) {
+      const row = database.rows.get(id);
+      if (row) row.audioStatus = "discarded";
+    }
+  },
+  beginSessionShutdown: async () => {
+    await reach();
+    database.status = "closing";
+  },
+  finishSessionShutdown: async () => {
+    await reach();
+    database.status = "transcribing";
+  },
+};
+
+export const fakeDb = {
+  SessionNotRecordingError: class extends Error {},
+  isDataError: () => false,
+  isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
+  getAudioSegmentsForRecovery: () =>
+    answer(
+      [...database.rows.values()].map((row) => ({
+        ...row,
+        runId: RUN,
+        audioObjectKey: `audio/${row.segmentId}.ogg`,
+      })),
+    ),
+  getSegmentAudioStatuses: () => answer([...database.rows.values()]),
+  getRecoverableSessionsForGuild: () =>
+    answer(database.session && isOpen() ? [{ ...database.session, status: database.status }] : []),
+  getClosedSessionDirs: (_guildId: string, ids: string[]) =>
+    answer(
+      database.session && !isOpen() && ids.includes(database.session.id)
+        ? [{ id: database.session.id, sessionDir: database.session.sessionDir }]
+        : [],
+    ),
+  getDeletedSessionIds: () => answer([]),
+  getSessionsMissingOnlyLateClips: () => answer([]),
+  getSessionProgress: () => answer({ status: database.status }),
+  waitsForMissingClips: () => answer(false),
+  settleFailureNotice: () => answer(undefined),
+  settleNoSpeechNotice: () => answer(undefined),
+  isRecordingOpen: () => answer(database.status === "recording"),
+  getProcessingRun: async () => null,
+  getCampaignMeta: async () => null,
+  recordRecordingHeartbeat: () => answer(database.status === "recording"),
+};

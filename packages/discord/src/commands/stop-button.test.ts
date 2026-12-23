@@ -121,6 +121,18 @@ describe("Stop recording button", () => {
     expect(interaction.editReply).toHaveBeenCalledWith("Stopped. Libby recorded for 3h 02m.");
   });
 
+  it("stops when Discord no longer takes an answer, as for a click during an outage", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const session = activeSession();
+    const interaction = click("player-1");
+    interaction.deferReply.mockRejectedValue(new Error("Unknown interaction"));
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(session.end).toHaveBeenCalledOnce();
+    expect(interaction.editReply).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "members",
