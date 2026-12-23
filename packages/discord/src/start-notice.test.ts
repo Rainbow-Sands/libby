@@ -8,7 +8,7 @@ const stopReport = vi.hoisted(() => ({ reportOutcome: vi.fn(async () => {}) }));
 vi.mock("./stop-report.ts", () => stopReport);
 
 const { postStartNotice } = await import("./start-notice.ts");
-const { setActiveSession } = await import("./recording.ts");
+const { getActiveSession, setActiveSession } = await import("./recording.ts");
 
 const STARTED = {
   guildId: "guild-1",
@@ -50,7 +50,11 @@ const record = () =>
 
 // answers: whether Discord takes the private answer to /start. The public one
 // always fails here, unless followUp says otherwise.
-function start({ answers = false, followUp = refuses() } = {}) {
+function start({
+  answers = false,
+  followUp = refuses(),
+  session = getActiveSession("guild-1"),
+} = {}) {
   const client = {
     channels: {
       fetch: vi.fn(async (id: string) => {
@@ -71,7 +75,7 @@ function start({ answers = false, followUp = refuses() } = {}) {
       deleteReply: async () => {},
     },
     NOTICE,
-    STARTED,
+    { ...STARTED, session },
   );
 }
 const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
@@ -202,4 +206,26 @@ describe("postStartNotice", () => {
       "recap",
     );
   });
+
+  it.each([true, false])(
+    "tries to save where the notice is until it is saved (still recording then: %s)",
+    async (recording) => {
+      sends = { "text-1": refuses(), "voice-1": takes("n3") };
+      for (let i = 0; i < 6; i++) {
+        db.setRecordingNoticeMessage.mockRejectedValueOnce(new Error("database down"));
+      }
+      await start();
+      await wait(60_000);
+      expect(recordingNotice.closeRecordingNotice).not.toHaveBeenCalled();
+      if (!recording) setActiveSession("guild-1", null);
+      await wait(10 * 60_000);
+      expect(db.setRecordingNoticeMessage).toHaveBeenCalledTimes(7);
+      expect(db.setRecordingNoticeMessage).toHaveBeenLastCalledWith("run-1", "n3", "voice-1");
+      // Posted once all the same.
+      expect(sent).toEqual(["text-1", "voice-1"]);
+      const times = recording ? 0 : 1;
+      expect(recordingNotice.closeRecordingNotice).toHaveBeenCalledTimes(times);
+      expect(stopReport.reportOutcome).toHaveBeenCalledTimes(times);
+    },
+  );
 });

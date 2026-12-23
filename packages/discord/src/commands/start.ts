@@ -12,7 +12,7 @@ import {
 } from "@rainbot/db";
 import { startRecordingSession } from "@rainbot/worker";
 import { tryRecoveryNow } from "../pending-recovery.ts";
-import { getActiveSession, noteStartedHere } from "../recording.ts";
+import { getActiveSession, noteStartedHere, type RecordingSession } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
 import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, campaignAutocomplete } from "./autocomplete.ts";
 import { privately } from "./replies.ts";
@@ -123,6 +123,7 @@ export const start = {
     const runId = randomUUID();
 
     const startedAt = new Date();
+    let session: RecordingSession | null;
     try {
       await startRecordingSession({
         id: sessionId,
@@ -145,6 +146,8 @@ export const start = {
         0,
         startedAt,
       );
+      // Looked up now: it may have ended by the time the notice is posted.
+      session = getActiveSession(guildId);
     } catch (error) {
       // Someone else's /start was first, and the database refused this one.
       if (error instanceof RecordingAlreadyOpenError) {
@@ -177,6 +180,7 @@ export const start = {
       runId,
       channelId: interaction.channelId,
       voiceChannelId: channelId,
+      session,
     });
   },
 };

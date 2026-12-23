@@ -22,6 +22,13 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("../session.ts", () => session);
 vi.mock("../failed-start.ts", () => failedStart);
+const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn(async () => true) }));
+vi.mock("../recording-notice.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../recording-notice.ts")>()),
+  ...notice,
+}));
+const report = vi.hoisted(() => ({ reportOutcome: vi.fn(async () => {}) }));
+vi.mock("../stop-report.ts", () => report);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
 const { start } = await import("./start.ts");
@@ -286,6 +293,38 @@ describe("/start", () => {
       expect.any(String),
       "notice-2",
       undefined,
+    );
+  });
+
+  it("closes the notice of a recording that ended before the notice was posted", async () => {
+    session.attachRecordingSession.mockImplementation((...args: unknown[]) =>
+      setActiveSession("guild-1", {
+        sessionId: args[4],
+        closed: Promise.resolve("recap"),
+        settled: Promise.resolve(null),
+      } as never),
+    );
+    // While /start waits for billing.
+    db.getCampaignDmState.mockImplementation(async () => {
+      setActiveSession("guild-1", null);
+      return dmState();
+    });
+    const interaction = fakeInteraction();
+    await start.handler(interaction as unknown as StartInteraction);
+    await vi.waitFor(() => expect(report.reportOutcome).toHaveBeenCalled());
+
+    expect(interaction.followUp).toHaveBeenCalledOnce();
+    const { id: sessionId, runId } = worker.startRecordingSession.mock.calls[0][0];
+    expect(notice.closeRecordingNotice).toHaveBeenCalledExactlyOnceWith(
+      interaction.client,
+      runId,
+      "Libby is saving the audio.",
+      { onlyIfSaying: [] },
+    );
+    expect(report.reportOutcome).toHaveBeenCalledExactlyOnceWith(
+      interaction.client,
+      { runId, sessionId },
+      "recap",
     );
   });
 

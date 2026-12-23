@@ -16,27 +16,37 @@ export interface PostUntilSentOptions {
 export async function postUntilSent(
   label: string,
   post: () => Promise<unknown> | unknown,
+  options?: PostUntilSentOptions,
+): Promise<void> {
+  await retryForADay(`post ${label}`, post, options);
+}
+
+// Says whether it was done. Never rejects.
+export async function retryForADay(
+  what: string,
+  work: () => Promise<unknown> | unknown,
   {
     wanted = () => true,
     hopeless = () => false,
     delaysMs = POST_RETRY_DELAYS_MS,
   }: PostUntilSentOptions = {},
-): Promise<void> {
+): Promise<boolean> {
   const giveUpAt = Date.now() + POST_GIVE_UP_MS;
   for (let attempt = 0; wanted() && Date.now() < giveUpAt; attempt++) {
     try {
-      await post();
-      return;
+      await work();
+      return true;
     } catch (error) {
       if (hopeless(error)) {
-        console.error(`[session] could not post ${label}:`, error);
-        return;
+        console.error(`[session] could not ${what}:`, error);
+        return false;
       }
-      console.error(`[session] could not post ${label}, trying again:`, error);
+      console.error(`[session] could not ${what}, trying again:`, error);
     }
     const delay = delaysMs[Math.min(attempt, delaysMs.length - 1)] ?? 60_000;
     await new Promise((resolve) => setTimeout(resolve, delay));
   }
+  return false;
 }
 
 // Discord answered that the bot may not post there, or that the channel or

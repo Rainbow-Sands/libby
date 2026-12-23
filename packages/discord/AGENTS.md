@@ -228,8 +228,10 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   then also gets the session's later messages (`notification_channel_id`).
   When both refuse, Libby records on if the person who ran `/start` got the
   private answer, and logs that; otherwise she ends the recording, which is
-  processed like any other. After posting, she checks again whether `/stop`
-  came meanwhile.
+  processed like any other. After posting, she checks whether the recording
+  ended meanwhile, from the session `/start` began (reading billing can take
+  seconds, and by then it may be gone), and closes the notice. Where the notice
+  is gets saved however many tries that takes: without it no one can edit it.
 - Shutdown and recovery wait for uploads only until no clip has been saved for
   90s, and 5 minutes in all (`save-limit.ts`), so storage that hangs can't hold
   the session `closing` or keep recovery out of voice. Every clip still gets

@@ -1,7 +1,7 @@
 import type { Client } from "discord.js";
 import { setRecordingNoticeMessage } from "@rainbot/db";
 import { announce, type DeferredInteraction } from "./commands/replies.ts";
-import { isRefusedByDiscord, postUntilSent } from "./post-retry.ts";
+import { isRefusedByDiscord, postUntilSent, retryForADay } from "./post-retry.ts";
 import { getActiveSession, type RecordingSession } from "./recording.ts";
 import { closeRecordingNotice, type recordingNotice } from "./recording-notice.ts";
 import { SAVING_NOTE } from "./stop-outcome.ts";
@@ -16,6 +16,8 @@ export interface StartedRecording {
   // Where /start was run.
   channelId: string;
   voiceChannelId: string;
+  // As it was when recording began: it may have ended since.
+  session: RecordingSession | null;
 }
 
 // Says that Libby is recording, once she is. Never rejects: from here on
@@ -31,10 +33,8 @@ export async function postStartNotice(
   notice: Notice,
   started: StartedRecording,
 ): Promise<void> {
-  const { guildId, sessionId, channelId, voiceChannelId } = started;
+  const { sessionId, channelId, voiceChannelId, session } = started;
   const { client } = interaction;
-  const active = getActiveSession(guildId);
-  const session = active?.sessionId === sessionId ? active : null;
 
   let answered = true;
   const noticeId = await announce(interaction, notice).catch((error: unknown) => {
@@ -42,7 +42,10 @@ export async function postStartNotice(
     answered = false;
     return null;
   });
-  if (noticeId) return posted(client, started, session, noticeId);
+  if (noticeId) {
+    posted(client, started, noticeId);
+    return;
+  }
 
   let refused = false;
   const post = async () => {
@@ -52,8 +55,8 @@ export async function postStartNotice(
       if (id !== channelId) {
         // What Libby still has to say goes there too.
         session?.postTo(id);
-        await posted(client, started, session, messageId, id);
-      } else await posted(client, started, session, messageId);
+        posted(client, started, messageId, id);
+      } else posted(client, started, messageId);
       return;
     }
     refused = true;
@@ -100,24 +103,22 @@ async function sendUnlessRefused(
 }
 
 // Remembers the notice, so that it can say the recording stopped, even after a
-// restart. One stopped while the notice was on its way found none to edit.
-async function posted(
+// restart, and where, for the recap's link. Tried again until it is saved, since
+// nothing else would. A recording that ended before that found no notice to edit.
+function posted(
   client: Client,
   started: StartedRecording,
-  session: RecordingSession | null,
   messageId: string,
   // When it isn't where /start was run.
   channelId?: string,
-): Promise<void> {
-  const { runId, sessionId } = started;
-  await setRecordingNoticeMessage(runId, messageId, channelId).catch((error: unknown) =>
-    console.error(`Could not save the recording notice for session ${sessionId}:`, error),
-  );
-  if (!session || isRecording(started)) return;
-  // Unless the stop did find it, and says more already.
-  await closeRecordingNotice(client, runId, SAVING_NOTE, { onlyIfSaying: [] });
-  void session.closed.then(async (outcome) => {
-    await reportOutcome(client, { runId, sessionId }, outcome);
+): void {
+  const { runId, sessionId, session } = started;
+  const save = () => setRecordingNoticeMessage(runId, messageId, channelId);
+  void retryForADay(`save where the notice of ${sessionId} is`, save).then(async (saved) => {
+    if (!saved || !session || isRecording(started)) return;
+    // Unless the stop did find it, and says more already.
+    await closeRecordingNotice(client, runId, SAVING_NOTE, { onlyIfSaying: [] });
+    await reportOutcome(client, { runId, sessionId }, await session.closed);
     const later = await session.settled;
     if (later) await reportOutcome(client, { runId, sessionId }, later);
   });
