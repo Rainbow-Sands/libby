@@ -39,6 +39,8 @@ import { useNewNames } from "./speakers.ts";
 import { waitingTracks } from "./tracks.ts";
 import {
   advanceTranscriptionBarrier,
+  everyoneLeftOut,
+  hasLinesNow,
   hasTranscribedLines,
   takeOverClipsLeftBehind,
 } from "./transcription.ts";
@@ -290,13 +292,22 @@ export async function storeRunTitle(runId: string, title: string): Promise<boole
 }
 
 // False when the run is not at its end, or when voices were renamed since its
-// transcript was made: then it is back at aggregating, and its job goes on.
+// transcript was made: then it is back at aggregating, and its job goes on. So
+// it is when a job that read a transcript without lines ends the run after
+// another job, or a voice brought back, gave it some.
 export async function completeProcessingRun(runId: string): Promise<boolean> {
   return db.transaction(async (tx) => {
     const run = await lockRunToPublish(tx, runId);
     if (!run || !["aggregating", "summarizing", "titling"].includes(run.status)) return false;
     if (await useNewNames(runId, tx)) return false;
     if (run.status === "titling") return publishRun(tx, run);
+    if (await hasLinesNow(tx, runId)) {
+      await tx
+        .update(processingRuns)
+        .set({ status: "aggregating", updatedAt: new Date() })
+        .where(eq(processingRuns.id, runId));
+      return false;
+    }
     // A run that never reached titling has no lines, so no recap. One it wrote
     // before going back for names is out of date, as are the notes it made
     // then. The run keeps neither: transcriptSilentSql goes by its recap.
@@ -460,9 +471,36 @@ export type FailedRunOutcome = "failed" | "published" | null;
 export async function failProcessingRun(runId: string, message: string): Promise<FailedRunOutcome> {
   await startJobQueue();
   return db.transaction(async (tx) => {
-    if (await publishWrittenRecap(tx, runId, message)) return "published";
-    return (await failRun(tx, runId, message)) ? "failed" : null;
+    const outcome = (await publishWrittenRecap(tx, runId, message))
+      ? "published"
+      : (await failRun(tx, runId, message))
+        ? "failed"
+        : null;
+    if (outcome) await retireNotesOfNobody(tx, runId);
+    return outcome;
   });
+}
+
+// When everyone is left out, a run that failed can't publish its transcript
+// without lines, but the session's notes go all the same: they hold only what
+// voices left out said. Its old transcript and recap stay, listed as having old
+// names. A voice brought back starts a run that writes new notes
+// (namesInUseSql).
+async function retireNotesOfNobody(tx: DatabaseTransaction, runId: string): Promise<void> {
+  const [run] = await tx
+    .select({ sessionId: processingRuns.sessionId })
+    .from(processingRuns)
+    .where(eq(processingRuns.id, runId));
+  if (!run || !(await everyoneLeftOut(tx, run.sessionId))) return;
+  await tx
+    .update(sessionArtifacts)
+    .set({ isCurrent: false })
+    .where(
+      and(
+        eq(sessionArtifacts.sessionId, run.sessionId),
+        inArray(sessionArtifacts.kind, ["session_ledger", "detailed_record"]),
+      ),
+    );
 }
 
 // A run that went back for new names already has a recap, with the names from

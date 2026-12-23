@@ -1,6 +1,11 @@
 import { PermissionFlagsBits, type Client, type VoiceBasedChannel } from "discord.js";
 import { type AudioReceiveStream, EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
-import { getProcessingRun, isRecordingOpen, recordRecordingHeartbeat } from "@rainbot/db";
+import {
+  failProcessingRun,
+  getProcessingRun,
+  isRecordingOpen,
+  recordRecordingHeartbeat,
+} from "@rainbot/db";
 import prism from "prism-media";
 import { mkdirSync } from "fs";
 import { rm } from "node:fs/promises";
@@ -12,8 +17,10 @@ import {
   setActiveSession,
   removeUnfinishedShutdown,
   type ShutdownResult,
+  trackEnding,
 } from "./recording.ts";
-import { createSessionEnder } from "./session-end.ts";
+import { createSessionEnder, SessionShutdownIncompleteError } from "./session-end.ts";
+import { createShutdownFailures } from "./shutdown-failures.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
 import {
   EMPTY_CLIP_REASON,
@@ -488,7 +495,9 @@ export function attachRecordingSession(
       return "unknown";
     }
     try {
-      await ender.end();
+      const ending = ender.end();
+      trackEnding(ending);
+      await ending;
     } catch (error) {
       reportStop("unclosed");
       throw error;
@@ -510,8 +519,28 @@ export function attachRecordingSession(
     })();
     return ended;
   };
+  // One of its own errors must not keep it open, and /start refused, for ever.
+  const giveUp = createShutdownFailures();
   const finishEnding = async (): Promise<ShutdownResult> => {
-    return { outcome: await endSession(), sessionId };
+    try {
+      return { outcome: await endSession(), sessionId };
+    } catch (error) {
+      if (!giveUp(error)) throw error;
+      const cause = error instanceof SessionShutdownIncompleteError ? error.cause : error;
+      await failProcessingRun(
+        runId,
+        `Session could not be closed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+      console.error(
+        `[session] gave up on closing ${guildId}:${sessionId} and marked it failed; ` +
+          `any clips not yet saved remain in ${sessionDir}`,
+      );
+      removeUnfinishedShutdown(guildId, finishEnding);
+      reportStop("failed");
+      markClosed("failed");
+      markSettled(Promise.resolve(null));
+      return { outcome: "failed", sessionId };
+    }
   };
 
   // For a process shutdown (a deploy or container restart): save the clips in

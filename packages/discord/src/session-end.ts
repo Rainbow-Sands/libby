@@ -8,7 +8,8 @@ export interface SessionEndSteps {
   waitForRegistrations: () => Promise<void>;
   // DB: recording -> closing.
   beginShutdown: () => Promise<void>;
-  // Finalize every clip still recording. Never rejects.
+  // Finalize every clip still recording, taking in at once what each has
+  // received: the bot leaves voice right after. Never rejects.
   finishActivations: () => Promise<void>;
   // Leave voice and free the guild for a new /start.
   releaseVoice: () => void;
@@ -86,7 +87,7 @@ export function createSessionEnder(
 ): SessionEnder {
   let stopped = false;
   let begun = false;
-  let released = false;
+  let finishing: Promise<void> | null = null;
   let done = false;
   let ending: Promise<void> | null = null;
 
@@ -94,26 +95,15 @@ export function createSessionEnder(
     try {
       if (!stopped) {
         steps.stopListening();
-        await steps.waitForRegistrations();
         stopped = true;
       }
-      if (!begun) {
-        try {
-          await withRetry("beginning shutdown", steps.beginShutdown, retryDelaysMs, sleep);
-          begun = true;
-        } catch (error) {
-          // Finalize the clips anyway: their segments are registered, so
-          // recovery can still close the session around them.
-          if (!released) await steps.finishActivations();
-          throw new SessionShutdownIncompleteError(error);
-        }
-      }
-      if (!released) await steps.finishActivations();
     } finally {
       // Whatever happened above, the bot must not stay in voice recording
-      // nothing, and the guild must be free for a new /start.
-      if (!released) {
-        released = true;
+      // nothing, and the guild must be free for a new /start. It leaves before
+      // anything that takes time: an encoder, the database or an upload.
+      if (!finishing) {
+        // Takes in what the clips have received before the connection goes.
+        finishing = steps.finishActivations();
         try {
           steps.releaseVoice();
         } catch (error) {
@@ -121,6 +111,19 @@ export function createSessionEnder(
         }
       }
     }
+    if (!begun) {
+      try {
+        await steps.waitForRegistrations();
+        await withRetry("beginning shutdown", steps.beginShutdown, retryDelaysMs, sleep);
+        begun = true;
+      } catch (error) {
+        // The clips are finalized anyway: their segments are registered, so
+        // the session can still be closed around them.
+        await finishing;
+        throw new SessionShutdownIncompleteError(error);
+      }
+    }
+    await finishing;
 
     // An upload retries for longer than the finalize deadline, so it gets
     // more time here. One still running after that keeps its file and carries

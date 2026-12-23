@@ -116,9 +116,13 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   that ends without lines keeps no recap, and publishing it also retires the
   session's notes (`retireNotes`) when voices are left out, so nothing reads
   what they said; a re-transcription that found no speech keeps the old notes.
+  With everyone left out, `failProcessingRun` retires them too. Ending without
+  lines checks for them in its own transaction (`hasLinesNow`), since another
+  job may have put some in since this one read none.
 - `silent-transcript.ts` — `transcriptSilentSql`, whether a finished session's
   transcript has no lines (nobody spoke, or everyone who did is left out),
-  told by the run that made it having finished without a recap. The world
+  told by the run that made it, or the session's newest finished run, having
+  finished without a recap. The world
   skips such a session instead of waiting for a recap, the backfill passes
   over it, and `startInferenceRegeneration` refuses it (`nothingToRecapSql`)
   unless names changed since. A run that gives it a ledger later, because a
@@ -154,7 +158,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   Only a recording run posts one, a minute later, so the bot can take it back
   (`settleFailureNotice`) after saying it in the message about the stop. A later
   run that fails stays quiet, unless the channel was only told that the recap
-  waits for the audio: then the first one to fail posts the notice.
+  waits for the audio: then the first one to fail posts the notice. A run that
+  heard no speech while clips are missing (`failRunWithoutSpeech`) drops its
+  notice only when a message really said that audio isn't saved
+  (`unsaved_audio_told_at`, set by `noteUnsavedAudioTold`).
   The session becomes `failed` only if no run of it ever finished: a failed
   regeneration leaves a finished session `done` with its old results, and
   `getFailedRegeneration` tells admins about it on the session page.
