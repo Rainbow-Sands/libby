@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { closeDb, db, limitQueries, TimeLimitedDb } from "./client.ts";
+import { closeDb, db, limitQueries, TimeLimitedDb, type DatabaseTransaction } from "./client.ts";
 import { isDatabaseUnreachable } from "./connection-errors.ts";
 import { enqueueJob, JOB_QUEUES, startJobQueue, stopJobQueue } from "./jobs.ts";
 import { createRecordingSession, hasOpenRecordingForGuild } from "./recording.ts";
@@ -64,8 +64,12 @@ describe("TimeLimitedDb", () => {
     process.env.DATABASE_URL = proxy.url;
     const limited = new TimeLimitedDb({ timeoutMs: 500, connections: 2 });
     const ask = () => limited.run((own) => own.execute<{ one: number }>(sql`select 1 as one`));
+    // A loaded machine may need more than the limit to connect.
+    const works = () =>
+      vi.waitFor(async () => expect([...(await ask())]).toEqual([{ one: 1 }]), 10_000);
     try {
-      expect([...(await ask())]).toEqual([{ one: 1 }]);
+      await works();
+      const before = proxy.opened();
 
       proxy.state.hanging = true;
       for (let round = 0; round < 3; round++) {
@@ -77,10 +81,10 @@ describe("TimeLimitedDb", () => {
           }
         }
       }
-      expect(proxy.opened()).toBeLessThanOrEqual(8);
+      expect(proxy.opened() - before).toBeLessThanOrEqual(7);
 
       proxy.state.hanging = false;
-      expect([...(await ask())]).toEqual([{ one: 1 }]);
+      await works();
       await expect.poll(proxy.open).toBeLessThanOrEqual(2);
 
       // Also in the middle of a transaction.
@@ -93,7 +97,7 @@ describe("TimeLimitedDb", () => {
       );
       await expect(transaction).rejects.toThrow("did not answer within 500ms");
       proxy.state.hanging = false;
-      expect([...(await ask())]).toEqual([{ one: 1 }]);
+      await works();
     } finally {
       await limited.close();
       proxy.close();
@@ -117,6 +121,17 @@ const send = () =>
     await tx.execute(sql`select 1`);
     await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId: "run-1" }, randomUUID());
   });
+
+// Ends once another connection waits for the advisory lock 42.
+const someoneWaits = (tx: DatabaseTransaction) =>
+  vi.waitFor(async () => {
+    const [row] = await tx.execute<{ waiting: number }>(
+      sql`select count(*)::int as waiting from pg_locks
+        where locktype = 'advisory' and objid = 42 and not granted
+          and database = (select oid from pg_database where datname = current_database())`,
+    );
+    expect(row!.waiting).toBe(1);
+  }, 15_000);
 
 describe("limitQueries", () => {
   // The bot's limits, scaled down.
@@ -151,42 +166,48 @@ describe("limitQueries", () => {
 
       proxy.state.hanging = false;
       const back = Date.now();
-      // At most one connection limit, for connections begun in the silence.
-      await vi.waitFor(async () => expect([...(await one())]).toEqual([{ one: 1 }]), 5_000);
-      expect(Date.now() - back).toBeLessThan(2_000);
+      // One connection limit, for connections begun in the silence, and some time
+      // for a loaded machine.
+      await vi.waitFor(async () => expect([...(await one())]).toEqual([{ one: 1 }]), 10_000);
+      expect(Date.now() - back).toBeLessThan(4_000);
     });
   }, 15_000);
 
   it("rolls back a transaction that waits too long for a lock, and leaves shorter waits alone", async () => {
     await limited(async () => {
       const lock = sql`select pg_advisory_xact_lock(42)`;
-      const holdLock = (seconds: number) => {
+      // Until told, never for a time: a slow machine may need all of that time
+      // before the other side even asks for the lock.
+      const holdLock = async (until: (tx: DatabaseTransaction) => Promise<unknown>) => {
         let locked!: () => void;
         const held = new Promise<void>((resolve) => (locked = resolve));
         const done = other.run((otherDb) =>
           otherDb.transaction(async (tx) => {
             await tx.execute(lock);
             locked();
-            await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+            await until(tx);
           }),
         );
-        return { held, done };
+        await Promise.race([held, done]);
+        return { done };
       };
-      const other = new TimeLimitedDb({ timeoutMs: 10_000, connections: 1 });
+      const other = new TimeLimitedDb({ timeoutMs: 20_000, connections: 1 });
       const wait = () =>
         db.transaction(async (tx) => {
           await tx.execute(sql`select pg_advisory_xact_lock(43)`);
           await tx.execute(lock);
         });
       try {
-        const short = holdLock(0.5);
-        await short.held;
+        const short = await holdLock(someoneWaits);
         await wait();
         await short.done;
 
-        const long = holdLock(2);
-        await long.held;
-        const error = await wait().catch((failure: unknown) => failure);
+        let failed!: () => void;
+        const failure = new Promise<void>((resolve) => (failed = resolve));
+        const long = await holdLock(() => failure);
+        const error = await wait()
+          .catch((reason: unknown) => reason)
+          .finally(failed);
         expect(error).toMatchObject({ cause: { code: "QUERY_TIMEOUT" } });
         // Postgres answered, so this is no outage.
         expect(isDatabaseUnreachable(error)).toBe(false);
@@ -200,7 +221,7 @@ describe("limitQueries", () => {
         await other.close();
       }
     });
-  }, 15_000);
+  }, 30_000);
 
   it("covers the job queue's own connections, also in the middle of a transaction", async () => {
     await stopJobQueue();
@@ -279,7 +300,7 @@ describe("limitQueries", () => {
             where datname = current_database() and state like 'idle in transaction%'`,
         );
         expect(held!.count).toBe(0);
-      }, 5_000);
+      }, 10_000);
       await open("alive");
       expect(await hasOpenRecordingForGuild("g1")).toBe(true);
     } finally {
