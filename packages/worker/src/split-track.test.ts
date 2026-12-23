@@ -52,7 +52,7 @@ vi.mock("./clip-audio.ts", async (importOriginal) => ({
 }));
 
 const { splitTrack } = await import("./split-track.ts");
-const { TrackSplitStepError, UnrecoverableTaskError } = await import("./errors.ts");
+const { FfmpegStepError, UnrecoverableTaskError } = await import("./errors.ts");
 const { FfmpegError } = await import("./clip-audio.ts");
 
 const JOB: SplitTrackJob = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
@@ -146,7 +146,7 @@ describe("splitTrack", () => {
       audio.toWav.mockRejectedValueOnce(new FfmpegError("ffmpeg failed: bad header", true));
       const failure = await splitTrack(JOB).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(UnrecoverableTaskError);
-      expect(failure).not.toBeInstanceOf(TrackSplitStepError);
+      expect(failure).not.toBeInstanceOf(FfmpegStepError);
       expect(db.completeTrackSplit).not.toHaveBeenCalled();
     });
 
@@ -157,7 +157,7 @@ describe("splitTrack", () => {
         new FfmpegError("ffmpeg failed: No space left on device", false),
       );
       const failure = await splitTrack(JOB).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(TrackSplitStepError);
+      expect(failure).toBeInstanceOf(FfmpegStepError);
       expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
       expect((failure as Error).message).toBe("decode: ffmpeg failed: No space left on device");
     });
@@ -165,7 +165,7 @@ describe("splitTrack", () => {
     it("is retryable when finding the silences fails", async () => {
       audio.ffmpeg.mockRejectedValueOnce(new UnrecoverableTaskError("ffmpeg failed: killed"));
       const failure = await splitTrack(JOB).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(TrackSplitStepError);
+      expect(failure).toBeInstanceOf(FfmpegStepError);
       expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
       expect((failure as Error).message).toBe("silencedetect: ffmpeg failed: killed");
       expect(db.completeTrackSplit).not.toHaveBeenCalled();
@@ -181,7 +181,7 @@ describe("splitTrack", () => {
         folder = path.dirname(file);
       });
       const failure = await splitTrack(JOB).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(TrackSplitStepError);
+      expect(failure).toBeInstanceOf(FfmpegStepError);
       // Its folder went only once that was done, and for good.
       expect(folder).toBeDefined();
       expect(existsSync(folder!)).toBe(false);

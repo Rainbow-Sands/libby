@@ -115,7 +115,8 @@ vi.mock("@rainbot/storage", () => ({
   }),
 }));
 vi.mock("node:child_process", () => ({
-  execFile: (...args: unknown[]) => (args.at(-1) as (error: null, out: string) => void)(null, ""),
+  execFile: (...args: unknown[]) =>
+    (args.at(-1) as (error: null, out: object) => void)(null, { stdout: "", stderr: "" }),
 }));
 vi.mock("./speaker-embedding.ts", () => ({}));
 vi.mock("./notify.ts", () => ({ postSessionLink: vi.fn() }));

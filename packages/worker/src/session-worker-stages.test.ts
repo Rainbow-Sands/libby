@@ -6,7 +6,7 @@ import type { ProcessingRunData } from "@rainbot/db";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
-  TrackSplitStepError,
+  FfmpegStepError,
   ContextOverflowError,
   UnrecoverableTaskError,
 } from "./errors.ts";
@@ -1171,9 +1171,9 @@ describe("splitTrackOne", () => {
     "leaves a %s failure to pg-boss's retries",
     async (step) => {
       tracks.splitTrack.mockRejectedValueOnce(
-        new TrackSplitStepError(step, new UnrecoverableTaskError("ffmpeg failed: No space left")),
+        new FfmpegStepError(step, new UnrecoverableTaskError("ffmpeg failed: No space left")),
       );
-      await expect(splitTrackOne(job)).rejects.toThrow(TrackSplitStepError);
+      await expect(splitTrackOne(job)).rejects.toThrow(FfmpegStepError);
       expect(db.failTrackSplit).not.toHaveBeenCalled();
       expect(db.exhaustTrackSplit).not.toHaveBeenCalled();
     },
