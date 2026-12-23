@@ -1,13 +1,21 @@
 // A whole outage, with the real recorder, clip files, shutdown and passes of
 // unsaved-clips.ts around a small database that can be unreachable.
+import { writeFileSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Client, VoiceBasedChannel } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SegmentRef } from "@rainbot/worker";
-import { FakeOpusDecoder, FakeVoiceConnection, runUntilSettled } from "./testing/fake-voice.ts";
+import {
+  type FakeClipEncoder,
+  FakeOpusDecoder,
+  FakeVoiceConnection,
+  runUntilSettled,
+  settle,
+} from "./testing/fake-voice.ts";
 
+const SESSION = "session-1";
 const RUN = "run-1";
 
 interface Row extends SegmentRef {
@@ -97,9 +105,16 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
   const { FakeClipEncoder } = await import("./testing/fake-voice.ts");
   return {
     ...(await importOriginal<typeof import("./clip-encoder.ts")>()),
-    spawnClipEncoder: (file: string) => new FakeClipEncoder(file),
+    // Like ffmpeg, it has written part of the clip long before it is done.
+    spawnClipEncoder: (file: string) => {
+      const encoder = new FakeClipEncoder(file);
+      writeFileSync(file, Buffer.alloc(2048));
+      encoders.push(encoder);
+      return encoder;
+    },
   };
 });
+const encoders = vi.hoisted(() => [] as FakeClipEncoder[]);
 const connection = vi.hoisted(() => ({ current: null as FakeVoiceConnection | null }));
 vi.mock("./voice-connection.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./voice-connection.ts")>()),
@@ -110,7 +125,8 @@ vi.mock("./voice-channel-watch.ts", () => ({
   watchVoiceChannel: () => ({ stop: () => {}, checkNow: () => {} }),
 }));
 
-const { attachRecordingSession } = await import("./session.ts");
+const { attachRecordingSession, SPLIT_ANYWAY_MS } = await import("./session.ts");
+const { removeSavedClips, saveUnsavedClips } = await import("./clip-files.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { getActiveSession, getUnfinishedShutdowns } = await import("./recording.ts");
 
@@ -120,6 +136,9 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
+  Object.assign(database, { down: false, status: "recording", queued: [] });
+  database.rows.clear();
+  encoders.length = 0;
   root = await mkdtemp(path.join(tmpdir(), "outage-test-"));
 });
 
@@ -129,22 +148,26 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+function attach() {
+  const sessionDir = path.join(root, "guild-1", SESSION);
+  attachRecordingSession(
+    {} as Client,
+    {
+      guild: { voiceAdapterCreator: {}, members: { cache: new Map() } },
+    } as unknown as VoiceBasedChannel,
+    "guild-1",
+    "voice-1",
+    SESSION,
+    RUN,
+    sessionDir,
+    "campaign-1",
+  );
+  return { receiver: connection.current!.receiver, sessionDir };
+}
+
 describe("a database that is down past the end of a session", () => {
   it("costs no clip: the next pass once it is back saves and transcribes them", async () => {
-    const sessionDir = path.join(root, "guild-1", "session-1");
-    attachRecordingSession(
-      {} as Client,
-      {
-        guild: { voiceAdapterCreator: {}, members: { cache: new Map() } },
-      } as unknown as VoiceBasedChannel,
-      "guild-1",
-      "voice-1",
-      "session-1",
-      RUN,
-      sessionDir,
-      "campaign-1",
-    );
-    const { receiver } = connection.current!;
+    const { receiver, sessionDir } = attach();
     const audio = Buffer.alloc(4096, "speech");
 
     database.down = true;
@@ -167,5 +190,39 @@ describe("a database that is down past the end of a session", () => {
     expect(database.status).toBe("transcribing");
     expect(getUnfinishedShutdowns()).toEqual([]);
     expect(await readdir(path.join(root, "guild-1"))).toEqual([]);
+  });
+});
+
+describe("a pass that runs while a long clip is split", () => {
+  it.each([
+    ["with the database up", false],
+    ["with the database just back", true],
+  ])("touches neither half, %s", async (_case, wasDown) => {
+    const { receiver, sessionDir } = attach();
+    database.down = wasDown;
+    const audio = Buffer.alloc(4096, "speech");
+    receiver.speak("alice", audio);
+    // The first half is still being written out when the second begins.
+    encoders[0]!.outcome = "hang";
+    await vi.advanceTimersByTimeAsync(SPLIT_ANYWAY_MS);
+    expect(encoders).toHaveLength(2);
+    receiver.speak("alice", audio);
+    database.down = false;
+    const files = await readdir(path.join(sessionDir, "clips"));
+
+    await runUntilSettled(retryUnsavedClips(root));
+    // Even if it took the session for one to save.
+    await runUntilSettled(saveUnsavedClips(SESSION, RUN, sessionDir));
+    await removeSavedClips(SESSION, sessionDir);
+
+    expect(database.queued).toEqual([]);
+    const clips = files.filter((file) => file.endsWith(".ogg"));
+    expect(clips).toHaveLength(2);
+    expect(await readdir(path.join(sessionDir, "clips"))).toEqual(expect.arrayContaining(clips));
+
+    encoders[0]!.kill();
+    await settle();
+    await runUntilSettled(getActiveSession("guild-1")!.end());
+    expect(database.queued).toEqual(["alice", "alice"]);
   });
 });

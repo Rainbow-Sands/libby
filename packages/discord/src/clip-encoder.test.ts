@@ -27,6 +27,41 @@ function playableSeconds(file: string): number {
   }
 }
 
+// Real failures to start, with "error" events that would crash the bot if
+// nobody listened.
+it("throws when ffmpeg can't be started, with nothing left to crash the bot", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.stubEnv("PATH", "/nonexistent");
+  try {
+    expect(() => spawnClipEncoder("/nonexistent/clip.ogg", "test")).toThrow("could not be started");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(errors).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllEnvs();
+    errors.mockRestore();
+  }
+});
+
+// In a process of its own, with few handles to use up.
+it("throws with no file handles left, and the process lives on", () => {
+  const script = `
+    import { openSync, closeSync } from "node:fs";
+    import { spawnClipEncoder } from ${JSON.stringify(new URL("./clip-encoder.ts", import.meta.url).href)};
+    const open = [];
+    try { for (;;) open.push(openSync("/dev/null", "r")); } catch {}
+    let result = "started";
+    try { spawnClipEncoder("/nonexistent/clip.ogg", "test"); } catch (error) { result = error.message; }
+    for (const fd of open) closeSync(fd);
+    setTimeout(() => console.log(result), 50);
+  `;
+  const output = execFileSync(
+    "sh",
+    ["-c", 'ulimit -n 100; exec "$0" --input-type=module -e "$1"', process.execPath, script],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+  );
+  expect(output.trim()).toBe("ffmpeg could not be started");
+});
+
 // CI installs ffmpeg, so there a missing one fails these tests.
 describe.skipIf(!hasFfmpeg && !process.env.CI)("spawnClipEncoder", () => {
   // An undrained stderr used to fill after about 9 minutes of continuous
