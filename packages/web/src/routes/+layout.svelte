@@ -176,10 +176,13 @@
     text-decoration: none;
     color: var(--accent-bright);
   }
+  /* Wraps when its items don't fit beside the brand, so none leave the page. */
   nav {
     display: flex;
-    gap: 1.1rem;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.1rem;
     align-items: center;
+    justify-content: flex-end;
   }
   .who {
     color: var(--ink-soft);
@@ -219,8 +222,8 @@
   .who {
     white-space: nowrap;
   }
-  /* Phones: one row, "Account" in place of the username (Log out's tooltip
-     names the account), and the same 16px gutter as main. */
+  /* Phones: the nav stays beside the brand, "Account" in place of the username
+     (Log out's tooltip names the account), and the same 16px gutter as main. */
   @media (max-width: 480px) {
     .bar {
       flex-wrap: nowrap;
@@ -231,7 +234,7 @@
       font-size: 1.15rem;
     }
     nav {
-      gap: 0.75rem;
+      column-gap: 0.75rem;
     }
     .who .name,
     .who.plain {

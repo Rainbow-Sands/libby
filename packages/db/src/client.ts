@@ -5,6 +5,13 @@ import * as schema from "./schema.ts";
 type DB = PostgresJsDatabase<typeof schema>;
 export type DatabaseTransaction = Parameters<Parameters<DB["transaction"]>[0]>[0];
 
+// Every client's. `infer` types a Date, boolean or array parameter from its
+// JavaScript value, as postgres.js 3 did and the queries here were written for.
+// While Postgres refuses connections, every query is rejected at once until the
+// next attempt: `backoff` makes that a second at most, not 20, so queries work
+// again soon after it is back.
+const OPTIONS = { infer: true, backoff: (n: number) => Math.min(3 ** n / 100, 1) };
+
 let instance: DB | null = null;
 let client: postgres.Sql | null = null;
 
@@ -16,7 +23,7 @@ function databaseUrl(): string {
 
 function getDb(): DB {
   if (!instance) {
-    client = postgres(databaseUrl());
+    client = postgres(databaseUrl(), OPTIONS);
     instance = drizzle(client, { schema });
   }
   return instance;
@@ -46,6 +53,7 @@ export class TimeLimitedDb {
     const { timeoutMs, connections } = this.options;
     if (!this.open) {
       const newClient = postgres(databaseUrl(), {
+        ...OPTIONS,
         max: connections,
         connect_timeout: Math.ceil(timeoutMs / 1000),
         idle_timeout: 60,
