@@ -46,11 +46,14 @@ const connection = vi.hoisted(() => ({ current: null as FakeVoiceConnection | nu
 vi.mock("./voice-connection.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./voice-connection.ts")>()),
   joinRecordingVoiceChannel: () => (connection.current = new FakeVoiceConnection()),
-  superviseVoiceConnection: () => ({
-    mayRecord: () => true,
-    awaySince: () => away.since,
-    stop: () => {},
-  }),
+  superviseVoiceConnection: (
+    _connection: unknown,
+    _label: string,
+    on: { onJoined?: () => void },
+  ) => {
+    on.onJoined?.();
+    return { mayRecord: () => true, awaySince: () => away.since, stop: () => {} };
+  },
 }));
 vi.mock("./voice-channel-watch.ts", () => ({
   watchVoiceChannel: () => ({ stop: () => {}, checkNow: () => {} }),

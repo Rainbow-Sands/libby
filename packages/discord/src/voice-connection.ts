@@ -314,6 +314,10 @@ export interface VoiceConnectionSupervisor {
   // The bot is back from a restart: the same as a new gateway session after an
   // outage since `awaySince`.
   restart?: VoiceRestart;
+  // Called once, when Libby can record for the first time. Leave it out for a
+  // recording that goes on after a restart. Until then notify isn't called:
+  // nobody was told that she records, so there is nothing to take back.
+  onJoined?: () => void;
   timings?: Partial<VoiceConnectionTimings>;
 }
 
@@ -456,6 +460,7 @@ export function superviseVoiceConnection(
     onResumed,
     onAway,
     restart,
+    onJoined,
     timings,
   }: VoiceConnectionSupervisor,
 ): SupervisedVoice {
@@ -491,6 +496,8 @@ export function superviseVoiceConnection(
   // Whether the connection was Ready before, and when it last came back.
   let wasReady = connection.state.status === VoiceConnectionStatus.Ready;
   let backAt: number | null = null;
+  // Whether anyone could have been recorded yet.
+  let joined = !onJoined;
   // Counts outages, so a message about an earlier one isn't posted late.
   let outage = 0;
   // The return message still to be posted, kept if the bot is away again before
@@ -556,6 +563,7 @@ export function superviseVoiceConnection(
   };
 
   const warn = async () => {
+    if (!joined) return;
     warning = "posting";
     const about = outage;
     // Before it is posted: a crash in between costs one message too many.
@@ -588,7 +596,9 @@ export function superviseVoiceConnection(
   const outageIsLong = () => outageSince !== null && msSince(outageBegan) >= t.longOutageMs;
   // Checked while the bot is away and again the moment it is back.
   const noteLongOutage = () => {
-    if (outageIsLong()) unconfirm();
+    // Before the first word there is no session yet that someone could be a
+    // stranger to, and whoever is there now sees the notice.
+    if (joined && outageIsLong()) unconfirm();
   };
   const mayRecord = () => {
     if (stopped || presence?.unsureLeft) return false;
@@ -618,7 +628,20 @@ export function superviseVoiceConnection(
     }
   };
 
+  const join = () => {
+    joined = true;
+    missed = false;
+    outageSince = null;
+    away = saidAway = false;
+    onResumed(true);
+    onJoined?.();
+  };
+
   const resumed = () => {
+    if (!joined) {
+      join();
+      return;
+    }
     console.log(`[session] recording again — ${label}`);
     // A warning that Libby is away always gets its answer, and a long gap is
     // always told. When she only waited for people to come back, onResumed does it.
@@ -690,7 +713,7 @@ export function superviseVoiceConnection(
     wasReady = true;
     droppedHere = false;
     readyAt = performance.now();
-    if (stopped || outageSince === null) return;
+    if (stopped || (outageSince === null && joined)) return;
     noteLongOutage();
     if (outageIsTooLong()) {
       giveUp(TOO_LONG_REASON);
@@ -698,6 +721,8 @@ export function superviseVoiceConnection(
     }
     if (unconfirmed || (awaiting && warning !== "none")) {
       void confirm();
+    } else if (!joined) {
+      resumed();
     } else if (awaiting) {
       // Mended, but still nobody to record.
       outageSince = null;
@@ -817,10 +842,10 @@ export function superviseVoiceConnection(
       const now = rejoinable();
       if (!gatewayUp() || "lost" in now) continue;
       if (unconfirmed && company() !== "known") continue;
-      const joined = rejoin(now.channelId) && (await readyWithin(t.readyTimeoutMs));
-      if (!joined) await backoff();
+      const isBack = rejoin(now.channelId) && (await readyWithin(t.readyTimeoutMs));
+      if (!isBack) await backoff();
       attempt++;
-      if (joined) break;
+      if (isBack) break;
     }
   };
 
@@ -990,6 +1015,7 @@ export function superviseVoiceConnection(
     if (isDestroyed()) onDestroyed();
     else if (presence?.removed) onRemoved();
     else if (connection.state.status !== VoiceConnectionStatus.Ready) onNotReady();
+    else if (!joined && !unconfirmed) join();
   });
 
   const unsureForGood = () => giveUp(restarting ? NOT_RESUMED_REASON : CLOSED_REASON);

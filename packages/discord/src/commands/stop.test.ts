@@ -29,7 +29,8 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 }));
 
 const { checkRecordingControl } = await import("./recording-control.ts");
-const { announced, CHECKING_REPLY, stop, unknownRecordingReply } = await import("./stop.ts");
+const { announced, CHECKING_REPLY, ENDED_START_REPLY, stop, unknownRecordingReply } =
+  await import("./stop.ts");
 const {
   beginRecovery,
   endRecovery,
@@ -102,6 +103,7 @@ function activeSession(
     leftVoice,
     closed,
     settled,
+    inVoice: true,
   });
 }
 
@@ -161,6 +163,20 @@ describe("/stop", () => {
       content: "No recording is currently in progress.",
       flags: MessageFlags.Ephemeral,
     });
+    expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
+  it("ends a /start that isn't in voice yet, without saying that a recording stopped", async () => {
+    const end = vi.fn(async () => "unknown" as const);
+    activeSession(end);
+    recording.getActiveSession.mockReturnValue({
+      ...recording.getActiveSession(),
+      inVoice: false,
+    });
+    const interaction = fakeInteraction();
+    await stop.handler(interaction as unknown as StopInteraction);
+    expect(end).toHaveBeenCalledOnce();
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ENDED_START_REPLY);
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
 

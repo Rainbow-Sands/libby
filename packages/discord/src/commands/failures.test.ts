@@ -247,6 +247,7 @@ describe("/start validation", () => {
   it("refuses privately while Libby is recording", async () => {
     setActiveSession("guild-1", {
       sessionId: "live",
+      inVoice: true,
       isWaiting: () => false,
       control: { record: () => null },
     } as never);

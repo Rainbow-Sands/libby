@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
-import { startFailed } from "./failed-start.ts";
+import { startFailed, startWasUnderway } from "./failed-start.ts";
 import { closedSessions, getActiveSessions, wasStartedHere } from "./recording.ts";
 import { readRemovedClips, replaceNote } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
@@ -121,9 +121,9 @@ function writeAskers(sessionDir: string, userIds: readonly string[]): void {
 // own run. Throws when the disk fails to say, which may pass: don't join voice
 // until it answers.
 export function recordingHadEnded(sessionDir: string, runId: string): EndedRecording | null {
-  // Nobody needs to be told why it ended: they know that /start didn't work.
+  // Nobody needs to be told why it ended when they know that /start didn't work.
   if (startFailed(sessionDir, runId)) {
-    return { stoppedAt: null, unexplained: false, startFailed: true };
+    return { stoppedAt: null, unexplained: startWasUnderway(sessionDir), startFailed: true };
   }
   const mark = readStopMark(sessionDir);
   if (mark) return { ...mark, startFailed: false };

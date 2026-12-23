@@ -1,4 +1,5 @@
 import type { RememberedControl } from "./commands/recording-control.ts";
+import type { StartEnd } from "./start-attempt.ts";
 import type { StopOutcome } from "./stop-outcome.ts";
 
 export interface RecordingSession {
@@ -7,6 +8,11 @@ export interface RecordingSession {
   campaignId: string;
   // Clips begun since this process joined.
   segmentCount: number;
+  // Whether Libby has been in voice for it. Until then nothing is recorded and
+  // nobody was told that she records.
+  inVoice: boolean;
+  // Settles once she is, with null, or with why she never was.
+  joined: Promise<StartEnd | null>;
   // When recording began; a session resumed after a restart keeps its original start.
   startedAt: Date;
   // The voice channel Libby is in, or goes back to.
@@ -44,6 +50,9 @@ export interface RecordingSession {
   // active clips are finalized and uploaded, and the session stays open so
   // startup recovery resumes it.
   suspend: () => Promise<void>;
+  // Posts in the channel /start was run in, or where Libby may post instead.
+  // Works after the session ended too.
+  post: (message: string) => Promise<void>;
   // Posts from now on in this channel, when the one /start was run in refuses
   // messages.
   postTo: (channelId: string) => void;

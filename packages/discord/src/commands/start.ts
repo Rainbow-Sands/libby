@@ -1,23 +1,29 @@
 import {
   escapeMarkdown,
   InteractionContextType,
-  MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
+  type ClientUser,
   type VoiceBasedChannel,
 } from "discord.js";
 import { getCampaignsForGuild } from "@rainbot/db";
-import { StartAttempt, StartEndedError, type StartEnd } from "../start-attempt.ts";
+import {
+  SessionTakenError,
+  StartAttempt,
+  StartEndedError,
+  type StartEnd,
+} from "../start-attempt.ts";
 import { openRecording } from "../open-recording.ts";
+import { isGatewayUp } from "../gateway.ts";
+import { isRefusedByDiscord, postToChannel, postUntilSent } from "../post-retry.ts";
 import { tryResumeNow } from "../pending-recovery.ts";
 import { getActiveSession, noteStartedHere, type RecordingSession } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
 import { campaignAutocomplete } from "./autocomplete.ts";
 import { pickCampaign } from "./pick-campaign.ts";
-import { announce, privately } from "./replies.ts";
+import { announce, deferPrivately, privately } from "./replies.ts";
 import { ALREADY_STOPPED_REPLY } from "./stop-button.ts";
-import { isRefusedByDiscord, postToChannel, postUntilSent } from "../post-retry.ts";
 import {
   allows,
   checkRecordingControl,
@@ -44,6 +50,21 @@ import { nameRecordingsDisk } from "../clip-folder.ts";
 const ALREADY_RECORDING_REPLY =
   "A recording has already started in this server. To record something else, use `/stop` first.";
 
+const ALREADY_JOINING_REPLY =
+  "Someone already used `/start`. Libby is still trying to get into the voice channel, so she isn't recording yet. She'll post a message once she is.";
+export const NOT_ALLOWED_REPLY =
+  "Libby isn't allowed into your voice channel. Give her the View Channel and Connect permissions there, then use `/start` again.";
+export const FULL_REPLY =
+  "Your voice channel is full, so Libby can't join. Make room for her or raise the user limit, then use `/start` again.";
+
+// How long Libby may take to get into voice before the person hears of it.
+export const SLOW_JOIN_MS = 10_000;
+// How long before the whole table hears of it.
+export const SLOW_JOIN_PUBLIC_MS = 2 * 60_000;
+export const stillJoiningMessage = (campaignName: string) =>
+  `⚠️ Libby still can't get into the voice channel, so **${escapeMarkdown(campaignName)}** isn't being recorded. She'll keep trying as long as someone is in the channel.`;
+export const JOINING_REPLY =
+  "Libby can't get into the voice channel yet, so she isn't recording. She'll keep trying, and will post here once she's recording.";
 export const WAITING_REPLY =
   "Libby can't reach her records right now, so she isn't recording yet. She'll keep trying for 2 minutes, and will post here once she's recording.";
 export const ENDED_REPLIES: Record<StartEnd, string> = {
@@ -55,6 +76,12 @@ export const ENDED_REPLIES: Record<StartEnd, string> = {
   removed:
     "Libby was disconnected from the voice channel, so she didn't start recording. Nothing was recorded.",
   gone: "Libby is no longer in this server, so she didn't start recording. Nothing was recorded.",
+  unjoinable:
+    "Libby couldn't get into the voice channel, so she has stopped trying. Nothing was recorded. Use `/start` to try again.",
+  denied:
+    "Libby is no longer allowed into the voice channel, so she didn't start recording. Nothing was recorded. Give her the View Channel and Connect permissions there, then use `/start` again.",
+  closed:
+    "This recording was stopped before Libby got into the voice channel. Nothing was recorded.",
 };
 
 const NO_VOICE_REPLY = "You must be in a voice channel to use this command.";
@@ -62,6 +89,19 @@ const noEntryReply = (name: string, waitsIn: string) =>
   `Libby can't get into your voice channel, so she's still waiting for **${escapeMarkdown(name)}** in <#${waitsIn}>. Make sure she's allowed to join yours and that it isn't full, then use \`/start\` again.`;
 const stillTryingReply = (name: string) =>
   `Libby can't get into your voice channel yet, so nothing is being recorded. She keeps trying, and will say so once she's recording **${escapeMarkdown(name)}** again.`;
+
+// Why Libby couldn't even try to join, as far as she can tell.
+function whyNotJoinable(channel: VoiceBasedChannel, bot: ClientUser | null): string | null {
+  // Null when her own member isn't cached. Then Discord decides, and also while
+  // what she knows of the server may be old.
+  const allowed = bot && channel.permissionsFor(bot);
+  if (!allowed || !isGatewayUp(channel.guild)) return null;
+  if (!allowed.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect])) {
+    return NOT_ALLOWED_REPLY;
+  }
+  const hasPlace = channel.members.has(bot.id) || allowed.has(PermissionFlagsBits.MoveMembers);
+  return channel.full && !hasPlace ? FULL_REPLY : null;
+}
 
 // Names the session's directory too, so two at the same moment must differ.
 let lastSessionId = 0;
@@ -220,12 +260,14 @@ async function startRecording(
   attempt: StartAttempt,
 ): Promise<Started | Waits | { reply: string }> {
   // Made here, so that both ids are known when the reply to the insert is lost,
-  // and the same for every try.
-  const sessionId = newSessionId();
-  const runId = randomUUID();
-  const sessionDir = path.join(recordingsDir(), guildId, sessionId);
-  noteStartedHere(sessionId);
-  const failure = { guildId, sessionId, runId, sessionDir };
+  // and the same for every try, unless another /start took that session over.
+  const newIds = () => {
+    const sessionId = newSessionId();
+    noteStartedHere(sessionId);
+    const sessionDir = path.join(recordingsDir(), guildId, sessionId);
+    return { guildId, sessionId, runId: randomUUID(), sessionDir };
+  };
+  let ids = newIds();
   let mayBeOpen = false;
   let started: Started | null = null;
 
@@ -235,6 +277,11 @@ async function startRecording(
     await tryResumeNow(guildId);
     const waits = await findWaiting(interaction, guildId);
     if (waits) return waits;
+    const live = getActiveSession(guildId);
+    if (live && !live.inVoice) return { reply: ALREADY_JOINING_REPLY };
+    const notJoinable =
+      !live && voiceChannel && whyNotJoinable(voiceChannel, interaction.client.user);
+    if (notJoinable) return { reply: notJoinable };
     return attempt.asking(open);
   };
 
@@ -258,11 +305,13 @@ async function startRecording(
     if (active?.campaignId === campaignId) return { waiting: active, campaignName };
     if (!voiceChannel) return { reply: NO_VOICE_REPLY };
     const channelId = voiceChannel.id;
+    const { sessionId, runId, sessionDir } = ids;
     const wasUnsure = mayBeOpen;
     mayBeOpen = true;
     // From here on the session may be saved without Libby knowing. Should she
-    // restart before she records, recovery must not begin to.
-    noteFailedStart(failure);
+    // restart before she is in voice, recovery must not begin to record, but say
+    // so (attachRecordingSession removes the note).
+    noteFailedStart(ids, "underway");
     const opened = await openRecording(
       interaction.client,
       {
@@ -277,8 +326,6 @@ async function startRecording(
       },
       () => {
         attempt.check();
-        // First, as it takes the session's directory along while that is empty.
-        forgetFailedStart(sessionDir);
         const startedAt = new Date();
         attachRecordingSession(
           interaction.client,
@@ -292,6 +339,7 @@ async function startRecording(
           null,
           startedAt,
           record,
+          interaction.user.id,
         );
         // Looked up now: it may have ended by the time the notice is posted.
         const session = getActiveSession(guildId);
@@ -313,7 +361,14 @@ async function startRecording(
           throw error;
         }
       },
-    );
+    ).catch((error: unknown) => {
+      if (error instanceof SessionTakenError) {
+        closeFailedStart(ids);
+        ids = newIds();
+        mayBeOpen = false;
+      }
+      throw error;
+    });
     if (opened && started) return started;
     // Someone else's /start was first, and this try wrote nothing.
     mayBeOpen = wasUnsure;
@@ -326,7 +381,7 @@ async function startRecording(
   } finally {
     // The session may be open with nothing recording it, also when the answer to
     // an earlier try was lost. This doesn't wait: the database may be down.
-    if (mayBeOpen && !started) closeFailedStart(failure);
+    if (mayBeOpen && !started) closeFailedStart(ids);
   }
 }
 
@@ -337,7 +392,7 @@ async function sayEnded(
   interaction: ChatInputCommandInteraction,
   { waited, waitingPosted }: { waited: boolean; waitingPosted: boolean },
   reply: string,
-): Promise<void> {
+): Promise<boolean> {
   const send = () =>
     waited ? interaction.followUp(privately(reply)) : interaction.editReply(reply);
   try {
@@ -347,10 +402,65 @@ async function sayEnded(
     });
   } catch (error) {
     console.error("[start] could not say that nothing was recorded:", error);
-    return;
+    return false;
   }
   // It says that Libby keeps trying.
   if (waitingPosted) await interaction.deleteReply().catch(() => undefined);
+  return true;
+}
+
+// Tells the person who ran /start something, whatever Discord makes of it: that
+// must not keep Libby from recording. Returns whether they were told.
+async function answer(
+  interaction: ChatInputCommandInteraction,
+  reply: Parameters<ChatInputCommandInteraction["editReply"]>[0],
+): Promise<boolean> {
+  try {
+    await interaction.editReply(reply);
+    return true;
+  } catch (error) {
+    console.error("[start] could not answer:", error);
+    return false;
+  }
+}
+
+// Waits until Libby is in voice, for as long as she tries, and says so when it
+// takes long. False when she never got in, which people were then told. Never
+// rejects.
+async function untilInVoice(
+  interaction: ChatInputCommandInteraction,
+  campaignName: string,
+  session: RecordingSession,
+  // Whether the answer says already that she waits.
+  waitingPosted: boolean,
+): Promise<boolean> {
+  let over = false;
+  let toldPerson = null as Promise<boolean> | null;
+  let toldTable = false;
+  const post = (message: string, wanted = () => true) =>
+    postUntilSent(`why ${session.sessionId} isn't recording`, () => session.post(message), {
+      wanted,
+      hopeless: isRefusedByDiscord,
+    });
+  const slow = setTimeout(() => (toldPerson = answer(interaction, JOINING_REPLY)), SLOW_JOIN_MS);
+  const verySlow = setTimeout(() => {
+    toldTable = true;
+    void post(stillJoiningMessage(campaignName), () => !over);
+  }, SLOW_JOIN_PUBLIC_MS);
+  const never = await session.joined;
+  over = true;
+  clearTimeout(slow);
+  clearTimeout(verySlow);
+  // So that it can't come after what is said next.
+  const posted = (await toldPerson) || waitingPosted;
+  if (!never) return true;
+  console.log(`[start] session ${session.sessionId} never got into voice: ${never}`);
+  const waited = toldPerson !== null || waitingPosted;
+  const reason = ENDED_REPLIES[never];
+  const told = await sayEnded(interaction, { waited, waitingPosted: posted }, reason);
+  // Also when Discord no longer takes an answer to the command.
+  if (toldTable || !told) void post(reason);
+  return false;
 }
 
 export const start = {
@@ -393,20 +503,16 @@ export const start = {
       guildId,
       voiceChannel ?? null,
       async () => {
-        try {
-          await interaction.editReply(WAITING_REPLY);
-          waitingPosted = true;
-        } catch (error) {
-          console.error("[start] could not say that it waits:", error);
-        }
+        waitingPosted = await answer(interaction, WAITING_REPLY);
       },
     );
     let started: Started | Waits | { reply: string };
     try {
       // Acknowledge before any database work: Discord drops an interaction that
       // isn't answered within 3 seconds. The deferred reply is private so the
-      // validation errors below stay private; success is announced publicly.
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      // validation errors below stay private; success is announced publicly. When
+      // that fails, Libby starts all the same: the notice says so.
+      await deferPrivately(interaction);
       started = await startRecording(interaction, guildId, voiceChannel ?? null, attempt);
     } catch (error) {
       if (!(error instanceof StartEndedError)) throw error;
@@ -422,26 +528,23 @@ export const start = {
     }
     if ("reply" in started) {
       // It may name campaigns, whose names can hold a mention.
-      await interaction.editReply({ content: started.reply, allowedMentions: { parse: [] } });
+      await answer(interaction, { content: started.reply, allowedMentions: { parse: [] } });
       return;
     }
     if ("waiting" in started) {
       await carryOn(interaction, started.waiting, started.campaignName);
       return;
     }
-    const {
-      campaignId,
-      campaignName,
-      sessionId,
-      runId,
-      startedAt,
-      session,
-      channelId: at,
-    } = started;
+    const { campaignId, campaignName, sessionId, runId, session, channelId: at } = started;
+    // Read only now that there is a session, and never waited for before Libby
+    // records: billing never refuses or delays a recording, it only adds a line
+    // about the recap.
+    const startNote = readStartNote(campaignId);
+    // Not before: people would think that they are being recorded.
+    if (session && !(await untilInVoice(interaction, campaignName, session, waitingPosted))) return;
+    const startedAt = session?.startedAt ?? started.startedAt;
 
-    // Read only now that Libby is recording: billing never refuses or delays a
-    // recording, it only adds a line about the recap.
-    const { note, waits } = await readStartNote(campaignId);
+    const { note, waits } = await startNote;
     const input = {
       campaignId,
       campaignName,

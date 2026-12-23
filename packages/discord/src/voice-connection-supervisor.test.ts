@@ -1243,3 +1243,52 @@ describe("voice status messages", () => {
     );
   });
 });
+
+describe("a voice connection nobody was recorded on yet", () => {
+  const joining = (options: Partial<VoiceConnectionSupervisor> = {}) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fake = connect({ readyOnJoin: () => false });
+    disconnect(fake.connection);
+    const onJoined = vi.fn();
+    return { ...fake, onJoined, ...supervise(fake.connection, { onJoined, ...options }) };
+  };
+
+  it("says so once when it is Ready from the start", async () => {
+    const { connection } = connect();
+    const onJoined = vi.fn();
+    supervise(connection, { onJoined });
+    await sleep(0);
+    expect(onJoined).toHaveBeenCalledOnce();
+    setState(connection, { status: VoiceConnectionStatus.Connecting });
+    becomeReady(connection);
+    await sleep(5);
+    expect(onJoined).toHaveBeenCalledOnce();
+  });
+
+  it("keeps trying without a warning, and then says so once, not that she is back", async () => {
+    const { connection, joins, notify, onJoined, onLost, mayRecord } = joining();
+    await vi.waitFor(() => expect(joins.length).toBeGreaterThan(3));
+    expect(onJoined).not.toHaveBeenCalled();
+    becomeReady(connection);
+    await vi.waitFor(() => expect(onJoined).toHaveBeenCalledOnce());
+    expect(mayRecord()).toBe(true);
+    await sleep(50);
+    expect(notify).not.toHaveBeenCalled();
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it("warns as usual when the connection drops after that", async () => {
+    const { connection, notify, onJoined } = joining();
+    becomeReady(connection);
+    await vi.waitFor(() => expect(onJoined).toHaveBeenCalledOnce());
+    disconnect(connection);
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING));
+    expect(onJoined).toHaveBeenCalledOnce();
+  });
+
+  it("gives up when she isn't allowed in, and never says that she was", async () => {
+    const { onJoined, onLost } = joining({ rejoinable: () => ({ lost: DENIED_REASON }) });
+    await vi.waitFor(() => expect(onLost).toHaveBeenCalledExactlyOnceWith(DENIED_REASON));
+    expect(onJoined).not.toHaveBeenCalled();
+  });
+});

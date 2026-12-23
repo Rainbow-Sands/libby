@@ -366,6 +366,16 @@ export const stop = {
       await answerIfPossible(answerable, () => interaction.editReply(reply));
       return;
     }
+    if (!session.inVoice) {
+      // Whoever ran /start is told too, by /start itself.
+      session
+        .end()
+        .catch((error: unknown) =>
+          console.error(`[stop] could not close a session that never began:`, error),
+        );
+      await answerIfPossible(answerable, () => interaction.editReply(ENDED_START_REPLY));
+      return;
+    }
     const duration = formatDuration(session.lastedMs());
     const stopped = `Recording stopped. The session lasted ${duration}.`;
     const say = (note: string | null) => (note ? `${stopped} ${note}` : stopped);

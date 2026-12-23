@@ -15,7 +15,6 @@ import {
   getRecoverableSessionsForGuild,
   isDatabaseUnreachable,
   isRecordedElsewhere,
-  settleNoSpeechNotice,
   recordRecordingHeartbeat,
   type RecoverableSession,
 } from "@rainbot/db";
@@ -55,7 +54,7 @@ import {
   saveUnsavedClips,
   uploadsLeft,
 } from "./clip-files.ts";
-import { forgetFailedStart } from "./failed-start.ts";
+import { closeNeverStarted, forgetFailedStart, hasNoClips } from "./failed-start.ts";
 import { warnAboutMissingFolders } from "./clip-folder.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
@@ -137,6 +136,9 @@ interface RecoveryState {
   // Who may not according to the last read, but asked only after it began: they
   // may have been given a role before that.
   askedLate: Set<string>;
+  // Set when Libby restarted before she recorded anyone: the channel /start was
+  // run in.
+  neverStartedIn?: string | null;
   // Who asked an earlier process for that, by session.
   askers: Map<string, string[]>;
   // The same about this process, also what came in since the last time.
@@ -257,7 +259,8 @@ async function explainEnd(
     const { outcome } = state;
     state.tell = postStopped(bot, guildId, session.id, findChannelId, { outcome }).tell;
   }
-  if (!state.stopAsked) await postNotResumed(bot, guildId, session, state.unsure);
+  if (!state.stopAsked)
+    await postNotResumed(bot, guildId, session, state.unsure, state.neverStartedIn);
 }
 
 // Sessions whose clips were set aside because they may be a stranger's. Closing
@@ -287,25 +290,32 @@ function showWaiting(bot: Client, { id, runId }: RecoverableSession): void {
 // Whoever edits the notice next waits for this, so that theirs is the last word.
 const noticeUpdated = async (sessionId: string) => waitingNotices.get(sessionId)?.();
 
+// Null for a session in which nobody was recorded: that one is gone.
 async function closeRecoveredSession(
   bot: Client,
+  guildId: string,
   session: RecoverableSession,
   state: RecoveryState,
-): Promise<StopOutcome> {
+): Promise<StopOutcome | null> {
   const { id: sessionId, runId, status, sessionDir } = session;
   const ended = ifReadable(state, () => recordingHadEnded(sessionDir, runId));
   // On its own: also when /start failed, or the note of that can't be read.
   const stoppedAt = readStopTime(sessionDir) ?? undefined;
   // First, so another restart while the clips upload doesn't resume it.
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
+  if (ended?.startFailed && hasNoClips(sessionDir)) {
+    // Read now, for explainEnd.
+    state.neverStartedIn ??= (await getProcessingRun(runId))?.notificationChannelId ?? null;
+    await closeNeverStarted({ guildId, sessionId, runId, sessionDir }, stoppedAt ?? null);
+    removeStopNotes(sessionDir);
+    forgetFailedStart(sessionDir);
+    return null;
+  }
   if (await finishRemovingClips(sessionId, sessionDir)) doubtful.add(sessionId);
   // A clip that storage refuses keeps its file and doesn't stop the session's
   // recovery. It rejects when the database can't be told about every clip: the
   // session must not close without them.
   await saveUnsavedClips(sessionId, runId, sessionDir);
-  // Nobody was recorded, so "didn't hear anyone speak" would only confuse.
-  const neverStarted = ended?.startFailed;
-  if (neverStarted) await settleNoSpeechNotice(sessionId);
   try {
     await finishSessionShutdown(sessionId, runId, stoppedAt);
     removeStopNotes(sessionDir);
@@ -316,12 +326,14 @@ async function closeRecoveredSession(
       console.error(`[recovery] could not clear the clips of session ${sessionId}:`, error),
     );
   }
-  if (neverStarted) forgetFailedStart(sessionDir);
+  if (ended?.startFailed) forgetFailedStart(sessionDir);
   // Nothing has recorded since the crash. When it stopped is known only if
   // someone stopped it before. One that never began has no length to tell.
   const lastedUntil = ended?.recordedUntil ?? stoppedAt;
   const durationMs =
-    lastedUntil && !neverStarted ? lastedUntil.getTime() - session.startedAt.getTime() : undefined;
+    lastedUntil && !ended?.startFailed
+      ? lastedUntil.getTime() - session.startedAt.getTime()
+      : undefined;
   const left = uploadsLeft(sessionId);
   const heard = { restarted: true, doubtful: doubtful.delete(sessionId) };
   const outcome = await readStopOutcome(sessionId, sessionDir, heard);
@@ -406,8 +418,9 @@ async function recoverSession(
     try {
       ifReadable(state, () => rememberAskers(session, state));
       markEnded(session, state);
-      const outcome = await closeRecoveredSession(bot, session, state);
-      if (noteClosed(guild.id, { sessionId: session.id, outcome })) state.told.stop = true;
+      const outcome = await closeRecoveredSession(bot, guild.id, session, state);
+      if (outcome && noteClosed(guild.id, { sessionId: session.id, outcome }))
+        state.told.stop = true;
     } finally {
       closed();
     }
@@ -609,13 +622,18 @@ function closeLater(
   const { id, runId } = session;
   const giveUp = createShutdownFailures();
   const close = async (): Promise<ShutdownResult> => {
-    let outcome: StopOutcome;
+    let outcome: StopOutcome | null;
     state.unsure = false;
     try {
       ifReadable(state, () => rememberAskers(session, state));
       ifReadable(state, () => readEnd(session, state));
       markEnded(session, state);
-      outcome = await closeRecoveredSession(bot, { ...session, status: "recording" }, state);
+      outcome = await closeRecoveredSession(
+        bot,
+        guildId,
+        { ...session, status: "recording" },
+        state,
+      );
     } catch (error) {
       if (!giveUp(error)) throw error;
       await failUnrecovered(session, error);
@@ -624,7 +642,7 @@ function closeLater(
       state.outcome = outcome = "failed";
     }
     await explainEnd(bot, guildId, session, state);
-    return { outcome, sessionId: id };
+    return outcome ? { outcome, sessionId: id } : { outcome: "nothing-open" };
   };
   return registerUnfinished(guildId, state, close);
 }

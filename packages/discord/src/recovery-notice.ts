@@ -19,6 +19,11 @@ export function unsureMessage(campaignName: string): string {
   return `⚠️ Libby restarted and can't tell yet whether anyone in the voice channel was part of the session for **${escapeMarkdown(campaignName)}**. Nothing is being recorded until she knows. If the DM or a player joins, she'll record again right away.`;
 }
 
+export function notStartedMessage(campaignName: string | null): string {
+  const what = campaignName ? ` **${escapeMarkdown(campaignName)}**` : "";
+  return `⚠️ Libby restarted before she began recording${what}. Nothing was recorded. Use \`/start\` to record.`;
+}
+
 // Tells people who are still playing that a restart ended their recording, in
 // the channel /start was run in. `unsure`: someone may have stopped it before
 // that. Never rejects.
@@ -27,6 +32,9 @@ export async function postNotResumed(
   guildId: string,
   session: RecoverableSession,
   unsure: boolean,
+  // For one that recorded nobody before the restart: the channel /start was run
+  // in. Its row is gone by now.
+  neverStartedIn?: string | null,
 ): Promise<void> {
   // One that was closing had been stopped before the restart.
   if (session.status !== "recording" || getActiveSession(guildId)) return;
@@ -35,14 +43,19 @@ export async function postNotResumed(
   if (![...voice.members.values()].some((member) => !member.user.bot)) return;
   try {
     const [run, campaign] = await Promise.all([
-      getProcessingRun(session.runId),
+      neverStartedIn === undefined
+        ? getProcessingRun(session.runId)
+        : { notificationChannelId: neverStartedIn },
       getCampaignMeta(session.campaignId).catch(() => null),
     ]);
     if (!run?.notificationChannelId) return;
     const channel = await bot.channels.fetch(run.notificationChannelId);
     if (!channel?.isSendable()) return;
     await channel.send({
-      content: notResumedMessage(campaign?.name ?? null, unsure),
+      content:
+        neverStartedIn === undefined
+          ? notResumedMessage(campaign?.name ?? null, unsure)
+          : notStartedMessage(campaign?.name ?? null),
       allowedMentions: { parse: [] },
     });
   } catch (error) {

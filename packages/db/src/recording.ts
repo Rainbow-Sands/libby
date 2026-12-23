@@ -1033,3 +1033,48 @@ export async function isRecordedElsewhere(
 // Beats come once a minute. One that is older says nothing about now, and must
 // not refuse a /start for ever.
 const LIVE_BEAT_SECONDS = 3 * 60;
+
+const LOCK_NOT_AVAILABLE = "55P03";
+
+// Takes away a session whose /start never got as far as recording anyone, so
+// that nobody finds an empty one. False when it holds anything, or someone else
+// has it at the moment: then it is closed like any other. It isn't listed in
+// deleted_sessions, which would let the bot delete clips.
+export async function removeEmptyRecording(sessionId: string, runId: string): Promise<boolean> {
+  try {
+    return await db.transaction(async (tx) => {
+      // Without waiting, since others lock the run first (see AGENTS.md,
+      // "Session and run lock order"). Nobody can add a clip after this.
+      const [session] = await tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(
+          and(
+            eq(sessions.id, sessionId),
+            eq(sessions.activeRunId, runId),
+            inArray(sessions.status, [...RECOVERABLE_SESSION_STATUSES]),
+          ),
+        )
+        .for("update", { noWait: true });
+      if (!session) return false;
+      await tx
+        .select({ id: processingRuns.id })
+        .from(processingRuns)
+        .where(eq(processingRuns.sessionId, sessionId))
+        .for("update", { noWait: true });
+      const removed = await tx
+        .delete(sessions)
+        .where(
+          and(
+            eq(sessions.id, sessionId),
+            sql`not exists (select 1 from ${sessionSegments} where ${sessionSegments.sessionId} = ${sessionId})`,
+          ),
+        )
+        .returning({ id: sessions.id });
+      return removed.length > 0;
+    });
+  } catch (error) {
+    if ((error as { cause?: { code?: string } }).cause?.code === LOCK_NOT_AVAILABLE) return false;
+    throw error;
+  }
+}
