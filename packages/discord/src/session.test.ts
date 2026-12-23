@@ -415,7 +415,7 @@ describe("stopping while storage hangs", () => {
 });
 
 describe("whether nobody spoke", () => {
-  const heardAll = () => stopOutcome.readStopOutcome.mock.calls.at(-1)?.[2];
+  const heardAll = () => stopOutcome.readStopOutcome.mock.calls.at(-1)?.[2].heardAll;
 
   it("is certain when this process recorded all of it and lost nothing", async () => {
     const { receiver, session } = attach();
@@ -424,16 +424,16 @@ describe("whether nobody spoke", () => {
     receiver.speak("alice", packet("(cough)"));
     await settle();
     await session.end();
-    expect(heardAll()).toEqual({ heardAll: true });
+    expect(heardAll()).toBe(true);
     await expect(session.settled).resolves.toBeNull();
   });
 
   it("is not after a restart", async () => {
     await attach(0, true).session.end();
-    expect(heardAll()).toEqual({ heardAll: false });
+    expect(heardAll()).toBe(false);
   });
 
-  it("is not when the only one who spoke was a stranger", async () => {
+  it("goes with whether a stranger was heard", async () => {
     const { client, receiver, supervisor, session } = attach();
     worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
     clipFiles.hasMeaningfulAudio.mockReturnValue(false);
@@ -443,7 +443,10 @@ describe("whether nobody spoke", () => {
     supervisor.onLost(STRANGERS_REASON);
     await settle();
     await session.end();
-    expect(heardAll()).toEqual({ heardAll: false });
+    expect(stopOutcome.readStopOutcome.mock.calls.at(-1)?.[2]).toEqual({
+      heardAll: true,
+      strangersHeard: true,
+    });
   });
 
   it("is not when no encoder could be started for someone", async () => {
@@ -452,7 +455,7 @@ describe("whether nobody spoke", () => {
     receiver.speak("alice", packet("hello"));
     await settle();
     await session.end();
-    expect(heardAll()).toEqual({ heardAll: false });
+    expect(heardAll()).toBe(false);
   });
 
   it("is not when someone's audio stream failed", async () => {
@@ -463,7 +466,7 @@ describe("whether nobody spoke", () => {
     receiver.fail("alice");
     await settle();
     await session.end();
-    expect(heardAll()).toEqual({ heardAll: false });
+    expect(heardAll()).toBe(false);
   });
 
   it("is not when a clip could not be registered while it was recorded", async () => {
@@ -472,7 +475,7 @@ describe("whether nobody spoke", () => {
     receiver.speak("alice", packet("hello"));
     await settle();
     await session.end();
-    expect(heardAll()).toEqual({ heardAll: false });
+    expect(heardAll()).toBe(false);
   });
 });
 
@@ -1658,7 +1661,7 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
       client.emit(Events.ShardReconnecting, 0);
       receiver.speak("mallory", packet("who?"));
       await settle();
-      let noted: string[] | null = null;
+      let noted: ReturnType<typeof readRemovedClips> = null;
       clipFiles.removeClip.mockImplementationOnce(async () => {
         noted = readRemovedClips(sessionDir);
         return true;

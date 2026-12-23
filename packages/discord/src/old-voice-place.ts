@@ -19,7 +19,8 @@ export class OldVoicePlace {
     this.#newSessionAt ??= at;
   }
 
-  // Discord put the bot in a channel since.
+  // The bot has joined anew since. A voice state with the same session id, from
+  // someone muting or moving it, is still about the old place.
   renewed(): void {
     this.#newSessionAt = null;
   }

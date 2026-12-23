@@ -53,7 +53,8 @@ const {
   sidecarPath,
   writeSidecar,
 } = await import("./clip-files.ts");
-const { noteRemovedClips, readRemovedClips } = await import("./removed-clips.ts");
+const { forgetRemovedClips, noteRemovedClips, readRemovedClips } =
+  await import("./removed-clips.ts");
 const { createSaveLimit } = await import("./save-limit.ts");
 
 let sessionDir: string;
@@ -705,7 +706,7 @@ describe("listSpeakers", () => {
 
 describe("clips noted as being removed", () => {
   beforeEach(() => {
-    noteRemovedClips(sessionDir, ["stranger"]);
+    noteRemovedClips(sessionDir, ["stranger"], ["alice"]);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
@@ -731,6 +732,92 @@ describe("clips noted as being removed", () => {
       expect.any(String),
     );
     expect(readRemovedClips(sessionDir)).toBeNull();
+  });
+
+  describe("on a list that is damaged", () => {
+    const listFile = () => path.join(sessionDir, "removed-clips.json");
+    const kept = (id: string) => existsSync(path.join(sessionDir, "unusable", `${id}.ogg`));
+
+    beforeEach(async () => {
+      noteRemovedClips(sessionDir, ["stranger"], ["user-1"]);
+      worker.registerLateAudioSegments.mockResolvedValue({ refused: [], unusable: [] });
+      const { clip, ref } = await writeUnregisteredClip("stranger");
+      writeSidecar(clip, "run-1", { ...ref, userId: "mallory" });
+      await writeUnregisteredClip("late");
+      await writeClip("failed");
+      await writeClip("stranger-failed");
+      await writeClip("nobody-knows");
+      db.getAudioSegmentsForRecovery.mockResolvedValue([
+        segment("failed", "failed"),
+        segment("stored", "ready"),
+        { ...segment("stranger-failed", "failed"), userId: "mallory" },
+        { ...segment("stranger-stored", "ready"), userId: "mallory" },
+      ]);
+    });
+
+    it.each(["", '["str', "{}", "[]", "[1]", "null"])(
+      "save only the clips of the session's people (%j)",
+      async (damaged) => {
+        await writeFile(listFile(), damaged);
+        await saveUnsavedClips("session-1", null, sessionDir);
+        const [[, , registered]] = worker.registerLateAudioSegments.mock.calls as [
+          [string, string, { segmentId: string }[]],
+        ];
+        expect(registered.map((ref) => ref.segmentId)).toEqual(["late"]);
+        expect(worker.completeAudioSegment.mock.calls.map(([, , file]) => file)).toEqual([
+          path.join(sessionDir, "clips", "failed.ogg"),
+        ]);
+      },
+    );
+
+    it("keep the others on disk, out of the session, and then the list goes", async () => {
+      await writeFile(listFile(), "");
+      worker.removeAudioSegments.mockRejectedValueOnce(new Error("database down"));
+      await expect(finishRemovingClips("session-1", sessionDir)).rejects.toThrow("database down");
+      expect(readRemovedClips(sessionDir)).toBe("damaged");
+
+      await finishRemovingClips("session-1", sessionDir);
+      expect(["stranger", "stranger-failed", "nobody-knows"].map(kept)).toEqual([true, true, true]);
+      expect(["failed", "late"].map(kept)).toEqual([false, false]);
+      const removed = worker.removeAudioSegments.mock.calls[0]![1] as string[];
+      expect(removed.toSorted()).toEqual([
+        "nobody-knows",
+        "stranger",
+        "stranger-failed",
+        "stranger-stored",
+      ]);
+      expect(readRemovedClips(sessionDir)).toBeNull();
+      expect(await readdir(sessionDir)).toEqual(
+        expect.not.arrayContaining(["session-people.json"]),
+      );
+    });
+
+    it("leave what is stored alone when nobody can say who was in the session", async () => {
+      await writeFile(listFile(), "");
+      await writeFile(path.join(sessionDir, "session-people.json"), "");
+      await saveUnsavedClips("session-1", null, sessionDir);
+      expect(worker.registerLateAudioSegments).not.toHaveBeenCalled();
+      expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+      await finishRemovingClips("session-1", sessionDir);
+      const removed = worker.removeAudioSegments.mock.calls[0]![1] as string[];
+      expect(removed.toSorted()).toEqual([
+        "failed",
+        "late",
+        "nobody-knows",
+        "stranger",
+        "stranger-failed",
+      ]);
+      expect(removed.every(kept)).toBe(true);
+    });
+  });
+
+  it("leave nothing of a note that a crash cut short", async () => {
+    forgetRemovedClips(sessionDir);
+    await writeFile(path.join(sessionDir, "removed-clips.json.tmp"), '["str');
+    await writeClip("stored");
+    db.getSegmentAudioStatuses.mockResolvedValue([segment("stored", "ready")]);
+    await removeSavedClips("session-1", sessionDir);
+    expect(existsSync(sessionDir)).toBe(false);
   });
 
   it("stay noted while the disk won't delete one", async () => {

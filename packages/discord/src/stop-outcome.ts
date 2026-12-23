@@ -18,6 +18,8 @@ import { readStopped, RECAP_ON_ITS_WAY, type StoppedRecap } from "./commands/dm-
 // - unsaved: no clip is saved yet. It is written up once they are.
 // - failed: it failed for another reason.
 // - silent: nobody was recorded, for certain.
+// - strangers: only people from outside the session were, for certain, and
+//   their clips are gone.
 // - finished: it is done already, so the recap link says the rest.
 // - unclosed: the database could not be told that it ended.
 // - unknown: the answer could not be read.
@@ -27,6 +29,7 @@ export type StopOutcome =
   | "unsaved"
   | "failed"
   | "silent"
+  | "strangers"
   | "finished"
   | "unclosed"
   | "unknown";
@@ -43,6 +46,8 @@ function leadsToRecap(outcome: StopOutcome): outcome is RecapOutcome {
 const NOTES: Record<Exclude<StopOutcome, RecapOutcome>, string | null> = {
   failed: "Libby couldn't transcribe this session and is looking into it.",
   silent: "Libby didn't hear anyone speak, so there won't be a recap.",
+  // Nothing to say about people who weren't part of it.
+  strangers: null,
   finished: null,
   unclosed: "Libby couldn't save the session yet and is looking into it.",
   unknown: null,
@@ -73,11 +78,16 @@ export async function readStopNote(
 // Why a clip whose speaker made no real sound was discarded.
 export const EMPTY_CLIP_REASON = "Audio clip did not contain meaningful data";
 
+// Why a clip of someone from outside the session was taken out of it.
+export const STRANGERS_CLIP_REASON = "Recorded someone from outside the session";
+
 export interface ReadOutcomeOptions {
   // Whether this process saw the whole recording and lost none of it. What was
   // said without a clip, or in one that was set aside, leaves no trace in the
   // database, so without this nobody can say that no one spoke.
   heardAll?: boolean;
+  // Whether it took out clips of people from outside the session.
+  strangersHeard?: boolean;
 }
 
 // Nobody should wait long for the words of a message.
@@ -87,12 +97,12 @@ const READ_TIMEOUT_MS = 5_000;
 export async function readStopOutcome(
   sessionId: string,
   sessionDir: string,
-  { heardAll = false }: ReadOutcomeOptions = {},
+  options: ReadOutcomeOptions = {},
 ): Promise<StopOutcome> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      read(sessionId, sessionDir, heardAll),
+      read(sessionId, sessionDir, options),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("timed out")), READ_TIMEOUT_MS);
       }),
@@ -108,7 +118,7 @@ export async function readStopOutcome(
 async function read(
   sessionId: string,
   sessionDir: string,
-  heardAll: boolean,
+  { heardAll = false, strangersHeard = false }: ReadOutcomeOptions,
 ): Promise<StopOutcome> {
   const [progress, segments, files] = await Promise.all([
     getSessionProgress(sessionId),
@@ -121,7 +131,8 @@ async function read(
   const statuses = new Map(segments.map((segment) => [segment.segmentId, segment.audioStatus]));
   // A clip on disk that the database doesn't know is not saved either.
   // One of a stranger's that the disk won't delete is not the session's.
-  const removed = readRemovedClips(sessionDir) ?? [];
+  const noted = readRemovedClips(sessionDir);
+  const removed = Array.isArray(noted) ? noted : [];
   const unsaved = files.some((segmentId) => {
     if (removed.includes(segmentId)) return false;
     const status = statuses.get(segmentId);
@@ -131,8 +142,12 @@ async function read(
   // Clips the database never heard of are saved later, but this session is
   // written up without them, so neither "no recap" nor "a recap" is certain.
   if (!heard) {
-    const silent = segments.every((segment) => segment.error === EMPTY_CLIP_REASON);
-    return !unsaved && heardAll && silent ? "silent" : "unknown";
+    const silent = segments.every(
+      ({ error }) =>
+        error === EMPTY_CLIP_REASON || (strangersHeard && error === STRANGERS_CLIP_REASON),
+    );
+    if (unsaved || !heardAll || !silent) return "unknown";
+    return strangersHeard ? "strangers" : "silent";
   }
   if (progress.status === "done") return "finished";
   if (progress.status === "failed") {
@@ -148,7 +163,8 @@ async function read(
 // the worker's own notice would then only repeat it. Never rejects.
 export async function outcomeTold(sessionId: string, outcome: StopOutcome): Promise<void> {
   try {
-    if (outcome === "silent") await settleNoSpeechNotice(sessionId);
+    // The worker would say that it found no speech, which isn't so either.
+    if (outcome === "silent" || outcome === "strangers") await settleNoSpeechNotice(sessionId);
     if (outcome === "failed") await settleFailureNotice(sessionId, "told");
     if (outcome === "unsaved") await settleFailureNotice(sessionId, "waiting");
   } catch (error) {

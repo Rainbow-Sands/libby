@@ -3,7 +3,7 @@
 // of unsaved-clips.ts, around a local gateway and a small database. The voice
 // server is not real: a test says when the voice connection is up.
 import { writeFileSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -208,6 +208,20 @@ describe("the gateway and the database gone together, voice back first", () => {
       await onlyAliceIsLeft();
       await finish(retryUnsavedClips(root));
       await onlyAliceIsLeft();
+    });
+
+    it("does the same after a restart that finds the list of them empty", async () => {
+      await writeFile(path.join(sessionDir, "removed-clips.json"), "");
+      restartProcess();
+      database.down = false;
+      await until(() => isInVoice(MALLORY));
+      const { retries } = await finish(recoverSessions(client, { recordingsDir: root }));
+      await finish(retries);
+      expect(database.queued).toEqual([ALICE, ALICE]);
+      expect(database.status).toBe("transcribing");
+      expect(getActiveSession(GUILD)).toBeNull();
+      expect(gateway.joins).not.toContain(VOICE);
+      expect(await clearedAway()).toBe(true);
     });
 
     it("does the same when the restart comes before the database", async () => {

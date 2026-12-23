@@ -8,6 +8,8 @@ export interface SessionCompany {
   who: () => Company;
   // Whether this person was there during the session.
   knows: (userId: string) => boolean;
+  // Everyone who was there during the session.
+  people: () => Iterable<string>;
   // Counts these people as part of the session, whether they are there or not.
   meet: (userIds: Iterable<string>) => void;
   // Counts everyone in the channel now as part of the session.
@@ -76,6 +78,7 @@ export function trackSessionCompany(
   return {
     who,
     knows: (userId) => known.has(userId),
+    people: () => known,
     meet: (userIds) => {
       for (const id of userIds) known.add(id);
     },

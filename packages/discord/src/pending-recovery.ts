@@ -29,11 +29,13 @@ export function beginRecovery(client: Client): void {
     if (isShownInVoice(client, guild)) place.outlivedSession(client.readyTimestamp ?? undefined);
     pending.set(guild.id, { stopRequests: [], removedFromVoice: false, place });
   }
-  const onVoiceState = (_old: VoiceState, state: VoiceState) => {
+  const onVoiceState = (old: VoiceState, state: VoiceState) => {
     const recovery = state.id === client.user?.id && pending.get(state.guild.id);
     if (!recovery) return;
-    if (state.channelId) recovery.place.renewed();
-    else if (!recovery.place.mayBeDropped()) recovery.removedFromVoice = true;
+    if (state.channelId) {
+      // Muting or moving her leaves the place the old one.
+      if (!old.channelId || old.sessionId !== state.sessionId) recovery.place.renewed();
+    } else if (!recovery.place.mayBeDropped()) recovery.removedFromVoice = true;
   };
   // Another new gateway session, while recovery is still waiting.
   const onNewSession = (shardId: number) => {

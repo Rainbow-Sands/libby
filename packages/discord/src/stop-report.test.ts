@@ -17,7 +17,8 @@ vi.mock("@rainbot/db", () => db);
 const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
 vi.mock("./recording-notice.ts", () => notice);
 
-const { outcomeTold, readStopNote, readStopOutcome, stopNote } = await import("./stop-outcome.ts");
+const { outcomeTold, readStopNote, readStopOutcome, stopNote, STRANGERS_CLIP_REASON } =
+  await import("./stop-outcome.ts");
 const { noteRemovedClips } = await import("./removed-clips.ts");
 const { finishStoppedNotices } = await import("./stop-report.ts");
 
@@ -74,7 +75,7 @@ describe("readStopOutcome", () => {
 
   it("doesn't count a stranger's clip that the disk won't delete", async () => {
     await clipsOnDisk("clip-0", "stranger");
-    noteRemovedClips(dir, ["stranger"]);
+    noteRemovedClips(dir, ["stranger"], ["alice"]);
     expect(await readStopOutcome("s1", dir)).toBe("recap");
   });
 
@@ -104,6 +105,30 @@ describe("readStopOutcome", () => {
     segments();
     await clipsOnDisk("stranger");
     expect(await readStopOutcome("s1", dir, heardAll)).toBe("unknown");
+  });
+
+  it("knows a session in which only a stranger spoke, and has the worker say nothing", async () => {
+    const heard = { heardAll: true, strangersHeard: true };
+    const rows = (...errors: string[]) =>
+      db.getSegmentAudioStatuses.mockResolvedValue(
+        errors.map((error, i) => ({ segmentId: `clip-${i}`, audioStatus: "discarded", error })),
+      );
+    rows(EMPTY, STRANGERS_CLIP_REASON);
+    expect(await readStopOutcome("s1", dir, heard)).toBe("strangers");
+    // Its clip may never have reached the database.
+    rows();
+    expect(await readStopOutcome("s1", dir, heard)).toBe("strangers");
+    expect(stopNote("strangers")).toBeNull();
+    await outcomeTold("s1", "strangers");
+    expect(db.settleNoSpeechNotice).toHaveBeenCalledExactlyOnceWith("s1");
+
+    // Something else was lost, or someone from the session spoke.
+    rows(STRANGERS_CLIP_REASON, "ffmpeg was killed by SIGKILL");
+    expect(await readStopOutcome("s1", dir, heard)).toBe("unknown");
+    rows(STRANGERS_CLIP_REASON);
+    expect(await readStopOutcome("s1", dir, { ...heard, heardAll: false })).toBe("unknown");
+    segments("ready");
+    expect(await readStopOutcome("s1", dir, heard)).toBe("recap");
   });
 
   it("doesn't say nobody spoke when it can't be sure", async () => {

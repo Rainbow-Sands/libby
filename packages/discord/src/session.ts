@@ -345,6 +345,7 @@ export function attachRecordingSession(
 
   // Clips of people who aren't part of the session, on their way out.
   const removed = new Set<string>();
+  const whatWasHeard = () => ({ heardAll, strangersHeard: removed.size > 0 });
   const removeStrangers = async (): Promise<boolean> => {
     const ids = [...removed];
     // At once, so nothing uploads them later.
@@ -361,10 +362,8 @@ export function attachRecordingSession(
     }
     for (const id of unseen.ofStrangers()) removed.add(id);
     if (!removed.size) return;
-    // Someone was heard, though nothing is left of it.
-    heardAll = false;
     // First, so that recovery finishes this if the process dies.
-    noteRemovedClips(sessionDir, removed);
+    noteRemovedClips(sessionDir, removed, company.people());
     removeStrangers().catch((err: unknown) =>
       console.error("[session] could not remove strangers' clips yet:", err),
     );
@@ -464,10 +463,10 @@ export function attachRecordingSession(
       console.log(`[session] ended — ${guildId}:${sessionId}`);
       // Listed before reading, so an upload that ends meanwhile is read again.
       const left = uploadsLeft(sessionId);
-      const outcome = await readStopOutcome(sessionId, sessionDir, { heardAll });
+      const outcome = await readStopOutcome(sessionId, sessionDir, whatWasHeard());
       reportStop(outcome);
       markClosed(outcome);
-      const later = outcomeAfterUploads(left, sessionId, sessionDir, { heardAll });
+      const later = outcomeAfterUploads(left, sessionId, sessionDir, whatWasHeard());
       markSettled(later);
       void later.then((final) => {
         if (final) reportStop(final);

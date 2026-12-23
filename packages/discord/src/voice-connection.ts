@@ -34,6 +34,8 @@ interface BotPresence {
   gatewaySession: string | null;
   // Whether that is the one it is on now. Also when either isn't known.
   isCurrent: () => boolean;
+  // The session id Discord gave that place.
+  voiceSession: string | null;
   // Whether Discord may still drop that place by itself.
   place: OldVoicePlace;
   // The bot was put in voice under an older gateway session, which Discord may
@@ -81,6 +83,7 @@ export function joinRecordingVoiceChannel(
         current === null || presence.gatewaySession === null || presence.gatewaySession === current
       );
     },
+    voiceSession: null,
     place: new OldVoicePlace(),
     onSessionExpired: null,
   };
@@ -95,6 +98,9 @@ export function joinRecordingVoiceChannel(
   const onVoiceState = (state: { channel_id: string | null; session_id: string }) => {
     if (state.channel_id) {
       presence.joined = true;
+      // Muting or moving the bot leaves the place the old one.
+      if (presence.voiceSession === state.session_id) return;
+      presence.voiceSession = state.session_id;
       presence.gatewaySession = currentGatewaySession();
       presence.place.renewed();
       return;
