@@ -32,10 +32,12 @@ const db = vi.hoisted(() => ({
   stopLostRecording: vi.fn(),
   recordingStallMs: vi.fn(() => 30 * 60_000),
 }));
+const storage = vi.hoisted(() => ({ sharedBucketName: vi.fn((): string | null => null) }));
 const worker = vi.hoisted(() => ({ requestWorldUpdateRetry: vi.fn() }));
 
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
+vi.mock("@rainbot/storage", () => storage);
 
 const { actions, load } = await import("./+page.server.ts");
 
@@ -87,6 +89,23 @@ describe("admin failures page", () => {
     expect((await outcome(() => load(event(DM)))).status).toBe(403);
     expect(db.listSessionProblems).not.toHaveBeenCalled();
     expect(db.listAiSettingsWaits).not.toHaveBeenCalled();
+  });
+
+  it("warns about one bucket for everything, counted and never handled", async () => {
+    storage.sharedBucketName.mockReturnValue("libby-files");
+    try {
+      expect(await load(event(ADMIN))).toMatchObject({
+        sharedBucket: "libby-files",
+        counts: { open: 1, handled: 0, all: 1 },
+      });
+      expect(await load(event(ADMIN, {}, "?show=handled"))).toMatchObject({
+        sharedBucket: null,
+        counts: { open: 1, handled: 0, all: 1 },
+      });
+    } finally {
+      storage.sharedBucketName.mockReturnValue(null);
+    }
+    expect(await load(event(ADMIN))).toMatchObject({ sharedBucket: null, counts: { open: 0 } });
   });
 
   it("refuses to mark or reopen a problem for anyone but a site admin", async () => {

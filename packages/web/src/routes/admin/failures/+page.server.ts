@@ -28,6 +28,7 @@ import {
   type KeptResults,
   type SessionProblemKind,
 } from "@rainbot/db";
+import { sharedBucketName } from "@rainbot/storage";
 import { requestWorldUpdateRetry } from "@rainbot/worker";
 import { requireAdmin, requireAdminPage } from "$lib/server/admin";
 import { describeAiBusy, describeAiOutages, describeAiSlow } from "$lib/server/ai-outages";
@@ -115,18 +116,23 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   );
   const services =
     outages.outages.length + outages.busy.length + outages.slow.length + (storage ? 1 : 0);
+  // Audio and artifacts in one bucket: a warning until the setting is changed,
+  // so it is never handled either. The badge counts it too.
+  const sharedBucket = sharedBucketName();
+  const standing = services + (sharedBucket ? 1 : 0);
   const open = problems.filter((problem) => !problem.handledAt);
   const handled = problems.filter((problem) => problem.handledAt);
   return {
     view,
     counts: {
-      open: open.length + services,
+      open: open.length + standing,
       handled: handled.length,
-      all: problems.length + services,
+      all: problems.length + standing,
     },
     problems: view === "open" ? open : view === "handled" ? handled : problems,
     outages: view === "handled" ? NO_OUTAGES : outages,
     storage: view === "handled" ? null : storage,
+    sharedBucket: view === "handled" ? null : sharedBucket,
     recordingStallMinutes: recordingStallMs() / 60_000,
   };
 };

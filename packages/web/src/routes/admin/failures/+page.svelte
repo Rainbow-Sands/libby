@@ -105,6 +105,25 @@
     <p class="form-error" role="alert">{form.message}</p>
   {/if}
 
+  {#if data.sharedBucket}
+    <section class="outages problem kind-outage" aria-labelledby="shared-bucket-heading">
+      <h2 id="shared-bucket-heading">One bucket for everything</h2>
+      <p class="reason">
+        Libby keeps recordings and transcripts in the same bucket, "{data.sharedBucket}". A rule
+        there that deletes old files would delete transcripts, session notes, world pictures and
+        voice samples too, and Libby can't bring them back.
+      </p>
+      <ol class="steps">
+        <li>Remove any such rule now, or limit it to <code class="url">sessions/</code>, where the audio is.</li>
+        <li>Make a second bucket for the audio.</li>
+        <li>When nobody is recording, copy everything under <code class="url">sessions/</code> into it.</li>
+        <li>Set <code class="url">S3_BUCKET_AUDIO</code> to the new bucket and restart Libby's services. This warning goes away then, but steps 5 and 6 are still needed.</li>
+        <li>Copy <code class="url">sessions/</code> once more, for anything saved in between.</li>
+        <li>Check that the copy to the new bucket finished without errors, then delete <code class="url">sessions/</code> from the old one, and nothing else there. Libby no longer uses that copy, so she won't delete its audio when a session is deleted.</li>
+      </ol>
+    </section>
+  {/if}
+
   {#if data.storage}
     <section class="outages" aria-labelledby="storage-heading">
       <h2 id="storage-heading">Storage out of reach</h2>
@@ -305,8 +324,8 @@
     </section>
   {/if}
 
-  {#if data.problems.length === 0 && (data.storage || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
-    <!-- The storage, or the outage, busy or slow service above, is everything that needs a look. -->
+  {#if data.problems.length === 0 && (data.sharedBucket || data.storage || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
+    <!-- The warning, the storage, or the outage, busy or slow service above, is everything that needs a look. -->
   {:else if data.problems.length === 0}
     <p class="empty">
       {data.view === "handled"
@@ -497,6 +516,12 @@
   .next-check {
     margin: 0.4rem 0 0;
     font-size: 0.9rem;
+  }
+  .steps {
+    margin: 0.55rem 0 0;
+    padding-left: 1.4rem;
+    display: grid;
+    gap: 0.3rem;
   }
   .held-heading {
     margin-top: 1rem;

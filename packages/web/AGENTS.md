@@ -202,6 +202,10 @@ for workspace-wide conventions.
   A session held for one object, while the storage answers otherwise (`cause:
 "storage-object"`), is a "Waiting on storage" entry of its own
   (`storage-hold`), with no action. Both clear themselves.
+  When audio and artifacts share one bucket (`sharedBucketName` in
+  `@rainbot/storage`), a warning with the steps to separate them comes first.
+  The badge counts it (added in the root layout), and it stays, without "Mark
+  handled", until the setting is changed.
   A world update still pending with no world job left to wake it
   (`listStuckWorldUpdates`) is "World update stuck", with "Restart this
   step" (`restartStuckWorld`, calling `restartStuckWorldUpdate`, which says

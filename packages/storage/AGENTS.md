@@ -21,6 +21,11 @@ Shared S3-compatible object storage and durable artifact loading. See the root
   empty object or a few bytes would not do: SeaweedFS answers for those without
   its volume server, or with a full disk. The worker's `storage-outage.ts` uses
   both.
+- `shared-bucket.ts` says whether audio and artifacts share one bucket, which each
+  service logs at startup and `/admin/failures` warns about. It never stops a
+  service: that would stop recordings. Keep all audio, and only audio, under the
+  top-level `sessions/` prefix, and everything else under `campaigns/`: the
+  warning tells admins that a rule for `sessions/` deletes only audio.
 - `artifacts.ts` owns checksum verification and typed transcript/detailed-record
   loading.
 - Keep storage independent of worker and web internals. Artifact types and
