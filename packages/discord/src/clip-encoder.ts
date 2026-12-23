@@ -9,6 +9,10 @@ export type ClipEncoder = ChildProcessByStdio<Writable, null, Readable>;
 // Encode raw s16le PCM from stdin into an ogg/opus file. ffmpeg's stderr is
 // always drained: a pipe nobody reads fills up on a long clip, and ffmpeg then
 // blocks writing to it, stops reading stdin and never exits.
+//
+// Each Ogg page (about a second of audio) is written to disk as it is made.
+// ffmpeg otherwise holds 256 KB, over half a minute of speech, so a crash left
+// most clips in progress with an empty file for recovery to save.
 export function spawnClipEncoder(outputPath: string, label: string): ClipEncoder {
   const ffmpegProcess = spawn(
     "ffmpeg",
@@ -29,6 +33,8 @@ export function spawnClipEncoder(outputPath: string, label: string): ClipEncoder
       "libopus",
       "-b:a",
       "64k",
+      "-flush_packets",
+      "1",
       outputPath,
     ],
     { stdio: ["pipe", "ignore", "pipe"] },
