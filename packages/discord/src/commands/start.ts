@@ -27,7 +27,8 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { recordingsDir } from "../recordings-dir.ts";
 
-const ALREADY_RECORDING_REPLY = "A recording is already in progress. Use `/stop` to stop it first.";
+const ALREADY_RECORDING_REPLY =
+  "A recording has already started in this server. To record something else, use `/stop` first.";
 
 // Names the session's directory too, so two at the same moment must differ.
 let lastSessionId = 0;

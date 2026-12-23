@@ -238,7 +238,7 @@ describe("/start validation", () => {
     await start.handler(interaction as never);
 
     expect(interaction.editReply).toHaveBeenCalledWith(
-      "A recording is already in progress. Use `/stop` to stop it first.",
+      "A recording has already started in this server. To record something else, use `/stop` first.",
     );
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });

@@ -95,7 +95,8 @@ const GUILD = "guild-1";
 const NOTHING = "No recording is currently in progress.";
 const UNSURE =
   "Libby isn't recording right now. She can't check yet whether an earlier recording is still open, but will keep trying. If she starts recording again, use `/stop` again.";
-const ALREADY = "A recording is already in progress. Use `/stop` to stop it first.";
+const ALREADY =
+  "A recording has already started in this server. To record something else, use `/stop` first.";
 
 function interaction(commandName: string) {
   return {
