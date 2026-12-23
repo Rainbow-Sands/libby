@@ -5,6 +5,10 @@ import * as schema from "./schema.ts";
 type DB = PostgresJsDatabase<typeof schema>;
 export type DatabaseTransaction = Parameters<Parameters<DB["transaction"]>[0]>[0];
 
+// Every client's. `infer` types a Date, boolean or array parameter from its
+// JavaScript value, as postgres.js 3 did and the queries here were written for.
+const OPTIONS = { infer: true };
+
 let instance: DB | null = null;
 let client: postgres.Sql | null = null;
 
@@ -16,7 +20,7 @@ function databaseUrl(): string {
 
 function getDb(): DB {
   if (!instance) {
-    client = postgres(databaseUrl());
+    client = postgres(databaseUrl(), OPTIONS);
     instance = drizzle(client, { schema });
   }
   return instance;
@@ -46,6 +50,7 @@ export class TimeLimitedDb {
     const { timeoutMs, connections } = this.options;
     if (!this.open) {
       const newClient = postgres(databaseUrl(), {
+        ...OPTIONS,
         max: connections,
         connect_timeout: Math.ceil(timeoutMs / 1000),
         idle_timeout: 60,
