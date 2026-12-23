@@ -146,5 +146,10 @@ All optional; blank uses the default.
 | `AI_DIARIZATION_TIMEOUT_SECONDS`   | worker       | `14400`           | The same for speaker detection (at most `28800`)                                     |
 | `AI_CHAT_TIMEOUT_SECONDS`          | web, discord | `300`             | The same for Ask Libby                                                               |
 
+Keep the clocks of the machines running the web app and the bot in sync (NTP).
+When an admin stops a recording the bot lost, the web app notes the time, and
+the bot drops what it recorded later by its own clock. A few seconds of
+difference keep or drop that much audio around the stop.
+
 What Libby does when these run out is described in
 [AI providers](ai-providers.md#when-a-provider-cant-do-the-work).

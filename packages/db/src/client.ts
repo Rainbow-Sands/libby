@@ -8,23 +8,91 @@ export type DatabaseTransaction = Parameters<Parameters<DB["transaction"]>[0]>[0
 let instance: DB | null = null;
 let client: postgres.Sql | null = null;
 
+function databaseUrl(): string {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("Missing required environment variable: DATABASE_URL");
+  return url;
+}
+
 function getDb(): DB {
   if (!instance) {
-    const url = process.env.DATABASE_URL;
-    if (!url) throw new Error("Missing required environment variable: DATABASE_URL");
-    client = postgres(url);
+    client = postgres(databaseUrl());
     instance = drizzle(client, { schema });
   }
   return instance;
 }
 
-// Closes the client's connections, for tests that drop their database. The
+export interface TimeLimitedDbOptions {
+  timeoutMs: number;
+  connections: number;
+}
+
+// Runs work on a few connections of its own, and closes them when some work
+// takes too long, so queries on a connection that hangs can be tried again
+// without piling up. The client has no such limit itself, and its cancel()
+// asks the server, which a dead connection never reaches. Work sharing the
+// closed connections fails too, so all of it must be safe to repeat: it may
+// have committed.
+export class TimeLimitedDb {
+  private open: { client: postgres.Sql; db: DB } | null = null;
+  private readonly options: TimeLimitedDbOptions;
+
+  constructor(options: TimeLimitedDbOptions) {
+    this.options = options;
+    timeLimited.add(this);
+  }
+
+  async run<T>(work: (db: DB) => Promise<T>): Promise<T> {
+    const { timeoutMs, connections } = this.options;
+    if (!this.open) {
+      const newClient = postgres(databaseUrl(), {
+        max: connections,
+        connect_timeout: Math.ceil(timeoutMs / 1000),
+        idle_timeout: 60,
+      });
+      this.open = { client: newClient, db: drizzle(newClient, { schema }) };
+    }
+    const used = this.open;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        if (this.open === used) this.open = null;
+        void used.client.end({ timeout: 0 }).catch(() => undefined);
+        reject(new Error(`the database did not answer within ${timeoutMs}ms`));
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([work(used.db), timedOut]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async close(): Promise<void> {
+    const { open } = this;
+    this.open = null;
+    await open?.client.end();
+  }
+}
+
+const timeLimited = new Set<TimeLimitedDb>();
+
+// Whether Postgres refused the values it was given (SQLSTATE classes 22 and
+// 23), as opposed to being unreachable or busy: trying again won't help.
+export function isDataError(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (cause instanceof postgres.PostgresError) return /^2[23]/.test(cause.code);
+  }
+  return false;
+}
+
+// Closes the clients' connections, for tests that drop their database. The
 // next query opens a new client.
 export async function closeDb(): Promise<void> {
   const open = client;
   instance = null;
   client = null;
-  await open?.end();
+  await Promise.all([open?.end(), ...[...timeLimited].map((limited) => limited.close())]);
 }
 
 // Lazy proxy: importing this module never reads DATABASE_URL or opens a
