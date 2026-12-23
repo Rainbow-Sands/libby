@@ -422,6 +422,17 @@ the shutdown are suspended too, and a `/stop` during it marks the session
 closing so recovery finishes it instead of resuming it. A session already
 being ended is waited for as well (`getEndings`).
 
+When Discord closes the gateway connection with a code discord.js doesn't reconnect
+after (4004, 4010 to 4014, such as an intent switched off or a new token), the bot
+would stay up without hearing or recording anyone. `watchGatewayGone` (`gateway.ts`)
+then logs why and shuts down the same way, but exits with 1, so that Docker restarts
+it and recovery resumes the sessions. It has to hear of it before discord.js destroys
+the voice connections, which would end them. It does the same when Discord answers
+heartbeats but not the request to resume the session, for 2 minutes without any
+event (`RESUME_LIMIT_MS`): discord.js waits for that without a limit, and has no public way to
+connect anew. The next process logs in anew instead of resuming. Any other loss of the
+connection is one discord.js recovers from, and never exits the process.
+
 On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. It rejoins the channel the bot was last in (a move is saved

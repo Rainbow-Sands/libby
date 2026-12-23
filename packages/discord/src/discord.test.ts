@@ -11,6 +11,7 @@ const discord = vi.hoisted(() => ({
 vi.mock("discord.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("discord.js")>()),
   Client: class extends EventEmitter {
+    ws = { shards: new Map() };
     intents: number[];
     constructor({ intents }: { intents: number[] }) {
       super();
@@ -54,6 +55,9 @@ vi.mock("./commands/stop-button.ts", () => ({ stopButton: vi.fn() }));
 
 const { keepRegisteringCommands, startBot } = await import("./discord.ts");
 
+const onGone = vi.fn();
+const gone = { onGone, signal: new AbortController().signal };
+
 beforeEach(() => {
   vi.resetAllMocks();
   discord.clients.length = 0;
@@ -70,7 +74,7 @@ const asked = () => {
 
 describe("logging in", () => {
   it("comes with Ask Libby when all is set up", async () => {
-    await startBot();
+    await startBot(gone);
     expect(discord.clients).toHaveLength(1);
     expect(discord.clients[0]!.intents).toContain(GatewayIntentBits.MessageContent);
     expect(asked()).toEqual([{ id: "message" }, { closed: false }]);
@@ -83,7 +87,7 @@ describe("logging in", () => {
         throw new Error("Used disallowed intents");
       }
     });
-    const { bot } = await startBot();
+    const { bot } = await startBot(gone);
     expect(bot).toBe(discord.clients[1]);
     expect(discord.clients[1]!.intents).toEqual([
       GatewayIntentBits.Guilds,
@@ -95,14 +99,38 @@ describe("logging in", () => {
 
   it("comes without it when its settings are bad", async () => {
     env.ASK_LIBBY_WORKS = false;
-    await startBot();
+    await startBot(gone);
     expect(asked()).toEqual([{ id: "message" }, { closed: true }]);
   });
 
   it("fails with any other error, for the restart to try again", async () => {
     discord.login.mockRejectedValue(new Error("An invalid token was provided."));
-    await expect(startBot()).rejects.toThrow("invalid token");
+    await expect(startBot(gone)).rejects.toThrow("invalid token");
     expect(discord.clients).toHaveLength(1);
+  });
+});
+
+describe("a connection that Discord closed for good", () => {
+  const close = (client: number, code: number) =>
+    discord.clients[client]!.emit("shardDisconnect", { code }, 0);
+
+  it("is told once she was logged in, with the reason", async () => {
+    await startBot(gone);
+    close(0, 4014);
+    expect(onGone).toHaveBeenCalledExactlyOnceWith(
+      "Discord closed the connection for good (code 4014, DisallowedIntents). An intent was switched off in the developer portal (Bot › Privileged Gateway Intents).",
+    );
+  });
+
+  it("isn't when she comes back without the intent it was refused for", async () => {
+    discord.login.mockImplementationOnce(async () => {
+      close(0, 4014);
+      throw new Error("Used disallowed intents");
+    });
+    await startBot(gone);
+    expect(onGone).not.toHaveBeenCalled();
+    close(1, 4004);
+    expect(onGone).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("DISCORD_TOKEN"));
   });
 });
 
