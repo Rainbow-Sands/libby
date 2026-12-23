@@ -25,6 +25,7 @@
   import SessionRecap from "$lib/components/SessionRecap.svelte";
   import SessionLedger from "$lib/components/SessionLedger.svelte";
   import WorldChanges from "$lib/components/WorldChanges.svelte";
+  import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
   import { partialTranscriptNote } from "$lib/transcript-gaps";
   import LocalTime from "$lib/components/LocalTime.svelte";
@@ -711,6 +712,10 @@
         <strong>Partial transcript.</strong>
         {partialTranscriptNote(data.transcriptGaps)}
       </p>
+    {/if}
+
+    {#if data.session.worldLeftOut > 0}
+      <p class="partial" role="note"><WorldKeepsVoice voices={data.session.worldLeftOut} /></p>
     {/if}
 
     <nav class="tabs" aria-label="Session views">

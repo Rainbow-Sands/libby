@@ -54,6 +54,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     sessionId: params.sessionId,
     status: speakers.status,
     confirmed: speakers.confirmedAt !== null,
+    inWorld: speakers.inWorld,
     waits,
     speakers: speakers.speakers.map(({ embedding, ...speaker }) => {
       // Remembered voices only prefill a speaker nobody has named yet.

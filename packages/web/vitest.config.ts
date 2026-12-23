@@ -33,6 +33,7 @@ export default defineConfig({
           alias: {
             ...shared.resolve.alias,
             // Components read the page from `$app/state`; tests set it.
+            "$app/forms": fileURLToPath(new URL("./src/test/app-forms.ts", import.meta.url)),
             "$app/state": fileURLToPath(new URL("./src/test/app-state.svelte.ts", import.meta.url)),
           },
           conditions: ["browser"],

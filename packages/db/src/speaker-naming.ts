@@ -149,6 +149,26 @@ export function ledgerLeftOutSql(): SQL<number> {
   return leftOutSince(SESSIONS, ledgerNaming(SESSIONS));
 }
 
+// The voices left out since the notes the world has of the session in scope as
+// sessions were written: the last ones a run had finished when its world update
+// was applied (recordWorldUpdate takes no older ones). 0 while the world doesn't
+// have it.
+export function worldLeftOutSql(): SQL<number> {
+  return leftOutSince(
+    SESSIONS,
+    sql`(
+      select coalesce("writer"."ledger_naming", "writer"."recap_naming")
+      from "world_updates" "applied"
+      join "session_artifacts" "notes" on "notes"."session_id" = "applied"."session_id"
+        and "notes"."kind" = 'session_ledger'
+      join "processing_runs" "writer" on "writer"."id" = "notes"."generated_by_run_id"
+        and "writer"."status" = 'done' and "writer"."finished_at" <= "applied"."updated_at"
+      where "applied"."session_id" = "sessions"."id" and "applied"."status" = 'done'
+      order by "writer"."finished_at" desc limit 1
+    )`,
+  );
+}
+
 // Whether a voice that is in the game, and was when the recap was written, has
 // another name now.
 export function recapRenamedSql(): SQL<boolean> {

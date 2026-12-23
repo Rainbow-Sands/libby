@@ -35,6 +35,7 @@ import {
   recapLeftOutSql,
   recapNamesBehindSql,
   recapRenamedSql,
+  worldLeftOutSql,
 } from "./speaker-naming.ts";
 import { stallSql, withStalls } from "./stuck-run-check.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
@@ -390,6 +391,8 @@ export interface SessionDetail {
   // notes, were written, and whether another voice's name changed as well.
   recapLeftOut: number;
   recordLeftOut: number;
+  // The same since the notes the world has of it; 0 when it has none.
+  worldLeftOut: number;
   recapRenamed: boolean;
   // Either may hold what a left out voice said, so only this session's own
   // page shows them (notesHoldLeftOutSql).
@@ -562,6 +565,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recapNamesBehind: recapNamesBehindSql(),
         recapLeftOut: recapLeftOutSql(),
         recordLeftOut: ledgerLeftOutSql(),
+        worldLeftOut: worldLeftOutSql(),
         recapRenamed: recapRenamedSql(),
         notesWithheld: notesHoldLeftOutSql(),
         nothingToRecap: nothingToRecapSql(),

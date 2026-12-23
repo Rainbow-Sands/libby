@@ -18,6 +18,7 @@ import { countOpenSessionProblems, listSessionProblems } from "./session-problem
 import type { SessionRecap } from "./session-notes.ts";
 import {
   getLeftOutClips,
+  getSessionSpeakers,
   saveSpeakerAssignments,
   useNewNames,
   type SpeakerChoice,
@@ -560,6 +561,57 @@ describe("the world and a voice left out since the notes were written", () => {
     write();
     await Promise.all([taking, saving]);
     expect((await session(sessionId)).activeRunId).toBeTruthy();
+  });
+});
+
+const keptByWorld = async (sessionId: string) => (await getSessionDetail(sessionId))!.worldLeftOut;
+
+describe("a voice left out after the world had the session", () => {
+  it("is known from the notes the world has, whatever is written later", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    expect((await getSessionSpeakers(sessionId))!.inWorld).toBe(false);
+    await record(campaignId, sessionId, update([]), noRecap);
+    expect((await getSessionSpeakers(sessionId))!.inWorld).toBe(true);
+    // speaker:3 was left out before.
+    expect(await keptByWorld(sessionId)).toBe(0);
+
+    const rewrite = (await save(sessionId, WITHOUT_MAE))!;
+    expect(await keptByWorld(sessionId)).toBe(1);
+    await aggregate(rewrite);
+    await writeUp(rewrite, "without Mae");
+    // The new recap and notes are clean; the world pages aren't.
+    expect(await leftOut(sessionId)).toEqual(NOBODY);
+    expect(await keptByWorld(sessionId)).toBe(1);
+
+    await failedRewrite(sessionId, EVERYONE_OUT);
+    expect(await keptByWorld(sessionId)).toBe(2);
+    await save(sessionId, NAMES);
+    expect(await keptByWorld(sessionId)).toBe(0);
+  });
+
+  it("is nobody when the world took the session without it, or doesn't have it", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    const rewrite = (await save(sessionId, WITHOUT_MAE))!;
+    expect(await keptByWorld(sessionId)).toBe(0);
+    await aggregate(rewrite);
+    await writeUp(rewrite, "without Mae");
+    await setRecap(sessionId, "without Mae");
+    await record(campaignId, sessionId, update([]), noRecap);
+    expect(await keptByWorld(sessionId)).toBe(0);
+
+    const skipped = await finishedRoom();
+    await failedRewrite(skipped.sessionId);
+    await markWorldUpdateSkipped(skipped.campaignId, skipped.sessionId);
+    expect(await keptByWorld(skipped.sessionId)).toBe(0);
+    expect((await getSessionSpeakers(skipped.sessionId))!.inWorld).toBe(false);
+  });
+
+  it("is nobody when the names it was written with aren't known", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    await record(campaignId, sessionId, update([]), noRecap);
+    await failedRewrite(sessionId);
+    await db.delete(sessionNamings);
+    expect(await keptByWorld(sessionId)).toBe(0);
   });
 });
 

@@ -107,6 +107,7 @@ beforeEach(() => {
     sessionId: SESSION,
     status: "transcribing",
     confirmedAt: null,
+    inWorld: false,
     speakers: [speaker("speaker:1", 1, [0, 1, 0]), speaker("speaker:2", 2, [1, 0, 0])],
   };
 });

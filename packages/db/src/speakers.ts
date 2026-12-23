@@ -317,6 +317,8 @@ export interface SessionSpeakers {
   sessionId: string;
   status: string;
   confirmedAt: Date | null;
+  // Whether the world has the session: what a voice said may be in its pages.
+  inWorld: boolean;
   speakers: SessionSpeaker[];
 }
 
@@ -326,6 +328,10 @@ export async function getSessionSpeakers(sessionId: string): Promise<SessionSpea
       status: sessions.status,
       source: sessions.source,
       confirmedAt: sessions.speakersConfirmedAt,
+      inWorld: sql<boolean>`exists (
+        select 1 from "world_updates" "applied"
+        where "applied"."session_id" = "sessions"."id" and "applied"."status" = 'done'
+      )`,
     })
     .from(sessions)
     .where(eq(sessions.id, sessionId));
@@ -357,6 +363,7 @@ export async function getSessionSpeakers(sessionId: string): Promise<SessionSpea
     sessionId,
     status: session.status,
     confirmedAt: session.confirmedAt,
+    inWorld: session.inWorld,
     speakers: rows.map((row) => ({
       label: row.label,
       position: row.position,

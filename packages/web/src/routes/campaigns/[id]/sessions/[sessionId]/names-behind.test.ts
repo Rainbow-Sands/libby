@@ -33,6 +33,7 @@ function body(session: Record<string, unknown>, data: Record<string, unknown> = 
           recapNamesBehind: true,
           recapLeftOut: 0,
           recordLeftOut: 0,
+          worldLeftOut: 0,
           recapRenamed: false,
           ...session,
         },
@@ -67,6 +68,19 @@ it("doesn't join the note site admins get about the failed rewrite", () => {
   const html = body({}, { failedRegeneration: { kind: "retranscription" } });
   expect(html).toContain("Libby couldn't finish re-transcribing this session");
   expect(html).not.toContain(RECAP_NAMES_BEHIND_NOTE);
+});
+
+it("says that the world keeps what a voice left out since said, only while it does", () => {
+  const plain = (worldLeftOut: number) => body({ worldLeftOut }).replace(/<[^>]+>/g, "");
+  expect(plain(0)).not.toContain("stays on the world pages");
+  expect(plain(1)).toContain(
+    "Libby had already added this session to the world when a voice was left out in Who's who. " +
+      "Anything she used from it stays on the world pages. You can ask her to correct a page, " +
+      "but epic moments and later recaps may still include it.",
+  );
+  expect(plain(2)).toContain(
+    "when some voices were left out in Who's who. Anything she used from them stays",
+  );
 });
 
 it("offers no new recap for a transcript without lines", () => {
