@@ -58,6 +58,7 @@ export {
   type AdminRoleAction,
   type AdminRoleSource,
   type AudioStatus,
+  type CampaignBillingWork,
   type CampaignAccessRole,
   type CampaignMemberRole,
   type RecordingControl,
@@ -164,6 +165,13 @@ export {
   type SubscriptionSnapshot,
   type TrialState,
 } from "./billing.ts";
+export {
+  claimInference,
+  parkCampaignWork,
+  parkRun,
+  parkSegment,
+  releaseBillingWaits,
+} from "./billing-waits.ts";
 export {
   getCampaignName,
   getCampaignSessionStats,
@@ -545,6 +553,8 @@ export {
   aiHeldJob,
   isAiBusyWait,
   isAiOutageWait,
+  isBillingWait,
+  type SessionWaitReason,
   type AiBusyWaitReason,
   type AiHeldJob,
   type AiJob,

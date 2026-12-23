@@ -20,6 +20,7 @@ const SESSION = "55555555-5555-4555-8555-555555555555";
 
 const session = vi.hoisted(() => ({ current: null as SessionDetail | null }));
 
+vi.mock("$lib/server/billing", () => ({ billing: { sponsorshipsEnabled: true } }));
 vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
   const { accessQueries } = await import("../../../../../test/campaign-access.ts");

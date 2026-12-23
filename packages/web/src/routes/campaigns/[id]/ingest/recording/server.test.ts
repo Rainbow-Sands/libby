@@ -99,16 +99,12 @@ describe("POST ingest/recording", () => {
     expect(storage.uploadStream).not.toHaveBeenCalled();
   });
 
-  it("refuses while the campaign is paused, before saving anything", async () => {
-    const state = await db.getCampaignDmState(CAMPAIGN);
-    vi.mocked(db.getCampaignDmState).mockResolvedValueOnce({
-      ...state,
-      canRun: false,
-      pausedFor: { reason: "subscription_ended", action: "renew" },
-    });
-    expect(await upload(PLAYER)).toMatchObject({ kind: "error", status: 403 });
-    expect(storage.uploadStream).not.toHaveBeenCalled();
-    expect(db.createRoomRecordingSession).not.toHaveBeenCalled();
+  it("takes an upload whatever billing says, without asking", async () => {
+    vi.mocked(db.getCampaignDmState).mockRejectedValue(new Error("db down"));
+    expect(await upload(PLAYER)).toMatchObject({ kind: "ok" });
+    expect(storage.uploadStream).toHaveBeenCalledOnce();
+    expect(db.createRoomRecordingSession).toHaveBeenCalledOnce();
+    expect(db.getCampaignDmState).not.toHaveBeenCalled();
   });
 
   it("needs a login", async () => {

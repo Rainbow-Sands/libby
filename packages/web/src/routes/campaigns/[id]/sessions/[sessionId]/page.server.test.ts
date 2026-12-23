@@ -4,6 +4,7 @@ const db = vi.hoisted(() => ({
   countFailedTranscriptions: vi.fn(),
   countSessionWorldChanges: vi.fn(),
   getCampaignAccess: vi.fn(),
+  getCampaignDmState: vi.fn(),
   getCampaignMeta: vi.fn(),
   canFinishWithGaps: vi.fn(),
   getTranscriptGapSummary: vi.fn(),
@@ -22,6 +23,7 @@ const worker = vi.hoisted(() => ({
   requestTranscriptRegeneration: vi.fn(),
 }));
 
+vi.mock("$lib/server/billing", () => ({ billing: { sponsorshipsEnabled: true } }));
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("@rainbot/storage", () => ({
@@ -146,6 +148,44 @@ describe.each([
     expect(result.data.message).toMatch(/^Libby never cut some players' recordings/);
     expect(db.hasUnsplitTracks).toHaveBeenCalledWith(SESSION);
     expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("where to end a wait for billing", () => {
+  const paused = {
+    dm: { id: DM, username: "Morgan" },
+    trial: { limit: 0, used: 0, remaining: 0 },
+    onTrial: false,
+    canRun: false,
+    pausedFor: { reason: "subscription_ended", action: "renew" },
+  };
+  const linkFor = async (userId: string) =>
+    ((await load(event(userId))) as { billingLink: unknown }).billingLink;
+
+  beforeEach(async () => {
+    const session = await db.getSessionDetail(SESSION);
+    db.getSessionDetail.mockResolvedValue({
+      ...session,
+      status: "transcribing",
+      waitingFor: "billing",
+    });
+    db.getCampaignDmState.mockResolvedValue(paused);
+  });
+
+  it("is Renew for the DM and a sponsorship for a player", async () => {
+    expect(await linkFor(DM)).toEqual({ href: "/run-a-game", label: "Renew" });
+    expect(await linkFor(PLAYER)).toEqual({
+      href: `/campaigns/${CAMPAIGN}/sponsor`,
+      label: "Sponsor Morgan's table",
+    });
+  });
+
+  it("is nothing while billing is active, or can't be read", async () => {
+    db.getCampaignDmState.mockResolvedValue({ ...paused, canRun: true, pausedFor: null });
+    expect(await linkFor(DM)).toBeNull();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.getCampaignDmState.mockRejectedValue(new Error("db down"));
+    expect(await linkFor(DM)).toBeNull();
   });
 });
 

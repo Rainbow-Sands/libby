@@ -459,8 +459,9 @@ export async function deleteSession(
         ),
         link_runs as (delete from world_recap_link_runs where session_id = ${sessionId}),
         updates as (delete from world_updates where session_id = ${sessionId}),
-        -- A deleted session keeps its trial slot used (a failed one never
-        -- used one): the campaign's DM is charged it once the row is gone.
+        -- A deleted session keeps its trial slot used (a failed one, or one
+        -- Libby never ran AI on, never used one): the campaign's DM is
+        -- charged it once the row is gone.
         -- With billing off there is no trial, so nothing is counted.
         trial as (
           update users set dm_trial_sessions_deleted = dm_trial_sessions_deleted + 1
@@ -471,6 +472,7 @@ export async function deleteSession(
           and exists (
             select 1 from sessions
             where id = ${sessionId} and campaign_id = ${campaignId} and status <> 'failed'
+              and billing_basis is not null
           )
         ),
         removed as (delete from sessions where id = ${sessionId} and campaign_id = ${campaignId})

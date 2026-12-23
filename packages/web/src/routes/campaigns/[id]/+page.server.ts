@@ -96,7 +96,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   return {
     campaign,
     failures,
-    canIngest: access.isMember && dmState.canRun,
+    canIngest: access.isMember,
     standing: campaignStanding(dmState, { userId: locals.user.id, isMember: access.isMember }),
     canManage,
     // The DM's get-started steps, until the campaign is linked and recorded.

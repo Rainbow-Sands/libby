@@ -184,6 +184,7 @@ export async function completeSpeakerDetection(
         waitingFor: null,
         waitingSince: null,
         waitingReasonSince: null,
+        billingWaitingSince: null,
         error: null,
         updatedAt: new Date(),
       })

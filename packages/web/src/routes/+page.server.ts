@@ -27,10 +27,12 @@ export const load: PageServerLoad = async ({ locals }) => {
   ]);
   const hasDmAccess = account?.hasDmAccess ?? false;
   const refusal = account && campaignRefusal(account);
-  const canCreate = !!account && !refusal;
+  // With billing on anyone may: without a subscription only the recaps wait.
+  const canCreate = billingEnabled || (!!account && !refusal);
   // Someone in a single campaign has nothing to choose between, unless they
-  // can start another one from here.
-  if (campaigns.length === 1 && !canCreate) throw redirect(303, `/campaigns/${campaigns[0].id}`);
+  // would start another one from here.
+  if (campaigns.length === 1 && (!account || refusal))
+    throw redirect(303, `/campaigns/${campaigns[0].id}`);
   return {
     billingEnabled,
     canCreate,

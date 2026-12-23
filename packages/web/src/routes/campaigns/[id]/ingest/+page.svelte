@@ -160,12 +160,12 @@
 
 <div class="panel">
   <h1>Upload a session</h1>
-  {#if data.paused}
-    <p class="error" role="alert">
-      Libby has paused new sessions for this campaign until its DM's table is open again. Everything
-      already here stays on the shelf, and uploads open again the moment it does.
+  {#if data.waits}
+    <p class="trial" role="note">
+      Upload as usual and Libby will keep the recording safe. She'll write it up once a subscription is
+      active for this campaign.
     </p>
-  {:else}
+  {/if}
   {#if data.trialRemaining !== null}
     <p class="trial">
       This upload counts as one of the DM's free trial sessions: {data.trialRemaining} left.
@@ -247,7 +247,7 @@
       <UploadProgress {progress} saving="Saving the recording…" />
     {/if}
     <button type="submit" class="btn" disabled={!recording || progress !== null}
-      >Upload and transcribe</button
+      >{data.waits ? "Upload" : "Upload and transcribe"}</button
     >
   </form>
   {:else}
@@ -305,7 +305,6 @@
       <button type="submit" disabled={progress !== null}>Start ingestion</button>
     </div>
   </form>
-  {/if}
   {/if}
 </div>
 

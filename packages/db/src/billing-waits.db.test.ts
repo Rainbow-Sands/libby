@@ -1,0 +1,409 @@
+import { eq, inArray, sql } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { applySubscriptionSnapshot, getDmAccount, setBillingCustomer } from "./billing.ts";
+import {
+  claimInference,
+  parkCampaignWork,
+  parkRun,
+  parkSegment,
+  releaseBillingWaits,
+  releaseRun,
+} from "./billing-waits.ts";
+import { db } from "./client.ts";
+import { grantDmCredit, revokeDmCredit, setDmFreeAccess } from "./dm-access.ts";
+import type { ProcessingRunStatus } from "./domain.ts";
+import { JOB_QUEUES } from "./jobs.ts";
+import { reconcilePendingJobs } from "./processing-runs.ts";
+import { getSessionDetail } from "./queries.ts";
+import { beginClosingSession, finishClosingSession } from "./recording.ts";
+import {
+  campaignBillingWaits,
+  campaignMembers,
+  processingRuns,
+  sessionSegments,
+  sessions,
+  users,
+} from "./schema.ts";
+import { countOpenSessionProblems, listAiSettingsWaits, listSessionProblems } from "./index.ts";
+import {
+  jobs,
+  recordClip,
+  run,
+  segment,
+  session,
+  startRecording,
+  type RecordingFixture,
+} from "./testing/fixtures.ts";
+
+// AI work waiting for a DM's billing, against a real Postgres
+// (`pnpm test:db`): what parks, what starts it again, in which order, and
+// that it is never lost, charged twice or called stuck.
+
+const DM = "100000000000000001";
+const ADMIN = "100000000000000003";
+const DAY = 86_400_000;
+
+beforeEach(async () => {
+  process.env.PADDLE_PRICE_ID = "pri_test";
+  delete process.env.DM_TRIAL_SESSIONS;
+  await db.insert(users).values([
+    { id: DM, username: "morgan" },
+    { id: ADMIN, username: "ada", isAdmin: true },
+  ]);
+});
+
+afterEach(() => {
+  delete process.env.PADDLE_PRICE_ID;
+  delete process.env.DM_TRIAL_SESSIONS;
+});
+
+async function subscribe(status: "active" | "canceled" = "active") {
+  await setBillingCustomer(DM, "cus_1");
+  await applySubscriptionSnapshot("cus_1", {
+    subscriptionId: "sub_1",
+    status,
+    renewsAt: new Date(Date.now() + 30 * DAY),
+    cancelsAtPeriodEnd: false,
+    fetchedAt: new Date(),
+  });
+}
+
+async function recording(campaignId?: string, daysAgo = 0): Promise<RecordingFixture> {
+  const made = await startRecording();
+  if (campaignId) {
+    await db.update(sessions).set({ campaignId }).where(eq(sessions.id, made.sessionId));
+  } else {
+    await db
+      .insert(campaignMembers)
+      .values({ campaignId: made.campaignId, userId: DM, role: "dm" });
+  }
+  await db
+    .update(sessions)
+    .set({ startedAt: new Date(Date.now() - daysAgo * DAY) })
+    .where(eq(sessions.id, made.sessionId));
+  return { ...made, campaignId: campaignId ?? made.campaignId };
+}
+
+// What the worker does with a clip's job: asks, and parks it when told no.
+async function workClip(made: RecordingFixture, segmentId: string): Promise<boolean> {
+  if (await claimInference(made.sessionId)) return true;
+  const clip = await segment(made.sessionId, segmentId);
+  await parkSegment(clip!.transcriptionJobId!, made.runId, made.sessionId, segmentId);
+  return false;
+}
+
+// A session past recording, parked at a step.
+async function parkedAt(
+  status: ProcessingRunStatus,
+  campaignId?: string,
+  daysAgo = 0,
+): Promise<RecordingFixture> {
+  const made = await recording(campaignId, daysAgo);
+  await db.update(processingRuns).set({ status }).where(eq(processingRuns.id, made.runId));
+  await db
+    .update(sessions)
+    .set({ status: status === "recapping" ? "summarizing" : (status as "transcribing") })
+    .where(eq(sessions.id, made.sessionId));
+  await parkRun(made.runId, status);
+  return made;
+}
+
+const waiting = async (runId: string) => (await run(runId)).billingWaitingSince !== null;
+const advanceJobs = async (runId: string) =>
+  (await jobs(JOB_QUEUES.advanceProcessingRun)).filter((job) => job.data.runId === runId);
+const age = (runIds: string[], hours: number) =>
+  db
+    .update(processingRuns)
+    .set({ updatedAt: sql`(now() at time zone 'UTC') - make_interval(hours => ${hours})` })
+    .where(inArray(processingRuns.id, runIds));
+const finish = async (made: RecordingFixture, hoursAgo = 3) => {
+  const at = new Date(Date.now() - hoursAgo * 3_600_000);
+  await db
+    .update(processingRuns)
+    .set({ status: "done", updatedAt: at, finishedAt: at })
+    .where(eq(processingRuns.id, made.runId));
+  await db
+    .update(sessions)
+    .set({ status: "done", activeRunId: null })
+    .where(eq(sessions.id, made.sessionId));
+};
+
+describe("a recording without active billing", () => {
+  it.each(["never subscribed", "lapsed subscription", "spent credit", "used trial"])(
+    "is saved whole and waits: %s",
+    async (state) => {
+      if (state === "lapsed subscription") await subscribe("canceled");
+      if (state === "spent credit") {
+        await grantDmCredit({ userId: DM, actorUserId: ADMIN, months: 1, source: "admin" });
+        await revokeDmCredit(DM, ADMIN);
+      }
+      if (state === "used trial") {
+        process.env.DM_TRIAL_SESSIONS = "1";
+        expect(await claimInference((await recording()).sessionId)).toBe(true);
+      }
+      const made = await recording();
+      await recordClip(made, "a", 1);
+      expect(await workClip(made, "a")).toBe(false);
+      // Later clips are still taken while the session waits.
+      await recordClip(made, "b", 2);
+      expect(await workClip(made, "b")).toBe(false);
+      await beginClosingSession(made.sessionId, made.runId);
+      await finishClosingSession(made.sessionId, made.runId);
+
+      for (const id of ["a", "b"]) {
+        expect(await segment(made.sessionId, id)).toMatchObject({
+          audioStatus: "ready",
+          transcriptionStatus: "pending",
+          transcriptionJobId: null,
+        });
+      }
+      expect(await run(made.runId)).toMatchObject({ status: "transcribing", error: null });
+      expect(await waiting(made.runId)).toBe(true);
+      expect((await session(made.sessionId)).billingBasis).toBeNull();
+      expect((await getSessionDetail(made.sessionId))?.waitingFor).toBe("billing");
+    },
+  );
+
+  it.each(["subscription", "credit", "free access"])(
+    "is processed by itself once there is a %s",
+    async (kind) => {
+      const made = await recording();
+      await recordClip(made, "a", 1);
+      await workClip(made, "a");
+      await beginClosingSession(made.sessionId, made.runId);
+      await finishClosingSession(made.sessionId, made.runId);
+      const old = await jobs(JOB_QUEUES.transcribeSegment);
+
+      if (kind === "subscription") await subscribe();
+      if (kind === "credit") {
+        await grantDmCredit({ userId: DM, actorUserId: ADMIN, months: 1, source: "admin" });
+      }
+      if (kind === "free access") await setDmFreeAccess(DM, ADMIN, true);
+
+      expect(await waiting(made.runId)).toBe(false);
+      const clip = await segment(made.sessionId, "a");
+      expect(clip!.transcriptionJobId).not.toBeNull();
+      const queued = (await jobs(JOB_QUEUES.transcribeSegment)).filter(
+        (job) => !old.some(({ id }) => id === job.id),
+      );
+      expect(queued.map((job) => job.id)).toEqual([clip!.transcriptionJobId]);
+      expect((await session(made.sessionId)).billingBasis).toBe("access");
+    },
+  );
+
+  it("is left waiting by a release while billing is still inactive", async () => {
+    const made = await parkedAt("summarizing");
+    expect(await releaseBillingWaits()).toBe(0);
+    expect(await waiting(made.runId)).toBe(true);
+  });
+
+  it("runs once billing is turned off, or with nobody as DM", async () => {
+    const made = await parkedAt("summarizing");
+    delete process.env.PADDLE_PRICE_ID;
+    expect(await claimInference(made.sessionId)).toBe(true);
+    process.env.PADDLE_PRICE_ID = "pri_test";
+    expect(await claimInference(made.sessionId)).toBe(false);
+    await db.delete(campaignMembers).where(eq(campaignMembers.campaignId, made.campaignId));
+    expect(await claimInference(made.sessionId)).toBe(true);
+  });
+});
+
+describe("a lapse midway", () => {
+  it("holds the next step and resumes there", async () => {
+    await subscribe();
+    const made = await recording();
+    expect(await claimInference(made.sessionId)).toBe(true);
+    await db
+      .update(processingRuns)
+      .set({ status: "recapping" })
+      .where(eq(processingRuns.id, made.runId));
+    await subscribe("canceled");
+    expect(await claimInference(made.sessionId)).toBe(false);
+    await parkRun(made.runId, "recapping");
+    await subscribe();
+    expect(await run(made.runId)).toMatchObject({ status: "recapping", billingWaitingSince: null });
+    expect(await advanceJobs(made.runId)).toHaveLength(1);
+  });
+
+  it("while recording keeps the clips and starts them when billing is back", async () => {
+    await subscribe();
+    const made = await recording();
+    await recordClip(made, "a", 1);
+    expect(await workClip(made, "a")).toBe(true);
+    await subscribe("canceled");
+    await recordClip(made, "b", 2);
+    expect(await workClip(made, "b")).toBe(false);
+    expect(await run(made.runId)).toMatchObject({ status: "recording" });
+    await subscribe();
+    expect((await segment(made.sessionId, "b"))!.transcriptionJobId).not.toBeNull();
+    expect(await waiting(made.runId)).toBe(false);
+  });
+
+  it("never stops a session on a trial slot", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    const made = await recording();
+    expect(await claimInference(made.sessionId)).toBe(true);
+    expect(await claimInference(made.sessionId)).toBe(true);
+    expect((await getDmAccount(DM))?.trial).toMatchObject({ used: 1 });
+  });
+
+  it("starts the give-up clock of a later outage afresh", async () => {
+    const made = await recording();
+    await db
+      .update(processingRuns)
+      .set({
+        status: "summarizing",
+        waitingFor: "recaps_unreachable",
+        waitingSince: new Date(Date.now() - 6 * DAY),
+        waitingReasonSince: new Date(Date.now() - 6 * DAY),
+      } as never)
+      .where(eq(processingRuns.id, made.runId));
+    await parkRun(made.runId, "summarizing");
+    expect(await run(made.runId)).toMatchObject({ waitingFor: null, waitingSince: null });
+    await subscribe();
+    expect(await run(made.runId)).toMatchObject({ waitingFor: null, waitingSince: null });
+  });
+});
+
+describe("races", () => {
+  it("gives the last trial slot to one of many sessions", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    const made = [];
+    for (let i = 0; i < 6; i++) made.push(await recording());
+    const claims = await Promise.all(made.map((one) => claimInference(one.sessionId)));
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    expect((await getDmAccount(DM))?.trial).toMatchObject({ used: 1 });
+  });
+
+  it("starts a run once, however many releases run together", async () => {
+    const made = await parkedAt("summarizing");
+    await db.update(users).set({ dmFreeAccessSince: new Date() }).where(eq(users.id, DM));
+    const results = await Promise.all([
+      ...Array.from({ length: 5 }, () => releaseBillingWaits()),
+      ...Array.from({ length: 5 }, () => releaseBillingWaits({ dmUserId: DM })),
+      releaseRun(made.runId),
+    ]);
+    expect(results.filter((result) => result === true || result === 1)).toHaveLength(1);
+    expect(await advanceJobs(made.runId)).toHaveLength(1);
+  });
+
+  it("leaves no clip parked when billing starts while clips are parking", async () => {
+    const made = await recording();
+    const ids = Array.from({ length: 12 }, (_, i) => `clip-${i}`);
+    for (const [i, id] of ids.entries()) await recordClip(made, id, i);
+    await Promise.all([...ids.map((id) => workClip(made, id)), subscribe()]);
+    // Whatever parked after the activation's own release is the sweep's.
+    await releaseBillingWaits();
+    const parked = await db
+      .select({ id: sessionSegments.segmentId })
+      .from(sessionSegments)
+      .where(
+        sql`${sessionSegments.sessionId} = ${made.sessionId} and ${sessionSegments.transcriptionJobId} is null`,
+      );
+    expect(parked).toEqual([]);
+    expect(await waiting(made.runId)).toBe(false);
+  });
+});
+
+describe("the order", () => {
+  it("is oldest first, one at a time in a campaign, across campaigns at once", async () => {
+    const newest = await parkedAt("summarizing", undefined, 1);
+    const oldest = await parkedAt("summarizing", newest.campaignId, 9);
+    const middle = await parkedAt("summarizing", newest.campaignId, 5);
+    const other = await parkedAt("summarizing", undefined, 3);
+    await subscribe();
+    expect(await waiting(oldest.runId)).toBe(false);
+    expect(await waiting(other.runId)).toBe(false);
+    expect(await waiting(middle.runId)).toBe(true);
+    expect((await getSessionDetail(middle.sessionId))?.waitingFor).toBe("billing_queued");
+    // Not its turn, asked directly either.
+    expect(await claimInference(newest.sessionId, { inTurn: true })).toBe(false);
+
+    // The world gets a moment to take the one just finished.
+    await finish(oldest, 0);
+    await releaseBillingWaits();
+    expect(await waiting(middle.runId)).toBe(true);
+    await finish(oldest);
+    await releaseBillingWaits();
+    expect(await waiting(middle.runId)).toBe(false);
+    expect(await waiting(newest.runId)).toBe(true);
+    await finish(middle);
+    await releaseBillingWaits();
+    expect(await waiting(newest.runId)).toBe(false);
+  });
+
+  it("spends the trial slots there are on the oldest and leaves the rest", async () => {
+    const newer = await parkedAt("summarizing", undefined, 1);
+    const older = await parkedAt("summarizing", newer.campaignId, 2);
+    process.env.DM_TRIAL_SESSIONS = "1";
+    await releaseBillingWaits();
+    await finish(older);
+    await releaseBillingWaits();
+    expect((await session(older.sessionId)).billingBasis).toBe("trial");
+    expect(await waiting(newer.runId)).toBe(true);
+    expect((await getSessionDetail(newer.sessionId))?.waitingFor).toBe("billing");
+  });
+});
+
+// What the failures page and its badge make of everything.
+const listed = async () => ({
+  problems: (await listSessionProblems()).length,
+  waits: (await listAiSettingsWaits()).length,
+  badge: await countOpenSessionProblems(),
+});
+
+describe("a waiting session", () => {
+  it("is no problem however long it waits", async () => {
+    const made = await parkedAt("summarizing");
+    await age([made.runId], 24 * 200);
+    expect(await listed()).toEqual({ problems: 0, waits: 0, badge: 0 });
+    expect(await getSessionDetail(made.sessionId)).toMatchObject({
+      stalled: false,
+      waitingFor: "billing",
+    });
+  });
+
+  it("is stuck when billing has been active for hours and nothing started it", async () => {
+    const made = await parkedAt("summarizing");
+    await age([made.runId], 24);
+    const since = (hours: number) =>
+      db
+        .update(users)
+        .set({ dmFreeAccessSince: new Date(Date.now() - hours * 3_600_000) })
+        .where(eq(users.id, DM));
+    await since(1);
+    expect((await listed()).badge).toBe(0);
+    await since(5);
+    expect(await listed()).toMatchObject({ problems: 1, badge: 1 });
+  });
+
+  it("is left alone by the worker's startup", async () => {
+    const made = await recording();
+    await recordClip(made, "a", 1);
+    await workClip(made, "a");
+    await beginClosingSession(made.sessionId, made.runId);
+    await finishClosingSession(made.sessionId, made.runId);
+    const later = await parkedAt("recapping");
+    const before = (await jobs(JOB_QUEUES.transcribeSegment)).length;
+    await reconcilePendingJobs();
+    expect(await jobs(JOB_QUEUES.transcribeSegment)).toHaveLength(before);
+    expect(await advanceJobs(later.runId)).toEqual([]);
+    expect(await waiting(made.runId)).toBe(true);
+    expect(await waiting(later.runId)).toBe(true);
+  });
+});
+
+describe("a campaign's parked world chain", () => {
+  it("wakes once with one job when billing starts", async () => {
+    const made = await recording();
+    await finish(made);
+    await parkCampaignWork(made.campaignId, "world", made.sessionId);
+    await parkCampaignWork(made.campaignId, "world", made.sessionId);
+    expect(await releaseBillingWaits()).toBe(0);
+    await db.update(users).set({ dmFreeAccessSince: new Date() }).where(eq(users.id, DM));
+    const released = await Promise.all([releaseBillingWaits(), releaseBillingWaits()]);
+    expect(released.reduce((a, b) => a + b)).toBe(1);
+    expect(await jobs(JOB_QUEUES.updateCampaignWorld)).toHaveLength(1);
+    expect(await db.select().from(campaignBillingWaits)).toEqual([]);
+  });
+});

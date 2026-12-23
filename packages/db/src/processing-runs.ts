@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { SessionArtifactRef, SessionArtifactWrite } from "./artifacts.ts";
 import { db } from "./client.ts";
 import type {
@@ -502,6 +502,11 @@ export async function reconcilePendingJobs(): Promise<void> {
           inArray(sessionSegments.transcriptionStatus, ["pending", "processing"]),
           inArray(processingRuns.status, ["recording", "transcribing"]),
           eq(sessions.activeRunId, processingRuns.id),
+          // A clip parked for billing has no job on purpose (parkSegment).
+          or(
+            isNull(processingRuns.billingWaitingSince),
+            isNotNull(sessionSegments.transcriptionJobId),
+          ),
         ),
       );
 
@@ -538,7 +543,10 @@ export async function reconcilePendingJobs(): Promise<void> {
       .from(processingRuns)
       .where(
         or(
-          inArray(processingRuns.status, ["aggregating", "summarizing", "recapping", "titling"]),
+          and(
+            inArray(processingRuns.status, ["aggregating", "summarizing", "recapping", "titling"]),
+            isNull(processingRuns.billingWaitingSince),
+          ),
           and(eq(processingRuns.status, "done"), eq(processingRuns.notificationStatus, "pending")),
         ),
       )
@@ -553,7 +561,9 @@ export async function reconcilePendingJobs(): Promise<void> {
       .select({ id: processingRuns.id, sessionId: processingRuns.sessionId })
       .from(processingRuns)
       .innerJoin(sessions, eq(sessions.activeRunId, processingRuns.id))
-      .where(eq(processingRuns.status, "detecting"));
+      .where(
+        and(eq(processingRuns.status, "detecting"), isNull(processingRuns.billingWaitingSince)),
+      );
     await enqueueMissingSpeakerDetectionJobs(
       tx,
       detectingRuns.map((run) => ({ sessionId: run.sessionId, runId: run.id })),

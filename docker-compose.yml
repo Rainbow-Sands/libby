@@ -73,6 +73,9 @@ services:
       db-migrate:
         condition: service_completed_successfully
     environment:
+      # The worker holds AI work until a DM's billing is active (docs/billing.md).
+      DM_TRIAL_SESSIONS: ${DM_TRIAL_SESSIONS:-}
+      PADDLE_PRICE_ID: ${PADDLE_PRICE_ID:-}
       DISCORD_TOKEN: ${DISCORD_TOKEN}
       WEB_URL: ${ORIGIN}
       SECRETS_KEY: ${SECRETS_KEY}

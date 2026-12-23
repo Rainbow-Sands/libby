@@ -523,3 +523,20 @@ seconds, so an unreachable server is still an outage.
 
 The worker needs `SECRETS_KEY` to decrypt
 provider API keys.
+
+## Waiting for billing
+
+Every step that calls a model first asks `inferenceAllowed` (`billing.ts`,
+around `claimInference` in `@rainbot/db`): transcribing a clip, speaker
+detection, the ledger, recap and title stages, a world update, recap links and
+the recap backfill. **A new AI step must ask too.** Told no, or when the check
+errors or takes over 10 seconds, the step parks its work in Postgres (`parkSegment`,
+`parkRun`, `parkCampaignWork`) and the job ends without queueing another, so
+no pg-boss expiry, retention or retry limit can lose it, and no give-up clock
+runs. Splitting a per-player track uses ffmpeg alone, so it doesn't ask.
+
+`sweepBillingWaits` runs once a minute and starts what may run. A DM's payment
+starts it at once from the web app; the sweep covers whatever that missed and
+takes a campaign's next session once the one before it is done. The worker
+needs `PADDLE_PRICE_ID` and `DM_TRIAL_SESSIONS`: without the first it
+processes everything.

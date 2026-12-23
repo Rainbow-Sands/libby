@@ -44,10 +44,10 @@
       Libby has given you free access to run games, with no end date.
     {:else if account.subscriptionStatus === "past_due"}
       Libby couldn't take your last payment. She'll keep trying for up to a week; update your card so
-      nothing pauses.
+      your recaps keep coming.
     {:else if subscribed && account.subscriptionCancelsAtPeriodEnd}
-      You're subscribed until {renews}. It won't renew, so Libby will pause recording then unless
-      you change your mind.
+      You're subscribed until {renews}. It won't renew. Libby will still record after that, but new
+      recaps will wait until you subscribe again.
     {:else if subscribed && creditLive}
       You're subscribed. Credit covers you until {formatDay(account.dmCreditUntil)}, and your next
       charge is on {renews}{price ? `: ${price}, ${TAX_NOTE}` : ""}.
@@ -57,23 +57,23 @@
       Credit covers you until {formatDay(account.dmCreditUntil)}.
     {:else if data.refusal?.reason === "subscription_ended"}
       Your subscription ended{renews ? ` on ${renews}` : ""}. Your campaigns are all still on the
-      shelf; Libby has paused recording until you subscribe again.
+      shelf, and Libby still records new sessions. Their recaps wait until you subscribe again.
     {:else if data.refusal?.reason === "credit_ended"}
       Your credit ran out on {formatDay(account.dmCreditUntil)}. Your campaigns are all still on the
-      shelf; Libby has paused recording until you subscribe{data.refusal.action === "renew"
+      shelf, and Libby still records new sessions. Their recaps wait until you subscribe{data.refusal.action === "renew"
         ? " again"
         : ""}.
     {:else if account.subscriptionStatus === "canceled"}
       Your subscription ended{renews ? ` on ${renews}` : ""}. You still have {plural(
         account.trial.remaining,
         "free session",
-      )} left, so Libby can still record. Renew any time and she won't miss a beat.
+      )} left, so Libby can still write recaps. Renew any time and she won't miss a beat.
     {:else if account.trial.limit > 0 && account.trial.remaining > 0}
       You're on Libby's trial: {plural(account.trial.remaining, "free session")} left of {account
         .trial.limit}.
     {:else if account.trial.limit > 0}
-      You've used your {plural(account.trial.limit, "free session")}. Subscribe and Libby picks up
-      where you left off.
+      You've used your {plural(account.trial.limit, "free session")}. Libby still records new
+      sessions; subscribe and she'll write up any that are waiting.
     {:else}
       You're a player here. To run a game of your own, see <a href="/run-a-game">Run a game</a>.
     {/if}

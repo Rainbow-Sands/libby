@@ -29,6 +29,15 @@ export const DM_SUBSCRIPTION_STATUSES = [
   "past_due",
 ] as const satisfies readonly SubscriptionStatus[];
 
+// What let Libby run AI on a session: the DM's access (subscription, credit,
+// free access or admin, or billing being off), or a free trial session.
+export const BILLING_BASES = ["access", "trial"] as const;
+export type BillingBasis = ValueOf<typeof BILLING_BASES>;
+
+// A campaign's AI work outside its sessions' runs that can wait for billing.
+export const CAMPAIGN_BILLING_WORK = ["world", "links", "backfill"] as const;
+export type CampaignBillingWork = ValueOf<typeof CAMPAIGN_BILLING_WORK>;
+
 // dm_access_grants rows: months of credit, indefinite free access, and taking
 // either away. Admins do all four; sponsors only add credit.
 export const DM_GRANT_ACTIONS = [
@@ -144,6 +153,18 @@ export type AiOutageWaitReason = ValueOf<typeof AI_OUTAGE_WAIT_REASONS>;
 export type AiBusyWaitReason = ValueOf<typeof AI_BUSY_WAIT_REASONS>;
 // Work held for its provider rather than for the settings: unreachable or busy.
 export type AiProviderWaitReason = AiOutageWaitReason | AiBusyWaitReason;
+
+// Why a session waits, for the pages players and DMs see: an AI wait, or
+// billing. "billing" waits for the DM's billing to be active; with
+// "billing_queued" it is, and Libby starts the session when its turn comes,
+// oldest first.
+export type SessionWaitReason = AiWaitReason | "billing" | "billing_queued";
+
+export function isBillingWait(
+  reason: SessionWaitReason | null,
+): reason is "billing" | "billing_queued" {
+  return reason === "billing" || reason === "billing_queued";
+}
 
 export function isAiOutageWait(reason: AiWaitReason | null): reason is AiOutageWaitReason {
   return (AI_OUTAGE_WAIT_REASONS as readonly string[]).includes(reason ?? "");

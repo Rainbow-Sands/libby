@@ -18,6 +18,10 @@ import {
   recordWorldUpdateFailure,
   startInferenceRegeneration,
   claimSegmentForTranscription,
+  parkCampaignWork,
+  parkRun,
+  parkSegment,
+  releaseBillingWaits,
   completeProcessingRun,
   completeSegmentTranscription,
   exhaustProcessingRun,
@@ -54,6 +58,7 @@ import {
   type DetectSpeakersJob,
   type LinkCampaignRecapsJob,
   type ProcessingRunData,
+  type ProcessingRunStatus,
   type SessionArtifactKind,
   type SessionLedger,
   type SegmentForTranscription,
@@ -72,6 +77,7 @@ import {
   loadTranscriptArtifact,
   sweepOrphanedObjects,
 } from "@rainbot/storage";
+import { inferenceAllowed } from "./billing.ts";
 import { detectSpeakers } from "./detect-speakers.ts";
 import { splitTrack } from "./split-track.ts";
 import {
@@ -275,6 +281,11 @@ async function transcribeClip(
     payload.segmentId,
   );
   if (!segment) return;
+  // The clip is saved whatever billing says; only its transcription waits.
+  if (!(await inferenceAllowed(segment.sessionId))) {
+    await parkSegment(jobId, segment.runId, segment.sessionId, segment.segmentId);
+    return;
+  }
 
   let cleanup: () => Promise<void> = noCleanup;
   try {
@@ -409,6 +420,9 @@ async function readLedger(run: ProcessingRunData): Promise<SessionLedger> {
   return loadSessionLedgerArtifact(run.generatedLedgerArtifact);
 }
 
+// The stages of a run that call a model.
+const INFERENCE_STAGES: readonly ProcessingRunStatus[] = ["summarizing", "recapping", "titling"];
+
 async function processCurrentStage(
   run: ProcessingRunData,
   payload: AdvanceProcessingRunJob,
@@ -535,6 +549,15 @@ export async function processRun(
         await claimAggregationIfReady(run.id);
         return;
       }
+      // Billing can lapse between stages, so each asks. The run keeps what it
+      // has so far and goes on from this stage once billing is active.
+      if (
+        INFERENCE_STAGES.includes(run.status) &&
+        !(await inferenceAllowed(run.sessionId, { inTurn: true }))
+      ) {
+        await parkRun(run.id, run.status);
+        return;
+      }
       await processCurrentStage(run, payload);
       slowHoldsSoFar = 0;
       // The stage got past what the run was waiting for (or was held for
@@ -609,6 +632,12 @@ async function backfillCampaignStep(payload: BackfillCampaignRecapsJob): Promise
     await enqueueWorldUpdate(payload);
   }
   if (step.kind === "next") {
+    // Rewriting an old recap waits for billing before it starts, so the
+    // session keeps the one it has.
+    if (!(await inferenceAllowed(step.sessionId))) {
+      await parkCampaignWork(payload.campaignId, "backfill", step.sessionId);
+      return;
+    }
     try {
       await startInferenceRegeneration(step.sessionId);
       console.log(`[backfill] campaign ${payload.campaignId}: regenerating ${step.sessionId}`);
@@ -655,6 +684,9 @@ export async function updateCampaignWorldStep(
     case "waiting":
       await enqueueWorldUpdate(payload, BACKFILL_POLL_SECONDS);
       return;
+    case "billing":
+      await parkCampaignWork(payload.campaignId, "world", step.sessionId);
+      return;
     case "needs-recap":
       console.log(
         `[world] campaign ${payload.campaignId}: session ${step.sessionId} has no ledger yet; ` +
@@ -666,6 +698,10 @@ export async function updateCampaignWorldStep(
       await enqueueWorldUpdate(payload);
       return;
     case "next":
+      if (!(await inferenceAllowed(step.sessionId))) {
+        await parkCampaignWork(payload.campaignId, "world", step.sessionId);
+        return;
+      }
       try {
         const ledger = await loadSessionLedgerArtifact(step.ledgerArtifact);
         const { update, cast } = await updateWorld(
@@ -778,6 +814,10 @@ export async function linkCampaignRecapsStep(
 ): Promise<void> {
   const step = await nextRecapLinkStep(payload.campaignId);
   if (step.kind === "finished") return;
+  if (!(await inferenceAllowed(step.sessionId))) {
+    await parkCampaignWork(payload.campaignId, "links", step.sessionId);
+    return;
+  }
   try {
     const { links, pageIds } = await linkRecap(
       payload.campaignId,
@@ -864,6 +904,10 @@ export async function detectSpeakersOne(
   signal?: AbortSignal,
   retryCount = 0,
 ) {
+  if (!(await inferenceAllowed(job.sessionId))) {
+    await parkRun(job.runId, "detecting");
+    return;
+  }
   try {
     await detectSpeakers(job, signal);
   } catch (error) {
@@ -990,6 +1034,28 @@ export async function sweepOrphans(sweep?: typeof sweepOrphanedObjects): Promise
   }
 }
 
+// How often the worker looks for sessions whose billing wait is over. A DM's
+// payment starts them at once (billingChanged in @rainbot/db); this catches
+// whatever that missed, and starts the next session of a campaign once the
+// one before it is done.
+export const BILLING_SWEEP_MS = 60 * 1000;
+
+let sweepingBilling = false;
+
+// Never throws, and never runs beside itself: the next sweep tries again.
+export async function sweepBillingWaits(): Promise<void> {
+  if (sweepingBilling) return;
+  sweepingBilling = true;
+  try {
+    const released = await releaseBillingWaits();
+    if (released) console.log(`[billing] started ${released} waiting for billing`);
+  } catch (error) {
+    console.error("[billing] could not look for work waiting for billing:", error);
+  } finally {
+    sweepingBilling = false;
+  }
+}
+
 export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   const boss = await startJobQueue({ worker: true });
   const active = new ActiveJobs();
@@ -1106,8 +1172,12 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   void sweepOrphans();
   const orphanSweep = setInterval(() => void sweepOrphans(), ORPHAN_SWEEP_MS);
   orphanSweep.unref();
+  void sweepBillingWaits();
+  const billingSweep = setInterval(() => void sweepBillingWaits(), BILLING_SWEEP_MS);
+  billingSweep.unref();
   await abortPromise(signal);
   clearInterval(orphanSweep);
+  clearInterval(billingSweep);
   await drainAndStop({
     queues: Object.values(JOB_QUEUES),
     active,

@@ -25,11 +25,11 @@ const REPLY = "Only a campaign's DM can link it, and you have no campaigns waiti
 const HINT = "No campaigns waiting to be linked — ";
 const CREATE =
   "To run your own, create one at <https://libby.example/campaigns/new>, then run this again.";
+const KEEPS = `${CREATE} Libby will record every session and keep it safe.`;
 const SUBSCRIBE =
-  "To run a game, subscribe at <https://libby.example/run-a-game> and Libby will keep the record while you keep the table.";
-const RENEW =
-  "Your Libby subscription has ended. To run a game, renew at <https://libby.example/account> and Libby will keep the record while you keep the table.";
-const RENEW_HINT = "your subscription has ended, renew in the Libby web app";
+  "so the recaps will wait. Subscribe at <https://libby.example/run-a-game> and she'll write them up.";
+const RENEW = `${KEEPS} Your Libby subscription has ended, so the recaps will wait. Renew at <https://libby.example/account> and she'll write them up.`;
+const CREATE_HINT = "create one in the Libby web app";
 const FEW = "Libby is only taking on a few Dungeon Masters for now";
 
 function creation(
@@ -41,10 +41,10 @@ function creation(
   action: CampaignRefusal["action"] = reason === "subscription_ended" ? "renew" : "subscribe",
 ): CampaignCreation {
   const remaining = Math.max(0, limit - used);
-  const allowed = hasDmAccess || remaining > 0;
+  const active = hasDmAccess || remaining > 0;
   return {
-    allowed,
-    refusal: allowed ? null : { reason, action },
+    allowed: billingEnabled || active,
+    refusal: active ? null : { reason, action },
     hasDmAccess,
     billingEnabled,
     trial: { limit, used, remaining },
@@ -129,44 +129,44 @@ describe("/link-campaign with nothing to link", () => {
     [
       "billing on, trial used up",
       creation(true, false, 3, 3),
-      `You've used your 3 free sessions. ${SUBSCRIBE}`,
-      "free trial used up, subscribe in the Libby web app",
+      `${KEEPS} You've used your 3 free sessions, ${SUBSCRIBE}`,
+      CREATE_HINT,
     ],
     [
       "billing on, trial of one used up",
       creation(true, false, 1, 1),
-      `You've used your 1 free session. ${SUBSCRIBE}`,
-      "free trial used up, subscribe in the Libby web app",
+      `${KEEPS} You've used your 1 free session, ${SUBSCRIBE}`,
+      CREATE_HINT,
     ],
     [
       "billing on, no trial",
       creation(true, false),
-      SUBSCRIBE,
-      "subscribe in the Libby web app to run a game",
+      `${KEEPS} You don't have a Libby subscription yet, ${SUBSCRIBE}`,
+      CREATE_HINT,
     ],
     [
       "billing on, subscription ended after the trial's sessions",
       creation(true, false, 3, 10, "subscription_ended"),
       RENEW,
-      RENEW_HINT,
+      CREATE_HINT,
     ],
     [
       "billing on, subscription ended and no trial",
       creation(true, false, 0, 10, "subscription_ended"),
       RENEW,
-      RENEW_HINT,
+      CREATE_HINT,
     ],
     [
       "billing on, credit ran out",
       creation(true, false, 3, 10, "credit_ended"),
-      `Your Libby credit has run out. ${SUBSCRIBE}`,
-      "your credit has run out, subscribe in the Libby web app",
+      `${KEEPS} Your Libby credit has run out, ${SUBSCRIBE}`,
+      CREATE_HINT,
     ],
     [
       "billing on, credit ran out after a subscription ended",
       creation(true, false, 3, 10, "credit_ended", "renew"),
-      "Your Libby credit has run out. To run a game, renew your subscription at <https://libby.example/account> and Libby will keep the record while you keep the table.",
-      "your credit has run out, renew in the Libby web app",
+      `${KEEPS} Your Libby credit has run out, so the recaps will wait. Renew your subscription at <https://libby.example/account> and she'll write them up.`,
+      CREATE_HINT,
     ],
     [
       "billing off, subscription ended",

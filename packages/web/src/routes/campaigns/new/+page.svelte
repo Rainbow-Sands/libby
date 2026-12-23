@@ -1,6 +1,6 @@
 <script lang="ts">
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
-  import { noAccess, plural } from "$lib/billing";
+  import { plural, untilYou } from "$lib/billing";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -19,18 +19,14 @@
       campaigns you run. <a href="/run-a-game">Subscribe</a> whenever you like and she won't miss a
       beat.
     </p>
+  {:else if data.waits}
+    <p class="trial">
+      Set up your campaign now and Libby will record every session and keep it safe. The recaps wait
+      until you <a href="/run-a-game">{untilYou(data.waits)}</a>.
+    </p>
   {/if}
 
-  {#if form?.refusal}
-    <p class="form-error" role="alert">
-      Libby can't start this campaign yet: {noAccess(form.refusal)} What you typed is still here.
-      {#if form.refusal.action === "renew"}
-        <a href="/account" target="_blank">Renew in a new tab</a>, then create it.
-      {:else}
-        <a href="/run-a-game" target="_blank">Subscribe in a new tab</a>, then create it.
-      {/if}
-    </p>
-  {:else if form?.message}
+  {#if form?.message}
     <p class="form-error" role="alert">{form.message}</p>
   {/if}
 
@@ -61,10 +57,6 @@
   }
   form p {
     margin: 0;
-  }
-  .form-error a {
-    color: inherit;
-    text-decoration: underline;
   }
   .trial {
     background: var(--recap-soft);

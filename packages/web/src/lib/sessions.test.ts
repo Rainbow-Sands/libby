@@ -24,6 +24,71 @@ import {
   sessionWaitSummary,
 } from "./sessions.ts";
 
+// A session waiting for its DM's billing: a state of its own, never a failure
+// or a hold, and always clear that the audio is safe.
+describe("a wait for billing", () => {
+  const STEPS = ["detecting", "closing", "transcribing", "summarizing"] as const;
+
+  it.each(STEPS)("is Waiting, not On hold, at %s", (status) => {
+    for (const waitingFor of ["billing", "billing_queued"] as const) {
+      const shown = sessionState({ status, waitingFor });
+      expect(shown).toMatchObject({ phase: "waiting", label: "Waiting", holdNotice: null });
+      expect(shown.note).toMatch(/^The recording is safe\./);
+    }
+    expect(sessionState({ status, waitingFor: "billing" }).note).toBe(
+      "The recording is safe. Libby will write the recap once a subscription is active for this campaign.",
+    );
+  });
+
+  it("leaves a recording recording, and says the recap waits", () => {
+    expect(sessionState({ status: "recording", waitingFor: "billing" })).toMatchObject({
+      phase: "recording",
+      label: "Recording",
+      holdNotice:
+        "Libby is recording and the audio is safe. The transcript and recap will wait until a subscription is active for this campaign.",
+    });
+  });
+
+  it("names no error, admin or loss anywhere", () => {
+    for (const reason of ["billing", "billing_queued"] as const) {
+      for (const status of ["recording", ...STEPS, "done"] as const) {
+        const words =
+          sessionWaitNotice(reason, status) +
+          sessionWaitSummary(reason, status) +
+          (transcriptNote({ status, waitingFor: reason }, false)?.text ?? "");
+        expect(words).not.toMatch(/admin|error|fail|couldn't|paused|lost|billing/i);
+      }
+    }
+  });
+
+  it("says when the transcript comes", () => {
+    const input = { status: "transcribing" as const, waitingFor: "billing" as const };
+    expect(transcriptNote(input, false)?.text).toBe(
+      "Libby will add the transcript once a subscription is active for this campaign.",
+    );
+    expect(transcriptNote(input, true)?.text).toMatch(/^Libby will add the rest of the transcript/);
+    // One waiting only for the world, or its recap, has its transcript.
+    expect(transcriptNote({ status: "done", waitingFor: "billing" }, true)).toBeNull();
+  });
+
+  it("keeps a finished session's results while its regeneration waits", () => {
+    expect(regenerationBanner({ step: "summarizing" }, "billing")).toEqual({
+      held: false,
+      label: "Waiting",
+      note: "Libby will rewrite the recap once a subscription is active for this campaign. The current one stays here meanwhile.",
+    });
+  });
+
+  it("shows an upload's step as still to do", () => {
+    expect(roomStepRow("detecting", false, undefined, true)).toEqual({
+      stopped: false,
+      marker: "○",
+      text: "Finding who is speaking",
+      bar: null,
+    });
+  });
+});
+
 describe("speaker detection holds", () => {
   it("says why Libby can't tell the voices apart yet, in her voice", () => {
     expect(sessionWaitNotice("diarization_no_model", "detecting")).toBe(
@@ -248,6 +313,15 @@ describe("sessionState", () => {
         expect(label).not.toBe(SESSION_STATUS_LABELS[status]);
       }
     }
+  });
+
+  it("doesn't promise the recap at the end of a recording that waits for billing", () => {
+    const state = sessionState({ status: "recording", waitingFor: "billing" });
+    expect(state).toMatchObject({ phase: "recording", label: "Recording", note: "" });
+    expect(state.holdNotice).toBe(sessionWaitNotice("billing", "recording"));
+    expect(sessionState({ status: "recording", waitingFor: "billing_queued" }).note).toBe(
+      sessionProgressNote("recording"),
+    );
   });
 
   it("keeps recording while its clips wait, and shows the hold beside it", () => {

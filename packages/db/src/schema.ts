@@ -25,6 +25,8 @@ import {
   AI_REASONING_EFFORTS,
   AI_WAIT_REASONS,
   AUDIO_STATUSES,
+  BILLING_BASES,
+  CAMPAIGN_BILLING_WORK,
   WORLD_UPDATE_STATUSES,
   RECAP_LINK_STATUSES,
   CAMPAIGN_MEMBER_ROLES,
@@ -48,6 +50,8 @@ import {
   type AiReasoningEffort,
   type AiWaitReason,
   type AudioStatus,
+  type BillingBasis,
+  type CampaignBillingWork,
   type CampaignMemberRole,
   type RecordingControl,
   type DmGrantAction,
@@ -91,8 +95,9 @@ export const guilds = pgTable("guilds", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-// A user can run games (create campaigns, record, upload, Ask Libby) when
-// any of these holds (hasDmAccess in users.ts is the one rule):
+// Libby runs AI for a user's campaigns (transcripts, recaps, the world, Ask
+// Libby) when any of these holds (hasDmAccess in users.ts is the one rule).
+// Recording, uploading and, with billing on, creating campaigns need none:
 // - they are an admin;
 // - an admin gave them free access (`dmFreeAccessSince`);
 // - they have credit (`dmCreditUntil` in the future): months an admin gave
@@ -319,6 +324,10 @@ export const sessions = pgTable(
     // clips it registers, it tells a long recording from a lost one
     // (stalledRecordingSql). Null until the first beat.
     lastHeartbeatAt: timestamp("last_heartbeat_at", { withTimezone: true }),
+    // What let Libby run AI on this session (claimInference): the DM's access,
+    // or one of their free trial sessions. Null until she first does, so a
+    // session that is only recorded, waiting for billing, uses nothing up.
+    billingBasis: varchar("billing_basis", { length: 10 }).$type<BillingBasis>(),
   },
   (t) => [
     index("sessions_guild_status_idx").on(t.guildId, t.status),
@@ -332,6 +341,7 @@ export const sessions = pgTable(
       .where(sql`${t.guildId} is not null and ${t.status} in ('recording', 'closing')`),
     check("sessions_status_check", oneOf(t.status, SESSION_STATUSES)),
     check("sessions_source_check", oneOf(t.source, SESSION_SOURCES)),
+    check("sessions_billing_basis_check", oneOf(t.billingBasis, BILLING_BASES)),
   ],
 );
 
@@ -398,6 +408,10 @@ export const processingRuns = pgTable(
     // When the current reason began, for the admin failures page's "waiting
     // since". Null for holds from before it was kept.
     waitingReasonSince: timestamp("waiting_reason_since"),
+    // Set while the run's AI work waits for the DM's billing (billing-waits.ts).
+    // Unlike waiting_for no job wakes it and it never gives up: the run is
+    // parked here until releaseBillingWaits queues its work again.
+    billingWaitingSince: timestamp("billing_waiting_since"),
     // The status a failed run was in when it failed: the step that failed.
     // Null for runs that have not failed and for failures from before it was kept.
     failedStep: varchar("failed_step", { length: 20 }).$type<ProcessingRunStatus>(),
@@ -412,6 +426,9 @@ export const processingRuns = pgTable(
     index("processing_runs_waiting_for_idx")
       .on(t.waitingFor)
       .where(sql`${t.waitingFor} is not null`),
+    index("processing_runs_billing_waiting_idx")
+      .on(t.billingWaitingSince)
+      .where(sql`${t.billingWaitingSince} is not null`),
     check("processing_runs_kind_check", oneOf(t.kind, PROCESSING_RUN_KINDS)),
     check("processing_runs_status_check", oneOf(t.status, PROCESSING_RUN_STATUSES)),
     check("processing_runs_waiting_for_check", oneOf(t.waitingFor, AI_WAIT_REASONS)),
@@ -423,6 +440,30 @@ export const processingRuns = pgTable(
       "processing_runs_source_transcript_kind_check",
       sql`${t.sourceTranscriptArtifactId} is null or ${t.kind} = 'inference'`,
     ),
+  ],
+);
+
+// A campaign's AI work apart from its runs that waits for the DM's billing:
+// its world chain, its recap links or its recap backfill. Their jobs end when
+// they find billing inactive, and this row is what queues them again
+// (releaseBillingWaits). session_id is the session the work stopped at.
+export const campaignBillingWaits = pgTable(
+  "campaign_billing_waits",
+  {
+    campaignId: uuid("campaign_id")
+      .references(() => campaigns.id, { onDelete: "cascade" })
+      .notNull(),
+    work: varchar("work", { length: 20 }).$type<CampaignBillingWork>().notNull(),
+    // Null once that session is deleted: the work is then simply queued again.
+    sessionId: varchar("session_id", { length: 30 }).references(() => sessions.id, {
+      onDelete: "set null",
+    }),
+    since: timestamp("since").defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.campaignId, t.work] }),
+    index("campaign_billing_waits_session_idx").on(t.sessionId),
+    check("campaign_billing_waits_work_check", oneOf(t.work, CAMPAIGN_BILLING_WORK)),
   ],
 );
 

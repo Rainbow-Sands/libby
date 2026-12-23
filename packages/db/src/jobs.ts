@@ -597,11 +597,13 @@ export async function enqueueWorldUpdate(
 export async function enqueueRecapLinks(
   data: LinkCampaignRecapsJob,
   startAfterSeconds = 0,
+  tx?: DrizzleTransactionLike,
 ): Promise<string | null> {
   const instance = await startJobQueue();
   return instance.send(JOB_QUEUES.linkCampaignRecaps, data, {
     singletonKey: data.campaignId,
     startAfter: startAfterSeconds,
+    ...(tx ? { db: fromDrizzle(tx, sql) } : {}),
   });
 }
 

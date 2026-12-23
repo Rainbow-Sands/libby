@@ -6,7 +6,12 @@ const recording = vi.hoisted(() => ({
   getUnfinishedShutdown: vi.fn(),
 }));
 vi.mock("../recording.ts", () => recording);
-const db = vi.hoisted(() => ({ getCampaignMeta: vi.fn(), getCampaignAccess: vi.fn() }));
+const db = vi.hoisted(() => ({
+  getCampaignMeta: vi.fn(),
+  getCampaignAccess: vi.fn(),
+  getCampaignDmState: vi.fn(),
+  getSessionProgress: vi.fn(),
+}));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...db,
   canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
@@ -39,6 +44,8 @@ beforeEach(() => {
     recordingControl: "members",
   });
   db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: true, canAccess: true });
+  db.getSessionProgress.mockResolvedValue({ status: "transcribing", waitingFor: null });
+  db.getCampaignDmState.mockResolvedValue({ dm: { username: "Morgan" }, canRun: true });
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-18T23:02:30Z"));
 });
@@ -87,6 +94,41 @@ describe("/stop", () => {
     expect(end).toHaveBeenCalledOnce();
     expect(interaction.followUp).toHaveBeenCalledWith({ content: message });
     expect(interaction.deleteReply).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [
+      "waits for the DM's subscription",
+      () => {},
+      "The audio is safe with Libby. She'll post the recap here once Morgan's subscription is active. Morgan can renew at <https://libby.example/account>.",
+    ],
+    [
+      "can't read billing",
+      () => db.getCampaignDmState.mockRejectedValue(new Error("db down")),
+      "The recap will be posted here when it's ready.",
+    ],
+  ])("says what happens to the recap when it %s", async (_case, arrange, words) => {
+    vi.stubEnv("WEB_URL", "https://libby.example/");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.getSessionProgress.mockResolvedValue({ status: "transcribing", waitingFor: "billing" });
+    db.getCampaignDmState.mockResolvedValue({
+      dm: { username: "Morgan" },
+      canRun: false,
+      pausedFor: { reason: "subscription_ended", action: "renew" },
+    });
+    arrange();
+    recording.getActiveSession.mockReturnValue({
+      sessionId: "1766088000000",
+      campaignId: "campaign-1",
+      startedAt: new Date("2026-12-18T20:00:00Z"),
+      end: vi.fn(async () => {}),
+    });
+    const interaction = fakeInteraction();
+    await stop.handler(interaction as unknown as StopInteraction);
+    vi.unstubAllEnvs();
+    expect(interaction.followUp).toHaveBeenCalledWith({
+      content: `Recording stopped after 3h 02m. ${words}`,
+    });
   });
 
   it("refuses privately, and keeps recording, when only the DM may stop", async () => {

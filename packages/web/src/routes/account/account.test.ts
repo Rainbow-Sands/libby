@@ -63,24 +63,24 @@ async function page(account: Partial<DmAccount>) {
   };
 }
 
-const PAUSED =
-  "Your subscription ended on January 15, 2026. Your campaigns are all still on the shelf; Libby has paused recording until you subscribe again.";
+const ENDED_WORDS =
+  "Your subscription ended on January 15, 2026. Your campaigns are all still on the shelf, and Libby still records new sessions. Their recaps wait until you subscribe again.";
 const CREDIT =
-  "Your credit ran out on January 15, 2026. Your campaigns are all still on the shelf; Libby has paused recording until you subscribe.";
+  "Your credit ran out on January 15, 2026. Your campaigns are all still on the shelf, and Libby still records new sessions. Their recaps wait until you subscribe.";
 
 it.each([
-  ["subscription ended, trial used up", { ...ENDED, trial: USED }, PAUSED, "Renew"],
-  ["subscription ended, no trial", { ...ENDED, trial: NONE }, PAUSED, "Renew"],
+  ["subscription ended, trial used up", { ...ENDED, trial: USED }, ENDED_WORDS, "Renew"],
+  ["subscription ended, no trial", { ...ENDED, trial: NONE }, ENDED_WORDS, "Renew"],
   [
     "subscription ended, trial sessions left",
     { ...ENDED, trial: LEFT },
-    "Your subscription ended on January 15, 2026. You still have 2 free sessions left, so Libby can still record. Renew any time and she won't miss a beat.",
+    "Your subscription ended on January 15, 2026. You still have 2 free sessions left, so Libby can still write recaps. Renew any time and she won't miss a beat.",
     "Renew",
   ],
   [
     "subscription ended, one trial session left",
     { ...ENDED, trial: LAST },
-    "Your subscription ended on January 15, 2026. You still have 1 free session left, so Libby can still record. Renew any time and she won't miss a beat.",
+    "Your subscription ended on January 15, 2026. You still have 1 free session left, so Libby can still write recaps. Renew any time and she won't miss a beat.",
     "Renew",
   ],
   ["credit ran out, trial used up", { ...CREDIT_OUT, trial: USED }, CREDIT, "Subscribe"],
@@ -91,23 +91,23 @@ it.each([
     "You're on Libby's trial: 2 free sessions left of 3.",
     "Subscribe",
   ],
-  ["both ended at once", { ...ENDED, ...CREDIT_OUT, trial: USED }, PAUSED, "Renew"],
+  ["both ended at once", { ...ENDED, ...CREDIT_OUT, trial: USED }, ENDED_WORDS, "Renew"],
   [
     "subscription outlasted credit",
     { ...ENDED, dmCreditUntil: EARLIER, trial: USED },
-    PAUSED,
+    ENDED_WORDS,
     "Renew",
   ],
   [
     "credit outlasted the subscription",
     { ...ENDED, subscriptionRenewsAt: EARLIER, ...CREDIT_OUT, trial: USED },
-    "Your credit ran out on January 15, 2026. Your campaigns are all still on the shelf; Libby has paused recording until you subscribe again.",
+    "Your credit ran out on January 15, 2026. Your campaigns are all still on the shelf, and Libby still records new sessions. Their recaps wait until you subscribe again.",
     "Renew",
   ],
   [
     "trial used up",
     { trial: USED },
-    "You've used your 3 free sessions. Subscribe and Libby picks up where you left off.",
+    "You've used your 3 free sessions. Libby still records new sessions; subscribe and she'll write up any that are waiting.",
     "Subscribe",
   ],
 ])("%s", async (_case, account, summary, button) => {

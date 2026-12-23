@@ -1,7 +1,9 @@
 import { inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
+import { billingOverdueSql } from "./billing-wait-sql.ts";
 import { RUN_JOB_QUEUES, SPEAKER_DETECTION_QUEUES, liveRunJobSql } from "./jobs.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
+import { STUCK_PROCESSING_MS } from "./stuck-times.ts";
 import { barrierWaitingOnClipsSql, speakersPendingSql } from "./transcription.ts";
 
 // The one rule for when a session's active run has stopped, shared by the
@@ -25,7 +27,12 @@ import { barrierWaitingOnClipsSql, speakersPendingSql } from "./transcription.ts
 // after the same quiet spell with no live job for it: its job was lost, and
 // nothing will wake it. Its wait (waiting_for, waiting_since) is left as it
 // is, so the worker's give-up clock (heldTooLong) keeps counting.
-export const STUCK_PROCESSING_MS = 2 * 60 * 60 * 1000;
+//
+// A run waiting for its DM's billing (billing_waiting_since) has no job on
+// purpose and may wait for months. It is stuck only if billing has been active
+// and it has been its turn for this long, and nothing started it
+// (billingOverdueSql).
+export { STUCK_PROCESSING_MS };
 
 // When the run in scope as processing_runs last made progress: its own last
 // write, or its newest clip's.
@@ -57,7 +64,8 @@ export function quietActiveRunSql(activityAt: SQL): SQL {
         and ${r.status} not in ('recording', 'done', 'failed')
         and ${activityAt} < now() - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
         and not (${r.status} = 'transcribing' and ${speakersPendingSql()}
-          and not ${barrierWaitingOnClipsSql()})`;
+          and not ${barrierWaitingOnClipsSql()})
+        and (${r.billingWaitingSince} is null or ${billingOverdueSql()})`;
 }
 
 // Whether a quiet run (quietActiveRunSql) in scope as processing_runs still

@@ -126,10 +126,15 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   `/reminder` channel is this channel (or the thread's parent), then the only
   one the asker belongs to. Otherwise Libby says she can't tell.
 - Like the web app, only campaign members and admins get answers, and not
-  while the campaign is paused (`getCampaignDmState`: its DM's subscription,
-  credit or trial ran out). `/start` refuses a paused campaign privately the
-  same way, and while a DM is on the trial its public "started recording"
-  message counts the free sessions down (`commands/dm-access.ts`).
+  while its DM has no active billing (`getCampaignDmState`: subscription,
+  credit or trial ran out).
+- **Billing never refuses, stops or delays a recording.** `/start` reads it
+  only once Libby is recording, time-limited and caught (`readStartNote` in
+  `commands/dm-access.ts`), to add a line to the public notice: the recap
+  waits for the DM's subscription, with the link, or how many free sessions
+  are left. The stopped notice and `/stop` say the same for a session that
+  waits (`readStoppedNote`). These messages are public, so they never say why
+  the DM's billing ended.
 - Replies use `allowedMentions: { parse: [] }`, show typing while the model
   works, and are split under 2000 characters (at most four messages).
 

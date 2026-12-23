@@ -1,4 +1,5 @@
 import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { billingChanged } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import type { SubscriptionStatus } from "./domain.ts";
 import { billingEvents, campaignMembers, users } from "./schema.ts";
@@ -67,8 +68,8 @@ export async function getDmAccount(userId: string): Promise<DmAccount | null> {
   return { ...account, hasDmAccess: hasDmAccess(row), trial: trialState(trialUsed) };
 }
 
-// Why someone may not run games: create a campaign, or start sessions in one
-// they DM. A subscription or credit that ended comes before the trial: sessions
+// Why Libby runs no AI for a DM: their sessions are recorded and saved, and
+// wait to be written up. A subscription or credit that ended comes before the trial: sessions
 // run on either count towards it, so that DM has usually "used" the trial too,
 // but that isn't what stopped them. Of the two, it is whichever ended last.
 export interface CampaignRefusal {
@@ -80,8 +81,9 @@ export interface CampaignRefusal {
 
 // Null for someone who may, which takes DM access (a subscription
 // that is past due, or cancelled but paid up, still gives it) or trial sessions
-// left. The one rule, for the web app's pages and the bot.
-// While billing is off the refusal stands, but callers don't give the reason.
+// left. The one rule, for the web app's pages and the bot. It never refuses a
+// recording or an upload, nor a campaign while billing is on
+// (mayCreateCampaign). While billing is off callers don't give the reason.
 export function campaignRefusal(
   account: Pick<
     DmAccount,
@@ -101,10 +103,17 @@ export function campaignRefusal(
   return { reason: account.trial.limit > 0 ? "trial_used" : "not_subscribed", action: "subscribe" };
 }
 
+// Whether someone may create a campaign. With billing on anyone may: a group
+// can't record without one, and a session not recorded is lost for good. With
+// billing off it takes DM access an admin gave.
+function mayCreateCampaign(account: Parameters<typeof campaignRefusal>[0]): boolean {
+  return dmBillingEnabled() || campaignRefusal(account) === null;
+}
+
 // What the web app would let a Discord user do about running a game.
 export interface CampaignCreation {
   allowed: boolean;
-  // Null when allowed.
+  // Why Libby would not write up their sessions yet; null when she would.
   refusal: CampaignRefusal | null;
   hasDmAccess: boolean;
   billingEnabled: boolean;
@@ -125,16 +134,16 @@ export async function getCampaignCreation(
     hasDmAccess: (account?.hasDmAccess ?? false) || adminAtSignIn,
     trial: account?.trial ?? trialState(0),
   };
-  const refusal = campaignRefusal({
+  const judged = {
     ...standing,
     subscriptionStatus: account?.subscriptionStatus ?? "none",
     subscriptionRenewsAt: account?.subscriptionRenewsAt ?? null,
     dmCreditUntil: account?.dmCreditUntil ?? null,
-  });
+  } as const;
   return {
     ...standing,
-    allowed: refusal === null,
-    refusal,
+    allowed: mayCreateCampaign(judged),
+    refusal: campaignRefusal(judged),
     billingEnabled: dmBillingEnabled(),
   };
 }
@@ -189,6 +198,7 @@ export async function applySubscriptionSnapshot(
       ),
     )
     .returning({ id: users.id });
+  if (row) await billingChanged(row.id);
   return row?.id ?? null;
 }
 
@@ -220,11 +230,12 @@ export async function markBillingEventProcessed(eventId: string): Promise<void> 
 }
 
 // Where a campaign's DM stands, for the campaign page, /start, uploads and
-// Ask Libby. `canRun` is whether new sessions may start: the DM has access,
-// or trial sessions left. A campaign that can't run is paused: it stays
-// readable, nothing is deleted, and it resumes as soon as the DM has access
-// again. A campaign with several DMs uses the best placed one; one with no
-// DM row is never paused, nor is any campaign while billing is off.
+// Ask Libby. `canRun` is whether Libby would run AI on a new session: the DM
+// has access, or trial sessions left. It never decides whether a session may
+// be recorded or uploaded: without it the audio is saved and waits
+// (billing-waits.ts), Ask Libby is closed, and everything already written
+// stays readable. A campaign with several DMs uses the best placed one; one
+// with no DM row never waits, nor does any campaign while billing is off.
 export interface CampaignDmState {
   dm: {
     id: string;
@@ -241,7 +252,7 @@ export interface CampaignDmState {
   // True while sessions run on the trial rather than on access.
   onTrial: boolean;
   canRun: boolean;
-  // Why a campaign that can't run is paused (campaignRefusal); null while it can.
+  // Why new sessions would wait (campaignRefusal); null while they wouldn't.
   pausedFor: CampaignRefusal | null;
 }
 
@@ -270,7 +281,7 @@ export async function getCampaignDmState(campaignId: string): Promise<CampaignDm
   }
   const { access, trialUsed, isAdmin: _isAdmin, ...dm } = row;
   const trial = trialState(trialUsed);
-  // With billing off a campaign never pauses (see dmBillingEnabled).
+  // With billing off nothing waits (see dmBillingEnabled).
   const canRun = access || trial.remaining > 0 || !dmBillingEnabled();
   return {
     dm: { ...dm, hasDmAccess: access },

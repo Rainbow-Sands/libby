@@ -11,6 +11,7 @@ const store = vi.hoisted(() => ({
   confirmed: [] as string[],
 }));
 
+vi.mock("$lib/server/billing", () => ({ billing: { sponsorshipsEnabled: true } }));
 vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
   return {

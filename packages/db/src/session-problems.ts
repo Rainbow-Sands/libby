@@ -1,6 +1,7 @@
 import { and, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db } from "./client.ts";
 import { aiBusyHoldingSql } from "./ai-busy.ts";
+import { holdsUpWorldSql, worldParkedSql } from "./billing-wait-sql.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
 import { liveWorldJobSql } from "./jobs.ts";
 import { AI_BUSY_WAIT_REASONS, AI_OUTAGE_WAIT_REASONS } from "./domain.ts";
@@ -376,13 +377,14 @@ export type StuckWorldStage = "pending" | "not-started" | "needs-recap";
 
 // Whether the campaign's world chain is waiting on something other than the
 // world update in the outer query (a world_updates row joined to its
-// session): a run of the campaign in progress, or an earlier session the
+// session): a run of the campaign in progress (holdsUpWorldSql), or an earlier session the
 // world can still apply (done, not settled, and newer than every session
 // applied), which nextWorldStep takes first.
 export const worldWaitingSql = sql`(
   exists (
     select 1 from ${sessions} active
-    where active.campaign_id = ${worldUpdates.campaignId} and active.active_run_id is not null
+    where active.campaign_id = ${worldUpdates.campaignId}
+      and ${holdsUpWorldSql(sql`${sessions.startedAt}`)}
   )
   or exists (
     select 1 from ${sessions} earlier
@@ -466,7 +468,7 @@ const stuckSince = sql`(now() at time zone 'UTC') - make_interval(secs => ${STUC
 // scope as sessions, is a "pending" stop of its campaign's chain: pending
 // (held or between attempts) with no change for STUCK_PROCESSING_MS, its
 // session done, no later session applied, and the chain not waiting
-// elsewhere (worldWaitingSql). Such an update is stuck unless a world job is
+// elsewhere (worldWaitingSql) or for the DM's billing (worldParkedSql). Such an update is stuck unless a world job is
 // live for its campaign (liveWorldJobSql). Reads no job table, so the pages
 // players and DMs see can ask it of every session they list
 // (world-stall-check.ts) and look at the job table only when it holds.
@@ -476,6 +478,7 @@ export function quietPendingWorldUpdateSql(): SQL<boolean> {
   return sql<boolean>`(${w.status} = 'pending'
         and ${s.status} = 'done'
         and ${w.updatedAt} < ${stuckSince}
+        and not ${worldParkedSql(sql`${w.campaignId}`)}
         and not ${worldWaitingSql}
         and not ${laterSessionApplied})`;
 }
@@ -498,8 +501,10 @@ export function quietWorldHeadSql(
     )
     and not exists (
       select 1 from ${sessions} active
-      where active.campaign_id = ${campaignId} and active.active_run_id is not null
+      where active.campaign_id = ${campaignId}
+        and ${holdsUpWorldSql(sql`(select "head_start"."started_at" from ${sessions} "head_start" where "head_start"."id" = ${sessionId})`)}
     )
+    and not ${worldParkedSql(sql`${campaignId}`)}
     and ${at} < ${stuckSince})`;
 }
 

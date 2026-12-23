@@ -79,14 +79,14 @@ export async function handleAskMessage(message: Message): Promise<void> {
       return;
     }
 
-    // A paused campaign (its DM's subscription or trial ran out) stays
-    // readable, but answers cost AI time the DM's subscription pays for.
+    // Without active billing the campaign stays readable and still records, but
+    // answers cost AI time the DM's subscription pays for.
     const dmState = await getCampaignDmState(campaign.id);
     if (!dmState.canRun) {
       const dm = dmState.dm?.username ?? "its DM";
       await reply(
         message,
-        `I've closed my reference desk for **${campaign.name}** while its recording is paused. Every page is still on the shelf at ${WEB_URL}/campaigns/${campaign.id}, and I'll answer again as soon as ${dm}'s table is open.`,
+        `My reference desk for **${campaign.name}** is closed until ${dm}'s subscription is active. I still record every session, and every page is on the shelf at ${WEB_URL}/campaigns/${campaign.id}.`,
       );
       return;
     }

@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { runBillingWaitSql, worldBillingWaitSql } from "./billing-wait-sql.ts";
 import { db } from "./client.ts";
 import { listAiSlowHolds } from "./ai-slow.ts";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
@@ -10,6 +11,7 @@ import {
   type ProcessingRunKind,
   type RecordingControl,
   type SessionStatus,
+  type SessionWaitReason,
 } from "./domain.ts";
 import {
   campaignReminders,
@@ -264,7 +266,7 @@ export interface CampaignSessionSummary {
   // Why Libby is holding the session, for the AI settings or an AI service
   // outage, read the same way as the session page's (sessionWaitingFor), and
   // null once the session has stalled.
-  waitingFor: AiWaitReason | null;
+  waitingFor: SessionWaitReason | null;
   // Libby stopped partway through it, by the failures page's rule for a stuck
   // run (withStalls). False again once the run moves.
   stalled: boolean;
@@ -343,7 +345,7 @@ export interface SessionDetail {
   // settings: its processing run's wait, else its world update's. While a
   // regeneration runs, this is that run's wait. Null once the session has
   // stalled: it is stuck, not on hold.
-  waitingFor: AiWaitReason | null;
+  waitingFor: SessionWaitReason | null;
   // Libby stopped partway through it, or through its regeneration, by the
   // failures page's rule for a stuck run (withStalls).
   stalled: boolean;
@@ -393,7 +395,7 @@ function toRegeneration(row: {
   return { kind, step, startedAt: regenerationStartedAt };
 }
 
-// A session's wait for the AI settings, read in the same statement as the
+// A session's wait for the DM's billing, or else for the AI settings, read in the same statement as the
 // session: the active run's while one is processing it, else a pending world
 // update's (the world update runs again after that run anyway). Read it with
 // stallColumns and pass the rows through withStalls: a stalled session (as
@@ -403,13 +405,13 @@ function toRegeneration(row: {
 // worldStallColumns and withWorldStalls (the failures page's rule for a
 // stuck world update).
 function sessionWaitingFor() {
-  return sql<AiWaitReason | null>`case
+  return sql<SessionWaitReason | null>`case
     when ${sessions.activeRunId} is not null then
-      (select ${processingRuns.waitingFor} from ${processingRuns}
+      (select coalesce(${runBillingWaitSql()}, ${processingRuns.waitingFor}) from ${processingRuns}
         where ${processingRuns.id} = ${sessions.activeRunId})
-    else
+    else coalesce(${worldBillingWaitSql()},
       (select ${worldUpdates.waitingFor} from ${worldUpdates}
-        where ${worldUpdates.sessionId} = ${sessions.id} and ${worldUpdates.status} = 'pending')
+        where ${worldUpdates.sessionId} = ${sessions.id} and ${worldUpdates.status} = 'pending'))
   end`;
 }
 
@@ -644,7 +646,7 @@ export async function listEarlierSessionTitles(
 
 export interface SessionProgress {
   status: SessionStatus;
-  waitingFor: AiWaitReason | null;
+  waitingFor: SessionWaitReason | null;
   stalled: boolean;
   worldStalled: boolean;
   regeneration: SessionRegeneration | null;

@@ -5,6 +5,7 @@ import {
   type CommandInteraction,
 } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
+import { readStoppedNote } from "./dm-access.ts";
 import { announce, formatDuration, privately } from "./replies.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 
@@ -64,9 +65,7 @@ export const stop = {
       return;
     }
 
-    await announce(
-      interaction,
-      `Recording stopped after ${duration}. The recap will be posted here when it's ready.`,
-    );
+    const recap = await readStoppedNote(session.campaignId, session.sessionId);
+    await announce(interaction, `Recording stopped after ${duration}. ${recap}`);
   },
 };

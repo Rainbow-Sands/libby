@@ -1,37 +1,26 @@
 <script lang="ts">
-  import { plural, startAgain, type CampaignStanding } from "$lib/billing";
+  import { plural, untilYou, whyWaiting, type CampaignStanding } from "$lib/billing";
 
   let { standing, campaignId }: { standing: CampaignStanding; campaignId: string } = $props();
   const dmName = $derived(standing.dmName ?? "the DM");
 </script>
 
 {#if standing.pausedFor}
-  <section class="standing paused" aria-label="Recording paused">
-    <h2>Libby has paused recording here</h2>
-    {#if standing.dmPausedFor?.reason === "trial_used"}
+  <section class="standing waiting" aria-label="Recaps waiting">
+    <h2>Libby is still recording; new recaps will wait</h2>
+    {#if standing.dmPausedFor}
       <p>
-        You've used your {plural(standing.trialLimit, "free session")}, so Libby is holding off on new
-        recordings and uploads. Everything she wrote down stays on the shelf for you and your players.
-        Subscribe and she'll be back at the table for your next session.
-      </p>
-    {:else if standing.dmPausedFor}
-      <p>
-        {#if standing.dmPausedFor.reason === "subscription_ended"}
-          Your subscription has ended,
-        {:else if standing.dmPausedFor.reason === "credit_ended"}
-          Your credit has run out,
-        {:else}
-          You don't have a subscription,
-        {/if}
-        so Libby is holding off on new recordings, uploads and questions.
-        Every session, recap and world page is still here for you and your players, and nothing will be
-        deleted. {startAgain(standing.dmPausedFor)} and she'll pick up right where you left off.
+        {whyWaiting(standing.dmPausedFor, standing.trialLimit)}. Libby still records your sessions, takes
+        uploads and keeps the audio safe. New recaps, world pages and answers wait until you {untilYou(
+          standing.dmPausedFor,
+        )}. Then she writes up every session that's waiting, oldest first.
       </p>
     {:else}
       <p>
-        Libby is holding off on new recordings until {dmName}
-        {standing.pausedFor.action === "renew" ? "renews their subscription" : "subscribes"}. Every session,
-        recap and world page stays right here, and nothing will be deleted.
+        Libby still records your sessions, takes uploads and keeps the audio safe. New recaps, world pages
+        and answers wait until {dmName}
+        {standing.pausedFor.action === "renew" ? "renews their subscription" : "subscribes"}. Then she
+        writes up every session that's waiting, oldest first.
       </p>
     {/if}
     <div class="actions">
@@ -80,14 +69,13 @@
   .standing p {
     margin: 0.25rem 0;
   }
-  .paused {
-    background: var(--warn-soft);
-    border-color: var(--warn);
+  .waiting {
+    background: var(--surface-sunken);
+    border-left: 4px solid var(--accent);
   }
-  .paused h2 {
+  .waiting h2 {
     margin: 0 0 0.25rem;
     font-size: 1.1rem;
-    color: var(--warn);
   }
   .trial {
     background: var(--recap-soft);

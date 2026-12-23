@@ -11,6 +11,7 @@ import {
 import { getRecordingNotice } from "@rainbot/db";
 import { WEB_URL } from "./env.ts";
 import { formatDuration } from "./commands/replies.ts";
+import { RECAP_COMING, readStoppedNote } from "./commands/dm-access.ts";
 
 // The public notice /start posts: what is being recorded, who started it and
 // when, a Stop recording button and a link to the live transcript. When the
@@ -46,7 +47,8 @@ export interface RecordingNoticeInput {
   startedBy: string;
   startedAt: Date;
   webUrl: string;
-  // A line under the title, such as how many trial sessions the DM has left.
+  // A line under the title: how many trial sessions the DM has left, or that
+  // the recap waits for their subscription.
   note?: string | null;
 }
 
@@ -91,6 +93,8 @@ export interface StoppedNoticeInput {
   // How long it recorded, when known (a session closed by recovery after a
   // crash doesn't know when it really stopped).
   durationMs?: number;
+  // What happens to the recap (readStoppedNote); that it is coming by default.
+  recapNote?: string;
 }
 
 // The notice once recording has ended. It keeps the original notice's details
@@ -104,7 +108,7 @@ export function stoppedNotice(previous: APIEmbed | undefined, input: StoppedNoti
         ? "Recording stopped"
         : `Recording stopped after ${formatDuration(input.durationMs)}`,
     )
-    .setDescription("The recap will be posted here when it's ready.")
+    .setDescription(input.recapNote ?? RECAP_COMING)
     .addFields(fields);
   return {
     embeds: [embed.toJSON()],
@@ -158,6 +162,7 @@ export async function closeRecordingNotice(
         sessionId: notice.sessionId,
         transcriptUrl: sessionPageUrl(WEB_URL, notice.campaignId, notice.sessionId),
         durationMs,
+        recapNote: await readStoppedNote(notice.campaignId, notice.sessionId),
       }),
     );
   } catch (error) {

@@ -62,7 +62,7 @@
 
   <p class="lede">
     Buy {data.dmName} months of Libby. Each month you sponsor adds to their credit, and Libby keeps
-    recording, writing recaps and tending the world while it lasts.
+    writing recaps and tending the world while it lasts.
     {#if data.subscribed}
       They're subscribed, so Libby holds off their next charge until your months run out.
     {/if}
@@ -70,8 +70,8 @@
 
   <p>
     {#if !data.canRun}
-      <strong>Recording is paused for this campaign right now.</strong> Any months you sponsor start it
-      again straight away.
+      <strong>New recaps are waiting for this campaign.</strong> Libby still records every session, and any
+      months you sponsor set her writing again, oldest session first.
     {:else if data.coveredUntil}
       Their table is covered until <strong>{formatDay(data.coveredUntil)}</strong>; your months go on
       after that.

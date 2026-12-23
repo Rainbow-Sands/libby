@@ -363,7 +363,17 @@ cdn.paddle.com; `style-src` its CDN stylesheet and one inline style hash;
 policy names no third-party origin but Google Fonts. Prices show before tax with `TAX_NOTE`. Pages:
 `/run-a-game`, `/account`, `/campaigns/[id]/sponsor`, the admin Members page
 (give months, free access, audit trail) and `POST /billing/webhook`.
-`CampaignStanding.svelte` shows the trial or pause on the campaign page.
+`CampaignStanding.svelte` shows the trial, or that new recaps wait, on the
+campaign page.
+
+Billing refuses no campaign (while it is on), upload or recording; only Ask
+Libby checks it (`getCampaignDmState`, admins excepted). Pages that read it for
+their words carry on when the read fails. A session whose AI work waits has
+`waitingFor` `billing` (inactive) or `billing_queued` (active, not yet its
+turn). `sessionState` gives it the phase `waiting`, labelled "Waiting" and not
+"On hold": nothing is wrong, so it takes none of the amber. The words are in
+`sessionWaitNotice`, neutral about who reads them, and `billingWaitLink` adds
+the way to end the wait: subscribe or renew for the DM, sponsor for a player.
 
 ## World wiki
 

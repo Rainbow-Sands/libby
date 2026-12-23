@@ -15,7 +15,6 @@ import {
   multipartParts,
   streamToAudioBucket,
 } from "$lib/server/audio-upload";
-import { CAMPAIGN_PAUSED_UPLOAD } from "$lib/billing";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals }) => {
@@ -24,15 +23,20 @@ export const load: PageServerLoad = async ({ params, locals }) => {
   const [access, campaign, dmState] = await Promise.all([
     getCampaignAccess(params.id, locals.user.id),
     getCampaignDetail(params.id),
-    getCampaignDmState(params.id),
+    // Billing never stops an upload, and neither does failing to read it.
+    getCampaignDmState(params.id).catch((cause: unknown) => {
+      console.error(`Could not read billing for campaign ${params.id}:`, cause);
+      return null;
+    }),
   ]);
   if (!access.isMember) throw error(403, "You are not a member of this campaign.");
   if (!campaign) throw error(404, "Campaign not found.");
 
   return {
     campaign,
-    paused: !dmState.canRun && !access.isAdmin,
-    trialRemaining: dmState.onTrial ? dmState.trial.remaining : null,
+    // The upload is kept, and written up once billing is active.
+    waits: dmState !== null && !dmState.canRun,
+    trialRemaining: dmState?.onTrial ? dmState.trial.remaining : null,
   };
 };
 
@@ -44,15 +48,6 @@ export const actions: Actions = {
     if (!campaign) throw error(404, "Campaign not found.");
     const member = campaign.members.some((m) => m.id === locals.user!.id);
     if (!member) throw error(403, "You are not a member of this campaign.");
-    const [dmState, access] = await Promise.all([
-      getCampaignDmState(params.id),
-      getCampaignAccess(params.id, locals.user.id),
-    ]);
-    if (!dmState.canRun && !access.isAdmin)
-      return fail(403, {
-        message: CAMPAIGN_PAUSED_UPLOAD,
-        playedAt: undefined as string | undefined,
-      });
 
     // The form is read part by part and each file streams straight into the
     // audio bucket as it arrives, so a long recording is never held in

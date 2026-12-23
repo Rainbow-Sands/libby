@@ -154,8 +154,8 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
     const [code, status] = LOAD_FAILURES[loaded.reason];
     return failure(code, status);
   }
-  // A paused campaign stays readable, but Libby's answers cost AI time the
-  // DM's subscription pays for. Admins can still ask.
+  // Without active billing a campaign stays readable and still records, but
+  // Libby's answers cost AI time the DM's subscription pays for. Admins can still ask.
   if (!dmState.canRun && !isAdmin) throw error(403, CAMPAIGN_PAUSED_CHAT);
   const { chat } = loaded;
 

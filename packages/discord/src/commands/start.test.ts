@@ -242,13 +242,15 @@ describe("/start", () => {
     expect(interaction.editReply).not.toHaveBeenCalled();
   });
 
+  // Billing never refuses a recording; it only adds a line about the recap.
   it.each([
-    ["subscription_ended", "renew", "renews"],
-    ["credit_ended", "renew", "renews"],
-    ["credit_ended", "subscribe", "subscribes"],
-    ["trial_used", "subscribe", "subscribes"],
-    ["not_subscribed", "subscribe", "subscribes"],
-  ])("refuses privately while paused for %s (%s), naming the DM", async (reason, action, until) => {
+    ["subscription_ended", "renew", "Morgan can renew at <https://libby.example/account>."],
+    ["credit_ended", "renew", "Morgan can renew at <https://libby.example/account>."],
+    ["credit_ended", "subscribe", "Morgan can subscribe at <https://libby.example/run-a-game>."],
+    ["trial_used", "subscribe", "Morgan can subscribe at <https://libby.example/run-a-game>."],
+    ["not_subscribed", "subscribe", "Morgan can subscribe at <https://libby.example/run-a-game>."],
+  ])("records all the same with %s (%s), saying the recap waits", async (reason, action, how) => {
+    vi.stubEnv("WEB_URL", "https://libby.example/");
     db.getCampaignDmState.mockResolvedValue(
       dmState({
         canRun: false,
@@ -259,72 +261,46 @@ describe("/start", () => {
     const interaction = fakeInteraction();
 
     await start.handler(interaction as unknown as StartInteraction);
-
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      expect.stringContaining(
-        `Libby has paused recording for **Mirrorways** until Morgan ${until}. `,
-      ),
-    );
-    expect(worker.startRecordingSession).not.toHaveBeenCalled();
-    expect(interaction.followUp).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [
-      "subscription_ended",
-      "renew",
-      "Your Libby subscription has ended, so recording is paused for **Mirrorways**. Nothing has been deleted. Renew at <https://libby.example/account> and she'll pick up right where you left off.",
-    ],
-    [
-      "credit_ended",
-      "renew",
-      "Your Libby credit has run out, so recording is paused for **Mirrorways**. Nothing has been deleted. Renew your subscription at <https://libby.example/account> and she'll pick up right where you left off.",
-    ],
-    [
-      "credit_ended",
-      "subscribe",
-      "Your Libby credit has run out, so recording is paused for **Mirrorways**. Nothing has been deleted. Subscribe at <https://libby.example/run-a-game> and she'll pick up right where you left off.",
-    ],
-    [
-      "not_subscribed",
-      "subscribe",
-      "You don't have a Libby subscription, so recording is paused for **Mirrorways**. Nothing has been deleted. Subscribe at <https://libby.example/run-a-game> and she'll pick up right where you left off.",
-    ],
-  ])("tells the DM why when paused for %s (%s)", async (reason, action, words) => {
-    vi.stubEnv("WEB_URL", "https://libby.example/");
-    db.getCampaignDmState.mockResolvedValue(
-      dmState({
-        dm: { id: "user-1", username: "Morgan" },
-        canRun: false,
-        pausedFor: { reason, action },
-      }),
-    );
-    const interaction = fakeInteraction();
-
-    await start.handler(interaction as unknown as StartInteraction);
     vi.unstubAllEnvs();
 
-    expect(interaction.editReply).toHaveBeenCalledWith(words);
-    expect(worker.startRecordingSession).not.toHaveBeenCalled();
-  });
-
-  it("tells the DM their trial is used up", async () => {
-    db.getCampaignDmState.mockResolvedValue(
-      dmState({
-        dm: { id: "user-1", username: "Morgan" },
-        canRun: false,
-        pausedFor: { reason: "trial_used", action: "subscribe" },
-        trial: { limit: 3, used: 3, remaining: 0 },
+    expect(worker.startRecordingSession).toHaveBeenCalledOnce();
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(interaction.followUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        embeds: [
+          expect.objectContaining({
+            title: "Libby is recording",
+            description: `The audio is safe with Libby. The recap will wait until Morgan's subscription is active. ${how}`,
+          }),
+        ],
       }),
     );
+  });
+
+  it("records when billing can't be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.getCampaignDmState.mockRejectedValue(new Error("db down"));
     const interaction = fakeInteraction();
-
     await start.handler(interaction as unknown as StartInteraction);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(interaction.followUp).toHaveBeenCalledOnce();
+  });
 
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      expect.stringMatching(/^You've used your 3 free sessions, so Libby has paused recording/),
-    );
-    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+  it("is recording before billing answers, and doesn't wait for one that never does", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers();
+    let recordingFirst = false;
+    db.getCampaignDmState.mockImplementation(() => {
+      recordingFirst = session.attachRecordingSession.mock.calls.length === 1;
+      return new Promise(() => {});
+    });
+    const interaction = fakeInteraction();
+    const handled = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(3000);
+    await handled;
+    vi.useRealTimers();
+    expect(recordingFirst).toBe(true);
+    expect(interaction.followUp).toHaveBeenCalledOnce();
   });
 
   it("counts down the trial in the public announcement", async () => {

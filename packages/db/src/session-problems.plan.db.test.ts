@@ -169,6 +169,58 @@ describe("the admin failures queries on a large install", () => {
     }
   }, 120_000);
 
+  it("stay cheap with billing on and hundreds of sessions waiting for it", async () => {
+    await seedLargeInstall();
+    // One DM per campaign, one in ten with access for hours; and in one
+    // campaign in ten, its newest three sessions parked.
+    await db.execute(sql`
+      insert into users (id, username, dm_free_access_since)
+      select 'dm-' || c, 'dm-' || c, case when c % 10 = 0 then now() - interval '9 hours' end
+      from generate_series(1, ${SESSIONS / 10}) c`);
+    await db.execute(sql`
+      insert into campaign_members (campaign_id, user_id, role)
+      select ${campaignId(sql`c`)}, 'dm-' || c, 'dm' from generate_series(1, ${SESSIONS / 10}) c`);
+    const parked = sql`i % ${ACTIVE} <> 0 and i <= ${(SESSIONS / 10) * 3} and i % 10 in (3, 9)`;
+    await db.execute(sql`
+      update processing_runs r set status = 'summarizing', finished_at = null,
+        billing_waiting_since = now() - interval '1 day'
+      from generate_series(1, ${SESSIONS}) i where r.id = ${runId(sql`i`)} and ${parked}`);
+    await db.execute(sql`
+      update sessions s set status = 'summarizing', active_run_id = ${runId(sql`i`)}
+      from generate_series(1, ${SESSIONS}) i where s.id = 's' || i and ${parked}`);
+    // A clip for every session, so reading them all once per run would show.
+    await db.execute(sql`
+      insert into session_segments (session_id, segment_id, transcription_run_id, user_id, username,
+        audio_object_key, recorded_at, audio_status, transcription_status)
+      select 's' || i, 'clip', ${runId(sql`i`)}, 'u', 'u', 'audio/' || i, '2026-01-01T20:00:00.000Z', 'ready', 'completed'
+      from generate_series(1, ${SESSIONS}) i`);
+    await db.execute(sql`analyze`);
+
+    process.env.PADDLE_PRICE_ID = "pri_test";
+    try {
+      for (const query of [openSessionProblemsCountQuery(), sessionProblemsQuery()]) {
+        const [row] = await readWithoutJit<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(
+          sql`explain (analyze, verbose, format json) ${query}`,
+        );
+        const all = [...scans(row!["QUERY PLAN"][0].Plan)];
+        const of = (schema: string) => all.filter(({ node }) => node.Schema === schema);
+        const jobRuns = of("pgboss").map(({ runs }) => runs);
+        expect(Math.max(...jobRuns)).toBeLessThanOrEqual(1);
+        // Nothing reads a whole table once per waiting session. (Postgres may
+        // scan the tables this seed leaves empty.)
+        const seeded = ["sessions", "processing_runs", "session_segments", "users"];
+        seeded.push("campaign_members", "world_updates");
+        const often = of("public")
+          .filter(({ node, runs }) => node["Node Type"] === "Seq Scan" && runs > 5)
+          .map(({ node }) => node["Relation Name"])
+          .filter((table) => seeded.includes(table!));
+        expect(often).toEqual([]);
+      }
+    } finally {
+      delete process.env.PADDLE_PRICE_ID;
+    }
+  }, 120_000);
+
   it("turns JIT off for its own transaction only", async () => {
     // pg_settings names where a value came from: SET and SET LOCAL show as
     // "session", whatever the server's own setting is.
