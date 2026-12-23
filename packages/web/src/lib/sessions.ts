@@ -530,7 +530,7 @@ export function regenerationBanner(
 // session is. A regeneration keeps the session done but holds the world
 // chain. When it publishes a new ledger, completeProcessingRun puts a failed
 // update back in the chain itself while no later session is in the world
-// (requeueFailedWorldUpdate), so the message says so where that is sure:
+// (requeueWorldUpdate), so the message says so where that is sure:
 // `after` is getWorldUpdateAfterRegeneration. A re-transcription that hears
 // no speech writes no ledger, and nobody can know that in advance.
 export function worldRetryBlockedMessage(

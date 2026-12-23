@@ -134,6 +134,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       hasTranscript: Boolean(session.transcriptArtifact),
       canViewDetails: false,
       canRegenerate: false,
+      nothingToRecap: false,
       canDelete: false,
       deletionPlan: null,
       failedTranscriptions: 0,
@@ -242,6 +243,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     hasTranscript: Boolean(session.transcriptArtifact),
     canViewDetails: true,
     canRegenerate,
+    nothingToRecap: session.nothingToRecap,
     // A failure running again can't fix (a player's track that never became
     // clips) offers no re-transcription: it would leave that player out.
     canRegenerateTranscript: canRegenerate && failure?.recoverable !== false,
@@ -286,7 +288,7 @@ export const actions: Actions = {
     if (!admin) {
       throw error(403, "Only administrators can regenerate session inference.");
     }
-    if (!session.transcriptArtifact) {
+    if (!session.transcriptArtifact || session.nothingToRecap) {
       return fail(409, { message: "This session has no transcript to regenerate from." });
     }
     if (

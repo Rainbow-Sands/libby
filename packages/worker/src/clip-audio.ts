@@ -123,15 +123,25 @@ export async function truncateClip(file: string, seconds: number): Promise<boole
   return (await stat(file)).size > MIN_CLIP_BYTES;
 }
 
+// Starts no more once one fails, and throws that failure only when those
+// already going have ended: the caller then removes the folder they write to.
 export async function forEachLimit<T>(
   items: T[],
   limit: number,
   task: (item: T) => Promise<void>,
 ): Promise<void> {
   let next = 0;
+  const failures: unknown[] = [];
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) await task(items[next++]);
+      while (next < items.length && failures.length === 0) {
+        try {
+          await task(items[next++]);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
     }),
   );
+  if (failures.length > 0) throw failures[0];
 }

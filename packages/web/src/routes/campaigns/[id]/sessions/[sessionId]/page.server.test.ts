@@ -130,6 +130,13 @@ describe.each(ACTIONS)("the %s action", (name, request, tab) => {
   });
 });
 
+it("doesn't regenerate the recap of a session whose transcript has no lines", async () => {
+  const session = await db.getSessionDetail();
+  db.getSessionDetail.mockResolvedValue({ ...session, status: "done", nothingToRecap: true });
+  expect(await outcome(() => actions.regenerate(event(ADMIN)))).toEqual({ status: 409 });
+  expect(worker.requestInferenceRegeneration).not.toHaveBeenCalled();
+});
+
 // A per-player session with a track that never became clips: one whose split
 // used up its retries, and maybe others still waiting. Both actions work from
 // clips alone and would finish the session without those players.
