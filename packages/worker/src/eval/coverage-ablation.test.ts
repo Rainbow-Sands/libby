@@ -8,7 +8,7 @@
 // - blanking the recap paragraph fails every hour.
 
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { parseElapsed, type SessionLedger } from "@rainbot/db";
 import {
   LEDGER_HOUR_TARGET,
@@ -92,6 +92,9 @@ function coverage(run: FixtureRun) {
 function status(card: ReturnType<typeof scoreRun>, id: string) {
   return card.checks.find((check) => check.id === id)!.status;
 }
+
+// Scoring a whole run takes over a second, and several on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 test("the committed run has all three repeats", () => {
   expect(folders).toHaveLength(3);
