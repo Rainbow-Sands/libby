@@ -168,9 +168,12 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   gap, its file kept).
 - ffmpeg's stderr must always be read (`clip-encoder.ts`). An unread pipe fills
   on a long clip and ffmpeg then blocks forever.
-- ffmpeg writes each second of a clip to disk as it is encoded
-  (`-flush_packets 1`), so recovery can save clips a crash cut off. Without it
-  a clip's first half minute or so exists only in ffmpeg's memory.
+- ffmpeg writes a clip to disk as it is encoded, 0.2s at a time
+  (`-flush_packets 1 -page_duration 200000`), so recovery can save clips a
+  crash cut off, all but about the last 0.4s. Without the first flag a clip's
+  first half minute or so exists only in ffmpeg's memory. The tests for this
+  need ffmpeg and ffprobe: they are skipped where those are missing, except in
+  CI, where they fail.
 - Discord stops sending packets while a speaker is quiet, and a clip only ends
   after 2s without packets. `OpusGapFiller` (`gap-filler.ts`) inserts Opus
   silence packets when a clip falls more than 200ms behind the real clock, so

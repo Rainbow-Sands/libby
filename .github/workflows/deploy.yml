@@ -37,6 +37,10 @@ jobs:
       - name: Check database migrations
         run: pnpm check:migrations
 
+      # The clip encoder's tests run the real ffmpeg.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run Vitest
         run: pnpm test
 
