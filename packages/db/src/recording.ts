@@ -717,7 +717,13 @@ export async function beginClosingSession(sessionId: string, runId: string): Pro
     );
 }
 
-export async function finishClosingSession(sessionId: string, runId: string): Promise<void> {
+// endedAt is when the recording stopped, if that was longer ago than now: a
+// stop while the database was down is written once it is back.
+export async function finishClosingSession(
+  sessionId: string,
+  runId: string,
+  endedAt = new Date(),
+): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
     await tx
@@ -727,7 +733,7 @@ export async function finishClosingSession(sessionId: string, runId: string): Pr
       .for("update");
     await tx
       .update(sessions)
-      .set({ status: "transcribing", endedAt: new Date() })
+      .set({ status: "transcribing", endedAt })
       .where(
         and(
           eq(sessions.id, sessionId),

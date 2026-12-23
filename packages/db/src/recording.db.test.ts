@@ -681,6 +681,14 @@ describe("closing a session", () => {
     expect((await run(recording.runId)).status).toBe("aggregating");
   });
 
+  it("ends when the recording stopped, not when the database heard of it", async () => {
+    const recording = await startRecording();
+    const stoppedAt = new Date(Date.now() - 2 * 60 * 60_000);
+    await beginClosingSession(recording.sessionId, recording.runId);
+    await finishClosingSession(recording.sessionId, recording.runId, stoppedAt);
+    expect((await session(recording.sessionId)).endedAt).toEqual(stoppedAt);
+  });
+
   it("fails the run, and queues one notice, when every clip was lost", async () => {
     const recording = await startRecording({ notificationChannelId: "notify-1" });
     await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("lost"));

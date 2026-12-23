@@ -172,6 +172,9 @@ export async function settle(rounds = 20): Promise<void> {
   for (let i = 0; i < rounds; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
+// Taken before a test fakes it.
+const realNow = performance.now.bind(performance);
+
 // With fake timers: runs them, and the disk's real work in between, until work
 // settles.
 export async function runUntilSettled<T>(work: Promise<T>): Promise<T> {
@@ -180,7 +183,11 @@ export async function runUntilSettled<T>(work: Promise<T>): Promise<T> {
   finished.catch(() => undefined);
   while (!state.done) {
     await vi.advanceTimersByTimeAsync(1_000);
-    await settle(1);
+    // Some real time for the disk, or fake time would outrun it and use up
+    // the time limits of steps that write or delete files.
+    const until = realNow() + 5;
+    do await settle(1);
+    while (!state.done && realNow() < until);
   }
   return finished;
 }

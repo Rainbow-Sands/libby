@@ -18,6 +18,7 @@ import { forgetFailedStart, forgetUnsavedStart } from "./failed-start.ts";
 import { getActiveSessions, getUnfinishedShutdowns } from "./recording.ts";
 import { readRemovedClips } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
+import { removeStopNotes } from "./stop-mark.ts";
 
 export const RETRY_INTERVAL_MS = 5 * 60_000;
 
@@ -111,6 +112,7 @@ async function retrySession(
   // its own shutdown comes first.
   if (getActiveSessions().some((session) => session.sessionId === sessionId)) return;
   await finishRemovingClips(sessionId, closed.sessionDir);
+  removeStopNotes(closed.sessionDir);
   await saveUnsavedClips(sessionId, null, closed.sessionDir, { skip: busyClips, pass });
   await removeSavedClips(sessionId, closed.sessionDir);
   forgetFailedStart(closed.sessionDir);

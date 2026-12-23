@@ -28,6 +28,7 @@ import {
   SAVING_NOTE,
   type StopOutcome,
 } from "./stop-outcome.ts";
+import { markStopped, removeStopNotes } from "./stop-mark.ts";
 import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
 import { startRecordingHeartbeat } from "./recording-heartbeat.ts";
 import { ClipRestarts } from "./clip-restarts.ts";
@@ -448,6 +449,8 @@ export function attachRecordingSession(
     updateNotice(() =>
       reportOutcome(client, { runId, sessionId }, outcome, { durationMs: recordedMs }),
     );
+  // When recording ended for good, also noted on disk (stop-mark.ts).
+  let stoppedAt: Date | null = null;
   const ender = createSessionEnder({
     stopListening,
     waitForRegistrations: async () => {
@@ -480,7 +483,8 @@ export function attachRecordingSession(
       // Before the transcript is made, and again if it was done already: a
       // registration that was given up on may have reached Postgres since.
       if (removed.size && (await removeStrangers())) forgetRemovedClips(sessionDir);
-      await finishSessionShutdown(sessionId, runId);
+      await finishSessionShutdown(sessionId, runId, stoppedAt ?? undefined);
+      removeStopNotes(sessionDir);
     },
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),
   });
@@ -492,6 +496,9 @@ export function attachRecordingSession(
   const closed = new Promise<StopOutcome>((resolve) => (markClosed = resolve));
   // A failed shutdown stays registered (see releaseVoice), so it is retried.
   const endSession = async (): Promise<StopOutcome> => {
+    // Before anything that needs the database, so that a restart while it is
+    // down never resumes this recording.
+    if (!stoppedAt) markStopped(sessionDir, (stoppedAt = new Date()));
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
       // session closing so recovery finishes it after the restart instead of
@@ -955,12 +962,13 @@ export function attachRecordingSession(
     },
     onLost: (reason) => {
       if (reason === STRANGERS_REASON) startRemoving();
+      // Noted on disk before anyone is told.
+      endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));
       void postUntilSent(
         `the end of ${sessionId}`,
         () => postToSessionChannel(voiceLostNotice(reason)),
         { hopeless: isRefusedByDiscord },
       );
-      endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));
     },
   });
 

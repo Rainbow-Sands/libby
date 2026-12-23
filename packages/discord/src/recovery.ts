@@ -9,7 +9,6 @@ import {
   isDatabaseUnreachable,
   settleNoSpeechNotice,
   type RecoverableSession,
-  type RecoverableSessionStatus,
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
 import { attachRecordingSession } from "./session.ts";
@@ -39,11 +38,17 @@ import {
   saveUnsavedClips,
   uploadsLeft,
 } from "./clip-files.ts";
-import { forgetFailedStart, startFailed } from "./failed-start.ts";
-import { readRemovedClips } from "./removed-clips.ts";
+import { forgetFailedStart } from "./failed-start.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
 import { recordingsDir } from "./recordings-dir.ts";
+import {
+  forgetStopAskers,
+  markStopped,
+  readStopAskers,
+  recordingHadEnded,
+  removeStopNotes,
+} from "./stop-mark.ts";
 import { readStopOutcome, type StopOutcome } from "./stop-outcome.ts";
 import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
 
@@ -77,21 +82,50 @@ interface RecoveryState {
   // Set once someone who may stop the session asked for that, or removed Libby
   // from voice, since the restart.
   stopAsked: boolean;
+  // Who asked an earlier process for that, by session.
+  askers: Map<string, string[]>;
   // Asks whether that happened, also about what came in since the last time.
   checkStopAsked: (session: RecoverableSession) => Promise<boolean>;
 }
 
 function newRecoveryState(guildId: string): RecoveryState {
   const stopWasAsked = rememberStops(guildId);
+  const askers: RecoveryState["askers"] = new Map();
   return {
     endInsteadOfResume: false,
     stopAsked: false,
-    checkStopAsked: (session) =>
-      stopWasAsked(
-        session.id,
-        async (userId) => (await checkRecordingControl(userId, session.campaignId, "stop")).allowed,
-      ),
+    askers,
+    checkStopAsked: async (session) => {
+      const mayStop = async (userId: string) =>
+        (await checkRecordingControl(userId, session.campaignId, "stop")).allowed;
+      for (const userId of askers.get(session.id) ?? []) if (await mayStop(userId)) return true;
+      // Last, as it also hears of those who ask meanwhile.
+      return stopWasAsked(session.id, mayStop);
+    },
   };
+}
+
+// Another restart must not resume a session recovery has decided to end. When
+// it stopped recording isn't known.
+function markEnded(session: RecoverableSession, state: RecoveryState): void {
+  if (session.status === "closing") return;
+  markStopped(session.sessionDir, null, { unexplained: !state.stopAsked });
+}
+
+// Read before the session is closed, which deletes the note of them. Throws when
+// the disk fails to say, which may pass: Libby must not join voice until then.
+function rememberAskers({ id, sessionDir }: RecoverableSession, state: RecoveryState): void {
+  if (!state.askers.has(id)) state.askers.set(id, readStopAskers(sessionDir));
+}
+
+// Closing a session doesn't wait for what a note on disk says.
+function ifReadable<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    console.error("[recovery] could not read a note of a stop:", error);
+    return null;
+  }
 }
 
 // Says that the restart ended the recording, unless someone asked for that.
@@ -112,18 +146,19 @@ async function explainEnd(
 
 async function closeRecoveredSession(
   bot: Client,
-  sessionId: string,
-  runId: string,
-  status: RecoverableSessionStatus,
-  sessionDir: string,
+  session: RecoverableSession,
 ): Promise<StopOutcome> {
+  const { id: sessionId, runId, status, sessionDir } = session;
+  const ended = ifReadable(() => recordingHadEnded(sessionDir, runId));
+  const stoppedAt = ended?.stoppedAt ?? undefined;
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
   const doubtful = await finishRemovingClips(sessionId, sessionDir);
   // Nobody was recorded, so "didn't hear anyone speak" would only confuse.
-  const neverStarted = startFailed(sessionDir, runId);
+  const neverStarted = ended?.startFailed;
   if (neverStarted) await settleNoSpeechNotice(sessionId);
   try {
-    await finishSessionShutdown(sessionId, runId);
+    await finishSessionShutdown(sessionId, runId, stoppedAt);
+    removeStopNotes(sessionDir);
   } finally {
     // The session is closed whatever becomes of its files, which
     // unsaved-clips.ts clears later.
@@ -132,13 +167,15 @@ async function closeRecoveredSession(
     );
   }
   if (neverStarted) forgetFailedStart(sessionDir);
-  // Nothing has recorded since the crash, and when it stopped isn't known.
+  // Nothing has recorded since the crash. When it stopped is known only if
+  // someone stopped it before.
+  const durationMs = stoppedAt && stoppedAt.getTime() - session.startedAt.getTime();
   const left = uploadsLeft(sessionId);
   const heard = { restarted: true, doubtful };
   const outcome = await readStopOutcome(sessionId, sessionDir, heard);
-  await reportOutcome(bot, { runId, sessionId }, outcome);
+  await reportOutcome(bot, { runId, sessionId }, outcome, { durationMs });
   void outcomeAfterUploads(left, sessionId, sessionDir, heard).then(async (final) => {
-    if (final) await reportOutcome(bot, { runId, sessionId }, final);
+    if (final) await reportOutcome(bot, { runId, sessionId }, final, { durationMs });
   });
   return outcome;
 }
@@ -160,29 +197,15 @@ async function recoverSession(
     },
   );
   const close = async () => {
+    ifReadable(() => rememberAskers(session, state));
+    markEnded(session, state);
     if (clipsError) throw clipsError;
-    const { id, runId, status, sessionDir } = session;
-    const outcome = await closeRecoveredSession(bot, id, runId, status, sessionDir);
-    noteClosed(guild.id, { sessionId: id, outcome });
+    const outcome = await closeRecoveredSession(bot, session);
+    noteClosed(guild.id, { sessionId: session.id, outcome });
   };
 
   if (session.status === "closing") {
     console.log(`[recovery] completing shutdown for session ${session.id}`);
-    await close();
-    return;
-  }
-  if (readRemovedClips(session.sessionDir)) {
-    // It was ending when the last process died, on an empty channel or among
-    // people who weren't in the session. Nobody is told that the restart did it.
-    console.log(`[recovery] ending session ${session.id}, which was ending before the restart`);
-    state.stopAsked = true;
-    await close();
-    return;
-  }
-  if (startFailed(session.sessionDir, session.runId)) {
-    // People were told that /start didn't work, so there is nothing to resume.
-    console.log(`[recovery] ending session ${session.id}, whose /start failed`);
-    state.stopAsked = true;
     await close();
     return;
   }
@@ -192,6 +215,17 @@ async function recoverSession(
     await explainEnd(bot, guild.id, session, state);
     return;
   }
+  // Never recorded again, whatever its row says. Tried again later when the disk
+  // can't say.
+  const ended = recordingHadEnded(session.sessionDir, session.runId);
+  if (ended) {
+    state.stopAsked ||= !ended.unexplained;
+    console.log(`[recovery] the recording of session ${session.id} had ended, closing it`);
+    await close();
+    await explainEnd(bot, guild.id, session, state);
+    return;
+  }
+  rememberAskers(session, state);
 
   const channel = guild.channels.cache.get(session.channelId);
   if (!channel?.isVoiceBased()) {
@@ -253,6 +287,7 @@ async function recoverSession(
       session.startedAt,
       true,
     );
+    forgetStopAskers(session.sessionDir);
   } catch (error) {
     console.error(`[recovery] could not resume session ${session.id}, ending it:`, error);
     state.endInsteadOfResume = true;
@@ -283,9 +318,12 @@ function closeLater(
   const close = async (): Promise<ShutdownResult> => {
     let outcome: StopOutcome;
     try {
-      if (startFailed(sessionDir, runId)) state.stopAsked = true;
+      ifReadable(() => rememberAskers(session, state));
+      state.stopAsked ||=
+        ifReadable(() => recordingHadEnded(sessionDir, runId))?.unexplained === false;
+      markEnded(session, state);
       await saveUnsavedClips(id, runId, sessionDir, { skip: busyClips });
-      outcome = await closeRecoveredSession(bot, id, runId, "recording", sessionDir);
+      outcome = await closeRecoveredSession(bot, { ...session, status: "recording" });
     } catch (error) {
       if (!giveUp(error)) throw error;
       await failUnrecovered(session, error);
@@ -440,6 +478,7 @@ async function clearClosedSessionClips(
   for (const session of sessions) {
     try {
       await finishRemovingClips(session.id, session.sessionDir);
+      removeStopNotes(session.sessionDir);
       await saveUnsavedClips(session.id, null, session.sessionDir);
       await removeSavedClips(session.id, session.sessionDir);
       forgetFailedStart(session.sessionDir);

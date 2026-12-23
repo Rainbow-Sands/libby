@@ -1,5 +1,6 @@
 import { Events, type Client, type Guild, type VoiceState } from "discord.js";
 import { OldVoicePlace } from "./old-voice-place.ts";
+import { markEarlierSessionsStopped } from "./stop-mark.ts";
 import type { StopOutcome } from "./stop-outcome.ts";
 
 // Servers whose sessions from before a restart are not recovered yet. Libby
@@ -60,7 +61,10 @@ export function beginRecovery(client: Client): void {
     if (state.channelId) {
       // Muting or moving her leaves the place the old one.
       if (!old.channelId || old.sessionId !== state.sessionId) recovery.place.renewed();
-    } else if (!recovery.place.mayBeDropped()) recovery.removedFromVoice = true;
+    } else if (!recovery.place.mayBeDropped()) {
+      recovery.removedFromVoice = true;
+      markEarlierSessionsStopped(state.guild.id);
+    }
   };
   // Another new gateway session, while recovery is still waiting.
   const onNewSession = (shardId: number) => {

@@ -7,6 +7,11 @@ const recording = vi.hoisted(() => ({
   getUnfinishedShutdown: vi.fn(),
 }));
 vi.mock("../recording.ts", () => recording);
+const stopMark = vi.hoisted(() => ({
+  noteStopAsked: vi.fn(),
+  markEarlierSessionsStopped: vi.fn(),
+}));
+vi.mock("../stop-mark.ts", () => stopMark);
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
@@ -244,6 +249,11 @@ describe("Stop recording button", () => {
       expect(interaction.message.edit).not.toHaveBeenCalled();
       await expect(stopWasAsked("guild-1", SESSION, async () => true)).resolves.toBe(true);
       await expect(stopWasAsked("guild-1", "newer", async () => true)).resolves.toBe(false);
+      expect(stopMark.noteStopAsked).toHaveBeenCalledExactlyOnceWith(
+        "guild-1",
+        "player-1",
+        SESSION,
+      );
     } finally {
       endRecovery("guild-1");
     }

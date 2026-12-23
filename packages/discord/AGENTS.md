@@ -203,6 +203,21 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   receive stream to the new one synchronously (`handOver`), so every packet
   lands in exactly one of them. The new encoder starts first; if it can't, the
   old clip goes on and the split is tried again 30s later.
+- Every ending except a shutdown of the bot first writes `stopped.json` into the
+  session's directory (`stop-mark.ts`): `{"stoppedAt": "<ISO time>"}`, or null when
+  the time isn't known. The write is synchronous, so the note is there before
+  anyone is told that the recording ended. `recordingHadEnded` is the one check
+  before joining voice for an earlier session, whichever note says it (also the
+  one of a `/start` that failed, which counts for its own run only): recovery
+  closes such a session whatever its row says, with the time in the note.
+  `"unexplained": true` means nobody has been told why yet.
+  While the disk can't read a note, Libby doesn't join; recovery tries again.
+- While recovery hasn't got to a server's sessions, a removal from voice writes
+  `stopped.json` for all of them. `/stop` and the button write `stop-asked.json`
+  (`{"userIds": [...]}`) instead, because only the database knows whether those
+  people may stop the recording. Recovery asks that before it joins. Both notes
+  are removed once the session is closed in the database, and `stop-asked.json`
+  also when it is resumed.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
   (about 15s). If they still fail, the
   session's row stays `recording`/`closing`; `/start` stays refused until that

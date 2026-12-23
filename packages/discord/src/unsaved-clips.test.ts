@@ -83,7 +83,11 @@ describe("retryUnsavedClips", () => {
   });
 
   it("tries each closed session's clips once, then clears what was saved", async () => {
+    const mark = path.join(root, "guild-1", "session-guild-1", "stopped.json");
+    await writeFile(mark, "{}");
     await retryUnsavedClips(root);
+
+    expect(existsSync(mark)).toBe(false);
 
     expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith(
       "session-guild-1",
