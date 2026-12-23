@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
   getRecordingNotice: vi.fn(),
+  getStoppedSessionWait: vi.fn(),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...db,
@@ -139,6 +140,20 @@ describe("Stop recording button", () => {
     await stopButton(click(user) as unknown as Interaction);
 
     expect(session.end).toHaveBeenCalledOnce();
+  });
+
+  it("closes an old notice with the words for a session that waits", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    db.getStoppedSessionWait.mockResolvedValueOnce({
+      campaignId: "campaign-1",
+      waits: true,
+      transcribed: false,
+    });
+    const interaction = click("player-1");
+    await stopButton(interaction as unknown as Interaction);
+    const edited = JSON.stringify(interaction.message.edit.mock.calls);
+    expect(edited).toContain("once this campaign has an active subscription");
+    expect(edited).toContain('"label":"Session page"');
   });
 
   it("answers a click after the recording stopped privately", async () => {

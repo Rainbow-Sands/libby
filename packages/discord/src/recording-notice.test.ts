@@ -1,7 +1,10 @@
 import type { Client } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ getRecordingNotice: vi.fn() }));
+const db = vi.hoisted(() => ({
+  getRecordingNotice: vi.fn(),
+  getStoppedSessionWait: vi.fn(),
+}));
 vi.mock("@rainbot/db", () => db);
 vi.mock("./env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
@@ -33,6 +36,7 @@ function fakeClient(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  db.getStoppedSessionWait.mockResolvedValue(null);
   db.getRecordingNotice.mockResolvedValue({
     campaignId: "campaign-1",
     sessionId: "1766088000000",
@@ -88,6 +92,33 @@ describe("closeRecordingNotice", () => {
       ],
       allowedMentions: { parse: [] },
     });
+  });
+
+  it.each([
+    [false, "Session page"],
+    [true, "Transcript"],
+  ])("with billing inactive and transcribed %s, links to its %s", async (transcribed, label) => {
+    db.getStoppedSessionWait.mockResolvedValue({
+      campaignId: "campaign-1",
+      waits: true,
+      transcribed,
+    });
+    const { client, message } = fakeClient();
+    await closeRecordingNotice(client, "run-1", 60_000);
+    expect(message.edit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        embeds: [
+          expect.objectContaining({
+            description: expect.stringContaining("once this campaign has an active subscription"),
+          }),
+        ],
+        components: [
+          expect.objectContaining({
+            components: [expect.anything(), expect.objectContaining({ label })],
+          }),
+        ],
+      }),
+    );
   });
 
   it("closes a live notice after a crash without guessing the length", async () => {

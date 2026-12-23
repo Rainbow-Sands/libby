@@ -52,6 +52,16 @@
     return member.characterName ? `${member.username} (${member.characterName})` : member.username;
   }
 
+  let confirmLabel = $derived(
+    data.confirmed
+      ? data.waits
+        ? "Save names"
+        : "Save and rewrite the recap"
+      : data.waits
+        ? "Confirm names"
+        : "Confirm and write the recap",
+  );
+
   let playing = $state<string | null>(null);
   let audio: HTMLAudioElement | null = null;
 
@@ -102,10 +112,10 @@
       Libby heard {data.speakers.length}
       {data.speakers.length === 1 ? "voice" : "voices"}. Play a sample and pick who it is. {data.confirmed
         ? data.waits
-          ? "Libby saves your names now, and writes the transcript and recap again once a subscription is active for this campaign."
+          ? "If you change a name, Libby will write the transcript and recap again once a subscription is active for this campaign."
           : "Changing a name writes the transcript and recap again."
         : data.waits
-          ? "Libby saves your names now, and writes the recap once a subscription is active for this campaign."
+          ? "Confirm the names now, and Libby will write the recap once a subscription is active for this campaign."
           : "The recap is written once you confirm."}
     </p>
 
@@ -185,7 +195,7 @@
       <p class="muted">Several speakers can be the same person, such as a GM's villain voice.</p>
       <div class="actions">
         <button type="submit" class="btn" disabled={unnamed > 0}
-          >{data.confirmed ? "Save and rewrite the recap" : "Confirm and write the recap"}</button
+          >{confirmLabel}</button
         >
         {#if !data.confirmed}
           <button type="submit" class="btn quiet" formaction="?/save" formnovalidate

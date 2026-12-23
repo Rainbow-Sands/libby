@@ -1,4 +1,3 @@
-import type { SessionStatus } from "./domain.ts";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import {
@@ -105,17 +104,35 @@ export async function claimInference(
 
 // Whether AI work asked of the session now would wait for billing: nothing
 // covers a run of it. For what pages and messages say before anything is
-// parked. With `firstRecap`, only for a session still on its way to one: never
-// for a finished or failed session.
-export async function wouldWaitForBilling(
-  sessionId: string,
-  { firstRecap = false }: { firstRecap?: boolean } = {},
-): Promise<boolean> {
-  const [row] = await db.execute<{ waits: boolean; status: SessionStatus }>(
-    sql`select not ${mayRunAiSql()} as waits, ${sessions.status} as status from ${sessions} where ${sessions.id} = ${sessionId}`,
+// parked.
+export async function wouldWaitForBilling(sessionId: string): Promise<boolean> {
+  const [row] = await db.execute<{ waits: boolean }>(
+    sql`select not ${mayRunAiSql()} as waits from ${sessions} where ${sessions.id} = ${sessionId}`,
   );
-  if (!row || (firstRecap && (row.status === "done" || row.status === "failed"))) return false;
-  return row.waits;
+  return row?.waits ?? false;
+}
+
+export interface StoppedSessionWait {
+  campaignId: string;
+  // Its first recap would wait for billing: never for a session that finished
+  // or failed.
+  waits: boolean;
+  // Some of it is transcribed already.
+  transcribed: boolean;
+}
+
+// What the message about a stopped recording says of its recap and transcript.
+export async function getStoppedSessionWait(sessionId: string): Promise<StoppedSessionWait | null> {
+  const [row] = await db.execute<{ [K in keyof StoppedSessionWait]: StoppedSessionWait[K] }>(sql`
+    select ${sessions.campaignId} as "campaignId",
+      ${sessions.status} not in ('done', 'failed') and not ${mayRunAiSql()} as waits,
+      exists (
+        select 1 from ${sessionSegments}
+        where ${sessionSegments.sessionId} = ${sessions.id}
+          and ${sessionSegments.transcriptionStatus} = 'completed'
+      ) as transcribed
+    from ${sessions} where ${sessions.id} = ${sessionId}`);
+  return row ?? null;
 }
 
 const NOT_WAITING = { waitingFor: null, waitingSince: null, waitingReasonSince: null, error: null };

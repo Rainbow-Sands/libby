@@ -127,24 +127,32 @@ describe("Who's who page", () => {
   });
 
   it.each([
-    [false, false, "The recap is written once you confirm."],
+    [false, false, "The recap is written once you confirm.", "Confirm and write the recap"],
     [
       false,
       true,
-      "Libby saves your names now, and writes the recap once a subscription is active for this campaign.",
+      "Confirm the names now, and Libby will write the recap once a subscription is active for this campaign.",
+      "Confirm names",
     ],
-    [true, false, "Changing a name writes the transcript and recap again."],
+    [
+      true,
+      false,
+      "Changing a name writes the transcript and recap again.",
+      "Save and rewrite the recap",
+    ],
     [
       true,
       true,
-      "Libby saves your names now, and writes the transcript and recap again once a subscription is active for this campaign.",
+      "If you change a name, Libby will write the transcript and recap again once a subscription is active for this campaign.",
+      "Save names",
     ],
-  ])("confirmed %s, waiting for billing %s: says when", async (confirmed, waits, words) => {
+  ])("confirmed %s, waiting for billing %s: says when", async (confirmed, waits, words, button) => {
     state.speakers = { ...state.speakers!, confirmedAt: confirmed ? new Date() : null };
     vi.mocked(db.wouldWaitForBilling).mockResolvedValueOnce(waits);
     const { value } = (await load(PLAYER)) as { value: object };
     const { body } = render(SpeakersPage, { props: { data: value as never, form: null } });
     expect(body.replace(/\s+/g, " ")).toContain(words);
+    expect(body).toMatch(new RegExp(`>\\s*${button}\\s*</button`));
   });
 
   it("opens when billing can't be read", async () => {

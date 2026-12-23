@@ -215,8 +215,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   written and in the world; a live recording waits for no turn. The parked
   row decides, so any number of releases start a run once. `billingChanged`
   calls it for one DM after a subscription, credit or free access change, and
-  never throws. `wouldWaitForBilling` answers for messages and pages before
-  anything is parked. `releaseRun` locks the run, then its clips that have no job;
+  never throws. `wouldWaitForBilling`, and `getStoppedSessionWait` for a
+  stopped recording's Discord message, answer before anything is parked. `releaseRun` locks the run, then its clips that have no job;
   `parkSegment` locks a clip that has one, then the run, so the two never
   wait for each other.
 - `billing-wait-sql.ts` — the SQL for the same rules, shared with the

@@ -172,6 +172,7 @@ export {
   parkSegment,
   releaseBillingWaits,
   wouldWaitForBilling,
+  getStoppedSessionWait,
 } from "./billing-waits.ts";
 export type { SessionAiWork } from "./billing-wait-sql.ts";
 export {

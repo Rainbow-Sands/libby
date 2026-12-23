@@ -11,7 +11,7 @@ import {
 import { getRecordingNotice } from "@rainbot/db";
 import { WEB_URL } from "./env.ts";
 import { formatDuration } from "./commands/replies.ts";
-import { RECAP_COMING, readStoppedNote } from "./commands/dm-access.ts";
+import { RECAP_COMING, readStopped } from "./commands/dm-access.ts";
 
 // The public notice /start posts: what is being recorded, who started it and
 // when, a Stop recording button and a link to the live transcript. When the
@@ -54,7 +54,8 @@ export interface RecordingNoticeInput {
   waits?: boolean;
 }
 
-function buttons(sessionId: string, url: string, recording: boolean, waits = false) {
+function buttons(sessionId: string, url: string, recording: boolean, noTranscript = false) {
+  const transcript = recording ? "Live transcript" : "Transcript";
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId(stopButtonId(sessionId))
@@ -63,7 +64,7 @@ function buttons(sessionId: string, url: string, recording: boolean, waits = fal
       .setDisabled(!recording),
     new ButtonBuilder()
       .setStyle(ButtonStyle.Link)
-      .setLabel(recording ? (waits ? "Session page" : "Live transcript") : "Transcript")
+      .setLabel(noTranscript ? "Session page" : transcript)
       .setURL(url),
   );
 }
@@ -95,8 +96,10 @@ export interface StoppedNoticeInput {
   // How long it recorded, when known (a session closed by recovery after a
   // crash doesn't know when it really stopped).
   durationMs?: number;
-  // What happens to the recap (readStoppedNote); that it is coming by default.
+  // What happens to the recap (readStopped); that it is coming by default.
   recapNote?: string;
+  // The session waits for billing and none of it is transcribed yet.
+  noTranscript?: boolean;
 }
 
 // The notice once recording has ended. It keeps the original notice's details
@@ -114,7 +117,7 @@ export function stoppedNotice(previous: APIEmbed | undefined, input: StoppedNoti
     .addFields(fields);
   return {
     embeds: [embed.toJSON()],
-    components: [buttons(input.sessionId, input.transcriptUrl, false).toJSON()],
+    components: [buttons(input.sessionId, input.transcriptUrl, false, input.noTranscript).toJSON()],
     allowedMentions: { parse: [] },
   };
 }
@@ -164,7 +167,7 @@ export async function closeRecordingNotice(
         sessionId: notice.sessionId,
         transcriptUrl: sessionPageUrl(WEB_URL, notice.campaignId, notice.sessionId),
         durationMs,
-        recapNote: await readStoppedNote(notice.campaignId, notice.sessionId),
+        ...(await readStopped(notice.sessionId)),
       }),
     );
   } catch (error) {

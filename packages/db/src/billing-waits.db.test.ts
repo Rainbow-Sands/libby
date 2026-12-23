@@ -9,6 +9,7 @@ import {
   releaseBillingWaits,
   releaseRun,
   wouldWaitForBilling,
+  getStoppedSessionWait,
 } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { grantDmCredit, revokeDmCredit, setDmFreeAccess } from "./dm-access.ts";
@@ -442,7 +443,7 @@ describe("a session Libby has finished", () => {
       const { sessionId, campaignId } = await finishedOn(basis);
       expect(await claimInference(sessionId)).toBe(false);
       expect(await wouldWaitForBilling(sessionId)).toBe(true);
-      expect(await wouldWaitForBilling(sessionId, { firstRecap: true })).toBe(false);
+      expect((await getStoppedSessionWait(sessionId))?.waits).toBe(false);
 
       expect(await claimInference(sessionId, { work: "world" })).toBe(true);
       await db.insert(worldUpdates).values({ sessionId, campaignId, status: "done" });
@@ -502,17 +503,36 @@ describe("a session Libby has finished", () => {
   });
 });
 
-describe("wouldWaitForBilling", () => {
+describe("getStoppedSessionWait", () => {
+  it("says whether any of a waiting session is transcribed", async () => {
+    const made = await recording();
+    await subscribe();
+    await recordClip(made, "clip-1");
+    expect(await claimInference(made.sessionId)).toBe(true);
+    await subscribe("canceled");
+    const { sessionId, campaignId } = made;
+    expect(await getStoppedSessionWait(sessionId)).toEqual({
+      campaignId,
+      waits: true,
+      transcribed: false,
+    });
+    await transcribeClip(sessionId, "clip-1");
+    expect(await getStoppedSessionWait(sessionId)).toMatchObject({
+      waits: true,
+      transcribed: true,
+    });
+  });
+
   it("knows before the last clips are saved, with nothing parked yet", async () => {
     const { sessionId, runId } = await recording();
     await beginClosingSession(sessionId, runId);
     expect(await waiting(runId)).toBe(false);
-    expect(await wouldWaitForBilling(sessionId, { firstRecap: true })).toBe(true);
+    expect((await getStoppedSessionWait(sessionId))?.waits).toBe(true);
     process.env.DM_TRIAL_SESSIONS = "1";
-    expect(await wouldWaitForBilling(sessionId, { firstRecap: true })).toBe(false);
+    expect((await getStoppedSessionWait(sessionId))?.waits).toBe(false);
     // The session on the last slot goes ahead; the next one waits.
     expect(await claimInference(sessionId)).toBe(true);
-    expect(await wouldWaitForBilling(sessionId, { firstRecap: true })).toBe(false);
+    expect((await getStoppedSessionWait(sessionId))?.waits).toBe(false);
   });
 });
 

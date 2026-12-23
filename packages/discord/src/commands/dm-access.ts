@@ -1,6 +1,6 @@
 import {
   getCampaignDmState,
-  wouldWaitForBilling,
+  getStoppedSessionWait,
   type CampaignCreation,
   type CampaignDmState,
   type CampaignRefusal,
@@ -134,11 +134,15 @@ export async function readStartNote(
     : { note: null, waits: false };
 }
 
-// What a stopped recording's message says about its recap. It asks whether the
-// session would wait, not whether it does: the last clips may still be
-// uploading, with nothing parked yet. One on the last trial slot goes ahead,
-// and one already finished (closed late, after a restart) waits for nothing.
-export async function readStoppedNote(campaignId: string, sessionId: string): Promise<string> {
-  const waits = await billingWords(() => wouldWaitForBilling(sessionId, { firstRecap: true }));
-  return waits ? stoppedWaitNote(campaignId) : RECAP_COMING;
+// What a stopped recording's message says about its recap, and whether its
+// session page has no transcript to link to yet. It asks whether the session
+// would wait, not whether it does: the last clips may still be uploading, with
+// nothing parked yet. One on the last trial slot goes ahead, and one already
+// finished (closed late, after a restart) waits for nothing.
+export async function readStopped(
+  sessionId: string,
+): Promise<{ recapNote: string; noTranscript: boolean }> {
+  const state = await billingWords(() => getStoppedSessionWait(sessionId));
+  if (!state?.waits) return { recapNote: RECAP_COMING, noTranscript: false };
+  return { recapNote: stoppedWaitNote(state.campaignId), noTranscript: !state.transcribed };
 }
