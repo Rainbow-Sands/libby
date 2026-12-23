@@ -24,6 +24,8 @@ const nothingLeft = (players: (string | null)[]) =>
     retryableClips: 0,
     goneTracks: players.map((username) => ({ username, hasMore: false })),
   });
+const notFoundFix = (bucket: string) =>
+  `The storage answered, but the audio isn't in ${bucket}. Check that S3_BUCKET_AUDIO names the right bucket. If it does, a rule there may have deleted the audio because of its age, and then it can't be brought back. If the name was wrong, correct it and run this again.`;
 
 describe("describeSessionFailure", () => {
   it("tells admins to pick a model in AI providers when one is missing", () => {
@@ -327,13 +329,6 @@ describe("describeSessionFailure", () => {
       "Running this again won't help, because Libby can't read the file itself. The error is in the worker log. Once the recording is uploaded again, delete this session from its page.",
       "Libby can't read the recording uploaded for this session, so running it again won't help.",
     ],
-    [
-      "Libby no longer has the recording uploaded for this session.",
-      "Libby no longer has the uploaded recording",
-      "If you still have the file, upload it as a new session.",
-      "Running this again won't help, because the recording isn't in the audio bucket any more. Once it's uploaded again, delete this session from its page.",
-      "Libby no longer has the recording uploaded for this session, so running it again won't help.",
-    ],
   ])("promises no other try for a recording of the table: %s", (error, summary, next, fix, no) => {
     expect(describeSessionFailure(error, { retryableClips: 0 })).toEqual({
       reason: error,
@@ -343,6 +338,31 @@ describe("describeSessionFailure", () => {
       recoverable: false,
     });
     expect(roomRecordingRefusal(error)).toBe(no);
+  });
+
+  // It may be back, or the bucket's name corrected, by the time it runs again.
+  it("lets audio that wasn't in the bucket be looked for again", () => {
+    const recording = "Libby no longer has the recording uploaded for this session.";
+    expect(describeSessionFailure(recording, { retryableClips: 0 })).toEqual({
+      reason: recording,
+      summary: "Libby no longer has the uploaded recording",
+      next: "If you still have the file, upload it as a new session.",
+      fix: { text: notFoundFix("the audio bucket"), href: null, label: null },
+      recoverable: true,
+    });
+    expect(roomRecordingRefusal(recording)).toBeNull();
+
+    // A bucket's name never reads as another failure.
+    for (const bucket of ["libby-audio", "audio-401"]) {
+      const error = `Libby couldn't find this session's audio: it isn't in the bucket "${bucket}"`;
+      expect(describeSessionFailure(error, { retryableClips: 3 })).toEqual({
+        reason: "Libby couldn't find this session's audio.",
+        summary: "Libby couldn't find this session's audio",
+        next: FAILURE_NEXT,
+        fix: { text: notFoundFix(`the bucket "${bucket}"`), href: null, label: null },
+        recoverable: true,
+      });
+    }
   });
 
   it("refuses no other failure of such a recording", () => {

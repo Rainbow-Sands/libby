@@ -64,6 +64,10 @@ conventions.
   speakers waits as `diarization_unsupported`. Overlapping turns are
   separated before clips are cut (`separateTurns` in `@rainbot/db`).
 - `pipeline.ts` — public recording/regeneration transitions used by Discord/web.
+  `requestTranscriptRegeneration` first asks storage for the session's audio
+  and starts nothing (`"audio-missing"`) while any is missing, unless the
+  published transcript's own file is damaged or gone: then it is put together
+  from the clips' text. When storage can't say, it goes ahead.
 - `tasks.ts` — whisper and inference calls.
 - `notify.ts` / `notification-messages.ts` — the Discord message posted to the
   /start channel when a run ends: the recap link when it is `done`, or a
@@ -401,6 +405,10 @@ provider's
   wait as `transcription_refused`.
 - 502, 503, 504 (and Cloudflare's 521-524) are an outage (below).
 - Any other 4xx is about the clip and fails it at once.
+- A clip whose audio storage says it doesn't have (`ObjectStorage.isMissing`:
+  the bucket is there, the object isn't) fails at once with
+  `ClipAudioNotFoundError`, and no provider is asked. Any other failure to read
+  it is held or retried ("Storage outages").
 - An answer without speech (no text, or every segment marked as no speech)
   completes the clip as silent, but doesn't replace text it had unless another
   clip of the run got words (`settleSilentClips` in `@rainbot/db`), nor a line

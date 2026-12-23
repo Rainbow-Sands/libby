@@ -150,6 +150,8 @@ describe("the note on what is missing", () => {
 
   test.each([
     [gaps, null, "Libby couldn't transcribe 3 clips (about 4 minutes)"],
+    [{ ...gaps, notFound: 2 }, null, "Libby couldn't transcribe 3 clips (about 4 minutes)"],
+    [{ ...gaps, notFound: 3 }, null, "Libby couldn't find the audio of 3 clips (about 4 minutes)"],
     [null, 3, "Libby couldn't use 3 clips from this session"],
     [null, 1, "Libby couldn't use 1 clip from this session"],
     [gaps, 1, "Libby couldn't transcribe 3 clips (about 4 minutes) and couldn't use 1 other"],

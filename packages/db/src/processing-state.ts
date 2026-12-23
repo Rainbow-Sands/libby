@@ -55,6 +55,8 @@ export interface TranscriptGapSummary {
   seconds: number;
   // Clips recorded before clip lengths were kept, whose length is unknown.
   unknownLength: number;
+  // Clips whose audio storage didn't have when Libby looked for it.
+  notFound?: number;
 }
 
 export function summarizeTranscriptGaps(clips: TranscriptGapClip[]): TranscriptGapSummary {

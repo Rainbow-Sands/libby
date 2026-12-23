@@ -34,6 +34,8 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
     lostClips: 0,
     unsplitTracks: 0,
     failedClips: 0,
+    notFoundClips: 0,
+    audioBucket: null,
     transcribedClips: 3,
     gaps: { lost: 0, failed: 0, seconds: 0 },
     leftOut: 0,
@@ -84,12 +86,32 @@ describe("toProblemView", () => {
       confirm:
         'Run "The Drowned Bell" again? Libby starts over: she listens to the whole recording, tells the voices apart and then transcribes it.',
     });
-    for (const error of [
-      "Libby couldn't read the recording uploaded for this session.",
-      "Libby no longer has the recording uploaded for this session.",
-    ]) {
-      expect(toProblemView(problem({ ...detecting, error }), now).retry).toBeNull();
-    }
+    const unreadable = "Libby couldn't read the recording uploaded for this session.";
+    expect(toProblemView(problem({ ...detecting, error: unreadable }), now).retry).toBeNull();
+    const gone = "Libby no longer has the recording uploaded for this session.";
+    expect(toProblemView(problem({ ...detecting, error: gone }), now).retry?.label).toBe(
+      "Run again",
+    );
+  });
+
+  it("blames the bucket, not the provider, when every failed clip's audio wasn't there", () => {
+    const partial = (notFoundClips: number) =>
+      toProblemView(
+        problem({
+          kind: "partial",
+          sessionStatus: "done",
+          failedClips: 2,
+          notFoundClips,
+          audioBucket: "libby-audio",
+          gaps: { lost: 0, failed: 2, seconds: 0 },
+        }),
+        now,
+      );
+    expect(partial(2).fix?.text).toContain('the audio isn\'t in the bucket "libby-audio"');
+    expect(partial(2).reason).toContain("2 clips whose audio Libby couldn't find.");
+    expect(partial(2).retry?.label).toBe("Run again");
+    expect(partial(1).reason).toContain("2 clips Libby couldn't transcribe.");
+    expect(partial(1).fix?.text).toMatch(/^Check that the transcription provider/);
   });
 
   it("names the kind of run when the failed step wasn't kept", () => {

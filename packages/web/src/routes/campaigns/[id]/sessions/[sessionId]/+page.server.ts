@@ -43,6 +43,7 @@ import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/
 import { requireCampaignManager } from "$lib/server/campaign-access";
 import {
   describeSessionFailure,
+  AUDIO_MISSING_REFUSAL,
   roomRecordingRefusal,
   type SessionFailureContext,
 } from "$lib/server/session-failure";
@@ -433,7 +434,8 @@ export const actions: Actions = {
     if (refusal) return fail(409, { message: refusal });
 
     try {
-      await requestTranscriptRegeneration(session.id);
+      const started = await requestTranscriptRegeneration(session.id, session.transcriptArtifact);
+      if (started === "audio-missing") return fail(409, { message: AUDIO_MISSING_REFUSAL });
     } catch (err) {
       if (err instanceof Error && err.message.includes("already being processed")) {
         return fail(409, { message: "Regeneration is already running for this session." });

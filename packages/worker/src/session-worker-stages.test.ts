@@ -121,7 +121,7 @@ vi.mock("@rainbot/storage", async () => ({
   artifactContentHash: (body: string) => `hash-${body.length}`,
   artifactObjectKey: (...parts: string[]) => parts.join("/"),
   getArtifactStorage: () => ({ uploadArtifact: storage.uploadArtifact }),
-  getAudioStorage: () => ({ downloadFile: storage.downloadFile }),
+  getAudioStorage: () => ({ downloadFile: storage.downloadFile, isMissing: async () => false }),
   loadTranscriptArtifact: storage.loadTranscriptArtifact,
   loadSessionLedgerArtifact: storage.loadSessionLedgerArtifact,
   sweepOrphanedObjects: storage.sweepOrphanedObjects,

@@ -18,6 +18,7 @@ import {
 } from "./recording.ts";
 import { clearProcessingRunWait, interruptProcessingRunWait } from "./run-waiting.ts";
 import { processingRuns, sessions, sessionSegments } from "./schema.ts";
+import { listSessionProblems } from "./session-problems.ts";
 import {
   artifactWrite,
   clipRef,
@@ -40,15 +41,20 @@ import {
   canFinishWithGaps,
   claimAggregationIfReady,
   claimSegmentForTranscription,
+  clipAudioNotFound,
   completeSegmentTranscription,
   countFailedTranscriptions,
   countKeptTexts,
+  failRunWithoutSpeech,
   failSegmentTranscription,
   getAudioSegmentRefs,
+  getPublishedLinesToKeep,
   getTranscriptGaps,
+  getTranscriptGapSummary,
   getTranscriptSegments,
   listTranscribedSegments,
   startFailedTranscriptionRetry,
+  startTranscriptRebuild,
   startTranscriptRegeneration,
   takeOverClips,
   waitSegmentTranscription,
@@ -624,6 +630,18 @@ const again = async (sessionId: string) =>
 
 // Clips whose audio is gone, or that fail for any other reason, while a
 // session is transcribed again.
+// As once its recap is written.
+async function finish(sessionId: string, runId: string) {
+  await db.update(processingRuns).set({ status: "done" }).where(eq(processingRuns.id, runId));
+  await db
+    .update(sessions)
+    .set({ status: "done", activeRunId: null })
+    .where(eq(sessions.id, sessionId));
+}
+
+const listed = async (sessionId: string) =>
+  (await listSessionProblems()).filter((problem) => problem.sessionId === sessionId);
+
 describe("the text a clip has while it is transcribed again", () => {
   const CLIPS = ["clip-1", "clip-2", "clip-3"];
 
@@ -647,14 +665,7 @@ describe("the text a clip has while it is transcribed again", () => {
   async function published() {
     const recording = await transcribed();
     await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
-    await db
-      .update(processingRuns)
-      .set({ status: "done" })
-      .where(eq(processingRuns.id, recording.runId));
-    await db
-      .update(sessions)
-      .set({ status: "done", activeRunId: null })
-      .where(eq(sessions.id, recording.sessionId));
+    await finish(recording.sessionId, recording.runId);
     return recording;
   }
 
@@ -916,6 +927,108 @@ describe("the text a clip has while it is transcribed again", () => {
     const runId = await again(sessionId);
     for (const id of CLIPS) await complete(sessionId, id, null);
     expect((await run(runId)).status).toBe("failed");
+  });
+
+  describe("when audio isn't in the bucket", () => {
+    const NOT_FOUND = clipAudioNotFound("wrong");
+
+    async function recorded() {
+      const recording = await startRecording();
+      for (const [minute, id] of CLIPS.entries()) await recordClip(recording, id, minute);
+      await closeSession(recording);
+      return recording;
+    }
+
+    it("says so of the session, lists it for admins, and works once the bucket is right", async () => {
+      const { sessionId, runId } = await recorded();
+      for (const id of CLIPS) await failClip(sessionId, id, NOT_FOUND);
+      expect(await run(runId)).toMatchObject({
+        status: "failed",
+        error: "Libby couldn't find this session's audio: it isn't in the bucket \"wrong\"",
+      });
+      expect(await listed(sessionId)).toEqual([
+        expect.objectContaining({ kind: "failed", failedClips: 3, notFoundClips: 3 }),
+      ]);
+
+      const next = await startFailedTranscriptionRetry(sessionId);
+      for (const id of CLIPS) await transcribeClip(sessionId, id);
+      expect((await run(next)).status).toBe("aggregating");
+      expect(await texts(sessionId)).toEqual(OLD);
+    });
+
+    it("blames it only when it is the trouble with every clip", async () => {
+      const { sessionId, runId } = await recorded();
+      await failClip(sessionId, "clip-1", NOT_FOUND);
+      await failClip(sessionId, "clip-2", "413");
+      await failClip(sessionId, "clip-3", NOT_FOUND);
+      expect((await run(runId)).error).toBe("No clip could be transcribed");
+    });
+
+    it("finishes from what is left, and the page and admins hear what is missing", async () => {
+      const { sessionId, runId } = await recorded();
+      await transcribeClip(sessionId, "clip-1");
+      await failClip(sessionId, "clip-2", NOT_FOUND);
+      await failClip(sessionId, "clip-3", NOT_FOUND);
+      expect((await run(runId)).status).toBe("aggregating");
+      expect((await getTranscriptGaps(sessionId, runId)).map(({ reason }) => reason)).toEqual([
+        "audio_missing",
+        "audio_missing",
+      ]);
+      await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+      await finish(sessionId, runId);
+      expect(await getTranscriptGapSummary(sessionId)).toMatchObject({ clips: 2, notFound: 2 });
+      expect(await listed(sessionId)).toEqual([
+        expect.objectContaining({
+          kind: "partial",
+          failedClips: 2,
+          notFoundClips: 2,
+          audioBucket: "wrong",
+        }),
+      ]);
+    });
+
+    it("says so of a run that heard nothing in the other clips", async () => {
+      const { sessionId, runId } = await recorded();
+      await complete(sessionId, "clip-1", null);
+      await failClip(sessionId, "clip-2", NOT_FOUND);
+      await failClip(sessionId, "clip-3", NOT_FOUND);
+      await failRunWithoutSpeech(runId);
+      expect((await run(runId)).error).toMatch(/^Libby couldn't find this session's audio/);
+    });
+
+    it("puts a lost transcript together again from the clips' text", async () => {
+      const { sessionId } = await published();
+      await db
+        .update(sessionSegments)
+        .set({ transcript: null, transcriptionStatus: "failed", error: NOT_FOUND })
+        .where(
+          and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, "clip-2")),
+        );
+      const queued = (await jobs(JOB_QUEUES.transcribeSegment)).length;
+      const rebuilt = (await startTranscriptRebuild(sessionId))!;
+      expect((await run(rebuilt)).status).toBe("aggregating");
+      expect((await jobs(JOB_QUEUES.transcribeSegment)).length).toBe(queued);
+      // The lost file isn't read for the clip without text, which is a gap.
+      expect(await getPublishedLinesToKeep(rebuilt)).toBeNull();
+      expect((await getTranscriptSegments(rebuilt)).map(({ text }) => text)).toEqual([
+        OLD[0],
+        OLD[2],
+      ]);
+      expect(await getTranscriptGaps(sessionId, rebuilt)).toHaveLength(1);
+
+      // It failed, and the file is back after all: a later run may read it.
+      await failProcessingRun(rebuilt, "stopped");
+      await db.transaction((tx) => takeOverClips(tx, sessionId, rebuilt));
+      expect((await getPublishedLinesToKeep(rebuilt))?.segmentIds).toEqual(["clip-2"]);
+    });
+
+    it("can't do that without any text, and leaves nothing behind", async () => {
+      const { sessionId } = await published();
+      await loseTexts(sessionId);
+      expect(await startTranscriptRebuild(sessionId)).toBeNull();
+      expect(await session(sessionId)).toMatchObject({ status: "done", activeRunId: null });
+      expect(await runsOf(sessionId)).toHaveLength(1);
+    });
   });
 
   it("isn't counted as kept for a clip that a stopped run never got to", async () => {

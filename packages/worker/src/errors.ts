@@ -68,6 +68,15 @@ function contextOverflowSizes({
   return "the request did not fit the model's context";
 }
 
+// A clip's audio isn't in the bucket. The message is stored as it is: the
+// database reads it (clipAudioNotFoundSql).
+export class ClipAudioNotFoundError extends UnrecoverableTaskError {
+  constructor(message: string) {
+    super(message);
+    this.name = "ClipAudioNotFoundError";
+  }
+}
+
 // A recording of the whole table that no retry can read: ffmpeg refused it, or
 // storage doesn't have it. The message is what the run stores.
 export class RoomRecordingError extends UnrecoverableTaskError {

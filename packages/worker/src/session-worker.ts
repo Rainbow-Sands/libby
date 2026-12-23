@@ -19,6 +19,7 @@ import {
   recordWorldUpdateFailure,
   startInferenceRegeneration,
   claimSegmentForTranscription,
+  clipAudioNotFound,
   parkCampaignWork,
   parkRun,
   parkSegment,
@@ -104,6 +105,7 @@ import { splitTrack } from "./split-track.ts";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
+  ClipAudioNotFoundError,
   ContextOverflowError,
   TrackGoneError,
   TranscriptionServerError,
@@ -166,7 +168,9 @@ function asError(error: unknown): Error {
 
 function errorMessage(error: Error): string {
   // A known cause whose message says it all, for admins to read.
-  if (error instanceof ContextOverflowError) return error.message;
+  if (error instanceof ContextOverflowError || error instanceof ClipAudioNotFoundError) {
+    return error.message;
+  }
   return error.stack || error.message;
 }
 
@@ -216,7 +220,15 @@ async function materializeAudio(
     const storage = getAudioStorage();
     await useStorage(storage, "read", segment.audioObjectKey, () =>
       storage.downloadFile(segment.audioObjectKey, audioPath),
-    );
+    ).catch(async (error: unknown) => {
+      if (!(await storage.isMissing(error))) throw error;
+      // Trying again finds nothing either, and no provider is to blame.
+      const message = clipAudioNotFound(storage.bucket);
+      console.warn(
+        `[worker] session ${segment.sessionId} segment ${segment.segmentId}: ${message}`,
+      );
+      throw new ClipAudioNotFoundError(message);
+    });
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
     throw error;

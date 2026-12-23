@@ -39,7 +39,7 @@ vi.mock("@rainbot/storage", () => ({
 vi.mock("$lib/server/world", () => ({ toWorldLinkPages: () => [] }));
 
 const { actions, load } = await import("./+page.server.ts");
-const { roomRecordingRefusal } = await import("$lib/server/session-failure");
+const { AUDIO_MISSING_REFUSAL, roomRecordingRefusal } = await import("$lib/server/session-failure");
 
 const CAMPAIGN = "campaign-1";
 const SESSION = "session-1";
@@ -131,7 +131,7 @@ describe.each(ACTIONS)("the %s action", (name, request, tab) => {
     const result = await outcome(() => action(event(ADMIN)));
     expect(result.status).toBe(303);
     expect(result.location).toContain(`tab=${tab}`);
-    expect(request).toHaveBeenCalledWith(SESSION);
+    expect(request.mock.calls[0]![0]).toBe(SESSION);
   });
 
   it.each([DM, PLAYER, OUTSIDER])("refuses %s", async (userId) => {
@@ -152,14 +152,20 @@ it("doesn't regenerate the recap of a session whose transcript has no lines", as
   expect(worker.requestInferenceRegeneration).not.toHaveBeenCalled();
 });
 
+it("keeps the transcript while some of the audio is missing", async () => {
+  worker.requestTranscriptRegeneration.mockResolvedValueOnce("audio-missing");
+  expect(await (actions.regenerateTranscript as (event: never) => unknown)(event(ADMIN))).toEqual(
+    expect.objectContaining({ status: 409, data: { message: AUDIO_MISSING_REFUSAL } }),
+  );
+  expect(worker.requestTranscriptRegeneration).toHaveBeenCalledWith(SESSION, { key: "transcript" });
+});
+
 describe("running a recording of the table again", () => {
   const again = () =>
     (actions.regenerateTranscript as (event: never) => Promise<unknown>)(event(ADMIN));
 
-  it.each([
-    "Libby couldn't read the recording uploaded for this session.",
-    "Libby no longer has the recording uploaded for this session.",
-  ])("refuses when that can't help: %s", async (error) => {
+  it("refuses when that can't help", async () => {
+    const error = "Libby couldn't read the recording uploaded for this session.";
     db.getLatestRunError.mockResolvedValue(error);
     expect(await again()).toMatchObject({
       status: 409,

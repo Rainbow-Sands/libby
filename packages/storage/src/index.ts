@@ -11,6 +11,7 @@ export {
   artifactContentHash,
   artifactObjectKey,
   audioObjectKey,
+  audioObjectPrefix,
   avatarObjectKey,
   bytesContentHash,
   getArtifactStorage,

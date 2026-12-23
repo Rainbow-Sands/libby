@@ -21,12 +21,21 @@ import {
   startFailedTranscriptionRetry,
   startInferenceRegeneration,
   startSpeakerDetectionAgain,
+  startTranscriptRebuild,
   startTranscriptRegeneration,
   type CreateRecordingSessionInput,
   type RetryWorldUpdateResult,
+  type SessionArtifactRef,
   type SegmentReadyResult,
 } from "@rainbot/db";
-import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
+import {
+  ArtifactIntegrityError,
+  audioObjectKey,
+  audioObjectPrefix,
+  getArtifactStorage,
+  getAudioStorage,
+  loadTranscriptArtifact,
+} from "@rainbot/storage";
 import { truncateClip } from "./clip-cut.ts";
 import type { SegmentRef } from "./types.ts";
 
@@ -280,13 +289,62 @@ export async function requestInferenceRegeneration(sessionId: string): Promise<s
   return startInferenceRegeneration(sessionId);
 }
 
-export async function requestTranscriptRegeneration(sessionId: string): Promise<string> {
+// How long the storage may take to say which audio it has, while an admin waits.
+const AUDIO_CHECK_MS = 10_000;
+
+// Asked each time, never remembered: deleted files may be restored, and a wrong
+// bucket corrected. Storage that can't say is no reason to refuse anything.
+async function someAudioMissing(sessionId: string, objectKeys: string[]): Promise<boolean> {
+  try {
+    const prefix = audioObjectPrefix(sessionId);
+    const missing = await getAudioStorage().findMissing(prefix, objectKeys, AUDIO_CHECK_MS);
+    return missing.length > 0;
+  } catch (error) {
+    console.warn(`Could not check whether session ${sessionId} still has its audio:`, error);
+    return false;
+  }
+}
+
+// Whether a transcript's stored file is known to be damaged or gone.
+async function isTranscriptLost(transcript: SessionArtifactRef): Promise<boolean> {
+  try {
+    await loadTranscriptArtifact(transcript);
+    return false;
+  } catch (error) {
+    if (error instanceof ArtifactIntegrityError) return true;
+    return getArtifactStorage().isMissing(error);
+  }
+}
+
+// `transcript` is the one people read now. While some of the audio is missing,
+// it isn't replaced by one that is part old and part new: "audio-missing", and
+// nothing starts. If its own file is lost, it is put together again from the
+// text the clips have.
+export async function requestTranscriptRegeneration(
+  sessionId: string,
+  transcript: SessionArtifactRef | null = null,
+): Promise<"started" | "audio-missing"> {
   // The clips alone would leave out a player whose track was never cut.
-  if (await countUnsplitTracks(sessionId)) return startFailedTranscriptionRetry(sessionId);
+  if (await countUnsplitTracks(sessionId)) {
+    await startFailedTranscriptionRetry(sessionId);
+    return "started";
+  }
   const refs = await getAudioSegmentRefs(sessionId);
   // A recording of the whole table has no clips until its voices are found.
-  const runId = refs.length === 0 ? await startSpeakerDetectionAgain(sessionId) : null;
-  return runId ?? startTranscriptRegeneration(sessionId, refs);
+  if (refs.length === 0 && (await startSpeakerDetectionAgain(sessionId))) return "started";
+  if (
+    transcript &&
+    refs.length > 0 &&
+    (await someAudioMissing(
+      sessionId,
+      refs.map((ref) => ref.audioObjectKey),
+    ))
+  ) {
+    if (!(await isTranscriptLost(transcript))) return "audio-missing";
+    if (await startTranscriptRebuild(sessionId)) return "started";
+  }
+  await startTranscriptRegeneration(sessionId, refs);
+  return "started";
 }
 
 export async function requestFailedTranscriptionRetry(sessionId: string): Promise<string> {

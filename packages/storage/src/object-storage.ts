@@ -118,6 +118,11 @@ export function audioObjectKey(sessionId: string, segmentId: string, filename: s
   return `sessions/${encodeURIComponent(sessionId)}/activations/${encodeURIComponent(segmentId)}${extension}`;
 }
 
+// Where all of a session's audio is.
+export function audioObjectPrefix(sessionId: string): string {
+  return `sessions/${encodeURIComponent(sessionId)}/`;
+}
+
 // The whole recording of a room session, before it is cut into turns.
 export function recordingObjectKey(sessionId: string, filename: string): string {
   const extension = path.extname(filename).toLowerCase() || ".audio";
@@ -263,6 +268,31 @@ export class ObjectStorage {
       () => true,
       () => false,
     );
+  }
+
+  // Which of these objects, all under `prefix`, storage doesn't have. One request
+  // per 1000 objects there. Throws when storage can't say: a missing bucket,
+  // which some servers list as empty (see isMissing), or no answer in time.
+  async findMissing(prefix: string, objectKeys: string[], timeoutMs: number): Promise<string[]> {
+    const abortSignal = AbortSignal.timeout(timeoutMs);
+    const missing = new Set(objectKeys);
+    let token: string | undefined;
+    do {
+      const page = await this.#client.send(
+        new ListObjectsV2Command({
+          Bucket: this.#bucket,
+          Prefix: prefix,
+          ...(token ? { ContinuationToken: token } : {}),
+        }),
+        { abortSignal },
+      );
+      for (const { Key } of page.Contents ?? []) if (Key) missing.delete(Key);
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token && missing.size > 0);
+    if (missing.size > 0) {
+      await this.#client.send(new HeadBucketCommand({ Bucket: this.#bucket }), { abortSignal });
+    }
+    return [...missing];
   }
 
   // Creates the bucket unless it already exists. For local development

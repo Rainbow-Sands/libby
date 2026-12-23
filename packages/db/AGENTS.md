@@ -111,6 +111,13 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   in the published transcript: the session page and the failures page both
   list and count by it. A failures entry's `failedClips` is another number:
   every clip a retry would transcribe.
+  A clip whose audio isn't in the bucket has `clipAudioNotFound` as its error,
+  and a run whose clips without text all have it fails with the same said of
+  the session (`noClipMessage`). Pages recognise both by their words
+  (`clipAudioNotFoundSql`, `audioBucketSql`), so change them together. It is
+  never final: a retry asks storage again, since the bucket's name may have been
+  wrong. `startTranscriptRebuild` puts a lost transcript file together again
+  from the clips' text, transcribing nothing.
   `startLateClipTranscription` starts one failed-clip retry without an admin,
   only for a session that failed because no clip had reached storage and
   whose clips have come in since (`onlyMissedLateClips`).
@@ -917,7 +924,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   (`silent-transcript.ts`). The transcript artifact lists
   its gaps (`Transcript.gaps`), `session_segments.ended_at` gives their
   length, and the session page says how much is missing. A failed-clip retry
-  re-transcribes clips whose audio exists and leaves lost audio as gaps.
+  re-transcribes clips whose audio was saved (also those storage didn't have the
+  last time) and leaves audio that never was as gaps.
 - A ready audio segment and its `transcribe-segment` job are committed in the
   same transaction. Completing the last segment after session close advances
   the run and enqueues its `advance-processing-run` job atomically.

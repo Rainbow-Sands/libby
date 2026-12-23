@@ -178,7 +178,8 @@ for workspace-wide conventions.
   real failures: the reason, "To fix" (the `fix` from
   `describeSessionFailure`, linked to AI providers where that is the place)
   and one "Run again" for after the fix; lost audio gets "Finish without
-  lost clips" instead. Those post to the session page's own actions, which
+  lost clips" instead. Audio that isn't in the bucket is said as such, naming
+  the bucket (`audioNotFoundFix`), and keeps "Run again". Those post to the session page's own actions, which
   check `users.is_admin`; stuck ones post to the page's `restartStuck`
   ("Restart this step") or `stopRecording` ("Stop and process what was
   saved"), which call `restartStuckRun`/`stopLostRecording` and refuse a run

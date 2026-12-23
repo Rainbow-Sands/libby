@@ -40,7 +40,9 @@ function clipsNote(
   const clips = `${unusedClips} ${unusedClips === 1 ? "clip" : "clips"}`;
   const missing = !gaps?.clips
     ? `Libby couldn't use ${clips} from this session`
-    : `Libby couldn't transcribe ${describeGaps(gaps)}` +
+    : (gaps.notFound === gaps.clips
+        ? `Libby couldn't find the audio of ${describeGaps(gaps)}`
+        : `Libby couldn't transcribe ${describeGaps(gaps)}`) +
       (unusedClips ? ` and couldn't use ${others}` : "");
   if (kept.hasTranscript) {
     return `${missing}, so ${whatIsKept(kept)} may miss what was said then.`;
