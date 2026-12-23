@@ -987,7 +987,8 @@ export async function detectSpeakersOne(
       slowHoldsInARow(job.slowHolds, retryCount, SPEAKER_DETECTION_SLOW_HOLD_LIMIT),
       SPEAKER_DETECTION_SLOW_HOLD_LIMIT,
     );
-    if (failure instanceof UnrecoverableTaskError) {
+    // A job stopped by a shutdown says nothing about the recording.
+    if (failure instanceof UnrecoverableTaskError && !signal?.aborted) {
       console.error(`[speakers] session ${job.sessionId} failed:`, failure);
       await failSpeakerDetection(job.sessionId, job.runId, failure.message);
       return;

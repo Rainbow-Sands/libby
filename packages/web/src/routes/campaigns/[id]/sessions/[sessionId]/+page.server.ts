@@ -37,7 +37,11 @@ import {
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
 import { requireCampaignManager } from "$lib/server/campaign-access";
-import { describeSessionFailure, UNSPLIT_TRACKS_REFUSAL } from "$lib/server/session-failure";
+import {
+  describeSessionFailure,
+  roomRecordingRefusal,
+  UNSPLIT_TRACKS_REFUSAL,
+} from "$lib/server/session-failure";
 import { toWorldLinkPages } from "$lib/server/world";
 import {
   failedWorldNote,
@@ -349,7 +353,7 @@ export const actions: Actions = {
     }
     if (
       session.regeneration ||
-      ["recording", "closing", "transcribing", "summarizing"].includes(session.status)
+      ["recording", "detecting", "closing", "transcribing", "summarizing"].includes(session.status)
     ) {
       return fail(409, { message: "This session is already being processed." });
     }
@@ -358,12 +362,21 @@ export const actions: Actions = {
     if (await hasUnsplitTracks(session.id)) {
       return fail(409, { message: UNSPLIT_TRACKS_REFUSAL });
     }
+    const refusal =
+      session.status === "failed"
+        ? roomRecordingRefusal(await getLatestRunError(session.id))
+        : null;
+    if (refusal) return fail(409, { message: refusal });
 
     try {
       await requestTranscriptRegeneration(session.id);
     } catch (err) {
       if (err instanceof Error && err.message.includes("already being processed")) {
         return fail(409, { message: "Regeneration is already running for this session." });
+      }
+      // Deleted while it was being started.
+      if (err instanceof Error && err.message.endsWith("was not found")) {
+        throw error(404, "Session not found.");
       }
       throw err;
     }

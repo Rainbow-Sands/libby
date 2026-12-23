@@ -86,6 +86,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
   Who's who names, remembered voices, and re-aggregating with new names.
+  When detection failed there are no clips to transcribe again, so
+  `startSpeakerDetectionAgain` finds the voices once more in a new run (admins'
+  "Run again"). A recording ffmpeg refuses, or that storage says it doesn't
+  have, fails for good (`ROOM_RECORDING_UNREADABLE`, `ROOM_RECORDING_GONE`),
+  and the session page refuses another run.
   Saving compares names (`speaker-naming.ts`): only a name that really
   changed starts a rewrite, in the same transaction, and only when the
   transcript or recap shown lacks it. Saving the same names again never does,
@@ -546,7 +551,8 @@ and run lock order", pins each pairing that once did):
   when the session's is another, before every inference stage and before it
   publishes.
 - **Starting a run** (for example `startFailedTranscriptionRetry`,
-  `startTranscriptRegeneration`, `startInferenceRegeneration` and
+  `startTranscriptRegeneration`, `startInferenceRegeneration`,
+  `startSpeakerDetectionAgain` and
   `saveSpeakerAssignments` with no active run): lock the session `FOR UPDATE` first, and lock
   no existing run after it (the barrier on the run it just inserted is
   fine: nothing else can see that run yet). `deleteSession` locks the

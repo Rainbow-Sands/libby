@@ -1129,6 +1129,15 @@ describe("speaker detection", () => {
     );
   });
 
+  it("fails nothing for good when its job was stopped by a shutdown", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    db.failSpeakerDetection.mockClear();
+    speakers.detectSpeakers.mockRejectedValue(new UnrecoverableTaskError("ffmpeg failed"));
+    await expect(detectSpeakersOne("job-1", job, stop.signal)).rejects.toThrow("ffmpeg failed");
+    expect(db.failSpeakerDetection).not.toHaveBeenCalled();
+  });
+
   it("leaves the wait alone when the detection job was stopped", async () => {
     const stop = new AbortController();
     stop.abort();

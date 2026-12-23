@@ -627,6 +627,9 @@ export {
 export { ASK_ANSWER_RETENTION_DAYS, isAskAnswer, recordAskAnswers } from "./discord-ask-answers.ts";
 export {
   createRoomRecordingSession,
+  startSpeakerDetectionAgain,
+  ROOM_RECORDING_GONE,
+  ROOM_RECORDING_UNREADABLE,
   completeSpeakerDetection,
   failSpeakerDetection,
   waitSpeakerDetection,

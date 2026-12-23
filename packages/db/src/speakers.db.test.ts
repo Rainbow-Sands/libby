@@ -28,12 +28,21 @@ import {
   isSpeakerSample,
   getSpeakerDetectionTarget,
   saveSpeakerAssignments,
+  startSpeakerDetectionAgain,
   useNewNames,
   waitSpeakerDetection,
   type SpeakerChoice,
 } from "./speakers.ts";
 import { restartStuckRun } from "./stuck-runs.ts";
-import { artifactWrite, jobs, run, segment, session, transcribeClip } from "./testing/fixtures.ts";
+import {
+  artifactWrite,
+  jobs,
+  run,
+  runsOf,
+  segment,
+  session,
+  transcribeClip,
+} from "./testing/fixtures.ts";
 import {
   CLIPS,
   GM,
@@ -459,6 +468,127 @@ async function hung() {
     updated_at = now() - interval '3 hours' where id = ${rerun}`);
   return { sessionId, rerun, published };
 }
+
+const failedRoom = async () => {
+  const room = await uploadRoom();
+  await failSpeakerDetection(room.sessionId, room.runId, "worker was killed");
+  return room;
+};
+const detectionJobs = async (sessionId: string) =>
+  (await jobs(JOB_QUEUES.detectSpeakers)).filter(
+    ({ data }) => (data as { sessionId: string }).sessionId === sessionId,
+  );
+
+describe("finding voices again after it failed", () => {
+  it("starts over in a new run, which the old one can't touch", async () => {
+    const room = await failedRoom();
+    const runId = (await startSpeakerDetectionAgain(room.sessionId))!;
+    expect(runId).not.toBe(room.runId);
+    expect(await session(room.sessionId)).toMatchObject({
+      status: "detecting",
+      activeRunId: runId,
+    });
+    expect(await run(runId)).toMatchObject({ status: "detecting", kind: "retranscription" });
+    expect((await detectionJobs(room.sessionId)).map(({ data }) => data)).toEqual([
+      { sessionId: room.sessionId, runId: room.runId },
+      { sessionId: room.sessionId, runId },
+    ]);
+
+    // A job of the first run that was still going.
+    expect(await getSpeakerDetectionTarget(room.sessionId, room.runId)).toBeNull();
+    const late = await completeSpeakerDetection(room.sessionId, room.runId, SPEAKERS, CLIPS);
+    expect(late).toBe(false);
+    await failSpeakerDetection(room.sessionId, room.runId, "late");
+    expect((await session(room.sessionId)).status).toBe("detecting");
+
+    await detected({ ...room, runId });
+    expect((await getSessionSpeakers(room.sessionId))!.speakers).toHaveLength(SPEAKERS.length);
+    expect(await getRoomProgress(room.sessionId)).toMatchObject({
+      status: "transcribing",
+      turns: CLIPS.length,
+    });
+  });
+
+  it("can be asked for again each time it fails", async () => {
+    const room = await failedRoom();
+    for (let n = 0; n < 2; n++) {
+      const runId = (await startSpeakerDetectionAgain(room.sessionId))!;
+      await failSpeakerDetection(room.sessionId, runId, "worker was killed");
+      expect((await session(room.sessionId)).status).toBe("failed");
+    }
+    expect(await detectionJobs(room.sessionId)).toHaveLength(3);
+  });
+
+  it("starts once when two admins ask at the same moment", async () => {
+    const room = await failedRoom();
+    const results = await Promise.allSettled([
+      startSpeakerDetectionAgain(room.sessionId),
+      startSpeakerDetectionAgain(room.sessionId),
+    ]);
+    const refused = results.filter((result) => result.status === "rejected");
+    expect(refused).toHaveLength(1);
+    expect(String(refused[0]!.reason)).toMatch(/already being processed/);
+    expect(await runsOf(room.sessionId)).toHaveLength(2);
+    expect(await detectionJobs(room.sessionId)).toHaveLength(2);
+  });
+
+  it("either starts or is deleted when both happen at once", async () => {
+    const seen = new Set<string>();
+    // Which one gets there first is up to the database, so each gets a head start.
+    for (const headStart of [0, 0, 5, 20, -5, -20]) {
+      const room = await failedRoom();
+      const [started, deleted] = await Promise.allSettled([
+        pause(Math.max(0, -headStart)).then(() => startSpeakerDetectionAgain(room.sessionId)),
+        pause(Math.max(0, headStart)).then(() =>
+          deleteSession(room.campaignId, room.sessionId, GM, []),
+        ),
+      ]);
+      expect([started.status, deleted.status].toSorted()).toEqual(["fulfilled", "rejected"]);
+      const queued = await detectionJobs(room.sessionId);
+      if (started.status === "fulfilled") {
+        expect((await session(room.sessionId)).activeRunId).toBe(started.value);
+        expect(queued).toHaveLength(2);
+      } else {
+        expect(String(started.reason)).toMatch(/was not found/);
+        expect(await session(room.sessionId)).toBeUndefined();
+        expect(await runsOf(room.sessionId)).toEqual([]);
+        expect(queued).toHaveLength(1);
+      }
+      seen.add(started.status);
+    }
+    expect([...seen].toSorted()).toEqual(["fulfilled", "rejected"]);
+  });
+
+  it("leaves a session with clips, or one that is finished, alone", async () => {
+    const room = await uploadRoom();
+    await detected(room);
+    await expect(startSpeakerDetectionAgain(room.sessionId)).rejects.toThrow(
+      "already being processed",
+    );
+    await failProcessingRun(room.runId, "fetch failed");
+    expect((await session(room.sessionId)).status).toBe("failed");
+    expect(await startSpeakerDetectionAgain(room.sessionId)).toBeNull();
+
+    const done = await failedRoom();
+    await db.execute(sql`update sessions set status = 'done' where id = ${done.sessionId}`);
+    expect(await startSpeakerDetectionAgain(done.sessionId)).toBeNull();
+    const tracks = await failedRoom();
+    await db.execute(sql`update sessions set source = 'tracks' where id = ${tracks.sessionId}`);
+    expect(await startSpeakerDetectionAgain(tracks.sessionId)).toBeNull();
+    expect(await detectionJobs(done.sessionId)).toHaveLength(1);
+    expect(await detectionJobs(tracks.sessionId)).toHaveLength(1);
+  });
+
+  it("waits for billing like the first time", async () => {
+    const room = await failedRoom();
+    const runId = (await startSpeakerDetectionAgain(room.sessionId))!;
+    await parkRun(runId, "detecting");
+    expect((await run(runId)).billingWaitingSince).not.toBeNull();
+    await releaseRun(runId);
+    expect((await run(runId)).billingWaitingSince).toBeNull();
+    expect(await detectionJobs(room.sessionId)).toHaveLength(3);
+  });
+});
 
 describe("leaving voices out of a session with a clip missing", () => {
   const out = NAMES.map(({ label }) => ({ label, kind: "ignore" as const }));

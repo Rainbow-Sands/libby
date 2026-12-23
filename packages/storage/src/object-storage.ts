@@ -198,6 +198,18 @@ export class ObjectStorage {
     return this.#bucket;
   }
 
+  // Whether a download failed because storage has no such object. A bucket that
+  // is missing or refuses, or storage that is down, says nothing about it. Some
+  // servers (SeaweedFS) call the object missing when the bucket is, so that is
+  // asked too.
+  async isMissing(downloadError: unknown): Promise<boolean> {
+    if (!(downloadError instanceof Error) || downloadError.name !== "NoSuchKey") return false;
+    return this.#client.send(new HeadBucketCommand({ Bucket: this.#bucket })).then(
+      () => true,
+      () => false,
+    );
+  }
+
   // Creates the bucket unless it already exists. For local development
   // (`pnpm dev:setup`); production buckets are made by whoever runs the store.
   async ensureBucket(): Promise<"created" | "exists"> {
