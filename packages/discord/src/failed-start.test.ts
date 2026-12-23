@@ -148,7 +148,7 @@ const live = (sessionId: string, end = vi.fn(async () => "recap" as const)) => {
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
-    recordedMs: () => 0,
+    lastedMs: () => 0,
     suspend: async () => {},
     postTo: () => {},
   });

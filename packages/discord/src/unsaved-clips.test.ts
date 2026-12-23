@@ -59,11 +59,11 @@ function recordHere(sessionId: string) {
     segmentCount: 0,
     startedAt: new Date(),
     control: { record: () => null, check: vi.fn(), ask: () => true, stop: () => {} },
+    lastedMs: () => 0,
     end: async () => "recap",
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
-    recordedMs: () => 0,
     suspend: async () => {},
     postTo: () => {},
   });

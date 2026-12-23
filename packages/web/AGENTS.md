@@ -85,6 +85,15 @@ for workspace-wide conventions.
   (`regenerationBanner`), keeping what was there before. The transcript tab
   says only that there is no transcript yet. Nothing promises Libby picks it
   back up, and it goes back to the step by itself once the run moves.
+- A recording Libby is out of voice for, or waits in voice for someone from the session, comes
+  with `recordingDoubt` `voice_lost` the same way (`sessions.voice_lost_at`, set
+  by the bot's heartbeat). `sessionState` gives it the phase `not_recording`: "Not recording"
+  in the On hold amber with a static dot, and nothing that says Libby is
+  listening. One with no heartbeat or new clip for 3 minutes comes with `silent`
+  instead, whatever the bot last said: phase `maybe_recording`, "May not be
+  recording", styled the same. The bot may be cut off from the database and
+  still recording, so nothing there says that nothing is recorded. After
+  `RECORDING_STALL_MINUTES` of that it turns "Stalled".
 - A finished session whose world update `/admin/failures` lists stuck comes
   with `worldStalled` (`withWorldStalls`, with `waitingFor` null), and
   `getWorldProgress`' `writing.stalled` likewise. `sessionState` gives it a

@@ -47,7 +47,7 @@ const record = (settled: StopOutcome | null = null) =>
     postTo,
     closed: Promise.resolve("recap"),
     settled: Promise.resolve(settled),
-    recordedMs: () => 3 * 60_000,
+    lastedMs: () => 3 * 60_000,
   } as never);
 
 // answers: whether Discord takes the private answer to /start. The public one

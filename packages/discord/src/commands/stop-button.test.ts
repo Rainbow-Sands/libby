@@ -121,6 +121,7 @@ function activeSession(end = vi.fn(async () => {})) {
       stop: () => {},
     },
     startedAt: new Date("2026-12-18T20:00:00Z"),
+    lastedMs: () => (3 * 60 + 2) * 60_000,
     end,
     leftVoice: Promise.resolve(),
   };
@@ -137,7 +138,7 @@ describe("Stop recording button", () => {
 
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(session.end).toHaveBeenCalledOnce();
-    expect(interaction.editReply).toHaveBeenCalledWith("Stopped. Libby recorded for 3h 02m.");
+    expect(interaction.editReply).toHaveBeenCalledWith("Stopped. The session lasted 3h 02m.");
   });
 
   it("stops when Discord no longer takes an answer, as for a click during an outage", async () => {
@@ -377,7 +378,7 @@ describe("Stop recording button", () => {
 
     const handled = stopButton(interaction as unknown as Interaction);
     await vi.waitFor(() =>
-      expect(interaction.editReply).toHaveBeenCalledWith("Stopped. Libby recorded for 3h 02m."),
+      expect(interaction.editReply).toHaveBeenCalledWith("Stopped. The session lasted 3h 02m."),
     );
 
     finish();

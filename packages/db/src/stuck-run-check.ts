@@ -136,6 +136,27 @@ export function stalledRecordingSql(): SQL {
         and ${recordingActivitySql()} < now() - make_interval(secs => ${recordingStallMs() / 1000}))`;
 }
 
+// The bot beats every minute, so a recording nothing has been heard from for
+// this long (recordingActivitySql) has missed at least two beats.
+export const RECORDING_SILENT_MS = 3 * 60_000;
+
+// Why the session in scope as sessions, while it is recording, may not be:
+// - 'silent': nothing has shown it alive for RECORDING_SILENT_MS. The bot may
+//   be down, or only cut off from the database and still recording, so nobody
+//   can tell. It wins over what the bot last said about its voice connection;
+// - 'voice_lost': the bot is out of voice and records nothing until it is back
+//   (sessions.voice_lost_at, which stays as it was when the session ends).
+export type RecordingDoubt = "silent" | "voice_lost";
+
+export function recordingDoubtSql(): SQL<RecordingDoubt | null> {
+  return sql<RecordingDoubt | null>`case
+      when ${sessions.status} <> 'recording' then null
+      when ${recordingActivitySql()} < now() - make_interval(secs => ${RECORDING_SILENT_MS / 1000})
+        then 'silent'
+      when ${sessions.voiceLostAt} is not null then 'voice_lost'
+    end`;
+}
+
 // Whether the session in scope as sessions has stopped, as far as can be told
 // without pg-boss's job table, by the failures page's rules:
 // - 'stuck': its active run is quiet (quietActiveRunSql) and nothing but a

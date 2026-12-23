@@ -10,6 +10,8 @@
     WORLD_STALLED_SUMMARY,
     isBillingWait,
     sessionState,
+    SILENT_SUMMARY,
+    VOICE_LOST_SUMMARY,
     sessionTitle,
     sessionWaitSummary,
   } from "$lib/sessions";
@@ -144,6 +146,12 @@
                   {:else if state.phase === "stalled"}
                     <!-- Libby stopped partway, as the session page says. -->
                     <span class="on-hold">{STALLED_SUMMARY}</span>
+                  {:else if state.phase === "not_recording"}
+                    <!-- Out of voice, as the session page says. -->
+                    <span class="on-hold">{VOICE_LOST_SUMMARY}</span>
+                  {:else if state.phase === "maybe_recording"}
+                    <!-- Not heard from for a few minutes, as the session page says. -->
+                    <span class="on-hold">{SILENT_SUMMARY}</span>
                   {:else if state.worldStallNotice}
                     <!-- Its world update stopped, as the session page says. -->
                     <span class="on-hold">{WORLD_STALLED_SUMMARY}</span>
@@ -152,10 +160,12 @@
                     <span class="on-hold" class:waiting={isBillingWait(session.waitingFor)}>{sessionWaitSummary(session.waitingFor, session.status)}</span>
                   {/if}
                 </span>
-                {#if state.phase !== "done" && state.phase !== "failed"}
-                  <span class="status" class:waiting={state.phase === "waiting"}>{state.label}</span>
-                {/if}
-                <span class="session-date"><LocalTime value={session.startedAt} format="date" /></span>
+                <span class="session-meta">
+                  {#if state.phase !== "done" && state.phase !== "failed"}
+                    <span class="status" class:waiting={state.phase === "waiting"}>{state.label}</span>
+                  {/if}
+                  <span class="session-date"><LocalTime value={session.startedAt} format="date" /></span>
+                </span>
               </a>
             </li>
           {/each}
@@ -380,6 +390,9 @@
     line-height: 1.35;
     color: var(--accent-bright);
   }
+  .session-meta {
+    display: contents;
+  }
   .session-date {
     grid-column: 4;
     font-size: 0.92rem;
@@ -491,7 +504,7 @@
   }
   @container (max-width: 560px) {
     .sessions li a {
-      grid-template-columns: 2rem minmax(0, 1fr) auto;
+      grid-template-columns: 2rem minmax(0, 1fr);
       gap: 0.2rem 0.7rem;
       align-items: baseline;
     }
@@ -501,15 +514,18 @@
     .session-title {
       white-space: normal;
     }
-    /* The status shares the date's line so it never squeezes the title. */
-    .status {
-      grid-row: 2;
-      grid-column: 3;
-      justify-self: end;
-    }
-    .session-date {
-      grid-row: 2;
+    /* The status shares the date's line so it never squeezes the title. A long
+       one gets a line of its own. */
+    .session-meta {
       grid-column: 2;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.2rem 0.7rem;
+    }
+    .status {
+      order: 1;
     }
   }
 </style>

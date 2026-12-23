@@ -67,6 +67,7 @@ function activeSession(
     control: CONTROL,
     segmentCount: 412,
     startedAt: new Date("2026-12-18T20:00:00Z"),
+    lastedMs: () => (3 * 60 + 2) * 60_000,
     end,
     leftVoice,
     closed,
@@ -88,7 +89,7 @@ const CONTROL = {
   ask: () => true,
   stop: () => {},
 };
-const SAVING = "Recording stopped after 3h 02m. Libby is saving the audio.";
+const SAVING = "Recording stopped. The session lasted 3h 02m. Libby is saving the audio.";
 const UNFINISHED =
   "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.";
 
@@ -156,7 +157,8 @@ describe("/stop", () => {
     await handled;
     expect(interaction.editReply).toHaveBeenLastCalledWith({
       message: "public-1",
-      content: "Recording stopped after 3h 02m. The recap will be posted here when it's ready.",
+      content:
+        "Recording stopped. The session lasted 3h 02m. The recap will be posted here when it's ready.",
     });
     expect(db.settleFailureNotice).not.toHaveBeenCalled();
   });
@@ -181,7 +183,7 @@ describe("/stop", () => {
 
     expect(interaction.editReply).toHaveBeenLastCalledWith({
       message: "public-1",
-      content: `Recording stopped after 3h 02m.${note}`,
+      content: `Recording stopped. The session lasted 3h 02m.${note}`,
     });
   });
 
@@ -224,7 +226,7 @@ describe("/stop", () => {
     expect(interaction.editReply).toHaveBeenLastCalledWith({
       message: "public-1",
       content:
-        "Recording stopped after 3h 02m. Libby couldn't transcribe this session and is looking into it.",
+        "Recording stopped. The session lasted 3h 02m. Libby couldn't transcribe this session and is looking into it.",
     });
   });
 
@@ -241,7 +243,7 @@ describe("/stop", () => {
     expect(interaction.client.channels.fetch).toHaveBeenCalledWith("text-1");
     expect(channel.messages.edit).toHaveBeenCalledExactlyOnceWith(
       "public-1",
-      "Recording stopped after 3h 02m. Libby couldn't transcribe this session and is looking into it.",
+      "Recording stopped. The session lasted 3h 02m. Libby couldn't transcribe this session and is looking into it.",
     );
     expect(db.settleFailureNotice).toHaveBeenCalledOnce();
   });
@@ -269,7 +271,7 @@ describe("/stop", () => {
     await stop.handler(interaction as unknown as StopInteraction);
 
     expect(interaction.editReply).toHaveBeenLastCalledWith(
-      "Recording stopped after 3h 02m. Libby couldn't transcribe this session and is looking into it.",
+      "Recording stopped. The session lasted 3h 02m. Libby couldn't transcribe this session and is looking into it.",
     );
     expect(db.settleFailureNotice).not.toHaveBeenCalled();
   });
@@ -322,7 +324,7 @@ describe("/stop", () => {
       vi.unstubAllEnvs();
       expect(interaction.editReply).toHaveBeenLastCalledWith({
         message: "public-1",
-        content: `Recording stopped after 3h 02m. ${words}`,
+        content: `Recording stopped. The session lasted 3h 02m. ${words}`,
       });
       expect(db.getStoppedSessionWait).toHaveBeenCalledWith("1766088000000");
     },
@@ -361,6 +363,7 @@ describe("/stop", () => {
       campaignId: "campaign-1",
       control: CONTROL,
       startedAt: new Date("2026-12-18T20:00:00Z"),
+      lastedMs: () => (3 * 60 + 2) * 60_000,
       end,
     });
     const interaction = fakeInteraction();
@@ -384,6 +387,7 @@ describe("/stop", () => {
       campaignId: "campaign-1",
       control: CONTROL,
       startedAt: new Date("2026-12-18T20:00:00Z"),
+      lastedMs: () => (3 * 60 + 2) * 60_000,
       end,
     });
     const interaction = fakeInteraction();
@@ -413,7 +417,7 @@ describe("/stop", () => {
     expect(interaction.editReply).toHaveBeenLastCalledWith({
       message: "public-1",
       content:
-        "Recording stopped after 3h 02m. Libby couldn't save the session yet and is looking into it.",
+        "Recording stopped. The session lasted 3h 02m. Libby couldn't save the session yet and is looking into it.",
     });
     expect(interaction.followUp).toHaveBeenLastCalledWith({
       content: UNFINISHED,
@@ -424,7 +428,8 @@ describe("/stop", () => {
     await vi.waitFor(() =>
       expect(interaction.editReply).toHaveBeenLastCalledWith({
         message: "public-1",
-        content: "Recording stopped after 3h 02m. The recap will be posted here when it's ready.",
+        content:
+          "Recording stopped. The session lasted 3h 02m. The recap will be posted here when it's ready.",
       }),
     );
   });

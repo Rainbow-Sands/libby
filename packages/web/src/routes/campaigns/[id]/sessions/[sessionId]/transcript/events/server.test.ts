@@ -23,6 +23,7 @@ const live = vi.hoisted(() => ({
   waitingFor: null as string | null,
   stalled: false,
   worldStalled: false,
+  recordingDoubt: null as "silent" | "voice_lost" | null,
   regeneration: null as { kind: string; step: string; startedAt: Date } | null,
   sessionCampaign: "",
 }));
@@ -46,6 +47,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
             regeneration: live.regeneration,
             stalled: live.stalled,
             worldStalled: live.worldStalled,
+            recordingDoubt: live.recordingDoubt,
           }
         : null,
     ),
@@ -150,6 +152,7 @@ beforeEach(() => {
   live.waitingFor = null;
   live.stalled = false;
   live.worldStalled = false;
+  live.recordingDoubt = null;
   live.regeneration = null;
   live.sessionCampaign = CAMPAIGN;
 });
@@ -222,6 +225,7 @@ describe("GET transcript/events: events", () => {
         regeneration: null,
         stalled: false,
         worldStalled: false,
+        recordingDoubt: null,
       },
     });
     expect(await next()).toBe(": keepalive\n\n");
@@ -239,6 +243,7 @@ describe("GET transcript/events: events", () => {
         regeneration: null,
         stalled: false,
         worldStalled: false,
+        recordingDoubt: null,
       },
     });
     // Lines that arrived with the final status still go out before complete.
@@ -264,6 +269,7 @@ describe("GET transcript/events: events", () => {
         regeneration: null,
         stalled: false,
         worldStalled: false,
+        recordingDoubt: null,
       },
     });
     const final = parse(await next());
@@ -279,6 +285,7 @@ describe("GET transcript/events: events", () => {
       regeneration: null,
       stalled: false,
       worldStalled: false,
+      recordingDoubt: null,
     });
     expect(await next()).toBe(": keepalive\n\n");
     live.waitingFor = "transcription_no_model";
@@ -290,6 +297,7 @@ describe("GET transcript/events: events", () => {
         regeneration: null,
         stalled: false,
         worldStalled: false,
+        recordingDoubt: null,
       },
     });
     expect(await next()).toBe(": keepalive\n\n");
@@ -300,6 +308,7 @@ describe("GET transcript/events: events", () => {
       regeneration: null,
       stalled: false,
       worldStalled: false,
+      recordingDoubt: null,
     });
   });
 
@@ -309,6 +318,7 @@ describe("GET transcript/events: events", () => {
       status: "transcribing",
       stalled: false,
       worldStalled: false,
+      recordingDoubt: null,
     });
     expect(await next()).toBe(": keepalive\n\n");
     live.stalled = true;
@@ -320,6 +330,7 @@ describe("GET transcript/events: events", () => {
         regeneration: null,
         stalled: true,
         worldStalled: false,
+        recordingDoubt: null,
       },
     });
     expect(await next()).toBe(": keepalive\n\n");
@@ -328,7 +339,23 @@ describe("GET transcript/events: events", () => {
       status: "transcribing",
       stalled: false,
       worldStalled: false,
+      recordingDoubt: null,
     });
+  });
+
+  it("tells the page when Libby loses voice, and when she records again", async () => {
+    live.status = "recording";
+    const { next } = await stream(PLAYER);
+    expect(parse(await next()).data).toMatchObject({ status: "recording", recordingDoubt: null });
+    expect(await next()).toBe(": keepalive\n\n");
+    live.recordingDoubt = "voice_lost";
+    expect(parse(await next()).data).toMatchObject({
+      status: "recording",
+      recordingDoubt: "voice_lost",
+    });
+    expect(await next()).toBe(": keepalive\n\n");
+    live.recordingDoubt = null;
+    expect(parse(await next()).data).toMatchObject({ status: "recording", recordingDoubt: null });
   });
 
   it("tells the page when a finished session's world update stalls", async () => {
@@ -351,6 +378,7 @@ describe("GET transcript/events: events", () => {
         regeneration: null,
         stalled: false,
         worldStalled: true,
+        recordingDoubt: null,
       },
     });
   });
@@ -376,6 +404,7 @@ describe("GET transcript/events: events", () => {
         },
         stalled: false,
         worldStalled: false,
+        recordingDoubt: null,
       },
     });
     expect(await next()).toBe(": keepalive\n\n");
@@ -389,6 +418,7 @@ describe("GET transcript/events: events", () => {
         regeneration: null,
         stalled: false,
         worldStalled: false,
+        recordingDoubt: null,
       },
     });
     expect(parse(await next())).toEqual({ event: "complete", data: { status: "done" } });

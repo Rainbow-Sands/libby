@@ -23,7 +23,7 @@ import {
 } from "./recording.ts";
 import { createSessionEnder, SessionShutdownIncompleteError } from "./session-end.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
-import { closeRecordingNotice } from "./recording-notice.ts";
+import { closeRecordingNotice, showRecording } from "./recording-notice.ts";
 import {
   EMPTY_CLIP_REASON,
   readStopOutcome,
@@ -369,6 +369,8 @@ export interface ResumedSession {
   // The last process's last sign of life.
   awaySince: Date;
   campaignName: string;
+  // Settles once recovery no longer edits the notice.
+  noticeUpdated?: Promise<unknown>;
 }
 
 export function attachRecordingSession(
@@ -454,6 +456,26 @@ export function attachRecordingSession(
     );
   };
 
+  // When the last clip known of began, or for one from before a restart, when
+  // it ended if that is known.
+  let lastClipAt = resumed?.awaySince.getTime() ?? 0;
+  // Until when the session went on, for people: the last time it recorded, if
+  // that isn't now. `endsAt` is its end in Postgres and in the note on disk
+  // (stop-mark.ts). No clip may have begun after that, as a late one would be
+  // refused and deleted. One from before the restart that can't be read yet may
+  // have begun at any time until this process took over.
+  const wentOnUntil = () => {
+    const lastRecorded = Math.min(Date.now(), voice.awaySince()?.getTime() ?? Infinity);
+    const until = Math.max(lastRecorded, lastClipAt + 1);
+    return {
+      until,
+      endsAt: new Date(everyoneKnown ? until : Math.max(until, attachedAt.getTime())),
+    };
+  };
+  // Fixed once it is stopping.
+  let stopped: ReturnType<typeof wentOnUntil> | null = null;
+  const lastedMs = () => Math.max(0, (stopped ?? wentOnUntil()).until - startedAt.getTime());
+
   const remembered = rememberRecordingControl(campaignId, control, {
     note: (userId) => noteAsker(sessionDir, userId),
     forget: () => forgetStopAskers(sessionDir),
@@ -462,7 +484,7 @@ export function attachRecordingSession(
       // Leaves voice, and is noted on disk, before anyone is told.
       const ending = endSession();
       const { tell } = postStopped(client, guildId, sessionId, findNotificationChannel, {
-        durationMs: recordedMs,
+        durationMs: lastedMs(),
       });
       ending.catch((err: unknown) => {
         console.error("[session] asked-for end error:", err);
@@ -477,6 +499,7 @@ export function attachRecordingSession(
   let stopping = false;
   const stopListening = () => {
     stopping = true;
+    stopped ??= wentOnUntil();
     recordingStopped.abort();
     channelWatch.stop();
     company.stop();
@@ -495,19 +518,19 @@ export function attachRecordingSession(
   };
   let markLeftVoice!: () => void;
   const leftVoice = new Promise<void>((resolve) => (markLeftVoice = resolve));
-  // The notice is edited when recording stops and again when it is known what
-  // became of the session, one edit at a time so the last word stays.
-  let recordedMs = 0;
-  let noticeUpdates: Promise<void> = Promise.resolve();
-  const updateNotice = (update: () => Promise<unknown>) => {
-    noticeUpdates = noticeUpdates.then(update).then(() => undefined);
+  // The notice says whether anything is being recorded, and is edited when
+  // recording stops and again when it is known what became of the session, one
+  // edit at a time so the last word stays.
+  let noticeUpdates: Promise<unknown> = resumed?.noticeUpdated ?? Promise.resolve();
+  const updateNotice = (update: () => Promise<unknown>): Promise<unknown> => {
+    const updated = noticeUpdates.then(update);
+    noticeUpdates = updated.catch(() => undefined);
+    return updated;
   };
   const reportStop = (outcome: StopOutcome) =>
-    updateNotice(() =>
-      reportOutcome(client, { runId, sessionId }, outcome, { durationMs: recordedMs }),
+    void updateNotice(() =>
+      reportOutcome(client, { runId, sessionId }, outcome, { durationMs: lastedMs() }),
     );
-  // When recording ended for good, also noted on disk (stop-mark.ts).
-  let stoppedAt: Date | null = null;
   let closedInDatabase = false;
   const ender = createSessionEnder({
     stopListening,
@@ -524,9 +547,8 @@ export function attachRecordingSession(
       // this shutdown.
       addUnfinishedShutdown(guildId, finishEnding);
       // Recording has stopped, whatever happens to the rest of the shutdown.
-      recordedMs = Date.now() - startedAt.getTime();
-      updateNotice(() =>
-        closeRecordingNotice(client, runId, SAVING_NOTE, { durationMs: recordedMs }),
+      void updateNotice(() =>
+        closeRecordingNotice(client, runId, SAVING_NOTE, { durationMs: lastedMs() }),
       );
       markLeftVoice();
     },
@@ -544,7 +566,7 @@ export function attachRecordingSession(
       // Before the transcript is made, and again if it was done already: a
       // registration that was given up on may have reached Postgres since.
       if (removed.size && (await removeStrangers())) forgetRemovedClips(sessionDir);
-      await finishSessionShutdown(sessionId, runId, stoppedAt ?? undefined);
+      await finishSessionShutdown(sessionId, runId, (stopped ??= wentOnUntil()).endsAt);
       closedInDatabase = true;
       removeStopNotes(sessionDir);
     },
@@ -577,9 +599,9 @@ export function attachRecordingSession(
   const endSession = async (): Promise<StopOutcome> => {
     // Before anything that needs the database, so that a restart while it is
     // down never resumes this recording. Again on every later try, in case the
-    // disk refused it.
-    stoppedAt ??= new Date();
-    if (!closedInDatabase) markStopped(sessionDir, stoppedAt);
+    // disk refused it, with the same time.
+    stopped ??= wentOnUntil();
+    if (!closedInDatabase) markStopped(sessionDir, stopped.endsAt);
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
       // session closing so recovery finishes it after the restart instead of
@@ -718,11 +740,11 @@ export function attachRecordingSession(
     segmentCount: 0,
     startedAt,
     control: remembered,
+    lastedMs,
     end: endSession,
     leftVoice,
     closed,
     settled,
-    recordedMs: () => recordedMs,
     suspend: suspendSession,
     postTo: (postChannelId) => (notificationChannel = Promise.resolve(postChannelId)),
   });
@@ -830,6 +852,8 @@ export function attachRecordingSession(
     // one that was left behind.
     busyClips.add(segmentId);
     const stoppedTalking = unseen.add(segmentId, userId);
+    const startsAt = new Date();
+    lastClipAt = startsAt.getTime();
     startedHere.add(segmentId);
     segmentCounter++;
     // Resolve a readable label for the transcript. Use the account username so it
@@ -841,7 +865,7 @@ export function attachRecordingSession(
     const ref: SegmentRef = {
       segmentId,
       audioFile: `clips/${segmentId}.ogg`,
-      timestamp: new Date().toISOString(),
+      timestamp: startsAt.toISOString(),
       userId,
       username,
     };
@@ -984,6 +1008,15 @@ export function attachRecordingSession(
     onChange: () => void voice.mayRecord(),
   });
 
+  const showWhetherRecording = (recording: boolean) => {
+    const wanted = () => !stopping && (voice.awaySince() === null) === recording;
+    void postUntilSent(
+      `whether ${sessionId} is recording`,
+      () => updateNotice(() => showRecording(client, runId, recording, wanted)),
+      { wanted, hopeless: isRefusedByDiscord },
+    );
+  };
+
   const unseen = trackUnseenClips(company.knows);
 
   // A clip the last process left may not say yet whose it is. That is asked
@@ -1003,6 +1036,7 @@ export function attachRecordingSession(
     try {
       const earlier = await listEarlierPeople(sessionId, sessionDir, attachedAt);
       company.meet(earlier.people);
+      lastClipAt = Math.max(lastClipAt, earlier.lastClipAt);
       everyoneKnown = earlier.complete;
     } catch (error) {
       away = isDatabaseUnreachable(error);
@@ -1041,20 +1075,6 @@ export function attachRecordingSession(
     askTimer = setTimeout(() => void askWhoWasThere(), ASK_AGAIN_MS);
   };
   if (!everyoneKnown) askAgain();
-
-  // Tells Postgres the recording is alive while the bot is in voice or has
-  // not been away from it for long, so a long session is never taken for a
-  // lost one (stalledRecordingSql). A session closed elsewhere meanwhile is
-  // ended here too.
-  const heartbeat = startRecordingHeartbeat({
-    label: `${guildId}:${sessionId}`,
-    inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
-    resumed: resumed !== null,
-    beat: () => {
-      return recordRecordingHeartbeat(sessionId, runId, channelWatch.channelId);
-    },
-    onSessionGone: endClosedSession,
-  });
 
   // Started last: a connection that is already gone ends the session at once.
   const voice = superviseVoiceConnection(connection, `${guildId}:${sessionId}`, {
@@ -1101,8 +1121,13 @@ export function attachRecordingSession(
       company.admit();
       unseen.confirmed();
       heartbeat.beatNow();
+      showWhetherRecording(true);
       // The receiver doesn't announce anyone again who was already talking.
       for (const userId of connection.receiver.speaking.users.keys()) resumeSpeaker(userId);
+    },
+    onAway: () => {
+      heartbeat.beatNow();
+      showWhetherRecording(false);
     },
     onLost: (reason) => {
       if (reason === STRANGERS_REASON) startRemoving();
@@ -1119,6 +1144,22 @@ export function attachRecordingSession(
         { hopeless: isRefusedByDiscord },
       );
     },
+  });
+
+  // Tells Postgres the recording is alive while the bot is in voice or has
+  // not been away from it for long, so a long session is never taken for a
+  // lost one (stalledRecordingSql). A session closed elsewhere meanwhile is
+  // ended here too. The beat also says whether nothing is being recorded, for
+  // the pages.
+  const heartbeat = startRecordingHeartbeat({
+    label: `${guildId}:${sessionId}`,
+    inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
+    beat: () =>
+      recordRecordingHeartbeat(sessionId, runId, {
+        channelId: channelWatch.channelId,
+        voiceLostAt: voice.awaySince(),
+      }),
+    onSessionGone: endClosedSession,
   });
 
   // After the channel watch, which follows the bot if it was moved meanwhile.

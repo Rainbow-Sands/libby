@@ -57,7 +57,10 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
     },
   };
 });
-vi.mock("./recording-notice.ts", () => ({ closeRecordingNotice: vi.fn(async () => {}) }));
+vi.mock("./recording-notice.ts", () => ({
+  closeRecordingNotice: vi.fn(async () => {}),
+  showRecording: vi.fn(async () => {}),
+}));
 vi.mock("./clip-files.ts", () => ({
   checkClipAudio: () => "usable",
   writeSidecar: vi.fn(),

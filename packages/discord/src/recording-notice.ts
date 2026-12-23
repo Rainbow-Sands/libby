@@ -18,6 +18,8 @@ import { formatDuration } from "./commands/replies.ts";
 // button is disabled.
 
 const RECORDING_COLOR = 0xd83c3e;
+const RECORDING_TITLE = "Libby is recording";
+const NOT_RECORDING_TITLE = "Libby is not recording right now";
 const STOPPED_COLOR = 0x80848e;
 
 const STOPPED_TITLE = "Recording stopped";
@@ -76,7 +78,7 @@ export function recordingNotice(input: RecordingNoticeInput) {
   const unix = Math.floor(input.startedAt.getTime() / 1000);
   const embed = new EmbedBuilder()
     .setColor(RECORDING_COLOR)
-    .setTitle("Libby is recording")
+    .setTitle(RECORDING_TITLE)
     .addFields(
       { name: "Campaign", value: input.campaignName, inline: true },
       { name: "Voice channel", value: `<#${input.voiceChannelId}>`, inline: true },
@@ -96,7 +98,7 @@ export interface StoppedNoticeInput {
   sessionId: string;
   // The session page the Transcript button links to.
   transcriptUrl: string;
-  // How long it recorded, when known (a session closed by recovery after a
+  // How long the session lasted, when known (a session closed by recovery after a
   // crash doesn't know when it really stopped).
   durationMs?: number;
   // What became of the session (stopNote), when known.
@@ -105,21 +107,31 @@ export interface StoppedNoticeInput {
   noTranscript?: boolean;
 }
 
+// A stopped notice's text: how long the session lasted, if it says so, and what
+// became of it.
+function readDescription(embed: APIEmbed | undefined) {
+  const [, lasted = null, note] =
+    /^(The session lasted [^.]+\.)?\s*(.*)$/s.exec(embed?.description ?? "") ?? [];
+  return { lasted, note: note || null };
+}
+
 // The notice once recording has ended. It keeps the original notice's details
 // (campaign, voice channel, who started it and when).
 export function stoppedNotice(previous: APIEmbed | undefined, input: StoppedNoticeInput) {
   const fields: APIEmbedField[] = previous?.fields ?? [];
-  // A notice that already says how long it recorded keeps saying so.
-  const known = previous?.title?.startsWith(STOPPED_TITLE) ? previous.title : STOPPED_TITLE;
+  // A notice that already says how long the session lasted keeps saying so. One
+  // from before this wording says it in its title.
+  const title = previous?.title?.startsWith(STOPPED_TITLE) ? previous.title : STOPPED_TITLE;
+  const lasted =
+    input.durationMs === undefined
+      ? readDescription(previous).lasted
+      : `The session lasted ${formatDuration(input.durationMs)}.`;
   const embed = new EmbedBuilder()
     .setColor(STOPPED_COLOR)
-    .setTitle(
-      input.durationMs === undefined
-        ? known
-        : `${STOPPED_TITLE} after ${formatDuration(input.durationMs)}`,
-    )
+    .setTitle(input.durationMs === undefined ? title : STOPPED_TITLE)
     .addFields(fields);
-  if (input.note) embed.setDescription(input.note);
+  const description = [lasted, input.note].filter(Boolean).join(" ");
+  if (description) embed.setDescription(description);
   return {
     embeds: [embed.toJSON()],
     components: [buttons(input.sessionId, input.transcriptUrl, false, input.noTranscript).toJSON()],
@@ -165,6 +177,35 @@ export interface CloseNoticeOptions {
   onlyIfSaying?: readonly (string | null)[];
 }
 
+async function fetchNotice(client: Client, runId: string) {
+  const notice = await getRecordingNotice(runId);
+  if (!notice) return null;
+  const channel = await client.channels.fetch(notice.channelId);
+  if (!channel?.isTextBased()) return null;
+  return { ...notice, message: await channel.messages.fetch(notice.messageId) };
+}
+
+// Makes the title of a live notice say whether Libby records right now, since
+// it stays up through an outage. Everything else stays, so the button still
+// ends the session. `wanted` is asked last: the bot may be back, or the session
+// over, by the time Discord has answered. Rejects if Discord fails.
+export async function showRecording(
+  client: Client,
+  runId: string,
+  recording: boolean,
+  wanted: () => boolean,
+): Promise<void> {
+  const notice = await fetchNotice(client, runId);
+  if (!notice || !noticeIsLive(notice.message) || !wanted()) return;
+  const embed = notice.message.embeds[0]?.toJSON();
+  const title = recording ? RECORDING_TITLE : NOT_RECORDING_TITLE;
+  if (!embed || embed.title === title) return;
+  await notice.message.edit({
+    embeds: [{ ...embed, title, color: recording ? RECORDING_COLOR : STOPPED_COLOR }],
+    allowedMentions: { parse: [] },
+  });
+}
+
 // Edits a recording's notice to say it stopped and what became of it. Safe to
 // call more than once, and for sessions without a notice. Returns whether the
 // notice was edited. Never rejects: the notice is a courtesy, and a failure to
@@ -176,16 +217,14 @@ export async function closeRecordingNotice(
   { durationMs, noTranscript, onlyIfSaying }: CloseNoticeOptions = {},
 ): Promise<boolean> {
   try {
-    const notice = await getRecordingNotice(runId);
+    const notice = await fetchNotice(client, runId);
     if (!notice) return false;
-    const channel = await client.channels.fetch(notice.channelId);
-    if (!channel?.isTextBased()) return false;
-    const message = await channel.messages.fetch(notice.messageId);
+    const { message } = notice;
     const embed = message.embeds[0]?.toJSON();
     if (
       onlyIfSaying &&
       !noticeIsLive(message) &&
-      !onlyIfSaying.includes(embed?.description ?? null)
+      !onlyIfSaying.includes(readDescription(embed).note)
     ) {
       return false;
     }

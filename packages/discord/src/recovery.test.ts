@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
   getDeletedSessionIds: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(),
   getSessionPeople: vi.fn(),
+  recordRecordingHeartbeat: vi.fn(),
   getStoppedSessionWait: vi.fn(),
   settleNoSpeechNotice: vi.fn(),
   getProcessingRun: vi.fn(),
@@ -45,7 +46,12 @@ vi.mock("./clip-files.ts", async (importOriginal) => {
   return { ...clipFiles, trackUpload, uploadsLeft };
 });
 vi.mock("@discordjs/voice", () => discordVoice);
-const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
+const notice = vi.hoisted(() => ({
+  closeRecordingNotice: vi.fn(),
+  showRecording: vi.fn(
+    async (_bot: unknown, _run: string, _on: boolean, _wanted: () => boolean) => {},
+  ),
+}));
 vi.mock("./recording-notice.ts", () => notice);
 // The notes on disk, by the session's directory.
 const stopMarks = vi.hoisted(() => new Map<string, StopMark>());
@@ -197,11 +203,11 @@ function recordHere(sessionId: string) {
     segmentCount: 0,
     startedAt: new Date(),
     control: { record: () => null, check: vi.fn(), ask: () => true, stop: () => {} },
+    lastedMs: () => 0,
     end: async () => "recap",
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
-    recordedMs: () => 0,
     suspend: async () => {},
     postTo: () => {},
   });
@@ -498,6 +504,7 @@ describe("recoverSessions", () => {
         peopleComplete: true,
         awaySince: expect.any(Date),
         campaignName: "The Sunken Library",
+        noticeUpdated: expect.any(Promise),
       },
       new Date("2026-01-01T00:00:00.000Z"),
       CONTROL,
@@ -918,18 +925,69 @@ describe("recoverSessions", () => {
       expect(posted()).toEqual([]);
     });
 
+    it("has the notice say that nothing is recorded, until the session has it", async () => {
+      const edit = Promise.withResolvers<void>();
+      notice.showRecording.mockReturnValueOnce(edit.promise);
+      const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1", guest)]);
+      clipFiles.listSidecarSpeakers
+        .mockResolvedValueOnce(unread)
+        .mockResolvedValue({ ...unread, userIds: new Set(["guest"]), complete: true });
+      const { retries } = await recoverSessions(bot, { retryDelaysMs: [0, 0, 0] });
+      expect(notice.showRecording).toHaveBeenCalledExactlyOnceWith(
+        bot,
+        "run-s1",
+        false,
+        expect.any(Function),
+      );
+      const wanted = notice.showRecording.mock.lastCall![3];
+      expect(wanted()).toBe(true);
+      await retries;
+      expect(wanted()).toBe(false);
+      // The session's own edits wait for the one under way.
+      let settled = false;
+      const { noticeUpdated } = session.attachRecordingSession.mock.calls[0]![8] as {
+        noticeUpdated: Promise<unknown>;
+      };
+      void noticeUpdated.then(() => (settled = true));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(settled).toBe(false);
+      edit.reject(new Error("Discord is down"));
+      await vi.waitFor(() => expect(settled).toBe(true));
+    });
+
+    it("closes the notice only after such an edit", async () => {
+      const edit = Promise.withResolvers<void>();
+      notice.showRecording.mockReturnValueOnce(edit.promise);
+      const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1", guest)]);
+      const { retries } = await recoverSessions(bot, { retryDelaysMs: [0] });
+      await vi.waitFor(() => expect(worker.finishSessionShutdown).toHaveBeenCalled());
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(notice.closeRecordingNotice).not.toHaveBeenCalled();
+      edit.resolve();
+      await retries;
+      expect(notice.closeRecordingNotice).toHaveBeenCalled();
+    });
+
     describe("for longer", () => {
       const UNSURE = unsureMessage("The Sunken Library");
       beforeEach(() => void vi.useFakeTimers());
       afterEach(() => vi.useRealTimers());
 
       it("tells them after about a minute, once, and at the end what became of it", async () => {
+        const beatAt = new Date();
+        db.getRecoverableSessionsForGuild.mockResolvedValue([
+          { ...recoverable("s1", "recording"), lastHeartbeatAt: beatAt },
+        ]);
         const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1", guest)]);
         const { retries } = await recoverSessions(bot);
         await vi.advanceTimersByTimeAsync(40_000);
         expect(posted()).toEqual([]);
         await vi.advanceTimersByTimeAsync(30_000);
         expect(posted()).toEqual([UNSURE]);
+        // The pages say so too, and the six hours don't start again.
+        expect(db.recordRecordingHeartbeat).toHaveBeenLastCalledWith("s1", "run-s1", {
+          voiceLostAt: beatAt,
+        });
         // So her return is announced, also if an earlier one was already.
         expect(restartNote.removeRestartNote).toHaveBeenCalledExactlyOnceWith("/media/s1");
         await vi.advanceTimersByTimeAsync(15 * 60_000);
@@ -1016,6 +1074,15 @@ describe("recoverSessions", () => {
     expect(session.attachRecordingSession).toHaveBeenCalledTimes(2);
   });
 
+  it("counts six hours from when nothing was recorded, not from beats sent since", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { ...recoverable("s1", "recording"), voiceLostAt: hoursAgo(7) },
+    ]);
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ["its voice channel is gone", [] as ReturnType<typeof voiceChannel>[], new Date()],
     ["the bot was away for six hours", [voiceChannel("channel-s1")], hoursAgo(6)],
@@ -1090,11 +1157,11 @@ describe("recoverSessions", () => {
         segmentCount: 0,
         startedAt: new Date(),
         control: { record: () => null, check: vi.fn(), ask: () => true, stop: () => {} },
+        lastedMs: () => 0,
         end,
         leftVoice: Promise.resolve(),
         closed: Promise.resolve("recap" as const),
         settled: Promise.resolve(null),
-        recordedMs: () => 0,
         suspend: async () => {},
         postTo: () => {},
       });
@@ -1559,7 +1626,7 @@ describe("what a session's notice says after recovery", () => {
 
     await expect(getUnfinishedShutdown("guild-1")!()).rejects.toThrow("Failed query");
 
-    expect(getUnfinishedShutdowns()).toHaveLength(1);
+    await vi.waitFor(() => expect(getUnfinishedShutdowns()).toHaveLength(1));
   });
 });
 

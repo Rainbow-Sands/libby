@@ -7,6 +7,9 @@ export const RECORDING_HEARTBEAT_MS = 60_000;
 // would hold off the next one, so a live recording would read as stalled. A beat past this is
 // given up (its result ignored) and the next one is sent on time.
 export const RECORDING_HEARTBEAT_TIMEOUT_MS = 30_000;
+// A failed beat is sent again after these delays, since the pages go by what
+// the last one said about voice. After that the next minute's is soon enough.
+const RETRY_DELAYS_MS = [5_000, 10_000, 20_000];
 // How long the bot goes on beating after it lost voice. It is still trying to
 // rejoin and will carry on the same session, so a network or Discord outage of
 // up to an hour must not show the session as stalled, with an offer to stop
@@ -24,10 +27,6 @@ export interface RecordingHeartbeatOptions {
   // on for awayLimitMs after it last was, and then stop: a connection that
   // never comes back should let the recording read as stalled.
   inVoice: () => boolean;
-  // After a restart, nothing beats until the bot is in voice for the first time:
-  // recovery counts how long nobody recorded from the last beat, and a bot that
-  // restarts again on its way back must not start that time anew.
-  resumed?: boolean;
   onSessionGone: () => void;
   label: string;
   intervalMs?: number;
@@ -39,21 +38,23 @@ export interface RecordingHeartbeatOptions {
 // one beat at a time. Nothing beats after stop().
 export function startRecordingHeartbeat(options: RecordingHeartbeatOptions): {
   stop: () => void;
-  // Beats now rather than at the next interval, as when the bot is back.
+  // Beats now rather than at the next interval, as when the bot lost voice or
+  // is back.
   beatNow: () => void;
 } {
   let stopped = false;
   let beating = false;
+  // Asked for while a beat was under way, which may carry older news.
+  let again = false;
+  let failures = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   // When a tick first found the bot out of voice since it was last in it.
   let awaySince: number | null = null;
-  let wasInVoice = !options.resumed;
   const holdsRecording = () => {
     if (options.inVoice()) {
       awaySince = null;
-      wasInVoice = true;
       return true;
     }
-    if (!wasInVoice) return false;
     awaySince ??= Date.now();
     return Date.now() - awaySince < (options.awayLimitMs ?? AWAY_BEAT_LIMIT_MS);
   };
@@ -69,25 +70,49 @@ export function startRecordingHeartbeat(options: RecordingHeartbeatOptions): {
           timeoutMs,
         );
       });
-      const recording = await Promise.race([options.beat(), timedOut]);
+      const beat = options.beat();
+      // One given up on may still reach Postgres after a newer one, with what
+      // is no longer true. The newest is then sent once more.
+      let givenUp = false;
+      const late = () => {
+        if (givenUp) beatNow();
+      };
+      beat.then(late, late);
+      const recording = await Promise.race([beat, timedOut]).catch((error: unknown) => {
+        givenUp = true;
+        throw error;
+      });
+      failures = 0;
       if (!recording && !stopped) {
         stop();
         console.log(`[session] ${options.label} is no longer recording in Postgres, ending it`);
         options.onSessionGone();
       }
     } catch (error) {
-      // The next beat tries again; a database blip doesn't end a recording.
+      // It is tried again; a database blip doesn't end a recording.
       console.error(`[session] could not record heartbeat for ${options.label}:`, error);
+      const delay = RETRY_DELAYS_MS[failures++];
+      clearTimeout(retry);
+      if (delay !== undefined && !stopped) retry = setTimeout(() => void tick(), delay);
     } finally {
       clearTimeout(deadline);
       beating = false;
     }
+    if (again) {
+      again = false;
+      await tick();
+    }
+  };
+  const beatNow = () => {
+    if (beating) again = true;
+    else void tick();
   };
   const timer = setInterval(() => void tick(), options.intervalMs ?? RECORDING_HEARTBEAT_MS);
   const stop = () => {
     stopped = true;
+    clearTimeout(retry);
     clearInterval(timer);
   };
   void tick();
-  return { stop, beatNow: () => void tick() };
+  return { stop, beatNow };
 }

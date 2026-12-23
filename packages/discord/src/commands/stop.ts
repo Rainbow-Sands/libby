@@ -154,8 +154,8 @@ export const stop = {
       await answerIfPossible(answerable, () => interaction.editReply(control.reply));
       return;
     }
-    const duration = formatDuration(Date.now() - session.startedAt.getTime());
-    const stopped = `Recording stopped after ${duration}.`;
+    const duration = formatDuration(session.lastedMs());
+    const stopped = `Recording stopped. The session lasted ${duration}.`;
     const say = (note: string | null) => (note ? `${stopped} ${note}` : stopped);
 
     const ending = session.end();

@@ -414,6 +414,13 @@
       "when": 1798054793056,
       "tag": "0058_voices_left_out",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1798062276128,
+      "tag": "0059_voice_lost_at",
+      "breakpoints": true
     }
   ]
 }

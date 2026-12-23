@@ -447,6 +447,77 @@ describe("sessionState", () => {
   });
 });
 
+describe("a recording whose bot has not checked in", () => {
+  const silent = { status: "recording", waitingFor: null, recordingDoubt: "silent" } as const;
+
+  it("may not be recording, and never says that it isn't or that Libby listens", () => {
+    expect(sessionState(silent)).toEqual({
+      phase: "maybe_recording",
+      label: "May not be recording",
+      note: "Libby hasn't checked in for several minutes, so she may not be recording right now.",
+      holdNotice: null,
+      worldStallNotice: null,
+    });
+    expect(transcriptNote(silent, true)).toEqual({
+      text: "New lines appear once Libby checks in again.",
+      listening: false,
+    });
+    expect(transcriptNote(silent, false)).toEqual({
+      text: "The transcript starts once Libby checks in again.",
+      listening: false,
+    });
+  });
+
+  it("gives way to a stall and to the session's end", () => {
+    expect(sessionState({ ...silent, stalled: true }).phase).toBe("stalled");
+    expect(sessionState({ ...silent, status: "closing" }).phase).toBe("processing");
+  });
+});
+
+describe("a recording that may not be recording, with a hold", () => {
+  it.each(["voice_lost", "silent"] as const)(
+    "keeps the hold's own transcript text while %s",
+    (recordingDoubt) => {
+      for (const waitingFor of ["billing", "transcription_no_model"] as const) {
+        const recording = { status: "recording", waitingFor } as const;
+        for (const hasLines of [true, false]) {
+          expect(transcriptNote({ ...recording, recordingDoubt }, hasLines)).toEqual(
+            transcriptNote(recording, hasLines),
+          );
+        }
+        expect(sessionState({ ...recording, recordingDoubt }).holdNotice).toBe(
+          sessionState(recording).holdNotice,
+        );
+      }
+    },
+  );
+});
+
+describe("a recording whose bot is out of voice", () => {
+  const away = { status: "recording", waitingFor: null, recordingDoubt: "voice_lost" } as const;
+
+  it("isn't Recording or Listening anywhere", () => {
+    expect(sessionState(away)).toEqual({
+      phase: "not_recording",
+      label: "Not recording",
+      note: "Nothing is being recorded right now. Libby will go on as soon as she can.",
+      holdNotice: null,
+      worldStallNotice: null,
+    });
+    for (const hasLines of [true, false]) {
+      expect(transcriptNote(away, hasLines)?.listening).toBe(false);
+    }
+  });
+
+  it("keeps a hold beside it, and gives way to a stall and to the session's end", () => {
+    expect(
+      sessionState({ ...away, waitingFor: "transcription_no_model" }).holdNotice,
+    ).not.toBeNull();
+    expect(sessionState({ ...away, stalled: true }).phase).toBe("stalled");
+    expect(sessionState({ ...away, status: "closing" }).phase).toBe("processing");
+  });
+});
+
 describe("transcriptNote", () => {
   const transcriptionHolds = AI_WAIT_REASONS.filter((reason) =>
     reason.startsWith("transcription_"),
@@ -927,19 +998,19 @@ describe("a stalled session", () => {
 
 describe("the transcript find bar's hint", () => {
   it("promises new matches only while lines are still coming", () => {
-    expect(findHint({ live: true, stalled: false, timeline: false })).toBe(
+    expect(findHint({ live: true, stopped: false, timeline: false })).toBe(
       "Searches the whole session so far. New matches are highlighted as they arrive.",
     );
-    expect(findHint({ live: true, stalled: true, timeline: false })).toBe(
+    expect(findHint({ live: true, stopped: true, timeline: false })).toBe(
       "Searches the whole session so far.",
     );
   });
 
   it("mentions the timeline on a finished transcript that has one", () => {
-    expect(findHint({ live: false, stalled: false, timeline: true })).toBe(
+    expect(findHint({ live: false, stopped: false, timeline: true })).toBe(
       "Searches the whole session. Matches also show on the timeline.",
     );
-    expect(findHint({ live: false, stalled: false, timeline: false })).toBe(
+    expect(findHint({ live: false, stopped: false, timeline: false })).toBe(
       "Searches the whole session.",
     );
   });

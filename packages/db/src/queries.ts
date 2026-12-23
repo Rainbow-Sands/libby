@@ -37,7 +37,7 @@ import {
   recapRenamedSql,
   worldLeftOutSql,
 } from "./speaker-naming.ts";
-import { stallSql, withStalls } from "./stuck-run-check.ts";
+import { recordingDoubtSql, stallSql, withStalls, type RecordingDoubt } from "./stuck-run-check.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
 import type { TableMember } from "./transcript.ts";
@@ -303,6 +303,8 @@ export interface CampaignSessionSummary {
   // rule for a stuck one (withWorldStalls), so waitingFor is null. False
   // again once the update moves or a world job is queued for it.
   worldStalled: boolean;
+  // Why it may not be recording although its status says so (recordingDoubtSql).
+  recordingDoubt: RecordingDoubt | null;
 }
 
 export interface CampaignDetail {
@@ -339,6 +341,7 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
         waitingFor: sessionWaitingFor(),
         ...stallColumns(),
         ...worldStallColumns(),
+        recordingDoubt: recordingDoubtSql(),
       })
       .from(sessions)
       .where(eq(sessions.campaignId, campaignId))
@@ -381,6 +384,8 @@ export interface SessionDetail {
   // Libby stopped partway through its world update, by the failures page's
   // rule for a stuck one (withWorldStalls).
   worldStalled: boolean;
+  // Why it may not be recording although its status says so (recordingDoubtSql).
+  recordingDoubt: RecordingDoubt | null;
   // A later run working on a finished session, which stays done meanwhile.
   regeneration: SessionRegeneration | null;
   // Names in Who's who changed since the recap was written (always false
@@ -574,6 +579,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         laterInWorld: sql<boolean>`${laterSessionApplied}`,
         ...stallColumns(),
         ...worldStallColumns(),
+        recordingDoubt: recordingDoubtSql(),
         ...regenerationColumns,
       })
       .from(sessions)
@@ -730,6 +736,7 @@ export interface SessionProgress {
   waitingFor: SessionWaitReason | null;
   stalled: boolean;
   worldStalled: boolean;
+  recordingDoubt: RecordingDoubt | null;
   regeneration: SessionRegeneration | null;
 }
 
@@ -742,6 +749,7 @@ export async function getSessionProgress(sessionId: string): Promise<SessionProg
       waitingFor: sessionWaitingFor(),
       ...stallColumns(),
       ...worldStallColumns(),
+      recordingDoubt: recordingDoubtSql(),
       ...regenerationColumns,
     })
     .from(sessions)
@@ -756,6 +764,7 @@ export async function getSessionProgress(sessionId: string): Promise<SessionProg
         waitingFor: session.waitingFor ?? null,
         stalled: session.stalled,
         worldStalled: session.worldStalled,
+        recordingDoubt: session.recordingDoubt,
         regeneration: toRegeneration(session),
       }
     : null;

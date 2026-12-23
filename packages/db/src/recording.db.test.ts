@@ -18,6 +18,7 @@ import {
   saveRecordingChannel,
   markSegmentAudioFailed,
   markSegmentDiscarded,
+  recordRecordingHeartbeat,
   markSegmentReady,
   LATE_CLIP_MESSAGE,
   registerLateSegments,
@@ -790,12 +791,15 @@ describe("recovery after a crash", () => {
 
     expect(await hasOpenRecordingForGuild("guild-1")).toBe(true);
     expect(await hasOpenRecordingForGuild("guild-2")).toBe(false);
+    const voiceLostAt = new Date("2026-06-01T20:00:00Z");
+    await recordRecordingHeartbeat(recording.sessionId, recording.runId, { voiceLostAt });
     expect(await getRecoverableSessionsForGuild("guild-1")).toEqual([
       expect.objectContaining({
         id: recording.sessionId,
         runId: recording.runId,
         campaignName: "The Mirrorways",
         status: "recording",
+        voiceLostAt,
       }),
     ]);
     expect(await getRecoverableSessionsForGuild("guild-2")).toEqual([]);
