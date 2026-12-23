@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SplitTrackJob, TrackClip, TrackSplitTarget } from "@rainbot/db";
 
@@ -169,8 +173,18 @@ describe("splitTrack", () => {
 
     it("is retryable when cutting a clip fails", async () => {
       audio.cutClip.mockRejectedValueOnce(new UnrecoverableTaskError("ffmpeg failed: no space"));
+      // The other clip is still being cut when this one fails.
+      let folder: string | undefined;
+      audio.cutClip.mockImplementationOnce(async (_wav, _clip, file) => {
+        await pause(30);
+        await writeFile(file, "opus");
+        folder = path.dirname(file);
+      });
       const failure = await splitTrack(JOB).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(TrackSplitStepError);
+      // Its folder went only once that was done, and for good.
+      expect(folder).toBeDefined();
+      expect(existsSync(folder!)).toBe(false);
       expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
       expect((failure as Error).message).toBe("cut: ffmpeg failed: no space");
       // Nothing is registered until every clip is cut, so a retry starts clean.

@@ -55,6 +55,8 @@ import {
   keepPublishedLines,
   startFailedTranscriptionRetry,
   getTranscriptGapSummary,
+  hasTranscribedLines,
+  startLateClipTranscription,
   getTranscriptSegments,
   startTranscriptRegeneration,
 } from "./transcription.ts";
@@ -406,6 +408,63 @@ async function hung() {
     updated_at = now() - interval '3 hours' where id = ${rerun}`);
   return { sessionId, rerun, published };
 }
+
+describe("leaving voices out of a session with a clip missing", () => {
+  const out = NAMES.map(({ label }) => ({ label, kind: "ignore" as const }));
+
+  it("ends quietly when every voice is left out", async () => {
+    const { sessionId, runId } = await withGap();
+    await writeUp(runId);
+    const rerun = await rename(sessionId, out);
+    expect(await getTranscriptSegments(rerun)).toEqual([]);
+    expect(await getTranscriptGaps(sessionId, rerun)).toEqual([]);
+    await aggregate(rerun);
+    expect(await completeProcessingRun(rerun)).toBe(true);
+    expect(await session(sessionId)).toMatchObject({ status: "done", recap: null });
+    expect(await listSessionProblems()).toEqual([]);
+    expect(await startLateClipTranscription(sessionId)).toBeNull();
+  });
+
+  it("ends quietly also when no clip could be transcribed", async () => {
+    const room = await uploadRoom();
+    await addGm(room.campaignId);
+    await detected(room);
+    await saveSpeakerAssignments(room.sessionId, out, true);
+    await giveUp(room.sessionId);
+    expect((await run(room.runId)).status).toBe("aggregating");
+    expect(await getTranscriptGaps(room.sessionId, room.runId)).toEqual([]);
+    await aggregate(room.runId);
+    expect(await completeProcessingRun(room.runId)).toBe(true);
+    expect(await listSessionProblems()).toEqual([]);
+  });
+
+  it("lists only the gap when the one voice kept is the one missing", async () => {
+    const { sessionId, runId } = await withGap();
+    await writeUp(runId);
+    const rerun = await rename(sessionId, [out[0]!, NAMES[1]!, out[2]!]);
+    expect(await getTranscriptSegments(rerun)).toEqual([]);
+    expect(await getTranscriptGaps(sessionId, rerun)).toHaveLength(1);
+    // Speech of those left out, so the worker finishes the run.
+    expect(await hasTranscribedLines(rerun)).toBe(true);
+    await aggregate(rerun);
+    expect(await completeProcessingRun(rerun)).toBe(true);
+    expect((await listSessionProblems()).map(({ kind }) => kind)).toEqual(["partial"]);
+
+    // Its Run again can bring the voice in.
+    const retry = await startFailedTranscriptionRetry(sessionId);
+    await transcribeClip(sessionId, "turn-00002");
+    expect(await getTranscriptSegments(retry)).toHaveLength(1);
+    await aggregate(retry);
+    await writeUp(retry);
+    expect(await listSessionProblems()).toEqual([]);
+  });
+
+  it("has no lines when no clip was transcribed", async () => {
+    const room = await uploadRoom();
+    await detected(room);
+    expect(await hasTranscribedLines(room.runId)).toBe(false);
+  });
+});
 
 describe("new names for a transcript with a gap", () => {
   const gap = expect.objectContaining({ segmentId: "turn-00002", username: "Aunt Mae" });

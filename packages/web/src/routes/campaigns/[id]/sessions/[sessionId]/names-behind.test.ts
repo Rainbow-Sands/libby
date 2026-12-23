@@ -2,7 +2,8 @@ import { render } from "svelte/server";
 import { expect, it, vi } from "vitest";
 import { RECAP_NAMES_BEHIND_NOTE } from "$lib/sessions";
 
-// The note that a finished recap lacks the names Who's who has now.
+// The note that a finished recap lacks the names Who's who has now, and when
+// a site admin can have the recap written again.
 
 const url = new URL("http://localhost/campaigns/c1/sessions/s1");
 vi.mock("$app/forms", () => ({ enhance: () => {} }));
@@ -63,4 +64,11 @@ it("doesn't join the note site admins get about the failed rewrite", () => {
   const html = body({}, { failedRegeneration: { kind: "retranscription" } });
   expect(html).toContain("Libby couldn't finish re-transcribing this session");
   expect(html).not.toContain(RECAP_NAMES_BEHIND_NOTE);
+});
+
+it("offers no new recap for a transcript without lines", () => {
+  const button = "Regenerate recap and title";
+  const admin = { canRegenerate: true, hasTranscript: true };
+  expect(body({}, { ...admin, nothingToRecap: false })).toContain(button);
+  expect(body({}, { ...admin, nothingToRecap: true })).not.toContain(button);
 });

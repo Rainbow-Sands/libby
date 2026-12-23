@@ -402,6 +402,9 @@ export const processingRuns = pgTable(
     // when the recording stops.
     recordingNoticeMessageId: varchar("recording_notice_message_id", { length: 20 }),
     notificationStatus: varchar("notification_status", { length: 20 }).$type<NotificationStatus>(),
+    // For a recording: when a message in that channel first said that some of
+    // its audio isn't saved yet (noteUnsavedAudioTold).
+    unsavedAudioToldAt: timestamp("unsaved_audio_told_at"),
     error: text("error"),
     // Set while the run is paused until an admin fixes the AI settings (see
     // AI_WAIT_REASONS); `error` then holds the provider's details.

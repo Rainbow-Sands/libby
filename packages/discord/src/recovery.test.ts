@@ -53,12 +53,13 @@ const { recoverSessions } = await import("./recovery.ts");
 const {
   getUnfinishedShutdown,
   getUnfinishedShutdowns,
+  noteStartedHere,
   removeUnfinishedShutdown,
   setActiveSession,
 } = await import("./recording.ts");
 const { trackUpload } = await import("./clip-files.ts");
 const { noteRemovedClips } = await import("./removed-clips.ts");
-const { requestStop } = await import("./pending-recovery.ts");
+const { requestStop, tryRecoveryNow } = await import("./pending-recovery.ts");
 
 function recoverable(id: string, status: "recording" | "closing" = "closing") {
   return {
@@ -325,14 +326,20 @@ describe("recoverSessions", () => {
     await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [] });
     db.getRecoverableSessionsForGuild.mockResolvedValue([
       recoverable("old", "recording"),
-      { ...recoverable("new", "recording"), startedAt: new Date(Date.now() + 60_000) },
+      recoverable("new", "recording"),
+      // Its row says it began later: the database's clock is ahead.
+      { ...recoverable("just-before", "recording"), startedAt: new Date(Date.now() + 60_000) },
     ]);
+    noteStartedHere("new");
 
     await expect(getUnfinishedShutdown("guild-1")!()).resolves.toMatchObject({
-      outcome: "unsaved",
+      outcome: "unknown",
     });
 
-    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("old", "run-old");
+    expect(worker.finishSessionShutdown.mock.calls).toEqual([
+      ["old", "run-old"],
+      ["just-before", "run-just-before"],
+    ]);
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
     expect(getUnfinishedShutdowns()).toEqual([]);
   });
@@ -772,7 +779,6 @@ describe("a guild whose sessions can't be listed at startup", () => {
   it("finds nothing open, and never closes a session it records itself", async () => {
     db.getRecoverableSessionsForGuild.mockReset().mockRejectedValue(new Error("database down"));
     await recoverSessions(bot(), { retryDelaysMs: [] });
-    // The database's clock runs behind the bot's.
     db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("live", "recording")]);
     recordHere("live");
 
@@ -894,6 +900,87 @@ describe("what a session's notice says after recovery", () => {
     await expect(getUnfinishedShutdown("guild-1")!()).rejects.toThrow("Failed query");
 
     expect(getUnfinishedShutdowns()).toHaveLength(1);
+  });
+});
+
+describe("trying again sooner", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+  const bot = () => fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+  const tries = () => db.getRecoverableSessionsForGuild.mock.calls.length;
+
+  it("lists a guild's sessions every 30 seconds, for as long as before", async () => {
+    db.getRecoverableSessionsForGuild.mockRejectedValue(dropped());
+    const { retries } = await recoverSessions(bot());
+    await vi.advanceTimersByTimeAsync(5_000 + 90_000);
+    expect(tries()).toBe(5);
+
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await retries;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("gives up on resuming after the same 13 minutes", async () => {
+    db.getRecoverableSessionsForGuild.mockRejectedValue(dropped());
+    const { retries } = await recoverSessions(bot());
+    await vi.advanceTimersByTimeAsync(754_000);
+    expect(getUnfinishedShutdown("guild-1")).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await retries;
+    expect(getUnfinishedShutdown("guild-1")).not.toBeNull();
+  });
+
+  it.each([
+    ["a guild's list", () => db.getRecoverableSessionsForGuild.mockRejectedValueOnce(dropped())],
+    ["one session", () => worker.finishSessionShutdown.mockRejectedValueOnce(dropped())],
+  ])("tries %s at once when someone asks", async (_what, failOnce) => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1")]);
+    failOnce();
+    const { retries } = await recoverSessions(bot());
+    await expect(tryRecoveryNow("guild-1")).resolves.toEqual({
+      settled: true,
+      closed: [{ sessionId: "s1", outcome: "unsaved" }],
+    });
+
+    await retries;
+    await expect(tryRecoveryNow("guild-1")).resolves.toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("doesn't give up any sooner for that, and tells that it isn't settled", async () => {
+    db.getRecoverableSessionsForGuild.mockRejectedValue(dropped());
+    const { retries } = await recoverSessions(bot(), { retryDelaysMs: [5_000, 30_000] });
+    for (let i = 0; i < 10; i++) {
+      await expect(tryRecoveryNow("guild-1")).resolves.toEqual({ settled: false, closed: [] });
+    }
+    expect(tries()).toBe(11);
+    await vi.advanceTimersByTimeAsync(34_000);
+    expect(getUnfinishedShutdown("guild-1")).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await retries;
+    expect(getUnfinishedShutdown("guild-1")).not.toBeNull();
+  });
+
+  it("joins a try under way, and answers after half a minute when that hangs", async () => {
+    let answer!: (sessions: unknown[]) => void;
+    db.getRecoverableSessionsForGuild.mockReturnValueOnce(
+      new Promise((resolve) => (answer = resolve)),
+    );
+    // The very first try, before recoverSessions has resolved.
+    const recovering = recoverSessions(bot());
+    await vi.advanceTimersByTimeAsync(0);
+    const early = tryRecoveryNow("guild-1");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(early).resolves.toEqual({ settled: false, closed: [] });
+
+    const late = tryRecoveryNow("guild-1");
+    answer([]);
+    await expect(late).resolves.toEqual({ settled: true, closed: [] });
+    await recovering;
+    expect(tries()).toBe(1);
   });
 });
 

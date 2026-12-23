@@ -98,7 +98,15 @@ describe("toProblemView", () => {
     expect(known.fix?.href).toBe("/admin/ai");
     // Also when no clip can be transcribed any more: names don't need it.
     const lost = { ...names, failedClips: 3, error: "No clip could be transcribed" };
-    expect(toProblemView(lost, now).retry?.action).toBe("regenerate");
+    // Why the re-transcription failed is no cause of this, nor its fix a fix.
+    expect(toProblemView({ ...lost, step: "aggregating" }, now).fix).toBeNull();
+    expect(toProblemView({ ...lost, step: "transcribing" }, now)).toMatchObject({
+      retry: { action: "regenerate" },
+      reason: unknown.reason,
+      step: null,
+      error: null,
+      fix: null,
+    });
   });
 
   it("says how long a stuck run has gone without progress and offers to restart it", () => {

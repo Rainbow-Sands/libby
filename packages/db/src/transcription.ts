@@ -53,6 +53,16 @@ export interface SegmentForTranscription extends AudioSegmentRef {
   runWaitingSince: Date | null;
 }
 
+// Before a transaction changes a clip and then its run: the run first, the
+// order deleting the session takes them in (AGENTS.md).
+export async function lockRun(tx: DatabaseTransaction, runId: string): Promise<void> {
+  await tx
+    .select({ id: processingRuns.id })
+    .from(processingRuns)
+    .where(eq(processingRuns.id, runId))
+    .for("update");
+}
+
 export async function claimSegmentForTranscription(
   jobId: string,
   runId: string,
@@ -123,6 +133,7 @@ export async function completeSegmentTranscription(
 ): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
+    await lockRun(tx, runId);
     const completed = await tx
       .update(sessionSegments)
       .set({
@@ -155,6 +166,7 @@ export async function failSegmentTranscription(
 ): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
+    await lockRun(tx, runId);
     const failed = await tx
       .update(sessionSegments)
       .set({
@@ -198,6 +210,7 @@ export async function waitSegmentTranscription(
   await startJobQueue();
   const nextJobId = waitingSegmentJobId(jobId);
   return db.transaction(async (tx) => {
+    await lockRun(tx, runId);
     const moved = await tx
       .update(sessionSegments)
       .set({
@@ -269,11 +282,7 @@ export async function takeOverClipsLeftBehind(
   tx: DatabaseTransaction,
   runId: string,
 ): Promise<boolean> {
-  await tx
-    .select({ id: processingRuns.id })
-    .from(processingRuns)
-    .where(eq(processingRuns.id, runId))
-    .for("update");
+  await lockRun(tx, runId);
   const [run] = await tx
     .select({ sessionId: processingRuns.sessionId })
     .from(processingRuns)
@@ -330,7 +339,7 @@ export async function advanceTranscriptionBarrier(
     .where(eq(sessionSegments.sessionId, run.sessionId));
 
   const barrier = evaluateTranscriptionBarrier(runId, segments);
-  if (barrier === "failed" && !hasPublishedLines) {
+  if (barrier === "failed" && !hasPublishedLines && !(await everyoneLeftOut(tx, run.sessionId))) {
     await failRun(tx, runId, NO_CLIP_MESSAGE);
     return false;
   }
@@ -347,6 +356,17 @@ export async function advanceTranscriptionBarrier(
 
   await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, runId);
   return true;
+}
+
+// Whether Who's who says that no voice of the session is part of the game.
+// Then no clip is missed, and the session ends without a recap.
+async function everyoneLeftOut(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ leftOut: sql<boolean>`bool_and(${sessionSpeakers.ignored})` })
+    .from(sessionSpeakers)
+    .innerJoin(sessions, eq(sessions.id, sessionSpeakers.sessionId))
+    .where(and(eq(sessions.id, sessionId), isNotNull(sessions.speakersConfirmedAt)));
+  return row?.leftOut ?? false;
 }
 
 // A room recording's transcript waits for its speakers to be named, so a
@@ -491,6 +511,25 @@ export async function getTranscriptSegments(runId: string): Promise<TranscriptSe
     .toSorted((a, b) => a.timestamp.localeCompare(b.timestamp));
   const speakers = run ? await getSpeakerAssignments(run.sessionId) : [];
   return speakers.length > 0 ? applySpeakerAssignments(segments, speakers) : segments;
+}
+
+// Whether any clip of a run has a line, also of a voice that was left out.
+export async function hasTranscribedLines(
+  runId: string,
+  tx: DatabaseTransaction | typeof db = db,
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .where(
+      and(
+        eq(sessionSegments.transcriptionRunId, runId),
+        eq(sessionSegments.transcriptionStatus, "completed"),
+        isNotNull(sessionSegments.transcript),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 // Clips of a run that will never be transcribed, in recording order: their
@@ -846,41 +885,66 @@ export function failedForMissingClips(): SQL {
 // Fails a run whose transcript has no speech but does have gaps: nobody can
 // say yet that no one spoke. Once its missing clips are saved, the session is
 // started again by itself (startLateClipTranscription). While that may still
-// happen the channel hears nothing more, since the message about the stop said
-// that some audio isn't saved; the run that follows tells it how it went. A
-// clip that is lost, or that Whisper gave up on, is not waited for.
+// happen, a channel that was told that some audio isn't saved hears nothing
+// more; the run that follows tells it how it went.
 export async function failRunWithoutSpeech(runId: string): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
     if (!(await failRun(tx, runId, NO_CLIP_MESSAGE))) return;
-    const seg = sessionSegments;
-    const stillSaving = tx
-      .select({ id: sessions.id })
-      .from(sessions)
-      .where(
-        and(
-          eq(sessions.id, processingRuns.sessionId),
-          failedForMissingClips(),
-          sql`exists (
-            select 1 from ${seg} where ${seg.sessionId} = ${sessions.id} and (
-              (${seg.audioStatus} = 'failed' and ${seg.error} is distinct from ${LOST_CLIP_MESSAGE})
-              or (${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE})
-            )
-          )`,
-        ),
-      );
-    // The notice failRun queued then finds nothing to post.
-    await tx
-      .update(processingRuns)
-      .set({ notificationStatus: null })
-      .where(
-        and(
-          eq(processingRuns.id, runId),
-          eq(processingRuns.notificationStatus, "pending"),
-          exists(stillSaving),
-        ),
-      );
+    await dropNoticeWhileSaving(tx, eq(processingRuns.id, runId));
   });
+}
+
+// Call once a message in the channel really says that some of the session's
+// audio isn't saved yet. Its recording may have failed for that already.
+export async function noteUnsavedAudioTold(sessionId: string): Promise<void> {
+  const recording = and(
+    eq(processingRuns.sessionId, sessionId),
+    eq(processingRuns.kind, "recording"),
+  )!;
+  // Waits for a failRunWithoutSpeech under way, whose result only a statement
+  // of its own can see.
+  await db
+    .update(processingRuns)
+    .set({ unsavedAudioToldAt: new Date() })
+    .where(and(recording, isNull(processingRuns.unsavedAudioToldAt)));
+  await dropNoticeWhileSaving(db, recording);
+}
+
+// Takes back the failure notice of runs whose channel knows that audio isn't
+// saved, while clips may still come in. A clip that is lost, or that Whisper
+// gave up on, is not waited for. The notice's job then finds nothing to post.
+async function dropNoticeWhileSaving(
+  tx: DatabaseTransaction | typeof db,
+  runs: SQL,
+): Promise<void> {
+  const seg = sessionSegments;
+  const stillSaving = tx
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.id, processingRuns.sessionId),
+        failedForMissingClips(),
+        sql`exists (
+          select 1 from ${seg} where ${seg.sessionId} = ${sessions.id} and (
+            (${seg.audioStatus} = 'failed' and ${seg.error} is distinct from ${LOST_CLIP_MESSAGE})
+            or (${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE})
+          )
+        )`,
+      ),
+    );
+  await tx
+    .update(processingRuns)
+    .set({ notificationStatus: null })
+    .where(
+      and(
+        runs,
+        isNotNull(processingRuns.unsavedAudioToldAt),
+        eq(processingRuns.notificationStatus, "pending"),
+        exists(stillSaving),
+      ),
+    );
 }
 
 // Whether the session will be transcribed by itself once its clips are saved
