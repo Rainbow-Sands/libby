@@ -661,3 +661,4 @@ export {
   type PlannedClip,
   type SpeakerAssignment,
 } from "./speaker-turns.ts";
+export { isDatabaseUnreachable } from "./connection-errors.ts";

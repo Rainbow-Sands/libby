@@ -232,10 +232,25 @@ repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. Recovery never throws: a session whose
 recovery fails is retried in the background with backoff (about 13 minutes),
 then its run is marked failed (`failProcessingRun`) so the next startup doesn't
-crash-loop on it; the other sessions and guilds recover meanwhile. When the
-database is down for that too (or was when a guild's sessions were listed), the
-session is registered with `addUnfinishedShutdown` and closed, not rejoined,
-once the database is back. A session
+crash-loop on it; the other sessions and guilds recover meanwhile. A guild
+whose sessions can't be listed is listed again on the same schedule and then
+recovered as usual. When the database is still down after that, the session (or
+the guild's sessions from before the startup, never one this process records) is
+registered with `addUnfinishedShutdown` and closed, not rejoined, once the
+database is back. Such a session is marked failed only after three passes failed
+on the session itself: an unreachable database (`isDatabaseUnreachable`) never
+counts. The registered function says what it did, and `/stop` words its reply by
+that.
+
+Until a guild is recovered, `pending-recovery.ts` remembers, in memory, who
+asked Libby to stop (`/stop` or the Stop button), and once a first attempt has
+failed also whether someone removed her from voice. Right before rejoining,
+recovery closes the session instead if she was removed or any of them may stop
+it (`checkRecordingControl`). When she ends a recording because of the restart
+while people are still in its voice channel, `recovery-notice.ts` tells them in
+the channel `/start` was run in.
+
+A session
 that can't be reattached to voice is ended instead of retried in voice. Segment IDs must remain globally unique so a restarted bot
 cannot overwrite clips from the previous process.
 

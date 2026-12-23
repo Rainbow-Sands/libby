@@ -665,12 +665,12 @@ describe("ending a session", () => {
     expect(worker.beginSessionShutdown).toHaveBeenCalledTimes(5);
     expect(connection.destroyCount).toBe(1);
     expect(getActiveSession(GUILD)).toBeNull();
-    const unfinished = getUnfinishedShutdown(GUILD);
-    expect(unfinished).toEqual({ sessionId: SESSION, retry: session.end });
+    const retry = getUnfinishedShutdown(GUILD);
+    expect(retry).not.toBeNull();
 
     // /stop retries once the database is back, and the retry is forgotten.
     worker.beginSessionShutdown.mockResolvedValue(undefined);
-    await unfinished!.retry();
+    await retry!();
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect(connection.destroyCount).toBe(1);
     expect(getUnfinishedShutdown(GUILD)).toBeNull();
@@ -754,7 +754,7 @@ describe("a database that stays down after the stop", () => {
     await vi.advanceTimersByTimeAsync(15_000);
     await pass;
     expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
-    expect(getUnfinishedShutdown(GUILD)).toBe(session.end);
+    expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
 
     worker.beginSessionShutdown.mockResolvedValue(undefined);
     receiver.speak("alice", packet("still here"));

@@ -17,6 +17,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 }));
 
 const { stop } = await import("./stop.ts");
+const { beginRecovery, endRecovery, stopWasAsked } = await import("../pending-recovery.ts");
 
 type StopInteraction = Parameters<typeof stop.handler>[0];
 
@@ -196,8 +197,8 @@ describe("/stop", () => {
       transcribed: false,
     });
     recording.getActiveSession.mockReturnValue(null);
-    const retry = vi.fn(async () => {});
-    recording.getUnfinishedShutdown.mockReturnValue({ sessionId: "session-9", retry });
+    const retry = vi.fn(async () => ({ did: "closed", sessionId: "session-9" }));
+    recording.getUnfinishedShutdown.mockReturnValue(retry);
     const interaction = fakeInteraction();
 
     await stop.handler(interaction as unknown as StopInteraction);
@@ -211,14 +212,64 @@ describe("/stop", () => {
     });
   });
 
+  it.each([
+    ["nothing-open", "No recording is currently in progress."],
+    [
+      "unknown",
+      "Libby isn't recording right now. She can't check yet whether an earlier recording is still open, but will keep trying. If she starts recording again, use `/stop` again.",
+    ],
+  ])("claims no recording was saved when the result is %s", async (result, reply) => {
+    recording.getActiveSession.mockReturnValue(null);
+    recording.getUnfinishedShutdown.mockReturnValue(vi.fn(async () => ({ did: result })));
+    const interaction = fakeInteraction();
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(reply);
+    expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
+  it("says so when the previous recording failed", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    recording.getUnfinishedShutdown.mockReturnValue(
+      vi.fn(async () => ({ did: "failed", sessionId: "session-9" })),
+    );
+    const interaction = fakeInteraction();
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(interaction.followUp).toHaveBeenCalledWith({
+      content:
+        "The previous recording has stopped. Libby couldn't transcribe this session and is looking into it.",
+    });
+  });
+
+  it("is remembered while recovery may still resume a recording", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    beginRecovery("guild-1");
+    try {
+      const interaction = fakeInteraction();
+      await stop.handler(interaction as unknown as StopInteraction);
+
+      expect(interaction.reply).toHaveBeenCalledWith({
+        content: expect.stringMatching(/^Libby isn't recording right now\. She can't check yet/),
+        flags: MessageFlags.Ephemeral,
+      });
+      const mayStop = vi.fn(async () => true);
+      await expect(stopWasAsked("guild-1", "s1", mayStop)).resolves.toBe(true);
+      expect(mayStop).toHaveBeenCalledWith("player-1");
+    } finally {
+      endRecovery("guild-1");
+    }
+  });
+
   it("says privately when retrying an unfinished shutdown fails again", async () => {
     recording.getActiveSession.mockReturnValue(null);
-    recording.getUnfinishedShutdown.mockReturnValue({
-      sessionId: "session-9",
-      retry: vi.fn(async () => {
+    recording.getUnfinishedShutdown.mockReturnValue(
+      vi.fn(async () => {
         throw new Error("database still down");
       }),
-    });
+    );
     vi.spyOn(console, "error").mockImplementation(() => {});
     const interaction = fakeInteraction();
 

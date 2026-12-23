@@ -11,6 +11,7 @@ import {
   getActiveSession,
   setActiveSession,
   removeUnfinishedShutdown,
+  type ShutdownResult,
 } from "./recording.ts";
 import { createSessionEnder } from "./session-end.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
@@ -257,7 +258,7 @@ export function attachRecordingSession(
       setActiveSession(guildId, null);
       // Until the session is closed, /stop and unsaved-clips.ts join (or retry)
       // this shutdown.
-      addUnfinishedShutdown(guildId, endSession);
+      addUnfinishedShutdown(guildId, finishEnding);
       // Recording has stopped, whatever happens to the rest of the shutdown.
       void closeRecordingNotice(client, runId, Date.now() - startedAt.getTime());
     },
@@ -286,8 +287,12 @@ export function attachRecordingSession(
     await ender.end();
     if (ended) return;
     ended = true;
-    removeUnfinishedShutdown(guildId, endSession);
+    removeUnfinishedShutdown(guildId, finishEnding);
     console.log(`[session] ended — ${guildId}:${sessionId}`);
+  };
+  const finishEnding = async (): Promise<ShutdownResult> => {
+    await endSession();
+    return { did: "closed", sessionId };
   };
 
   // For a process shutdown (a deploy or container restart): save the clips in

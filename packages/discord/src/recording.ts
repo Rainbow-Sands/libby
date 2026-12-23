@@ -35,7 +35,14 @@ export function setActiveSession(guildId: string, session: RecordingSession | nu
 // is called to save and close one, never to record: by /stop, and every few
 // minutes by unsaved-clips.ts. A session's own shutdown removes itself once it
 // is closed.
-export type FinishShutdown = () => Promise<void>;
+//
+// Says what it did: closed the session, marked it failed, found nothing open,
+// or could not tell yet whether anything is (closeGuildLater). It rejects when
+// a session is still open.
+export type ShutdownResult =
+  | { did: "closed" | "failed"; sessionId: string }
+  | { did: "nothing-open" | "unknown" };
+export type FinishShutdown = () => Promise<ShutdownResult>;
 const unfinishedShutdowns = new Map<string, Set<FinishShutdown>>();
 
 export function getUnfinishedShutdown(guildId: string): FinishShutdown | null {
