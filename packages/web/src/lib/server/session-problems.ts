@@ -131,13 +131,12 @@ function problemReason(
     case "failed":
       return failure?.reason ?? "";
     case "partial": {
-      const clips = problem.lostClips + problem.failedClips;
-      const missing =
-        problem.missingSeconds > 0 ? `, about ${formatDuration(problem.missingSeconds)}` : "";
+      const { lost, failed, seconds } = problem.gaps;
+      const clips = lost + failed;
+      const missing = seconds > 0 ? `, about ${formatDuration(seconds)}` : "";
       const parts = [
-        problem.lostClips > 0 && `${plural(problem.lostClips, "clip", "clips")} never saved`,
-        problem.failedClips > 0 &&
-          `${plural(problem.failedClips, "clip", "clips")} Libby couldn't transcribe`,
+        lost > 0 && `${plural(lost, "clip", "clips")} never saved`,
+        failed > 0 && `${plural(failed, "clip", "clips")} Libby couldn't transcribe`,
       ].filter(Boolean);
       return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.`;
     }

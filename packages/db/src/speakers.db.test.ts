@@ -307,6 +307,10 @@ const noted = async (sessionId: string) => {
   const { clips, seconds } = await getTranscriptGapSummary(sessionId);
   const partial = (await listSessionProblems()).filter(({ kind }) => kind === "partial");
   expect(partial).toHaveLength(clips > 0 ? 1 : 0);
+  // The failures page says the same.
+  for (const { gaps } of partial) {
+    expect({ clips: gaps.lost + gaps.failed, seconds: gaps.seconds }).toEqual({ clips, seconds });
+  }
   return { clips, seconds };
 };
 
@@ -563,6 +567,18 @@ describe("new names for a transcript with a gap", () => {
     const last = await rename(sessionId);
     await keepPublishedLines(last, published);
     expect(await getTranscriptSegments(last)).toEqual([]);
+  });
+
+  it("count no gap of a voice left out, on either page", async () => {
+    const room = await withGap();
+    await writeUp(room.runId);
+    await db
+      .update(sessionSegments)
+      .set({ transcriptionStatus: "failed", transcript: null })
+      .where(eq(sessionSegments.segmentId, "turn-00003"));
+    expect(await noted(room.sessionId)).toEqual({ clips: 1, seconds: 10 });
+    // A retry still takes both.
+    expect((await listSessionProblems())[0]).toMatchObject({ failedClips: 2 });
   });
 
   it("list a voice brought back as a gap when its clip can't be transcribed", async () => {

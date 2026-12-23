@@ -29,7 +29,7 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     lostClips: 0,
     failedClips: 0,
     transcribedClips: 3,
-    missingSeconds: 0,
+    gaps: { lost: 0, failed: 0, seconds: 0 },
     handledAt: null,
     handledBy: null,
     ...overrides,
@@ -61,7 +61,11 @@ describe("toProblemView", () => {
 
   it("counts a partial transcript's gaps and runs only saved audio again", () => {
     const lostOnly = toProblemView(
-      problem({ kind: "partial", sessionStatus: "done", lostClips: 2, missingSeconds: 330 }),
+      problem({
+        kind: "partial",
+        sessionStatus: "done",
+        gaps: { lost: 2, failed: 0, seconds: 330 },
+      }),
       now,
     );
     expect(lostOnly.reason).toBe(
@@ -70,7 +74,12 @@ describe("toProblemView", () => {
     expect(lostOnly.retry).toBeNull();
     expect(lostOnly.fix).toBeNull();
     const retryable = toProblemView(
-      problem({ kind: "partial", sessionStatus: "done", lostClips: 1, failedClips: 1 }),
+      problem({
+        kind: "partial",
+        sessionStatus: "done",
+        failedClips: 3,
+        gaps: { lost: 1, failed: 1, seconds: 0 },
+      }),
       now,
     );
     expect(retryable.retry?.label).toBe("Run again");

@@ -118,7 +118,7 @@ describe("admin failures page", () => {
       lostClips: 0,
       failedClips: 0,
       transcribedClips: 0,
-      missingSeconds: 0,
+      gaps: { lost: 0, failed: 0, seconds: 0 },
       handledBy: null,
     };
     db.listSessionProblems.mockResolvedValue([
@@ -209,7 +209,7 @@ describe("sessions on hold for the AI settings", () => {
         lostClips: 0,
         failedClips: 0,
         transcribedClips: 0,
-        missingSeconds: 0,
+        gaps: { lost: 0, failed: 0, seconds: 0 },
         handledAt: null,
         handledBy: null,
       },
@@ -239,7 +239,7 @@ describe("sessions on hold for the AI settings", () => {
       lostClips: 0,
       failedClips: 0,
       transcribedClips: 0,
-      missingSeconds: 0,
+      gaps: { lost: 0, failed: 0, seconds: 0 },
       handledAt: null,
       handledBy: null,
     };
@@ -619,7 +619,7 @@ describe("failed world updates", () => {
         lostClips: 0,
         failedClips: 0,
         transcribedClips: 0,
-        missingSeconds: 0,
+        gaps: { lost: 0, failed: 0, seconds: 0 },
         handledAt: null,
         handledBy: null,
       },

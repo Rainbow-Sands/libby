@@ -78,8 +78,9 @@ export interface SessionProblem {
   // Clips transcribed: with lost audio and nothing to retry, a failed session
   // can still be finished from these, its lost clips left as gaps.
   transcribedClips: number;
-  // Seconds of audio missing from the transcript, for clips whose end is known.
-  missingSeconds: number;
+  // The gaps in the published transcript, as the session page counts them
+  // (publishedGapSql), and their seconds, for clips whose end is known.
+  gaps: { lost: number; failed: number; seconds: number };
   handledAt: Date | null;
   handledBy: string | null;
 }
@@ -102,7 +103,9 @@ interface ProblemRow extends Record<string, unknown> {
   lost_clips: number;
   failed_clips: number;
   transcribed_clips: number;
-  missing_seconds: number;
+  gaps_lost: number;
+  gaps_failed: number;
+  gaps_seconds: number;
   handled_ms: number | null;
   handled_by: string | null;
 }
@@ -207,7 +210,8 @@ function problemsQuery(options: { openOnly: boolean }) {
         select 1 from ${a}
         where ${a.sessionId} = p.session_id and ${a.kind} = 'transcript' and ${a.isCurrent}
       ) as has_transcript,
-      clips.lost_clips, clips.failed_clips, clips.transcribed_clips, clips.missing_seconds,
+      clips.lost_clips, clips.failed_clips, clips.transcribed_clips,
+      clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
       ${epochMs(handledSessionProblems.handledAt)} as handled_ms,
       ${users.username} as handled_by
     from problems p
@@ -221,11 +225,14 @@ function problemsQuery(options: { openOnly: boolean }) {
           and ${seg.transcriptionStatus} is distinct from 'completed'))::int as failed_clips,
         (count(*) filter (where ${seg.audioStatus} = 'ready'
           and ${seg.transcriptionStatus} = 'completed'))::int as transcribed_clips,
+        (count(*) filter (where gap.counts and ${seg.audioStatus} = 'failed'))::int as gaps_lost,
+        (count(*) filter (where gap.counts and ${seg.audioStatus} = 'ready'))::int as gaps_failed,
         coalesce(sum(extract(epoch from ${seg.endedAt}::timestamptz - ${seg.recordedAt}::timestamptz))
-          filter (where ${seg.endedAt} is not null and (${seg.audioStatus} = 'failed'
-            or (${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'failed'))), 0)::float8
-          as missing_seconds
-      from ${seg} where ${seg.sessionId} = p.session_id
+          filter (where gap.counts), 0)::float8 as gaps_seconds
+      from ${seg}
+      left join ${a} on ${a.sessionId} = ${seg.sessionId} and ${a.kind} = 'transcript' and ${a.isCurrent}
+      cross join lateral (select ${publishedGapSql()} as counts) gap
+      where ${seg.sessionId} = p.session_id
     ) clips
     left join ${handledSessionProblems}
       on ${handledSessionProblems.runId} = p.run_id and ${handledSessionProblems.kind} = p.kind
@@ -261,7 +268,7 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     lostClips: row.lost_clips,
     failedClips: row.failed_clips,
     transcribedClips: row.transcribed_clips,
-    missingSeconds: row.missing_seconds,
+    gaps: { lost: row.gaps_lost, failed: row.gaps_failed, seconds: row.gaps_seconds },
     handledAt: row.handled_ms === null ? null : new Date(row.handled_ms),
     handledBy: row.handled_by,
   }));
