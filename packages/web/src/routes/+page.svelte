@@ -2,7 +2,7 @@
   import type { PageData } from "./$types";
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
-  import { plural } from "$lib/billing";
+  import { firstSessions, plural } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import LocalTime from "$lib/components/LocalTime.svelte";
 
@@ -31,9 +31,7 @@
         <p class="muted">
           Want to run a game?
           {#if data.trial.used === 0}
-            Your first {plural(data.trial.limit, "session")} with Libby {data.trial.limit === 1
-              ? "is"
-              : "are"} free, no card needed.
+            {firstSessions(data.trial.limit, " with Libby")} free, no card needed.
           {:else}
             You have {plural(data.trial.remaining, "free session")} left with Libby, no card needed.
           {/if}

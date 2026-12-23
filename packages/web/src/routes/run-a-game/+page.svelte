@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { openCheckout } from "$lib/billing-checkout";
   import { discordLoginHref } from "$lib/login";
-  import { TAX_NOTE, formatPrice, plural } from "$lib/billing";
+  import { NO_ACCESS, TAX_NOTE, firstSessions, formatPrice, plural } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import type { ActionData, PageData } from "./$types";
 
@@ -33,6 +33,10 @@
   <p class="eyebrow">Keeper of the Mirrorways</p>
   <h1>Run a game with Libby</h1>
   <TaperedRule />
+
+  {#if data.refused}
+    <p class="form-error" role="status">Libby can't start a campaign for you yet: {NO_ACCESS}</p>
+  {/if}
 
   {#if failed}
     <p class="form-error" role="alert">
@@ -64,10 +68,14 @@
     </div>
   {:else}
     <div class="price">
-      {#if price}<p class="amount">{price}<span class="tax">, {TAX_NOTE}</span></p>{/if}
+      {#if price}
+        <p class="amount">{price}<span class="tax">, {TAX_NOTE}</span></p>
+      {:else}
+        <p>Libby couldn't load the price right now. Try again in a minute.</p>
+      {/if}
       {#if data.trialLimit > 0}
         {#if data.trialRemaining === data.trialLimit}
-          <p>Your first {plural(data.trialLimit, "session")} are on Libby. No card needed to start.</p>
+          <p>{firstSessions(data.trialLimit)} on Libby. No card needed to start.</p>
         {:else if data.trialRemaining > 0}
           <p>
             You have {plural(data.trialRemaining, "free session")} left. Subscribe any time and Libby

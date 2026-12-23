@@ -7,7 +7,7 @@ import type { Actions, PageServerLoad } from "./$types";
 
 // Where "Run a game" leads: what Libby does for a DM, the price, the trial,
 // and the way to subscribe. Signed-out visitors can read it.
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
   if (!billing) throw error(404, "Libby isn't taking subscriptions here.");
   const [account, prices] = await Promise.all([
     locals.user ? getDmAccount(locals.user.id) : null,
@@ -17,6 +17,12 @@ export const load: PageServerLoad = async ({ locals }) => {
     }) ?? null,
   ]);
   return {
+    // Sent here from the new campaign form, and still without access.
+    refused:
+      url.searchParams.get("from") === "new-campaign" &&
+      !!account &&
+      !account.hasDmAccess &&
+      account.trial.remaining === 0,
     price: prices?.subscription ?? null,
     trialLimit: account?.trial.limit ?? dmTrialSessions(),
     trialRemaining: account?.trial.remaining ?? dmTrialSessions(),
