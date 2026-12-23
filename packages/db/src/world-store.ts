@@ -10,12 +10,12 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
-import { enqueueWorldUpdate } from "./jobs.ts";
 import {
   mayRunWaitSql,
   parkedRunHoldsWorldSql,
@@ -24,7 +24,8 @@ import {
 } from "./billing-wait-sql.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { notesHoldLeftOutSql } from "./speaker-naming.ts";
-import { laterSessionApplied } from "./world-chain-sql.ts";
+import { laterSessionApplied, worldUpdateRetry, type WorldUpdateRetry } from "./world-chain-sql.ts";
+import { lockWorld, requeueWorldUpdate, type RetryWorldUpdateResult } from "./world-requeue.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { keptResultsSql, transcriptSilentSql, type KeptResults } from "./silent-transcript.ts";
@@ -86,11 +87,7 @@ import type {
 
 type Queryable = typeof db | DatabaseTransaction;
 
-// World updates and hand edits both rewrite pages from what they read, so a
-// campaign's world is changed by one of them at a time.
-export async function lockWorld(tx: DatabaseTransaction, campaignId: string): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`world:${campaignId}`}))`);
-}
+export { lockWorld, type RetryWorldUpdateResult };
 
 export interface WorldSession {
   id: string;
@@ -460,21 +457,7 @@ export async function recordWorldUpdateFailure(
   return row ?? null;
 }
 
-// Whether an admin can retry a session's failed world update: "available",
-// "later-sessions" when a later session has been applied since (see
-// laterSessionApplied; also while it is regenerated, which changes nothing
-// about that), or "session-unfinished" while the session itself is
-// not done (failed) or a run is regenerating it (it stays done meanwhile),
-// which the chain would pass over or wait for.
-export type WorldUpdateRetry = "available" | "later-sessions" | "session-unfinished";
-
-export { laterSessionApplied };
-
-export const worldUpdateRetry = sql<WorldUpdateRetry>`case
-  when ${laterSessionApplied} then 'later-sessions'
-  when ${sessions.status} <> 'done' or ${sessions.activeRunId} is not null then 'session-unfinished'
-  else 'available'
-end`;
+export { laterSessionApplied, worldUpdateRetry, type WorldUpdateRetry };
 
 // Null when the session's world update has not failed.
 export async function getWorldUpdateRetry(sessionId: string): Promise<WorldUpdateRetry | null> {
@@ -520,11 +503,6 @@ export async function getWorldUpdateAfterRegeneration(
   return row?.after ?? null;
 }
 
-export type RetryWorldUpdateResult =
-  | { kind: "queued"; campaignId: string }
-  | { kind: "not-failed" }
-  | { kind: Exclude<WorldUpdateRetry, "available"> };
-
 // Puts a failed world update back in the chain with a fresh set of attempts
 // and wakes the campaign's world chain in the
 // same transaction. Only while the session is done and no later session has
@@ -547,67 +525,6 @@ export async function retryWorldUpdate(sessionId: string): Promise<RetryWorldUpd
   });
 }
 
-// The reset itself, under the world lock the caller holds: locks the update's
-// row, so a failure being recorded concurrently lands first or waits, and
-// resets a failed update only while worldUpdateRetry says "available", and enqueues the
-// campaign's world job in the same transaction. A run that publishes new
-// results for the session calls it too (completeProcessingRun), so the world
-// reads the new ledger and recap without an admin retrying by hand. The reset
-// happens once: a second call finds the update pending and changes nothing.
-// Such a run also passes "skipped": the world skipped the session because it
-// had no ledger, and now it has one.
-export async function requeueWorldUpdate(
-  tx: DatabaseTransaction,
-  sessionId: string,
-  campaignId: string,
-  from: readonly WorldUpdateStatus[] = ["failed"],
-): Promise<RetryWorldUpdateResult> {
-  const [row] = await tx
-    .select({ status: worldUpdates.status, retry: worldUpdateRetry })
-    .from(worldUpdates)
-    .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
-    .where(eq(worldUpdates.sessionId, sessionId))
-    .for("update", { of: worldUpdates });
-  if (!row || !from.includes(row.status)) return { kind: "not-failed" };
-  if (row.retry !== "available") return { kind: row.retry };
-  await tx
-    .update(worldUpdates)
-    .set({
-      status: "pending",
-      attempts: 0,
-      error: null,
-      waitingFor: null,
-      waitingSince: null,
-      waitingReasonSince: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(worldUpdates.sessionId, sessionId));
-  // The queue keeps one world job per campaign, so this never runs two.
-  await enqueueWorldUpdate({ campaignId }, 0, tx);
-  return { kind: "queued", campaignId };
-}
-
-// Puts a session the world skipped because its notes held a left out voice back
-// in the chain once the voice is brought back and they can be used as they are,
-// with no run to do it. The caller holds the world lock.
-export async function rejoinWorld(
-  tx: DatabaseTransaction,
-  sessionId: string,
-  campaignId: string,
-): Promise<void> {
-  const [session] = await tx
-    .select({ id: sessions.id })
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.id, sessionId),
-        currentArtifact("session_ledger"),
-        sql`not ${notesHoldLeftOutSql()}`,
-      ),
-    );
-  if (session) await requeueWorldUpdate(tx, sessionId, campaignId, ["skipped"]);
-}
-
 export interface FailedWorldUpdate {
   sessionId: string;
   sessionTitle: string | null;
@@ -619,11 +536,15 @@ export interface FailedWorldUpdate {
   attempts: number;
   failedAt: Date;
   // Whether retryWorldUpdate can put it back in the chain.
-  retry: WorldUpdateRetry;
+  retry: Exclude<WorldUpdateRetry, "notes-withheld">;
   kept: KeptResults;
 }
 
 // Every world update that gave up, oldest first, for the admin failures view.
+// Not while its notes are withheld: the session is listed for its recap then,
+// with what that means for the world, and running the update again would do
+// nothing. It is listed again once the voice is back, and a rewritten recap
+// puts it back in the chain.
 export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
   return db
     .select({
@@ -635,13 +556,13 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
       error: worldUpdates.error,
       attempts: worldUpdates.attempts,
       failedAt: worldUpdates.updatedAt,
-      retry: worldUpdateRetry,
+      retry: sql<FailedWorldUpdate["retry"]>`${worldUpdateRetry}`,
       kept: keptResultsSql(),
     })
     .from(worldUpdates)
     .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
     .innerJoin(campaigns, eq(campaigns.id, worldUpdates.campaignId))
-    .where(eq(worldUpdates.status, "failed"))
+    .where(and(eq(worldUpdates.status, "failed"), ne(worldUpdateRetry, "notes-withheld")))
     .orderBy(asc(worldUpdates.updatedAt));
 }
 

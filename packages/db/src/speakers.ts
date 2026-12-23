@@ -19,7 +19,7 @@ import { laterRunNotification } from "./run-notification.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSession } from "./run-session-status.ts";
 import { advanceTranscriptionBarrier, takeOverClips } from "./transcription.ts";
-import { lockWorld, rejoinWorld } from "./world-store.ts";
+import { lockWorld, rejoinWorld } from "./world-requeue.ts";
 
 export interface CreateRoomRecordingInput {
   id: string;

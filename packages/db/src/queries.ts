@@ -24,7 +24,11 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
-import { nothingToRecapSql, transcriptHasLinesSql } from "./silent-transcript.ts";
+import {
+  everyoneLeftOutSql,
+  nothingToRecapSql,
+  transcriptHasLinesSql,
+} from "./silent-transcript.ts";
 import {
   ledgerLeftOutSql,
   notesHoldLeftOutSql,
@@ -380,6 +384,8 @@ export interface SessionDetail {
   nothingToRecap: boolean;
   // Its current transcript has lines, so a page may call it safe.
   transcriptHasLines: boolean;
+  // Every voice is left out in Who's who, so no line of the transcript shows.
+  everyoneLeftOut: boolean;
   // A later session is in the world, so one that isn't there yet can't join.
   laterInWorld: boolean;
 }
@@ -545,6 +551,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         notesWithheld: notesHoldLeftOutSql(),
         nothingToRecap: nothingToRecapSql(),
         transcriptHasLines: transcriptHasLinesSql(),
+        everyoneLeftOut: everyoneLeftOutSql(),
         laterInWorld: sql<boolean>`${laterSessionApplied}`,
         ...stallColumns(),
         ...worldStallColumns(),

@@ -40,6 +40,15 @@ export function nothingToRecapSql(): SQL<boolean> {
   );
 }
 
+// Whether Who's who says that no voice of the session in scope as sessions is
+// part of the game, so every line of its transcript is hidden.
+export function everyoneLeftOutSql(): SQL<boolean> {
+  return sql<boolean>`("sessions"."speakers_confirmed_at" is not null and coalesce((
+    select bool_and("voice"."ignored") from "session_speakers" "voice"
+    where "voice"."session_id" = "sessions"."id"
+  ), false))`;
+}
+
 // What a page may call safe of the session in scope as sessions: a recap, and
 // a current transcript that has lines. Notes don't prove there is a recap: a
 // re-transcription that heard no speech clears the recap and keeps old notes.

@@ -44,7 +44,7 @@ import {
   hasTranscribedLines,
   takeOverClipsLeftBehind,
 } from "./transcription.ts";
-import { lockWorld, requeueWorldUpdate } from "./world-store.ts";
+import { lockWorld, rejoinWorldAfter, requeueWorldUpdate } from "./world-requeue.ts";
 
 function toArtifactRef(
   artifact: typeof sessionArtifacts.$inferSelect | undefined,
@@ -471,15 +471,17 @@ export type FailedRunOutcome = "failed" | "published" | null;
 
 export async function failProcessingRun(runId: string, message: string): Promise<FailedRunOutcome> {
   await startJobQueue();
-  return db.transaction(async (tx) => {
-    const outcome = (await publishWrittenRecap(tx, runId, message))
-      ? "published"
-      : (await failRun(tx, runId, message))
-        ? "failed"
-        : null;
-    if (outcome) await retireNotesOfNobody(tx, runId);
-    return outcome;
-  });
+  return db.transaction((tx) =>
+    rejoinWorldAfter(tx, runId, async () => {
+      const outcome = (await publishWrittenRecap(tx, runId, message))
+        ? "published"
+        : (await failRun(tx, runId, message))
+          ? "failed"
+          : null;
+      if (outcome) await retireNotesOfNobody(tx, runId);
+      return outcome;
+    }),
+  );
 }
 
 // When everyone is left out, a run that failed can't publish its transcript

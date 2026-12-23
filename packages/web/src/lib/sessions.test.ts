@@ -253,6 +253,23 @@ describe("a failed session's state", () => {
   });
 });
 
+const hiddenNote = (input: Partial<Parameters<typeof transcriptNote>[0]>) =>
+  transcriptNote({ status: "done", waitingFor: null, everyoneLeftOut: true, ...input }, false)!
+    .text;
+
+describe("the transcript tab with every voice left out", () => {
+  it("says the lines are hidden rather than missing", () => {
+    const hidden =
+      "Every voice in this session was left out in Who's who, so there are no lines to show.";
+    expect(hiddenNote({})).toBe(hidden);
+    expect(hiddenNote({ step: "summarizing" })).toBe(hidden);
+    expect(hiddenNote({ step: "summarizing", stalled: true })).toBe(hidden);
+    expect(hiddenNote({ everyoneLeftOut: false })).toBe("This session has no transcript.");
+    // What is still to come is said as before.
+    expect(hiddenNote({ step: "transcribing" })).toBe("Libby is re-transcribing this session now.");
+  });
+});
+
 describe("sessionProgressNote", () => {
   it("waits for the end only while recording", () => {
     expect(sessionProgressNote("recording")).toBe(

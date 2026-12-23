@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { sessions, worldUpdates } from "./schema.ts";
+import { notesHoldLeftOutSql } from "./speaker-naming.ts";
 
 // SQL about a campaign's world chain that both world-store.ts and the
 // failures page's rules (session-problems.ts) use. It lives apart from both
@@ -19,3 +20,24 @@ export const laterSessionApplied = sql`exists (
     and later.status = 'done'
     and later_session.started_at > ${sessions.startedAt}
 )`;
+
+// Whether an admin can retry a session's failed world update: "available",
+// "later-sessions" when a later session has been applied since (see
+// laterSessionApplied; also while it is regenerated, which changes nothing
+// about that), or "session-unfinished" while the session itself is
+// not done (failed) or a run is regenerating it (it stays done meanwhile),
+// which the chain would pass over or wait for, or "notes-withheld" while its
+// notes may hold what a voice left out since said (notesHoldLeftOutSql): the
+// chain would skip it until the recap is rewritten or the voice is back.
+export type WorldUpdateRetry =
+  | "available"
+  | "later-sessions"
+  | "session-unfinished"
+  | "notes-withheld";
+
+export const worldUpdateRetry = sql<WorldUpdateRetry>`case
+  when ${laterSessionApplied} then 'later-sessions'
+  when ${sessions.status} <> 'done' or ${sessions.activeRunId} is not null then 'session-unfinished'
+  when ${notesHoldLeftOutSql()} then 'notes-withheld'
+  else 'available'
+end`;

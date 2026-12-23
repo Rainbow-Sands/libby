@@ -269,7 +269,7 @@ export type StuckWorldUpdateRestart =
   | { kind: "live-job" }
   // The world's ordering rules (worldUpdateRetry) refuse it: a later session
   // has been applied since, or the session itself is not finished.
-  | { kind: Exclude<WorldUpdateRetry, "available"> };
+  | { kind: Exclude<WorldUpdateRetry, "available" | "notes-withheld"> };
 
 // Wakes a campaign's world chain that stopped, as listStuckWorldUpdates lists
 // it: at a pending update (held or retrying) that lost its job, or at a
@@ -317,7 +317,10 @@ export async function restartStuckWorldUpdate(
       .where(eq(worldUpdates.sessionId, sessionId))
       .for("update", { of: worldUpdates });
     if (!update || update.status !== "pending") return { kind: "moved" };
-    if (update.retry !== "available") return { kind: update.retry };
+    // With its notes withheld the chain skips the session, and goes on.
+    if (update.retry !== "available" && update.retry !== "notes-withheld") {
+      return { kind: update.retry };
+    }
     if (!update.stuck) return { kind: "moved" };
     if (Math.floor(update.lastProgressMs) !== Math.floor(lastProgressMs)) return { kind: "moved" };
     if (update.waiting) return { kind: "waiting" };

@@ -10,7 +10,7 @@ import type { SessionArtifactWrite } from "./artifacts.ts";
 // update that sets a column from CASE WHEN EXISTS or CASE WHEN … ELSE.
 type Row = Record<string, unknown>;
 type Tables = Record<
-  "sessions" | "processing_runs" | "session_artifacts" | "session_segments",
+  "sessions" | "processing_runs" | "session_artifacts" | "session_segments" | "world_updates",
   Row[]
 >;
 
@@ -313,6 +313,7 @@ function aggregatingRun(runId: string, kind: string) {
 
 beforeEach(() => {
   tables = {
+    world_updates: [],
     sessions: [{ id: "session-1", status: "transcribing", active_run_id: null }],
     processing_runs: [],
     session_artifacts: [],

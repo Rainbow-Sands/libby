@@ -132,6 +132,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     notesWithheld: false,
     nothingToRecap: false,
     transcriptHasLines: true,
+    everyoneLeftOut: false,
     laterInWorld: false,
     ...overrides,
   };
@@ -268,6 +269,8 @@ describe("session header", () => {
   });
 });
 
+const NOTES_WITHHELD = "Libby won't add this session to the world until its recap is rewritten.";
+
 // The World changes tab of a session whose world update failed, while a run
 // regenerates it: the run puts the update back itself when it can.
 describe("failed world update during a regeneration", () => {
@@ -301,6 +304,16 @@ describe("failed world update during a regeneration", () => {
     const db = await import("@rainbot/db");
     vi.mocked(db.getSessionWorldChanges).mockResolvedValue([] as never);
     vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue(null);
+  });
+
+  it("offers admins no retry while the notes are withheld, and says why", async () => {
+    const db = await import("@rainbot/db");
+    vi.mocked(db.getWorldUpdateRetry).mockResolvedValueOnce("notes-withheld");
+    session.current = sessionRow({ status: "done", regeneration: null });
+    expect(await call(page.load, ADMIN, { url: WORLD_TAB })).toMatchObject({
+      value: { canRetryWorldUpdate: false, worldRetryNote: NOTES_WITHHELD },
+    });
+    expect(await notes(PLAYER)).toEqual({ failed: PLAIN, admin: null });
   });
 
   it("promises a retry to everyone while no later session is in the world", async () => {
@@ -432,6 +445,15 @@ describe("action retryWorldUpdate", () => {
 
   it("needs a login", async () => {
     expect(await call(action, null)).toMatchObject({ kind: "error", status: 401 });
+  });
+
+  it("says a session whose notes are withheld waits for its new recap", async () => {
+    vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({ kind: "notes-withheld" });
+    expect(await call(action, ADMIN)).toMatchObject({
+      kind: "fail",
+      status: 409,
+      data: { message: NOTES_WITHHELD },
+    });
   });
 
   it("says to retry after a regeneration rather than that the session is unfinished", async () => {

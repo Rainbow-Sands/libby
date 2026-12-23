@@ -205,7 +205,8 @@ for workspace-wide conventions.
   to the page's own `retryWorldUpdate` action (`requestWorldUpdateRetry`,
   admin-checked), which says what happened for each result; for
   `later-sessions` and `session-unfinished` the reason says why there is
-  nothing to run. "Mark handled" keys them by session and failure
+  nothing to run. One whose notes are withheld (`notes-withheld`) isn't
+  listed: its "Left-out voice in recap" entry says what to do. "Mark handled" keys them by session and failure
   (`markWorldUpdateHandled`), so one that fails again comes back.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to

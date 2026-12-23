@@ -786,6 +786,12 @@
           failedNote={data.failedWorldNote}
           adminNote={data.worldRetryNote}
           failureShown={Boolean(data.failure)}
+          withheld={data.session.notesWithheld
+            ? {
+                voices: Math.max(data.session.recapLeftOut, data.session.recordLeftOut),
+                rewriting: Boolean(regeneration),
+              }
+            : null}
         />
       </div>
     {/if}
@@ -800,6 +806,7 @@
         step={regeneration?.step ?? null}
         recap={data.session.recapSections}
         failureShown={Boolean(data.failure)}
+        everyoneLeftOut={data.session.everyoneLeftOut}
         {stalled}
         onstatus={(status, waiting, nowStalled) => {
           streamedStatus = status;

@@ -39,6 +39,7 @@ import { applySpeakerAssignments, type SpeakerAssignment } from "./speaker-turns
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
+import { rejoinWorldAfter } from "./world-requeue.ts";
 
 export interface SegmentForTranscription extends AudioSegmentRef {
   campaignId: string;
@@ -340,7 +341,7 @@ export async function advanceTranscriptionBarrier(
 
   const barrier = evaluateTranscriptionBarrier(runId, segments);
   if (barrier === "failed" && !hasPublishedLines && !(await everyoneLeftOut(tx, run.sessionId))) {
-    await failRun(tx, runId, NO_CLIP_MESSAGE);
+    await rejoinWorldAfter(tx, runId, () => failRun(tx, runId, NO_CLIP_MESSAGE));
     return false;
   }
   if (barrier === "waiting") return false;
@@ -925,7 +926,8 @@ export function failedForMissingClips(): SQL {
 export async function failRunWithoutSpeech(runId: string): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
-    if (!(await failRun(tx, runId, NO_CLIP_MESSAGE))) return;
+    const failed = await rejoinWorldAfter(tx, runId, () => failRun(tx, runId, NO_CLIP_MESSAGE));
+    if (!failed) return;
     await dropNoticeWhileSaving(tx, eq(processingRuns.id, runId));
   });
 }

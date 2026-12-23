@@ -13,6 +13,7 @@ function text(
     hasNotes?: boolean;
     sessionDone?: boolean;
     sessionFailed?: boolean;
+    withheld?: { voices: number; rewriting: boolean };
   } = {},
 ): string {
   const { hasNotes = true, ...rest } = props;
@@ -29,14 +30,35 @@ function text(
   return body.replace(/<[^>]*>/g, "").trim();
 }
 
+const withheld = (voices: number, rewriting = false) => ({ withheld: { voices, rewriting } });
+
 describe("World changes of a session the world doesn't have", () => {
-  it("says it had no notes, or that it got them too late", () => {
+  it("says it had no notes, or that the world went past it", () => {
     expect(text("skipped", false)).toBe(
       "This session had no notes for Libby to update the world from.",
     );
     expect(text("skipped", true)).toBe(
-      "Libby had no notes for this session when a later one was added to the world, so she can't add it any more. This session's recap and transcript are safe.",
+      "A later session is already in the world, and Libby adds sessions in order, so she can't add this one any more. This session's recap and transcript are safe.",
     );
+  });
+
+  it("says when its notes may hold what a voice left out said", () => {
+    expect(text("skipped", false, withheld(1))).toBe(
+      "Libby hasn't added this session to the world. A voice was left out in Who's who, and she couldn't finish rewriting the recap without it.",
+    );
+    expect(text("skipped", false, withheld(2))).toBe(
+      "Libby hasn't added this session to the world. Some voices were left out in Who's who, and she couldn't finish rewriting the recap without them.",
+    );
+    // Not known whether one was left out since.
+    expect(text("skipped", false, withheld(0))).toBe(
+      "Libby won't add this session to the world until its recap is rewritten.",
+    );
+    expect(text("skipped", false, withheld(1, true))).toBe(
+      "The world has not been updated from this session yet.",
+    );
+    // The notes went with the last voice.
+    expect(text("skipped", false, { ...withheld(2), hasNotes: false })).toMatch(/had no notes/);
+    expect(text("skipped", true, withheld(1))).toMatch(/^A later session is already in the world/);
   });
 
   it("says it isn't in the world yet, or that it was finished too late", () => {
@@ -65,7 +87,7 @@ describe("World changes of a session the world doesn't have", () => {
   });
 
   it("calls nothing safe that the session doesn't have", () => {
-    expect(text("skipped", true, { kept: NEITHER })).toMatch(/can't add it any more\.$/);
+    expect(text("skipped", true, { kept: NEITHER })).toMatch(/can't add this one any more\.$/);
     expect(text(null, true, { kept: NEITHER })).toMatch(/can't add it any more\.$/);
   });
 });

@@ -20,7 +20,7 @@ import {
   unstartedSession,
   update,
 } from "./testing/world-fixtures.ts";
-import { recordWorldUpdateFailure, waitWorldUpdate } from "./world-store.ts";
+import { recordWorldUpdateFailure, waitWorldUpdate, nextWorldStep } from "./world-store.ts";
 
 // A pending world update, held or retrying, whose campaign's world chain has
 // no live job left to wake it, against a real Postgres (`pnpm test:db`):
@@ -139,6 +139,22 @@ describe("stuck world updates", () => {
     const { campaignId, sessionId } = await heldWorld();
     await worldJob(campaignId, "active", 10);
     expect(await listed(sessionId)).toBe(true);
+  });
+
+  it("restarts the chain at one whose notes are withheld, which it then passes over", async () => {
+    const { campaignId, sessionId } = await heldWorld();
+    await db.execute(sql`
+      insert into processing_runs (id, session_id, kind, status, recap_naming, created_at, updated_at)
+      values (${randomUUID()}, ${sessionId}, 'inference', 'done', 'before',
+        now() - interval '9 hours', now() - interval '9 hours')`);
+    await db.execute(sql`update sessions set recap = 'recap' where id = ${sessionId}`);
+    await db.execute(sql`
+      insert into session_speakers (session_id, label, ignored, position, talk_seconds, turns, samples)
+      values (${sessionId}, 'speaker:1', true, 0, 1, '[]', '[]')`);
+    expect(await nextWorldStep(campaignId)).toEqual({ kind: "skip", sessionId });
+    expect(await restartStuckWorldUpdate(sessionId, await stuckAt(sessionId))).toMatchObject({
+      kind: "restarted",
+    });
   });
 
   it("leaves one alone that changed recently", async () => {

@@ -31,7 +31,7 @@ import {
 import { newestRunFailed } from "./run-failure.ts";
 import { transcriptSilentSql } from "./silent-transcript.ts";
 import { namesBehindSql, notesHoldLeftOutSql, recapLeftOutSql } from "./speaker-naming.ts";
-import { laterSessionApplied } from "./world-chain-sql.ts";
+import { laterSessionApplied, worldUpdateRetry } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
   STUCK_RECORDING_MS,
@@ -370,7 +370,9 @@ export function openSessionProblemsCountQuery(): SQL {
         sql`select session_id from listed`,
       )}) slow_providers)
       + (select count(*) from ${w}
-          where ${w.status} = 'failed' and not ${worldUpdateHandled})
+          join ${s} on ${s.id} = ${w.sessionId}
+          where ${w.status} = 'failed' and not ${worldUpdateHandled}
+            and ${worldUpdateRetry} <> 'notes-withheld')
     )::int as count
   `;
 }

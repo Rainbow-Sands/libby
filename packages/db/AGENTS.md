@@ -113,7 +113,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   the next session's recap get none until they are rewritten or the voice is
   back, and the world passes over a session whose rewrite failed as it does
   over one without notes (`rejoinWorld` puts it back while no later session is
-  in). For a naming from before the table the page claims nothing, but its
+  in). A failed world update can't be run again meanwhile and isn't listed
+  (`worldUpdateRetry`'s `notes-withheld`). For a naming from before the table the page claims nothing, but its
   recap and notes are kept back too while any voice is left out. It never
   decides which lines are hidden: `getLeftOutClips` (`speakers.ts`) does, by
   each clip's own voice, and every reader of a transcript drops those lines
@@ -384,8 +385,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   commits (`LostHoldMemo.forget`). Tests clear the memo in `db-setup.ts`.
   `world-stall.db.test.ts` pins every
   path against `listStuckWorldUpdates`.
-- `world-chain-sql.ts` — `laterSessionApplied`, shared by `world-store.ts`
-  and session-problems.ts without an import cycle.
+- `world-chain-sql.ts` — `laterSessionApplied` and `worldUpdateRetry`, shared
+  by `world-store.ts` and session-problems.ts without an import cycle.
+- `world-requeue.ts` — `lockWorld`, and what puts a failed or skipped world
+  update back in the chain. `rejoinWorldAfter` wraps every way a run fails, so
+  a session skipped for withheld notes gets back in once they can be used.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run row first (see "Session and run lock order"). `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the

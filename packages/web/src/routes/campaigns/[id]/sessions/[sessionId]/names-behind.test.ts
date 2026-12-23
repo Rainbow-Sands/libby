@@ -93,6 +93,24 @@ it("says a finished session without notes had none, once the world went past it"
   );
 });
 
+it("says why the world went on without a session, by the voices left out", () => {
+  const worldChanges = {
+    status: "skipped",
+    report: null,
+    pages: [],
+    tooLate: false,
+    hasNotes: true,
+  };
+  const out = { notesWithheld: true, recapLeftOut: 1, recordLeftOut: 2 };
+  const text = (session: Record<string, unknown>) =>
+    body(session, { worldChanges, kept: { hasRecap: true, hasTranscript: true } });
+  const why = "Libby hasn't added this session to the world. Some voices were left out";
+  expect(text(out)).toContain(why);
+  const regeneration = { kind: "inference", step: "summarizing", startedAt: new Date() };
+  expect(text({ ...out, regeneration })).not.toContain(why);
+  expect(text({})).toContain("This session had no notes for Libby");
+});
+
 const count = (html: string, note: string | null) => html.split(note!).length - 1;
 
 describe("a voice left out since the recap was written", () => {

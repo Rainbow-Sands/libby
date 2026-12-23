@@ -11,7 +11,7 @@ import {
 } from "./processing-runs.ts";
 import { getPreviousSessionNotes, getSessionArtifactRefs, getSessionDetail } from "./queries.ts";
 import { sessionNamings, worldUpdates } from "./schema.ts";
-import { listSessionProblems } from "./session-problems.ts";
+import { countOpenSessionProblems, listSessionProblems } from "./session-problems.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import {
   getLeftOutClips,
@@ -22,11 +22,16 @@ import {
 import { artifactWrite, jobs, session } from "./testing/fixtures.ts";
 import { NAMES, aggregate, named, namedRoom, writeUp } from "./testing/room-fixtures.ts";
 import { noRecap, record, setRecap, unstartedSession, update } from "./testing/world-fixtures.ts";
+import { failRunWithoutSpeech } from "./transcription.ts";
 import {
+  getWorldUpdateRetry,
+  listFailedWorldUpdates,
   lockWorld,
   markWorldUpdateSkipped,
   nextWorldStep,
   recordWorldUpdate,
+  recordWorldUpdateFailure,
+  retryWorldUpdate,
 } from "./world-store.ts";
 
 // What was written before a voice was left out in Who's who, until it is
@@ -68,6 +73,8 @@ const clips = async (sessionId: string) =>
   [...((await getLeftOutClips([sessionId])).get(sessionId) ?? [])].toSorted();
 
 const queued = async () => (await jobs(JOB_QUEUES.updateCampaignWorld)).length;
+
+const failed = async () => (await listFailedWorldUpdates()).map(({ retry }) => retry);
 
 const listed = async () =>
   (await listSessionProblems()).map(({ kind, leftOut: voices, worldOpen }) => ({
@@ -127,6 +134,23 @@ describe("a recap and notes from before a voice was left out", () => {
     await failedRewrite(sessionId, EVERYONE_OUT);
     // Its notes were retired with it (failProcessingRun).
     expect(await leftOut(sessionId)).toMatchObject({ recapLeftOut: 2, recordLeftOut: 0 });
+  });
+
+  it("are known when the names were saved before Libby kept them", async () => {
+    const { sessionId } = await finishedRoom();
+    await db.delete(sessionNamings);
+    await failedRewrite(sessionId);
+    expect(await leftOut(sessionId)).toEqual(ONE);
+  });
+
+  it("say when no voice is left to show a line of", async () => {
+    const { sessionId } = await finishedRoom();
+    const everyone = async () => (await getSessionDetail(sessionId))!.everyoneLeftOut;
+    expect(await everyone()).toBe(false);
+    await failedRewrite(sessionId, EVERYONE_OUT);
+    expect(await everyone()).toBe(true);
+    await save(sessionId, WITHOUT_MAE);
+    expect(await everyone()).toBe(false);
   });
 
   it("claim nothing when the names they were written with aren't known", async () => {
@@ -235,6 +259,57 @@ describe("the world and a voice left out since the notes were written", () => {
     expect(await worldStatus(sessionId)).toBe("pending");
     expect(await queued()).toBe(before + 1);
     expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId });
+  });
+
+  it("takes it with its old notes when the voice is back under another name", async () => {
+    for (const fail of [
+      (runId: string) => failProcessingRun(runId, "model broke"),
+      failRunWithoutSpeech,
+    ]) {
+      const { sessionId, campaignId } = await finishedRoom();
+      await failedRewrite(sessionId);
+      await markWorldUpdateSkipped(campaignId, sessionId);
+      const run = (await save(sessionId, named("May")))!;
+      expect(await worldStatus(sessionId)).toBe("skipped");
+      await fail(run);
+      expect(await worldStatus(sessionId)).toBe("pending");
+      expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId });
+    }
+  });
+
+  it("stays past it when a rewrite fails and the voice is still left out", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    await failedRewrite(sessionId);
+    await markWorldUpdateSkipped(campaignId, sessionId);
+    await failProcessingRun(await startInferenceRegeneration(sessionId), "model broke");
+    expect(await worldStatus(sessionId)).toBe("skipped");
+  });
+
+  it("can't run a failed update again until the notes can be used", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    expect(await failed()).toEqual(["available"]);
+    expect(await countOpenSessionProblems()).toBe(1);
+
+    await failedRewrite(sessionId);
+    // Listed once, for its recap.
+    expect(await failed()).toEqual([]);
+    expect(await countOpenSessionProblems()).toBe(1);
+    expect(await getWorldUpdateRetry(sessionId)).toBe("notes-withheld");
+    expect(await retryWorldUpdate(sessionId)).toEqual({ kind: "notes-withheld" });
+    expect(await worldStatus(sessionId)).toBe("failed");
+
+    // The voice is back: listed again.
+    await save(sessionId, NAMES);
+    expect(await failed()).toEqual(["available"]);
+
+    // Rewritten without it: back in line by itself.
+    await failedRewrite(sessionId);
+    const again = await startInferenceRegeneration(sessionId);
+    expect(await useNewNames(again)).toBe(true);
+    await aggregate(again);
+    await writeUp(again, "without Mae");
+    expect(await worldStatus(sessionId)).toBe("pending");
   });
 
   it("leaves it out when a later session joined before the voice came back", async () => {
