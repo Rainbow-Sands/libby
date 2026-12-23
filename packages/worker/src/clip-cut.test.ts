@@ -79,6 +79,16 @@ function flipBit(file: string, index: number): void {
   writeFileSync(file, clip);
 }
 
+const pagesOf = (file: string) => [...oggPages(readFileSync(file))];
+// The clip's pages as if they were another recording's.
+const asOther = (pages: Buffer[]) =>
+  pages.map((page) => {
+    const copy = Buffer.from(page);
+    copy.writeUInt32LE(7, 14);
+    copy.writeUInt32LE(oggCrc(copy), 22);
+    return copy;
+  });
+
 // CI installs ffmpeg, so there a missing one fails this test.
 describe.skipIf(!hasFfmpeg && !process.env.CI)("truncateClip", () => {
   let dir: string;
@@ -89,15 +99,6 @@ describe.skipIf(!hasFfmpeg && !process.env.CI)("truncateClip", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
   const leftOut = () => (existsSync(leftOutDir) ? readdirSync(leftOutDir) : []);
-  const pagesOf = (file: string) => [...oggPages(readFileSync(file))];
-  // The clip's pages as if they were another recording's.
-  const asOther = (pages: Buffer[]) =>
-    pages.map((page) => {
-      const copy = Buffer.from(page);
-      copy.writeUInt32LE(7, 14);
-      copy.writeUInt32LE(oggCrc(copy), 22);
-      return copy;
-    });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   // Encoded as the recorder does: a low tone, then a high one for what was said
