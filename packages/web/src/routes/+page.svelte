@@ -54,7 +54,7 @@
         campaigns here.
       </p>
       <p class="muted">
-        Want to run a game? Libby needs a site admin to give you access first.
+        Want to run a game? Libby is only taking on a few Dungeon Masters for now.
       </p>
     {/if}
   </div>

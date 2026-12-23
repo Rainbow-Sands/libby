@@ -7,8 +7,7 @@ import type { Actions, PageServerLoad } from "./$types";
 
 // While billing is off, only a site admin or a DM one gave access may open a
 // campaign. With billing on, "Run a game" explains how to get access.
-const NOT_ALLOWED_FREE =
-  "Libby needs a site admin to give you access before you can start a campaign.";
+const NOT_ALLOWED_FREE = "Libby is only taking on a few Dungeon Masters for now.";
 
 export const load: PageServerLoad = async ({ locals, url, request }) => {
   if (!locals.user) {

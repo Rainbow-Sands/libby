@@ -5,8 +5,8 @@ import { PLAYER } from "../test/campaign-access.ts";
 import { formRequest, outcome, routeEvent } from "../test/route.ts";
 
 // What someone with no campaigns and no DM access is told about running a
-// game: with billing on, how to start in Libby; with billing off, that a site
-// admin gives access.
+// game: with billing on, how to start in Libby; with billing off, that Libby
+// isn't taking on everyone, without sending them to an admin.
 
 const state = vi.hoisted(() => ({
   billing: null as object | null,
@@ -44,7 +44,10 @@ const runAGame = await import("./run-a-game/+page.server.ts");
 const { default: RunAGamePage } = await import("./run-a-game/+page.svelte");
 const { createCampaign: createCampaignQuery } = await import("@rainbot/db");
 
-const NOBODY = /whoever|set Libby up|your admin|Libby admin|Libby team|few Dungeon Masters/i;
+// Nobody is sent to whoever runs Libby, in either mode.
+const NOBODY = /whoever|set Libby up|\badmin|Libby team/i;
+// Only for billing off: with billing on, anyone can subscribe.
+const FEW = /few Dungeon Masters/i;
 
 const PRICE = { amount: 1000, currency: "CAD", interval: "month", intervalCount: 1 };
 
@@ -115,6 +118,7 @@ describe("with billing on", () => {
     );
     expect(links).toEqual(["/run-a-game", "/campaigns/new"]);
     expect(text).not.toMatch(NOBODY);
+    expect(text).not.toMatch(FEW);
     // The link leads to the form, not a refusal.
     expect(
       await outcome(() =>
@@ -140,6 +144,7 @@ describe("with billing on", () => {
     expect(text).toContain(words);
     expect(text).not.toMatch(/are free|sessions? left/);
     expect(text).not.toMatch(NOBODY);
+    expect(text).not.toMatch(FEW);
     expect(links).toEqual(["/run-a-game"]);
   });
 
@@ -223,10 +228,10 @@ describe("with billing off", () => {
     state.trial = { limit: 0, used: 0, remaining: 0 };
   });
 
-  it("says a site admin gives access, with no trial, price or link", async () => {
+  it("says Libby is only taking on a few DMs, with no admin, trial, price or link", async () => {
     const { text, links } = await homePage();
     expect(text).toContain(
-      "Want to run a game? Libby needs a site admin to give you access first.",
+      "Want to run a game? Libby is only taking on a few Dungeon Masters for now.",
     );
     expect(text).not.toMatch(/free|subscribe|cost/i);
     expect(text).not.toMatch(NOBODY);
@@ -237,7 +242,7 @@ describe("with billing off", () => {
     expect(await createCampaign()).toEqual({
       kind: "error",
       status: 403,
-      message: "Libby needs a site admin to give you access before you can start a campaign.",
+      message: "Libby is only taking on a few Dungeon Masters for now.",
     });
   });
 });
