@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   LOST_CLIP_MESSAGE: "lost",
   markSegmentReady: vi.fn(),
   markSegmentAudioFailed: vi.fn(),
+  removeRecordedSegments: vi.fn(),
   listOrphanedAudioObject: vi.fn(),
   retryWorldUpdate: vi.fn(),
 }));
@@ -24,7 +25,7 @@ vi.mock("@rainbot/storage", () => ({
   getAudioStorage: () => storage,
 }));
 
-const { CLIP_RETRY_DELAYS_MS, completeAudioSegment, requestWorldUpdateRetry } =
+const { CLIP_RETRY_DELAYS_MS, completeAudioSegment, removeAudioSegments, requestWorldUpdateRetry } =
   await import("./pipeline.ts");
 
 function failTimes(fn: ReturnType<typeof vi.fn>, times: number) {
@@ -124,6 +125,19 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     expect(storage.uploadFile).not.toHaveBeenCalled();
     expect(db.markSegmentAudioFailed).toHaveBeenCalledWith("session-1", "run-1", "seg-1", "lost");
     expect(existsSync(clipPath)).toBe(false);
+  });
+});
+
+describe("removeAudioSegments", () => {
+  it("deletes the stored audio, or leaves it to the sweep", async () => {
+    db.removeRecordedSegments.mockResolvedValue(["audio/a.ogg"]);
+    await removeAudioSegments("session-1", ["a"], "a stranger");
+    expect(db.removeRecordedSegments).toHaveBeenCalledWith("session-1", ["a"], "a stranger");
+    expect(storage.deleteObjects).toHaveBeenCalledExactlyOnceWith(["audio/a.ogg"]);
+
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    storage.deleteObjects.mockRejectedValue(new Error("storage down"));
+    await expect(removeAudioSegments("session-1", ["a"], "a stranger")).resolves.toBeUndefined();
   });
 });
 

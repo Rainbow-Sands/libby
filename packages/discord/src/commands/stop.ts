@@ -6,7 +6,13 @@ import {
 } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
 import { readStopped } from "./dm-access.ts";
-import { announce, formatDuration, privately } from "./replies.ts";
+import {
+  announce,
+  answerIfPossible,
+  deferPrivately,
+  formatDuration,
+  privately,
+} from "./replies.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 
 export const UNFINISHED_SHUTDOWN_REPLY =
@@ -47,11 +53,12 @@ export const stop = {
 
     // Finalizing clips can take longer than Discord's 3-second window to reply.
     // The deferred reply is private so a failure stays private; a successful
-    // stop is announced publicly.
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    // stop is announced publicly. A /stop that can't be answered any more still
+    // stops: the notice then says that the recording ended.
+    const answerable = await deferPrivately(interaction);
     const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
     if (!control.allowed) {
-      await interaction.editReply(control.reply);
+      await answerIfPossible(answerable, () => interaction.editReply(control.reply));
       return;
     }
     const duration = formatDuration(Date.now() - session.startedAt.getTime());
@@ -60,11 +67,13 @@ export const stop = {
     } catch (error) {
       console.error(`[stop] could not end session in ${interaction.guildId}:`, error);
       // The bot has left voice either way; the session waits for a retry.
-      await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);
+      await answerIfPossible(answerable, () => interaction.editReply(UNFINISHED_SHUTDOWN_REPLY));
       return;
     }
 
-    const { recapNote } = await readStopped(session.sessionId);
-    await announce(interaction, `Recording stopped after ${duration}. ${recapNote}`);
+    await answerIfPossible(answerable, async () => {
+      const { recapNote } = await readStopped(session.sessionId);
+      await announce(interaction, `Recording stopped after ${duration}. ${recapNote}`);
+    });
   },
 };

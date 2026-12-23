@@ -160,6 +160,25 @@ describe("/stop", () => {
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
 
+  it("stops when Discord no longer takes an answer, as for a /stop sent during an outage", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const end = vi.fn(async () => {});
+    recording.getActiveSession.mockReturnValue({
+      sessionId: "1766088000000",
+      campaignId: "campaign-1",
+      startedAt: new Date("2026-12-18T20:00:00Z"),
+      end,
+    });
+    const interaction = fakeInteraction();
+    interaction.deferReply.mockRejectedValue(new Error("Unknown interaction"));
+
+    await stop.handler(interaction as unknown as StopInteraction);
+
+    expect(end).toHaveBeenCalledOnce();
+    expect(interaction.editReply).not.toHaveBeenCalled();
+    expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
   it("reports a failed stop privately", async () => {
     recording.getActiveSession.mockReturnValue({
       sessionId: "1766088000000",

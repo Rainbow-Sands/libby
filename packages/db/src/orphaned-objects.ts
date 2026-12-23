@@ -50,19 +50,29 @@ export async function deferOrphanedObjects(ids: readonly string[]): Promise<void
     .where(inArray(orphanedObjects.id, [...ids]));
 }
 
+// listOrphanedAudioObject for several.
+export async function listOrphanedAudioObjects(
+  objectKeys: readonly string[],
+  tx: DatabaseTransaction | typeof db = db,
+): Promise<void> {
+  if (!objectKeys.length) return;
+  await tx.execute(sql`
+    insert into ${orphanedObjects} (kind, object_key)
+    select 'audio', listed.object_key
+    from jsonb_array_elements_text(${JSON.stringify(objectKeys)}::jsonb) as listed(object_key)
+    where not exists (
+      select 1 from ${orphanedObjects}
+      where ${orphanedObjects.kind} = 'audio' and ${orphanedObjects.bucket} is null
+        and ${orphanedObjects.objectKey} = listed.object_key
+    )
+  `);
+}
+
 // Lists an audio object for removal, once: a key already waiting is left as
 // it is. Takes the caller's transaction when there is one.
 export async function listOrphanedAudioObject(
   objectKey: string,
   tx: DatabaseTransaction | typeof db = db,
 ): Promise<void> {
-  await tx.execute(sql`
-    insert into ${orphanedObjects} (kind, object_key)
-    select 'audio', ${objectKey}
-    where not exists (
-      select 1 from ${orphanedObjects}
-      where ${orphanedObjects.kind} = 'audio' and ${orphanedObjects.bucket} is null
-        and ${orphanedObjects.objectKey} = ${objectKey}
-    )
-  `);
+  await listOrphanedAudioObjects([objectKey], tx);
 }

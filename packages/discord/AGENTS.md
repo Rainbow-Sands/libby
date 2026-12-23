@@ -36,7 +36,10 @@ thrown error is logged and answered with a fallback reply (ephemeral, or an
 edit of the deferred response) instead of crashing the bot. Other unhandled
 rejections still exit the process so recovery runs on restart. Discord drops an interaction not answered within 3 seconds,
 so a handler that does slow work first (like `/start`) calls `deferReply()` and
-then answers with `editReply()`.
+then answers with `editReply()`. `/stop` and the Stop button go through
+`deferPrivately()` and stop even when that fails: Discord replays one sent during
+a gateway outage too late to be answered if the gateway resumes its session, and
+never delivers it after a new one.
 
 Validation, permission and failure replies are ephemeral (`privately()` in
 `commands/replies.ts`), so a mistyped command leaves nothing in the game
@@ -207,21 +210,69 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
 - Bots in the voice channel (music bots) are never recorded.
 - `superviseVoiceConnection` (`voice-connection.ts`) keeps a recording's voice
   connection alive: when it leaves Ready it gives @discordjs/voice 5s to
-  reconnect by itself, then rejoins with bounded backoff, posting a warning to
-  the session's notification channel. If someone disconnected the bot from the
-  channel, rejoining fails, or the connection is destroyed by something else,
-  the session ends through the normal shutdown (a kicked bot never rejoins).
+  reconnect by itself, then posts a warning to the session's notification
+  channel and rejoins for as long as the session is open, with a backoff
+  capped at 30s. It never gives up by itself: a session people are playing
+  can't be recorded again. While the gateway is down (`gateway.ts`) it only
+  waits for it. Before each rejoin it checks that the channel still exists and
+  that the session is still open in Postgres. If someone disconnected the bot
+  from the channel or deleted it, or the connection is destroyed by something
+  else, the session ends through the normal shutdown. A removal is remembered
+  for the connection (`joinRecordingVoiceChannel`), so a rejoin already on its
+  way can't bring a removed bot back to recording. A removal
+  during a gateway outage is heard only if the gateway resumes its session.
+  Even a drop of seconds can start a new session instead, which lists who is in
+  voice but not what was missed (`watchGatewaySessions`). If the server isn't
+  listed, the bot was removed from it and the session ends; it also ends if the
+  bot lost View Channel or Connect. So after an outage of 2 minutes or more, or
+  a new gateway session, the bot records only once someone who was in the channel
+  during the session, speaking or not, is there
+  (`session-company.ts`): it waits outside an empty channel,
+  and ends the session if only other people are there. An outage of 6 hours ends
+  it too. `mayRecord()` is the gate: ask it before recording anyone. When it
+  lets recording go on, clips start for everyone already talking, since the
+  receiver doesn't announce them again.
+  Voice can come back before the gateway does, and the bot then records
+  without seeing who comes. If the check then finds only other people, the clips
+  begun since shortly before the loss by people the session never met are
+  removed from disk, Postgres and storage (`unseen-clips.ts`,
+  `removeAudioSegments`); all other clips stay. The same goes for a session
+  that ends on an empty channel before anyone could be checked, unless someone
+  from the session was heard in that gap too. The one
+  exception is a bot still listed in the same channel whose voice connection
+  never dropped: it carries on without a check or a message. It asks to join that
+  channel again so that its place in voice belongs to the new session
+  (`renewVoiceState`). Until that is answered, for at most a minute, a voice
+  state without a channel may be Discord dropping the old session and counts as
+  an outage; at any other time it is a removal.
+  @discordjs/voice asks to join again whenever a voice connection closes; the
+  adapter lets it do so once in 30s, so that a voice server refusing
+  connections can't use up what the shard may send.
+  When it records again after a warning or a long outage it says so at once
+  with how to stop it (after a new gateway session also that a `/stop` or
+  disconnect meanwhile went unseen), and retries the message until Discord takes
+  it, also after another outage
+  (`post-retry.ts`), as it does for the notice that a lost connection ended the
+  session. A session that ends while the gateway is down can't tell Discord to
+  take the bot out of voice, so `leaveForgottenChannels` leaves once the gateway
+  is back. The people of the session are kept in memory only, so after a restart
+  they are whoever is in the channel when recovery rejoins.
   The empty-channel auto-end (`voice-channel-watch.ts`) follows the bot when it
   is moved to another channel. It waits a grace period (2 minutes,
   `EMPTY_CHANNEL_GRACE_SECONDS`) after the last human leaves, posting a notice
   to the session's notification channel, and a human rejoining cancels it.
+  A grace period that runs out while the gateway is down ends nothing; once the
+  gateway is back an empty channel gets a new one.
   Every way of ending stops the watch, which clears the timer. The channel is
   also checked once on attach, so a session resumed into an empty channel
   still ends.
-- While a recording is attached and its voice connection is Ready, the bot
+- While a recording is attached and its voice connection is Ready, and for an
+  hour after it was lost (`AWAY_BEAT_LIMIT_MS`), the bot
   beats once a minute (`recording-heartbeat.ts`, `recordRecordingHeartbeat`
   in `@rainbot/db`), which with the clips it registers tells a long session
-  from a lost one (`stalledRecordingSql`). Every way of ending or suspending
+  from a lost one (`stalledRecordingSql`). So a bot that can't get back into
+  voice reads as stalled after that hour plus `RECORDING_STALL_MINUTES`, while
+  it keeps trying; its first beat back clears it. Every way of ending or suspending
   stops it (`stopListening`). A failed beat is logged and retried next
   minute; a beat answered false (the session was closed elsewhere, such as
   "Stop and process what was saved" on `/admin/failures` while the bot was

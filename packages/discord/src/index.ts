@@ -1,4 +1,5 @@
 import { registerCommands, startBot } from "./discord.ts";
+import { leaveForgottenChannels } from "./gateway.ts";
 import { recoverSessions } from "./recovery.ts";
 import { startReminderScheduler } from "./reminders.ts";
 import { startJobQueue } from "@rainbot/db";
@@ -29,6 +30,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 await startJobQueue();
 await registerCommands();
 ({ bot } = await startBot());
+leaveForgottenChannels(bot);
 // recoverSessions handles each session's errors itself and retries failed
 // sessions in the background; this catch keeps any error it missed from
 // exiting the process, which would restart into the same error.

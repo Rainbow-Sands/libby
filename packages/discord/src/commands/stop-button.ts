@@ -1,4 +1,4 @@
-import { MessageFlags, type ButtonInteraction } from "discord.js";
+import type { ButtonInteraction } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
 import {
   noticeIsLive,
@@ -8,7 +8,7 @@ import {
 } from "../recording-notice.ts";
 import { readStopped } from "./dm-access.ts";
 import { checkRecordingControl } from "./recording-control.ts";
-import { formatDuration, privately } from "./replies.ts";
+import { answerIfPossible, deferPrivately, formatDuration, privately } from "./replies.ts";
 import { UNFINISHED_SHUTDOWN_REPLY } from "./stop.ts";
 
 export const ALREADY_STOPPED_REPLY = "This recording has already stopped.";
@@ -37,10 +37,11 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   }
 
   // Ending finalizes clips, which can take longer than Discord's 3 seconds.
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  // A click that can't be answered any more still stops the recording.
+  const answerable = await deferPrivately(interaction);
   const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
   if (!control.allowed) {
-    await interaction.editReply(control.reply);
+    await answerIfPossible(answerable, () => interaction.editReply(control.reply));
     return;
   }
 
@@ -50,10 +51,12 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
     await session.end();
   } catch (error) {
     console.error(`[stop button] could not end session ${sessionId}:`, error);
-    await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);
+    await answerIfPossible(answerable, () => interaction.editReply(UNFINISHED_SHUTDOWN_REPLY));
     return;
   }
-  await interaction.editReply(`Stopped. Libby recorded for ${duration}.`);
+  await answerIfPossible(answerable, () =>
+    interaction.editReply(`Stopped. Libby recorded for ${duration}.`),
+  );
 }
 
 // A notice that still offers the button after its recording ended (Libby

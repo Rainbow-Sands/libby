@@ -1,4 +1,5 @@
 import { Events, type Client, type Guild, type VoiceState } from "discord.js";
+import { isGatewayUp } from "./gateway.ts";
 
 // How long the recorded channel may stay empty of humans before the session
 // ends. Everyone dropping at once (a Discord hiccup, a channel hop, a break)
@@ -31,6 +32,10 @@ export function describeDuration(ms: number): string {
   return `${seconds} second${seconds === 1 ? "" : "s"}`;
 }
 
+// How often to look whether the gateway is back once a grace period has run
+// out without it.
+const GATEWAY_POLL_MS = 1_000;
+
 export interface VoiceChannelWatchOptions {
   // Called once the channel stays empty of humans for the whole grace period.
   onEmpty: () => void;
@@ -58,7 +63,11 @@ export interface VoiceChannelWatch {
  * can be moved to another channel, and its voice connection follows the move,
  * so the watched channel follows the bot's own voice state. A bot voice state
  * without a channel (kicked or disconnected) is left to the connection
- * supervisor, which rejoins the last channel.
+ * supervisor.
+ *
+ * While the gateway is down nobody's coming or going is heard, so a grace
+ * period that runs out then ends nothing. Once the gateway is back the channel
+ * is checked again, and gets a new grace period if it is empty.
  */
 export function watchVoiceChannel(
   client: Client,
@@ -89,6 +98,28 @@ export function watchVoiceChannel(
     return true;
   };
 
+  const expire = (guild: Guild, waited = false) => {
+    if (stopped) return;
+    if (!isGatewayUp(guild)) {
+      if (!waited) console.log(`[session] can't see who is in voice, waiting to end — ${guildId}`);
+      graceTimer = setTimeout(() => expire(guild, true), GATEWAY_POLL_MS);
+      return;
+    }
+    if (waited) {
+      const empty = isEmpty(guild);
+      // Everyone gets the whole grace period again, unless someone is back.
+      if (empty) graceTimer = null;
+      if (empty !== null) {
+        check(guild);
+        return;
+      }
+    }
+    graceTimer = null;
+    // A missed update must not end a session someone is still in.
+    if (isEmpty(guild) === false) return;
+    onEmpty();
+  };
+
   const check = (guild: Guild) => {
     const empty = isEmpty(guild);
     if (empty === null) return;
@@ -105,13 +136,7 @@ export function watchVoiceChannel(
       return;
     }
     console.log(`[session] voice channel empty, ending in ${graceMs}ms — ${guildId}`);
-    graceTimer = setTimeout(() => {
-      graceTimer = null;
-      if (stopped) return;
-      // A missed update must not end a session someone is still in.
-      if (isEmpty(guild) === false) return;
-      onEmpty();
-    }, graceMs);
+    graceTimer = setTimeout(() => expire(guild), graceMs);
     onGraceStart?.(graceMs);
   };
 
@@ -130,13 +155,24 @@ export function watchVoiceChannel(
     check(newState.guild);
   };
 
+  const checkNow = () => {
+    if (stopped) return;
+    const guild = client.guilds.cache.get(guildId);
+    if (guild) check(guild);
+  };
+  // A new gateway session, or the server is back after a Discord outage: the
+  // guild's voice states were replaced without a voice update for each.
+  const onGuildAvailable = (guild: Guild) => {
+    if (stopped || guild.id !== guildId) return;
+    const botChannelId = client.user && guild.voiceStates.cache.get(client.user.id)?.channelId;
+    if (botChannelId) watched = botChannelId;
+    check(guild);
+  };
+
   client.on(Events.VoiceStateUpdate, handler);
+  client.on(Events.GuildAvailable, onGuildAvailable);
   return {
-    checkNow: () => {
-      if (stopped) return;
-      const guild = client.guilds.cache.get(guildId);
-      if (guild) check(guild);
-    },
+    checkNow,
     get channelId() {
       return watched;
     },
@@ -144,6 +180,7 @@ export function watchVoiceChannel(
       stopped = true;
       clearGrace();
       client.off(Events.VoiceStateUpdate, handler);
+      client.off(Events.GuildAvailable, onGuildAvailable);
     },
   };
 }

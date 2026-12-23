@@ -15,8 +15,8 @@ import {
   sessions,
 } from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
-import { listOrphanedAudioObject } from "./orphaned-objects.ts";
-import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { listOrphanedAudioObject, listOrphanedAudioObjects } from "./orphaned-objects.ts";
+import { advanceTranscriptionBarrier, claimAggregationIfReady } from "./transcription.ts";
 
 export interface AudioSegmentRef {
   segmentId: string;
@@ -525,6 +525,52 @@ export async function markSegmentDiscarded(
     );
 }
 
+// Discards clips that should not have been recorded, saved and transcribed
+// ones too, and lists their audio in orphaned_objects. Returns its object keys.
+// The clips are locked without a run, in a transaction of their own, so this
+// can't deadlock with markSegmentReady (run, then clip) or a transcription
+// completing (clip, then run); the barrier is looked at after.
+export async function removeRecordedSegments(
+  sessionId: string,
+  segmentIds: readonly string[],
+  reason: string,
+): Promise<string[]> {
+  if (!segmentIds.length) return [];
+  await startJobQueue();
+  const rows = await db.transaction(async (tx) => {
+    const gone = await tx
+      .update(sessionSegments)
+      .set({
+        audioStatus: "discarded",
+        transcriptionStatus: null,
+        transcriptionJobId: null,
+        transcript: null,
+        transcribedAt: null,
+        error: reason,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          inArray(sessionSegments.segmentId, [...segmentIds]),
+        ),
+      )
+      .returning({
+        objectKey: sessionSegments.audioObjectKey,
+        runId: sessionSegments.transcriptionRunId,
+      });
+    await listOrphanedAudioObjects(
+      gone.map((row) => row.objectKey),
+      tx,
+    );
+    return gone;
+  });
+  // One of them may have been the last clip a run awaited.
+  const runIds = new Set(rows.flatMap((row) => row.runId ?? []));
+  for (const runId of runIds) await claimAggregationIfReady(runId);
+  return rows.map((row) => row.objectKey);
+}
+
 // The bot's sign of life for a recording it holds and is in voice for,
 // sent about once a minute (see stalledRecordingSql). False when the session
 // is no longer recording under this run: closed, or stopped from the admin
@@ -548,6 +594,24 @@ export async function recordRecordingHeartbeat(sessionId: string, runId: string)
     select exists (select 1 from beat) as recording
   `);
   return row?.recording ?? false;
+}
+
+// Whether the session still records under this run. The bot asks before it
+// goes back into voice, so it never rejoins for a session stopped while it was
+// away. Unlike a heartbeat it leaves no sign of life.
+export async function isRecordingOpen(sessionId: string, runId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.activeRunId, runId),
+        eq(sessions.status, "recording"),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 export async function beginClosingSession(sessionId: string, runId: string): Promise<void> {

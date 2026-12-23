@@ -14,6 +14,7 @@ import {
   registerLateSegments,
   type LateRegistration,
   registerRecordingSegment,
+  removeRecordedSegments,
   retryWorldUpdate,
   startFailedTranscriptionRetry,
   startInferenceRegeneration,
@@ -201,6 +202,24 @@ export async function discardAudioSegment(
   reason?: string,
 ): Promise<void> {
   await markSegmentDiscarded(sessionId, runId, segmentId, reason);
+}
+
+// Takes clips out of a session whatever has become of them, for audio that
+// should not have been recorded. An upload still running is refused when it ends
+// (completeAudioSegment), and one storage won't delete now is left to the
+// worker's sweep.
+export async function removeAudioSegments(
+  sessionId: string,
+  segmentIds: readonly string[],
+  reason: string,
+): Promise<void> {
+  const objectKeys = await removeRecordedSegments(sessionId, segmentIds, reason);
+  if (!objectKeys.length) return;
+  await getAudioStorage()
+    .deleteObjects(objectKeys)
+    .catch((error: unknown) => {
+      console.error(`[pipeline] could not delete removed clips of ${sessionId} yet:`, error);
+    });
 }
 
 export async function beginSessionShutdown(sessionId: string, runId: string): Promise<void> {

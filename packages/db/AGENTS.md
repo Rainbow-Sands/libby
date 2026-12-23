@@ -57,6 +57,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`TimeLimitedDb` in `client.ts`), whose connections are closed when an
   attempt takes over 10 seconds; the client has no such limit itself, so
   hung clips would otherwise use up the connections heartbeats need.
+  `removeRecordedSegments` discards clips that should not have been recorded,
+  whatever their state, and lists their audio in `orphaned_objects`. It locks
+  the clips without a run and looks at the barrier in a later transaction.
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.

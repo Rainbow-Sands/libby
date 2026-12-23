@@ -213,7 +213,7 @@ async function registerBatch(
 }
 
 // The audio goes first: a clip without a sidecar is one nobody may delete.
-async function removeClip(sessionDir: string, segmentId: string): Promise<void> {
+export async function removeClip(sessionDir: string, segmentId: string): Promise<void> {
   const clip = path.join(sessionDir, "clips", `${segmentId}.ogg`);
   if (await removeFile(clip)) await removeFile(sidecarPath(clip));
 }
