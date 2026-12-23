@@ -128,6 +128,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     recapNamesBehind: false,
     recapLeftOut: 0,
     recordLeftOut: 0,
+    worldLeftOut: 0,
     recapRenamed: false,
     notesWithheld: false,
     nothingToRecap: false,

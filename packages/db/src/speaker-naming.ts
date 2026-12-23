@@ -149,6 +149,50 @@ export function ledgerLeftOutSql(): SQL<number> {
   return leftOutSince(SESSIONS, ledgerNaming(SESSIONS));
 }
 
+// Whether the voice in scope as "voice" was in the game in what the world took
+// its session from: the notes or the recap it had when the world update was
+// applied (recordWorldUpdate takes no older ones), which can have other names
+// when a run that went back for new ones couldn't finish. False while the world
+// doesn't have the session, or when it isn't known what names those had. The
+// names it has now count too: session_namings has them only once they were
+// saved since that table was added.
+export function voiceInWorldSql(): SQL<boolean> {
+  const had = sql`"writer"."status" = 'done' and "writer"."finished_at" <= "applied"."updated_at"`;
+  return sql<boolean>`exists (
+    select 1 from "world_updates" "applied"
+    cross join lateral (
+      select "naming", "names" from "session_namings"
+      where "session_id" = "applied"."session_id"
+      union all
+      select md5(${voiceNames}::text), ${voiceNames}
+      from "session_speakers" "voice" where "voice"."session_id" = "applied"."session_id"
+    ) "then"
+    cross join jsonb_array_elements("then"."names") "was"
+    where "applied"."session_id" = "voice"."session_id" and "applied"."status" = 'done'
+      and "was"->>0 = "voice"."label" and not ("was"->>3)::boolean
+      and "then"."naming" in ((
+        select coalesce("writer"."ledger_naming", "writer"."recap_naming")
+        from "session_artifacts" "notes"
+        join "processing_runs" "writer" on "writer"."id" = "notes"."generated_by_run_id"
+        where "notes"."session_id" = "applied"."session_id"
+          and "notes"."kind" = 'session_ledger' and ${had}
+        order by "writer"."finished_at" desc limit 1
+      ), (
+        select "writer"."recap_naming" from "processing_runs" "writer"
+        where "writer"."session_id" = "applied"."session_id" and ${had}
+        order by "writer"."finished_at" desc limit 1
+      ))
+  )`;
+}
+
+// How many of those are left out now, for the session in scope as sessions.
+export function worldLeftOutSql(): SQL<number> {
+  return sql<number>`(
+    select count(*)::int from "session_speakers" "voice"
+    where "voice"."session_id" = "sessions"."id" and "voice"."ignored" and ${voiceInWorldSql()}
+  )`;
+}
+
 // Whether a voice that is in the game, and was when the recap was written, has
 // another name now.
 export function recapRenamedSql(): SQL<boolean> {

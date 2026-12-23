@@ -57,6 +57,7 @@ function speaker(label: string, position: number, embedding: number[] | null) {
     userId: null,
     guestName: null,
     ignored: false,
+    inWorld: false,
   };
 }
 

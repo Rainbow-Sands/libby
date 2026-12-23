@@ -1,6 +1,7 @@
 <script lang="ts">
   import { enhance } from "$app/forms";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
+  import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -191,6 +192,9 @@
             {#if quote(speaker)}
               <span class="quote">{quote(speaker)}</span>
             {/if}
+            {#if speaker.inWorld && !speaker.ignored && choice === "ignore"}
+              <span class="world-kept" role="status"><WorldKeepsVoice /></span>
+            {/if}
           </div>
         {/each}
       </div>
@@ -300,6 +304,15 @@
     color: var(--ink-soft);
     font-style: italic;
     overflow-wrap: anywhere;
+  }
+  .world-kept {
+    grid-column: 2;
+    padding: 0.55rem 0.8rem;
+    font-size: 0.95rem;
+    color: var(--ink-soft);
+    background: var(--surface-sunken);
+    border-left: 3px solid var(--accent-bright);
+    border-radius: 4px;
   }
   .pill {
     padding: 0.1rem 0.55rem;
