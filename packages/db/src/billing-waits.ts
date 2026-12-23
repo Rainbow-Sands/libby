@@ -1,10 +1,14 @@
+import type { SessionStatus } from "./domain.ts";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import {
   earlierParkedSql,
   earlierWorkingSql,
   mayRunAiSql,
+  mayRunWaitSql,
+  seenThroughSql,
   sessionCoveredSql,
+  type SessionAiWork,
 } from "./billing-wait-sql.ts";
 import { db } from "./client.ts";
 import type { BillingBasis, CampaignBillingWork, ProcessingRunStatus } from "./domain.ts";
@@ -43,26 +47,31 @@ import { advanceTranscriptionBarrier } from "./transcription.ts";
 // Whether Libby may call a model for this session now, claiming what lets her:
 // the DM's access, or one of their free trial sessions, taken once for the
 // whole session. Asked before every step, so billing that lapses midway holds
-// the next step; a session on a trial slot is always seen through. With
+// the next step; a trial slot sees its session through its first finished run,
+// world update and recap links (`work`), and later runs need billing or a slot
+// still free. With
 // `inTurn`, also false while an earlier session of the campaign that could
 // run is still parked, so recaps are written oldest first.
 export async function claimInference(
   sessionId: string,
-  options: { inTurn?: boolean } = {},
+  options: { inTurn?: boolean; work?: SessionAiWork } = {},
 ): Promise<boolean> {
+  const work = options.work ?? "run";
   const [row] = await db.execute<{
     basis: BillingBasis | null;
     covered: boolean;
     behind: boolean;
+    seen_through: boolean;
   }>(sql`
     select ${sessions.billingBasis} as basis, ${sessionCoveredSql()} as covered,
-      ${options.inTurn ? earlierParkedSql() : sql`false`} as behind
+      ${options.inTurn ? earlierParkedSql() : sql`false`} as behind,
+      ${seenThroughSql("sessions", work)} as seen_through
     from ${sessions} where ${sessions.id} = ${sessionId}
   `);
   // A session deleted meanwhile is for the caller's own checks to notice.
   if (!row) return true;
   if (row.behind) return false;
-  if (row.basis === "trial") return true;
+  if (row.seen_through) return true;
   if (row.covered) {
     if (!row.basis) {
       await db
@@ -87,11 +96,26 @@ export async function claimInference(
     `);
     const claimed = await tx.execute(sql`
       update "sessions" set "billing_basis" = 'trial'
-      where "sessions"."id" = ${sessionId} and ${mayRunAiSql()}
+      where "sessions"."id" = ${sessionId} and ${mayRunAiSql("sessions", work)}
       returning "sessions"."id"
     `);
     return claimed.length > 0;
   });
+}
+
+// Whether AI work asked of the session now would wait for billing: nothing
+// covers a run of it. For what pages and messages say before anything is
+// parked. With `firstRecap`, only for a session still on its way to one: never
+// for a finished or failed session.
+export async function wouldWaitForBilling(
+  sessionId: string,
+  { firstRecap = false }: { firstRecap?: boolean } = {},
+): Promise<boolean> {
+  const [row] = await db.execute<{ waits: boolean; status: SessionStatus }>(
+    sql`select not ${mayRunAiSql()} as waits, ${sessions.status} as status from ${sessions} where ${sessions.id} = ${sessionId}`,
+  );
+  if (!row || (firstRecap && (row.status === "done" || row.status === "failed"))) return false;
+  return row.waits;
 }
 
 const NOT_WAITING = { waitingFor: null, waitingSince: null, waitingReasonSince: null, error: null };
@@ -272,7 +296,7 @@ export async function releaseBillingWaits(options: { dmUserId?: string } = {}): 
   const work = await db.execute<{ campaign_id: string; work: CampaignBillingWork }>(sql`
     select "wait"."campaign_id", "wait"."work" from ${campaignBillingWaits} "wait"
     left join ${sessions} on ${sessions.id} = "wait"."session_id"
-    where ${mayRunAiSql()} ${theirs}
+    where ${mayRunWaitSql("sessions")} ${theirs}
     order by "wait"."since"
   `);
   for (const row of work) {

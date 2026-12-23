@@ -29,23 +29,68 @@ export function sessionCoveredSql(alias = "sessions"): SQL<boolean> {
   )`;
 }
 
-// Whether Libby may run AI on the session now: it holds a trial slot already
-// (which sees it through), its campaign is covered, or a DM of it has a trial
-// slot for it. A session let through on access that has since ended counts
-// towards the trial already, so it needs no free slot, only to be within the
-// limit. claimInference is what takes the slot.
-export function mayRunAiSql(alias = "sessions"): SQL<boolean> {
+// What the AI work is for: a run of the session, its world update, or its
+// recap's links.
+export type SessionAiWork = "run" | "world" | "links";
+
+// Whether Libby has yet to do this work for the session once. What let her
+// start on a session (its trial slot, or access that has since ended) covers
+// it until its first run has finished, with its first world update and links:
+// anything after that, such as a regeneration or renamed voices, needs billing
+// of its own, or it could be repeated for free without end. A session is
+// "done" from its first finished run on, also while a later one runs or after
+// one failed.
+function firstTimeSql(alias: string, work: SessionAiWork): SQL<boolean> {
+  const s = sql.identifier(alias);
+  switch (work) {
+    case "run":
+      return sql<boolean>`${s}."status" <> 'done'`;
+    case "world":
+      return sql<boolean>`not exists (
+        select 1 from "world_updates" "applied"
+        where "applied"."session_id" = ${s}."id" and "applied"."status" = 'done'
+      )`;
+    case "links":
+      return sql<boolean>`not exists (
+        select 1 from "world_recap_link_runs" "linked" where "linked"."session_id" = ${s}."id"
+      )`;
+  }
+}
+
+// Whether the session's trial slot sees this work through.
+export function seenThroughSql(alias = "sessions", work: SessionAiWork = "run"): SQL<boolean> {
+  const s = sql.identifier(alias);
+  return sql<boolean>`coalesce(${s}."billing_basis" = 'trial' and ${firstTimeSql(alias, work)}, false)`;
+}
+
+// Whether Libby may run AI on the session now: its trial slot sees it through,
+// its campaign is covered, or a DM of it has a trial slot free. A session let
+// through on access that has since ended counts towards the trial already, so
+// for its first time it needs no free slot, only to be within the limit.
+// claimInference is what takes the slot.
+export function mayRunAiSql(alias = "sessions", work: SessionAiWork = "run"): SQL<boolean> {
   if (!dmBillingEnabled()) return sql<boolean>`true`;
   const s = sql.identifier(alias);
   return sql<boolean>`(
-    coalesce(${s}."billing_basis" = 'trial', false)
+    ${seenThroughSql(alias, work)}
     or ${sessionCoveredSql(alias)}
     or exists (
       select 1 from ${dmsOf(sql`${s}`)}
         and ${trialSessionsUsedSql()} < ${dmTrialSessions()}::int
-          + (case when ${s}."billing_basis" is not null and ${s}."status" <> 'failed' then 1 else 0 end)
+          + (case when ${s}."billing_basis" is not null and ${s}."status" <> 'failed'
+            and ${firstTimeSql(alias, work)} then 1 else 0 end)
     )
   )`;
+}
+
+// The same for the campaign work of the campaign_billing_waits row in scope as
+// "wait". A backfill regenerates the session, so it goes by a run's rule.
+export function mayRunWaitSql(alias: string): SQL<boolean> {
+  return sql<boolean>`(case "wait"."work"
+    when 'world' then ${mayRunAiSql(alias, "world")}
+    when 'links' then ${mayRunAiSql(alias, "links")}
+    else ${mayRunAiSql(alias)}
+  end)`;
 }
 
 // Whether an earlier session of the campaign is parked for billing and could
@@ -131,7 +176,7 @@ export function worldParkedSql(campaignId: SQL): SQL<boolean> {
     where "wait"."campaign_id" = ${campaignId}
       and "wait"."work" in ('world', 'backfill')
       and not (
-        ${mayRunAiSql("wait_session")}
+        ${mayRunWaitSql("wait_session")}
         and greatest("wait"."since", ${billingChangedSql("wait_session")})
           < ${utcNow} - make_interval(secs => ${STUCK_PROCESSING_MS / 1000})
       )
@@ -155,22 +200,22 @@ export function holdsUpWorldSql(startedAt: SQL): SQL<boolean> {
 
 // How a billing wait shows on the pages: "billing" while billing is inactive,
 // "billing_queued" once it is active and the work waits for its turn.
-const waitReason = (alias: string) =>
-  sql`case when ${mayRunAiSql(alias)} then 'billing_queued' else 'billing' end`;
+const waitReason = (work: SessionAiWork) =>
+  sql`case when ${mayRunAiSql("sessions", work)} then 'billing_queued' else 'billing' end`;
 
 // The billing wait of the run in scope as processing_runs, of the session in
 // scope as sessions. Null when the run isn't waiting for billing.
 export function runBillingWaitSql(): SQL<"billing" | "billing_queued" | null> {
   return sql<
     "billing" | "billing_queued" | null
-  >`case when "processing_runs"."billing_waiting_since" is not null then ${waitReason("sessions")} end`;
+  >`case when "processing_runs"."billing_waiting_since" is not null then ${waitReason("run")} end`;
 }
 
 // The same for the world update of the session in scope as sessions: its
 // campaign's world chain is parked at it.
 export function worldBillingWaitSql(): SQL<"billing" | "billing_queued" | null> {
   return sql<"billing" | "billing_queued" | null>`(
-    select ${waitReason("sessions")} from "campaign_billing_waits" "wait"
+    select ${waitReason("world")} from "campaign_billing_waits" "wait"
     where "wait"."session_id" = "sessions"."id" and "wait"."work" = 'world'
   )`;
 }

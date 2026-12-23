@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { parkRun } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
   completeProcessingRun,
   reconcilePendingJobs,
+  startInferenceRegeneration,
   storeAggregatedTranscript,
   storeRunLedger,
   storeRunRecap,
@@ -368,6 +370,61 @@ describe("room recordings", () => {
 
     // Another run now holds the session.
     expect(await startSpeakerReaggregation(room.sessionId)).toBeNull();
+  });
+});
+
+describe("naming voices while the recap waits for billing", () => {
+  it.each(["summarizing", "recapping"] as const)(
+    "puts the transcript of a run parked at %s together again, with the new names",
+    async (step) => {
+      const room = await uploadRoom();
+      await addGm(room.campaignId);
+      await detected(room);
+      for (const { segmentId } of CLIPS) await transcribeClip(room.sessionId, segmentId);
+      await saveSpeakerAssignments(room.sessionId, NAMES, true);
+      await storeAggregatedTranscript(room.runId, artifactWrite("room-transcript"));
+      if (step === "recapping") await storeRunLedger(room.runId, artifactWrite("room-ledger"));
+      await parkRun(room.runId, step);
+      const before = (await jobs(JOB_QUEUES.advanceProcessingRun)).length;
+
+      const renamed = [NAMES[0]!, { ...NAMES[0]!, label: "speaker:2" }, NAMES[2]!];
+      await saveSpeakerAssignments(room.sessionId, renamed, true);
+      expect(await run(room.runId)).toMatchObject({
+        status: "aggregating",
+        billingWaitingSince: null,
+      });
+      expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toHaveLength(before + 1);
+      expect((await getTranscriptSegments(room.runId)).map((line) => line.username)).toEqual([
+        "Mira",
+        "Mira",
+      ]);
+      expect(await storeAggregatedTranscript(room.runId, artifactWrite("renamed"))).toBe(true);
+      expect((await run(room.runId)).status).toBe("summarizing");
+    },
+  );
+
+  it("turns a parked recap rewrite into one that makes its own transcript", async () => {
+    const room = await uploadRoom();
+    await addGm(room.campaignId);
+    await detected(room);
+    for (const { segmentId } of CLIPS) await transcribeClip(room.sessionId, segmentId);
+    await saveSpeakerAssignments(room.sessionId, NAMES, true);
+    await storeAggregatedTranscript(room.runId, artifactWrite("room-transcript"));
+    await storeRunLedger(room.runId, artifactWrite("room-ledger"));
+    await storeRunRecap(room.runId, "recap", {} as SessionRecap);
+    await storeRunTitle(room.runId, "title");
+    await completeProcessingRun(room.runId);
+    const rewrite = await startInferenceRegeneration(room.sessionId);
+    await parkRun(rewrite, "summarizing");
+
+    await saveSpeakerAssignments(room.sessionId, NAMES, true);
+    expect(await run(rewrite)).toMatchObject({
+      kind: "retranscription",
+      status: "aggregating",
+      sourceTranscriptArtifactId: null,
+    });
+    expect(await getTranscriptSegments(rewrite)).toHaveLength(2);
+    expect((await session(room.sessionId)).status).toBe("done");
   });
 });
 

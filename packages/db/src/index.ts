@@ -171,7 +171,9 @@ export {
   parkRun,
   parkSegment,
   releaseBillingWaits,
+  wouldWaitForBilling,
 } from "./billing-waits.ts";
+export type { SessionAiWork } from "./billing-wait-sql.ts";
 export {
   getCampaignName,
   getCampaignSessionStats,

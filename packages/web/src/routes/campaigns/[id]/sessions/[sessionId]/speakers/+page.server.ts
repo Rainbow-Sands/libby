@@ -8,6 +8,7 @@ import {
   matchVoice,
   saveSpeakerAssignments,
   startSpeakerReaggregation,
+  wouldWaitForBilling,
   type SpeakerChoice,
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
@@ -31,10 +32,15 @@ async function requireMember(campaignId: string, sessionId: string, userId: stri
 export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) throw redirect(303, loginHref(url));
   await requireMember(params.id, params.sessionId, locals.user.id);
-  const [speakers, campaign, voices] = await Promise.all([
+  const [speakers, campaign, voices, waits] = await Promise.all([
     getSessionSpeakers(params.sessionId),
     getCampaignDetail(params.id),
     getCampaignVoices(params.id, params.sessionId),
+    // Only for what the page says about the recap.
+    wouldWaitForBilling(params.sessionId).catch((cause: unknown) => {
+      console.error(`Could not read billing for session ${params.sessionId}:`, cause);
+      return false;
+    }),
   ]);
   if (!speakers || !campaign) {
     throw error(
@@ -49,6 +55,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     sessionId: params.sessionId,
     status: speakers.status,
     confirmed: speakers.confirmedAt !== null,
+    waits,
     speakers: speakers.speakers.map(({ embedding, ...speaker }) => {
       // Remembered voices only prefill a speaker nobody has named yet.
       const match = matchVoice(embedding, voices);

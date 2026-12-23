@@ -9,7 +9,7 @@ vi.mock("../recording.ts", () => recording);
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
-  getSessionProgress: vi.fn(),
+  wouldWaitForBilling: vi.fn(),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...db,
@@ -43,7 +43,7 @@ beforeEach(() => {
     recordingControl: "members",
   });
   db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: true, canAccess: true });
-  db.getSessionProgress.mockResolvedValue({ status: "transcribing", waitingFor: null });
+  db.wouldWaitForBilling.mockResolvedValue(false);
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-18T23:02:30Z"));
 });
@@ -102,13 +102,13 @@ describe("/stop", () => {
     ],
     [
       "can't read billing",
-      () => db.getSessionProgress.mockRejectedValue(new Error("db down")),
+      () => db.wouldWaitForBilling.mockRejectedValue(new Error("db down")),
       "The recap will be posted here when it's ready.",
     ],
   ])("says what happens to the recap when it %s", async (_case, arrange, words) => {
     vi.stubEnv("WEB_URL", "https://libby.example/");
     vi.spyOn(console, "error").mockImplementation(() => {});
-    db.getSessionProgress.mockResolvedValue({ status: "transcribing", waitingFor: "billing" });
+    db.wouldWaitForBilling.mockResolvedValue(true);
     arrange();
     recording.getActiveSession.mockReturnValue({
       sessionId: "1766088000000",
@@ -122,6 +122,7 @@ describe("/stop", () => {
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: `Recording stopped after 3h 02m. ${words}`,
     });
+    expect(db.wouldWaitForBilling).toHaveBeenCalledWith("1766088000000", { firstRecap: true });
   });
 
   it("refuses privately, and keeps recording, when only the DM may stop", async () => {

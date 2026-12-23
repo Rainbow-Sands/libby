@@ -322,6 +322,7 @@ describe("with billing on", () => {
     expect((await newCampaignPage()).text).toContain("New campaign");
     expect(await createCampaign()).toMatchObject({ kind: "redirect" });
     expect(createCampaignQuery).toHaveBeenCalledOnce();
+    expect((await homePage()).links).toContain("/campaigns/new");
     vi.mocked(getDmAccount).mockImplementation(readAccount);
   });
 

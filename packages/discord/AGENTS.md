@@ -133,7 +133,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   `commands/dm-access.ts`), to add a line to the public notice: the recap
   waits for an active subscription, with the campaign page's link, or how many free sessions
   are left. The stopped notice and `/stop` say the same for a session that
-  waits (`readStoppedNote`). These messages are public, so they never name
+  waits (`readStoppedNote`, which asks whether it would
+  wait, since its last clips may still be uploading). These messages are public, so they never name
   whose subscription is inactive, or say why.
 - Replies use `allowedMentions: { parse: [] }`, show typing while the model
   works, and are split under 2000 characters (at most four messages).

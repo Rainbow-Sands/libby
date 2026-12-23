@@ -1,5 +1,5 @@
-import { eq, inArray, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { eq, inArray, sql, type SQL } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applySubscriptionSnapshot, getDmAccount, setBillingCustomer } from "./billing.ts";
 import {
   claimInference,
@@ -8,12 +8,13 @@ import {
   parkSegment,
   releaseBillingWaits,
   releaseRun,
+  wouldWaitForBilling,
 } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { grantDmCredit, revokeDmCredit, setDmFreeAccess } from "./dm-access.ts";
 import type { ProcessingRunStatus } from "./domain.ts";
 import { JOB_QUEUES } from "./jobs.ts";
-import { reconcilePendingJobs } from "./processing-runs.ts";
+import { failProcessingRun, reconcilePendingJobs } from "./processing-runs.ts";
 import { getSessionDetail } from "./queries.ts";
 import { deleteSession, getSessionDeletionPlan } from "./session-deletion.ts";
 import { beginClosingSession, finishClosingSession, markSegmentReady } from "./recording.ts";
@@ -25,6 +26,8 @@ import {
   sessionSegments,
   sessions,
   users,
+  worldRecapLinkRuns,
+  worldUpdates,
 } from "./schema.ts";
 import { countOpenSessionProblems, listAiSettingsWaits, listSessionProblems } from "./index.ts";
 import {
@@ -418,6 +421,133 @@ const remains = async (made: RecordingFixture) =>
 const unrecapped = async (made: RecordingFixture) =>
   (await getSessionDeletionPlan(made.campaignId, made.sessionId)).unrecapped;
 
+describe("a session Libby has finished", () => {
+  async function finishedOn(basis: "access" | "trial"): Promise<RecordingFixture> {
+    const made = await recording();
+    if (basis === "access") await subscribe();
+    else process.env.DM_TRIAL_SESSIONS = "1";
+    expect(await claimInference(made.sessionId)).toBe(true);
+    expect((await session(made.sessionId)).billingBasis).toBe(basis);
+    await finish(made, 0);
+    if (basis === "access") {
+      await subscribe("canceled");
+      process.env.DM_TRIAL_SESSIONS = "1";
+    }
+    return made;
+  }
+
+  it.each(["trial", "access"] as const)(
+    "on %s gets its first world update and links, and no later run, without billing",
+    async (basis) => {
+      const { sessionId, campaignId } = await finishedOn(basis);
+      expect(await claimInference(sessionId)).toBe(false);
+      expect(await wouldWaitForBilling(sessionId)).toBe(true);
+      expect(await wouldWaitForBilling(sessionId, { firstRecap: true })).toBe(false);
+
+      expect(await claimInference(sessionId, { work: "world" })).toBe(true);
+      await db.insert(worldUpdates).values({ sessionId, campaignId, status: "done" });
+      expect(await claimInference(sessionId, { work: "world" })).toBe(false);
+
+      expect(await claimInference(sessionId, { work: "links" })).toBe(true);
+      await db
+        .insert(worldRecapLinkRuns)
+        .values({ sessionId, campaignId, recapHash: "a", status: "done" });
+      expect(await claimInference(sessionId, { work: "links" })).toBe(false);
+
+      await subscribe();
+      for (const work of ["run", "world", "links"] as const) {
+        expect(await claimInference(sessionId, { work })).toBe(true);
+      }
+    },
+  );
+
+  it("may be regenerated while the trial has a slot free, using none", async () => {
+    const { sessionId } = await finishedOn("trial");
+    process.env.DM_TRIAL_SESSIONS = "2";
+    expect(await claimInference(sessionId)).toBe(true);
+    expect((await getDmAccount(DM))?.trial.used).toBe(1);
+  });
+
+  it("releases a parked first world update, and leaves a later one waiting", async () => {
+    const { sessionId, campaignId } = await finishedOn("trial");
+    await parkCampaignWork(campaignId, "world", sessionId);
+    expect(await releaseBillingWaits()).toBe(1);
+    await db.insert(worldUpdates).values({ sessionId, campaignId, status: "done" });
+    await parkCampaignWork(campaignId, "world", sessionId);
+    await parkCampaignWork(campaignId, "backfill", sessionId);
+    expect(await releaseBillingWaits()).toBe(0);
+  });
+
+  it("on the trial may be retried after failing, its slot gone since, until it finishes", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    const first = await recording();
+    await recordClip(first, "clip-1");
+    expect(await claimInference(first.sessionId)).toBe(true);
+    await beginClosingSession(first.sessionId, first.runId);
+    await finishClosingSession(first.sessionId, first.runId);
+    await failProcessingRun(first.runId, "boom");
+
+    const second = await recording(first.campaignId);
+    expect(await claimInference(second.sessionId)).toBe(true);
+    const third = await recording(first.campaignId);
+    expect(await claimInference(third.sessionId)).toBe(false);
+
+    await db
+      .update(sessions)
+      .set({ status: "transcribing", activeRunId: first.runId })
+      .where(eq(sessions.id, first.sessionId));
+    expect(await claimInference(first.sessionId)).toBe(true);
+    await finish(first, 0);
+    expect(await claimInference(first.sessionId)).toBe(false);
+  });
+});
+
+describe("wouldWaitForBilling", () => {
+  it("knows before the last clips are saved, with nothing parked yet", async () => {
+    const { sessionId, runId } = await recording();
+    await beginClosingSession(sessionId, runId);
+    expect(await waiting(runId)).toBe(false);
+    expect(await wouldWaitForBilling(sessionId, { firstRecap: true })).toBe(true);
+    process.env.DM_TRIAL_SESSIONS = "1";
+    expect(await wouldWaitForBilling(sessionId, { firstRecap: true })).toBe(false);
+    // The session on the last slot goes ahead; the next one waits.
+    expect(await claimInference(sessionId)).toBe(true);
+    expect(await wouldWaitForBilling(sessionId, { firstRecap: true })).toBe(false);
+  });
+});
+
+// A transaction that has taken `lock` and holds it until `release`.
+async function holding(lock: SQL): Promise<{ release: () => Promise<void> }> {
+  let locked!: () => void;
+  const ready = new Promise<void>((resolve) => (locked = resolve));
+  let letGo!: () => void;
+  const go = new Promise<void>((resolve) => (letGo = resolve));
+  const held = db.transaction(async (tx) => {
+    await tx.execute(lock);
+    locked();
+    await go;
+  });
+  await ready;
+  return {
+    release: async () => {
+      letGo();
+      await held;
+    },
+  };
+}
+
+async function untilBlocked(count: number): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      const [row] = await db.execute<{ waiting: number }>(sql`
+        select count(*)::int as waiting from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`);
+      expect(row!.waiting).toBe(count);
+    },
+    { timeout: 5000, interval: 10 },
+  );
+}
+
 describe("deleting a session that waits for billing", () => {
   async function parkedWithClip(): Promise<RecordingFixture> {
     const made = await recording();
@@ -577,6 +707,123 @@ describe("deleting a session that waits for billing", () => {
       if (saved === "refused") expect(gone).toBe(true);
       if (!gone) expect(saved).toBe("queued");
     }
+  });
+
+  // The delete holds the session and stops at its last statement, which lists
+  // the audio to remove; the other side arrives, waits, and finds it gone.
+  const deleting = async (made: RecordingFixture) => {
+    const table = await holding(sql`lock table orphaned_objects in share mode`);
+    const deleted = deleteSession(made.campaignId, made.sessionId, DM, []);
+    await untilBlocked(1);
+    return { deleted, release: table.release };
+  };
+
+  it("first, leaves a payment nothing to start and charges no trial slot", async () => {
+    const made = await parkedWithClip();
+    const before = (await jobs(JOB_QUEUES.transcribeSegment)).length;
+    const { deleted, release } = await deleting(made);
+    const paid = subscribe();
+    await untilBlocked(2);
+    await release();
+    await deleted;
+    await paid;
+    expect(await remains(made)).toBe(0);
+    expect(await jobs(JOB_QUEUES.transcribeSegment)).toHaveLength(before);
+  });
+
+  it("second, is refused while a payment starts it", async () => {
+    const made = await parkedWithClip();
+    // The release holds the run and stops at its clip.
+    const clip = await holding(
+      sql`select 1 from session_segments where session_id = ${made.sessionId} for update`,
+    );
+    const paid = subscribe();
+    await untilBlocked(1);
+    await expect(deleteSession(made.campaignId, made.sessionId, DM, [])).rejects.toThrow(
+      "busy with this session",
+    );
+    await clip.release();
+    await paid;
+    expect(await remains(made)).toBe(1);
+    expect(await waiting(made.runId)).toBe(false);
+  });
+
+  it("first, has a late clip refused, so its upload is removed", async () => {
+    const made = await parkedWithClip();
+    await db
+      .update(sessionSegments)
+      .set({ audioStatus: "failed", transcriptionStatus: "failed" })
+      .where(eq(sessionSegments.sessionId, made.sessionId));
+    const { deleted, release } = await deleting(made);
+    const clip = markSegmentReady(made.sessionId, made.runId, "clip-1");
+    await untilBlocked(2);
+    await release();
+    await deleted;
+    expect(await clip).toBe("refused");
+    expect(await remains(made)).toBe(0);
+  });
+
+  it("second, is refused while a late clip is being saved", async () => {
+    const made = await parkedWithClip();
+    await db
+      .update(sessionSegments)
+      .set({ audioStatus: "failed", transcriptionStatus: "failed" })
+      .where(eq(sessionSegments.sessionId, made.sessionId));
+    const segmentLock = await holding(
+      sql`select 1 from session_segments where session_id = ${made.sessionId} for update`,
+    );
+    const clip = markSegmentReady(made.sessionId, made.runId, "clip-1");
+    await untilBlocked(1);
+    await expect(deleteSession(made.campaignId, made.sessionId, DM, [])).rejects.toThrow(
+      "busy with this session",
+    );
+    await segmentLock.release();
+    expect(await clip).toBe("queued");
+    expect(await remains(made)).toBe(1);
+  });
+
+  it("is refused while the recording is ending, and possible once it has", async () => {
+    const made = await recording();
+    await recordClip(made, "clip-1");
+    await workClip(made, "clip-1");
+    await beginClosingSession(made.sessionId, made.runId);
+    // The end of the recording holds the run and stops at the session.
+    const row = await holding(sql`select 1 from sessions where id = ${made.sessionId} for update`);
+    const ended = finishClosingSession(made.sessionId, made.runId);
+    await untilBlocked(1);
+    await expect(deleteSession(made.campaignId, made.sessionId, DM, [])).rejects.toThrow(
+      "busy with this session",
+    );
+    await row.release();
+    await ended;
+    expect((await session(made.sessionId)).status).toBe("transcribing");
+    await deleteSession(made.campaignId, made.sessionId, DM, []);
+    expect(await remains(made)).toBe(0);
+  });
+
+  it("charges no trial slot taken by a release that lost to it", async () => {
+    process.env.DM_TRIAL_SESSIONS = "0";
+    const made = await parkedWithClip();
+    process.env.DM_TRIAL_SESSIONS = "1";
+    // As releaseRun does before it takes the run.
+    expect(await claimInference(made.sessionId)).toBe(true);
+    await deleteSession(made.campaignId, made.sessionId, DM, []);
+    expect((await getDmAccount(DM))?.trial.used).toBe(0);
+  });
+
+  it("charges the slot once Libby has transcribed some of it", async () => {
+    const made = await recording();
+    process.env.DM_TRIAL_SESSIONS = "1";
+    await recordClip(made, "clip-1");
+    await recordClip(made, "clip-2", 1);
+    expect(await claimInference(made.sessionId)).toBe(true);
+    await transcribeClip(made.sessionId, "clip-1");
+    const clip = await segment(made.sessionId, "clip-2");
+    await parkSegment(clip!.transcriptionJobId!, made.runId, made.sessionId, "clip-2");
+    await beginClosingSession(made.sessionId, made.runId);
+    await finishClosingSession(made.sessionId, made.runId);
+    await deleteSession(made.campaignId, made.sessionId, DM, []);
+    expect((await getDmAccount(DM))?.trial.used).toBe(1);
   });
 
   it("racing its release, is either deleted or started, never both", async () => {

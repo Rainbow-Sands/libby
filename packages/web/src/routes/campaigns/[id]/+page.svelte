@@ -74,7 +74,7 @@
     <p>{data.campaign.description}</p>
   {/if}
 
-  <CampaignStanding standing={data.standing} campaignId={data.campaign.id} />
+  {#if data.standing}<CampaignStanding standing={data.standing} campaignId={data.campaign.id} />{/if}
 
   {#if data.botInviteUrl}
     <section class="get-started" aria-labelledby="get-started-heading">

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
-import { db } from "./client.ts";
+import { db, type DatabaseTransaction } from "./client.ts";
 import type { AiWaitReason, SessionSource } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
@@ -446,9 +446,49 @@ export async function saveSpeakerAssignments(
       .set({ speakersConfirmedAt: new Date() })
       .where(eq(sessions.id, sessionId));
     // A run that finished transcribing while it waited for names moves on now.
-    if (session.activeRunId) await advanceTranscriptionBarrier(tx, session.activeRunId);
+    if (session.activeRunId) {
+      await advanceTranscriptionBarrier(tx, session.activeRunId);
+      await renameWaitingRun(tx, session.activeRunId);
+    }
     return { status: "confirmed", runId: session.activeRunId };
   });
+}
+
+// A run waiting for billing past its transcript has the old names in it, and
+// may wait for months. It goes back to put the transcript together again,
+// which takes no AI, and then waits as before. A regeneration of the recap
+// alone reads the published transcript, so it becomes one that makes its own.
+// The caller holds the run.
+async function renameWaitingRun(tx: DatabaseTransaction, runId: string): Promise<void> {
+  const [run] = await tx
+    .update(processingRuns)
+    .set({
+      status: "aggregating",
+      kind: sql`case when ${processingRuns.kind} = 'inference' then 'retranscription' else ${processingRuns.kind} end`,
+      sourceTranscriptArtifactId: null,
+      billingWaitingSince: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(processingRuns.id, runId),
+        isNotNull(processingRuns.billingWaitingSince),
+        inArray(processingRuns.status, ["summarizing", "recapping", "titling"]),
+      ),
+    )
+    .returning({ sessionId: processingRuns.sessionId });
+  if (!run) return;
+  await tx
+    .update(sessionSegments)
+    .set({ transcriptionRunId: runId, updatedAt: new Date() })
+    .where(
+      and(
+        eq(sessionSegments.sessionId, run.sessionId),
+        eq(sessionSegments.audioStatus, "ready"),
+        eq(sessionSegments.transcriptionStatus, "completed"),
+      ),
+    );
+  await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, randomUUID());
 }
 
 // Puts confirmed names on a session that already went through the pipeline:

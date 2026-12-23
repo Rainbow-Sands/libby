@@ -554,6 +554,22 @@ export async function deleteSession(
             where id = ${sessionId} and campaign_id = ${campaignId} and status <> 'failed'
               and billing_basis is not null
           )
+          -- Nor one that took its slot but was still waiting: its release lost
+          -- to this delete before Libby did anything.
+          and not (
+            exists (
+              select 1 from processing_runs
+              where id = (select active_run_id from sessions where id = ${sessionId})
+                and billing_waiting_since is not null
+            )
+            and not exists (
+              select 1 from processing_runs where session_id = ${sessionId} and status = 'done'
+            )
+            and not exists (
+              select 1 from session_segments
+              where session_id = ${sessionId} and transcription_status = 'completed'
+            )
+          )
         ),
         removed as (delete from sessions where id = ${sessionId} and campaign_id = ${campaignId})
       insert into orphaned_objects (kind, bucket, object_key)

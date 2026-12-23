@@ -26,7 +26,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     getCampaignAccess(params.id, locals.user.id),
     getCampaignDetail(params.id),
     getWorldSummary(params.id),
-    getCampaignDmState(params.id),
+    // Only for the banner about recaps: failing to read billing must not hide
+    // the campaign, or the way to upload a session.
+    getCampaignDmState(params.id).catch((cause: unknown) => {
+      console.error(`Could not read billing for campaign ${params.id}:`, cause);
+      return null;
+    }),
   ]);
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
   if (!campaign) throw error(404, "Campaign not found.");
@@ -97,7 +102,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     campaign,
     failures,
     canIngest: access.isMember,
-    standing: campaignStanding(dmState, { userId: locals.user.id, isMember: access.isMember }),
+    standing:
+      dmState && campaignStanding(dmState, { userId: locals.user.id, isMember: access.isMember }),
     canManage,
     // The DM's get-started steps, until the campaign is linked and recorded.
     botInviteUrl: canManage && (!campaign.linked || !recorded) ? getBotInviteUrl() : null,

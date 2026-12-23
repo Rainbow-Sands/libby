@@ -199,8 +199,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `session-problems.plan.db.test.ts` seeds 50,000 sessions and checks their
   plans read the job table once at most.
 - `billing-waits.ts` — AI work waiting for a DM's billing. `claimInference`
-  is the gate before every model call: a session on a trial slot always goes
-  on, one whose DM has access goes on, and otherwise it takes a trial slot,
+  is the gate before every model call: a session whose DM has access goes on,
+  one already let through (`sessions.billing_basis`) goes on until that work
+  has finished once (`SessionAiWork`: its run, first world update, first recap
+  links; a failed run doesn't end it), a finished one goes on while the trial
+  has a free slot, using none, and otherwise it takes a trial slot,
   one claim at a time per DM (an advisory lock per DM, in user id order,
   before the session's row). Told no, the worker parks: `parkSegment` (the
   clip `pending` with no job id, and its run marked, in one transaction),
@@ -212,7 +215,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   written and in the world; a live recording waits for no turn. The parked
   row decides, so any number of releases start a run once. `billingChanged`
   calls it for one DM after a subscription, credit or free access change, and
-  never throws. `releaseRun` locks the run, then its clips that have no job;
+  never throws. `wouldWaitForBilling` answers for messages and pages before
+  anything is parked. `releaseRun` locks the run, then its clips that have no job;
   `parkSegment` locks a clip that has one, then the run, so the two never
   wait for each other.
 - `billing-wait-sql.ts` — the SQL for the same rules, shared with the
@@ -438,7 +442,9 @@ and run lock order", pins each pairing that once did):
   `saveSpeakerAssignments` locks the active run it read, then the session
   `FOR NO KEY UPDATE`, each try in a savepoint: when the active run changed,
   rolling the savepoint back releases its locks before it tries again with
-  the new run.
+  the new run. When that run waits for billing past its transcript, confirming
+  sends it back to `aggregating` (`renameWaitingRun`), so the recap is written
+  with the new names once it is released.
 - **Starting a run** (for example `startFailedTranscriptionRetry`,
   `startTranscriptRegeneration`, `startInferenceRegeneration` and
   `startSpeakerReaggregation`): lock the session `FOR UPDATE` first, and lock

@@ -368,7 +368,7 @@ campaign page.
 
 Billing refuses no campaign (while it is on), upload or recording; only Ask
 Libby checks it (`getCampaignDmState`, admins excepted). Pages that read it for
-their words carry on when the read fails. A session whose AI work waits has
+their words (home, campaign, Who's who) carry on when the read fails. A session whose AI work waits has
 `waitingFor` `billing` (inactive) or `billing_queued` (active, not yet its
 turn). `sessionState` gives it the phase `waiting`, labelled "Waiting" and not
 "On hold": nothing is wrong, so it takes none of the amber. The words are in

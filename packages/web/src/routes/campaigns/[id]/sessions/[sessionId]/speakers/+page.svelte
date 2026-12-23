@@ -101,8 +101,12 @@
     <p class="muted">
       Libby heard {data.speakers.length}
       {data.speakers.length === 1 ? "voice" : "voices"}. Play a sample and pick who it is. {data.confirmed
-        ? "Changing a name writes the transcript and recap again."
-        : "The recap is written once you confirm."}
+        ? data.waits
+          ? "Libby saves your names now, and writes the transcript and recap again once a subscription is active for this campaign."
+          : "Changing a name writes the transcript and recap again."
+        : data.waits
+          ? "Libby saves your names now, and writes the recap once a subscription is active for this campaign."
+          : "The recap is written once you confirm."}
     </p>
 
     <div class="timeline" aria-label="Who spoke when">

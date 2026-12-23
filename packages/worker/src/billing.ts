@@ -1,7 +1,16 @@
-import { claimInference } from "@rainbot/db";
+import { claimInference, dmBillingEnabled, dmTrialSessions, type SessionAiWork } from "@rainbot/db";
 
 // A check that takes this long counts as failed.
 export const BILLING_CHECK_TIMEOUT_MS = 10_000;
+
+// Said when the worker starts: a worker without PADDLE_PRICE_ID holds nothing
+// back, which nothing else would show.
+export function billingStartupLine(): string {
+  if (!dmBillingEnabled()) {
+    return "[billing] off (no PADDLE_PRICE_ID): every session is processed";
+  }
+  return `[billing] on: sessions wait until their DM's billing is active; free trial sessions: ${dmTrialSessions()}`;
+}
 
 // Whether Libby may call a model for this session now (claimInference). When
 // the check itself fails or takes too long the answer is no: the work is
@@ -9,7 +18,7 @@ export const BILLING_CHECK_TIMEOUT_MS = 10_000;
 // checks again within a minute.
 export async function inferenceAllowed(
   sessionId: string,
-  options: { inTurn?: boolean } = {},
+  options: { inTurn?: boolean; work?: SessionAiWork } = {},
 ): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   try {

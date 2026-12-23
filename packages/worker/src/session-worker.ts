@@ -77,7 +77,7 @@ import {
   loadTranscriptArtifact,
   sweepOrphanedObjects,
 } from "@rainbot/storage";
-import { inferenceAllowed } from "./billing.ts";
+import { billingStartupLine, inferenceAllowed } from "./billing.ts";
 import { detectSpeakers } from "./detect-speakers.ts";
 import { splitTrack } from "./split-track.ts";
 import {
@@ -698,7 +698,7 @@ export async function updateCampaignWorldStep(
       await enqueueWorldUpdate(payload);
       return;
     case "next":
-      if (!(await inferenceAllowed(step.sessionId))) {
+      if (!(await inferenceAllowed(step.sessionId, { work: "world" }))) {
         await parkCampaignWork(payload.campaignId, "world", step.sessionId);
         return;
       }
@@ -814,7 +814,7 @@ export async function linkCampaignRecapsStep(
 ): Promise<void> {
   const step = await nextRecapLinkStep(payload.campaignId);
   if (step.kind === "finished") return;
-  if (!(await inferenceAllowed(step.sessionId))) {
+  if (!(await inferenceAllowed(step.sessionId, { work: "links" }))) {
     await parkCampaignWork(payload.campaignId, "links", step.sessionId);
     return;
   }
@@ -1057,6 +1057,7 @@ export async function sweepBillingWaits(): Promise<void> {
 }
 
 export async function runSessionWorker(signal: AbortSignal): Promise<void> {
+  console.log(billingStartupLine());
   const boss = await startJobQueue({ worker: true });
   const active = new ActiveJobs();
 

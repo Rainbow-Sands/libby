@@ -539,4 +539,5 @@ runs. Splitting a per-player track uses ffmpeg alone, so it doesn't ask.
 starts it at once from the web app; the sweep covers whatever that missed and
 takes a campaign's next session once the one before it is done. The worker
 needs `PADDLE_PRICE_ID` and `DM_TRIAL_SESSIONS`: without the first it
-processes everything.
+processes everything. It logs which it is, and the trial limit, when it starts
+(`billingStartupLine`).

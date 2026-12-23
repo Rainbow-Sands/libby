@@ -1,6 +1,6 @@
 import {
   getCampaignDmState,
-  getSessionProgress,
+  wouldWaitForBilling,
   type CampaignCreation,
   type CampaignDmState,
   type CampaignRefusal,
@@ -134,9 +134,11 @@ export async function readStartNote(
     : { note: null, waits: false };
 }
 
-// What a stopped recording's message says about its recap. The session's own
-// state decides: one on the last trial slot goes ahead.
+// What a stopped recording's message says about its recap. It asks whether the
+// session would wait, not whether it does: the last clips may still be
+// uploading, with nothing parked yet. One on the last trial slot goes ahead,
+// and one already finished (closed late, after a restart) waits for nothing.
 export async function readStoppedNote(campaignId: string, sessionId: string): Promise<string> {
-  const progress = await billingWords(() => getSessionProgress(sessionId));
-  return progress?.waitingFor === "billing" ? stoppedWaitNote(campaignId) : RECAP_COMING;
+  const waits = await billingWords(() => wouldWaitForBilling(sessionId, { firstRecap: true }));
+  return waits ? stoppedWaitNote(campaignId) : RECAP_COMING;
 }

@@ -40,9 +40,14 @@ then they **wait**:
   DM's access is recorded.
 - If billing lapses while a session is being processed, the step in progress
   finishes and the next one waits, keeping what is done. A session on a trial
-  slot is always finished.
-- An admin's retry or regeneration in a campaign without active billing waits
-  as well.
+  slot goes on to its recap and its place in the world, even when the trial is
+  used up or the subscription ends meanwhile. If it failed on the way, it can
+  be retried.
+- Work on a session Libby has already finished, such as an admin's
+  regeneration or new names for its voices, needs active billing, or a trial
+  with sessions left (it uses none of them). Otherwise it waits as well, and
+  the session keeps its old results until then. Names given on **Who's who**
+  are always saved at once.
 - If the worker can't check billing, the work waits and is checked again
   within a minute.
 - A session still waiting two hours after billing became active and its turn

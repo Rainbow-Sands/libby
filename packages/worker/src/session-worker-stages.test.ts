@@ -97,6 +97,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
   TRACK_SPLIT_EXHAUSTED: (await importOriginal<typeof import("@rainbot/db")>())
     .TRACK_SPLIT_EXHAUSTED,
+  dmBillingEnabled: () => false,
   ...db,
 }));
 vi.mock("@rainbot/storage", () => ({
@@ -1185,6 +1186,11 @@ describe("work waiting for billing", () => {
       ["campaign-1", "world", "session-1"],
       ["campaign-1", "links", "session-1"],
       ["campaign-1", "backfill", "session-1"],
+    ]);
+    expect(db.claimInference.mock.calls.map(([, options]) => options)).toEqual([
+      { work: "world" },
+      { work: "links" },
+      {},
     ]);
     expect(db.startInferenceRegeneration).not.toHaveBeenCalled();
   });
