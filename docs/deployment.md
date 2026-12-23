@@ -93,7 +93,9 @@ container.** Losing it costs:
   database or the storage is down, every clip since then.
 - **A stop.** When someone stops a recording while the database is down, only a
   note in this folder says so. Without it, a bot that restarts before the
-  database is back can start recording that session again.
+  database is back can start recording that session again. Two rarer notes are
+  lost too: that a `/start` failed, so its session could be resumed after all,
+  and which clips of people who weren't in the session are still to be removed.
 
 `docker-compose.yml` keeps it in the `recordings` volume, which only the bot
 uses. The volume outlives `docker compose down`, but `docker compose down -v`
@@ -103,13 +105,27 @@ volume.
 
 With your own Compose file or without Docker, set `RECORDINGS_DIR` yourself.
 The default is in the temporary directory, which a new container starts without
-and many systems empty at a restart. To move the folder, end all recordings and
-wait until it holds no `.ogg` files, then stop the bot and start it with the new
-folder. If clips can't be saved first, stop the bot, copy the whole folder, and
-mount the copy at the same path as before, because the database knows each
-session's folder by its full path. If the old folder is inside a container, do
-this before an update, which removes that container (`docker cp` copies it out,
-also from a stopped one).
+and many systems empty at a restart.
+
+To move the folder, use one of these two ways:
+
+- **Empty it first.** With the database and the storage up, end all recordings
+  and wait until no `clips` folder holds an `.ogg` file and there is no
+  `stopped.json`, then stop the bot and start it with the new folder. Files in
+  an `unusable` folder never go away, so don't wait for those.
+- **Copy it,** if clips can't be saved first. Stop the bot, copy the whole
+  folder, mount the copy at the same path as before, and leave `RECORDINGS_DIR`
+  as it was (unset if it was unset).
+
+**Never start the bot with a copy at another path.** The database knows each
+session's folder by its full path, so Libby takes the clips in the copy for
+lost: they stay unsaved without a word in the log, or are deleted once the copy
+is at the right path.
+
+If the old folder is inside a container, move it before an update, which removes
+that container. `docker cp` copies it out, also from a stopped container. Copy
+it into a folder that doesn't exist yet: otherwise everything ends up one level
+deeper, where the bot doesn't find it.
 
 ## Environment variables
 
