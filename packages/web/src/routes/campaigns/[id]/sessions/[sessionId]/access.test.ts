@@ -314,6 +314,11 @@ describe("failed world update during a regeneration", () => {
       value: { canRetryWorldUpdate: false, worldRetryNote: NOTES_WITHHELD },
     });
     expect(await notes(PLAYER)).toEqual({ failed: PLAIN, admin: null });
+    vi.mocked(db.getWorldUpdateRetry).mockResolvedValueOnce("notes-withheld");
+    session.current = sessionRow({ status: "done", regeneration: null, recap: null });
+    expect(await call(page.load, ADMIN, { url: WORLD_TAB })).toMatchObject({
+      value: { worldRetryNote: NOTES_WITHHELD.replace("rewritten", "written") },
+    });
   });
 
   it("promises a retry to everyone while no later session is in the world", async () => {

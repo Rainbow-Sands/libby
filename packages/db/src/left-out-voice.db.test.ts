@@ -809,6 +809,21 @@ describe("the failures page after such a rewrite failed", () => {
     expect((await listed())[0]).toEqual({ kind: "names", voices: 2, worldOpen: false });
   });
 
+  it("says there is no recap when speech was heard again but nothing written of it", async () => {
+    const { sessionId } = await roomWithEveryoneIn();
+    await finishWithoutSpeech(sessionId);
+    const heard = await retranscribe(sessionId);
+    for (const { segmentId } of CLIPS) await transcribeClip(sessionId, segmentId);
+    await aggregate(heard);
+    await failProcessingRun(heard, "model broke");
+    // Only a name changes: its old notes are still good for the world.
+    await failedRewrite(sessionId, named("May"));
+    const entry = { kind: "names", noRecap: true, leftOut: 0 };
+    expect(await listSessionProblems()).toMatchObject([{ ...entry, worldOpen: false }]);
+    await failedRewrite(sessionId, OUT_AGAIN);
+    expect(await listSessionProblems()).toMatchObject([{ ...entry, worldOpen: true }]);
+  });
+
   it("claims no voice when the names it had aren't known, but what the world does", async () => {
     const { sessionId, campaignId } = await finishedRoom();
     await failedRewrite(sessionId);

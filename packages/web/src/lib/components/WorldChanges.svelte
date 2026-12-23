@@ -107,7 +107,7 @@
   {:else if changes.status === "skipped" && changes.hasNotes && withheld?.rewriting}
     <p class="empty">The world has not been updated from this session yet.</p>
   {:else if changes.status === "skipped" && changes.hasNotes && withheld}
-    <p class="empty">{worldNotesWithheldText(withheld.voices)}</p>
+    <p class="empty">{worldNotesWithheldText(withheld.voices, kept)}</p>
   {:else if changes.status === "skipped"}
     <p class="empty">{WORLD_NO_NOTES_TEXT}</p>
   {:else if changes.pages.length === 0 && duplicates.length === 0}

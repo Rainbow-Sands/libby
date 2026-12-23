@@ -95,6 +95,9 @@ export interface SessionProblem {
   leftOut: number;
   notesLost: boolean;
   worldOpen: boolean;
+  // For a "names" problem, whether there is no recap: the last finished run had
+  // no lines, and the one for the names that give it lines failed.
+  noRecap: boolean;
   handledAt: Date | null;
   handledBy: string | null;
 }
@@ -123,6 +126,7 @@ interface ProblemRow extends Record<string, unknown> {
   left_out: number;
   notes_lost: boolean;
   world_open: boolean;
+  no_recap: boolean;
   handled_ms: number | null;
   handled_by: string | null;
 }
@@ -235,9 +239,13 @@ function problemsQuery(options: { openOnly: boolean }) {
       clips.lost_clips, clips.failed_clips, clips.transcribed_clips,
       clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
-      names.notes_lost,
+      names.notes_lost, names.no_recap,
       -- With every voice left out a rewritten session has nothing for the world.
-      p.kind = 'names' and (names.notes_lost or ${notesHoldLeftOutSql()})
+      p.kind = 'names' and (names.notes_lost or ${notesHoldLeftOutSql()}
+          or (names.no_recap and not exists (
+            select 1 from ${a} where ${a.sessionId} = ${s.id} and ${a.isCurrent}
+              and ${a.kind} = 'session_ledger'
+          )))
         and not ${laterSessionApplied} and not exists (
         select 1 from ${worldUpdates}
         where ${worldUpdates.sessionId} = ${s.id} and ${worldUpdates.status} = 'done'
@@ -268,7 +276,8 @@ function problemsQuery(options: { openOnly: boolean }) {
       where ${seg.sessionId} = p.session_id
     ) clips
     cross join lateral (
-      select p.kind = 'names' and not ${namesBehindSql()} as notes_lost
+      select p.kind = 'names' and not ${namesBehindSql()} as notes_lost,
+        p.kind = 'names' and ${s.recap} is null as no_recap
     ) names
     left join ${handledSessionProblems}
       on ${handledSessionProblems.runId} = p.run_id and ${handledSessionProblems.kind} = p.kind
@@ -308,6 +317,7 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     leftOut: row.left_out,
     notesLost: row.notes_lost,
     worldOpen: row.world_open,
+    noRecap: row.no_recap,
     handledAt: row.handled_ms === null ? null : new Date(row.handled_ms),
     handledBy: row.handled_by,
   }));

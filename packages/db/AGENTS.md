@@ -276,6 +276,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   So is one whose names are right but whose notes were retired when everyone
   was left out, once the rewrite for a voice brought back failed too
   (`notesLostSql`, `notesLost`): the world passes over it until it has notes.
+  One that has no recap at all, since the last finished run had no lines, says
+  so (`noRecap`) rather than that its recap has old names.
   `countOpenSessionProblems` also counts sessions held for the AI settings,
   once each and not when already failed or stuck, and each provider outage
   (`ai_outages`) once, however many sessions it holds, each busy provider

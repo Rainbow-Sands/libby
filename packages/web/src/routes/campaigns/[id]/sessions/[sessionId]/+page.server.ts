@@ -46,7 +46,7 @@ import { toWorldLinkPages } from "$lib/server/world";
 import {
   failedWorldNote,
   worldPassedMessage,
-  WORLD_NOTES_WITHHELD_TEXT,
+  worldNotesWithheldMessage,
   worldRetryBlockedMessage,
   worldTooLateText,
 } from "$lib/sessions";
@@ -304,7 +304,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       access.isAdmin && !worldTooLate && session.regeneration && worldChanges?.status === "failed"
         ? worldRetryBlockedMessage(session, worldAfterRegeneration)
         : worldUpdateRetry === "notes-withheld"
-          ? WORLD_NOTES_WITHHELD_TEXT
+          ? worldNotesWithheldMessage(kept)
           : null,
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
@@ -424,7 +424,7 @@ export const actions: Actions = {
           message: worldPassedMessage(keptOf(session)),
         });
       case "notes-withheld":
-        return fail(409, { message: WORLD_NOTES_WITHHELD_TEXT });
+        return fail(409, { message: worldNotesWithheldMessage(keptOf(session)) });
       case "session-unfinished":
         return fail(409, {
           message: worldRetryBlockedMessage(

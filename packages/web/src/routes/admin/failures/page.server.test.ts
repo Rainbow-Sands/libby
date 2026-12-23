@@ -728,6 +728,13 @@ describe("failed world updates", () => {
       expect(result.data.message).toMatch(message);
     }
 
+    // Without a recap there is none to rewrite.
+    db.getSessionDetail.mockResolvedValue({ recap: null, transcriptHasLines: true });
+    worker.requestWorldUpdateRetry.mockResolvedValueOnce({ kind: "notes-withheld" });
+    expect(await actions.retryWorldUpdate(event(ADMIN, form))).toMatchObject({
+      data: { message: "Libby won't add this session to the world until its recap is written." },
+    });
+
     const bad = (await actions.retryWorldUpdate(event(ADMIN, { sessionId: "" }))) as {
       status: number;
     };

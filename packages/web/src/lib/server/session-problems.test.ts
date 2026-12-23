@@ -32,6 +32,7 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     gaps: { lost: 0, failed: 0, seconds: 0 },
     leftOut: 0,
     notesLost: false,
+    noRecap: false,
     worldOpen: false,
     handledAt: null,
     handledBy: null,
@@ -177,6 +178,27 @@ describe("toProblemView", () => {
       retry: {
         action: "regenerate",
         confirm: 'Write new notes for "The Drowned Bell", and rewrite its recap and title?',
+      },
+    });
+  });
+
+  it("says a session has no recap, not that it has an old one", () => {
+    const missing = (worldOpen: boolean, error: string | null) =>
+      toProblemView(
+        problem({ kind: "names", sessionStatus: "done", noRecap: true, worldOpen, error }),
+        now,
+      );
+    const reason =
+      "This session has no recap: Libby couldn't finish writing one with the names in Who's who.";
+    expect(missing(true, "fetch failed").reason).toBe(
+      `${reason} Libby couldn't reach her AI service. Libby won't add this session to the world until its recap is written. Run it again before a later session is in the world, or this one stays out for good.`,
+    );
+    expect(missing(false, null)).toMatchObject({
+      reason,
+      label: "Recap missing",
+      retry: {
+        action: "regenerate",
+        confirm: 'Write the recap and title of "The Drowned Bell" with the names in Who\'s who?',
       },
     });
   });

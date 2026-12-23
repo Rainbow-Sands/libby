@@ -20,6 +20,7 @@ import {
   restartStuckRun,
   restartStuckWorldUpdate,
   stopLostRecording,
+  type KeptResults,
   type SessionProblemKind,
 } from "@rainbot/db";
 import { requestWorldUpdateRetry } from "@rainbot/worker";
@@ -31,7 +32,7 @@ import {
   toFailureViews,
   toOutageViews,
 } from "$lib/server/session-problems";
-import { WORLD_NOTES_WITHHELD_TEXT, worldPassedMessage } from "$lib/sessions";
+import { worldNotesWithheldMessage, worldPassedMessage } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
 
 const VIEWS = ["open", "handled", "all"] as const;
@@ -140,12 +141,12 @@ const MOVED_MESSAGE =
   "That session has moved on since this page loaded, so Libby left it alone. Reload to see where it is now.";
 
 // Why a session a later one passed can't be added, with what of it is safe.
-async function passedMessage(sessionId: string): Promise<string> {
+async function kept(sessionId: string): Promise<KeptResults> {
   const session = await getSessionDetail(sessionId);
-  return worldPassedMessage({
+  return {
     hasRecap: Boolean(session?.recap ?? session?.recapSections),
     hasTranscript: session?.transcriptHasLines ?? false,
-  });
+  };
 }
 
 export const actions: Actions = {
@@ -198,7 +199,7 @@ export const actions: Actions = {
         });
       case "later-sessions":
         return fail(409, {
-          message: await passedMessage(sessionId),
+          message: worldPassedMessage(await kept(sessionId)),
         });
       case "session-unfinished":
         return fail(409, {
@@ -260,10 +261,10 @@ export const actions: Actions = {
         };
       case "later-sessions":
         return fail(409, {
-          message: await passedMessage(sessionId),
+          message: worldPassedMessage(await kept(sessionId)),
         });
       case "notes-withheld":
-        return fail(409, { message: WORLD_NOTES_WITHHELD_TEXT });
+        return fail(409, { message: worldNotesWithheldMessage(await kept(sessionId)) });
       case "session-unfinished":
         return fail(409, {
           message:

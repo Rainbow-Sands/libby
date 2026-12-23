@@ -499,6 +499,30 @@ describe("leaving everyone out when that rewrite fails for good", () => {
     expect(await listSessionProblems()).toEqual([]);
   });
 
+  it("lists a missing recap when a voice comes back after everyone was left out", async () => {
+    const { sessionId, campaignId, runId } = await namedRoom();
+    await writeUp(runId);
+    await setRecap(sessionId, "recap");
+    await leaveOut(sessionId);
+    expect(await listSessionProblems()).toEqual([]);
+    const back = await rename(sessionId, NAMES);
+    await aggregate(back);
+    await failProcessingRun(back, "model broke");
+    const missing = { kind: "names", noRecap: true, notesLost: false, leftOut: 0 };
+    expect(await listSessionProblems()).toMatchObject([{ ...missing, worldOpen: true }]);
+
+    const later = await reachesNext(campaignId, sessionId);
+    await record(campaignId, later, update([]), noRecap);
+    expect(await listSessionProblems()).toMatchObject([{ ...missing, worldOpen: false }]);
+
+    // Its own action writes the recap.
+    const again = await startInferenceRegeneration(sessionId);
+    expect(await useNewNames(again)).toBe(true);
+    await aggregate(again);
+    expect(await writeUp(again)).toBe(true);
+    expect(await listSessionProblems()).toEqual([]);
+  });
+
   it("offers no world update again while the notes are lost", async () => {
     const { sessionId, campaignId, runId } = await namedRoom();
     await writeUp(runId);
@@ -506,6 +530,13 @@ describe("leaving everyone out when that rewrite fails for good", () => {
     await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
     await failProcessingRun(await rename(sessionId, OUT), "storage is down");
     await failProcessingRun(await rename(sessionId, NAMES), "model broke");
+    // Libby settled it with the notes (skipWithoutNotes); one from before that
+    // is still failed.
+    expect(await worldStatus(sessionId)).toBe("skipped");
+    await db
+      .update(worldUpdates)
+      .set({ status: "failed" })
+      .where(eq(worldUpdates.sessionId, sessionId));
     expect(await getWorldUpdateRetry(sessionId)).toBe("notes-withheld");
     // Listed for its notes only.
     expect(await listFailedWorldUpdates()).toEqual([]);

@@ -177,12 +177,14 @@ function problemReason(
       return [
         problem.notesLost
           ? "Libby removed this session's notes when every voice was left out in Who's who. A voice is back in the game now, but she couldn't finish writing new ones."
-          : namesReason(problem.leftOut),
+          : problem.noRecap
+            ? "This session has no recap: Libby couldn't finish writing one with the names in Who's who."
+            : namesReason(problem.leftOut),
         failure?.reason,
         problem.worldOpen &&
           (problem.notesLost
             ? "Without the notes she can't add this session to the world, and once a later session is in the world it's too late."
-            : "Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good."),
+            : `Libby won't add this session to the world until its recap is ${problem.noRecap ? "written" : "rewritten"}. Run it again before a later session is in the world, or this one stays out for good.`),
       ]
         .filter(Boolean)
         .join(" ");
@@ -243,9 +245,11 @@ function problemRetry(
       label: "Run again",
       confirm: problem.notesLost
         ? `Write new notes for ${session}, and rewrite its recap and title?`
-        : problem.leftOut > 0
-          ? `Rewrite the recap and title of ${session} without the voices left out in Who's who?`
-          : `Rewrite the recap and title of ${session} with the names in Who's who?`,
+        : problem.noRecap
+          ? `Write the recap and title of ${session} with the names in Who's who?`
+          : problem.leftOut > 0
+            ? `Rewrite the recap and title of ${session} without the voices left out in Who's who?`
+            : `Rewrite the recap and title of ${session} with the names in Who's who?`,
     };
   }
   if (problem.failedClips > 0) {
@@ -320,6 +324,7 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
     key: `${problem.kind}:${problem.runId}`,
     kind: problem.kind,
     ...(problem.notesLost ? { label: "Session notes missing" } : {}),
+    ...(problem.noRecap ? { label: "Recap missing" } : {}),
     ...(problem.kind === "names" && problem.leftOut > 0
       ? { label: "Left-out voice in recap" }
       : {}),
