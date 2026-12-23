@@ -30,6 +30,7 @@ import {
   session,
   startRecording,
   transcribeClip,
+  loseTexts,
 } from "./testing/fixtures.ts";
 import {
   CLIPS,
@@ -333,6 +334,7 @@ describe("the notes of a session that lost its lines", () => {
     await writeUp(runId);
     const refs = CLIPS.map((ref) => ({ ...ref, userId: ref.label }));
     const again = await startTranscriptRegeneration(sessionId, refs);
+    await loseTexts(sessionId);
     for (const { segmentId } of CLIPS) await giveUp(sessionId, again, segmentId);
     await db
       .update(processingRuns)

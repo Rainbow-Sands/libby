@@ -15,3 +15,10 @@ export function describeGaps(gaps: TranscriptGapSummary): string {
 export function partialTranscriptNote(gaps: TranscriptGapSummary): string {
   return `Libby couldn't transcribe ${describeGaps(gaps)}, so the transcript and recap may miss what was said then.`;
 }
+
+// Tells site admins that some clips have older text than the rest: the last
+// transcription got nothing for them, most often because their audio is gone.
+export function keptTextNote(clips: number): string {
+  const [what, their] = clips === 1 ? ["1 clip", "its"] : [`${clips} clips`, "their"];
+  return `Libby couldn't transcribe ${what} again, so ${clips === 1 ? "it keeps" : "they keep"} the text from an earlier transcription. The saved audio may be gone; the worker log has ${their} errors.`;
+}

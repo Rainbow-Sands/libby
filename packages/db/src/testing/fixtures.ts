@@ -127,6 +127,15 @@ export async function transcribeClip(sessionId: string, segmentId: string): Prom
   );
 }
 
+// As a re-transcription started before clips kept their text left them: rows
+// like these are still in production.
+export async function loseTexts(sessionId: string): Promise<void> {
+  await db
+    .update(sessionSegments)
+    .set({ transcript: null, transcribedAt: null })
+    .where(eq(sessionSegments.sessionId, sessionId));
+}
+
 // As if Whisper had heard nothing in the session's clips.
 export async function silenceClips(sessionId: string): Promise<void> {
   await db

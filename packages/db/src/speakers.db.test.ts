@@ -37,6 +37,7 @@ import { restartStuckRun } from "./stuck-runs.ts";
 import {
   artifactWrite,
   jobs,
+  loseTexts,
   run,
   runsOf,
   segment,
@@ -59,6 +60,7 @@ import {
 } from "./testing/room-fixtures.ts";
 import {
   countFailedTranscriptions,
+  countKeptTexts,
   failSegmentTranscription,
   getPublishedLinesToKeep,
   getTranscriptGaps,
@@ -448,6 +450,7 @@ async function halfLost(
   await writeUp(room.runId);
   const refs = CLIPS.map((ref) => ({ ...ref, userId: ref.label }));
   const again = await startTranscriptRegeneration(room.sessionId, refs);
+  await loseTexts(room.sessionId);
   for (const segmentId of transcribed) await transcribeClip(room.sessionId, segmentId);
   await meanwhile?.(room.sessionId);
   await failProcessingRun(again, "stopped");
@@ -807,6 +810,62 @@ describe("new names for a transcript with a gap", () => {
     const last = await rename(sessionId);
     await keepPublishedLines(last, published);
     expect(await getTranscriptSegments(last)).toEqual([]);
+  });
+
+  // A voice left out, the session transcribed again without its audio, and the
+  // voice brought back.
+  it("bring back what a left out voice said, though its audio is gone", async () => {
+    const room = await uploadRoom();
+    await addGm(room.campaignId);
+    await detected(room);
+    for (const { segmentId } of CLIPS) await transcribeClip(room.sessionId, segmentId);
+    await saveSpeakerAssignments(room.sessionId, NAMES, true);
+    await aggregate(room.runId);
+    await writeUp(room.runId);
+    const without = await rename(room.sessionId, [
+      NAMES[0]!,
+      { label: "speaker:2", kind: "ignore" },
+      NAMES[2]!,
+    ]);
+    await aggregate(without);
+    await writeUp(without);
+
+    const refs = CLIPS.map((ref) => ({ ...ref, userId: ref.label }));
+    const again = await startTranscriptRegeneration(room.sessionId, refs);
+    await transcribeClip(room.sessionId, "turn-00001");
+    await giveUp(room.sessionId);
+    expect((await run(again)).status).toBe("aggregating");
+    // Not while it is left out, nor counted for the admins' note.
+    const shown = await getTranscriptSegments(again);
+    expect(shown.map((line) => line.segmentId)).not.toContain("turn-00002");
+    expect(await countKeptTexts(room.sessionId)).toBe(shown.length - 1);
+    await aggregate(again);
+    await writeUp(again);
+
+    const back = await rename(room.sessionId, NAMES);
+    const lines = await getTranscriptSegments(back);
+    expect(lines.map((line) => line.segmentId)).toContain("turn-00002");
+    expect(await getTranscriptGaps(room.sessionId, back)).toEqual([]);
+  });
+
+  it("keep the text of clips a stopped re-transcription never reached", async () => {
+    const room = await uploadRoom();
+    await addGm(room.campaignId);
+    await detected(room);
+    for (const { segmentId } of CLIPS) await transcribeClip(room.sessionId, segmentId);
+    await saveSpeakerAssignments(room.sessionId, NAMES, true);
+    const before = await getTranscriptSegments(room.runId);
+    await aggregate(room.runId);
+    await writeUp(room.runId);
+    const refs = CLIPS.map((ref) => ({ ...ref, userId: ref.label }));
+    const again = await startTranscriptRegeneration(room.sessionId, refs);
+    await failProcessingRun(again, "stopped");
+    const rerun = await rename(room.sessionId);
+    expect((await run(rerun)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(rerun)).map((line) => line.text)).toEqual(
+      before.map((line) => line.text),
+    );
+    expect(await getTranscriptGaps(room.sessionId, rerun)).toEqual([]);
   });
 
   it("count no gap of a voice left out, on either page", async () => {

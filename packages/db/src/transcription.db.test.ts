@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { parkSegment } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
@@ -16,7 +17,7 @@ import {
   registerRecordingSegment,
 } from "./recording.ts";
 import { clearProcessingRunWait, interruptProcessingRunWait } from "./run-waiting.ts";
-import { sessionSegments } from "./schema.ts";
+import { processingRuns, sessions, sessionSegments } from "./schema.ts";
 import {
   artifactWrite,
   clipRef,
@@ -34,11 +35,13 @@ import {
   type RecordingFixture,
 } from "./testing/fixtures.ts";
 import {
+  canContinueFromClips,
   canFinishWithGaps,
   claimAggregationIfReady,
   claimSegmentForTranscription,
   completeSegmentTranscription,
   countFailedTranscriptions,
+  countKeptTexts,
   failSegmentTranscription,
   getAudioSegmentRefs,
   getTranscriptGaps,
@@ -596,7 +599,8 @@ describe("re-transcribing a session", () => {
     expect(await segment(recording.sessionId, "clip-1")).toMatchObject({
       transcriptionRunId: runId,
       transcriptionStatus: "pending",
-      transcript: null,
+      // Until the new text is stored.
+      transcript,
       username: "Libby",
     });
     expect(
@@ -609,5 +613,196 @@ describe("re-transcribing a session", () => {
     await expect(
       startTranscriptRegeneration(recording.sessionId, [clipRef("clip-1")]),
     ).rejects.toThrow("already being processed");
+  });
+});
+
+const again = async (sessionId: string) =>
+  startTranscriptRegeneration(sessionId, await getAudioSegmentRefs(sessionId));
+
+// Clips whose audio is gone, or that fail for any other reason, while a
+// session is transcribed again.
+describe("the text a clip has while it is transcribed again", () => {
+  const CLIPS = ["clip-1", "clip-2", "clip-3"];
+
+  async function transcribed() {
+    const recording = await startRecording();
+    for (const [minute, id] of CLIPS.entries()) await recordClip(recording, id, minute);
+    for (const id of CLIPS) await transcribeClip(recording.sessionId, id);
+    await closeSession(recording);
+    return recording;
+  }
+
+  // Every clip transcribed, and storage away when the transcript was stored.
+  async function neverPublished() {
+    const recording = await transcribed();
+    expect((await run(recording.runId)).status).toBe("aggregating");
+    await failProcessingRun(recording.runId, "connect ECONNREFUSED");
+    expect((await session(recording.sessionId)).status).toBe("failed");
+    return recording;
+  }
+
+  async function published() {
+    const recording = await transcribed();
+    await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
+    await db
+      .update(processingRuns)
+      .set({ status: "done" })
+      .where(eq(processingRuns.id, recording.runId));
+    await db
+      .update(sessions)
+      .set({ status: "done", activeRunId: null })
+      .where(eq(sessions.id, recording.sessionId));
+    return recording;
+  }
+
+  const texts = async (sessionId: string) =>
+    Promise.all(CLIPS.map(async (id) => (await segment(sessionId, id))?.transcript?.text));
+
+  const OLD = CLIPS.map((id) => `said in ${id}`);
+
+  async function complete(sessionId: string, segmentId: string, text: string | null) {
+    const { jobId, runId, claimed } = await claim(sessionId, segmentId);
+    await completeSegmentTranscription(
+      jobId,
+      runId,
+      sessionId,
+      segmentId,
+      text === null ? null : transcriptOf(claimed!, text),
+    );
+  }
+
+  it("finishes a failed session from it when all audio is gone", async () => {
+    const { sessionId } = await neverPublished();
+    const runId = await again(sessionId);
+    for (const id of CLIPS) await failClip(sessionId, id, "NoSuchKey");
+
+    expect((await run(runId)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(runId)).map(({ text }) => text)).toEqual(OLD);
+    expect(await getTranscriptGaps(sessionId, runId)).toEqual([]);
+    expect(await countKeptTexts(sessionId)).toBe(3);
+  });
+
+  it("is mixed once with the new text when half the audio is gone", async () => {
+    const { sessionId } = await neverPublished();
+    const runId = await again(sessionId);
+    await failClip(sessionId, "clip-1", "NoSuchKey");
+    await complete(sessionId, "clip-2", "new");
+    await failClip(sessionId, "clip-3", "NoSuchKey");
+
+    expect((await run(runId)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(runId)).map(({ text }) => text)).toEqual([
+      OLD[0],
+      "new",
+      OLD[2],
+    ]);
+    expect(await countKeptTexts(sessionId)).toBe(2);
+  });
+
+  it("does not pass for a new transcription of a finished session", async () => {
+    const { sessionId } = await published();
+    const runId = await again(sessionId);
+    for (const id of CLIPS) await failClip(sessionId, id, "NoSuchKey");
+
+    expect(await run(runId)).toMatchObject({
+      status: "failed",
+      error: "No clip could be transcribed",
+    });
+    expect(await session(sessionId)).toMatchObject({ status: "done", activeRunId: null });
+    expect(await texts(sessionId)).toEqual(OLD);
+    expect(await countFailedTranscriptions(sessionId)).toBe(0);
+  });
+
+  it("stays when the run is stopped halfway, and through the next run", async () => {
+    for (const start of [neverPublished, published]) {
+      const { sessionId } = await start();
+      const stopped = await again(sessionId);
+      await complete(sessionId, "clip-1", "new");
+      await claim(sessionId, "clip-2");
+      await failProcessingRun(stopped, "stopped");
+      expect(await texts(sessionId)).toEqual(["new", OLD[1], OLD[2]]);
+
+      // Run again transcribes the clips still to do; all of them would too.
+      expect(await countFailedTranscriptions(sessionId)).toBe(2);
+      const next = await startFailedTranscriptionRetry(sessionId);
+      expect(await texts(sessionId)).toEqual(["new", OLD[1], OLD[2]]);
+      await failClip(sessionId, "clip-2", "NoSuchKey");
+      await failClip(sessionId, "clip-3", "NoSuchKey");
+      expect((await run(next)).status).toBe("aggregating");
+      expect((await getTranscriptSegments(next)).map(({ text }) => text)).toEqual([
+        "new",
+        OLD[1],
+        OLD[2],
+      ]);
+    }
+  });
+
+  it("stays while a clip is held for a provider or for billing", async () => {
+    const { sessionId } = await neverPublished();
+    const runId = await again(sessionId);
+    const held = await claim(sessionId, "clip-1");
+    await waitSegmentTranscription(
+      held.jobId,
+      runId,
+      sessionId,
+      "clip-1",
+      "transcription_unreachable",
+      "down",
+      60,
+    );
+    const parked = await claim(sessionId, "clip-2");
+    await parkSegment(parked.jobId, runId, sessionId, "clip-2");
+    expect(await texts(sessionId)).toEqual(OLD);
+    await failClip(sessionId, "clip-1", "held too long");
+    expect(await segment(sessionId, "clip-1")).toMatchObject({
+      transcriptionStatus: "completed",
+      error: "held too long",
+    });
+  });
+
+  it("gives way to silence, and an earlier silence is no gap", async () => {
+    const { sessionId } = await neverPublished();
+    const first = await again(sessionId);
+    await complete(sessionId, "clip-1", null);
+    await complete(sessionId, "clip-2", "new");
+    await complete(sessionId, "clip-3", "new");
+    expect(await texts(sessionId)).toEqual([undefined, "new", "new"]);
+    await failProcessingRun(first, "storage away");
+
+    const last = await again(sessionId);
+    for (const id of CLIPS) await failClip(sessionId, id, "NoSuchKey");
+    expect(await getTranscriptGaps(sessionId, last)).toEqual([]);
+    // Nothing was heard in it, so no text was kept.
+    expect(await countKeptTexts(sessionId)).toBe(2);
+  });
+
+  it("is found again after a worker from before this gave the clip up", async () => {
+    const { sessionId } = await neverPublished();
+    const old = await again(sessionId);
+    await db
+      .update(sessionSegments)
+      .set({ transcriptionStatus: "failed", transcribedAt: new Date(), error: "NoSuchKey" })
+      .where(eq(sessionSegments.sessionId, sessionId));
+    await failProcessingRun(old, "No clip could be transcribed");
+    const next = await startFailedTranscriptionRetry(sessionId);
+    for (const id of CLIPS) await failClip(sessionId, id, "NoSuchKey");
+    expect((await run(next)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(next)).map(({ text }) => text)).toEqual(OLD);
+  });
+
+  it("needs no transcription when only the transcript could not be stored", async () => {
+    const { sessionId } = await neverPublished();
+    expect(await canContinueFromClips(sessionId)).toBe(true);
+    const next = await startFailedTranscriptionRetry(sessionId);
+    expect((await run(next)).status).toBe("aggregating");
+    expect((await getTranscriptSegments(next)).map(({ text }) => text)).toEqual(OLD);
+    expect(
+      (await jobs(JOB_QUEUES.transcribeSegment)).filter((job) => job.data.runId === next),
+    ).toEqual([]);
+
+    const done = await published();
+    expect(await canContinueFromClips(done.sessionId)).toBe(false);
+    await expect(startFailedTranscriptionRetry(done.sessionId)).rejects.toThrow(
+      "no failed transcriptions",
+    );
   });
 });

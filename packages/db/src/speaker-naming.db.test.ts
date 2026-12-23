@@ -22,7 +22,15 @@ import {
   markSessionProblemHandled,
 } from "./session-problems.ts";
 import { saveSpeakerAssignments, useNewNames, type SpeakerChoice } from "./speakers.ts";
-import { artifactWrite, jobs, run, segment, session, transcribeClip } from "./testing/fixtures.ts";
+import {
+  artifactWrite,
+  jobs,
+  run,
+  segment,
+  session,
+  transcribeClip,
+  loseTexts,
+} from "./testing/fixtures.ts";
 import {
   CLIPS,
   NAMES,
@@ -242,6 +250,7 @@ describe("a rewrite for new names that failed for good", () => {
     const { sessionId } = await failedRewrite();
     const refs = CLIPS.map((clip) => ({ ...clip, userId: clip.label }));
     const again = await startTranscriptRegeneration(sessionId, refs);
+    await loseTexts(sessionId);
     for (const { segmentId } of CLIPS) {
       const { transcriptionJobId } = (await segment(sessionId, segmentId))!;
       await failSegmentTranscription(transcriptionJobId!, again, sessionId, segmentId, "gone");

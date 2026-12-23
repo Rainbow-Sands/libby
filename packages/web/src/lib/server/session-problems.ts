@@ -275,6 +275,14 @@ function problemRetry(
       confirm: `Rewrite the recap and title of ${session} from its transcript?`,
     };
   }
+  // It failed after transcribing, so nothing needs transcribing again.
+  if (problem.transcribedClips > 0) {
+    return {
+      ...sessionAction("retryFailedTranscriptions"),
+      label: "Run again",
+      confirm: `Libby has already transcribed ${session}. Write its recap and title from that?`,
+    };
+  }
   // Its voices were never found, so there are no clips yet.
   if (problem.step === "detecting") {
     return {

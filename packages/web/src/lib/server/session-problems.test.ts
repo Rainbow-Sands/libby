@@ -50,11 +50,14 @@ describe("toProblemView", () => {
     expect(view.sessionHref).toBe("/campaigns/c1/sessions/s1");
   });
 
-  it("reruns the recap from a saved transcript, else transcribes again", () => {
+  it("reruns the recap from a saved transcript, else from its clips, else transcribes again", () => {
     expect(toProblemView(problem({}), now).retry?.action).toBe("regenerate");
-    expect(toProblemView(problem({ hasTranscript: false }), now).retry?.action).toBe(
-      "regenerateTranscript",
-    );
+    const unwritten = toProblemView(problem({ hasTranscript: false }), now).retry;
+    expect(unwritten?.action).toBe("retryFailedTranscriptions");
+    expect(unwritten?.confirm).toMatch(/^Libby has already transcribed/);
+    expect(
+      toProblemView(problem({ hasTranscript: false, transcribedClips: 0 }), now).retry?.action,
+    ).toBe("regenerateTranscript");
   });
 
   it("starts over with a recording of the table whose voices were never found", () => {

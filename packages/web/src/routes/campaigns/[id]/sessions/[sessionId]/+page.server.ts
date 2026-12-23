@@ -1,11 +1,13 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
+  canContinueFromClips,
   canFinishWithGaps,
   canManageCampaign,
   correctLedgerSpelling,
   correctSessionWorldChangesSpelling,
   correctSpellings,
   countFailedTranscriptions,
+  countKeptTexts,
   countSessionWorldChanges,
   getCampaignAccess,
   getCampaignDmState,
@@ -167,6 +169,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       deletionPlan: null,
       failedTranscriptions: 0,
       finishWithGaps: false,
+      continueFromClips: false,
+      keptTexts: 0,
       canRetryWorldUpdate: false,
       failedWorldNote: "",
       kept: { hasRecap: false, hasTranscript: false },
@@ -200,6 +204,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedTranscriptions,
     worldUpdateRetry,
     finishWithGaps,
+    continueFromClips,
+    keptTexts,
     failedRegeneration,
     runError,
     transcriptGaps,
@@ -218,6 +224,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     access.isAdmin && session.status === "done" ? getWorldUpdateRetry(session.id) : null,
     // A session failed only by lost audio, from before lost audio was a gap.
     canRegenerate && failed ? canFinishWithGaps(session.id) : false,
+    // A session that failed after transcribing needn't be transcribed again.
+    canRegenerate && failed ? canContinueFromClips(session.id) : false,
+    // Clips whose text is from before the last transcription.
+    access.isAdmin && session.status === "done" && !session.regeneration
+      ? countKeptTexts(session.id)
+      : 0,
     // A failed regeneration leaves the session done with its old results.
     access.isAdmin && session.status === "done" ? getFailedRegeneration(session.id) : null,
     failed ? getLatestRunError(session.id) : null,
@@ -296,6 +308,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedTranscriptions:
       canRegenerate && failure?.recoverable !== false ? failedTranscriptions : 0,
     finishWithGaps,
+    continueFromClips,
+    keptTexts,
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: worldTooLate
       ? worldTooLateText(kept)
