@@ -25,6 +25,7 @@ import {
   failSpeakerDetection,
   getRoomProgress,
   getSessionSpeakers,
+  isSpeakerSample,
   getSpeakerDetectionTarget,
   saveSpeakerAssignments,
   useNewNames,
@@ -56,6 +57,7 @@ import {
   startFailedTranscriptionRetry,
   getTranscriptGapSummary,
   hasTranscribedLines,
+  listTranscribedSegments,
   startLateClipTranscription,
   getTranscriptSegments,
   startTranscriptRegeneration,
@@ -164,6 +166,55 @@ describe("room recordings", () => {
         start: at(20),
         end: at(30),
       }),
+    ]);
+  });
+
+  it("quote no voice that is left out, but keep its samples to play", async () => {
+    const room = await namedRoom();
+    const samples = async () =>
+      (await getSessionSpeakers(room.sessionId))!.speakers.map((speaker) => speaker.samples);
+    const [gm, guest] = await samples();
+    expect(guest).toEqual([{ segmentId: "turn-00002", text: expect.stringMatching(/./) }]);
+
+    const leftOut = NAMES.with(1, { label: "speaker:2", kind: "ignore" });
+    await saveSpeakerAssignments(room.sessionId, leftOut, true);
+    expect(await samples()).toEqual([gm, [{ segmentId: "turn-00002", text: null }], []]);
+    expect(await isSpeakerSample(room.sessionId, "turn-00002")).toBe(true);
+
+    // Brought back, it has its line again.
+    await saveSpeakerAssignments(room.sessionId, NAMES, true);
+    expect(await samples()).toEqual([gm, guest, []]);
+  });
+
+  it("show no line of a voice left out in the live transcript, saved or confirmed", async () => {
+    const room = await uploadRoom();
+    await addGm(room.campaignId);
+    await detected(room);
+    await transcribeClip(room.sessionId, "turn-00001");
+    await transcribeClip(room.sessionId, "turn-00002");
+    const live = async (since?: Date) =>
+      (await listTranscribedSegments(room.sessionId, since)).segments
+        .map(({ segmentId }) => segmentId)
+        .toSorted();
+    expect(await live()).toEqual(["turn-00001", "turn-00002"]);
+
+    const leftOut = NAMES.with(1, { label: "speaker:2", kind: "ignore" });
+    for (const confirm of [false, true]) {
+      await saveSpeakerAssignments(room.sessionId, leftOut, confirm);
+      expect(await live()).toEqual(["turn-00001"]);
+      expect(await live(new Date(0))).toEqual(["turn-00001"]);
+      await saveSpeakerAssignments(room.sessionId, NAMES, confirm);
+      expect(await live()).toEqual(["turn-00001", "turn-00002"]);
+    }
+  });
+
+  it("show no line of a voice left out once the session is finished", async () => {
+    const room = await namedRoom();
+    await writeUp(room.runId);
+    const { segments } = await listTranscribedSegments(room.sessionId, new Date(0));
+    expect(segments.map(({ segmentId }) => segmentId).toSorted()).toEqual([
+      "turn-00001",
+      "turn-00002",
     ]);
   });
 

@@ -17,22 +17,24 @@ export interface SessionTranscriptLines {
   cursor: Date | null;
 }
 
-// A finished transcript is an immutable artifact, so its lines are cached by
-// artifact id: paging through a long session reads object storage once.
+// Paging through a long session reads a finished transcript from object storage
+// once. Its lines are cached by content too: a run that goes back for new names
+// writes its transcript again under the same artifact id.
 const FINISHED_CACHE_SIZE = 8;
 const finished = new Map<string, Promise<TranscriptLine[]>>();
 
 function finishedLines(artifact: NonNullable<SessionDetail["transcriptArtifact"]>) {
-  let lines = finished.get(artifact.id);
+  const key = `${artifact.id}:${artifact.sha256}`;
+  let lines = finished.get(key);
   if (lines) {
-    finished.delete(artifact.id);
+    finished.delete(key);
   } else {
     lines = loadTranscriptArtifact(artifact).then((transcript) =>
       transcriptLines(transcript.segments, []),
     );
-    lines.catch(() => finished.delete(artifact.id));
+    lines.catch(() => finished.delete(key));
   }
-  finished.set(artifact.id, lines);
+  finished.set(key, lines);
   while (finished.size > FINISHED_CACHE_SIZE) {
     finished.delete(finished.keys().next().value!);
   }
