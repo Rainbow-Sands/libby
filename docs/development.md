@@ -32,7 +32,11 @@ It is safe to run again. It:
 5. runs the Drizzle and pg-boss migrations.
 
 `pnpm dev:down` stops this checkout's containers and keeps their data;
-`pnpm dev:down --volumes` also deletes it. To use your own Postgres and
+`pnpm dev:down --volumes` also deletes it. Run it with `--volumes` when you are
+done with a checkout, and before you delete its folder: the volumes outlive
+the folder, and `dev:down` only works from the checkout that owns them. For
+data you want to keep, go back to a checkout that already has a stack instead
+of leaving a new one behind each time. To use your own Postgres and
 storage, point `.env` at them and run `pnpm dev:setup --no-docker`, which
 leaves `.env` as it is.
 
@@ -83,6 +87,10 @@ Stacks from before per-checkout projects belong to the shared project
 Vite takes the next free port when 5173 is busy. `ORIGIN` and `WEB_URL` still
 say 5173, which only matters for Discord login and the links the worker posts
 to Discord.
+
+Stacks created before SeaweedFS preallocation was turned off hold about 7 GB
+per bucket even when empty. To get that space back, delete the stack with
+`pnpm dev:down --volumes` and run `pnpm dev:setup` again.
 
 ## Dev sign-in
 
