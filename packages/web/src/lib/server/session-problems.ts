@@ -252,7 +252,13 @@ function problemFix(problem: SessionProblem, failure: SessionFailureReason | nul
   return problem.kind === "partial" && problem.failedClips > 0 ? CLIP_TRANSCRIPTION_FIX : null;
 }
 
+// The newest run of a session listed for its names can be a later
+// re-transcription. Why that failed says nothing about the names, and Run
+// again transcribes nothing.
+const TRANSCRIPTION_STEPS: SessionProblem["step"][] = ["recording", "detecting", "transcribing"];
+
 export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
+  const unrelated = problem.kind === "names" && TRANSCRIPTION_STEPS.includes(problem.step);
   const session = {
     title: problem.sessionTitle,
     number: problem.sessionNumber,
@@ -262,7 +268,7 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
   // the server's zone; the page's own heading uses the reader's.
   const title = sessionTitle(session);
   const failure =
-    problem.kind === "failed" || (problem.kind === "names" && problem.error)
+    problem.kind === "failed" || (problem.kind === "names" && problem.error && !unrelated)
       ? describeSessionFailure(problem.error, { retryableClips: problem.failedClips })
       : null;
   return {
@@ -276,9 +282,9 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
     sessionHref: `/campaigns/${problem.campaignId}/sessions/${problem.sessionId}`,
     sessionStartedAt: problem.sessionStartedAt,
     at: problem.at,
-    step: problem.kind === "partial" ? "Transcribing" : stepLabel(problem),
+    step: unrelated ? null : problem.kind === "partial" ? "Transcribing" : stepLabel(problem),
     reason: problemReason(problem, failure, now),
-    error: problem.error,
+    error: unrelated ? null : problem.error,
     retry: problemRetry(problem, failure, title),
     worldRetry: false,
     fix: problemFix(problem, failure),
