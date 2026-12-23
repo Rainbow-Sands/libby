@@ -15,6 +15,7 @@ import {
 import { namesChangedSql, namesInUseSql } from "./speaker-naming.ts";
 import { meanEmbedding } from "./speaker-turns.ts";
 import { failRun } from "./run-failure.ts";
+import { laterRunNotification } from "./run-notification.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSessionStatus } from "./run-session-status.ts";
 import { advanceTranscriptionBarrier, takeOverClips } from "./transcription.ts";
@@ -54,6 +55,59 @@ export async function createRoomRecordingSession(input: CreateRoomRecordingInput
     await enqueueJob(tx, JOB_QUEUES.detectSpeakers, { sessionId: input.id, runId }, runId);
   });
   return runId;
+}
+
+// What a run stores when speaker detection ended for good, because of the
+// recording itself. The session page explains both, and refuses another run.
+export const ROOM_RECORDING_UNREADABLE =
+  "Libby couldn't read the recording uploaded for this session.";
+export const ROOM_RECORDING_GONE = "Libby no longer has the recording uploaded for this session.";
+
+// Looks for the voices again in a room recording whose detection failed, in a
+// new run with its own tries and the usual billing check before each. Null when
+// that isn't what the session needs: it has clips to transcribe instead, or no
+// whole recording. Locks the session first (see "Session and run lock order"),
+// so of two requests one starts, and none starts in a deleted session.
+export async function startSpeakerDetectionAgain(sessionId: string): Promise<string | null> {
+  await startJobQueue();
+  const runId = randomUUID();
+  return db.transaction(async (tx) => {
+    const [session] = await tx
+      .select({
+        activeRunId: sessions.activeRunId,
+        status: sessions.status,
+        source: sessions.source,
+        recordingObjectKey: sessions.recordingObjectKey,
+      })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .for("update");
+    if (!session) throw new Error(`Session ${sessionId} was not found`);
+    if (session.activeRunId) throw new Error(`Session ${sessionId} is already being processed`);
+    if (session.source !== "room" || session.status !== "failed" || !session.recordingObjectKey) {
+      return null;
+    }
+    const [clip] = await tx
+      .select({ id: sessionSegments.segmentId })
+      .from(sessionSegments)
+      .where(eq(sessionSegments.sessionId, sessionId))
+      .limit(1);
+    if (clip) return null;
+
+    await tx.insert(processingRuns).values({
+      id: runId,
+      sessionId,
+      kind: "retranscription",
+      status: "detecting",
+      ...(await laterRunNotification(tx, sessionId)),
+    });
+    await enqueueJob(tx, JOB_QUEUES.detectSpeakers, { sessionId, runId }, runId);
+    await tx
+      .update(sessions)
+      .set({ activeRunId: runId, status: "detecting", speakersConfirmedAt: null })
+      .where(eq(sessions.id, sessionId));
+    return runId;
+  });
 }
 
 export interface SpeakerDetectionTarget {

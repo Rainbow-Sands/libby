@@ -189,7 +189,10 @@
   function confirmTranscriptRegeneration(event: SubmitEvent) {
     if (
       !window.confirm(
-        "Re-transcribe every saved audio clip and regenerate the recap and title?",
+        // A recording of the table whose voices were never found has no clips.
+        sessionStatus === "failed" && roomProgress?.turns === 0
+          ? "Run this session again? Libby starts over: she listens to the whole recording, tells the voices apart and then transcribes it."
+          : "Re-transcribe every saved audio clip and regenerate the recap and title?",
       )
     ) {
       event.preventDefault();

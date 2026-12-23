@@ -53,6 +53,24 @@ describe("toProblemView", () => {
     );
   });
 
+  it("starts over with a recording of the table whose voices were never found", () => {
+    const detecting = { hasTranscript: false, transcribedClips: 0, step: "detecting" } as const;
+    expect(toProblemView(problem({ ...detecting, error: "fetch failed" }), now).retry).toEqual({
+      action: "regenerateTranscript",
+      formAction: "/campaigns/c1/sessions/s1?/regenerateTranscript",
+      fields: {},
+      label: "Run again",
+      confirm:
+        'Run "The Drowned Bell" again? Libby starts over: she listens to the whole recording, tells the voices apart and then transcribes it.',
+    });
+    for (const error of [
+      "Libby couldn't read the recording uploaded for this session.",
+      "Libby no longer has the recording uploaded for this session.",
+    ]) {
+      expect(toProblemView(problem({ ...detecting, error }), now).retry).toBeNull();
+    }
+  });
+
   it("names the kind of run when the failed step wasn't kept", () => {
     expect(toProblemView(problem({ step: null, runKind: "inference" }), now).step).toBe(
       "Rewriting the recap",

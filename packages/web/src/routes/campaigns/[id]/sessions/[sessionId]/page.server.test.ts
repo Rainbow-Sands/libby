@@ -33,7 +33,8 @@ vi.mock("@rainbot/storage", () => ({
 vi.mock("$lib/server/world", () => ({ toWorldLinkPages: () => [] }));
 
 const { actions, load } = await import("./+page.server.ts");
-const { UNSPLIT_TRACKS_REFUSAL } = await import("$lib/server/session-failure");
+const { UNSPLIT_TRACKS_REFUSAL, roomRecordingRefusal } =
+  await import("$lib/server/session-failure");
 
 const CAMPAIGN = "campaign-1";
 const SESSION = "session-1";
@@ -155,6 +156,47 @@ describe.each([
     expect(result.data.message).toMatch(/^Libby never cut some players' recordings/);
     expect(db.hasUnsplitTracks).toHaveBeenCalledWith(SESSION);
     expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("running a recording of the table again", () => {
+  const again = () =>
+    (actions.regenerateTranscript as (event: never) => Promise<unknown>)(event(ADMIN));
+
+  it.each([
+    "Libby couldn't read the recording uploaded for this session.",
+    "Libby no longer has the recording uploaded for this session.",
+  ])("refuses when that can't help: %s", async (error) => {
+    db.getLatestRunError.mockResolvedValue(error);
+    expect(await again()).toMatchObject({
+      status: 409,
+      data: { message: roomRecordingRefusal(error) },
+    });
+    expect(worker.requestTranscriptRegeneration).not.toHaveBeenCalled();
+  });
+
+  it("says so when another admin was first", async () => {
+    worker.requestTranscriptRegeneration.mockRejectedValueOnce(
+      new Error(`Session ${SESSION} is already being processed`),
+    );
+    expect(await outcome(again)).toEqual({ status: 409 });
+  });
+
+  it("isn't found once somebody deleted it", async () => {
+    worker.requestTranscriptRegeneration.mockRejectedValueOnce(
+      new Error(`Session ${SESSION} was not found`),
+    );
+    expect(await outcome(again)).toEqual({ status: 404 });
+  });
+
+  it("refuses while Libby is still finding the voices", async () => {
+    db.getSessionDetail.mockResolvedValue({
+      id: SESSION,
+      campaignId: CAMPAIGN,
+      status: "detecting",
+    });
+    expect(await outcome(again)).toEqual({ status: 409 });
+    expect(worker.requestTranscriptRegeneration).not.toHaveBeenCalled();
   });
 });
 

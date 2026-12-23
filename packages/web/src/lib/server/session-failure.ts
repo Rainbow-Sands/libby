@@ -60,6 +60,8 @@ interface KnownFailure {
   // Starts "Libby" and says only what happened: nothing retries a failed
   // session on its own, so it promises nothing.
   summary: (match: RegExpMatchArray) => string;
+  // Instead of FAILURE_NEXT, when it is the uploader's turn.
+  next?: string;
   fix: (match: RegExpMatchArray) => FailureFix;
   // False when running the session again can't fix it, so admins get no
   // "Run again".
@@ -196,6 +198,31 @@ const KNOWN_FAILURES: KnownFailure[] = [
     recoverable: false,
   },
   {
+    // @rainbot/db ROOM_RECORDING_UNREADABLE: ffmpeg refused the one recording
+    // of the whole table.
+    pattern: /couldn't read the recording uploaded for this session/,
+    reason: () => "Libby couldn't read the recording uploaded for this session.",
+    summary: () => "Libby couldn't read the uploaded recording",
+    next: "Check that the file plays, or save it again as MP3 or WAV. Then upload it as a new session.",
+    fix: () =>
+      noLink(
+        "Running this again won't help, because Libby can't read the file itself. The error is in the worker log. Once the recording is uploaded again, delete this session from its page.",
+      ),
+    recoverable: false,
+  },
+  {
+    // @rainbot/db ROOM_RECORDING_GONE: storage doesn't have it.
+    pattern: /no longer has the recording uploaded for this session/,
+    reason: () => "Libby no longer has the recording uploaded for this session.",
+    summary: () => "Libby no longer has the uploaded recording",
+    next: "If you still have the file, upload it as a new session.",
+    fix: () =>
+      noLink(
+        "Running this again won't help, because the recording isn't in the audio bucket any more. Once it's uploaded again, delete this session from its page.",
+      ),
+    recoverable: false,
+  },
+  {
     // db/src/transcription.ts: every clip is a gap.
     pattern: /No clip could be transcribed/,
     reason: () => "Libby couldn't transcribe any of this session's audio.",
@@ -262,6 +289,18 @@ const KNOWN_FAILURES: KnownFailure[] = [
 export const UNSPLIT_TRACKS_REFUSAL =
   "Libby never cut some players' recordings into lines, so running this again would leave them out. Upload the session again instead.";
 
+// The same for a recording of the whole table that can't be read or is gone,
+// from the session's last error. Null when a run may help.
+export function roomRecordingRefusal(error: string | null): string | null {
+  if (/couldn't read the recording uploaded for this session/.test(error ?? "")) {
+    return "Libby can't read the recording uploaded for this session, so running it again won't help.";
+  }
+  if (/no longer has the recording uploaded for this session/.test(error ?? "")) {
+    return "Libby no longer has the recording uploaded for this session, so running it again won't help.";
+  }
+  return null;
+}
+
 // Every failure says this: only a site admin can retry a failed session, and
 // the admin failures page lists them all.
 export const FAILURE_NEXT = "Libby is aware of this and looking into it.";
@@ -307,7 +346,7 @@ export function describeSessionFailure(
     if (match) {
       return {
         reason: known.reason(match),
-        next: FAILURE_NEXT,
+        next: known.next ?? FAILURE_NEXT,
         summary: known.summary(match),
         fix: known.fix(match),
         recoverable: known.recoverable ?? true,

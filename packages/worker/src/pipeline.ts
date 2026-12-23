@@ -19,6 +19,7 @@ import {
   retryWorldUpdate,
   startFailedTranscriptionRetry,
   startInferenceRegeneration,
+  startSpeakerDetectionAgain,
   startTranscriptRegeneration,
   type CreateRecordingSessionInput,
   type RetryWorldUpdateResult,
@@ -276,7 +277,9 @@ export async function requestInferenceRegeneration(sessionId: string): Promise<s
 
 export async function requestTranscriptRegeneration(sessionId: string): Promise<string> {
   const refs = await getAudioSegmentRefs(sessionId);
-  return startTranscriptRegeneration(sessionId, refs);
+  // A recording of the whole table has no clips until its voices are found.
+  const runId = refs.length === 0 ? await startSpeakerDetectionAgain(sessionId) : null;
+  return runId ?? startTranscriptRegeneration(sessionId, refs);
 }
 
 export async function requestFailedTranscriptionRetry(sessionId: string): Promise<string> {

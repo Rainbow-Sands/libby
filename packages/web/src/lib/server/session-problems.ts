@@ -243,6 +243,14 @@ function problemRetry(
       confirm: `Rewrite the recap and title of ${session} from its transcript?`,
     };
   }
+  // Its voices were never found, so there are no clips yet.
+  if (problem.step === "detecting") {
+    return {
+      ...sessionAction("regenerateTranscript"),
+      label: "Run again",
+      confirm: `Run ${session} again? Libby starts over: she listens to the whole recording, tells the voices apart and then transcribes it.`,
+    };
+  }
   return {
     ...sessionAction("regenerateTranscript"),
     label: "Run again",
