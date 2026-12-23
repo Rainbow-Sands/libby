@@ -1,5 +1,6 @@
 import type { AutocompleteInteraction } from "discord.js";
 import { getCampaignsForGuild } from "@rainbot/db";
+import { campaignNames } from "./campaign-names.ts";
 
 // The value of the hint choice autocomplete offers when there is no campaign
 // to pick. Handlers answer it with `NO_CAMPAIGN_REPLY` instead of looking it up.
@@ -41,5 +42,7 @@ export async function campaignAutocomplete(interaction: AutocompleteInteraction)
     ]);
     return;
   }
-  await interaction.respond(matches.map((c) => ({ name: c.name, value: c.id })));
+  // Told apart from all of the server's, not only from those that match.
+  const names = campaignNames(campaigns);
+  await interaction.respond(matches.map((c) => ({ name: names.get(c.id)!, value: c.id })));
 }

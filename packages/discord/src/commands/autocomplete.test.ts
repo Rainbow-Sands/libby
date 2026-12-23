@@ -32,6 +32,23 @@ describe("campaignAutocomplete", () => {
     expect(interaction.respond).toHaveBeenCalledWith([{ name: "Curse of Strahd", value: "c-1" }]);
   });
 
+  it("tells campaigns of the same name apart, and each keeps its own id", async () => {
+    const twin = { name: "Vault", dm: "Morgan", createdAt: new Date("2026-11-03T12:00:00Z") };
+    db.getCampaignsForGuild.mockResolvedValue([
+      { ...twin, id: "c-1" },
+      { ...twin, id: "c-2" },
+    ]);
+    const interaction = fakeInteraction("vault");
+
+    await campaignAutocomplete(interaction as unknown as Interaction);
+
+    // Nothing is left to tell these two apart by.
+    expect(interaction.respond).toHaveBeenCalledWith([
+      { name: "Vault (DM: Morgan, since Nov 3, 2026)", value: "c-1" },
+      { name: "Vault (DM: Morgan, since Nov 3, 2026)", value: "c-2" },
+    ]);
+  });
+
   it("points at /link-campaign when no campaign is linked", async () => {
     db.getCampaignsForGuild.mockResolvedValue([]);
     const interaction = fakeInteraction("");

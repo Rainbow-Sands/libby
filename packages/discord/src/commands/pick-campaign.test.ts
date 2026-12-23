@@ -2,11 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@rainbot/db", () => ({}));
 
+const { campaignNames } = await import("./campaign-names.ts");
 const { NO_CAMPAIGN_VALUE } = await import("./autocomplete.ts");
 const { NOTHING_LINKED_REPLY, pickCampaign } = await import("./pick-campaign.ts");
 
-const strahd = { id: "c-1", name: "Curse of Strahd" };
-const tomb = { id: "c-2", name: "Tomb of Annihilation" };
+const linked = (id: string, name: string, dm: string | null = "Morgan", day = 3) => ({
+  id,
+  name,
+  dm,
+  createdAt: new Date(Date.UTC(2026, 10, day, 23, 30)),
+});
+const strahd = linked("c-1", "Curse of Strahd");
+const tomb = linked("c-2", "Tomb of Annihilation");
 const both = [strahd, tomb];
 const NOT_FOUND =
   "Libby can't find that campaign in this server. Run `/start` again and pick one of these:\n- Curse of Strahd\n- Tomb of Annihilation";
@@ -38,7 +45,7 @@ describe("pickCampaign", () => {
   });
 
   it("doesn't choose between campaigns of the same name", () => {
-    const twin = { id: "c-3", name: "curse of strahd" };
+    const twin = linked("c-3", "curse of strahd");
     expect(pickCampaign([strahd, twin], "Curse of Strahd")).toEqual({
       reply:
         "More than one campaign in this server has that name. Run `/start` again and pick one from the suggestions instead of typing it.",
@@ -60,13 +67,63 @@ describe("pickCampaign", () => {
     }
   });
 
+  it("names campaigns of the same name as the suggestions do", () => {
+    const { reply } = pickCampaign([strahd, linked("c-3", strahd.name, "Alex"), tomb], null) as {
+      reply: string;
+    };
+    expect(reply.split("\n").slice(1)).toEqual([
+      "- Curse of Strahd (DM: Morgan)",
+      "- Curse of Strahd (DM: Alex)",
+      "- Tomb of Annihilation",
+    ]);
+  });
+
   it("stays within what Discord takes", () => {
-    const many = Array.from({ length: 100 }, (_, i) => ({
-      id: `c-${i}`,
-      name: "x".repeat(100),
-    }));
+    const many = Array.from({ length: 60 }, (_, i) => linked(`c-${i}`, `${i} `.padEnd(90, "x")));
     const { reply } = pickCampaign(many, null) as { reply: string };
     expect(reply.length).toBeLessThan(2000);
-    expect(reply).toMatch(/- …$/);
+    const listed = reply.match(/^- /gm)!.length;
+    expect(reply).toMatch(new RegExp(`\\nand ${60 - listed} more$`));
+  });
+});
+
+describe("campaignNames", () => {
+  const names = (...campaigns: ReturnType<typeof linked>[]) => [
+    ...campaignNames(campaigns).values(),
+  ];
+
+  it("adds since when it exists only for one DM's campaigns of the same name", () => {
+    expect(
+      names(
+        linked("a", "The Sunken Library", "Morgan", 3),
+        linked("b", "the sunken library", "Morgan", 9),
+        linked("c", "The Sunken Library", "Alex"),
+        linked("d", "Mirrorways"),
+      ),
+    ).toEqual([
+      "The Sunken Library (DM: Morgan, since Nov 3, 2026)",
+      "the sunken library (DM: Morgan, since Nov 9, 2026)",
+      "The Sunken Library (DM: Alex)",
+      "Mirrorways",
+    ]);
+  });
+
+  it("does without a DM", () => {
+    expect(names(linked("a", "Vault", null), linked("b", "Vault", null, 9))).toEqual([
+      "Vault (since Nov 3, 2026)",
+      "Vault (since Nov 9, 2026)",
+    ]);
+  });
+
+  it("shortens only the name to the 100 characters of a suggestion", () => {
+    const long = "🐉".repeat(100);
+    for (const name of names(
+      linked("a", long),
+      linked("b", long, "Alex"),
+      linked("c", "y".repeat(200)),
+    )) {
+      expect(name.length).toBeLessThanOrEqual(100);
+      expect(name).toMatch(/^(🐉+… \(DM: (Morgan|Alex)\)|y{99}…)$/u);
+    }
   });
 });

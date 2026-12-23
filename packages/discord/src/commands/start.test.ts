@@ -216,7 +216,7 @@ describe("/start", () => {
       expect.objectContaining({ campaignId: "campaign-1" }),
     );
     // Who may start is checked for that campaign.
-    expect(db.getCampaignAccess).toHaveBeenCalledWith("campaign-1", "user-1");
+    expect(db.getCampaignRoleHolders).toHaveBeenCalledWith("campaign-1");
   });
 
   it("refuses a player privately when only the DM may record", async () => {
@@ -254,9 +254,11 @@ describe("/start", () => {
     await start.handler(interaction as unknown as StartInteraction);
 
     expect(calls[0]).toBe("deferReply");
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "No campaign is linked to this server yet. Its DM can link it with `/link-campaign`, and then Libby can record it.",
-    );
+    expect(interaction.editReply).toHaveBeenCalledWith({
+      content:
+        "No campaign is linked to this server yet. A DM can link theirs with `/link-campaign`, and then Libby can record it.",
+      allowedMentions: { parse: [] },
+    });
     expect(interaction.followUp).not.toHaveBeenCalled();
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(worker.startRecordingSession).not.toHaveBeenCalled();

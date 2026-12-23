@@ -105,7 +105,8 @@ async function startRecording(
     interaction.options.getString("campaign"),
   );
   if ("reply" in picked) {
-    await interaction.editReply(picked.reply);
+    // It may name campaigns, whose names can hold a mention.
+    await interaction.editReply({ content: picked.reply, allowedMentions: { parse: [] } });
     return;
   }
   const campaignId = picked.campaign.id;

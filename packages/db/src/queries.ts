@@ -45,9 +45,21 @@ import { laterSessionApplied } from "./world-chain-sql.ts";
 import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
 import type { TableMember } from "./transcript.ts";
 
+// dm is the username of its DM, to tell campaigns of the same name apart.
 export async function getCampaignsForGuild(guildId: string) {
   return db
-    .select({ id: campaigns.id, name: campaigns.name })
+    .select({
+      id: campaigns.id,
+      name: campaigns.name,
+      createdAt: campaigns.createdAt,
+      dm: sql<string | null>`(
+        select ${users.username} from ${campaignMembers}
+        join ${users} on ${users.id} = ${campaignMembers.userId}
+        where ${campaignMembers.campaignId} = ${sql.raw('"campaigns"."id"')}
+          and ${campaignMembers.role} = 'dm'
+        limit 1
+      )`,
+    })
     .from(campaigns)
     .where(eq(campaigns.guildId, guildId))
     .orderBy(campaigns.name);

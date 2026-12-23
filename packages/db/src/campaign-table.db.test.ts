@@ -2,8 +2,13 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
-import { addCampaignMember, createCampaign, removeCampaignMember } from "./campaigns.ts";
-import { getCampaignTable } from "./queries.ts";
+import {
+  addCampaignMember,
+  createCampaign,
+  linkCampaignToGuild,
+  removeCampaignMember,
+} from "./campaigns.ts";
+import { getCampaignsForGuild, getCampaignTable } from "./queries.ts";
 import { campaignMembers, sessions, users } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { nextWorldStep } from "./world-store.ts";
@@ -20,6 +25,32 @@ import {
 function speaker(userId: string, name: string, characterName: string | null) {
   return { userId, name, characterName, words: 10 };
 }
+
+describe("getCampaignsForGuild", () => {
+  it("lists each linked campaign once, by name, with its own DM", async () => {
+    const moss = { id: "u-moss", username: "mossgrave" };
+    const kat = { id: "u-kat", username: "kat" };
+    const guild = { id: "guild-1", name: "The Table" };
+    const vault = await createCampaign({ name: "Vault", dm: moss });
+    const mirrorways = await createCampaign({ name: "Mirrorways", dm: kat });
+    await createCampaign({ name: "Not linked", dm: kat });
+    await linkCampaignToGuild(vault.id, moss.id, guild);
+    await linkCampaignToGuild(mirrorways.id, kat.id, guild);
+    await addCampaignMember({ campaignId: vault.id, user: kat, characterName: "Thessaly Rook" });
+
+    const listed = () => getCampaignsForGuild(guild.id);
+    expect(await listed()).toEqual([
+      { id: mirrorways.id, name: "Mirrorways", dm: "kat", createdAt: expect.any(Date) },
+      { id: vault.id, name: "Vault", dm: "mossgrave", createdAt: expect.any(Date) },
+    ]);
+
+    // Nothing in the database rules out two DMs, or none.
+    await db.update(campaignMembers).set({ role: "dm" }).where(eq(campaignMembers.userId, kat.id));
+    expect(await listed()).toHaveLength(2);
+    await db.delete(campaignMembers);
+    expect((await listed()).map(({ dm }) => dm)).toEqual([null, null]);
+  });
+});
 
 describe("getCampaignTable", () => {
   it("lists every member, the game master first, with or without a character", async () => {

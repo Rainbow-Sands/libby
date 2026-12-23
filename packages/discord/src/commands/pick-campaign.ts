@@ -1,37 +1,34 @@
 import { NO_CAMPAIGN_VALUE } from "./autocomplete.ts";
+import { campaignNames, comparableName, type LinkedCampaign } from "./campaign-names.ts";
 
-interface Campaign {
-  id: string;
-  name: string;
-}
-
-export type PickedCampaign = { campaign: Campaign } | { reply: string };
+export type PickedCampaign = { campaign: LinkedCampaign } | { reply: string };
 
 export const NOTHING_LINKED_REPLY =
-  "No campaign is linked to this server yet. Its DM can link it with `/link-campaign`, and then Libby can record it.";
+  "No campaign is linked to this server yet. A DM can link theirs with `/link-campaign`, and then Libby can record it.";
 
 // Discord takes 2000 characters.
 const MAX_LISTED = 1_500;
 
-function listNames(campaigns: readonly Campaign[]): string {
-  const lines: string[] = [];
-  let length = 0;
-  for (const { name } of campaigns) {
-    length += name.length + 3;
-    if (length > MAX_LISTED) return [...lines, "- …"].join("\n");
-    lines.push(`- ${name}`);
+// The same campaigns, by the same names, as the suggestions show.
+function listNames(campaigns: readonly LinkedCampaign[]): string {
+  const names = [...campaignNames(campaigns).values()];
+  let list = "";
+  for (const [index, name] of names.entries()) {
+    const line = `- ${name}\n`;
+    if (list.length + line.length > MAX_LISTED) return `${list}and ${names.length - index} more`;
+    list += line;
   }
-  return lines.join("\n");
+  return list.trimEnd();
 }
-
-const comparable = (name: string) =>
-  name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 
 // The campaign /start is to record, of those linked to the server (sorted by
 // name). asked is what its option holds: the id of a picked suggestion, a name
 // someone typed, or null. Only a whole name counts, whatever its case and
 // spacing: a session filed under the wrong campaign is worse than a question.
-export function pickCampaign(campaigns: readonly Campaign[], asked: string | null): PickedCampaign {
+export function pickCampaign(
+  campaigns: readonly LinkedCampaign[],
+  asked: string | null,
+): PickedCampaign {
   if (!campaigns.length) return { reply: NOTHING_LINKED_REPLY };
   const again = () => `Run \`/start\` again and pick one of these:\n${listNames(campaigns)}`;
   if (asked === null) {
@@ -44,7 +41,7 @@ export function pickCampaign(campaigns: readonly Campaign[], asked: string | nul
   const named =
     asked === NO_CAMPAIGN_VALUE
       ? []
-      : campaigns.filter(({ name }) => comparable(name) === comparable(asked));
+      : campaigns.filter(({ name }) => comparableName(name) === comparableName(asked));
   if (named.length === 1) return { campaign: named[0]! };
   if (named.length) {
     return {
