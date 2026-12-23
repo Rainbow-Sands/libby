@@ -49,7 +49,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `recording_stopped_at` when an admin stopped a lost recording, whose
   `ended_at` is only the end of its last registered clip, and `ended_at`
   otherwise. A clip that began before it but ran past it is cut there before
-  its upload (`completeAudioSegment` in `@rainbot/worker`). Such a clip is awaited while its run still records or
+  its upload (`completeAudioSegment` in `@rainbot/worker`), and its `ended_at`
+  is the stop from the start. So a clip whose end equals the stop may still be
+  uncut: only one that ended before it is saved as it is. Such a clip is awaited while its run still records or
   transcribes, and otherwise starts as a gap. It refuses every clip of a
   session listed in `deleted_sessions` (`getDeletedSessionIds`), and throws for
   one that is merely missing: the bot deletes audio on a refusal, so a wrong or
@@ -453,7 +455,8 @@ and run lock order", pins each pairing that once did):
   (a plain `UPDATE` that leaves the key alone is that). Anything that
   reaches `failRun` or the transcription barrier without taking a session
   lock first complies, since both lock the run before the session; for
-  example `markSegmentAudioFailed`, `completeSegmentTranscription`,
+  example `markSegmentAudioFailed`, `markSegmentDiscarded` (the run first,
+  since `markSegmentReady` may be saving the same clip), `completeSegmentTranscription`,
   `failSegmentTranscription`, `failSpeakerDetection`,
   `claimAggregationIfReady`, `failProcessingRun`,
   `storeAggregatedTranscript`, `completeProcessingRun`,

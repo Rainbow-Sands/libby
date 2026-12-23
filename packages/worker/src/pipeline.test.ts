@@ -9,12 +9,23 @@ const db = vi.hoisted(() => ({
   LOST_CLIP_MESSAGE: "lost",
   markSegmentReady: vi.fn(),
   markSegmentAudioFailed: vi.fn(),
+  markSegmentDiscarded: vi.fn(),
   listOrphanedAudioObject: vi.fn(),
   retryWorldUpdate: vi.fn(),
 }));
 const storage = vi.hoisted(() => ({ uploadFile: vi.fn(), deleteObjects: vi.fn() }));
 
-const audio = vi.hoisted(() => ({ truncateClip: vi.fn() }));
+const audio = vi.hoisted(() => ({
+  truncateClip: vi.fn(),
+  FfmpegError: class FfmpegError extends Error {
+    constructor(
+      message: string,
+      readonly mediaFailure: boolean,
+    ) {
+      super(message);
+    }
+  },
+}));
 
 vi.mock("@rainbot/db", () => db);
 vi.mock("./clip-audio.ts", () => audio);
@@ -96,14 +107,35 @@ describe("a clip still being recorded when an admin stopped its session", () => 
   });
 
   it("is left whole when it ended before the stop", async () => {
-    stop("2026-01-01T00:00:12.000Z");
+    stop("2026-01-01T00:00:12.001Z");
     expect(await complete()).toBeUndefined();
     expect(audio.truncateClip).not.toHaveBeenCalled();
     expect(storage.uploadFile).toHaveBeenCalledOnce();
   });
 
+  it("is cut when its row says it ended at the stop, which is no sign that it was cut", async () => {
+    stop(ref.endedAt);
+    expect(await complete()).toBeUndefined();
+    expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 12);
+  });
+
+  it("is deleted when ffmpeg refuses the file, so nothing said after the stop is kept", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stop("2026-01-01T00:00:05.000Z");
+    audio.truncateClip.mockRejectedValue(new audio.FfmpegError("Invalid data found", true));
+    expect(await complete()).toBeUndefined();
+    expect(audio.truncateClip).toHaveBeenCalledOnce();
+    expect(storage.uploadFile).not.toHaveBeenCalled();
+    expect(db.markSegmentAudioFailed).toHaveBeenCalledWith("session-1", "run-1", "seg-1", "lost");
+    expect(existsSync(clipPath)).toBe(false);
+    expect(console.error).toHaveBeenCalledOnce();
+  });
+
   it.each([
-    ["it can't be cut", () => audio.truncateClip.mockRejectedValue(new Error("ffmpeg failed"))],
+    [
+      "ffmpeg fails for another reason",
+      () => audio.truncateClip.mockRejectedValue(new audio.FfmpegError("spawn ENOENT", false)),
+    ],
     [
       "nobody can say when that was",
       () => db.getRecordingStoppedAt.mockRejectedValue(new Error("database down")),
@@ -117,12 +149,18 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     expect(existsSync(clipPath)).toBe(true);
   });
 
-  it("becomes a gap when nothing came before the stop", async () => {
+  it("is discarded when nothing came before the stop", async () => {
     stop("2026-01-01T00:00:00.100Z");
     audio.truncateClip.mockResolvedValue(false);
     expect(await complete()).toBeUndefined();
     expect(storage.uploadFile).not.toHaveBeenCalled();
-    expect(db.markSegmentAudioFailed).toHaveBeenCalledWith("session-1", "run-1", "seg-1", "lost");
+    expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
+    expect(db.markSegmentDiscarded).toHaveBeenCalledWith(
+      "session-1",
+      "run-1",
+      "seg-1",
+      "Nothing in this clip was said before its session was stopped",
+    );
     expect(existsSync(clipPath)).toBe(false);
   });
 });

@@ -23,7 +23,7 @@ import {
   type SegmentReadyResult,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
-import { truncateClip } from "./clip-audio.ts";
+import { FfmpegError, truncateClip } from "./clip-audio.ts";
 import type { SegmentRef } from "./types.ts";
 
 export function audioMimeType(filename: string): string {
@@ -110,21 +110,34 @@ export async function registerLateAudioSegments(
   );
 }
 
+const AFTER_STOP_MESSAGE = "Nothing in this clip was said before its session was stopped";
+
 // Drops what a finished clip recorded after an admin stopped its session:
 // Libby must never keep that. A clip whose end isn't known (the bot crashed)
-// is cut too, which leaves a shorter one as it is. Returns the clip's end, or
-// null when none of it came before the stop.
+// is cut too, which leaves a shorter one as it is. So is one that ended right
+// at the stop: that is what an uncut clip's row says (registerLateSegments).
+// Returns the clip's end, or "nothing" when none of it came before the stop,
+// or "unreadable" when ffmpeg refuses the file, so it can never be cut.
 async function cutAtStop(
   sessionId: string,
   localPath: string,
   ref: SegmentRef,
-): Promise<{ endedAt?: string } | null> {
+): Promise<{ endedAt?: string } | "nothing" | "unreadable"> {
   const stoppedAt = await getRecordingStoppedAt(sessionId);
-  if (!stoppedAt || (ref.endedAt && new Date(ref.endedAt) <= stoppedAt)) {
+  if (!stoppedAt || (ref.endedAt && new Date(ref.endedAt) < stoppedAt)) {
     return { endedAt: ref.endedAt };
   }
   const seconds = (stoppedAt.getTime() - Date.parse(ref.timestamp)) / 1000;
-  if (!(await truncateClip(localPath, seconds))) return null;
+  try {
+    if (!(await truncateClip(localPath, seconds))) return "nothing";
+  } catch (error) {
+    if (!(error instanceof FfmpegError && error.mediaFailure)) throw error;
+    console.error(
+      `[pipeline] segment ${ref.segmentId} can't be cut where its session was stopped; deleting it:`,
+      error,
+    );
+    return "unreadable";
+  }
   return { endedAt: ref.endedAt && stoppedAt.toISOString() };
 }
 
@@ -150,8 +163,12 @@ export async function completeAudioSegment(
     // Asked once the clip is finished, so a later stop can't concern it. When
     // it can't be asked or the clip can't be cut, nothing is uploaded.
     const cut = await withRetry(() => cutAtStop(sessionId, localPath, ref), retryDelaysMs);
-    if (!cut) {
-      await markSegmentAudioFailed(sessionId, runId, ref.segmentId, LOST_CLIP_MESSAGE);
+    if (typeof cut === "string") {
+      if (cut === "nothing") {
+        await markSegmentDiscarded(sessionId, runId, ref.segmentId, AFTER_STOP_MESSAGE);
+      } else {
+        await markSegmentAudioFailed(sessionId, runId, ref.segmentId, LOST_CLIP_MESSAGE);
+      }
       await unlink(localPath).catch(() => undefined);
       return "refused";
     }

@@ -11,7 +11,9 @@ import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
 import {
   finishClosingSession,
+  getAudioSegmentsForRecovery,
   getRecordingStoppedAt,
+  markSegmentDiscarded,
   markSegmentReady,
   registerLateSegments,
 } from "./recording.ts";
@@ -618,6 +620,45 @@ describe("stuck run retries (Postgres)", () => {
       unusable: [],
     });
     expect(await markSegmentReady(sessionId, runId, "during-outage")).toBe("saved");
+  });
+
+  it("ends a clip that ran past the stop at the stop, and no other", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 1,
+      clips: [{ audio: "ready", transcription: "pending", updatedHoursAgo: 1 }],
+    });
+    const past = { ...unregisteredClip("past", -5), endedAt: unregisteredClip("", 5).timestamp };
+    const before = { ...unregisteredClip("before", -9), endedAt: past.timestamp };
+    const unknown = unregisteredClip("unknown", -5);
+    await stopLostRecording(runId);
+    await registerLateSegments(sessionId, runId, [past, before, unknown]);
+
+    const stoppedAt = await getRecordingStoppedAt(sessionId);
+    const clips = await getAudioSegmentsForRecovery(sessionId);
+    const ends = Object.fromEntries(clips.map((clip) => [clip.segmentId, clip.endedAt]));
+    expect(ends).toMatchObject({ past: stoppedAt!.toISOString(), before: before.endedAt });
+    expect(ends.unknown).toBeUndefined();
+  });
+
+  it("goes on to the recap when the last clip it awaited is discarded", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 1,
+      clips: [
+        { audio: "ready", transcription: "completed", updatedHoursAgo: 1 },
+        { audio: "recording", transcription: null, updatedHoursAgo: 1 },
+      ],
+    });
+    await db.execute(sql`update processing_runs set status = 'transcribing' where id = ${runId}`);
+    await markSegmentDiscarded(sessionId, runId, "clip-1", "nothing before the stop");
+    expect(
+      await row<{ status: string }>(sql`select status from processing_runs where id = ${runId}`),
+    ).toEqual({ status: "aggregating" });
   });
 
   it("transcribes a clip the bot sends after it was stopped while others still are", async () => {

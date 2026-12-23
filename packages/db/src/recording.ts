@@ -273,6 +273,7 @@ export async function registerLateSegments(
       // The bot closes a session only after its last clip. An admin stops one the
       // bot lost, whose endedAt is then the end of its last registered clip.
       const stoppedAt = session.recordingStoppedAt ?? session.endedAt;
+      const stopped = session.recordingStoppedAt;
       const refused = stoppedAt ? refs.filter((ref) => new Date(ref.timestamp) >= stoppedAt) : [];
       const accepted = refs.filter((ref) => !refused.includes(ref));
       if (accepted.length) {
@@ -285,7 +286,12 @@ export async function registerLateSegments(
               segmentId: ref.segmentId,
               audioObjectKey: ref.audioObjectKey,
               recordedAt: ref.timestamp,
-              endedAt: ref.endedAt ?? null,
+              // Nothing said after an admin's stop is kept (the clip is cut
+              // there before it is saved).
+              endedAt:
+                ref.endedAt && stopped && new Date(ref.endedAt) > stopped
+                  ? stopped.toISOString()
+                  : (ref.endedAt ?? null),
               userId: ref.userId,
               username: ref.username ?? null,
               transcriptionRunId: runId,
@@ -504,25 +510,38 @@ export async function markSegmentDiscarded(
   segmentId: string,
   reason?: string,
 ): Promise<void> {
-  await db
-    .update(sessionSegments)
-    .set({
-      audioStatus: "discarded",
-      transcriptionStatus: null,
-      transcript: null,
-      error: reason,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(sessionSegments.sessionId, sessionId),
-        eq(sessionSegments.segmentId, segmentId),
-        eq(sessionSegments.transcriptionRunId, runId),
-        // Never undo a clip that was saved: a caller may find its file gone
-        // because another has just uploaded it.
-        ne(sessionSegments.audioStatus, "ready"),
-      ),
-    );
+  await startJobQueue();
+  await db.transaction(async (tx) => {
+    // The run before the clip, as markSegmentReady does: another caller may be
+    // saving this very clip.
+    await tx
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
+      .for("update");
+    const discarded = await tx
+      .update(sessionSegments)
+      .set({
+        audioStatus: "discarded",
+        transcriptionStatus: null,
+        transcript: null,
+        error: reason,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          eq(sessionSegments.segmentId, segmentId),
+          eq(sessionSegments.transcriptionRunId, runId),
+          // Never undo a clip that was saved: a caller may find its file gone
+          // because another has just uploaded it.
+          ne(sessionSegments.audioStatus, "ready"),
+        ),
+      )
+      .returning({ segmentId: sessionSegments.segmentId });
+    // A clip of a stopped session may be the last one its transcript awaited.
+    if (discarded.length > 0) await advanceTranscriptionBarrier(tx, runId);
+  });
 }
 
 // The bot's sign of life for a recording it holds and is in voice for,
@@ -592,7 +611,7 @@ export async function finishClosingSession(sessionId: string, runId: string): Pr
   });
 }
 export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
-  (AudioSegmentRef & {
+  (LateAudioSegmentRef & {
     audioStatus: AudioStatus;
     runId: string | null;
   })[]
@@ -602,6 +621,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
       segmentId: sessionSegments.segmentId,
       audioObjectKey: sessionSegments.audioObjectKey,
       timestamp: sessionSegments.recordedAt,
+      endedAt: sessionSegments.endedAt,
       userId: sessionSegments.userId,
       username: sessionSegments.username,
       audioStatus: sessionSegments.audioStatus,
@@ -618,6 +638,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
     segmentId: row.segmentId,
     audioObjectKey: row.audioObjectKey,
     timestamp: row.timestamp,
+    ...(row.endedAt ? { endedAt: row.endedAt } : {}),
     userId: row.userId,
     ...(row.username ? { username: row.username } : {}),
     audioStatus: row.audioStatus,

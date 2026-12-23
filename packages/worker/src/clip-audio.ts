@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { rename, stat } from "node:fs/promises";
+import { rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { UnrecoverableTaskError } from "./errors.ts";
@@ -15,14 +15,17 @@ export const CLIP_PADDING = 0.25;
 
 // Runs ffmpeg and returns what it wrote to stderr, without its progress
 // lines (-nostats): nothing at the default level, or its log at `loglevel`,
-// which filters such as silencedetect write to.
-export async function ffmpeg(args: string[], loglevel = "error"): Promise<string> {
+// which filters such as silencedetect write to. One still running after
+// `timeoutMs` is killed, which is no media failure.
+export async function ffmpeg(args: string[], loglevel = "error", timeoutMs = 0): Promise<string> {
   try {
     const { stderr } = await run(
       "ffmpeg",
       ["-hide_banner", "-nostats", "-loglevel", loglevel, "-y", ...args],
       {
         maxBuffer: 256 * 1024 * 1024,
+        timeout: timeoutMs,
+        killSignal: "SIGKILL",
       },
     );
     return stderr;
@@ -37,7 +40,7 @@ export async function ffmpeg(args: string[], loglevel = "error"): Promise<string
 // worker): it then exits 255 with no signal, saying "Exiting normally,
 // received signal 15." or "Received > 3 system signals, hard exiting.".
 const SYSTEM_FAILURE =
-  /No space left on device|Disk quota exceeded|Input\/output error|Read-only file system|Cannot allocate memory|Too many open files|Resource temporarily unavailable|Broken pipe|received signal|system signals/i;
+  /No space left on device|Disk quota exceeded|Input\/output error|Read-only file system|Permission denied|Operation not permitted|Cannot allocate memory|Too many open files|Resource temporarily unavailable|Broken pipe|received signal|system signals/i;
 
 // Whether ffmpeg ran to the end and refused the file: it exited by itself with
 // a non-zero status, and not because the disk, memory or file handles ran
@@ -110,16 +113,29 @@ export async function cutClip(
 const CUT_MARGIN_SECONDS = 0.25;
 // As in the recorder: an Ogg Opus file smaller than this holds no audio.
 const MIN_CLIP_BYTES = 1024;
+// Copying a clip takes well under a second. Past this ffmpeg is stuck, and
+// would hold the clip until the bot restarts.
+const CUT_TIMEOUT_MS = 30_000;
 
 // Drops everything said later than `seconds` into a recorded clip, without
 // encoding it again. The file is replaced only by a whole new one. Returns
 // false when nothing is left. A shorter clip keeps all its audio.
-export async function truncateClip(file: string, seconds: number): Promise<boolean> {
+export async function truncateClip(
+  file: string,
+  seconds: number,
+  timeoutMs = CUT_TIMEOUT_MS,
+): Promise<boolean> {
   const length = seconds - CUT_MARGIN_SECONDS;
   if (length <= 0) return false;
   const temporary = path.format({ ...path.parse(file), base: "", ext: ".cut" });
-  await ffmpeg(["-i", file, "-t", length.toFixed(3), "-c", "copy", "-f", "ogg", temporary]);
-  await rename(temporary, file);
+  const args = ["-i", file, "-t", length.toFixed(3), "-c", "copy", "-f", "ogg", temporary];
+  try {
+    await ffmpeg(args, "error", timeoutMs);
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
   return (await stat(file)).size > MIN_CLIP_BYTES;
 }
 

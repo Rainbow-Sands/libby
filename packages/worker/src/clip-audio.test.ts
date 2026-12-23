@@ -58,6 +58,7 @@ describe("isMediaFailure", () => {
     "original.flac: Input/output error",
     "Cannot allocate memory",
     "audio.wav: Read-only file system",
+    "clip.cut: Permission denied",
   ])("is not for a system error: %s", (stderr) => {
     expect(isMediaFailure(exited(1, stderr))).toBe(false);
   });
@@ -136,7 +137,16 @@ describe.skipIf(!hasFfmpeg && !process.env.CI)("truncateClip", () => {
     expect(await truncateClip(record(), 0.1)).toBe(false);
     const broken = path.join(dir, "broken.ogg");
     writeFileSync(broken, "not audio");
-    await expect(truncateClip(broken, 5)).rejects.toThrow("ffmpeg failed");
+    await expect(truncateClip(broken, 5)).rejects.toMatchObject({ mediaFailure: true });
     expect(readFileSync(broken, "utf8")).toBe("not audio");
   });
+
+  it("gives up on an ffmpeg that hangs, without blaming the clip", async () => {
+    // Opening a pipe nobody writes to blocks for good.
+    const stuck = path.join(dir, "stuck.ogg");
+    execFileSync("mkfifo", [stuck]);
+    writeFileSync(path.join(dir, "stuck.cut"), "half a clip");
+    await expect(truncateClip(stuck, 5, 300)).rejects.toMatchObject({ mediaFailure: false });
+    expect(readdirSync(dir)).toEqual(["stuck.ogg"]);
+  }, 5_000);
 });
