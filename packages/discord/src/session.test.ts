@@ -179,6 +179,7 @@ const {
 } = await import("./recording.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
+const { readStopMark } = await import("./stop-mark.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
 const { REMOVED_REASON, STRANGERS_REASON, voiceLostNotice } = await import("./voice-connection.ts");
 
@@ -1950,7 +1951,11 @@ describe("a database that stays down after the stop", () => {
     receiver.speak("alice", packet("still here"));
     await runUntilSettled(retryUnsavedClips(path.join(sessionDir, "none")));
 
-    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith(SESSION, RUN);
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith(
+      SESSION,
+      RUN,
+      expect.any(Date),
+    );
     expect(getUnfinishedShutdown(GUILD)).toBeNull();
     expect(getActiveSession(GUILD)).toBeNull();
     expect(voice.connections).toHaveLength(1);
@@ -2136,6 +2141,71 @@ describe("a session that can't be closed for an error of its own", () => {
     expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
     await passes(1);
     expect(getUnfinishedShutdown(GUILD)).toBeNull();
+  });
+});
+
+describe("a stop holds while the database is down", () => {
+  const waysToStop = {
+    "/stop or the button": ({ session }: ReturnType<typeof attach>) => session.end(),
+    "an empty channel": ({ watch }: ReturnType<typeof attach>) => watch.options.onEmpty(),
+    "a removal from voice": ({ supervisor }: ReturnType<typeof attach>) =>
+      supervisor.onLost(REMOVED_REASON),
+    "only strangers left, though nobody spoke": ({ supervisor }: ReturnType<typeof attach>) =>
+      supervisor.onLost(STRANGERS_REASON),
+  };
+  const stoppedAt = new Date("2026-12-18T21:00:00Z");
+
+  it.each(Object.entries(waysToStop))(
+    "leaves voice at once and notes it on disk before anyone is told: %s",
+    async (_way, stop) => {
+      const attached = attach();
+      worker.beginSessionShutdown.mockImplementation(() => new Promise<never>(() => {}));
+      const notedWhenTold: boolean[] = [];
+      notice.closeRecordingNotice.mockImplementation(async () => {
+        notedWhenTold.push(readStopMark(sessionDir) !== null);
+        return true;
+      });
+      db.getProcessingRun.mockImplementation(async () => {
+        notedWhenTold.push(readStopMark(sessionDir) !== null);
+        return null;
+      });
+
+      void Promise.resolve(stop(attached)).catch(() => undefined);
+      expect(readStopMark(sessionDir)).toEqual({ stoppedAt, unexplained: false });
+      await settle();
+      expect(attached.connection.destroyCount).toBe(1);
+      expect(getActiveSession(GUILD)).toBeNull();
+      expect(notedWhenTold.length).toBeGreaterThan(0);
+      expect(notedWhenTold).not.toContain(false);
+    },
+  );
+
+  it("keeps the note until the session is closed, which gets the time of the stop", async () => {
+    const down = new Error("connect ECONNREFUSED: down");
+    for (const step of ["beginSessionShutdown", "finishSessionShutdown"] as const) {
+      worker[step].mockRejectedValue(down);
+    }
+    const { session } = attach();
+    await expect(runUntilSettled(session.end())).rejects.toThrow("could not be closed");
+    worker.beginSessionShutdown.mockResolvedValue(undefined);
+    await expect(runUntilSettled(getUnfinishedShutdown(GUILD)!())).rejects.toThrow("closed");
+    expect(readStopMark(sessionDir)).toEqual({ stoppedAt, unexplained: false });
+
+    worker.finishSessionShutdown.mockResolvedValue(undefined);
+    await runUntilSettled(getUnfinishedShutdown(GUILD)!());
+    expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith(SESSION, RUN, stoppedAt);
+    expect(readStopMark(sessionDir)).toBeNull();
+  });
+
+  it("isn't noted for a process shutdown, but for a stop during one", async () => {
+    worker.beginSessionShutdown.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    const { session } = attach();
+    const suspending = session.suspend();
+    await settle();
+    expect(readStopMark(sessionDir)).toBeNull();
+    await expect(session.end()).rejects.toThrow("ECONNREFUSED");
+    await suspending;
+    expect(readStopMark(sessionDir)).not.toBeNull();
   });
 });
 

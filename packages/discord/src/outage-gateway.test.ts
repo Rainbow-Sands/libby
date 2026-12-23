@@ -3,7 +3,7 @@
 // of unsaved-clips.ts, around a local gateway and a small database. The voice
 // server is not real: a test says when the voice connection is up.
 import { writeFileSync } from "node:fs";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -12,7 +12,7 @@ import { getVoiceConnection, VoiceConnectionStatus } from "@discordjs/voice";
 import type { Client, VoiceBasedChannel } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { database, fakeDb, fakeWorker, resetDatabase } from "./testing/fake-database.ts";
-import { ALICE, FakeGateway, GUILD, MALLORY, VOICE } from "./testing/fake-gateway.ts";
+import { ALICE, BOT, FakeGateway, GUILD, MALLORY, VOICE } from "./testing/fake-gateway.ts";
 import { settle } from "./testing/fake-voice.ts";
 
 const SESSION = "session-1";
@@ -41,8 +41,11 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
   };
 });
 
+const { stop } = await import("./commands/stop.ts");
+const { endRecovery } = await import("./pending-recovery.ts");
 const { attachRecordingSession } = await import("./session.ts");
 const { busyClips } = await import("./clip-files.ts");
+const { readRemovedClips } = await import("./removed-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { getActiveSession, getUnfinishedShutdowns, removeUnfinishedShutdown, setActiveSession } =
@@ -104,6 +107,7 @@ beforeEach(async () => {
   }
   resetDatabase();
   root = await mkdtemp(path.join(tmpdir(), "outage-gateway-test-"));
+  vi.stubEnv("RECORDINGS_DIR", root);
   sessionDir = path.join(root, GUILD, SESSION);
   gateway = new FakeGateway();
   gateway.voice.set(ALICE, { channelId: VOICE, sessionId: "a" });
@@ -137,6 +141,7 @@ afterEach(async () => {
   client.removeAllListeners();
   await gateway.close();
   await rm(root, { recursive: true, force: true });
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -160,6 +165,115 @@ async function cutTheNetwork(meanwhile: () => void) {
 }
 
 const clearedAway = async () => (await readdir(path.join(root, GUILD))).length === 0;
+
+describe("a recording that ended while the database was down, and a restart before it is back", () => {
+  // Every try to close the session fails, and then the process dies.
+  async function restartInOutage() {
+    await until(() => getUnfinishedShutdowns().length > 0);
+    await finish(Promise.allSettled(getUnfinishedShutdowns().map((close) => close())));
+    expect(database.status).toBe("recording");
+    restartProcess();
+    gateway.joins.length = 0;
+    const { retries } = await finish(
+      recoverSessions(client, { recordingsDir: root, retryDelaysMs: [1_000, 1_000] }),
+    );
+    database.down = false;
+    await finish(retries);
+  }
+
+  // Fails to answer, as it isn't a real Discord.
+  async function runStop() {
+    const handled = new Promise<void>((resolve, reject) => {
+      client.once("interactionCreate", (interaction) => {
+        if (interaction.isChatInputCommand()) stop.handler(interaction).then(resolve, reject);
+      });
+    });
+    gateway.command("stop", ALICE);
+    await finish(handled);
+  }
+
+  async function staysClosed() {
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(gateway.joins).not.toContain(VOICE);
+    expect(database.status).toBe("transcribing");
+    expect(await clearedAway()).toBe(true);
+  }
+
+  it("isn't resumed after /stop, though the players are still there", async () => {
+    await say(ALICE);
+    await until(() => database.queued.length === 1);
+    database.down = true;
+    await finish(
+      getActiveSession(GUILD)!
+        .end()
+        .catch(() => undefined),
+    );
+    expect(isInVoice(ALICE)).toBe(true);
+
+    await restartInOutage();
+    await staysClosed();
+    expect(database.queued).toEqual([ALICE]);
+  });
+
+  it.each([
+    ["/stop", () => runStop()],
+    [
+      "a removal from voice",
+      async () => {
+        // Discord still shows her in voice, as after a crash.
+        gateway.move(BOT, VOICE, "a-voice-session");
+        await until(() => isInVoice(BOT));
+        // Later than Discord may still clear away her place from before.
+        await vi.advanceTimersByTimeAsync(120_000);
+        gateway.move(BOT, null, "a-voice-session");
+        await until(() => !isInVoice(BOT));
+      },
+    ],
+  ])("isn't resumed after %s while recovery waits for the database", async (_way, stopIt) => {
+    // The bot restarts in the middle of the recording.
+    await finish(getActiveSession(GUILD)!.suspend());
+    restartProcess();
+    expect(await readdir(sessionDir)).not.toContain("stopped.json");
+    expect(database.status).toBe("recording");
+    gateway.joins.length = 0;
+    database.down = true;
+    const waiting = await finish(
+      recoverSessions(client, { recordingsDir: root, retryDelaysMs: [3_600_000] }),
+    );
+    await stopIt();
+    expect(getActiveSession(GUILD)).toBeNull();
+
+    // And another one, before the database is back.
+    endRecovery(GUILD);
+    void waiting.retries;
+    database.down = false;
+    const { retries } = await finish(recoverSessions(client, { recordingsDir: root }));
+    await finish(retries);
+    await staysClosed();
+  });
+
+  it.each([
+    ["nobody had spoken", false],
+    ["the list of removed clips could not be written", true],
+  ])("doesn't go back to the strangers it ended among, when %s", async (_case, spoke) => {
+    if (spoke) await mkdir(path.join(sessionDir, "removed-clips.json.tmp"), { recursive: true });
+    database.down = true;
+    gateway.drop(false);
+    gateway.voice.clear();
+    gateway.voice.set(MALLORY, { channelId: VOICE, sessionId: "m" });
+    setVoice(VoiceConnectionStatus.Signalling);
+    setVoice(VoiceConnectionStatus.Ready);
+    if (spoke) await say(MALLORY);
+    await until(() => getUnfinishedShutdowns().length > 0);
+    expect(readRemovedClips(sessionDir)).toBeNull();
+    await until(() => isInVoice(MALLORY));
+
+    if (spoke) await rm(path.join(sessionDir, "removed-clips.json.tmp"), { recursive: true });
+    await restartInOutage();
+    await staysClosed();
+    expect(database.queued).toEqual([]);
+  });
+});
 
 describe("the gateway and the database gone together, voice back first", () => {
   describe("with only a stranger there by then", () => {

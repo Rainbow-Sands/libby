@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type { Client } from "discord.js";
+import type { StopMark } from "./stop-mark.ts";
 
 const db = vi.hoisted(() => ({
   failProcessingRun: vi.fn(),
@@ -43,6 +44,29 @@ vi.mock("./clip-files.ts", async (importOriginal) => {
 vi.mock("@discordjs/voice", () => discordVoice);
 const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
 vi.mock("./recording-notice.ts", () => notice);
+// The notes on disk, by the session's directory.
+const stopMarks = vi.hoisted(() => new Map<string, StopMark>());
+const stopAskers = vi.hoisted(() => new Map<string, string[]>());
+vi.mock("./stop-mark.ts", async () => {
+  const { readRemovedClips } = await import("./removed-clips.ts");
+  return {
+    markStopped: (dir: string, stoppedAt: Date | null, { unexplained = false } = {}) => {
+      if (!stopMarks.has(dir)) stopMarks.set(dir, { stoppedAt, unexplained });
+    },
+    recordingHadEnded: vi.fn(
+      (dir: string) =>
+        stopMarks.get(dir) ??
+        (readRemovedClips(dir) ? { stoppedAt: null, unexplained: false } : null),
+    ),
+    markEarlierSessionsStopped: vi.fn(),
+    readStopAskers: vi.fn((dir: string) => stopAskers.get(dir) ?? []),
+    forgetStopAskers: (dir: string) => stopAskers.delete(dir),
+    removeStopNotes: (dir: string) => {
+      stopMarks.delete(dir);
+      stopAskers.delete(dir);
+    },
+  };
+});
 const stopOutcome = vi.hoisted(() => ({ readStopOutcome: vi.fn(), outcomeTold: vi.fn() }));
 vi.mock("./stop-outcome.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./stop-outcome.ts")>()),
@@ -60,6 +84,7 @@ const {
 const { trackUpload } = await import("./clip-files.ts");
 const { noteRemovedClips } = await import("./removed-clips.ts");
 const { requestStop, tryRecoveryNow } = await import("./pending-recovery.ts");
+const stopMark = await import("./stop-mark.ts");
 
 function recoverable(id: string, status: "recording" | "closing" = "closing") {
   return {
@@ -142,6 +167,8 @@ function recordHere(sessionId: string) {
 beforeEach(() => {
   vi.resetAllMocks();
   setActiveSession("guild-1", null);
+  stopMarks.clear();
+  stopAskers.clear();
   for (const guildId of ["guild-1", "guild-bad"]) {
     for (let finish; (finish = getUnfinishedShutdown(guildId)); ) {
       removeUnfinishedShutdown(guildId, finish);
@@ -167,6 +194,10 @@ beforeEach(() => {
   stopOutcome.readStopOutcome.mockResolvedValue("unsaved");
 });
 
+const EIO = () => {
+  throw new Error("EIO: i/o error, read");
+};
+
 describe("recoverSessions", () => {
   it("recovers the good sessions when one session's recovery throws, and marks it failed", async () => {
     db.getRecoverableSessionsForGuild.mockResolvedValue([
@@ -184,7 +215,7 @@ describe("recoverSessions", () => {
     const finished = worker.finishSessionShutdown.mock.calls.map(([id]) => id);
     expect(finished.filter((id) => id === "good-1")).toHaveLength(1);
     expect(finished.filter((id) => id === "good-2")).toHaveLength(1);
-    // Tried once plus 2 retries, then marked failed of times, then marked failed so the next
+    // Tried once plus 2 retries, then marked failed so the next
     // startup does not hit it again.
     expect(finished.filter((id) => id === "bad")).toHaveLength(3);
     expect(db.failProcessingRun).toHaveBeenCalledTimes(1);
@@ -217,7 +248,7 @@ describe("recoverSessions", () => {
       await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [0, 0] })
     ).retries;
 
-    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good", undefined);
     expect(db.failProcessingRun).toHaveBeenCalledWith("run-bad", expect.any(String));
   });
 
@@ -256,8 +287,8 @@ describe("recoverSessions", () => {
     );
 
     expect(worker.finishSessionShutdown.mock.calls.toSorted()).toEqual([
-      ["s1", "run-s1"],
-      ["s2", "run-s2"],
+      ["s1", "run-s1", undefined],
+      ["s2", "run-s2", undefined],
     ]);
     expect(db.failProcessingRun).not.toHaveBeenCalled();
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
@@ -337,8 +368,8 @@ describe("recoverSessions", () => {
     });
 
     expect(worker.finishSessionShutdown.mock.calls).toEqual([
-      ["old", "run-old"],
-      ["just-before", "run-just-before"],
+      ["old", "run-old", undefined],
+      ["just-before", "run-just-before", undefined],
     ]);
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
     expect(getUnfinishedShutdowns()).toEqual([]);
@@ -354,7 +385,7 @@ describe("recoverSessions", () => {
       await recoverSessions(fakeBot(["guild-bad", "guild-good"]), { retryDelaysMs: [0, 0] })
     ).retries;
 
-    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good", undefined);
   });
 
   it("returns before retries finish so other sessions are not held up", async () => {
@@ -367,7 +398,7 @@ describe("recoverSessions", () => {
       retryDelaysMs: [60_000],
     });
 
-    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good", undefined);
     expect(db.failProcessingRun).not.toHaveBeenCalled();
     void retries;
   });
@@ -385,7 +416,7 @@ describe("recoverSessions", () => {
 
     expect(session.attachRecordingSession).toHaveBeenCalledTimes(1);
     expect(worker.beginSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
-    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1", undefined);
     expect(db.failProcessingRun).not.toHaveBeenCalled();
   });
   it("resumes a recording session in its voice channel with its clip count and start time", async () => {
@@ -423,7 +454,7 @@ describe("recoverSessions", () => {
 
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
-    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1", undefined);
     expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("s1", "/media/s1");
     // The recording stopped in the crash; when exactly isn't known.
     expect(notice.closeRecordingNotice).toHaveBeenCalledExactlyOnceWith(
@@ -434,6 +465,129 @@ describe("recoverSessions", () => {
     );
     expect(stopOutcome.outcomeTold).toHaveBeenCalledExactlyOnceWith("s1", "unsaved");
   });
+
+  it("never rejoins a session stopped while the database was down", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    const stoppedAt = new Date("2026-01-01T03:02:00.000Z");
+    stopMarks.set("/media/s1", { stoppedAt, unexplained: false });
+    // The database goes away again: the note stays for the next try.
+    worker.finishSessionShutdown.mockRejectedValueOnce(new Error("database down"));
+
+    const { retries } = await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]), {
+      retryDelaysMs: [0],
+    });
+    expect(stopMarks.has("/media/s1")).toBe(true);
+    await retries;
+
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.beginSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith("s1", "run-s1", stoppedAt);
+    expect(stopMarks.has("/media/s1")).toBe(false);
+    expect(notice.closeRecordingNotice).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "run-s1",
+      expect.any(String),
+      { durationMs: (3 * 60 + 2) * 60_000, noTranscript: false },
+    );
+  });
+
+  it.each([
+    ["nobody is left in voice", () => fakeBot(["guild-1"], [voiceChannel("channel-s1", [])])],
+    ["its channel is gone", () => fakeBot(["guild-1"], [])],
+    [
+      "it can't be attached",
+      () => {
+        session.attachRecordingSession.mockImplementation(() => {
+          throw new Error("voice adapter error");
+        });
+        return fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+      },
+    ],
+  ])("doesn't resume after another restart a session ended because %s", async (_why, bot) => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    worker.beginSessionShutdown.mockRejectedValue(new Error("database down"));
+    db.failProcessingRun.mockRejectedValue(new Error("database down"));
+    await (
+      await recoverSessions(bot(), { retryDelaysMs: [] })
+    ).retries;
+    expect(stopMarks.get("/media/s1")).toEqual({ stoppedAt: null, unexplained: true });
+
+    // The restart, with everyone back in voice and the database answering.
+    for (const finish of getUnfinishedShutdowns()) removeUnfinishedShutdown("guild-1", finish);
+    session.attachRecordingSession.mockReset();
+    worker.beginSessionShutdown.mockResolvedValue(undefined);
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", undefined);
+    expect(stopMarks.size).toBe(0);
+    // Nobody had asked for that, and nobody was told yet.
+    expect(posted()).toEqual([NOT_RESUMED]);
+  });
+
+  describe("when someone asked an earlier process to stop, and nobody could check them", () => {
+    const recover = async () => {
+      db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+      await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    };
+
+    it("ends it, without a word about the restart, if they may stop it", async () => {
+      stopAskers.set("/media/s1", ["player-1", "dm-1"]);
+      await recover();
+      expect(session.attachRecordingSession).not.toHaveBeenCalled();
+      expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+      expect(posted()).toEqual([]);
+      expect(stopAskers.size).toBe(0);
+    });
+
+    it("resumes it and forgets them if they may not", async () => {
+      stopAskers.set("/media/s1", ["player-1"]);
+      await recover();
+      expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+      expect(stopAskers.size).toBe(0);
+    });
+
+    it("keeps them while that can't be checked", async () => {
+      stopAskers.set("/media/s1", ["dm-1"]);
+      db.getCampaignMeta.mockRejectedValue(dropped());
+      await recover();
+      expect(session.attachRecordingSession).not.toHaveBeenCalled();
+      expect(stopAskers.get("/media/s1")).toEqual(["dm-1"]);
+    });
+  });
+
+  describe.each(["recordingHadEnded", "readStopAskers"] as const)(
+    "while the disk can't read the notes of a stop (%s)",
+    (read) => {
+      const recover = async () => {
+        db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+        const { retries } = await recoverSessions(
+          fakeBot(["guild-1"], [voiceChannel("channel-s1")]),
+          { retryDelaysMs: [5] },
+        );
+        expect(session.attachRecordingSession).not.toHaveBeenCalled();
+        expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+        await retries;
+      };
+
+      it("waits, and resumes once it can", async () => {
+        vi.mocked(stopMark[read]).mockImplementationOnce(EIO);
+        await recover();
+        expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+      });
+
+      it("never joins voice, and the session ends as failed after the last try", async () => {
+        const works = vi.mocked(stopMark[read]).getMockImplementation()!;
+        vi.mocked(stopMark[read]).mockImplementation(EIO);
+        try {
+          await recover();
+        } finally {
+          vi.mocked(stopMark[read]).mockImplementation(works as never);
+        }
+        expect(session.attachRecordingSession).not.toHaveBeenCalled();
+        expect(db.failProcessingRun).toHaveBeenCalledOnce();
+      });
+    },
+  );
 
   it("removes saved clips even when finishing the session fails", async () => {
     db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "closing")]);
@@ -459,7 +613,7 @@ describe("recoverSessions", () => {
 
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
     expect(worker.beginSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
-    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("s1", "run-s1", undefined);
     expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("s1", "/media/s1");
   });
 
@@ -586,7 +740,7 @@ describe("a guild whose sessions can't be listed at startup", () => {
     });
 
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
-    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", undefined);
     // They asked for it, so there is nothing to explain.
     expect(posted()).toEqual([]);
   });
@@ -769,6 +923,26 @@ describe("a guild whose sessions can't be listed at startup", () => {
       expect(posted()).toEqual([]);
     });
 
+    it("explains nothing when it had been stopped before the restart", async () => {
+      const pass = await closeAfter(() => {});
+      stopMarks.set("/media/s1", {
+        stoppedAt: new Date("2026-01-01T03:02:00.000Z"),
+        unexplained: false,
+      });
+      await expect(pass()).resolves.toMatchObject({ outcome: "unsaved" });
+      expect(posted()).toEqual([]);
+    });
+
+    it("isn't resumed by another restart, and is still explained once closed", async () => {
+      const pass = await closeAfter(() => {});
+      worker.beginSessionShutdown.mockRejectedValueOnce(dropped());
+      await expect(pass()).rejects.toThrow("Failed query");
+      expect(stopMarks.get("/media/s1")).toEqual({ stoppedAt: null, unexplained: true });
+
+      await Promise.all(getUnfinishedShutdowns().map((finish) => finish()));
+      expect(posted()).toEqual([NOT_RESUMED]);
+    });
+
     it("still explains it when the person who asked may not stop it", async () => {
       const pass = await closeAfter(() => requestStop("guild-1", "player-1"));
       await pass();
@@ -829,14 +1003,14 @@ describe("a session whose recovery is tried again", () => {
     );
 
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
-    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", undefined);
   });
 
   it("never takes over a newer recording", async () => {
     await retryAfter(() => recordHere("newer"));
 
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
-    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", undefined);
     expect(posted()).toEqual([]);
   });
 });
@@ -1054,6 +1228,7 @@ describe("clips left for sessions that closed while the bot was away", () => {
       await mkdir(path.join(root, "guild-1", "stopped"), { recursive: true });
       await mkdir(path.join(root, "guild-1", "live"), { recursive: true });
       const stoppedDir = path.join(root, "guild-1", "stopped");
+      stopMarks.set(stoppedDir, { stoppedAt: new Date(), unexplained: false });
       db.getClosedSessionDirs.mockResolvedValue([{ id: "stopped", sessionDir: stoppedDir }]);
       db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("live")]);
       const order: string[] = [];
@@ -1081,6 +1256,7 @@ describe("clips left for sessions that closed while the bot was away", () => {
       expect(order).toContain("saved stopped null");
       expect(order.indexOf("removed stopped")).toBeGreaterThan(order.indexOf("saved stopped null"));
       expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("stopped", stoppedDir);
+      expect(stopMarks.has(stoppedDir)).toBe(false);
       // The recording session is recovery's, under its own run.
       expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith("live", "run-live", "/media/live");
     } finally {
@@ -1123,7 +1299,7 @@ describe("clips left for sessions that closed while the bot was away", () => {
       await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [], recordingsDir: "/nowhere" })
     ).retries;
 
-    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
+    expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good", undefined);
   });
 });
 

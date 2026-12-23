@@ -25,8 +25,8 @@ export function noteRemovedClips(
 ): void {
   try {
     mkdirSync(sessionDir, { recursive: true });
-    writeList(sessionDir, CLIPS_FILE, segmentIds);
-    writeList(sessionDir, PEOPLE_FILE, people);
+    writeNote(sessionDir, CLIPS_FILE, [...segmentIds]);
+    writeNote(sessionDir, PEOPLE_FILE, [...people]);
   } catch (error) {
     console.error(`[session] could not note the clips to remove in ${sessionDir}:`, error);
   }
@@ -34,9 +34,9 @@ export function noteRemovedClips(
 
 // Beside the old one before replacing it, and on the disk before that, so that
 // a crash or a power cut leaves one of them whole.
-function writeList(sessionDir: string, name: string, items: Iterable<string>): void {
+export function writeNote(sessionDir: string, name: string, content: unknown): void {
   const file = path.join(sessionDir, name);
-  writeFileSync(`${file}.tmp`, JSON.stringify([...items]), { flush: true });
+  writeFileSync(`${file}.tmp`, JSON.stringify(content), { flush: true });
   renameSync(`${file}.tmp`, file);
   const directory = openSync(sessionDir, "r");
   try {

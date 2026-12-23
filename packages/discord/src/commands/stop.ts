@@ -8,6 +8,7 @@ import {
   formatDuration,
   privately,
 } from "./replies.ts";
+import { noteStopAsked } from "../stop-mark.ts";
 import {
   outcomeTold,
   readStopNote,
@@ -83,6 +84,8 @@ export const stop = {
       await interaction.reply(privately(NOTHING_RECORDING_REPLY));
       return;
     }
+    // Nor after another restart.
+    if (!session) noteStopAsked(interaction.guildId, interaction.user.id);
 
     // Finalizing clips can take longer than Discord's 3-second window to reply.
     // The deferred reply is private, so whatever is refused or fails stays
