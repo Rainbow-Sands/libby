@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   SESSION_PROBLEM_KINDS: ["failed", "partial", "stuck", "names"],
   isAdmin: vi.fn(),
+  getSessionDetail: vi.fn(),
   // As in @rainbot/db's domain.ts.
   aiHeldJob: (reason: string) => reason.split("_")[0],
   isAiOutageWait: (reason: string | null) => reason?.endsWith("_unreachable") ?? false,
@@ -62,6 +63,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // Site admin is the only thing that counts; campaign roles never do.
   db.isAdmin.mockImplementation(async (userId: string) => userId === ADMIN);
+  db.getSessionDetail.mockResolvedValue({ recap: "They walked.", transcriptHasLines: true });
   db.listSessionProblems.mockResolvedValue([]);
   db.listAiSettingsWaits.mockResolvedValue([]);
   db.listAiOutages.mockResolvedValue([]);
@@ -548,6 +550,7 @@ describe("failed world updates", () => {
     attempts: 13,
     failedAt: new Date("2026-12-11T02:00:00Z"),
     retry: "available",
+    kept: { hasRecap: true, hasTranscript: true },
   };
   type View = {
     key: string;
@@ -653,6 +656,23 @@ describe("failed world updates", () => {
     ]);
     const handled = (await load(event(ADMIN, {}, "?show=handled"))) as Data;
     expect(handled.problems[0].reason).toMatch(/Its recap and transcript are safe\.$/);
+  });
+
+  it("calls nothing safe that a session passed by a later one doesn't have", async () => {
+    const kept = { hasRecap: false, hasTranscript: false };
+    db.listFailedWorldUpdates.mockResolvedValue([{ ...update, retry: "later-sessions", kept }]);
+    const data = (await load(event(ADMIN))) as Data;
+    expect(data.problems[0].reason).toMatch(
+      /can't add this one any more\. Mark this handled once you've seen it\.$/,
+    );
+
+    db.getSessionDetail.mockResolvedValue({ recap: null, transcriptHasLines: false });
+    worker.requestWorldUpdateRetry.mockResolvedValueOnce({ kind: "later-sessions" });
+    expect(
+      await actions.retryWorldUpdate(event(ADMIN, { sessionId: update.sessionId })),
+    ).toMatchObject({
+      data: { message: expect.stringMatching(/can't add this one any more\.$/) },
+    });
   });
 
   it("marks one handled and reopens it by session", async () => {

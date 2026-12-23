@@ -678,3 +678,4 @@ export {
 } from "./speaker-turns.ts";
 export { isDatabaseUnreachable } from "./connection-errors.ts";
 export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";
+export { type KeptResults } from "./silent-transcript.ts";

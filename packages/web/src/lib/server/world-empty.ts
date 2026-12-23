@@ -1,10 +1,12 @@
 import {
   getCampaignDmState,
+  type KeptResults,
   type SessionWaitReason,
   type WorldHeadStop,
   type WorldProgress,
 } from "@rainbot/db";
 import { billingWaitLink, type BillingWaitLink, type CampaignStanding } from "$lib/billing";
+import { safeNote } from "$lib/sessions";
 import { campaignStanding } from "$lib/server/campaign-standing";
 
 // A piece of the world index's empty-state text: words, a link to a session,
@@ -92,9 +94,11 @@ const AWARE = "Libby is aware of this and looking into it.";
 // its first session, held, stalled, stopped before it began, failed, or
 // waiting for a session to be recapped. A
 // failed update doesn't stop the chain, so Libby says later sessions still
-// add pages. Like the World changes tab's WORLD_UPDATE_FAILED_TEXT, a failed
+// add pages. Like the World changes tab's worldUpdateFailedText, a failed
 // update says Libby is aware of it and looking into it (site admins see it on
-// /admin/failures) and that the session's recap and transcript are safe. Only
+// /admin/failures), unless a later session is in the world: then she can't
+// add it any more, and nobody is looking into it. Each says the recap and
+// transcript are safe of the sessions that have them (safeNote). Only
 // site admins hear about the retry: Run again, in the session menu or on the
 // failures page. That constant speaks of "this session", so the index keeps
 // its own sentence naming the session.
@@ -119,7 +123,7 @@ export function emptyWorldNote(input: {
   if (writing) {
     lines.push(
       writing.stopped
-        ? stoppedLine(session(writing.sessionId), writing.stopped)
+        ? stoppedLine(session(writing.sessionId), writing.stopped, writing.kept)
         : writing.blockedBy
           ? blockedLine(
               session(writing.sessionId),
@@ -129,25 +133,45 @@ export function emptyWorldNote(input: {
               link,
             )
           : writing.stalled
-            ? stalledLine(session(writing.sessionId))
+            ? stalledLine(session(writing.sessionId), writing.kept)
             : writing.waitingFor
               ? heldLine(session(writing.sessionId), writing.waitingFor, link)
               : ["Libby is writing the first pages from ", session(writing.sessionId), " now."],
     );
   }
-  if (failed.length) {
-    const names = joinParts(failed.map((update) => session(update.sessionId, "world")));
-    const safe =
-      failed.length === 1
-        ? "Its recap and transcript are safe."
-        : "Their recaps and transcripts are safe.";
+  const passed = failed.filter((update) => update.retry === "later-sessions");
+  const open = failed.filter((update) => update.retry !== "later-sessions");
+  const describe = (updates: WorldProgress["failed"]) => ({
+    names: joinParts(updates.map((update) => session(update.sessionId, "world"))),
+    safe: safeNote(
+      updates.map((update) => update.kept),
+      "Its",
+    ),
+  });
+  if (open.length) {
+    const { names, safe } = describe(open);
     lines.push(
       writing
-        ? ["Libby couldn't add ", ...names, ` to the world. ${AWARE} ${safe}`]
+        ? ["Libby couldn't add ", ...names, ` to the world. ${AWARE}${safe}`]
         : [
             "Libby couldn't add ",
             ...names,
-            ` to the world, so it has no pages yet. ${AWARE} ${safe} Sessions recapped from here on will still add their pages.`,
+            ` to the world, so it has no pages yet. ${AWARE}${safe} Sessions recapped from here on will still add their pages.`,
+          ],
+    );
+  }
+  // A later session is in the world, and gave it no page either, so the
+  // failure isn't the only reason it is empty.
+  if (passed.length) {
+    const { names, safe } = describe(passed);
+    const passedBy = `, and a later session has been added since, so she can't add ${passed.length === 1 ? "it" : "them"} any more.${safe}`;
+    lines.push(
+      lines.length
+        ? ["Libby couldn't add ", ...names, ` to the world${passedBy}`]
+        : [
+            "The world has no pages yet. Libby couldn't add ",
+            ...names,
+            `${passedBy} Sessions recapped from here on can still add pages.`,
           ],
     );
   }
@@ -235,14 +259,14 @@ function blockedLine(
 // The first session's world update stopped, as /admin/failures lists it
 // stuck (getWorldProgress' stalled): nothing picks it back up until it is
 // restarted, so like a failed update it says Libby is aware of it and
-// looking into it and that the session's recap and transcript are safe, and
+// looking into it and what of the session is safe, and
 // promises no time. The chain writes one session at a time, so only one
 // session is ever stalled here.
-function stalledLine(session: EmptyWorldPart): EmptyWorldPart[] {
+function stalledLine(session: EmptyWorldPart, kept: KeptResults): EmptyWorldPart[] {
   return [
     "Libby stopped partway through writing the first pages from ",
     session,
-    `. ${AWARE} Its recap and transcript are safe.`,
+    `. ${AWARE}${safeNote([kept], "Its")}`,
   ];
 }
 
@@ -255,18 +279,15 @@ function stalledLine(session: EmptyWorldPart): EmptyWorldPart[] {
 // she is aware. It says the recap and transcript are safe only when the
 // session has them, and never the recap of a session that needs a new one:
 // rewriting it (the failures page's Rewrite old recaps) replaces it.
-function stoppedLine(session: EmptyWorldPart, stop: WorldHeadStop): EmptyWorldPart[] {
+function stoppedLine(
+  session: EmptyWorldPart,
+  stop: WorldHeadStop,
+  kept: KeptResults,
+): EmptyWorldPart[] {
   const why = stop.stage === "needs-recap" ? ", which needs a new recap first." : ".";
   const aware = stop.handled ? "Libby is aware of this." : AWARE;
-  const hasRecap = stop.hasRecap && stop.stage !== "needs-recap";
-  const safe =
-    hasRecap && stop.hasTranscript
-      ? " Its recap and transcript are safe."
-      : stop.hasTranscript
-        ? " Its transcript is safe."
-        : hasRecap
-          ? " Its recap is safe."
-          : "";
+  const hasRecap = kept.hasRecap && stop.stage !== "needs-recap";
+  const safe = safeNote([{ ...kept, hasRecap }], "Its");
   return ["Libby stopped before writing the first pages from ", session, `${why} ${aware}${safe}`];
 }
 

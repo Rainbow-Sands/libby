@@ -45,7 +45,13 @@ vi.mock("./transcription.ts", async (importOriginal) => ({
 }));
 vi.mock("./silent-transcript.ts", async () => {
   const { sql } = await import("drizzle-orm");
-  return { nothingToRecapSql: () => sql`"no_lines"`, transcriptSilentSql: () => sql`"no_lines"` };
+  const noLines = () => sql`"no_lines"`;
+  return {
+    nothingToRecapSql: noLines,
+    transcriptSilentSql: noLines,
+    transcriptHasLinesSql: noLines,
+    keptResultsSql: noLines,
+  };
 });
 
 const {

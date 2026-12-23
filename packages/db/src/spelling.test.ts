@@ -184,6 +184,7 @@ test("corrects a session's World changes report and pages together", () => {
   const changes = {
     status: "done" as const,
     tooLate: false,
+    hasNotes: true,
     report: {
       possibleDuplicates: [],
       nameCorrections: [{ heard: "Marla", canonical: "Marla Ven" }],

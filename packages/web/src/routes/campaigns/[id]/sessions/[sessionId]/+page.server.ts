@@ -26,6 +26,8 @@ import {
   listSpellingFixes,
   openProposedRenames,
   SessionDeletionError,
+  type KeptResults,
+  type SessionDetail,
 } from "@rainbot/db";
 import {
   requestFailedTranscriptionRetry,
@@ -39,9 +41,9 @@ import { describeSessionFailure, UNSPLIT_TRACKS_REFUSAL } from "$lib/server/sess
 import { toWorldLinkPages } from "$lib/server/world";
 import {
   failedWorldNote,
-  WORLD_PASSED_MESSAGE,
-  WORLD_TOO_LATE_TEXT,
+  worldPassedMessage,
   worldRetryBlockedMessage,
+  worldTooLateText,
 } from "$lib/sessions";
 import { deleteSessionAndObjects } from "$lib/server/session-deletion";
 import { billingWaitLink } from "$lib/billing";
@@ -58,6 +60,14 @@ function recapExcerpt(recap: string | null): string {
     .trim();
   if (plainText.length <= 280) return plainText;
   return `${plainText.slice(0, 279).trimEnd()}…`;
+}
+
+// What of the session the notes about its world update may call safe.
+function keptOf(session: SessionDetail): KeptResults {
+  return {
+    hasRecap: Boolean(session.recap ?? session.recapSections),
+    hasTranscript: session.transcriptHasLines,
+  };
 }
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
@@ -145,7 +155,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       failedTranscriptions: 0,
       finishWithGaps: false,
       canRetryWorldUpdate: false,
-      failedWorldNote: failedWorldNote(null, null),
+      failedWorldNote: "",
+      kept: { hasRecap: false, hasTranscript: false },
       worldRetryNote: null,
       failedRegeneration: null,
       transcriptGaps: null,
@@ -228,6 +239,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       : null,
   ]);
 
+  const kept = keptOf(session);
   // A later session may have got in between the two reads.
   const worldTooLate = worldChanges?.tooLate || worldAfterRegeneration === "later-sessions";
 
@@ -263,8 +275,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: worldTooLate
-      ? WORLD_TOO_LATE_TEXT
-      : failedWorldNote(session.regeneration, worldAfterRegeneration),
+      ? worldTooLateText(kept)
+      : failedWorldNote(session.regeneration, worldAfterRegeneration, kept),
+    kept,
     // The note above it already says a session the world passed can't be added.
     worldRetryNote:
       access.isAdmin && !worldTooLate && session.regeneration && worldChanges?.status === "failed"
@@ -375,7 +388,7 @@ export const actions: Actions = {
     switch (result.kind) {
       case "later-sessions":
         return fail(409, {
-          message: WORLD_PASSED_MESSAGE,
+          message: worldPassedMessage(keptOf(session)),
         });
       case "session-unfinished":
         return fail(409, {

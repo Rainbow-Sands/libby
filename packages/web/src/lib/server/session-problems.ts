@@ -9,7 +9,7 @@ import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
 import {
   sessionTitle,
   sessionWaitNotice,
-  WORLD_PASSED_MESSAGE,
+  worldPassedMessage,
   type SessionName,
 } from "$lib/sessions";
 import {
@@ -360,7 +360,7 @@ function worldUpdateReason(update: FailedWorldUpdate, handled: boolean): string 
     case "available":
       return `${gaveUp} ${describeSessionFailure(update.error).reason} Nothing later has been added to the world since, so running it again once that's fixed puts it back in line.`;
     case "later-sessions":
-      return `${gaveUp} ${WORLD_PASSED_MESSAGE}${handled ? "" : " Mark this handled once you've seen it."}`;
+      return `${gaveUp} ${worldPassedMessage(update.kept)}${handled ? "" : " Mark this handled once you've seen it."}`;
     case "session-unfinished":
       // A regeneration that publishes requeues the update itself
       // (requeueWorldUpdate in completeProcessingRun), under the same

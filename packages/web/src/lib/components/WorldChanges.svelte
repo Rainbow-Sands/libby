@@ -1,11 +1,13 @@
 <script lang="ts">
-  import type { SessionWorldChanges } from "@rainbot/db";
+  import type { KeptResults, SessionWorldChanges } from "@rainbot/db";
   import WorldAvatar from "./WorldAvatar.svelte";
   import {
-    WORLD_FINISHED_TOO_LATE_TEXT,
-    WORLD_SKIPPED_TOO_LATE_TEXT,
-    WORLD_STALLED_NOTE,
-    WORLD_UPDATE_FAILED_TEXT,
+    WORLD_NO_NOTES_TEXT,
+    worldFinishedTooLateText,
+    worldPassedText,
+    worldSkippedTooLateText,
+    worldStalledNote,
+    worldUpdateFailedText,
   } from "$lib/sessions";
   import { KIND_LABELS, avatarHref, transcriptHref, worldPageHref } from "$lib/world";
 
@@ -13,10 +15,12 @@
     changes,
     campaignId,
     sessionId,
+    kept,
+    sessionDone,
     sessionFailed = false,
     worldStalled = false,
     worldStallShown = false,
-    failedNote = WORLD_UPDATE_FAILED_TEXT,
+    failedNote = worldUpdateFailedText(kept),
     adminNote = null,
     failureShown = false,
   }: {
@@ -25,13 +29,17 @@
     changes: SessionWorldChanges & { proposedRenames?: { page: string; from: string; to: string }[] };
     campaignId: string;
     sessionId: string;
+    // What of the session the notes may call safe.
+    kept: KeptResults;
+    // Finished, also while it is regenerated.
+    sessionDone: boolean;
     // A failed session never reaches its world update, so "yet" would be untrue.
     sessionFailed?: boolean;
     // The pending update stopped, as /admin/failures lists it stuck: nothing
     // picks it back up until it is restarted, so it isn't "still updating".
     worldStalled?: boolean;
     // The session page's banner already says the world update stalled
-    // (WORLD_STALLED_NOTE), so the tab doesn't repeat it.
+    // (worldStalledNote), so the tab doesn't repeat it.
     worldStallShown?: boolean;
     // What a failed update's note says (failedWorldNote in $lib/sessions).
     failedNote?: string;
@@ -70,14 +78,18 @@
     <p class="empty">This session hasn't changed the world.</p>
   {:else if changes.status === null && sessionFailed}
     <p class="empty">Libby couldn't finish this session, so it hasn't changed the world.</p>
+  {:else if changes.status === null && changes.tooLate && changes.hasNotes}
+    <p class="empty">{worldFinishedTooLateText(kept)}</p>
+  {:else if changes.status === null && changes.tooLate && sessionDone && !kept.hasRecap}
+    <p class="empty">{WORLD_NO_NOTES_TEXT}</p>
   {:else if changes.status === null && changes.tooLate}
-    <p class="empty">{WORLD_FINISHED_TOO_LATE_TEXT}</p>
+    <p class="empty">{worldPassedText(kept)}</p>
   {:else if changes.status === null}
     <p class="empty">The world has not been updated from this session yet.</p>
   {:else if changes.status === "pending" && worldStalled && worldStallShown}
     <p class="empty">Libby hasn't added this session to the world yet.</p>
   {:else if changes.status === "pending" && worldStalled}
-    <p class="empty">{WORLD_STALLED_NOTE}</p>
+    <p class="empty">{worldStalledNote(kept)}</p>
   {:else if changes.status === "pending"}
     <p class="empty">Libby is still updating the world from this session.</p>
   {:else if changes.status === "failed"}
@@ -86,9 +98,9 @@
       <p class="muted">{adminNote}</p>
     {/if}
   {:else if changes.status === "skipped" && changes.tooLate}
-    <p class="empty">{WORLD_SKIPPED_TOO_LATE_TEXT}</p>
+    <p class="empty">{worldSkippedTooLateText(kept)}</p>
   {:else if changes.status === "skipped"}
-    <p class="empty">This session had no notes for Libby to update the world from.</p>
+    <p class="empty">{WORLD_NO_NOTES_TEXT}</p>
   {:else if changes.pages.length === 0 && duplicates.length === 0}
     <p class="empty">This session did not change the world.</p>
   {:else}

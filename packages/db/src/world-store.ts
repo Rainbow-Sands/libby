@@ -26,7 +26,7 @@ import { utcClockTimestamp } from "./clock.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
 import { newestRunFailed } from "./run-failure.ts";
-import { transcriptSilentSql } from "./silent-transcript.ts";
+import { keptResultsSql, transcriptSilentSql, type KeptResults } from "./silent-transcript.ts";
 import { quietPendingWorldUpdateSql, quietWorldHeadSql } from "./session-problems.ts";
 import { listEarlierRetiredNames } from "./spelling-fixes.ts";
 import type { CampaignCastMember } from "./queries.ts";
@@ -457,7 +457,8 @@ export async function recordWorldUpdateFailure(
 
 // Whether an admin can retry a session's failed world update: "available",
 // "later-sessions" when a later session has been applied since (see
-// laterSessionApplied), or "session-unfinished" while the session itself is
+// laterSessionApplied; also while it is regenerated, which changes nothing
+// about that), or "session-unfinished" while the session itself is
 // not done (failed) or a run is regenerating it (it stays done meanwhile),
 // which the chain would pass over or wait for.
 export type WorldUpdateRetry = "available" | "later-sessions" | "session-unfinished";
@@ -465,8 +466,8 @@ export type WorldUpdateRetry = "available" | "later-sessions" | "session-unfinis
 export { laterSessionApplied };
 
 export const worldUpdateRetry = sql<WorldUpdateRetry>`case
-  when ${sessions.status} <> 'done' or ${sessions.activeRunId} is not null then 'session-unfinished'
   when ${laterSessionApplied} then 'later-sessions'
+  when ${sessions.status} <> 'done' or ${sessions.activeRunId} is not null then 'session-unfinished'
   else 'available'
 end`;
 
@@ -593,6 +594,7 @@ export interface FailedWorldUpdate {
   failedAt: Date;
   // Whether retryWorldUpdate can put it back in the chain.
   retry: WorldUpdateRetry;
+  kept: KeptResults;
 }
 
 // Every world update that gave up, oldest first, for the admin failures view.
@@ -608,6 +610,7 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
       attempts: worldUpdates.attempts,
       failedAt: worldUpdates.updatedAt,
       retry: worldUpdateRetry,
+      kept: keptResultsSql(),
     })
     .from(worldUpdates)
     .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
@@ -645,8 +648,9 @@ export interface WorldProgress {
       waitsForBilling: boolean;
     } | null;
     stopped: WorldHeadStop | null;
+    kept: KeptResults;
   } | null;
-  failed: { sessionId: string; retry: WorldUpdateRetry }[];
+  failed: { sessionId: string; retry: WorldUpdateRetry; kept: KeptResults }[];
   unfinishedSessionId: string | null;
   // The unfinished session's recap waits for a subscription.
   unfinishedWaitsForBilling: boolean;
@@ -660,10 +664,6 @@ export interface WorldHeadStop {
   // An admin marked this "needs-recap" stop handled (markWorldHeadHandled),
   // leaving it as it is. Never set for "not-started".
   handled: boolean;
-  // What of the session is there to keep: a recap (sectioned or from before
-  // recaps were sectioned) and a current transcript.
-  hasRecap: boolean;
-  hasTranscript: boolean;
 }
 
 const currentArtifact = (kind: SessionArtifactKind) => sql<boolean>`exists (
@@ -688,7 +688,7 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
           where ${handledWorldHeads.campaignId} = ${campaignId}
             and ${handledWorldHeads.sessionId} = ${sessions.id}
         )`,
-        hasRecapText: sql<boolean>`(${sessions.recap} is not null or ${sessions.recapSections} is not null)`,
+        kept: keptResultsSql(),
         hasLedger: currentArtifact("session_ledger"),
         hasTranscript: currentArtifact("transcript"),
         hasRecap: sql<boolean>`${sessions.recapSections} is not null`,
@@ -708,7 +708,7 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       .limit(1),
     activeRunSessions(campaignId),
     db
-      .select({ sessionId: sessions.id, retry: worldUpdateRetry })
+      .select({ sessionId: sessions.id, retry: worldUpdateRetry, kept: keptResultsSql() })
       .from(worldUpdates)
       .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
       .where(and(eq(worldUpdates.campaignId, campaignId), eq(worldUpdates.status, "failed")))
@@ -782,8 +782,6 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       ? {
           stage,
           handled: stage === "needs-recap" && candidate.headHandled,
-          hasRecap: candidate.hasRecapText,
-          hasTranscript: candidate.hasTranscript,
         }
       : null;
   return {
@@ -794,6 +792,7 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
           stalled,
           blockedBy,
           stopped,
+          kept: candidate.kept,
         }
       : null,
     failed,
@@ -1397,9 +1396,12 @@ export interface SessionWorldChanges {
   report: WorldUpdateReport | null;
   pages: WorldPageChange[];
   // The world doesn't have this session and never will, since a later one has
-  // been applied: its update failed, or it had no notes when it was skipped (a
-  // voice was brought back since) or passed (it was finished late).
+  // been applied: its update failed, it was skipped without the notes it has
+  // now (a voice was brought back since), or the world went past it (it was
+  // finished late, or still isn't finished).
   tooLate: boolean;
+  // It has notes (a ledger) now.
+  hasNotes: boolean;
 }
 
 // How many pages a session's world update wrote, for the tab label.
@@ -1466,9 +1468,10 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
         report: worldUpdates.report,
         changes: worldUpdates.changes,
         tooLate: sql<boolean>`(${worldUpdates.status} is not distinct from 'failed'
-          or (coalesce(${worldUpdates.status}, 'skipped') = 'skipped'
-            and ${currentArtifact("session_ledger")}))
+          or ${worldUpdates.status} is null
+          or (${worldUpdates.status} = 'skipped' and ${currentArtifact("session_ledger")}))
           and ${laterSessionApplied}`,
+        hasNotes: currentArtifact("session_ledger"),
       })
       .from(sessions)
       .leftJoin(worldUpdates, eq(worldUpdates.sessionId, sessions.id))
@@ -1493,7 +1496,13 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
       ),
   ]);
   if (!update?.status) {
-    return { status: null, report: null, pages: [], tooLate: update?.tooLate ?? false };
+    return {
+      status: null,
+      report: null,
+      pages: [],
+      tooLate: update?.tooLate ?? false,
+      hasNotes: update?.hasNotes ?? false,
+    };
   }
 
   let changes = update.changes;
@@ -1514,6 +1523,7 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
     status: update.status,
     report: update.report,
     tooLate: update.tooLate,
+    hasNotes: update.hasNotes,
     pages: pages.toSorted(
       (a, b) => Number(b.created) - Number(a.created) || a.name.localeCompare(b.name),
     ),

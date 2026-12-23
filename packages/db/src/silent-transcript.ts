@@ -39,3 +39,26 @@ export function nothingToRecapSql(): SQL<boolean> {
     sql`(${naming} is null or "maker"."transcript_naming" is not distinct from ${naming})`,
   );
 }
+
+// What a page may call safe of the session in scope as sessions: a recap, and
+// a current transcript that has lines. Notes don't prove there is a recap: a
+// re-transcription that heard no speech clears the recap and keeps old notes.
+export interface KeptResults {
+  hasRecap: boolean;
+  hasTranscript: boolean;
+}
+
+export function transcriptHasLinesSql(): SQL<boolean> {
+  return sql<boolean>`(exists (
+    select 1 from "session_artifacts" "kept"
+    where "kept"."session_id" = "sessions"."id" and "kept"."is_current"
+      and "kept"."kind" = 'transcript'
+  ) and not ${transcriptSilentSql()})`;
+}
+
+export function keptResultsSql(): { hasRecap: SQL<boolean>; hasTranscript: SQL<boolean> } {
+  return {
+    hasRecap: sql<boolean>`("sessions"."recap" is not null or "sessions"."recap_sections" is not null)`,
+    hasTranscript: transcriptHasLinesSql(),
+  };
+}

@@ -2,12 +2,28 @@ import { render } from "svelte/server";
 import { describe, expect, it } from "vitest";
 import WorldChanges from "./WorldChanges.svelte";
 
-function text(status: "skipped" | null, tooLate: boolean): string {
+const BOTH = { hasRecap: true, hasTranscript: true };
+const NEITHER = { hasRecap: false, hasTranscript: false };
+
+function text(
+  status: "skipped" | null,
+  tooLate: boolean,
+  props: {
+    kept?: typeof BOTH;
+    hasNotes?: boolean;
+    sessionDone?: boolean;
+    sessionFailed?: boolean;
+  } = {},
+): string {
+  const { hasNotes = true, ...rest } = props;
   const { body } = render(WorldChanges, {
     props: {
-      changes: { status, report: null, pages: [], tooLate },
+      changes: { status, report: null, pages: [], tooLate, hasNotes },
       campaignId: "c1",
       sessionId: "s1",
+      kept: BOTH,
+      sessionDone: true,
+      ...rest,
     },
   });
   return body.replace(/<[^>]*>/g, "").trim();
@@ -28,5 +44,28 @@ describe("World changes of a session the world doesn't have", () => {
     expect(text(null, true)).toBe(
       "A later session was added to the world before Libby finished this one, so she can't add it any more. This session's recap and transcript are safe.",
     );
+  });
+
+  it("says of a session without notes that the world went past it", () => {
+    // Nobody spoke, or everyone is left out: the same as one the world skipped.
+    expect(text(null, true, { hasNotes: false, kept: NEITHER })).toBe(
+      "This session had no notes for Libby to update the world from.",
+    );
+    // A failed session being run again.
+    const passed =
+      "A later session is already in the world, and Libby adds sessions in order, so she can't add this one any more.";
+    const running = { hasNotes: false, sessionDone: false };
+    expect(text(null, true, { ...running, kept: { ...NEITHER, hasTranscript: true } })).toBe(
+      `${passed} This session's transcript is safe.`,
+    );
+    expect(text(null, true, { ...running, kept: NEITHER })).toBe(passed);
+    expect(text(null, true, { ...running, kept: NEITHER, sessionFailed: true })).toBe(
+      "Libby couldn't finish this session, so it hasn't changed the world.",
+    );
+  });
+
+  it("calls nothing safe that the session doesn't have", () => {
+    expect(text("skipped", true, { kept: NEITHER })).toMatch(/can't add it any more\.$/);
+    expect(text(null, true, { kept: NEITHER })).toMatch(/can't add it any more\.$/);
   });
 });

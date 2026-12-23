@@ -127,6 +127,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     regeneration: null,
     recapNamesBehind: false,
     nothingToRecap: false,
+    transcriptHasLines: true,
     ...overrides,
   };
 }
@@ -287,6 +288,7 @@ describe("failed world update during a regeneration", () => {
       report: null,
       pages: [],
       tooLate: false,
+      hasNotes: true,
     });
   });
 
@@ -319,12 +321,22 @@ describe("failed world update during a regeneration", () => {
       report: null,
       pages: [],
       tooLate: true,
+      hasNotes: true,
     });
     vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue("later-sessions");
     session.current = sessionRow({ status: "done", regeneration });
 
     expect(await notes(PLAYER)).toEqual({ failed: TOO_LATE, admin: null });
     expect(await notes(ADMIN)).toEqual({ failed: TOO_LATE, admin: null });
+
+    // Everyone is left out in Who's who by now: nothing is left to call safe.
+    session.current = sessionRow({
+      status: "done",
+      regeneration,
+      recap: null,
+      transcriptHasLines: false,
+    });
+    expect((await notes(PLAYER)).failed).toMatch(/can't add it any more\.$/);
   });
 
   it("promises players nothing for a re-transcription, which may write no ledger", async () => {
@@ -474,6 +486,12 @@ describe("action retryWorldUpdate", () => {
         message:
           "A later session has been added to the world since, and Libby adds sessions in order, so she can't add this one any more. Its recap and transcript are safe.",
       },
+    });
+
+    session.current = sessionRow({ status: "done", recap: null, transcriptHasLines: false });
+    vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({ kind: "later-sessions" });
+    expect(await call(action, ADMIN)).toMatchObject({
+      data: { message: expect.stringMatching(/can't add this one any more\.$/) },
     });
   });
 

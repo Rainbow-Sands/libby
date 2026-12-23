@@ -131,7 +131,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   finished without a recap. The world
   skips such a session instead of waiting for a recap, the backfill passes
   over it, and `startInferenceRegeneration` refuses it (`nothingToRecapSql`)
-  unless names changed since. A run that gives it a ledger later, because a
+  unless names changed since. `keptResultsSql` is what the pages may call safe
+  of a session: a recap, and a transcript that has lines (notes prove neither).
+  A run that gives it a ledger later, because a
   voice was brought back, puts its skipped world update back in the chain
   (`requeueWorldUpdate`) while no later session was applied.
 - `session-deletion.ts` — `deleteSession`, the one way a session is deleted
@@ -356,8 +358,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   a session with no world update (the `not-started` and `needs-recap`
   stages): `quietWorldHeadSql` (session-problems.ts, shared with the
   listing) is read with the head, and only a quiet head costs the same
-  memo's lookup. It carries the stage, whether an admin marked it handled,
-  and whether the session has a recap and a transcript.
+  memo's lookup. It carries the stage, and whether an admin marked it handled;
+  `writing.kept` and `failed[].kept` say what of the session is safe.
   Like `lostHolds`, a world job that comes back without the update changing
   reaches the pages within a minute; a restart touches the update, so it
   clears at once. A restart at a head with no update touches nothing, so

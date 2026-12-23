@@ -38,7 +38,8 @@ describe("a world chain stopped at a session with no world update", () => {
       waitingFor: null,
       stalled: false,
       blockedBy: null,
-      stopped: { stage: "not-started", handled: false, hasRecap: true, hasTranscript: true },
+      stopped: { stage: "not-started", handled: false },
+      kept: { hasRecap: true, hasTranscript: true },
     });
   });
 
@@ -52,7 +53,8 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: { sessionId, reason: "needs-recap", waitsForBilling: false },
       // It has a transcript but no recap, so the note says only the transcript is safe.
-      stopped: { stage: "needs-recap", handled: false, hasRecap: false, hasTranscript: true },
+      stopped: { stage: "needs-recap", handled: false },
+      kept: { hasRecap: false, hasTranscript: true },
     });
 
     // An admin left it as it is: still stopped, now handled.
@@ -60,8 +62,6 @@ describe("a world chain stopped at a session with no world update", () => {
     expect((await getWorldProgress(campaignId)).writing?.stopped).toEqual({
       stage: "needs-recap",
       handled: true,
-      hasRecap: false,
-      hasTranscript: true,
     });
   });
 
@@ -74,11 +74,9 @@ describe("a world chain stopped at a session with no world update", () => {
     const { sessionId } = await unstartedSession(campaignId, 2, { ledger: false });
     await withRecap(sessionId);
     expect(await listedStage(sessionId)).toBe("needs-recap");
-    expect((await getWorldProgress(campaignId)).writing?.stopped).toEqual({
-      stage: "needs-recap",
-      handled: false,
-      hasRecap: true,
-      hasTranscript: true,
+    expect((await getWorldProgress(campaignId)).writing).toMatchObject({
+      stopped: { stage: "needs-recap", handled: false },
+      kept: { hasRecap: true, hasTranscript: true },
     });
   });
 
@@ -99,6 +97,7 @@ describe("a world chain stopped at a session with no world update", () => {
         stalled: false,
         blockedBy: { sessionId: earlier, reason: "active-run", waitsForBilling: false },
         stopped: null,
+        kept: { hasRecap: false, hasTranscript: true },
       },
       failed: [],
       unfinishedSessionId: earlier,
@@ -123,6 +122,7 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: { sessionId: other, reason: "active-run", waitsForBilling: false },
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
 
     // It finished recently: the job it queued may still be on its way.
@@ -135,6 +135,7 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: null,
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
   });
 
@@ -150,6 +151,7 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: null,
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
 
     // Once the job is lost (and the memo's minute is up), it is stopped.
@@ -173,6 +175,7 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: { sessionId, reason: "needs-recap", waitsForBilling: false },
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
   });
 
@@ -197,10 +200,9 @@ describe("a world chain stopped at a session with no world update", () => {
 
 describe("a session finished after a later one is in the world", () => {
   it.each([
-    ["too late for the world", true],
-    // Without notes it has no recap the page could call safe.
-    ["not called too late without notes", false],
-  ])("is %s", async (_, ledger) => {
+    ["with notes", true],
+    ["without notes", false],
+  ])("is too late for the world, %s", async (_, ledger) => {
     const campaignId = await campaign();
     const { sessionId } = await unstartedSession(campaignId, 2, { ledger });
     const setStatus = (status: "failed" | "done") =>
@@ -216,7 +218,8 @@ describe("a session finished after a later one is in the world", () => {
       status: null,
       report: null,
       pages: [],
-      tooLate: ledger,
+      tooLate: true,
+      hasNotes: ledger,
     });
   });
 });

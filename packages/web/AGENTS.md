@@ -88,19 +88,20 @@ for workspace-wide conventions.
 - A finished session whose world update `/admin/failures` lists stuck comes
   with `worldStalled` (`withWorldStalls`, with `waitingFor` null), and
   `getWorldProgress`' `writing.stalled` likewise. `sessionState` gives it a
-  `worldStallNotice` (`WORLD_STALLED_NOTE`) in place of its hold: the session
+  `worldStallNotice` (`worldStalledNote`) in place of its hold: the session
   page shows it in an amber banner labelled `WORLD_STALLED_LABEL` ("World
   update stalled") with a static dot; the World changes tab doesn't repeat
   it (`worldStallShown`) and says only that Libby hasn't added the session
   to the world yet, not "still updating"; the campaign list says
   `WORLD_STALLED_SUMMARY`, and the empty world's note (`emptyWorldNote`)
   says Libby stopped partway through the first pages, is looking into it,
-  and that the session's recap and transcript are safe. A chain the failures
+  and what of the session is safe (`safeNote`: only a recap it has and a
+  transcript with lines, `KeptResults` from `@rainbot/db`). A chain the failures
   page lists stopped at a session with no world update
   (`writing.stopped`) is "stopped before writing the first pages", naming a
   needed recap rewrite for `needs-recap`, never that Libby is writing; it
   says only that Libby is aware once an admin marked it handled, calls the
-  recap and transcript safe only when the session has them, and tells site
+  recap and transcript safe by the same rule, and tells site
   admins the failures page's action for the stage.
 - The session page's ⋯ menu offers the campaign's DM and admins "Delete
   session…": a dialog confirms, listing the world rollback and the Ask Libby
@@ -139,10 +140,12 @@ for workspace-wide conventions.
   panel, so the two never show together. With the panel showing, the recap,
   transcript and World changes tabs don't repeat that Libby couldn't finish.
   A finished session whose world update gave up says so in its World changes
-  tab (`WORLD_UPDATE_FAILED_TEXT`), and the world index and the campaign
+  tab (`worldUpdateFailedText`), and the world index and the campaign
   page's World card say the same (`emptyWorldNote`): Libby is aware of it and
-  looking into it (`/admin/failures` lists it for site admins), and the
-  session's recap and transcript are safe. It promises no time and offers the
+  looking into it (`/admin/failures` lists it for site admins), and what
+  the session has is safe (`safeNote`). Once a later session is in the world,
+  both say Libby can't add it any more (`worldTooLateText`), and never that she
+  is looking into it, also while the session is regenerated. It promises no time and offers the
   DM no retry: only a recap rewrite or a site admin's Run again (in the
   session menu or on `/admin/failures`, the same label in both) puts it back. "Libby couldn't reach its AI service" as a failure
   reason now only fits runs that failed before outage holds, or dropped

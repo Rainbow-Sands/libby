@@ -142,6 +142,7 @@ describe("listFailedWorldUpdates", () => {
         attempts: 1,
         failedAt: expect.any(Date),
         retry: "available",
+        kept: { hasRecap: true, hasTranscript: false },
       },
     ]);
     expect(await getWorldUpdateRetry("s2")).toBe("available");
@@ -155,6 +156,20 @@ describe("listFailedWorldUpdates", () => {
       { sessionId: "s2", retry: "later-sessions" },
     ]);
     expect(await getWorldUpdateRetry("s2")).toBe("later-sessions");
+  });
+
+  it("says so too while the session is regenerated", async () => {
+    await failS2();
+    expect(await record("s3", introduces("Ireena"))).toBe("recorded");
+    await regenerateS2();
+
+    expect(await listFailedWorldUpdates()).toMatchObject([
+      { sessionId: "s2", retry: "later-sessions" },
+    ]);
+    expect(await retryWorldUpdate("s2")).toEqual({ kind: "later-sessions" });
+    expect((await getWorldProgress(campaignId)).failed).toMatchObject([
+      { sessionId: "s2", retry: "later-sessions" },
+    ]);
   });
 
   it("says when the session itself is no longer done", async () => {
@@ -351,6 +366,7 @@ describe("getWorldProgress", () => {
         stalled: false,
         blockedBy: null,
         stopped: null,
+        kept: { hasRecap: true, hasTranscript: false },
       },
       failed: [],
       unfinishedSessionId: null,
@@ -368,6 +384,7 @@ describe("getWorldProgress", () => {
       stalled: false,
       blockedBy: null,
       stopped: null,
+      kept: { hasRecap: true, hasTranscript: false },
     });
   });
 
@@ -381,8 +398,11 @@ describe("getWorldProgress", () => {
         stalled: false,
         blockedBy: null,
         stopped: null,
+        kept: { hasRecap: true, hasTranscript: false },
       },
-      failed: [{ sessionId: "s2", retry: "available" }],
+      failed: [
+        { sessionId: "s2", retry: "available", kept: { hasRecap: true, hasTranscript: false } },
+      ],
       unfinishedSessionId: null,
       unfinishedWaitsForBilling: false,
       billingHold: null,
@@ -424,6 +444,7 @@ describe("getWorldProgress", () => {
         stalled: false,
         blockedBy: { sessionId: "s4", reason: "active-run", waitsForBilling: false },
         stopped: null,
+        kept: { hasRecap: true, hasTranscript: false },
       },
       failed: [],
       unfinishedSessionId: "s4",
@@ -453,6 +474,7 @@ describe("getWorldProgress", () => {
       stalled: false,
       blockedBy: { sessionId: "s2", reason: "needs-recap", waitsForBilling: false },
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
   });
 });

@@ -1,6 +1,7 @@
 import { fail } from "@sveltejs/kit";
 import {
   SESSION_PROBLEM_KINDS,
+  getSessionDetail,
   listAiAssignments,
   listAiBusy,
   listAiOutages,
@@ -30,7 +31,7 @@ import {
   toFailureViews,
   toOutageViews,
 } from "$lib/server/session-problems";
-import { WORLD_PASSED_MESSAGE } from "$lib/sessions";
+import { worldPassedMessage } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
 
 const VIEWS = ["open", "handled", "all"] as const;
@@ -138,6 +139,15 @@ function stuckKey(formData: FormData): { runId: string; lastProgress: number } |
 const MOVED_MESSAGE =
   "That session has moved on since this page loaded, so Libby left it alone. Reload to see where it is now.";
 
+// Why a session a later one passed can't be added, with what of it is safe.
+async function passedMessage(sessionId: string): Promise<string> {
+  const session = await getSessionDetail(sessionId);
+  return worldPassedMessage({
+    hasRecap: Boolean(session?.recap ?? session?.recapSections),
+    hasTranscript: session?.transcriptHasLines ?? false,
+  });
+}
+
 export const actions: Actions = {
   restartStuck: async ({ request, locals }) => {
     await requireAdmin(locals.user);
@@ -188,7 +198,7 @@ export const actions: Actions = {
         });
       case "later-sessions":
         return fail(409, {
-          message: WORLD_PASSED_MESSAGE,
+          message: await passedMessage(sessionId),
         });
       case "session-unfinished":
         return fail(409, {
@@ -250,7 +260,7 @@ export const actions: Actions = {
         };
       case "later-sessions":
         return fail(409, {
-          message: WORLD_PASSED_MESSAGE,
+          message: await passedMessage(sessionId),
         });
       case "session-unfinished":
         return fail(409, {
