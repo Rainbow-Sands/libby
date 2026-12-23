@@ -259,7 +259,7 @@ export function attachRecordingSession(
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       setActiveSession(guildId, null);
       // Until the session is closed, /stop joins (or retries) this shutdown.
-      setUnfinishedShutdown(guildId, endSession);
+      setUnfinishedShutdown(guildId, { sessionId, retry: endSession });
       // Recording has stopped, whatever happens to the rest of the shutdown.
       void closeRecordingNotice(client, runId, Date.now() - startedAt.getTime());
     },
@@ -288,7 +288,7 @@ export function attachRecordingSession(
     await ender.end();
     if (ended) return;
     ended = true;
-    if (getUnfinishedShutdown(guildId) === endSession) setUnfinishedShutdown(guildId, null);
+    if (getUnfinishedShutdown(guildId)?.retry === endSession) setUnfinishedShutdown(guildId, null);
     console.log(`[session] ended — ${guildId}:${sessionId}`);
   };
 

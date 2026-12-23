@@ -156,7 +156,7 @@ describe("deleting a session", () => {
     const failed = await session(world.campaignId, 7, "failed");
     const before = await worldOf(world.campaignId);
     const plan = await getSessionDeletionPlan(world.campaignId, failed);
-    expect(plan).toEqual({ refusal: null, rollback: null });
+    expect(plan).toEqual({ refusal: null, unrecapped: null, rollback: null });
     await remove(world.campaignId, failed);
     expect(await sessionExists(failed)).toBe(false);
     expect(await worldOf(world.campaignId)).toEqual(before);

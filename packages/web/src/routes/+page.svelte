@@ -48,13 +48,19 @@
           {:else if data.trial && data.trial.limit > 0}
             You've used your {plural(data.trial.limit, "free session")}.
           {/if}
-          {data.refusal ? startAgain(data.refusal) : "Subscribe"} and Libby will keep the record while
-          you keep the table.
+          Set up a campaign and Libby will record your sessions and keep them safe.
+          {data.refusal ? startAgain(data.refusal) : "Subscribe"} and she'll write the recaps too.
         </p>
         {#if data.refusal?.action === "renew"}
-          <p><a class="btn" href="/account">Renew</a></p>
+          <p class="choices">
+            <a class="btn" href="/account">Renew</a>
+            <a class="btn quiet" href="/campaigns/new">New campaign</a>
+          </p>
         {:else}
-          <p><a class="btn" href="/run-a-game">Run a game</a></p>
+          <p class="choices">
+            <a class="btn" href="/run-a-game">Run a game</a>
+            <a class="btn quiet" href="/campaigns/new">New campaign</a>
+          </p>
         {/if}
       {/if}
     {:else}
@@ -84,8 +90,6 @@
     <h1>Campaigns</h1>
     {#if data.canCreate}
       <a class="btn quiet" href="/campaigns/new">New campaign</a>
-    {:else if data.billingEnabled}
-      <a class="btn quiet" href="/run-a-game">Run a game</a>
     {/if}
   </div>
   <TaperedRule />
@@ -115,6 +119,12 @@
 {/if}
 
 <style>
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    justify-content: center;
+  }
   .hero {
     text-align: center;
   }

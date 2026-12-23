@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import type { CampaignDmState, CampaignRefusal } from "@rainbot/db";
 import CampaignStanding from "./CampaignStanding.svelte";
 
-// What a paused campaign's page is given and shows, for its DM and for others.
+// What the page of a campaign whose recaps wait is given and shows, for its DM and for others.
 
 vi.mock("$lib/server/billing", () => ({ billing: { sponsorshipsEnabled: false } }));
 const { campaignStanding } = await import("$lib/server/campaign-standing");
@@ -52,37 +52,19 @@ function banner(viewer: "dm" | "player", refusal: CampaignRefusal) {
 }
 
 it.each([
-  ["subscription_ended", "renew", "Your subscription has ended, so Libby", "Renew", "Renew"],
-  [
-    "credit_ended",
-    "renew",
-    "Your credit has run out, so Libby",
-    "Renew your subscription",
-    "Renew",
-  ],
-  ["credit_ended", "subscribe", "Your credit has run out, so Libby", "Subscribe", "Subscribe"],
-  [
-    "not_subscribed",
-    "subscribe",
-    "You don't have a subscription, so Libby",
-    "Subscribe",
-    "Subscribe",
-  ],
-  [
-    "trial_used",
-    "subscribe",
-    "You've used your 3 free sessions, so Libby",
-    "Subscribe",
-    "Subscribe",
-  ],
+  ["subscription_ended", "renew", "Your subscription has ended.", "renew your subscription"],
+  ["credit_ended", "renew", "Your credit has run out.", "renew your subscription"],
+  ["credit_ended", "subscribe", "Your credit has run out.", "subscribe"],
+  ["not_subscribed", "subscribe", "You don't have a subscription yet.", "subscribe"],
+  ["trial_used", "subscribe", "You've used your 3 free sessions.", "subscribe"],
 ] as const)(
-  "tells the DM why it is paused for %s (%s), and links to Run a game",
-  (reason, action, why, again, button) => {
+  "tells the DM why recaps wait for %s (%s), and links to Run a game",
+  (reason, action, why, until) => {
     const { text, links } = banner("dm", { reason, action });
-    expect(text).toContain(why);
-    expect(text).toContain(`. ${again} and she'll`);
+    expect(text).toContain(`${why} Libby still records your sessions`);
+    expect(text).toContain(`wait until you ${until}. Then she writes up`);
     // Run a game takes the payment for both.
-    expect(links).toEqual([[button, "/run-a-game"]]);
+    expect(links).toEqual([[action === "renew" ? "Renew" : "Subscribe", "/run-a-game"]]);
   },
 );
 
@@ -94,9 +76,10 @@ const PLAYER_CASES = [
   ["trial_used", "subscribe", "subscribes"],
 ] as const;
 
-it.each(PLAYER_CASES)("tells players what restarts it: %s (%s)", (reason, action, until) => {
+it.each(PLAYER_CASES)("tells players what ends the wait: %s (%s)", (reason, action, until) => {
   const { text, links } = banner("player", { reason, action });
-  expect(text).toContain(`holding off on new recordings until Morgan ${until}. Every session`);
+  expect(text).toContain("Libby still records your sessions");
+  expect(text).toContain(`wait until Morgan ${until}. Then she writes up`);
   expect(links).toEqual([]);
 });
 

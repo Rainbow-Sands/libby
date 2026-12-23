@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@rainbot/db", () => ({
+  claimInference: async () => true,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   isAiBusyWait: (reason: string) => reason.endsWith("_busy"),
   getAiOutage: async (id: string, job?: string) => {

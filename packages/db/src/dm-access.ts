@@ -1,5 +1,6 @@
 import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { billingChanged } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { DM_SUBSCRIPTION_STATUSES, type SubscriptionStatus } from "./domain.ts";
 import { campaigns, dmAccessGrants, users } from "./schema.ts";
@@ -34,7 +35,7 @@ export async function grantDmCredit(input: GrantDmCreditInput): Promise<DmCredit
   if (!Number.isInteger(input.months) || input.months < 1) {
     throw new Error(`Credit must be a whole number of months, got ${input.months}`);
   }
-  return db.transaction(async (tx) => {
+  const change = await db.transaction(async (tx) => {
     const [grant] = await tx
       .insert(dmAccessGrants)
       .values({
@@ -87,6 +88,8 @@ export async function grantDmCredit(input: GrantDmCreditInput): Promise<DmCredit
       .where(eq(dmAccessGrants.id, grant.id));
     return { applied: true, ...user };
   });
+  await billingChanged(input.userId);
+  return change;
 }
 
 // Takes away all of a user's credit. Returns applied: false when they had none.
@@ -125,7 +128,7 @@ export async function setDmFreeAccess(
   actorUserId: string,
   on: boolean,
 ): Promise<boolean> {
-  return db.transaction(async (tx) => {
+  const changed = await db.transaction(async (tx) => {
     const now = new Date();
     const updated = await tx
       .update(users)
@@ -146,6 +149,8 @@ export async function setDmFreeAccess(
     });
     return true;
   });
+  if (changed && on) await billingChanged(userId);
+  return changed;
 }
 
 export interface DmSponsorship {

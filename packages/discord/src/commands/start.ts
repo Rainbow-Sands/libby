@@ -6,7 +6,6 @@ import {
   type VoiceBasedChannel,
 } from "discord.js";
 import {
-  getCampaignDmState,
   getCampaignsForGuild,
   hasOpenRecordingForGuild,
   setRecordingNoticeMessage,
@@ -23,7 +22,7 @@ import { announce, privately } from "./replies.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 import { recordingNotice } from "../recording-notice.ts";
 import { WEB_URL } from "../env.ts";
-import { pausedReply, trialNote } from "./dm-access.ts";
+import { readStartNote } from "./dm-access.ts";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { recordingsDir } from "../recordings-dir.ts";
@@ -95,18 +94,9 @@ export const start = {
     }
     // Still private: the deferred reply is ephemeral until announce() below.
     // Only for a campaign of this server: a typed value may be anything.
-    const [control, dmState] = await Promise.all([
-      checkRecordingControl(interaction.user.id, campaignId, "start"),
-      getCampaignDmState(campaignId),
-    ]);
+    const control = await checkRecordingControl(interaction.user.id, campaignId, "start");
     if (!control.allowed) {
       await interaction.editReply(control.reply);
-      return;
-    }
-    // A paused campaign (the DM's subscription or trial ran out) records
-    // nothing new; everything already recorded stays readable.
-    if (!dmState.canRun) {
-      await interaction.editReply(pausedReply(campaign, dmState, interaction.user.id));
       return;
     }
 
@@ -159,6 +149,9 @@ export const start = {
       throw error;
     }
 
+    // Read only now that Libby is recording: billing never refuses or delays a
+    // recording, it only adds a line about the recap.
+    const { note, waits } = await readStartNote(campaignId);
     const noticeId = await announce(
       interaction,
       recordingNotice({
@@ -169,7 +162,8 @@ export const start = {
         startedBy: interaction.user.id,
         startedAt,
         webUrl: WEB_URL,
-        note: trialNote(dmState),
+        note,
+        waits,
       }),
     );
     if (noticeId) {

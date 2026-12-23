@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import type { AiWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
+  import type { SessionWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
   import { findHint, transcriptNote, type SessionStep } from "$lib/sessions";
   import { speakerHue } from "$lib/speakers";
   import { formatDate } from "$lib/dates";
@@ -44,7 +44,7 @@
     status: SessionStatus | null;
     // Why Libby is holding the session, if it is; the note under the lines
     // follows the same state as the page's banner.
-    waitingFor?: AiWaitReason | null;
+    waitingFor?: SessionWaitReason | null;
     // The step of a regeneration of a finished session, which stays done.
     step?: SessionStep | null;
     // Libby stopped partway through the session's run (see sessionState).
@@ -59,7 +59,7 @@
     // whether she stopped partway through.
     onstatus: (
       status: SessionStatus | null,
-      waitingFor: AiWaitReason | null,
+      waitingFor: SessionWaitReason | null,
       stalled: boolean,
     ) => void;
     // A single-microphone upload's steps (see getRoomProgress).
@@ -735,7 +735,7 @@
     source.addEventListener("status", (event) => {
       const update = JSON.parse((event as MessageEvent<string>).data) as {
         status: SessionStatus | null;
-        waitingFor?: AiWaitReason | null;
+        waitingFor?: SessionWaitReason | null;
         stalled?: boolean;
       };
       onstatus(update.status, update.waitingFor ?? null, update.stalled ?? false);

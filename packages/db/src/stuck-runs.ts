@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { ProcessingRunStatus } from "./domain.ts";
 import {
@@ -16,9 +16,12 @@ import {
   startJobQueue,
 } from "./jobs.ts";
 import type { TranscribeSegmentJob } from "./jobs.ts";
+import { holdsUpWorldSql } from "./billing-wait-sql.ts";
+import { releaseRun } from "./billing-waits.ts";
 import { stuckRunRetryJobId, stuckSpeakerDetectionRetryJobId } from "./processing-state.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import {
+  campaignBillingWaits,
   handledSessionProblems,
   processingRuns,
   sessionSegments,
@@ -97,6 +100,17 @@ export async function restartStuckRun(
   lastProgressMs: number,
 ): Promise<StuckRunRestart> {
   await startJobQueue();
+  // A run listed because its billing wait should have ended (billingOverdueSql)
+  // is started the way the sweep would have, however often this is clicked.
+  const [parked] = await db
+    .select({ status: processingRuns.status })
+    .from(processingRuns)
+    .where(and(eq(processingRuns.id, runId), isNotNull(processingRuns.billingWaitingSince)));
+  if (parked) {
+    return (await releaseRun(runId))
+      ? { kind: "restarted", step: parked.status }
+      : { kind: "moved" };
+  }
   return db.transaction(async (tx): Promise<StuckRunRestart> => {
     // The run alone, in a statement of its own, and no session lock (the
     // lock order in AGENTS.md): the query below then reads the run and its
@@ -316,6 +330,16 @@ export async function restartStuckWorldUpdate(
     // is there to run the chain. The update is not
     // touched, so the page's restart stays available.
     if (!(await enqueueWorldUpdate({ campaignId }, 0, tx))) return { kind: "live-job" };
+    // A billing wait the sweep never ended goes with it; the chain checks
+    // billing again and waits again if it must.
+    await tx
+      .delete(campaignBillingWaits)
+      .where(
+        and(
+          eq(campaignBillingWaits.campaignId, campaignId),
+          eq(campaignBillingWaits.work, "world"),
+        ),
+      );
     // Touching the update makes it the newest change, so the same restart
     // sent again finds the progress moved and does nothing.
     await tx
@@ -379,7 +403,8 @@ async function restartWorldHead(
       ) as has_update,
       exists (
         select 1 from ${sessions} active
-        where active.campaign_id = ${sessions}.campaign_id and active.active_run_id is not null
+        where active.campaign_id = ${sessions}.campaign_id
+          and ${holdsUpWorldSql(sql`${sessions}.started_at`)}
       ) as active_run,
       ${worldNeedsRecapSql} as needs_recap,
       (extract(epoch from ${activity}) * 1000)::float8 as last_progress_ms,

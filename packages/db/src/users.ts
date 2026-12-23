@@ -14,7 +14,7 @@ const DM_STATUS_LIST = sql.raw(DM_SUBSCRIPTION_STATUSES.map((status) => `'${stat
 // Whether Libby charges DMs: PADDLE_PRICE_ID is set (the web app refuses a
 // partial Paddle configuration, so the price id stands for all of it). Every
 // service that checks a campaign's standing reads it, the bot included. Off,
-// nothing is gated on billing: no trial, and no campaign ever pauses.
+// nothing is gated on billing: no trial, and no session ever waits for it.
 // Campaign creation still takes DM access (an admin, or free access an admin
 // gives), as it did before billing. Read lazily, like DATABASE_URL, so
 // importing this package reads no env.
@@ -22,7 +22,7 @@ export function dmBillingEnabled(): boolean {
   return (process.env.PADDLE_PRICE_ID ?? "").trim() !== "";
 }
 
-// How many sessions a DM without access may run before paying, from
+// How many sessions Libby processes for a DM without access before they pay, from
 // DM_TRIAL_SESSIONS. Unset or 0 means no trial, and there is none while
 // billing is off.
 export function dmTrialSessions(): number {
@@ -59,12 +59,13 @@ export function hasDmAccess(
   );
 }
 
-// Trial sessions a DM has used: every session in a campaign they DM that has
-// not failed. A session counts from the moment it starts recording (or its
-// upload is accepted), so two at once can't both slip under the limit, and
-// stops counting if it fails (an empty /start, a broken upload). Deleting a
-// session doesn't give its slot back: deleteSession adds it to
-// users.dm_trial_sessions_deleted.
+// Trial sessions a DM has used: every session in a campaign they DM that Libby
+// has run AI on (sessions.billing_basis) and that has not failed. A session
+// counts from the first time she does, taken under a lock (claimInference) so
+// two at once can't both take the last one; one that is only recorded, waiting
+// for billing, doesn't count. It stops counting if it fails (a broken
+// upload). Deleting a session doesn't give its slot back: deleteSession adds
+// it to users.dm_trial_sessions_deleted.
 // For the users row in scope (see hasDmAccessSql on the raw names).
 export function trialSessionsUsedSql(): SQL<number> {
   return sql<number>`((
@@ -74,6 +75,7 @@ export function trialSessionsUsedSql(): SQL<number> {
     where "trial_dm"."user_id" = "users"."id"
       and "trial_dm"."role" = 'dm'
       and "trial_session"."status" <> 'failed'
+      and "trial_session"."billing_basis" is not null
   ) + "users"."dm_trial_sessions_deleted")`;
 }
 

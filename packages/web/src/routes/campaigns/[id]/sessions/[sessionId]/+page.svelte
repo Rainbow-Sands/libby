@@ -5,10 +5,13 @@
   import { discordLoginHref } from "$lib/login";
   import {
     failedRegenerationNote,
+    isBillingWait,
     recapEmptyText,
     regenerationBanner,
     roomStepRow,
     sessionState,
+    WAITING_STEPS,
+    deletionWarning,
     sessionTitle,
     WORLD_STALLED_LABEL,
   } from "$lib/sessions";
@@ -232,9 +235,12 @@
       : "Its mentions on the world pages go with it; no page changes otherwise.";
   }
 
-  function openDeleteDialog() {
+  async function openDeleteDialog() {
     manageOpen = false;
     deleteError = null;
+    // The status streams in while a session is in progress, but the plan
+    // doesn't: read it again, so the dialog is true to where the session is.
+    if (inProgress) await invalidateAll();
     deleteDialog?.showModal();
   }
 
@@ -302,6 +308,13 @@
           ><path d="M9 6l6 6-6 6" /></svg
         >{/if}</a
     >
+  {/if}
+{/snippet}
+
+<!-- Ends a sentence about a wait for billing: subscribe, renew or sponsor. -->
+{#snippet billingAction()}
+  {#if waitingFor === "billing" && data.billingLink}
+    <a href={data.billingLink.href}>{data.billingLink.label}</a>
   {/if}
 {/snippet}
 
@@ -391,10 +404,7 @@
           <button type="button" class="btn" onclick={() => deleteDialog?.close()}>Close</button>
         </div>
       {:else}
-        <p>
-          Libby will remove this session's recording, transcript and recap for good. This can't be
-          undone.
-        </p>
+        <p>{deletionWarning(deletion?.unrecapped ?? null)}</p>
         {#if deletion?.rollback}
           <div class="rollback" role="note">
             <p>
@@ -458,11 +468,12 @@
     {@const writing = sessionStatus === "summarizing"}
     <!-- The step Libby is on; stopped once the session has stalled. -->
     {@const stopped = progress.phase === "stalled"}
+    {@const waits = progress.phase === "waiting"}
     <div class="room-steps" aria-label="Progress">
       <div class="done"><span class="k">✓</span>Uploaded</div>
       {#if detecting}
-        {@const row = roomStepRow("detecting", stopped)}
-        <div class={row.stopped ? "stopped" : "now"}><span class="k" aria-hidden="true">{row.marker}</span>{row.text}</div>
+        {@const row = roomStepRow("detecting", stopped, undefined, waits)}
+        <div class={row.stopped ? "stopped" : waits ? "todo" : "now"}><span class="k" aria-hidden="true">{row.marker}</span>{row.text}</div>
       {:else}
         <div class="done">
           <span class="k">✓</span>Found {roomProgress.speakers}
@@ -470,8 +481,8 @@
         </div>
       {/if}
       {#if transcribing}
-        {@const row = roomStepRow("transcribing", stopped, roomProgress)}
-        <div class={row.stopped ? "stopped" : "now"}>
+        {@const row = roomStepRow("transcribing", stopped, roomProgress, waits)}
+        <div class={row.stopped ? "stopped" : waits ? "todo" : "now"}>
           <span class="k" aria-hidden="true">{row.marker}</span><span class="grow"
             >{row.text}{#if row.bar !== null}<span class="bar"
                 ><i style={`width: ${row.bar * 100}%`}></i></span
@@ -504,13 +515,13 @@
             : "No recap or world changes"}
         </div>
       {:else if writing}
-        {@const row = roomStepRow("summarizing", stopped)}
-        <div class={row.stopped ? "stopped" : "now"}><span class="k" aria-hidden="true">{row.marker}</span>{row.text}</div>
+        {@const row = roomStepRow("summarizing", stopped, undefined, waits)}
+        <div class={row.stopped ? "stopped" : waits ? "todo" : "now"}><span class="k" aria-hidden="true">{row.marker}</span>{row.text}</div>
       {:else}
         <div class="todo">
-          <span class="k">○</span>Recap and world updates{roomProgress.speakersConfirmed
+          <span class="k">○</span>{#if waits}{WAITING_STEPS.summarizing}{:else}Recap and world updates{roomProgress.speakersConfirmed
             ? ", after transcription"
-            : ", after Who's who"}
+            : ", after Who's who"}{/if}
         </div>
       {/if}
     </div>
@@ -585,16 +596,19 @@
       <p class="error" role="alert">{form.message}</p>
     {/if}
     {#if progress.holdNotice}
-      <p class="partial" role="status">
-        <strong>On hold.</strong>
+      <p class="partial" class:waiting={isBillingWait(waitingFor)} role="status">
+        <!-- A recording isn't waiting, only its recap. -->
+        {#if !isBillingWait(waitingFor)}<strong>On hold.</strong>{/if}
         {progress.holdNotice}
+        {@render billingAction()}
       </p>
     {/if}
     <div
       class="live-banner"
       class:recording={progress.phase === "recording"}
       class:held={progress.phase === "on_hold" || progress.phase === "stalled"}
-      role={progress.phase === "on_hold" || progress.phase === "stalled" ? "status" : undefined}
+      class:waiting={progress.phase === "waiting"}
+      role={["on_hold", "waiting", "stalled"].includes(progress.phase) ? "status" : undefined}
     >
       <span class="live-state"
         ><span class="live-dot" aria-hidden="true"></span>{progress.label}</span
@@ -604,11 +618,14 @@
         {#if progress.phase === "recording"}· {formatSoFar(data.session.startedAt)} so far{/if}
         {#if voices > 0}· {voices} {voices === 1 ? "voice" : "voices"}{/if}
       </span>
-      <span class="live-note">
-        {roomProgress && !roomProgress.speakersConfirmed && progress.phase === "processing" && sessionStatus !== "detecting"
-          ? "The session has ended. Libby writes the recap once the voices are named in Who's who."
-          : progress.note}
-      </span>
+      {#if progress.note}
+        <span class="live-note">
+          {roomProgress && !roomProgress.speakersConfirmed && progress.phase === "processing" && sessionStatus !== "detecting"
+            ? "The session has ended. Libby writes the recap once the voices are named in Who's who."
+            : progress.note}
+          {#if progress.phase === "waiting"}{@render billingAction()}{/if}
+        </span>
+      {/if}
     </div>
     <SessionTranscript
       campaignId={data.session.campaignId}
@@ -632,12 +649,12 @@
     {/if}
     {#if regeneration && regenerationNotice}
       <!-- A regeneration of a finished session: the recap and tabs stay. -->
-      <div class="live-banner regenerating" class:held={regenerationNotice.held} role="status">
+      <div class="live-banner regenerating" class:held={regenerationNotice.held} class:waiting={isBillingWait(waitingFor)} role="status">
         <span class="live-state"
           ><span class="live-dot" aria-hidden="true"></span>{regenerationNotice.label}</span
         >
         <span class="live-facts">Started <LocalTime value={regeneration.startedAt} format={formatStarted} /></span>
-        <span class="live-note">{regenerationNotice.note}</span>
+        <span class="live-note">{regenerationNotice.note} {@render billingAction()}</span>
       </div>
     {:else if data.failedRegeneration && sessionStatus === "done"}
       <p class="partial" role="status">
@@ -647,9 +664,10 @@
     {/if}
 
     {#if !regeneration && (progress.phase === "on_hold" || progress.holdNotice)}
-      <p class="partial" role="status">
-        <strong>On hold.</strong>
+      <p class="partial" class:waiting={isBillingWait(waitingFor)} role="status">
+        <strong>{isBillingWait(waitingFor) ? "Waiting" : "On hold"}.</strong>
         {progress.holdNotice ?? progress.note}
+        {@render billingAction()}
       </p>
     {:else if !regeneration && progress.worldStallNotice}
       <!-- Its world update stopped, as /admin/failures lists it: Stalled, in
@@ -1080,6 +1098,22 @@
   .live-banner.regenerating .live-note {
     flex-basis: 100%;
     margin-left: 0;
+  }
+  /* Waiting for billing: nothing is wrong, so none of the amber. */
+  .live-banner.waiting {
+    background: var(--surface-sunken);
+    border-color: var(--edge);
+  }
+  .live-banner.waiting .live-state {
+    color: var(--ink-soft);
+  }
+  .live-banner.waiting .live-note {
+    flex-basis: 100%;
+    margin-left: 0;
+    color: var(--ink);
+  }
+  .partial.waiting {
+    border-left-color: var(--field-edge);
   }
   .live-dot {
     width: 0.6rem;

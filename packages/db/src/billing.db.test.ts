@@ -38,6 +38,8 @@ async function addSession(status: "recording" | "done" | "failed" | "transcribin
     channelId: "c",
     sessionDir: "/media/x",
     status,
+    // Libby ran AI on it.
+    billingBasis: "access",
   });
 }
 
@@ -182,10 +184,11 @@ describe("getCampaignCreation", () => {
     expect(await canCreateCampaigns(STRANGER)).toBe(true);
   });
 
-  it("refuses someone who never signed in without a trial or with billing off", async () => {
+  it("refuses someone who never signed in only while billing is off", async () => {
     delete process.env.DM_TRIAL_SESSIONS;
     expect(await getCampaignCreation(STRANGER, NOBODY)).toMatchObject({
-      allowed: false,
+      allowed: true,
+      refusal: { reason: "not_subscribed" },
       billingEnabled: true,
       trial: { limit: 0 },
     });
@@ -212,24 +215,30 @@ describe("getCampaignCreation", () => {
     expect(await getCampaignCreation(STRANGER, NOBODY)).toMatchObject(allowed);
   });
 
-  it("follows the trial, then a subscription, credit or free access", async () => {
+  it("is always allowed, saying whether Libby would write the sessions up yet", async () => {
     await addSession("done");
     expect(await getCampaignCreation(DM, NOBODY)).toMatchObject({
       allowed: true,
+      refusal: null,
       hasDmAccess: false,
       trial: { used: 1, remaining: 2 },
     });
     await addSession("done");
     await addSession("done");
-    const refused = { allowed: false, hasDmAccess: false, trial: { limit: 3, remaining: 0 } };
-    const allowed = { allowed: true, hasDmAccess: true };
-    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(refused);
+    const waits = {
+      allowed: true,
+      refusal: expect.objectContaining({ reason: expect.any(String) }),
+      hasDmAccess: false,
+      trial: { limit: 3, remaining: 0 },
+    };
+    const active = { allowed: true, refusal: null, hasDmAccess: true };
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(waits);
 
     await setBillingCustomer(DM, "cus_1");
     await applySubscriptionSnapshot("cus_1", snapshot({}));
-    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(allowed);
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(active);
     await applySubscriptionSnapshot("cus_1", snapshot({ status: "canceled" }));
-    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(refused);
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(waits);
 
     await grantDmCredit({
       userId: DM,
@@ -239,23 +248,23 @@ describe("getCampaignCreation", () => {
       campaignId,
       checkoutId: "chk_1",
     });
-    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(allowed);
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(active);
     await revokeDmCredit(DM, ADMIN);
-    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(refused);
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(waits);
 
     await setDmFreeAccess(DM, ADMIN, true);
-    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(allowed);
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(active);
   });
 });
 
-// Why the web app and /link-campaign refuse a campaign.
-describe("the reason a campaign is refused", () => {
-  // The DM's campaign must be paused for the same reason, and only then.
+// Why a DM's new sessions wait to be written up. It never refuses a campaign.
+describe("the reason sessions wait", () => {
+  // The DM's campaign must give the same reason, and only then.
   const refusalFor = async () => {
     const { allowed, refusal } = await getCampaignCreation(DM, new Set());
-    expect(allowed).toBe(refusal === null);
+    expect(allowed).toBe(true);
     expect(await getCampaignDmState(campaignId)).toMatchObject({
-      canRun: allowed,
+      canRun: refusal === null,
       pausedFor: refusal,
     });
     return refusal;
@@ -333,7 +342,7 @@ describe("the reason a campaign is refused", () => {
 });
 
 describe("the session trial", () => {
-  it("counts every session of the DM's that hasn't failed, then pauses the campaign", async () => {
+  it("counts every session Libby processed that hasn't failed, then holds the next", async () => {
     expect(await getCampaignDmState(campaignId)).toMatchObject({
       onTrial: true,
       canRun: true,
@@ -351,7 +360,13 @@ describe("the session trial", () => {
       pausedFor: { reason: "trial_used" },
       trial: { used: 3, remaining: 0 },
     });
-    expect(await canCreateCampaigns(DM)).toBe(false);
+    expect(await canCreateCampaigns(DM)).toBe(true);
+  });
+
+  it("counts no session Libby hasn't processed", async () => {
+    await addSession("recording");
+    await db.update(sessions).set({ billingBasis: null });
+    expect((await getDmAccount(DM))?.trial).toMatchObject({ used: 0 });
   });
 
   it("keeps a deleted session's slot used, but a deleted failed one never counted", async () => {
@@ -367,11 +382,10 @@ describe("the session trial", () => {
     expect((await getDmAccount(DM))?.trial).toMatchObject({ used: 1 });
   });
 
-  it("is off without DM_TRIAL_SESSIONS, leaving creation to those with access", async () => {
+  it("is off without DM_TRIAL_SESSIONS", async () => {
     delete process.env.DM_TRIAL_SESSIONS;
     expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: false, onTrial: false });
-    expect(await canCreateCampaigns(DM)).toBe(false);
-    expect(await canCreateCampaigns(ADMIN)).toBe(true);
+    expect(await canCreateCampaigns(DM)).toBe(true);
   });
 });
 

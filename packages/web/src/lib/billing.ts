@@ -54,12 +54,19 @@ export const SUBSCRIPTION_LABELS: Record<SubscriptionStatus, string> = {
   canceled: "Ended",
 };
 
-// Why someone can't start a campaign while billing is on: the end of a
-// sentence.
-export function noAccess(refusal: CampaignRefusal): string {
-  if (refusal.reason === "subscription_ended") return "your subscription has ended.";
-  if (refusal.reason === "credit_ended") return "your credit has run out.";
-  return "you have no subscription, credit or free sessions.";
+// Why a DM's recaps wait: "Your subscription has ended".
+export function whyWaiting({ reason }: CampaignRefusal, trialLimit: number): string {
+  return {
+    subscription_ended: "Your subscription has ended",
+    credit_ended: "Your credit has run out",
+    trial_used: `You've used your ${plural(trialLimit, "free session")}`,
+    not_subscribed: "You don't have a subscription yet",
+  }[reason];
+}
+
+// The end of "… wait until you", for a DM.
+export function untilYou({ action }: Pick<CampaignRefusal, "action">): string {
+  return action === "renew" ? "renew your subscription" : "subscribe";
 }
 
 // "Renew", "Renew your subscription" or "Subscribe", to start a sentence.
@@ -82,7 +89,7 @@ export function firstSessions(count: number, detail = ""): string {
 }
 
 // Where a campaign's DM stands, reduced to what the campaign page shows: the
-// trial, a pause and why, and whether this member can sponsor the DM.
+// trial, that recaps wait and why, and whether this member can sponsor the DM.
 export interface CampaignStanding {
   isDm: boolean;
   dmName: string | null;
@@ -90,7 +97,7 @@ export interface CampaignStanding {
   onTrial: boolean;
   trialRemaining: number;
   trialLimit: number;
-  // Why a paused campaign is paused; null while it isn't. The reason is the
+  // Why new sessions wait to be written up; null while they don't. The reason is the
   // DM's own business: anyone else gets only whether the DM renews or subscribes.
   pausedFor: Pick<CampaignRefusal, "action"> | null;
   dmPausedFor: CampaignRefusal | null;
@@ -98,10 +105,29 @@ export interface CampaignStanding {
   canSponsor: boolean;
 }
 
-// Why an upload is refused while a campaign is paused.
-export const CAMPAIGN_PAUSED_UPLOAD =
-  "Libby has paused new sessions for this campaign until its DM's table is open again. Everything already here stays on the shelf.";
+// Where someone looking at a session that waits for billing can end the wait:
+// its DM subscribes or renews, and a player may sponsor them.
+export interface BillingWaitLink {
+  href: string;
+  label: string;
+}
 
-// Ask Libby's answer while a campaign is paused, on the web and in Discord.
+export function billingWaitLink(
+  standing: CampaignStanding,
+  campaignId: string,
+): BillingWaitLink | null {
+  if (!standing.pausedFor || !standing.billingEnabled) return null;
+  if (standing.isDm) {
+    const renew = standing.pausedFor.action === "renew";
+    return { href: "/run-a-game", label: renew ? "Renew your subscription" : "Subscribe" };
+  }
+  if (!standing.canSponsor) return null;
+  return {
+    href: `/campaigns/${campaignId}/sponsor`,
+    label: `Sponsor ${standing.dmName ?? "the DM"}'s table`,
+  };
+}
+
+// Ask Libby's answer while the campaign has no active billing.
 export const CAMPAIGN_PAUSED_CHAT =
-  "Libby has closed her reference desk for this campaign while recording is paused. Every page is still here to read, and she'll answer again once the DM's table is open.";
+  "Libby's reference desk is closed for this campaign until its DM's subscription is active. She still records every session, and every page is here to read.";

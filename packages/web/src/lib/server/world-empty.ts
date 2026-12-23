@@ -1,4 +1,4 @@
-import type { AiWaitReason, WorldHeadStop, WorldProgress } from "@rainbot/db";
+import type { SessionWaitReason, WorldHeadStop, WorldProgress } from "@rainbot/db";
 
 // A piece of the world index's empty-state text: words, a link to a session,
 // or a link to another page (the admin failures page).
@@ -171,9 +171,17 @@ function stoppedLine(session: EmptyWorldPart, stop: WorldHeadStop): EmptyWorldPa
 
 // The first session is held until the AI settings are fixed or its provider
 // answers; Libby carries on by herself either way (see sessionWaitNotice).
-function heldLine(session: EmptyWorldPart, reason: AiWaitReason): EmptyWorldPart[] {
+function heldLine(session: EmptyWorldPart, reason: SessionWaitReason): EmptyWorldPart[] {
   const lead = ["Libby can't write the first pages from ", session, " yet"];
   switch (reason) {
+    case "billing":
+      return [
+        "Libby will write the first pages from ",
+        session,
+        " once a subscription is active for this campaign.",
+      ];
+    case "billing_queued":
+      return ["Libby will write the first pages from ", session, " soon. It's in line."];
     case "recaps_no_model":
       return [
         ...lead,

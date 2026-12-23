@@ -58,6 +58,7 @@ export {
   type AdminRoleAction,
   type AdminRoleSource,
   type AudioStatus,
+  type CampaignBillingWork,
   type CampaignAccessRole,
   type CampaignMemberRole,
   type RecordingControl,
@@ -164,6 +165,16 @@ export {
   type SubscriptionSnapshot,
   type TrialState,
 } from "./billing.ts";
+export {
+  claimInference,
+  parkCampaignWork,
+  parkRun,
+  parkSegment,
+  releaseBillingWaits,
+  wouldWaitForBilling,
+  getStoppedSessionWait,
+} from "./billing-waits.ts";
+export type { SessionAiWork } from "./billing-wait-sql.ts";
 export {
   getCampaignName,
   getCampaignSessionStats,
@@ -545,6 +556,8 @@ export {
   aiHeldJob,
   isAiBusyWait,
   isAiOutageWait,
+  isBillingWait,
+  type SessionWaitReason,
   type AiBusyWaitReason,
   type AiHeldJob,
   type AiJob,
@@ -605,6 +618,7 @@ export {
   isSpeakerSample,
   saveSpeakerAssignments,
   startSpeakerReaggregation,
+  useNewNames,
   type CreateRoomRecordingInput,
   type DetectedClip,
   type DetectedSpeaker,

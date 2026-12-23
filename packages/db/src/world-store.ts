@@ -15,6 +15,7 @@ import {
 import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { enqueueWorldUpdate } from "./jobs.ts";
+import { parkedRunHoldsWorldSql, worldBillingWaitSql } from "./billing-wait-sql.ts";
 import { utcClockTimestamp } from "./clock.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
@@ -25,6 +26,7 @@ import type { CampaignCastMember } from "./queries.ts";
 import {
   campaigns,
   handledWorldHeads,
+  processingRuns,
   sessionArtifacts,
   sessions,
   users,
@@ -67,7 +69,12 @@ import {
   type WorldRecap,
   type WorldUpdateReport,
 } from "./world.ts";
-import type { AiWaitReason, SessionStatus, WorldUpdateStatus } from "./domain.ts";
+import type {
+  AiWaitReason,
+  SessionStatus,
+  SessionWaitReason,
+  WorldUpdateStatus,
+} from "./domain.ts";
 
 type Queryable = typeof db | DatabaseTransaction;
 
@@ -200,6 +207,8 @@ export async function getWorldBeforeSession(
 
 export type WorldStep =
   | { kind: "waiting"; sessionId: string }
+  // The session the chain needs first is waiting for the DM's billing.
+  | { kind: "billing"; sessionId: string }
   | {
       kind: "next";
       sessionId: string;
@@ -246,23 +255,41 @@ function eligibleForWorld(campaignId: string) {
   );
 }
 
+// The campaign's sessions with a run in progress, oldest first, whether each
+// is parked for billing, and if so whether the world still needs it.
+function activeRunSessions(campaignId: string) {
+  return db
+    .select({
+      id: sessions.id,
+      startedAt: sessions.startedAt,
+      parked: sql<boolean>`${processingRuns.billingWaitingSince} is not null`,
+      needed: parkedRunHoldsWorldSql(),
+    })
+    .from(sessions)
+    .leftJoin(processingRuns, eq(processingRuns.id, sessions.activeRunId))
+    .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.activeRunId)))
+    .orderBy(asc(sessions.startedAt));
+}
+
 // Sessions update the world strictly oldest first, each reading the world the
 // previous one left. A session is eligible only after the newest session
 // already applied, so a session that finishes late (a failure retried much
 // later) never rewrites history; rebuilding the world handles that. A failed
 // update an admin retries (retryWorldUpdate) is eligible again only while no
 // later session has been applied.
+//
+// A run in progress holds the chain up, except one waiting for billing: a
+// later session's is ignored (it may wait for months, and this session goes
+// first anyway), as is a rewrite of a session the world has or can write
+// already (parkedRunHoldsWorldSql). Any other parks the chain with it, since
+// the world is only ever written in order.
 export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
-  const [[active], version] = await Promise.all([
-    db
-      .select({ id: sessions.id })
-      .from(sessions)
-      .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.activeRunId)))
-      .orderBy(asc(sessions.startedAt))
-      .limit(1),
+  const [active, version] = await Promise.all([
+    activeRunSessions(campaignId),
     worldVersion(db, campaignId),
   ]);
-  if (active) return { kind: "waiting", sessionId: active.id };
+  const working = active.find((session) => !session.parked);
+  if (working) return { kind: "waiting", sessionId: working.id };
 
   const [candidate] = await db
     .select({
@@ -279,6 +306,10 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
     .orderBy(asc(sessions.startedAt), asc(sessions.id))
     .limit(1);
   if (!candidate) return { kind: "finished" };
+  const parked = active.find(
+    (session) => session.needed && session.startedAt <= candidate.startedAt,
+  );
+  if (parked) return { kind: "billing", sessionId: parked.id };
 
   const artifacts = await db
     .select()
@@ -590,7 +621,7 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
 export interface WorldProgress {
   writing: {
     sessionId: string;
-    waitingFor: AiWaitReason | null;
+    waitingFor: SessionWaitReason | null;
     stalled: boolean;
     blockedBy: { sessionId: string; reason: "active-run" | "needs-recap" } | null;
     stopped: WorldHeadStop | null;
@@ -618,11 +649,12 @@ const currentArtifact = (kind: SessionArtifactKind) => sql<boolean>`exists (
 )`;
 
 export async function getWorldProgress(campaignId: string): Promise<WorldProgress> {
-  const [[candidate], [active], failed, [unfinished]] = await Promise.all([
+  const [[candidate], activeRuns, failed, [unfinished]] = await Promise.all([
     db
       .select({
         sessionId: sessions.id,
-        waitingFor: worldUpdates.waitingFor,
+        startedAt: sessions.startedAt,
+        waitingFor: sql<SessionWaitReason | null>`coalesce(${worldBillingWaitSql()}, ${worldUpdates.waitingFor})`,
         // Null without a world update (left join).
         worldStall: sql<boolean | null>`${quietPendingWorldUpdateSql()}`,
         headStall: quietWorldHeadSql(sessions.id, sql`${campaignId}`),
@@ -642,12 +674,7 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       .where(eligibleForWorld(campaignId))
       .orderBy(asc(sessions.startedAt), asc(sessions.id))
       .limit(1),
-    db
-      .select({ sessionId: sessions.id })
-      .from(sessions)
-      .where(and(eq(sessions.campaignId, campaignId), isNotNull(sessions.activeRunId)))
-      .orderBy(asc(sessions.startedAt))
-      .limit(1),
+    activeRunSessions(campaignId),
     db
       .select({ sessionId: sessions.id, retry: worldUpdateRetry })
       .from(worldUpdates)
@@ -661,8 +688,13 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
       .orderBy(asc(sessions.startedAt))
       .limit(1),
   ]);
+  // Not every session waiting for billing holds it up (nextWorldStep).
+  const active = activeRuns.find(
+    (session) =>
+      !session.parked || !candidate || (session.needed && session.startedAt <= candidate.startedAt),
+  );
   const blockedBy = active
-    ? { sessionId: active.sessionId, reason: "active-run" as const }
+    ? { sessionId: active.id, reason: "active-run" as const }
     : candidate && candidateStep(candidate) === "needs-recap"
       ? { sessionId: candidate.sessionId, reason: "needs-recap" as const }
       : null;

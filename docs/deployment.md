@@ -58,9 +58,17 @@ manage users and DM access (see [DM access and billing](billing.md)).
 ## Storage
 
 Keep both buckets private. Transcripts and session ledgers go in the artifact
-bucket; recaps and titles stay in Postgres. Give the audio bucket a lifecycle
-expiration: keep audio for as long as you want to be able to transcribe a
-session again. Scratch files stay in each service's temporary directory and
+bucket; recaps and titles stay in Postgres.
+
+**Don't put a lifecycle expiration rule on the audio bucket.** Libby may still
+need a session's audio long after it was recorded: sessions wait for a DM's
+billing, for missing AI settings or through a provider's outage, and failed
+clips wait for a retry. Storage that deletes by age would lose those
+recordings for good. Libby removes a session's audio only when the session is
+deleted (and an uploaded per-player file once it is cut into clips, which hold
+all of its speech).
+
+Scratch files stay in each service's temporary directory and
 are deleted after upload, so no shared filesystem is needed. The web app and
 the bot need read access to the artifact bucket; the worker needs read and
 write.
@@ -96,16 +104,16 @@ reverse proxy with its own body timeouts in front of the web service.
 
 All optional; see [DM access and billing](billing.md).
 
-| Variable                  | Used by      | Description                                                        |
-| ------------------------- | ------------ | ------------------------------------------------------------------ |
-| `PADDLE_API_KEY`          | web          | Paddle API key                                                     |
-| `PADDLE_CLIENT_TOKEN`     | web          | Paddle.js client-side token                                        |
-| `PADDLE_WEBHOOK_SECRET`   | web          | Secret of the `<ORIGIN>/billing/webhook` destination               |
-| `PADDLE_PRICE_ID`         | web, discord | Monthly subscription price; with the three above, turns billing on |
-| `PADDLE_SPONSOR_PRICE_ID` | web          | One-time price for a month of credit; unset turns sponsorships off |
-| `PADDLE_ENVIRONMENT`      | web          | `sandbox` (default) or `production`; must match the key and token  |
-| `PADDLE_API_BASE`         | web          | Overrides the Paddle API origin (a mock, tests)                    |
-| `DM_TRIAL_SESSIONS`       | web, discord | Free sessions for a new DM; unset or `0` turns the trial off       |
+| Variable                  | Used by              | Description                                                        |
+| ------------------------- | -------------------- | ------------------------------------------------------------------ |
+| `PADDLE_API_KEY`          | web                  | Paddle API key                                                     |
+| `PADDLE_CLIENT_TOKEN`     | web                  | Paddle.js client-side token                                        |
+| `PADDLE_WEBHOOK_SECRET`   | web                  | Secret of the `<ORIGIN>/billing/webhook` destination               |
+| `PADDLE_PRICE_ID`         | web, discord, worker | Monthly subscription price; with the three above, turns billing on |
+| `PADDLE_SPONSOR_PRICE_ID` | web                  | One-time price for a month of credit; unset turns sponsorships off |
+| `PADDLE_ENVIRONMENT`      | web                  | `sandbox` (default) or `production`; must match the key and token  |
+| `PADDLE_API_BASE`         | web                  | Overrides the Paddle API origin (a mock, tests)                    |
+| `DM_TRIAL_SESSIONS`       | web, discord, worker | Free sessions for a new DM; unset or `0` turns the trial off       |
 
 ### Storage
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
-import { db } from "./client.ts";
+import { and, asc, eq, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
+import { db, type DatabaseTransaction } from "./client.ts";
 import type { AiWaitReason, SessionSource } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
@@ -184,6 +184,7 @@ export async function completeSpeakerDetection(
         waitingFor: null,
         waitingSince: null,
         waitingReasonSince: null,
+        billingWaitingSince: null,
         error: null,
         updatedAt: new Date(),
       })
@@ -445,8 +446,84 @@ export async function saveSpeakerAssignments(
       .set({ speakersConfirmedAt: new Date() })
       .where(eq(sessions.id, sessionId));
     // A run that finished transcribing while it waited for names moves on now.
-    if (session.activeRunId) await advanceTranscriptionBarrier(tx, session.activeRunId);
+    if (session.activeRunId) {
+      await advanceTranscriptionBarrier(tx, session.activeRunId);
+      // One waiting for billing may wait for months, so its transcript gets the
+      // names now. A run that is going finds them itself (useNewNames).
+      if (
+        await aggregateAgain(tx, session.activeRunId, isNotNull(processingRuns.billingWaitingSince))
+      ) {
+        const { activeRunId: runId } = session;
+        await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, randomUUID());
+      }
+    }
     return { status: "confirmed", runId: session.activeRunId };
+  });
+}
+
+// Whether names were confirmed since the run in scope as processing_runs read
+// them for its transcript. The run keeps the time as JavaScript read it, in
+// milliseconds.
+export const namesChangedSql = sql<boolean>`(
+  "processing_runs"."speakers_confirmed_at" is not null and exists (
+    select 1 from "sessions" "named" where "named"."id" = "processing_runs"."session_id"
+      and date_trunc('milliseconds', "named"."speakers_confirmed_at")
+        <> "processing_runs"."speakers_confirmed_at"
+  )
+)`;
+
+// Sends a run past its transcript back to put that together again with the
+// names as they are now, which takes no AI. A regeneration of the recap alone
+// reads the published transcript, so it becomes one that makes its own.
+async function aggregateAgain(tx: DatabaseTransaction, runId: string, when: SQL): Promise<boolean> {
+  const [run] = await tx
+    .update(processingRuns)
+    .set({
+      status: "aggregating",
+      kind: sql`case when ${processingRuns.kind} = 'inference' then 'retranscription' else ${processingRuns.kind} end`,
+      sourceTranscriptArtifactId: null,
+      billingWaitingSince: null,
+      speakersConfirmedAt: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(processingRuns.id, runId),
+        inArray(processingRuns.status, ["summarizing", "recapping", "titling"]),
+        when,
+      ),
+    )
+    .returning({ sessionId: processingRuns.sessionId });
+  if (!run) return false;
+  await tx
+    .update(sessionSegments)
+    .set({ transcriptionRunId: runId, updatedAt: new Date() })
+    .where(
+      and(
+        eq(sessionSegments.sessionId, run.sessionId),
+        eq(sessionSegments.audioStatus, "ready"),
+        eq(sessionSegments.transcriptionStatus, "completed"),
+      ),
+    );
+  return true;
+}
+
+// Before each step that writes from the transcript, and before the run
+// publishes: when names were confirmed since it was made, the run goes back
+// for them, once for each time they were (it then keeps the new time). Its
+// job carries on, so none is queued. The run is locked first, as confirming
+// does.
+export async function useNewNames(
+  runId: string,
+  tx: DatabaseTransaction | typeof db = db,
+): Promise<boolean> {
+  return tx.transaction(async (own) => {
+    await own
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
+      .for("update");
+    return aggregateAgain(own, runId, namesChangedSql);
   });
 }
 

@@ -1,7 +1,7 @@
 import type {
-  AiWaitReason,
   ProcessingRunKind,
   SessionStatus,
+  SessionWaitReason,
   WorldUpdateAfterRegeneration,
 } from "@rainbot/db";
 import { formatDate } from "./dates.ts";
@@ -35,7 +35,23 @@ const SESSION_STEPS: readonly SessionStatus[] = [
 // stopped partway through, as /admin/failures lists it stuck) is "Stalled",
 // not the step it stopped at, and not on hold either: nothing picks it back
 // up by itself.
-export type SessionPhase = "recording" | "processing" | "on_hold" | "stalled" | "failed" | "done";
+// "Waiting" is neither: nothing is wrong, and the session is written up once
+// billing is active (or, already active, when its turn comes).
+export type SessionPhase =
+  | "recording"
+  | "processing"
+  | "on_hold"
+  | "waiting"
+  | "stalled"
+  | "failed"
+  | "done";
+
+// The same check as @rainbot/db's, kept here because this runs in the browser.
+export function isBillingWait(
+  reason: SessionWaitReason | null,
+): reason is "billing" | "billing_queued" {
+  return reason === "billing" || reason === "billing_queued";
+}
 
 // What a stalled session's banner says, by the step Libby stopped at. Like a
 // failure (FAILURE_NEXT) it says Libby is aware of it and looking into it,
@@ -100,7 +116,7 @@ export interface SessionState {
 // world update, which only a finished session has.
 export function sessionState(input: {
   status: SessionStatus;
-  waitingFor: AiWaitReason | null;
+  waitingFor: SessionWaitReason | null;
   step?: SessionStep | null;
   stalled?: boolean;
   worldStalled?: boolean;
@@ -131,9 +147,10 @@ export function sessionState(input: {
     };
   }
   if (step && waitingFor) {
+    const billing = isBillingWait(waitingFor);
     return {
-      phase: "on_hold",
-      label: "On hold",
+      phase: billing ? "waiting" : "on_hold",
+      label: billing ? "Waiting" : "On hold",
       note: sessionWaitNotice(waitingFor, step),
       holdNotice: null,
       worldStallNotice: null,
@@ -144,6 +161,11 @@ export function sessionState(input: {
     return { ...state("done", status, null), worldStallNotice: WORLD_STALLED_NOTE };
   }
   const hold = waitingFor ? sessionWaitNotice(waitingFor, status) : null;
+  if (status === "recording" && waitingFor === "billing") {
+    // The hold says when the recap comes, so no line promising it at the
+    // session's end.
+    return { ...state("recording", status, hold), note: "" };
+  }
   return state(status === "recording" ? "recording" : "done", status, hold);
 }
 
@@ -185,6 +207,14 @@ export function transcriptNote(
           : "This session has no transcript yet.",
       listening: false,
     };
+  }
+  // A finished session's wait is for its world update, and one writing its
+  // recap has its transcript.
+  if (
+    isBillingWait(input.waitingFor) &&
+    !["summarizing", "done"].includes(input.step ?? input.status)
+  ) {
+    return { text: billingTranscriptNote(input, hasLines), listening: false };
   }
   const transcriptionHeld = input.waitingFor?.startsWith("transcription_") ?? false;
   if (input.status === "done" && input.step) {
@@ -249,6 +279,23 @@ export function transcriptNote(
   };
 }
 
+// The transcript tab while clips wait for billing.
+function billingTranscriptNote(
+  input: { status: SessionStatus; waitingFor: SessionWaitReason | null },
+  hasLines: boolean,
+): string {
+  const when =
+    input.waitingFor === "billing"
+      ? "once a subscription is active for this campaign"
+      : "when this session's turn comes";
+  if (input.status === "done") {
+    return hasLines
+      ? `Libby will make the new transcript ${when}. This one stays here until then.`
+      : `Libby will add the transcript ${when}.`;
+  }
+  return `Libby will add ${hasLines ? "the rest of the transcript" : "the transcript"} ${when}.`;
+}
+
 // Whether a campaign has recorded a session, for the DM's Get started
 // checklist. A session still recording or being written up counts: the DM has
 // done the step, and asking them to run /start again would mislead. A failed
@@ -289,6 +336,18 @@ export function sessionProgressNote(status: SessionStatus): string {
 // transcript are safe, since a world update never touches them.
 export const WORLD_UPDATE_FAILED_TEXT =
   "Libby couldn't add this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.";
+
+// What the delete dialog says goes: `unrecapped` is the deletion plan's, set
+// for a session waiting for billing with no recap, and says whether Libby has
+// transcribed any of it.
+export function deletionWarning(unrecapped: { transcribed: boolean } | null): string {
+  if (!unrecapped) {
+    return "Libby will remove this session's recording, transcript and recap for good. This can't be undone.";
+  }
+  return unrecapped.transcribed
+    ? "Libby hasn't finished writing up this session. Deleting it removes the recording, and anything written from it so far, for good, so it will never get a recap. This can't be undone."
+    : "Libby hasn't transcribed this session or written its recap yet. Deleting it removes the recording for good, so it will never get either. This can't be undone.";
+}
 
 export function recapEmptyText(status: SessionStatus, failureShown = false): string {
   switch (status) {
@@ -336,9 +395,25 @@ export function sessionTitle(session: SessionName, timeZone?: string): string {
 // busy period (busyAnswered). Only after AI_OUTAGE_MAX_HOLD_HOURS (7 days by
 // default, counted from when the provider went down or became busy) does held
 // work fail instead.
-export function sessionWaitNotice(reason: AiWaitReason, status: SessionStatus): string {
+export function sessionWaitNotice(reason: SessionWaitReason, status: SessionStatus): string {
   const resume = "Libby will pick it back up as soon as";
   switch (reason) {
+    // Billing: the page puts the link to subscribe, renew or sponsor after
+    // these (billingWaitLink). Nothing here fails or runs out.
+    case "billing":
+      if (status === "recording") {
+        return "Libby is recording as usual. The transcript and recap will wait until a subscription is active for this campaign.";
+      }
+      return status === "done"
+        ? "Libby will add this session to the world once a subscription is active for this campaign."
+        : "Libby has the recording and will write the recap once a subscription is active for this campaign.";
+    case "billing_queued":
+      if (status === "recording") {
+        return "Libby is recording. She'll start on the transcript in a moment.";
+      }
+      return status === "done"
+        ? "This session is in line, and Libby will add it to the world soon."
+        : "Libby has the recording. She's catching up on this campaign, oldest session first, and this one is in line.";
     case "transcription_no_model":
       return `Libby can't transcribe this session yet: no transcription model is set up. ${resume} one is.`;
     case "transcription_unsupported":
@@ -397,7 +472,7 @@ export function failedRegenerationNote(kind: ProcessingRunKind): string {
 // Promises no time. `held` is for the amber banner: on hold or stalled.
 export function regenerationBanner(
   regeneration: { step: SessionStep } | null,
-  waitingFor: AiWaitReason | null,
+  waitingFor: SessionWaitReason | null,
   stalled = false,
 ): { held: boolean; label: string; note: string } | null {
   if (!regeneration) return null;
@@ -411,6 +486,19 @@ export function regenerationBanner(
       note: transcribing
         ? "Libby stopped partway through re-transcribing this session and is looking into it. The transcript and recap here are the ones from before."
         : "Libby stopped partway through rewriting this session's recap and is looking into it. The recap here is the one from before.",
+    };
+  }
+  if (phase === "waiting") {
+    const when =
+      waitingFor === "billing"
+        ? "once a subscription is active for this campaign"
+        : "when this session's turn comes";
+    return {
+      held: false,
+      label: "Waiting",
+      note: transcribing
+        ? `Libby will re-transcribe this session ${when}. The current transcript and recap stay here meanwhile.`
+        : `Libby will rewrite the recap ${when}. The current one stays here meanwhile.`,
     };
   }
   if (phase === "on_hold") {
@@ -477,8 +565,15 @@ export function failedWorldNote(
 // sessionWaitNotice as one short line for lists such as the campaign page's
 // sessions, where it stands in for the status word. Covers every hold, for
 // the AI settings, an AI service outage or a busy provider; none is a failure.
-export function sessionWaitSummary(reason: AiWaitReason, status: SessionStatus): string {
+export function sessionWaitSummary(reason: SessionWaitReason, status: SessionStatus): string {
   switch (reason) {
+    case "billing":
+      if (status === "recording") return "The recap will wait for an active subscription";
+      return status === "done"
+        ? "Libby will add this to the world once a subscription is active"
+        : "Recorded. The recap waits for an active subscription";
+    case "billing_queued":
+      return status === "done" ? "In line to join the world" : "Recorded. In line for its recap";
     case "transcription_no_model":
       return "Libby is waiting on a transcription model";
     case "transcription_unsupported":
@@ -529,6 +624,13 @@ export function findHint(input: { live: boolean; stalled: boolean; timeline: boo
     : "Searches the whole session.";
 }
 
+// A room recording's steps still to do while it waits for billing.
+export const WAITING_STEPS = {
+  detecting: "Find who is speaking",
+  transcribing: "Transcribe",
+  summarizing: "Write the recap",
+} as const;
+
 // The row of a room recording's steps panel for the step it is on. While
 // Libby works it is "now" (◐, and a bar for transcribing). Once the session
 // has stalled the step is stopped: no ◐ and no bar, since nothing is moving,
@@ -538,6 +640,7 @@ export function roomStepRow(
   step: "detecting" | "transcribing" | "summarizing",
   stalled: boolean,
   counts: { transcribed: number; turns: number } = { transcribed: 0, turns: 0 },
+  waiting = false,
 ): { stopped: boolean; marker: string; text: string; bar: number | null } {
   const doing = {
     detecting: "Finding who is speaking",
@@ -557,6 +660,13 @@ export function roomStepRow(
       summarizing: "Recap and world updates stopped partway",
     }[step];
     return { stopped: true, marker: "■", text: stoppedText, bar: null };
+  }
+  if (waiting) {
+    // Nothing is moving, and nothing is wrong: a step still to do, or to go on
+    // with when billing lapsed partway through it.
+    const toDo = WAITING_STEPS[step];
+    const text = counts.transcribed > 0 && turns ? `${toDo} · ${turns}` : toDo;
+    return { stopped: false, marker: "○", text, bar: null };
   }
   return {
     stopped: false,

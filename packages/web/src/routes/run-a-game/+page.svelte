@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { openCheckout } from "$lib/billing-checkout";
   import { discordLoginHref } from "$lib/login";
-  import { TAX_NOTE, firstSessions, formatPrice, noAccess, plural, startAgain } from "$lib/billing";
+  import { TAX_NOTE, firstSessions, formatPrice, plural, startAgain } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import type { ActionData, PageData } from "./$types";
 
@@ -33,12 +33,6 @@
   <p class="eyebrow">Keeper of the Mirrorways</p>
   <h1>Run a game with Libby</h1>
   <TaperedRule />
-
-  {#if data.refused && data.refusal}
-    <p class="form-error" role="status">
-      Libby can't start a campaign for you yet: {noAccess(data.refusal)}
-    </p>
-  {/if}
 
   {#if failed}
     <p class="form-error" role="alert">
@@ -97,6 +91,15 @@
           </p>
         {/if}
       {/if}
+      <p class="muted small">
+        {#if data.trialRemaining > 0}
+          After your free sessions, Libby still records every session and keeps it safe. New recaps,
+          world pages and answers need a subscription.
+        {:else}
+          Libby records every session either way and keeps it safe. The recaps, world and answers need
+          a subscription.
+        {/if}
+      </p>
       <p class="muted small">Cancel any time from your account page. Libby never deletes your campaigns.</p>
     </div>
 
@@ -117,6 +120,7 @@
               {data.refusal?.action === "renew" ? "Renew" : "Subscribe"}
             </button>
           </form>
+          <a class="btn quiet" href="/campaigns/new">Set up a campaign first</a>
         {/if}
       </div>
     {/if}

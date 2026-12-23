@@ -6,6 +6,7 @@ import {
   parseStopButtonId,
   stoppedNotice,
 } from "../recording-notice.ts";
+import { readStopped } from "./dm-access.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 import { formatDuration, privately } from "./replies.ts";
 import { UNFINISHED_SHUTDOWN_REPLY } from "./stop.ts";
@@ -65,7 +66,10 @@ async function repairNotice(
   const transcriptUrl = noticeTranscriptUrl(message);
   if (!sessionId || !transcriptUrl || !noticeIsLive(message)) return;
   try {
-    await message.edit(stoppedNotice(message.embeds[0]?.toJSON(), { sessionId, transcriptUrl }));
+    const stopped = await readStopped(sessionId);
+    await message.edit(
+      stoppedNotice(message.embeds[0]?.toJSON(), { sessionId, transcriptUrl, ...stopped }),
+    );
   } catch (error) {
     console.error(`[stop button] could not close the notice for session ${sessionId}:`, error);
   }

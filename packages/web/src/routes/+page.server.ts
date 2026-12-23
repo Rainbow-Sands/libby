@@ -23,14 +23,22 @@ export const load: PageServerLoad = async ({ locals }) => {
   const [campaigns, stats, account] = await Promise.all([
     getCampaignsForUser(locals.user.id),
     getCampaignSessionStats(),
-    getDmAccount(locals.user.id),
+    // With billing on it only decides what the page says about recaps, so
+    // failing to read it must not hide the way to a campaign.
+    getDmAccount(locals.user.id).catch((cause: unknown) => {
+      if (!billingEnabled) throw cause;
+      console.error("Could not read billing for the home page:", cause);
+      return undefined;
+    }),
   ]);
   const hasDmAccess = account?.hasDmAccess ?? false;
-  const refusal = account && campaignRefusal(account);
-  const canCreate = !!account && !refusal;
+  const refusal = account ? campaignRefusal(account) : null;
+  // With billing on anyone may: without a subscription only the recaps wait.
+  const canCreate = billingEnabled || (!!account && !refusal);
   // Someone in a single campaign has nothing to choose between, unless they
-  // can start another one from here.
-  if (campaigns.length === 1 && !canCreate) throw redirect(303, `/campaigns/${campaigns[0].id}`);
+  // would start another one from here.
+  if (campaigns.length === 1 && (account === null || refusal))
+    throw redirect(303, `/campaigns/${campaigns[0].id}`);
   return {
     billingEnabled,
     canCreate,

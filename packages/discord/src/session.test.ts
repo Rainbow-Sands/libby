@@ -657,12 +657,12 @@ describe("ending a session", () => {
     expect(worker.beginSessionShutdown).toHaveBeenCalledTimes(5);
     expect(connection.destroyCount).toBe(1);
     expect(getActiveSession(GUILD)).toBeNull();
-    const retry = getUnfinishedShutdown(GUILD);
-    expect(retry).toBe(session.end);
+    const unfinished = getUnfinishedShutdown(GUILD);
+    expect(unfinished).toEqual({ sessionId: SESSION, retry: session.end });
 
     // /stop retries once the database is back, and the retry is forgotten.
     worker.beginSessionShutdown.mockResolvedValue(undefined);
-    await retry!();
+    await unfinished!.retry();
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect(connection.destroyCount).toBe(1);
     expect(getUnfinishedShutdown(GUILD)).toBeNull();

@@ -324,6 +324,15 @@ describe("campaign home", () => {
     expect((await homeFor(ADMIN)).canIngest).toBe(false);
   });
 
+  it.each([DM, PLAYER])("opens for %s when billing can't be read", async (user) => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(db, "getCampaignDmState").mockRejectedValueOnce(new Error("db down"));
+    const data = await homeFor(user);
+    expect(data).toMatchObject({ canIngest: true, standing: null });
+    expect(logged).toHaveBeenCalledOnce();
+    logged.mockRestore();
+  });
+
   it("is a 404 for a campaign that doesn't exist, even to an admin", async () => {
     expectRefused(await call(home.load, ADMIN, { params: { id: MISSING_CAMPAIGN } }), 404);
   });

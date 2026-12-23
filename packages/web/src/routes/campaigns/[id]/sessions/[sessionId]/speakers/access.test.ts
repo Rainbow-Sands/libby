@@ -1,3 +1,4 @@
+import { render } from "svelte/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionDetail, SessionSpeakers } from "@rainbot/db";
 import {
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => ({
   speakers: null as SessionSpeakers | null,
 }));
 
+vi.mock("$app/forms", () => ({ enhance: () => {} }));
 vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
   const { accessQueries } = await import("../../../../../../test/campaign-access.ts");
@@ -31,6 +33,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     getSessionDetail: vi.fn(async (id: string) =>
       state.session?.id === id ? state.session : null,
     ),
+    wouldWaitForBilling: vi.fn(async () => false),
     getSessionSpeakers: vi.fn(async () => state.speakers),
     getCampaignVoices: vi.fn(async () => new Map([[PLAYER, [1, 0, 0]]])),
     saveSpeakerAssignments: vi.fn(async () => ({ status: "saved" })),
@@ -40,6 +43,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
 
 const db = await import("@rainbot/db");
 const page = await import("./+page.server.ts");
+const { default: SpeakersPage } = await import("./+page.svelte");
 
 const URL_BASE = `http://localhost/campaigns/${CAMPAIGN}/sessions/${SESSION}/speakers`;
 
@@ -120,6 +124,41 @@ describe("Who's who page", () => {
     expect(value.speakers[1]).toMatchObject({ suggestion: { userId: PLAYER, score: 100 } });
     expect(value.speakers[0]).toMatchObject({ suggestion: null });
     expect(value.speakers.every((s) => !("embedding" in s))).toBe(true);
+  });
+
+  it.each([
+    [false, false, "The recap is written once you confirm.", "Confirm and write the recap"],
+    [
+      false,
+      true,
+      "Confirm the names now, and Libby will write the recap once a subscription is active for this campaign.",
+      "Confirm names",
+    ],
+    [
+      true,
+      false,
+      "Changing a name writes the transcript and recap again.",
+      "Save and rewrite the recap",
+    ],
+    [
+      true,
+      true,
+      "If you change a name, Libby will write the transcript and recap again once a subscription is active for this campaign.",
+      "Save names",
+    ],
+  ])("confirmed %s, waiting for billing %s: says when", async (confirmed, waits, words, button) => {
+    state.speakers = { ...state.speakers!, confirmedAt: confirmed ? new Date() : null };
+    vi.mocked(db.wouldWaitForBilling).mockResolvedValueOnce(waits);
+    const { value } = (await load(PLAYER)) as { value: object };
+    const { body } = render(SpeakersPage, { props: { data: value as never, form: null } });
+    expect(body.replace(/\s+/g, " ")).toContain(words);
+    expect(body).toMatch(new RegExp(`>\\s*${button}\\s*</button`));
+  });
+
+  it("opens when billing can't be read", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    vi.mocked(db.wouldWaitForBilling).mockRejectedValueOnce(new Error("db down"));
+    expect(await load(PLAYER)).toMatchObject({ kind: "ok", value: { waits: false } });
   });
 
   it.each([OUTSIDER, REMOVED])("refuses %s", async (user) => {

@@ -11,6 +11,7 @@ import {
 import { getRecordingNotice } from "@rainbot/db";
 import { WEB_URL } from "./env.ts";
 import { formatDuration } from "./commands/replies.ts";
+import { RECAP_COMING, readStopped } from "./commands/dm-access.ts";
 
 // The public notice /start posts: what is being recorded, who started it and
 // when, a Stop recording button and a link to the live transcript. When the
@@ -46,11 +47,15 @@ export interface RecordingNoticeInput {
   startedBy: string;
   startedAt: Date;
   webUrl: string;
-  // A line under the title, such as how many trial sessions the DM has left.
+  // A line under the title: how many trial sessions the DM has left, or that
+  // the recap waits for a subscription.
   note?: string | null;
+  // The session will wait for billing, so there is no live transcript.
+  waits?: boolean;
 }
 
-function buttons(sessionId: string, url: string, recording: boolean) {
+function buttons(sessionId: string, url: string, recording: boolean, noTranscript = false) {
+  const transcript = recording ? "Live transcript" : "Transcript";
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId(stopButtonId(sessionId))
@@ -59,7 +64,7 @@ function buttons(sessionId: string, url: string, recording: boolean) {
       .setDisabled(!recording),
     new ButtonBuilder()
       .setStyle(ButtonStyle.Link)
-      .setLabel(recording ? "Live transcript" : "Transcript")
+      .setLabel(noTranscript ? "Session page" : transcript)
       .setURL(url),
   );
 }
@@ -78,7 +83,7 @@ export function recordingNotice(input: RecordingNoticeInput) {
   const url = sessionPageUrl(input.webUrl, input.campaignId, input.sessionId);
   return {
     embeds: [embed.toJSON()],
-    components: [buttons(input.sessionId, url, true).toJSON()],
+    components: [buttons(input.sessionId, url, true, input.waits).toJSON()],
     // The notice names the person who started it without pinging them.
     allowedMentions: { parse: [] },
   };
@@ -91,6 +96,10 @@ export interface StoppedNoticeInput {
   // How long it recorded, when known (a session closed by recovery after a
   // crash doesn't know when it really stopped).
   durationMs?: number;
+  // What happens to the recap (readStopped); that it is coming by default.
+  recapNote?: string;
+  // The session waits for billing and none of it is transcribed yet.
+  noTranscript?: boolean;
 }
 
 // The notice once recording has ended. It keeps the original notice's details
@@ -104,11 +113,11 @@ export function stoppedNotice(previous: APIEmbed | undefined, input: StoppedNoti
         ? "Recording stopped"
         : `Recording stopped after ${formatDuration(input.durationMs)}`,
     )
-    .setDescription("The recap will be posted here when it's ready.")
+    .setDescription(input.recapNote ?? RECAP_COMING)
     .addFields(fields);
   return {
     embeds: [embed.toJSON()],
-    components: [buttons(input.sessionId, input.transcriptUrl, false).toJSON()],
+    components: [buttons(input.sessionId, input.transcriptUrl, false, input.noTranscript).toJSON()],
     allowedMentions: { parse: [] },
   };
 }
@@ -158,6 +167,7 @@ export async function closeRecordingNotice(
         sessionId: notice.sessionId,
         transcriptUrl: sessionPageUrl(WEB_URL, notice.campaignId, notice.sessionId),
         durationMs,
+        ...(await readStopped(notice.sessionId)),
       }),
     );
   } catch (error) {

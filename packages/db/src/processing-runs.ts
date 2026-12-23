@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { SessionArtifactRef, SessionArtifactWrite } from "./artifacts.ts";
 import { db } from "./client.ts";
 import type {
@@ -32,6 +32,7 @@ import { failRun } from "./run-failure.ts";
 import { laterRunNotification } from "./run-notification.ts";
 import { laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
+import { namesChangedSql, useNewNames } from "./speakers.ts";
 import { waitingTracks } from "./tracks.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
 import { lockWorld, requeueFailedWorldUpdate } from "./world-store.ts";
@@ -71,6 +72,10 @@ export interface ProcessingRunData {
   // Set while the run is paused for the AI settings or an outage.
   waitingFor: AiWaitReason | null;
   waitingSince: Date | null;
+  // When the session's voices were last named, and whether that was after the
+  // run read the names for its transcript (useNewNames).
+  speakersConfirmedAt: Date | null;
+  namesChanged: boolean;
   startedAt: Date;
 }
 
@@ -96,6 +101,8 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
       )`,
       waitingFor: processingRuns.waitingFor,
       waitingSince: processingRuns.waitingSince,
+      speakersConfirmedAt: sessions.speakersConfirmedAt,
+      namesChanged: namesChangedSql,
       startedAt: sessions.startedAt,
     })
     .from(processingRuns)
@@ -138,6 +145,8 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
     failureNoticePosted: run.failureNoticePosted,
     waitingFor: run.waitingFor ?? null,
     waitingSince: run.waitingSince ?? null,
+    speakersConfirmedAt: run.speakersConfirmedAt,
+    namesChanged: run.namesChanged,
     startedAt: run.startedAt,
   };
 }
@@ -151,6 +160,8 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
 export async function storeAggregatedTranscript(
   runId: string,
   artifact: SessionArtifactWrite,
+  // sessions.speakers_confirmed_at from before the names were read.
+  speakersConfirmedAt: Date | null = null,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     const publishedTranscript = tx
@@ -192,6 +203,7 @@ export async function storeAggregatedTranscript(
       .update(processingRuns)
       .set({
         status: "summarizing",
+        speakersConfirmedAt,
         updatedAt: new Date(),
       })
       .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "aggregating")))
@@ -264,6 +276,8 @@ export async function storeRunTitle(runId: string, title: string): Promise<boole
   return rows.length > 0;
 }
 
+// False when the run is not at its end, or when voices were named since its
+// transcript was made: then it is back at aggregating, and its job goes on.
 export async function completeProcessingRun(runId: string): Promise<boolean> {
   return db.transaction(async (tx) => {
     const [run] = await tx
@@ -288,6 +302,8 @@ export async function completeProcessingRun(runId: string): Promise<boolean> {
       .where(eq(processingRuns.id, runId))
       .for("update", { of: processingRuns });
     if (!run || !["aggregating", "summarizing", "titling"].includes(run.status)) return false;
+
+    if (await useNewNames(runId, tx)) return false;
 
     // A session whose world update failed gets it back once this run has
     // published, read from the new ledger and recap. The world lock comes
@@ -447,7 +463,10 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
   const runId = randomUUID();
   await db.transaction(async (tx) => {
     const [session] = await tx
-      .select({ activeRunId: sessions.activeRunId })
+      .select({
+        activeRunId: sessions.activeRunId,
+        speakersConfirmedAt: sessions.speakersConfirmedAt,
+      })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .for("update");
@@ -472,6 +491,7 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
       kind: "inference",
       status: "summarizing",
       sourceTranscriptArtifactId: transcriptArtifact.id,
+      speakersConfirmedAt: session.speakersConfirmedAt,
       ...laterRunNotification(sessionId),
     });
     await tx
@@ -502,6 +522,11 @@ export async function reconcilePendingJobs(): Promise<void> {
           inArray(sessionSegments.transcriptionStatus, ["pending", "processing"]),
           inArray(processingRuns.status, ["recording", "transcribing"]),
           eq(sessions.activeRunId, processingRuns.id),
+          // A clip parked for billing has no job on purpose (parkSegment).
+          or(
+            isNull(processingRuns.billingWaitingSince),
+            isNotNull(sessionSegments.transcriptionJobId),
+          ),
         ),
       );
 
@@ -538,7 +563,10 @@ export async function reconcilePendingJobs(): Promise<void> {
       .from(processingRuns)
       .where(
         or(
-          inArray(processingRuns.status, ["aggregating", "summarizing", "recapping", "titling"]),
+          and(
+            inArray(processingRuns.status, ["aggregating", "summarizing", "recapping", "titling"]),
+            isNull(processingRuns.billingWaitingSince),
+          ),
           and(eq(processingRuns.status, "done"), eq(processingRuns.notificationStatus, "pending")),
         ),
       )
@@ -553,7 +581,9 @@ export async function reconcilePendingJobs(): Promise<void> {
       .select({ id: processingRuns.id, sessionId: processingRuns.sessionId })
       .from(processingRuns)
       .innerJoin(sessions, eq(sessions.activeRunId, processingRuns.id))
-      .where(eq(processingRuns.status, "detecting"));
+      .where(
+        and(eq(processingRuns.status, "detecting"), isNull(processingRuns.billingWaitingSince)),
+      );
     await enqueueMissingSpeakerDetectionJobs(
       tx,
       detectingRuns.map((run) => ({ sessionId: run.sessionId, runId: run.id })),

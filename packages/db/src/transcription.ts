@@ -260,7 +260,8 @@ export async function advanceTranscriptionBarrier(
 
   const claimed = await tx
     .update(processingRuns)
-    .set({ status: "aggregating", updatedAt: new Date() })
+    // No clip is left to wait for billing; the recap steps check it again.
+    .set({ status: "aggregating", billingWaitingSince: null, updatedAt: new Date() })
     .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "transcribing")))
     .returning({ id: processingRuns.id });
   if (!claimed[0]) return false;

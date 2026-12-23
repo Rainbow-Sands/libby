@@ -31,6 +31,16 @@ const JOB_QUEUES = vi.hoisted(() => ({
 }));
 
 const db = vi.hoisted(() => ({
+  claimInference: vi.fn(),
+  parkRun: vi.fn(),
+  parkSegment: vi.fn(),
+  parkCampaignWork: vi.fn(),
+  nextWorldStep: vi.fn(),
+  nextRecapLinkStep: vi.fn(),
+  useNewNames: vi.fn(),
+  nextBackfillStep: vi.fn(),
+  startInferenceRegeneration: vi.fn(),
+  releaseBillingWaits: vi.fn(),
   getProcessingRun: vi.fn(),
   claimAggregationIfReady: vi.fn(),
   getTranscriptSegments: vi.fn(),
@@ -41,6 +51,7 @@ const db = vi.hoisted(() => ({
   storeRunTitle: vi.fn(),
   completeProcessingRun: vi.fn(),
   enqueueWorldUpdate: vi.fn(),
+  enqueueRecapLinks: vi.fn(),
   failProcessingRun: vi.fn(),
   exhaustProcessingRun: vi.fn(),
   enqueueRecapLinkNotice: vi.fn(),
@@ -88,6 +99,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
   TRACK_SPLIT_EXHAUSTED: (await importOriginal<typeof import("@rainbot/db")>())
     .TRACK_SPLIT_EXHAUSTED,
+  dmBillingEnabled: () => false,
   ...db,
 }));
 vi.mock("@rainbot/storage", () => ({
@@ -110,6 +122,10 @@ const {
   MODEL_WAIT_SECONDS,
   PROVIDER_WAIT_SECONDS,
   detectSpeakersOne,
+  sweepBillingWaits,
+  updateCampaignWorldStep,
+  linkCampaignRecapsStep,
+  backfillCampaignStep,
   processRun,
   runSessionWorker,
   TRACK_SPLIT_EXHAUSTED,
@@ -140,6 +156,8 @@ function baseRun(overrides: Partial<ProcessingRunData> = {}): ProcessingRunData 
     failureNoticePosted: false,
     waitingFor: null,
     waitingSince: null,
+    speakersConfirmedAt: null,
+    namesChanged: false,
     startedAt: new Date(0),
     ...overrides,
   };
@@ -174,6 +192,7 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   errors = vi.spyOn(console, "error").mockImplementation(() => {});
   state.run = baseRun();
+  db.claimInference.mockResolvedValue(true);
 
   db.getProcessingRun.mockImplementation(async () => (state.run ? { ...state.run } : null));
   db.claimAggregationIfReady.mockResolvedValue(false);
@@ -1114,5 +1133,151 @@ describe("splitTrackOne", () => {
     expect(db.exhaustTrackSplit).toHaveBeenCalledWith(job, TRACK_SPLIT_EXHAUSTED);
     expect(TRACK_SPLIT_EXHAUSTED).toMatch(/^Libby couldn't/);
     expect(TRACK_SPLIT_EXHAUSTED).not.toMatch(/ffmpeg/);
+  });
+});
+
+// Every step that calls a model asks billing first, and parks when told no.
+describe("work waiting for billing", () => {
+  const clip = { jobId: "job-1", sessionId: "session-1", runId: "run-1", segmentId: "segment-1" };
+
+  beforeEach(() => {
+    db.claimSegmentForTranscription.mockResolvedValue({
+      ...clip,
+      campaignId: "campaign-1",
+      audioObjectKey: "audio/a.ogg",
+      timestamp: "2026-12-18T00:00:00.000Z",
+      userId: "user-1",
+      runWaiting: false,
+    });
+  });
+
+  it("parks a clip untranscribed, without failing it", async () => {
+    db.claimInference.mockResolvedValue(false);
+    await transcribeOne("job-1", clip);
+    expect(db.parkSegment).toHaveBeenCalledExactlyOnceWith(
+      "job-1",
+      "run-1",
+      "session-1",
+      "segment-1",
+    );
+    expect(tasks.transcribeSegment).not.toHaveBeenCalled();
+    expect(db.failSegmentTranscription).not.toHaveBeenCalled();
+  });
+
+  it("parks speaker detection", async () => {
+    db.claimInference.mockResolvedValue(false);
+    await detectSpeakersOne("job-1", {
+      jobId: "job-1",
+      sessionId: "session-1",
+      runId: "run-1",
+    } as never);
+    expect(db.parkRun).toHaveBeenCalledExactlyOnceWith("run-1", "detecting");
+    expect(speakers.detectSpeakers).not.toHaveBeenCalled();
+  });
+
+  it("parks a campaign's world chain, recap links and recap backfill", async () => {
+    db.claimInference.mockResolvedValue(false);
+    const next = { kind: "next", sessionId: "session-1" };
+    db.nextWorldStep.mockResolvedValue(next);
+    db.nextRecapLinkStep.mockResolvedValue(next);
+    db.nextBackfillStep.mockResolvedValue(next);
+    const payload = { campaignId: "campaign-1" };
+    // Going on would fail: none of these steps has anything to work with.
+    await updateCampaignWorldStep(payload);
+    await linkCampaignRecapsStep(payload);
+    await backfillCampaignStep(payload);
+    expect(db.parkCampaignWork.mock.calls).toEqual([
+      ["campaign-1", "world", "session-1"],
+      ["campaign-1", "links", "session-1"],
+      ["campaign-1", "backfill", "session-1"],
+    ]);
+    expect(db.claimInference.mock.calls.map(([, options]) => options)).toEqual([
+      { work: "world" },
+      { work: "links" },
+      {},
+    ]);
+    expect(db.startInferenceRegeneration).not.toHaveBeenCalled();
+    // The recaps already in the world are linked while the rest waits.
+    expect(db.enqueueRecapLinks.mock.calls).toEqual([[payload], [payload]]);
+  });
+
+  it("parks at the session the world or the recap links name", async () => {
+    const billing = { kind: "billing", sessionId: "session-1" };
+    db.nextWorldStep.mockResolvedValue(billing);
+    db.nextRecapLinkStep.mockResolvedValue(billing);
+    const payload = { campaignId: "campaign-1" };
+    await updateCampaignWorldStep(payload);
+    await linkCampaignRecapsStep(payload);
+    expect(db.parkCampaignWork.mock.calls).toEqual([
+      ["campaign-1", "world", "session-1"],
+      ["campaign-1", "links", "session-1"],
+    ]);
+    expect(db.enqueueRecapLinks).toHaveBeenCalledExactlyOnceWith(payload);
+    expect(db.claimInference).not.toHaveBeenCalled();
+  });
+
+  it("puts the transcript together again, before asking billing, when names changed", async () => {
+    db.useNewNames.mockResolvedValue(true);
+    const named = new Date("2026-12-20T10:00:00Z");
+    db.getProcessingRun
+      .mockResolvedValueOnce(baseRun({ status: "summarizing", namesChanged: true }))
+      .mockResolvedValueOnce(baseRun({ status: "aggregating", speakersConfirmedAt: named }))
+      .mockResolvedValue(baseRun({ status: "summarizing" }));
+    db.claimInference.mockResolvedValue(false);
+    await processRun("job-1", { runId: "run-1" });
+    expect(db.useNewNames).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(db.storeAggregatedTranscript).toHaveBeenCalledExactlyOnceWith(
+      "run-1",
+      expect.anything(),
+      named,
+    );
+    expect(db.parkRun).toHaveBeenCalledExactlyOnceWith("run-1", "summarizing");
+  });
+
+  it("stops between steps when billing lapses, and goes on from there", async () => {
+    db.claimInference.mockResolvedValueOnce(true).mockResolvedValue(false);
+    await processRun("job-1", { runId: "run-1" });
+    expect(tasks.summarize).toHaveBeenCalledOnce();
+    expect(tasks.recap).not.toHaveBeenCalled();
+    expect(db.parkRun).toHaveBeenCalledExactlyOnceWith("run-1", "recapping");
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+
+    db.claimInference.mockResolvedValue(true);
+    await processRun("job-2", { runId: "run-1" });
+    expect(tasks.summarize).toHaveBeenCalledOnce();
+    expect(state.run?.status).toBe("done");
+  });
+
+  it("parks when the check errors, spending no attempt", async () => {
+    db.claimInference.mockRejectedValue(new Error("db down"));
+    await expect(transcribeOne("job-1", clip)).resolves.toBeUndefined();
+    await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+    expect(db.parkSegment).toHaveBeenCalledOnce();
+    expect(db.parkRun).toHaveBeenCalledExactlyOnceWith("run-1", "summarizing");
+    expect(tasks.summarize).not.toHaveBeenCalled();
+  });
+
+  it("parks when the check never answers", async () => {
+    vi.useFakeTimers();
+    db.claimInference.mockReturnValue(new Promise(() => {}));
+    const parked = transcribeOne("job-1", clip);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await parked;
+    vi.useRealTimers();
+    expect(db.parkSegment).toHaveBeenCalledOnce();
+  });
+
+  it("sweeps without throwing, one sweep at a time", async () => {
+    let finish!: (released: number) => void;
+    db.releaseBillingWaits.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const first = sweepBillingWaits();
+    await sweepBillingWaits();
+    expect(db.releaseBillingWaits).toHaveBeenCalledOnce();
+    finish(1);
+    await first;
+    db.releaseBillingWaits.mockRejectedValueOnce(new Error("db down"));
+    await expect(sweepBillingWaits()).resolves.toBeUndefined();
+    await sweepBillingWaits();
+    expect(db.releaseBillingWaits).toHaveBeenCalledTimes(3);
   });
 });

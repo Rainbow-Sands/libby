@@ -8,6 +8,8 @@ import {
 
 const db = vi.hoisted(() => ({
   JOB_QUEUES: {},
+  // Not a mock, so resetting the mocks leaves billing active.
+  claimInference: async () => true,
   getProcessingRun: vi.fn(),
   failProcessingRun: vi.fn(),
   recordProcessingRunError: vi.fn(),

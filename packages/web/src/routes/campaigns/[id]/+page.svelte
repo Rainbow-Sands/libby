@@ -8,6 +8,7 @@
   import {
     STALLED_SUMMARY,
     WORLD_STALLED_SUMMARY,
+    isBillingWait,
     sessionState,
     sessionTitle,
     sessionWaitSummary,
@@ -73,7 +74,7 @@
     <p>{data.campaign.description}</p>
   {/if}
 
-  <CampaignStanding standing={data.standing} campaignId={data.campaign.id} />
+  {#if data.standing}<CampaignStanding standing={data.standing} campaignId={data.campaign.id} />{/if}
 
   {#if data.botInviteUrl}
     <section class="get-started" aria-labelledby="get-started-heading">
@@ -146,13 +147,13 @@
                   {:else if state.worldStallNotice}
                     <!-- Its world update stopped, as the session page says. -->
                     <span class="on-hold">{WORLD_STALLED_SUMMARY}</span>
-                  {:else if session.waitingFor && (state.phase === "on_hold" || state.holdNotice)}
-                    <!-- On hold for the AI settings or an AI service outage, like the session page says. -->
-                    <span class="on-hold">{sessionWaitSummary(session.waitingFor, session.status)}</span>
+                  {:else if session.waitingFor && (state.phase === "on_hold" || state.phase === "waiting" || state.holdNotice)}
+                    <!-- On hold or waiting for a subscription, like the session page says. -->
+                    <span class="on-hold" class:waiting={isBillingWait(session.waitingFor)}>{sessionWaitSummary(session.waitingFor, session.status)}</span>
                   {/if}
                 </span>
                 {#if state.phase !== "done" && state.phase !== "failed"}
-                  <span class="status">{state.label}</span>
+                  <span class="status" class:waiting={state.phase === "waiting"}>{state.label}</span>
                 {/if}
                 <span class="session-date"><LocalTime value={session.startedAt} format="date" /></span>
               </a>
@@ -369,6 +370,10 @@
     font-size: 0.88rem;
     line-height: 1.35;
     color: var(--warn);
+  }
+  .on-hold.waiting,
+  .status.waiting {
+    color: var(--ink-soft);
   }
   .failure {
     font-size: 0.88rem;

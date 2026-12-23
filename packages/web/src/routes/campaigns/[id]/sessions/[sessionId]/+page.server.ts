@@ -8,6 +8,7 @@ import {
   countFailedTranscriptions,
   countSessionWorldChanges,
   getCampaignAccess,
+  getCampaignDmState,
   getCampaignMeta,
   getFailedRegeneration,
   getLatestRunError,
@@ -38,6 +39,8 @@ import { describeSessionFailure, UNSPLIT_TRACKS_REFUSAL } from "$lib/server/sess
 import { toWorldLinkPages } from "$lib/server/world";
 import { failedWorldNote, worldRetryBlockedMessage } from "$lib/sessions";
 import { deleteSessionAndObjects } from "$lib/server/session-deletion";
+import { billingWaitLink } from "$lib/billing";
+import { campaignStanding } from "$lib/server/campaign-standing";
 import type { Actions, PageServerLoad } from "./$types";
 
 function recapExcerpt(recap: string | null): string {
@@ -140,6 +143,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       failedRegeneration: null,
       transcriptGaps: null,
       roomProgress: null,
+      billingLink: null,
       preview,
     };
   }
@@ -172,6 +176,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     worldAfterRegeneration,
     deletionPlan,
     roomProgress,
+    billingLink,
   ] = await Promise.all([
     // Everyone who can view a failed session counts its retryable clips:
     // with none, its failure reason says the audio was lost.
@@ -199,6 +204,21 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       : null,
     canDelete ? getSessionDeletionPlan(params.id, session.id) : null,
     getRoomProgress(session.id),
+    // Where to end a wait for billing, for a session that is waiting or may
+    // start to while the page is open.
+    session.waitingFor || !finished || session.regeneration
+      ? getCampaignDmState(params.id).then(
+          (state) =>
+            billingWaitLink(
+              campaignStanding(state, { userId: user.id, isMember: access.isMember }),
+              params.id,
+            ),
+          (cause: unknown) => {
+            console.error(`Could not read billing for campaign ${params.id}:`, cause);
+            return null;
+          },
+        )
+      : null,
   ]);
 
   // Why a failed session failed, in plain words for everyone who can view
@@ -239,6 +259,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
     roomProgress,
+    billingLink,
     failure,
     preview,
   };

@@ -76,7 +76,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   objects are listed in `orphaned_objects` in the same transaction. It waits
   while the session's world update is pending, or while an
   `update-campaign-world` job is queued or running and the session is a
-  finished one the world hasn't settled. `getSessionDeletionPlan` gives the
+  finished one the world hasn't settled. A session waiting for billing can be
+  deleted, since it may wait for good. `getSessionDeletionPlan` gives the
   confirmation dialog the same answer. Session numbers are positions, so later
   sessions renumber themselves.
 - `orphaned-objects.ts` — stored objects whose rows were deleted
@@ -197,6 +198,38 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   thresholds on a large install and compiling took seconds.
   `session-problems.plan.db.test.ts` seeds 50,000 sessions and checks their
   plans read the job table once at most.
+- `billing-waits.ts` — AI work waiting for a DM's billing. `claimInference`
+  is the gate before every model call: a session whose DM has access goes on,
+  one already let through (`sessions.billing_basis`) goes on until that work
+  has finished once (`SessionAiWork`: its run, first world update, first recap
+  links; a failed run doesn't end it), a finished one goes on while the trial
+  has a free slot, using none, and otherwise it takes a trial slot,
+  one claim at a time per DM (an advisory lock per DM, in user id order,
+  before the session's row). Told no, the worker parks: `parkSegment` (the
+  clip `pending` with no job id, and its run marked, in one transaction),
+  `parkRun` (`processing_runs.billing_waiting_since`) or `parkCampaignWork`
+  (`campaign_billing_waits`: the world chain, recap links or backfill).
+  Parking clears any AI hold and its give-up clock, so a later outage starts
+  a new one. `releaseBillingWaits` starts what may run, campaign work first,
+  then each campaign's oldest parked session once the one before it is
+  written and in the world; a live recording waits for no turn. The parked
+  row decides, so any number of releases start a run once. `billingChanged`
+  calls it for one DM after a subscription, credit or free access change, and
+  never throws. `wouldWaitForBilling`, and `getStoppedSessionWait` for a
+  stopped recording's Discord message, answer before anything is parked. `releaseRun` locks the run, then its clips that have no job;
+  `parkSegment` locks a clip that has one, then the run, so the two never
+  wait for each other.
+  Waiting work must not hide work that may run. A parked run holds up the
+  world only for later sessions, and only while the world needs its ledger
+  (`parkedRunHoldsWorldSql`, shared by `nextWorldStep`, `getWorldProgress` and
+  the stuck rules); `nextRecapLinkStep` passes over recaps it may not link and
+  names one to wait at once only those are left. The world is still written
+  strictly in order, so a session it needs first does hold up later ones.
+- `billing-wait-sql.ts` — the SQL for the same rules, shared with the
+  failures page and the session pages. A parked run is not stuck or stalled,
+  however old, unless billing is active, its turn has come and nothing in its
+  campaign has moved for `STUCK_PROCESSING_MS` (`billingOverdueSql`): then
+  the sweep isn't working.
 - `stuck-run-check.ts` — the one rule for when a session's active run is
   stuck (`STUCK_PROCESSING_MS`, `STUCK_RECORDING_MS`, `runActivitySql`,
   `quietActiveRunSql`, `runJobAliveSql`), and for when a recording has
@@ -415,13 +448,21 @@ and run lock order", pins each pairing that once did):
   `saveSpeakerAssignments` locks the active run it read, then the session
   `FOR NO KEY UPDATE`, each try in a savepoint: when the active run changed,
   rolling the savepoint back releases its locks before it tries again with
-  the new run.
+  the new run. When that run waits for billing past its transcript, confirming
+  sends it back to `aggregating`, so its transcript has the new names while it
+  waits. Any other run finds them itself: it keeps the
+  `speakers_confirmed_at` its transcript was made with
+  (`storeAggregatedTranscript`), and `useNewNames` sends it back once for each
+  later one, before every inference stage and before it publishes.
 - **Starting a run** (for example `startFailedTranscriptionRetry`,
   `startTranscriptRegeneration`, `startInferenceRegeneration` and
   `startSpeakerReaggregation`): lock the session `FOR UPDATE` first, and lock
   no existing run after it (the barrier on the run it just inserted is
   fine: nothing else can see that run yet). `deleteSession` locks the
-  session `FOR UPDATE` too, and only goes on when no run is active.
+  session `FOR UPDATE` too, and only goes on when no run is active, or when
+  the active run waits for billing: then it first takes the run, the session
+  and its clips `NOWAIT` (`lockWaitingSession`), so it never waits for a
+  transaction that waits for it, and refuses as busy instead.
 - **A late clip** (`markSegmentReady`): the session `FOR KEY SHARE`, then
   the active run `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
   waits for a run starting, so that run is seen, and never blocks the
@@ -613,14 +654,16 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
 - DM access (`users.ts`: `hasDmAccess` / `hasDmAccessSql`, the one rule):
   admin, `users.dm_free_access_since`, `users.dm_credit_until` in the
   future, or `subscription_status` in `DM_SUBSCRIPTION_STATUSES`. Without
-  it a DM may still run `DM_TRIAL_SESSIONS` trial sessions
-  (`trialSessionsUsedSql`: sessions in campaigns they DM that haven't
+  it Libby still processes `DM_TRIAL_SESSIONS` trial sessions
+  (`trialSessionsUsedSql`: sessions in campaigns they DM that Libby has
+  processed, `sessions.billing_basis` not null, and that haven't
   failed, plus `dm_trial_sessions_deleted`, which `deleteSession` bumps so a
-  deleted session keeps its slot). `getCampaignDmState` (`billing.ts`) says whether a campaign can
-  start sessions and, if not, why it is paused; `/start`, uploads and Ask
-  Libby check it. `campaignRefusal` is the one rule for opening a campaign,
-  and why someone may not or their campaign is paused, for the web app's pages
-  and the bot;
+  deleted session keeps its slot). `getCampaignDmState` (`billing.ts`) says whether Libby would process
+  a campaign's new session and, if not, why it would wait; only Ask Libby
+  refuses on it. Recording, uploads and linking never do, nor does creating a
+  campaign while billing is on. `campaignRefusal` is the one rule for why
+  sessions wait (and, with billing off, for who may open a campaign), for the
+  web app's pages and the bot;
   `getCampaignCreation` answers it for any Discord user, signed in or not. The subscription columns only mirror the billing provider
   (written by `applySubscriptionSnapshot`, newest fetch wins); admin grants
   and sponsored months go through `dm-access.ts`, which writes the
