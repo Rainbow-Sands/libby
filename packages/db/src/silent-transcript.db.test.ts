@@ -14,7 +14,11 @@ import {
 } from "./processing-runs.ts";
 import { getSessionDetail } from "./queries.ts";
 import { processingRuns, sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
-import { listSessionProblems, listStuckWorldUpdates } from "./session-problems.ts";
+import {
+  countOpenSessionProblems,
+  listSessionProblems,
+  listStuckWorldUpdates,
+} from "./session-problems.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { saveSpeakerAssignments, useNewNames, type SpeakerChoice } from "./speakers.ts";
 import {
@@ -48,6 +52,7 @@ import {
 import {
   getSessionWorldChanges,
   getWorldProgress,
+  getWorldUpdateRetry,
   listFailedWorldUpdates,
   markWorldUpdateSkipped,
   nextWorldStep,
@@ -430,6 +435,11 @@ describe("two jobs on one run", () => {
   });
 });
 
+const lostNotes = async () =>
+  (await listSessionProblems()).map(
+    ({ notesLost, worldOpen }) => notesLost && (worldOpen ? "open" : "too late"),
+  );
+
 describe("leaving everyone out when that rewrite fails for good", () => {
   it("retires the notes, and a voice brought back gives new ones", async () => {
     const { sessionId, campaignId, runId } = await namedRoom();
@@ -448,6 +458,63 @@ describe("leaving everyone out when that rewrite fails for good", () => {
     expect(await writeUp(back)).toBe(true);
     await setRecap(sessionId, "recap");
     expect(await currentKinds(sessionId)).toEqual(["session_ledger", "transcript"]);
+    expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId });
+  });
+
+  it("lists the lost notes when the rewrite for the voice brought back fails too", async () => {
+    const { sessionId, campaignId, runId } = await namedRoom();
+    await writeUp(runId);
+    await setRecap(sessionId, "recap");
+
+    // Everyone out: the recap has names it shouldn't, whatever its notes.
+    await failProcessingRun(await rename(sessionId, OUT), "storage is down");
+    expect(await lostNotes()).toEqual([false]);
+    const back = await rename(sessionId, NAMES);
+    expect(await listSessionProblems()).toEqual([]);
+    await aggregate(back);
+    await failProcessingRun(back, "model broke");
+    expect(await listSessionProblems()).toMatchObject([
+      { kind: "names", runId: back, error: "model broke", notesLost: true, worldOpen: true },
+    ]);
+    expect(await countOpenSessionProblems()).toBe(1);
+
+    // Saving the same names starts nothing.
+    expect(await saveSpeakerAssignments(sessionId, NAMES, true)).toEqual({
+      status: "confirmed",
+      runId: null,
+    });
+
+    // The world passes over it, and with a later session in it is too late.
+    const later = await reachesNext(campaignId, sessionId);
+    expect(await lostNotes()).toEqual(["open"]);
+    await record(campaignId, later, update([]), noRecap);
+    expect(await lostNotes()).toEqual(["too late"]);
+
+    // Run again, the entry's own action, gives it notes.
+    const again = await startInferenceRegeneration(sessionId);
+    expect(await listSessionProblems()).toEqual([]);
+    await aggregate(again);
+    expect(await writeUp(again)).toBe(true);
+    expect(await currentKinds(sessionId)).toEqual(["session_ledger", "transcript"]);
+    expect(await listSessionProblems()).toEqual([]);
+  });
+
+  it("offers no world update again while the notes are lost", async () => {
+    const { sessionId, campaignId, runId } = await namedRoom();
+    await writeUp(runId);
+    await setRecap(sessionId, "recap");
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    await failProcessingRun(await rename(sessionId, OUT), "storage is down");
+    await failProcessingRun(await rename(sessionId, NAMES), "model broke");
+    expect(await getWorldUpdateRetry(sessionId)).toBe("notes-withheld");
+    // Listed for its notes only.
+    expect(await listFailedWorldUpdates()).toEqual([]);
+    expect(await countOpenSessionProblems()).toBe(1);
+
+    const again = await startInferenceRegeneration(sessionId);
+    await aggregate(again);
+    await writeUp(again);
+    await setRecap(sessionId, "recap");
     expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId });
   });
 

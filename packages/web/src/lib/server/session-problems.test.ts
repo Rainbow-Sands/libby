@@ -31,6 +31,7 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     transcribedClips: 3,
     gaps: { lost: 0, failed: 0, seconds: 0 },
     leftOut: 0,
+    notesLost: false,
     worldOpen: false,
     handledAt: null,
     handledBy: null,
@@ -114,7 +115,7 @@ describe("toProblemView", () => {
     );
     expect(unknown.retry).toMatchObject({ action: "regenerate", label: "Run again" });
     const known = toProblemView({ ...names, error: "fetch failed" }, now);
-    expect(known.reason).toBe(`${unknown.reason} Libby couldn't reach its AI service.`);
+    expect(known.reason).toBe(`${unknown.reason} Libby couldn't reach her AI service.`);
     expect(known.fix?.href).toBe("/admin/ai");
     // Also when no clip can be transcribed any more: names don't need it.
     const lost = { ...names, failedClips: 3, error: "No clip could be transcribed" };
@@ -138,7 +139,7 @@ describe("toProblemView", () => {
     expect(names(1, true, "fetch failed")).toMatchObject({
       label: "Left-out voice in recap",
       reason:
-        "A voice was left out in Who's who after Libby wrote this recap, so it may still contain what that person said. She couldn't finish rewriting it. Libby couldn't reach its AI service. Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.",
+        "A voice was left out in Who's who after Libby wrote this recap, so it may still contain what that person said. She couldn't finish rewriting it. Libby couldn't reach her AI service. Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.",
       retry: {
         action: "regenerate",
         confirm:
@@ -157,6 +158,27 @@ describe("toProblemView", () => {
     expect(names(0, true, null).reason).toBe(
       `${old} Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.`,
     );
+  });
+
+  it("says a session's notes are gone, why, and what that means for the world", () => {
+    const lost = (worldOpen: boolean, error: string | null) =>
+      toProblemView(
+        problem({ kind: "names", sessionStatus: "done", notesLost: true, worldOpen, error }),
+        now,
+      );
+    const reason =
+      "Libby removed this session's notes when every voice was left out in Who's who. A voice is back in the game now, but she couldn't finish writing new ones.";
+    expect(lost(true, "fetch failed").reason).toBe(
+      `${reason} Libby couldn't reach her AI service. Without the notes she can't add this session to the world, and once a later session is in the world it's too late.`,
+    );
+    expect(lost(false, null)).toMatchObject({
+      reason,
+      label: "Session notes missing",
+      retry: {
+        action: "regenerate",
+        confirm: 'Write new notes for "The Drowned Bell", and rewrite its recap and title?',
+      },
+    });
   });
 
   it("says how long a stuck run has gone without progress and offers to restart it", () => {

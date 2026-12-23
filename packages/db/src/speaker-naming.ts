@@ -64,6 +64,21 @@ export function namesBehindSql(): SQL<boolean> {
     and coalesce(${published(sql`"published"."transcript_naming"`)} <> ${current}, false)))`;
 }
 
+// Whether a finished session has a recap but no notes, though a voice is in the
+// game: they were retired when everyone was left out (failProcessingRun), and
+// no run has written new ones since the voice came back.
+export function notesLostSql(): SQL<boolean> {
+  return sql<boolean>`("sessions"."source" = 'room' and "sessions"."status" = 'done'
+    and "sessions"."recap" is not null and exists (
+      select 1 from "session_speakers" "voice"
+      where "voice"."session_id" = "sessions"."id" and not "voice"."ignored"
+    ) and not exists (
+      select 1 from "session_artifacts" "notes"
+      where "notes"."session_id" = "sessions"."id" and "notes"."is_current"
+        and "notes"."kind" in ('session_ledger', 'detailed_record')
+    ))`;
+}
+
 // Whether a finished session's transcript and recap are known to have the
 // names it has now, so there is nothing to write again. Not when its notes were
 // retired because everyone was left out (failProcessingRun): a voice brought

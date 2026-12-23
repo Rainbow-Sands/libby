@@ -175,10 +175,14 @@ function problemReason(
       return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
     case "names":
       return [
-        namesReason(problem.leftOut),
+        problem.notesLost
+          ? "Libby removed this session's notes when every voice was left out in Who's who. A voice is back in the game now, but she couldn't finish writing new ones."
+          : namesReason(problem.leftOut),
         failure?.reason,
         problem.worldOpen &&
-          "Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.",
+          (problem.notesLost
+            ? "Without the notes she can't add this session to the world, and once a later session is in the world it's too late."
+            : "Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good."),
       ]
         .filter(Boolean)
         .join(" ");
@@ -237,8 +241,9 @@ function problemRetry(
     return {
       ...sessionAction("regenerate"),
       label: "Run again",
-      confirm:
-        problem.leftOut > 0
+      confirm: problem.notesLost
+        ? `Write new notes for ${session}, and rewrite its recap and title?`
+        : problem.leftOut > 0
           ? `Rewrite the recap and title of ${session} without the voices left out in Who's who?`
           : `Rewrite the recap and title of ${session} with the names in Who's who?`,
     };
@@ -314,6 +319,7 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
   return {
     key: `${problem.kind}:${problem.runId}`,
     kind: problem.kind,
+    ...(problem.notesLost ? { label: "Session notes missing" } : {}),
     ...(problem.kind === "names" && problem.leftOut > 0
       ? { label: "Left-out voice in recap" }
       : {}),
