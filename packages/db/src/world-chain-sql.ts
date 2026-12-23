@@ -11,11 +11,11 @@ import { sessions, worldUpdates } from "./schema.ts";
 // later sessions wrote from a world without them, so the current world would
 // still lack them, so this session stays out of the world for good.
 // Later updates that were skipped or failed wrote nothing and do not count.
-// The session is the one world_updates row in the outer query.
+// The session is the sessions row in the outer query.
 export const laterSessionApplied = sql`exists (
   select 1 from ${worldUpdates} later
   join ${sessions} later_session on later_session.id = later.session_id
-  where later.campaign_id = ${worldUpdates.campaignId}
+  where later.campaign_id = ${sessions.campaignId}
     and later.status = 'done'
     and later_session.started_at > ${sessions.startedAt}
 )`;

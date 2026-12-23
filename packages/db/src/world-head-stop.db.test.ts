@@ -4,9 +4,16 @@ import { db } from "./client.ts";
 import { enqueueCampaignBackfill, enqueueWorldUpdate, startJobQueue } from "./jobs.ts";
 import { listStuckWorldUpdates, markWorldHeadHandled } from "./session-problems.ts";
 import { restartStuckWorldUpdate } from "./stuck-runs.ts";
-import { DM, campaign, unstartedSession } from "./testing/world-fixtures.ts";
+import {
+  DM,
+  campaign,
+  unstartedSession,
+  noRecap,
+  record,
+  update,
+} from "./testing/world-fixtures.ts";
 import { lostWorldJobs } from "./world-stall-check.ts";
-import { getWorldProgress } from "./world-store.ts";
+import { getWorldProgress, getSessionWorldChanges, nextWorldStep } from "./world-store.ts";
 
 // The empty world's note (getWorldProgress) for a chain stopped at a session
 // with no world update, by the failures page's own rule
@@ -185,5 +192,31 @@ describe("a world chain stopped at a session with no world update", () => {
       campaignId,
     });
     expect((await getWorldProgress(campaignId)).writing?.stopped).toBeNull();
+  });
+});
+
+describe("a session finished after a later one is in the world", () => {
+  it.each([
+    ["too late for the world", true],
+    // Without notes it has no recap the page could call safe.
+    ["not called too late without notes", false],
+  ])("is %s", async (_, ledger) => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2, { ledger });
+    const setStatus = (status: "failed" | "done") =>
+      db.execute(sql`update sessions set status = ${status} where id = ${sessionId}`);
+    expect(await getSessionWorldChanges(sessionId)).toMatchObject({ tooLate: false });
+    // It fails, the world goes on without it, and a retry then finishes it.
+    await setStatus("failed");
+    const { sessionId: later } = await unstartedSession(campaignId, 1);
+    expect(await record(campaignId, later, update([]), noRecap)).toBe("recorded");
+    await setStatus("done");
+    expect(await nextWorldStep(campaignId)).toEqual({ kind: "finished" });
+    expect(await getSessionWorldChanges(sessionId)).toEqual({
+      status: null,
+      report: null,
+      pages: [],
+      tooLate: ledger,
+    });
   });
 });

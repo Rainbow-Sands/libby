@@ -347,6 +347,11 @@ export const WORLD_TOO_LATE_TEXT =
 export const WORLD_SKIPPED_TOO_LATE_TEXT =
   "Libby had no notes for this session when a later one was added to the world, so she can't add it any more. This session's recap and transcript are safe.";
 
+// The tab for a session Libby finished only after a later one was in the world,
+// such as one that failed and was run again.
+export const WORLD_FINISHED_TOO_LATE_TEXT =
+  "A later session was added to the world before Libby finished this one, so she can't add it any more. This session's recap and transcript are safe.";
+
 // Told to an admin who runs a world update again, and by its entry on the
 // failures page, once a later session is in the world.
 export const WORLD_PASSED_MESSAGE =

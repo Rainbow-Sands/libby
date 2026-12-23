@@ -1396,9 +1396,9 @@ export interface SessionWorldChanges {
   status: WorldUpdateStatus | null;
   report: WorldUpdateReport | null;
   pages: WorldPageChange[];
-  // The world doesn't have this session and never will: its update failed, or
-  // it was skipped before it had notes (a voice was brought back since), and a
-  // later session has been applied.
+  // The world doesn't have this session and never will, since a later one has
+  // been applied: its update failed, or it had no notes when it was skipped (a
+  // voice was brought back since) or passed (it was finished late).
   tooLate: boolean;
 }
 
@@ -1465,13 +1465,14 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
         status: worldUpdates.status,
         report: worldUpdates.report,
         changes: worldUpdates.changes,
-        tooLate: sql<boolean>`(${worldUpdates.status} = 'failed'
-          or (${worldUpdates.status} = 'skipped' and ${currentArtifact("session_ledger")}))
+        tooLate: sql<boolean>`(${worldUpdates.status} is not distinct from 'failed'
+          or (coalesce(${worldUpdates.status}, 'skipped') = 'skipped'
+            and ${currentArtifact("session_ledger")}))
           and ${laterSessionApplied}`,
       })
-      .from(worldUpdates)
-      .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
-      .where(eq(worldUpdates.sessionId, sessionId))
+      .from(sessions)
+      .leftJoin(worldUpdates, eq(worldUpdates.sessionId, sessions.id))
+      .where(eq(sessions.id, sessionId))
       .limit(1),
     db
       .select({
@@ -1491,7 +1492,9 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
         ),
       ),
   ]);
-  if (!update) return { status: null, report: null, pages: [], tooLate: false };
+  if (!update?.status) {
+    return { status: null, report: null, pages: [], tooLate: update?.tooLate ?? false };
+  }
 
   let changes = update.changes;
   if (!changes && update.status === "done") {

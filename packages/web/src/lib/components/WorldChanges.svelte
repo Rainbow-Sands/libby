@@ -2,6 +2,7 @@
   import type { SessionWorldChanges } from "@rainbot/db";
   import WorldAvatar from "./WorldAvatar.svelte";
   import {
+    WORLD_FINISHED_TOO_LATE_TEXT,
     WORLD_SKIPPED_TOO_LATE_TEXT,
     WORLD_STALLED_NOTE,
     WORLD_UPDATE_FAILED_TEXT,
@@ -69,6 +70,8 @@
     <p class="empty">This session hasn't changed the world.</p>
   {:else if changes.status === null && sessionFailed}
     <p class="empty">Libby couldn't finish this session, so it hasn't changed the world.</p>
+  {:else if changes.status === null && changes.tooLate}
+    <p class="empty">{WORLD_FINISHED_TOO_LATE_TEXT}</p>
   {:else if changes.status === null}
     <p class="empty">The world has not been updated from this session yet.</p>
   {:else if changes.status === "pending" && worldStalled && worldStallShown}
