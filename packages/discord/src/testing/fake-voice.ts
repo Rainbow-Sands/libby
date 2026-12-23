@@ -19,9 +19,8 @@ export interface FakeSubscription {
 // clip's 2s of silence, so "start" fires again for a speaker who is still
 // subscribed: see pause().
 export class FakeVoiceReceiver {
-  readonly speaking = new EventEmitter();
-  // Users the receiver currently counts as speaking.
-  private readonly speakingUsers = new Set<string>();
+  // `users` are those the receiver currently counts as speaking.
+  readonly speaking = Object.assign(new EventEmitter(), { users: new Map<string, number>() });
   readonly subscriptions = new Map<string, FakeSubscription>();
   // Every subscription ever made, oldest first.
   readonly history: FakeSubscription[] = [];
@@ -42,8 +41,8 @@ export class FakeVoiceReceiver {
   // Delivers packets from a user. Whether anyone records them is up to the
   // "start" listeners, as with Discord.
   speak(userId: string, ...packets: Buffer[]): void {
-    if (!this.speakingUsers.has(userId)) {
-      this.speakingUsers.add(userId);
+    if (!this.speaking.users.has(userId)) {
+      this.speaking.users.set(userId, Date.now());
       this.speaking.emit("start", userId);
     }
     const stream = this.subscriptions.get(userId)?.stream;
@@ -53,7 +52,7 @@ export class FakeVoiceReceiver {
   // A short pause (over 100ms, under the 2s that ends a clip): the speaking
   // state ends, but the user's stream stays open.
   pause(userId: string): void {
-    if (this.speakingUsers.delete(userId)) this.speaking.emit("end", userId);
+    if (this.speaking.users.delete(userId)) this.speaking.emit("end", userId);
   }
 
   // Ends the user's stream the way the AfterSilence end behavior does.
@@ -62,9 +61,9 @@ export class FakeVoiceReceiver {
     this.subscriptions.get(userId)?.stream.push(null);
   }
 
-  // Fails the user's stream, as a receiver-level error does.
+  // Fails the user's stream, as a receiver-level error does. The user still
+  // counts as speaking.
   fail(userId: string, error = new Error("receive failed")): void {
-    this.pause(userId);
     this.subscriptions.get(userId)?.stream.destroy(error);
   }
 }
@@ -120,6 +119,12 @@ export class FakeClipEncoder extends EventEmitter {
       if (this.outcome === "hang") return;
       this.exit(this.outcome === "exit" ? 0 : 1, null);
     });
+  }
+
+  // Exits with an error while still encoding, as ffmpeg does on a full disk.
+  crash(): void {
+    writeFileSync(this.outputPath, Buffer.concat(this.input));
+    this.exit(1, null);
   }
 
   kill(signal: NodeJS.Signals = "SIGTERM"): boolean {
