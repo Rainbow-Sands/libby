@@ -173,14 +173,15 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   keeps its file and sidecar for `saveUnsavedClips` to decide on.
 - Marking an upload ready enqueues its pg-boss transcription job in the same
   transaction, so the worker can transcribe while the session is still active.
-- Session shutdown first stops new activations, then finalizes all active
-  receiver/decoder/ffmpeg pipelines before closing the durable session. The
+- Session shutdown first stops new activations, takes in what every clip has
+  received and leaves voice, all at once. Then it finalizes all active
+  decoder/ffmpeg pipelines before closing the durable session. The
   close transition and transcription barrier then enqueue post-session work
   when every activation is terminal. Keep this ordering so speech in progress
   during `/stop` or auto-end is retained. Clips stop taking audio the moment
   shutdown starts (`stopListening`), before any database call. A clip still
   finalizing 30s after shutdown starts is aborted (ffmpeg is killed and what
-  it wrote is saved), so one stuck clip can't keep the bot in voice.
+  it wrote is saved), so one stuck clip can't keep the session open.
 - A clip whose encoder or receive stream fails is saved with whatever it has,
   and only discarded when it holds no usable audio. If its speaker is still
   talking, their next packet starts a new clip (`resumeSpeaker`), since
@@ -195,7 +196,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   lands in exactly one of them. The new encoder starts first; if it can't, the
   old clip goes on and the split is tried again 30s later.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
-  (about 15s). If they still fail, the bot leaves voice anyway and the
+  (about 15s). If they still fail, the
   session's row stays `recording`/`closing`; `/start` stays refused until that
   row is closed. A failed shutdown isn't cached: `unsaved-clips.ts` retries
   every one still registered (`addUnfinishedShutdown`) every 5 minutes, and so
@@ -258,7 +259,8 @@ it after the restart, so a deploy doesn't end the players' session. Clips are
 written under `RECORDINGS_DIR` (`recordings-dir.ts`), a volume in Compose, so
 one not saved before the exit is uploaded by recovery. Sessions attached during
 the shutdown are suspended too, and a `/stop` during it marks the session
-closing so recovery finishes it instead of resuming it.
+closing so recovery finishes it instead of resuming it. A session already
+being ended is waited for as well (`getEndings`).
 
 On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or

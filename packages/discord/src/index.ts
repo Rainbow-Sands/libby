@@ -4,7 +4,7 @@ import { finishStoppedNotices } from "./stop-report.ts";
 import { startUnsavedClipRetries } from "./unsaved-clips.ts";
 import { startReminderScheduler } from "./reminders.ts";
 import { startJobQueue } from "@rainbot/db";
-import { getActiveSessions } from "./recording.ts";
+import { getActiveSessions, getEndings } from "./recording.ts";
 import { createProcessShutdown } from "./session-shutdown.ts";
 import type { Client } from "discord.js";
 
@@ -22,6 +22,7 @@ let bot: Client | undefined;
 const stopping = new AbortController();
 const shutdown = createProcessShutdown({
   sessions: getActiveSessions,
+  endings: getEndings,
   disconnect: () => bot?.destroy(),
   exit: (code) => process.exit(code),
 });

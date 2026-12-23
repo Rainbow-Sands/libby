@@ -149,8 +149,13 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
 
 const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS, SPLIT_RETRY_MS } =
   await import("./session.ts");
-const { getActiveSession, getUnfinishedShutdown, removeUnfinishedShutdown, setActiveSession } =
-  await import("./recording.ts");
+const {
+  getActiveSession,
+  getEndings,
+  getUnfinishedShutdown,
+  removeUnfinishedShutdown,
+  setActiveSession,
+} = await import("./recording.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
 const { voiceLostNotice } = await import("./voice-connection.ts");
@@ -931,7 +936,7 @@ describe("a clip that goes on for minutes", () => {
 });
 
 describe("ending a session", () => {
-  it("stops listening, finishes clips, closes the session, then leaves voice and frees the guild", async () => {
+  it("stops listening, leaves voice and frees the guild, finishes clips, then closes the session", async () => {
     const { receiver, session, connection } = attach();
     receiver.speak("alice", packet("mid-sentence"));
     await settle();
@@ -942,11 +947,11 @@ describe("ending a session", () => {
     expect(events).toEqual([
       "stopped watching",
       "stopped supervising",
-      "began shutdown",
       // Speech in progress when /stop ran is kept.
+      "left voice",
+      "began shutdown",
       "clip input ended",
       "uploaded alice",
-      "left voice",
       "saved leftover clips",
       "finished shutdown",
       "removed saved clips",
@@ -975,6 +980,7 @@ describe("ending a session", () => {
 
     const ending = session.end();
     await settle();
+    expect(events).toContain("left voice");
     expect(events).not.toContain("removed saved clips");
 
     upload.resolve("refused");
@@ -983,7 +989,6 @@ describe("ending a session", () => {
     expect(events.slice(events.indexOf("uploading alice"))).toEqual([
       "uploading alice",
       "refused alice",
-      "left voice",
       "saved leftover clips",
       "finished shutdown",
       "removed saved clips",
@@ -1075,7 +1080,7 @@ describe("ending a session", () => {
     // Nothing more is recorded meanwhile.
     receiver.speak("alice", packet(" after stop"));
     await settle();
-    expect(connection.destroyCount).toBe(0);
+    expect(connection.destroyCount).toBe(1);
     await vi.advanceTimersByTimeAsync(5_000);
     await settle();
     await ending;
@@ -1119,7 +1124,7 @@ describe("ending a session", () => {
     expect(worker.registerAudioSegment).not.toHaveBeenCalled();
   });
 
-  it("aborts a clip whose encoder is stuck and saves what it wrote, so the bot still leaves voice", async () => {
+  it("aborts a clip whose encoder is stuck and saves what it wrote, long after leaving voice", async () => {
     const { receiver, session } = attach();
     receiver.speak("alice", packet("words"));
     await settle();
@@ -1127,7 +1132,10 @@ describe("ending a session", () => {
 
     const ending = session.end();
     await settle();
-    expect(events).not.toContain("left voice");
+    expect(events).toContain("left voice");
+    expect(events).not.toContain("finished shutdown");
+    // For a process shutdown, which must not cut it short.
+    expect(getEndings()).toHaveLength(1);
 
     await vi.advanceTimersByTimeAsync(30_000);
     await settle();
@@ -1136,7 +1144,8 @@ describe("ending a session", () => {
     expect(voice.encoders[0].signalCode).toBe("SIGKILL");
     expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
-    expect(events).toContain("left voice");
+    expect(events).toContain("finished shutdown");
+    expect(getEndings()).toEqual([]);
   });
 
   it("shares one shutdown between concurrent ends", async () => {
@@ -1593,10 +1602,10 @@ describe("the recording heartbeat", () => {
     expect(events).toEqual([
       "stopped watching",
       "stopped supervising",
+      "left voice",
       "began shutdown",
       "clip input ended",
       "uploaded alice",
-      "left voice",
       "saved leftover clips",
       "finished shutdown",
       "removed saved clips",
@@ -1640,7 +1649,6 @@ describe("the recording heartbeat", () => {
     expect(events.slice(events.indexOf("uploading alice"))).toEqual([
       "uploading alice",
       "alice saved",
-      "left voice",
       "saved leftover clips",
       "finished shutdown",
       "removed saved clips",

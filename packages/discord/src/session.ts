@@ -12,6 +12,7 @@ import {
   setActiveSession,
   removeUnfinishedShutdown,
   type ShutdownResult,
+  trackEnding,
 } from "./recording.ts";
 import { createSessionEnder, SessionShutdownIncompleteError } from "./session-end.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
@@ -404,7 +405,9 @@ export function attachRecordingSession(
       return "unknown";
     }
     try {
-      await ender.end();
+      const ending = ender.end();
+      trackEnding(ending);
+      await ending;
     } catch (error) {
       reportStop("unclosed");
       throw error;

@@ -208,6 +208,8 @@ describe("a pass that runs while a long clip is split", () => {
     await vi.advanceTimersByTimeAsync(SPLIT_ANYWAY_MS);
     expect(encoders).toHaveLength(2);
     receiver.speak("alice", audio);
+    // Not split again, however much time passes while the disk is slow.
+    receiver.pause("alice");
     database.down = false;
     const files = await readdir(path.join(sessionDir, "clips"));
 
