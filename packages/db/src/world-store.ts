@@ -386,6 +386,14 @@ function candidateStep(candidate: {
   return hasTranscript && !silent && !hasRecap && !regenerationFailed ? "needs-recap" : "skip";
 }
 
+async function isCurrentArtifact(tx: DatabaseTransaction, id: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ isCurrent: sessionArtifacts.isCurrent })
+    .from(sessionArtifacts)
+    .where(eq(sessionArtifacts.id, id));
+  return row?.isCurrent ?? false;
+}
+
 async function settledWorldUpdate(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
   const [row] = await tx
     .select({ status: worldUpdates.status })
@@ -850,6 +858,8 @@ export async function recordWorldUpdate(
   recap: WorldRecap,
   cast: CampaignCastMember[],
   basedOn: string | null,
+  // The notes the update was written from (nextWorldStep's ledgerArtifact).
+  ledgerId?: string,
 ): Promise<WorldUpdateOutcome> {
   return db.transaction(async (tx) => {
     await lockWorld(tx, campaignId);
@@ -861,6 +871,8 @@ export async function recordWorldUpdate(
     // Nor can a voice be left out: saving names takes the lock as well. One
     // left out since the notes were read makes them unusable.
     if (!session || session.notesWithheld) return "stale";
+    // Nor when they were rewritten without it by now.
+    if (ledgerId !== undefined && !(await isCurrentArtifact(tx, ledgerId))) return "stale";
     if (await settledWorldUpdate(tx, sessionId)) return "settled";
     if ((await worldVersion(tx, campaignId)) !== basedOn) return "stale";
     await tx

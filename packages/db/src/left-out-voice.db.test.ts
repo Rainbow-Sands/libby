@@ -457,6 +457,31 @@ describe("the world and a voice left out since the notes were written", () => {
     expect(await write()).toBe("recorded");
   });
 
+  it("writes nothing from old notes when the rewrite finished meanwhile", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    const step = await nextWorldStep(campaignId);
+    if (step.kind !== "next") throw new Error(step.kind);
+    const rewrite = (await save(sessionId, WITHOUT_MAE))!;
+    await aggregate(rewrite);
+    await writeUp(rewrite, "without Mae");
+    await setRecap(sessionId, "without Mae");
+    const write = (from: typeof step) =>
+      recordWorldUpdate(
+        campaignId,
+        sessionId,
+        update([]),
+        noRecap,
+        [],
+        from.worldVersion,
+        from.ledgerArtifact.id,
+      );
+    // The new notes are fine, but they aren't the ones this was written from.
+    expect(await write(step)).toBe("stale");
+    const again = await nextWorldStep(campaignId);
+    if (again.kind !== "next") throw new Error(again.kind);
+    expect(await write(again)).toBe("recorded");
+  });
+
   it("can't take it in while the voice is being left out", async () => {
     const { sessionId, campaignId } = await finishedRoom();
     const step = await nextWorldStep(campaignId);

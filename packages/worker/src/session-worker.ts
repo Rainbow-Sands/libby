@@ -786,12 +786,13 @@ export async function updateCampaignWorldStep(
           step.recapSections ?? { epicMoments: [], openThreads: [], newFaces: [] },
           cast,
           step.worldVersion,
+          step.ledgerArtifact.id,
         );
         if (outcome === "stale") {
           // A session was deleted and its update taken back out of the world
-          // while this one was written from it, or a voice was left out since
-          // its notes were read: start again from things as they are now,
-          // spending no attempt.
+          // while this one was written from it, or its notes were rewritten or
+          // a voice was left out since they were read: start again from things
+          // as they are now, spending no attempt.
           console.log(
             `[world] campaign ${payload.campaignId}: the world changed under ${step.sessionId}; starting it again`,
           );
