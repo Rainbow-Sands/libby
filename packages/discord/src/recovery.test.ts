@@ -163,6 +163,7 @@ function recordHere(sessionId: string) {
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
+    recordedMs: () => 0,
     suspend: async () => {},
     postTo: () => {},
   });
@@ -634,6 +635,7 @@ describe("recoverSessions", () => {
         leftVoice: Promise.resolve(),
         closed: Promise.resolve("recap" as const),
         settled: Promise.resolve(null),
+        recordedMs: () => 0,
         suspend: async () => {},
         postTo: () => {},
       });

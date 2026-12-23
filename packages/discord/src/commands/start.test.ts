@@ -302,6 +302,7 @@ describe("/start", () => {
         sessionId: args[4],
         closed: Promise.resolve("recap"),
         settled: Promise.resolve(null),
+        recordedMs: () => 0,
       } as never),
     );
     // While /start waits for billing.
@@ -319,12 +320,13 @@ describe("/start", () => {
       interaction.client,
       runId,
       "Libby is saving the audio.",
-      { onlyIfSaying: [] },
+      { durationMs: 0, onlyIfSaying: [] },
     );
     expect(report.reportOutcome).toHaveBeenCalledExactlyOnceWith(
       interaction.client,
       { runId, sessionId },
       "recap",
+      { durationMs: 0 },
     );
   });
 

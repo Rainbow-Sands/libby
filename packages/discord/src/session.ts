@@ -622,6 +622,7 @@ export function attachRecordingSession(
     leftVoice,
     closed,
     settled,
+    recordedMs: () => recordedMs,
     suspend: suspendSession,
     postTo: (postChannelId) => (notificationChannel = Promise.resolve(postChannelId)),
   });

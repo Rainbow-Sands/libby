@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { StopOutcome } from "./stop-outcome.ts";
 
 const db = vi.hoisted(() => ({ setRecordingNoticeMessage: vi.fn(async () => {}) }));
 vi.mock("@rainbot/db", () => db);
@@ -39,13 +40,14 @@ const end = vi.fn(async () => {
   return "recap" as const;
 });
 const postTo = vi.fn();
-const record = () =>
+const record = (settled: StopOutcome | null = null) =>
   setActiveSession("guild-1", {
     sessionId: "s1",
     end,
     postTo,
     closed: Promise.resolve("recap"),
-    settled: Promise.resolve(null),
+    settled: Promise.resolve(settled),
+    recordedMs: () => 3 * 60_000,
   } as never);
 
 // answers: whether Discord takes the private answer to /start. The public one
@@ -198,13 +200,28 @@ describe("postStartNotice", () => {
       expect.anything(),
       "run-1",
       "Libby is saving the audio.",
-      { onlyIfSaying: [] },
+      { durationMs: 3 * 60_000, onlyIfSaying: [] },
     );
     expect(stopReport.reportOutcome).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
       { runId: "run-1", sessionId: "s1" },
       "recap",
+      { durationMs: 3 * 60_000 },
     );
+  });
+
+  it("then says what became of it once its last uploads have ended", async () => {
+    record("silent");
+    const post = async () => {
+      setActiveSession("guild-1", null);
+      return { id: "n2" };
+    };
+    await start({ answers: true, followUp: post });
+    await wait();
+    expect(stopReport.reportOutcome.mock.calls.map((call: unknown[]) => call.slice(2))).toEqual([
+      ["recap", { durationMs: 3 * 60_000 }],
+      ["silent", { durationMs: 3 * 60_000 }],
+    ]);
   });
 
   it.each([true, false])(

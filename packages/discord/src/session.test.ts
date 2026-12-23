@@ -1651,7 +1651,7 @@ describe("ending a session", () => {
   });
 
   it("ends the session when the channel stays empty", async () => {
-    const { watch } = attach();
+    const { watch, session } = attach();
 
     watch.options.onEmpty();
     await settle();
@@ -1668,6 +1668,7 @@ describe("ending a session", () => {
       );
     }
     expect(notice.closeRecordingNotice).toHaveBeenCalledTimes(2);
+    expect(session.recordedMs()).toBe(60 * 60_000);
   });
 });
 

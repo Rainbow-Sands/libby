@@ -18,6 +18,8 @@ export interface RecordingSession {
   // Settles after closed, once uploads that were still going then have ended,
   // with what became of the session after all. Null when nothing was going.
   settled: Promise<StopOutcome | null>;
+  // How long it recorded, once it has left voice.
+  recordedMs: () => number;
   // Stops recording for a process shutdown without ending the session: the
   // active clips are finalized and uploaded, and the session stays open so
   // startup recovery resumes it.
