@@ -117,7 +117,7 @@ export const WORLD_STALLED_SUMMARY =
 export const VOICE_LOST_LABEL = "Not recording";
 export const VOICE_LOST_SUMMARY = "Libby is waiting to go on recording";
 export const VOICE_LOST_NOTE =
-  "Nothing is being recorded right now. Libby will go on once she's in the voice channel with someone from this session.";
+  "Nothing is being recorded right now. Libby will go on as soon as she can.";
 
 // When the bot has not checked in for a few minutes. It may be down, or only
 // cut off from the database and still recording, so this never says that

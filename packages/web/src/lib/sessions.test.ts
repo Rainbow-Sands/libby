@@ -500,7 +500,7 @@ describe("a recording whose bot is out of voice", () => {
     expect(sessionState(away)).toEqual({
       phase: "not_recording",
       label: "Not recording",
-      note: "Nothing is being recorded right now. Libby will go on once she's in the voice channel with someone from this session.",
+      note: "Nothing is being recorded right now. Libby will go on as soon as she can.",
       holdNotice: null,
       worldStallNotice: null,
     });
