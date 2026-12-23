@@ -73,8 +73,10 @@ test("a ledger reads with the corrected spellings, keeping the old one as heard-
     rulings: [{ ruling: "Marla Ven rolls with advantage.", at: "0:03:00" }],
     uncertainties: ["Holomere may be misheard."],
     leftOff: "Leaving Holomere.",
+    gmNotes: [{ text: "Marla Ven secretly owns Holomere.", at: "0:04:00" }],
   };
   const fixed = correctLedgerSpelling(ledger, [marla, village]);
+  expect(fixed.gmNotes).toEqual([{ text: "Marla Venn secretly owns Hollowmere.", at: "0:04:00" }]);
   // Only an entity's heard-as and the possible mishearings keep the old
   // spelling.
   expect(fixed.uncertainties).toEqual(["Holomere may be misheard."]);
@@ -110,6 +112,7 @@ test("leaves text alone that already has a right spelling containing the wrong o
       rulings: [],
       uncertainties: [],
       leftOff: "",
+      gmNotes: [],
     },
     [first],
   );

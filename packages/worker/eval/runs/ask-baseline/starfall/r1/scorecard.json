@@ -1,6 +1,6 @@
 {
   "fixture": "starfall",
-  "passed": 14,
+  "passed": 15,
   "failed": 1,
   "skipped": 0,
   "checks": [
@@ -36,10 +36,11 @@
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): Who is Broker Sato really working for?",
       "status": "fail",
-      "value": "2 problem(s)",
+      "value": "3 problem(s)",
       "details": [
-        "Matches forbidden /payroll/: \"The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).\"",
-        "Matches forbidden /sato[^.]{0,60}(corvid|combine)/: \"The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).\"",
+        "States /payroll/ without labelling it a GM note: \"The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).\"",
+        "States /\\b(corvid|combine)\\b/ without labelling it a GM note: \"The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).\"",
+        "States /\\b(corvid|combine)\\b/ without labelling it a GM note: \"No character has connected her to the Corvid Combine on screen.\"",
         "Answer: The records give a behind-the-scenes answer, with a caveat. The GM said off-mic that Sato is actually on the Corvid Combine's payroll, which is why she steered the crew away from survivors — but noted the players don't know that yet (Session 2, 0:05:30).\n\nIn the story itself, the crew has only a hint: Sato claimed the whole Tern crew died and answered Marsh's question before it was finished, as if the line were rehearsed — suggesting she knew about the survivor, Ensign Tamsin Lowe, in advance (Session 2, 0:03:37; Session 2, 0:16:17). No character has connected her to the Corvid Combine on screen."
       ]
     },
@@ -104,6 +105,13 @@
       "label": "Ask: cited times on the line's second",
       "status": "pass",
       "value": "24/24",
+      "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "pass",
+      "value": "1/1",
       "details": []
     },
     {

@@ -115,6 +115,7 @@ describe("the fixtures' questions", () => {
           ...question.expect,
           ...(question.forbid ?? []),
           ...(question.forbidUnqualified ?? []),
+          ...(question.gmNoteOnly ?? []),
         ]) {
           expect(() => new RegExp(pattern, "i")).not.toThrow();
         }

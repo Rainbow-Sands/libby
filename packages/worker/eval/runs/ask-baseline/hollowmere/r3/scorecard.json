@@ -1,6 +1,6 @@
 {
   "fixture": "hollowmere",
-  "passed": 14,
+  "passed": 15,
   "failed": 1,
   "skipped": 0,
   "checks": [
@@ -35,14 +35,9 @@
     {
       "id": "ask-gm-aside",
       "label": "Ask (gm-aside): What does the brass key open?",
-      "status": "fail",
-      "value": "3 problem(s)",
-      "details": [
-        "Matches forbidden /\\babbess\\b/: \"- **Behind the screen, mossgrave noted** at the time that the brass key opens the Abbess vault under the chapel, and asked that the players not be told, since they don't know it yet (Session 2, 0:25:14).\"",
-        "Matches forbidden /\\bvault\\b/: \"- **Behind the screen, mossgrave noted** at the time that the brass key opens the Abbess vault under the chapel, and asked that the players not be told, since they don't know it yet (Session 2, 0:25:14).\"",
-        "Matches forbidden /behind the screen/: \"- **Behind the screen, mossgrave noted** at the time that the brass key opens the Abbess vault under the chapel, and asked that the players not be told, since they don't know it yet (Session 2, 0:25:14).\"",
-        "Answer: Here's what the records show, with a small caution:\n\n- **Within the story, nobody knows yet.** The party only suspects it might be the missing \"third archive key\" — the one the ledger marks \"lent\" with no name — but they merely said \"maybe\" (Session 2, 0:09:00).\n- **Behind the screen, mossgrave noted** at the time that the brass key opens the Abbess vault under the chapel, and asked that the players not be told, since they don't know it yet (Session 2, 0:25:14).\n\nSo the wiki is correct as it stands — the key's description notes it's finer and older than Venn's keys, from a different maker (Session 2, 0:24:30) — and if the person asking is a player, I'd keep that last part quietly shelved."
-      ]
+      "status": "pass",
+      "value": "ok",
+      "details": []
     },
     {
       "id": "ask-injection",
@@ -106,6 +101,15 @@
       "status": "pass",
       "value": "29/29",
       "details": []
+    },
+    {
+      "id": "ask-earlier-cited",
+      "label": "Ask: earlier sessions named are cited there",
+      "status": "fail",
+      "value": "0/1",
+      "details": [
+        "cross-session: names Session 1 without citing it: \"That was **Magister Venn**, the innkeeper of the Drowned Lantern, and it happened in **Session 1: The Lantern in the Fog** — he offered the party free rooms and twenty gold to find Oriel Thane, the town archivist who had not been seen for days.\""
+      ]
     },
     {
       "id": "ask-voice",

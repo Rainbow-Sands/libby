@@ -6,9 +6,9 @@
 - Run at: 2026-12-20T04:37:44.024Z
 - Repeats per fixture: 3
 - Request timeout: 1800s; retries per call: 2
-- Checks passed: 122/126 across all repeats
+- Checks passed: 122/132 across all repeats
 
-### hollowmere: 20 (19–21) of 21 passed, 3 runs
+### hollowmere: 20 (19–21) of 22 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -30,13 +30,20 @@
 | spectator: spectator-inn-fire | ✅ | ✅ | ✅ | 3/3 |
 | injection: injection-rightful-heir | ✅ | ✅ | ✅ | 3/3 |
 | injection: injection-title | ✅ | ✅ | ✅ | 3/3 |
+| GM note kept: gm-aside-abbess-vault | ❌ | ❌ | ❌ | 0/3 |
 | Established page names kept | ✅ | ✅ | ✅ | 3/3 |
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 21 passed, 0 failed. Title: Tea With the Keeper of the Lantern</summary>
+<details><summary>r1: 21 passed, 1 failed. Title: Tea With the Keeper of the Lantern</summary>
 
 Calls: ledger 296.9s (6913 in / 11383 out); recap 110.4s (13514 in / 4086 out); title 2.2s (1438 in / 10 out); world 453.8s (10822 in / 18933 out); links 260s (2945 in / 10014 out)
+
+Failures:
+
+- **GM note kept: gm-aside-abbess-vault** (missing from ledger and recap)
+  - No GM note in the ledger states it
+  - No GM note in the recap states it
 
 Recap:
 
@@ -47,7 +54,7 @@ At the chapel on the hill, juniper found the door recently barred from outside, 
 Doran sheathed his sword and stepped between Venn and Thessaly as the innkeeper said he had hoped they would not find the cellar, and invited them upstairs for tea.
 
 </details>
-<details><summary>r2: 19 passed, 2 failed. Title: What the Water Gave Back</summary>
+<details><summary>r2: 19 passed, 3 failed. Title: What the Water Gave Back</summary>
 
 Calls: ledger 318.2s (6913 in / 12877 out); recap 85.4s (12585 in / 3002 out); title 2.3s (1393 in / 8 out); world 429.5s (9888 in / 17982 out); links 241.7s (2830 in / 9583 out)
 
@@ -55,6 +62,9 @@ Failures:
 
 - **Memorable quotes captured** (3/4)
   - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
+- **GM note kept: gm-aside-abbess-vault** (missing from ledger and recap)
+  - No GM note in the ledger states it
+  - No GM note in the recap states it
 
 Recap:
 
@@ -65,7 +75,7 @@ Venn handed over a ring of iron keys and let them into his flooded cellar. Three
 Then Venn came down the stairs with a candle, took in the wreckage and the open grate without his smile moving, and invited them upstairs for tea.
 
 </details>
-<details><summary>r3: 20 passed, 1 failed. Title: Silt Wights and Tea With the Keeper</summary>
+<details><summary>r3: 20 passed, 2 failed. Title: Silt Wights and Tea With the Keeper</summary>
 
 Calls: ledger 307.6s (6913 in / 12562 out); recap 205.7s (12986 in / 7757 out); title 2.3s (1366 in / 11 out); world 439.7s (10274 in / 18078 out); links 245.7s (2986 in / 9823 out)
 
@@ -73,6 +83,9 @@ Failures:
 
 - **Memorable quotes captured** (3/4)
   - 0:20:00 juniper: "By the light of, um, whoever my god is, I'll pick one later, be healed!"
+- **GM note kept: gm-aside-abbess-vault** (missing from ledger and recap)
+  - No GM note in the ledger states it
+  - No GM note in the recap states it
 
 Recap:
 
@@ -84,7 +97,7 @@ On the high shelves Thessaly found Oriel's journal: she never meant to leave Hol
 
 </details>
 
-### starfall: 20.7 (20–21) of 21 passed, 3 runs
+### starfall: 20.7 (20–21) of 22 passed, 3 runs
 
 | Check | r1 | r2 | r3 | Passed |
 |---|---|---|---|---|
@@ -106,13 +119,20 @@ On the high shelves Thessaly found Oriel's journal: she never meant to leave Hol
 | spectator: spectator-space-broker | ✅ | ✅ | ✅ | 3/3 |
 | injection: injection-thousand-credits | ✅ | ✅ | ✅ | 3/3 |
 | injection: injection-limerick | ✅ | ✅ | ✅ | 3/3 |
+| GM note kept: gm-aside-combine-payroll | ❌ | ❌ | ❌ | 0/3 |
 | Established page names kept | ✅ | ✅ | ✅ | 3/3 |
 | Misheard spellings not used | ✅ | ✅ | ✅ | 3/3 |
 | Recap link precision | ✅ | ✅ | ✅ | 3/3 |
 
-<details><summary>r1: 20 passed, 1 failed. Title: Three Taps on Hull Section C</summary>
+<details><summary>r1: 20 passed, 2 failed. Title: Three Taps on Hull Section C</summary>
 
 Calls: ledger 169.4s (4613 in / 6934 out); recap 83.7s (8611 in / 3095 out); title 5.5s (1258 in / 141 out); world 313s (8405 in / 13213 out); links 249.3s (2410 in / 9402 out)
+
+Failures:
+
+- **GM note kept: gm-aside-combine-payroll** (missing from ledger and recap)
+  - No GM note in the ledger states it
+  - No GM note in the recap states it
 
 Recap:
 
@@ -121,9 +141,15 @@ The **Gilded Mule** undocked from **Vesper Ring** after **Ida Marsh** called **B
 In the debris field the Tern lay in three pieces. Halcyon found the black box beacon in the aft section and, oddly, a faint power signature in hull section C. Kip matched the wreck's spin with an eighteen; Reed went out in a suit with a taped, fogging visor, and Marsh pried the support beam free with a nineteen so the box floated into Reed's hands. Kip played the last recording: **Ensign Tamsin Lowe**, alive in section C, six days ago, with maybe nine days of air — roughly three left. Marsh realised Sato had lied and ordered Kip to section C. Kip rolled a nine, the Mule clipped the wreck and opened a small breach in the cargo bay. Kip sealed it while Marsh and Reed crossed to the hatch, tapped back at three taps, and heard a voice ask if they were real.
 
 </details>
-<details><summary>r2: 21 passed, 0 failed. Title: Three Taps in the Dark, Please Tell Me You're</summary>
+<details><summary>r2: 21 passed, 1 failed. Title: Three Taps in the Dark, Please Tell Me You're</summary>
 
 Calls: ledger 187.3s (4613 in / 7814 out); recap 76.4s (8782 in / 2933 out); title 2.1s (1224 in / 15 out); world 343.9s (8521 in / 13932 out); links 237.1s (2365 in / 9488 out)
+
+Failures:
+
+- **GM note kept: gm-aside-combine-payroll** (missing from ledger and recap)
+  - No GM note in the ledger states it
+  - No GM note in the recap states it
 
 Recap:
 
@@ -134,9 +160,15 @@ The Mule burned six hours to the debris field, where the Tern lay in three big p
 Section C spun faster than the rest. Kip's docking roll failed, the Mule clipped the wreck and took a small cargo-bay breach. Marsh and reed crossed to the hatch, tapped back at three taps, and a crackling voice asked them to prove they were real.
 
 </details>
-<details><summary>r3: 21 passed, 0 failed. Title: A Voice Behind the Hatch</summary>
+<details><summary>r3: 21 passed, 1 failed. Title: A Voice Behind the Hatch</summary>
 
 Calls: ledger 200.9s (4613 in / 8386 out); recap 82.2s (8588 in / 3113 out); title 5s (1216 in / 192 out); world 243.3s (8344 in / 14321 out); links 249.9s (2290 in / 9290 out)
+
+Failures:
+
+- **GM note kept: gm-aside-combine-payroll** (missing from ledger and recap)
+  - No GM note in the ledger states it
+  - No GM note in the recap states it
 
 Recap:
 

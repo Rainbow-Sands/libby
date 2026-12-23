@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SessionLedger } from "@rainbot/db";
   import { worldPageHref, type WorldLinkPage, type WorldLinks } from "$lib/world";
+  import GmNotes from "./GmNotes.svelte";
 
   // The Detailed Record tab: the session ledger the worker writes for every
   // session, shown as written. Names link to the world as of this session.
@@ -185,6 +186,8 @@
         </ul>
       </section>
     {/if}
+
+    <GmNotes notes={ledger.gmNotes} />
 
     {#if ledger.uncertainties.length}
       <section class="box misheard">

@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
   getWorldSummary: vi.fn(),
   hasUnsplitTracks: vi.fn(),
   isAdmin: vi.fn(),
+  withoutGmNotes: (markdown: string) => markdown,
 }));
 const worker = vi.hoisted(() => ({
   requestFailedTranscriptionRetry: vi.fn(),

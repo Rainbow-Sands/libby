@@ -21,6 +21,32 @@ export const ENTITY_KINDS = ["character", "npc", "location", "faction", "item", 
 export const THREAD_STATUSES = ["new", "advanced", "resolved", "open"] as const;
 export const TOUCHED_THREAD_STATUSES = ["new", "advanced", "resolved"] as const;
 
+// What the GM said out of character that the characters don't know ("behind
+// the screen", "you don't know that yet"). The players heard it in the call,
+// so it is kept and shown, but only as the GM's note, never as part of the
+// story: no other field, and no world page, states it.
+const gmNotes = z
+  .array(
+    z.object({
+      text: z
+        .string()
+        .describe(
+          "The fact the GM gave, in one plain sentence, without saying it is a GM note, an aside or a secret",
+        ),
+      at,
+    }),
+  )
+  .describe(
+    "Asides the GM made out of character that the characters don't know. Empty when there were none",
+  );
+
+export type GmNote = z.infer<typeof gmNotes>[number];
+
+// How a GM note is labelled wherever people read it.
+export const GM_NOTES_HEADING = "GM's notes";
+export const GM_NOTES_LABEL =
+  "Said out of character at the table. The characters don't know this yet.";
+
 export const sessionLedgerSchema = z.object({
   events: z
     .array(
@@ -81,6 +107,7 @@ export const sessionLedgerSchema = z.object({
     .array(z.string())
     .describe("Likely mishearings, unclear attributions or disagreements worth flagging"),
   leftOff: z.string().describe("Exactly where and in what situation the party ended the session"),
+  gmNotes,
 });
 
 export type SessionLedger = z.infer<typeof sessionLedgerSchema>;
@@ -133,6 +160,7 @@ export const recapDraftSchema = z.object({
     )
     .describe("Quests and plot points this session started, advanced or resolved"),
   ...recapRest,
+  gmNotes,
 });
 
 export type RecapDraft = z.infer<typeof recapDraftSchema>;
@@ -154,6 +182,8 @@ export const recapSectionsSchema = z.object({
   ),
   moreOpenThreads: z.number().int().min(0).optional(),
   ...recapRest,
+  // Missing on recaps stored before GM notes: every reader treats that as none.
+  gmNotes: gmNotes.optional(),
 });
 
 export type RecapSections = z.infer<typeof recapSectionsSchema>;
@@ -170,7 +200,13 @@ export interface SessionRecap {
 }
 
 export function parseSessionLedger(value: unknown): SessionLedger {
-  return sessionLedgerSchema.parse(withoutAbandonedThreads(value));
+  return sessionLedgerSchema.parse(withGmNotes(withoutAbandonedThreads(value)));
+}
+
+// Ledgers written before GM notes have none.
+function withGmNotes(value: unknown): unknown {
+  if (!value || typeof value !== "object" || "gmNotes" in value) return value;
+  return { ...value, gmNotes: [] };
 }
 
 // Ledgers written while threads could be "abandoned" stay in storage as they
@@ -210,7 +246,8 @@ const THREAD_LABELS: Record<(typeof THREAD_STATUSES)[number], string> = {
 };
 
 // Plain markdown for every consumer that wants one string: link previews, the
-// title prompt, Libby's chat context, and older sessions' recap column.
+// title prompt, Libby's chat context, and older sessions' recap column. GM
+// notes come last, labelled, so withoutGmNotes can cut them off.
 export function renderRecapMarkdown(sections: RecapSections): string {
   const parts = [sections.recap.trim(), `## Where we left off\n\n${sections.leftOff.trim()}`];
 
@@ -249,6 +286,19 @@ export function renderRecapMarkdown(sections: RecapSections): string {
   if (sections.rulings.length > 0) {
     parts.push(`## Rulings\n\n${sections.rulings.map((r) => `- ${r.ruling}`).join("\n")}`);
   }
+  const notes = sections.gmNotes ?? [];
+  if (notes.length > 0) {
+    parts.push(
+      `## ${GM_NOTES_HEADING}\n\n${GM_NOTES_LABEL}\n\n${notes.map((note) => `- ${note.text}`).join("\n")}`,
+    );
+  }
 
   return parts.join("\n\n");
+}
+
+// A recap's markdown without its GM notes, for the title, which is part of
+// the story.
+export function withoutGmNotes(markdown: string): string {
+  const index = markdown.indexOf(`\n## ${GM_NOTES_HEADING}\n`);
+  return index < 0 ? markdown : markdown.slice(0, index).trimEnd();
 }

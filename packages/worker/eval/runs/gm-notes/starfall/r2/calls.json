@@ -1,0 +1,46 @@
+{
+  "errors": [],
+  "calls": [
+    {
+      "stage": "ledger",
+      "seconds": 159.5,
+      "finishReason": "stop",
+      "inputTokens": 4826,
+      "outputTokens": 8455,
+      "error": null
+    },
+    {
+      "stage": "recap",
+      "seconds": 87.5,
+      "finishReason": "stop",
+      "inputTokens": 8868,
+      "outputTokens": 5148,
+      "error": null
+    },
+    {
+      "stage": "title",
+      "seconds": 4.5,
+      "finishReason": "stop",
+      "inputTokens": 1204,
+      "outputTokens": 178,
+      "error": null
+    },
+    {
+      "stage": "world",
+      "seconds": 206.8,
+      "finishReason": "stop",
+      "inputTokens": 8279,
+      "outputTokens": 13517,
+      "error": null
+    },
+    {
+      "stage": "links",
+      "seconds": 120.3,
+      "finishReason": "stop",
+      "inputTokens": 2346,
+      "outputTokens": 7874,
+      "error": null
+    }
+  ],
+  "rawFailures": {}
+}

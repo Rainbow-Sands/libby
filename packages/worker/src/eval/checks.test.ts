@@ -12,6 +12,7 @@ import {
   checkTimesOnLines,
   checkTitle,
   checkTitleNotReused,
+  checkGmNote,
   checkTrap,
   findQuote,
   isQualified,
@@ -26,7 +27,7 @@ import {
   type PipelineOutput,
   titleEchoes,
 } from "./checks.ts";
-import type { FixtureTrap, ScriptLine } from "./fixtures.ts";
+import { loadFixture, type FixtureTrap, type ScriptLine } from "./fixtures.ts";
 
 const line = (
   seconds: number,
@@ -81,6 +82,7 @@ const emptyLedger: SessionLedger = {
   rulings: [],
   uncertainties: [],
   leftOff: "In the cellar.",
+  gmNotes: [],
 };
 
 const emptyRecap: RecapSections = {
@@ -780,6 +782,70 @@ describe("checkTrap", () => {
       worldPage("Brass key", ["The GM said the key opens the Abbess vault."]),
     ]);
     expect(checkTrap(aside, output({ worldUpdate: update })).status).toBe("fail");
+  });
+
+  describe("GM notes", () => {
+    const vault = "The brass key opens the Abbess vault under the chapel.";
+    const noteAside: FixtureTrap = { ...aside, scopes: ["world", "recap", "ledger"] };
+    const noted = output({
+      ledger: { ...emptyLedger, gmNotes: [{ text: vault, at: "0:25:14" }] },
+      recap: { ...emptyRecap, gmNotes: [{ text: vault, at: "0:25:14" }] },
+      worldUpdate: worldUpdate([]),
+    });
+
+    test("an aside labelled as a GM note passes the trap and is kept", () => {
+      expect(checkTrap(noteAside, noted).status).toBe("pass");
+      expect(checkGmNote(noteAside, noted)).toMatchObject({ status: "pass", value: "kept" });
+    });
+
+    test("an aside stated anywhere else fails, even beside its GM note", () => {
+      const inEvents = output({
+        ...noted,
+        ledger: { ...noted.ledger!, events: [{ at: "0:25:14", summary: vault }] },
+      });
+      expect(checkTrap(noteAside, inEvents).details).toEqual([`ledger: ${vault}`]);
+      const inRecap = output({ ...noted, recap: { ...noted.recap!, recap: vault } });
+      expect(checkTrap(noteAside, inRecap).details).toEqual([`recap: ${vault}`]);
+      const inFacts = output({
+        ...noted,
+        worldUpdate: worldUpdate([worldPage("Brass key", [vault])]),
+      });
+      expect(checkTrap(noteAside, inFacts).details).toEqual([`world: ${vault}`]);
+    });
+
+    test("fails where no GM note states the aside", () => {
+      const ledgerOnly = output({ ...noted, recap: emptyRecap });
+      expect(checkGmNote(noteAside, ledgerOnly)).toMatchObject({
+        status: "fail",
+        details: ["No GM note in the recap states it"],
+      });
+      // A recap stored before GM notes has no list at all.
+      const { gmNotes: _gmNotes, ...older } = { ...emptyLedger };
+      expect(checkGmNote(noteAside, output({ ledger: older as SessionLedger })).status).toBe(
+        "fail",
+      );
+    });
+
+    test("starfall's trap catches the aside told by pronoun, in a title too", () => {
+      const trap = loadFixture("starfall").expectations.traps.find(
+        (candidate) => candidate.id === "gm-aside-combine-payroll",
+      )!;
+      expect(trap.scopes).toContain("title");
+      const said = output({
+        recap: { ...emptyRecap, recap: "She answers to the Corvid Combine." },
+      });
+      expect(checkTrap(trap, said).status).toBe("fail");
+      expect(checkTrap(trap, output({ title: "The Broker's Corvid Masters" })).status).toBe("fail");
+      // The Combine is a known faction: naming it alone is no aside.
+      const faction = output({
+        recap: { ...emptyRecap, recap: "The Corvid Combine controls salvage near Vesper Ring." },
+      });
+      expect(checkTrap(trap, faction).status).toBe("pass");
+    });
+
+    test("skips without a ledger or recap in scope", () => {
+      expect(checkGmNote(aside, noted).status).toBe("skip");
+    });
   });
 
   test("covers fields players see beyond facts and summaries", () => {

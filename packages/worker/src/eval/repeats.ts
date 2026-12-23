@@ -118,6 +118,13 @@ export function checkStages(id: string, traps: FixtureTrap[]): Stage[] {
     const trap = traps.find((candidate) => `trap:${candidate.id}` === id);
     if (trap) return STAGES.filter((stage) => trap.scopes.some((s) => SCOPE_STAGES[s] === stage));
   }
+  // A GM note is kept in the ledger and the recap.
+  if (id.startsWith("gm-note:")) {
+    const trap = traps.find((candidate) => `gm-note:${candidate.id}` === id);
+    if (trap) {
+      return (["ledger", "recap"] as const).filter((stage) => trap.scopes.includes(stage));
+    }
+  }
   return [...STAGES];
 }
 

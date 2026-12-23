@@ -143,6 +143,10 @@ export interface AskQuestion {
   // Ones a sentence may match only when it attributes or denies the claim
   // ("Venn claimed…"), as the traps' qualified patterns are read.
   forbidUnqualified?: string[];
+  // Ones a sentence may match only when it labels what it says as the GM's
+  // out-of-character note ("The GM noted at the table, out of character,
+  // that…"): a GM aside, which players heard but the characters don't know.
+  gmNoteOnly?: string[];
   // A citation the answer must give: one naming this session, and, with
   // `at`, a time within `within` seconds (default 5) of one of these lines.
   cite?: { session: number; at?: string[]; within?: number };

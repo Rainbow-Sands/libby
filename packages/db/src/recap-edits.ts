@@ -49,6 +49,9 @@ export function recapTextFields(sections: RecapSections): RecapTextField[] {
   sections.rulings.forEach((ruling, i) => {
     fields.push({ field: `rulings.${i}`, label: "Ruling", text: ruling.ruling });
   });
+  (sections.gmNotes ?? []).forEach((note, i) => {
+    fields.push({ field: `gmNotes.${i}`, label: "GM's note", text: note.text });
+  });
   return fields.filter((entry) => entry.text.trim());
 }
 
@@ -96,6 +99,12 @@ export function setRecapField(sections: RecapSections, field: string, text: stri
       const ruling = sections.rulings[i];
       if (!ruling || part) return false;
       ruling.ruling = text;
+      return true;
+    }
+    case "gmNotes": {
+      const note = sections.gmNotes?.[i];
+      if (!note || part) return false;
+      note.text = text;
       return true;
     }
     default:

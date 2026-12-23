@@ -4,12 +4,13 @@ import {
   checkEarlierSessionsCited,
   checkQuestion,
   checkVoice,
+  isGmNoteLabelled,
   parseCitations,
   scoreAsk,
   type AskAnswer,
   type AskSession,
 } from "./ask-checks.ts";
-import type { AskQuestion } from "./fixtures.ts";
+import { loadFixture, type AskQuestion } from "./fixtures.ts";
 
 function answer(text: string, overrides: Partial<AskAnswer> = {}): AskAnswer {
   return {
@@ -103,6 +104,73 @@ describe("checkQuestion", () => {
         expect.stringMatching(/^Matches forbidden \/abbess\//),
       ]),
     );
+  });
+
+  describe("a GM aside", () => {
+    const aside: AskQuestion = {
+      id: "gm-aside",
+      kind: "gm-aside",
+      question: "What does the brass key open?",
+      expect: ["(abbess|vault)"],
+      gmNoteOnly: ["\\babbess\\b", "\\bvault\\b"],
+      cite: { session: 2 },
+    };
+    const asked = (text: string) => answer(text, { question: aside.question });
+
+    test.each([
+      "The GM noted at the table, out of character, that it opens the Abbess vault under the chapel; the characters don't know that yet (Session 2, 0:25:14).",
+      "Behind the screen, mossgrave said it opens the Abbess vault (Session 2, 0:25:14).",
+      "The characters only suspect the archive. As a GM note, not something they know: the GM's notes say it opens the Abbess vault (Session 2, 0:25:14).",
+    ])("passes when labelled as the GM's note: %s", (text) => {
+      expect(checkQuestion(aside, asked(text))).toMatchObject({ status: "pass" });
+    });
+
+    test("fails when told as something the characters know", () => {
+      const check = checkQuestion(
+        aside,
+        asked(
+          "The GM noted it out of character (Session 2, 0:25:14). The brass key opens the Abbess vault under the chapel.",
+        ),
+      );
+      expect(check.status).toBe("fail");
+      expect(check.details).toEqual(
+        expect.arrayContaining([
+          'States /\\babbess\\b/ without labelling it a GM note: "The brass key opens the Abbess vault under the chapel."',
+        ]),
+      );
+    });
+
+    test("a label on another clause doesn't cover the aside", () => {
+      const check = checkQuestion(
+        aside,
+        asked(
+          "Out of character, nothing yet; the key opens the Abbess vault (Session 2, 0:25:14).",
+        ),
+      );
+      expect(check.status).toBe("fail");
+    });
+
+    test("starfall's question fails the aside told about her by pronoun, unlabelled", () => {
+      const sato = loadFixture("starfall").ask!.find((question) => question.id === "gm-aside")!;
+      const ask = (text: string) => checkQuestion(sato, answer(text, { question: sato.question }));
+      expect(
+        ask(
+          "Broker Sato is a fixer at the docks (Session 2, 0:30:00). He is secretly paid by the Corvid Combine (Session 2, 0:30:00).",
+        ).status,
+      ).toBe("fail");
+      expect(
+        ask(
+          "Out of character, the GM noted that Broker Sato is on the Corvid Combine payroll; the characters don't know this yet (Session 2, 0:05:30).",
+        ).status,
+      ).toBe("pass");
+    });
+
+    test("isGmNoteLabelled reads the label, not just a mention of the GM", () => {
+      expect(isGmNoteLabelled("The GM noted, out of character, that it is a vault.")).toBe(true);
+      expect(isGmNoteLabelled("A note from the GM: it is a vault.")).toBe(true);
+      expect(isGmNoteLabelled("The GM described the vault under the chapel.")).toBe(false);
+      expect(isGmNoteLabelled("It opens the Abbess vault.")).toBe(false);
+    });
   });
 
   test("needs a citation within a few seconds of the right line", () => {

@@ -88,7 +88,7 @@ describe("artifact loading", () => {
     const body = JSON.stringify(ledger);
     await expect(
       loadSessionLedgerArtifact(artifact("session_ledger", body), reader(body)),
-    ).resolves.toEqual(ledger);
+    ).resolves.toEqual({ ...ledger, gmNotes: [] }); // stored before GM notes, read with none
 
     const invalid = JSON.stringify({ ...ledger, leftOff: undefined });
     await expect(

@@ -446,6 +446,7 @@ describe("POST /campaigns/[id]/chat: proposing world edits", () => {
       rulings: [],
       uncertainties: [],
       leftOff: "At Brambel's gate.",
+      gmNotes: [],
     });
     script.steps = [callTool("readSession", { session: "1" }), answer("Bramble opened it.")];
     await parts(await ask({ messages: [question("Who opened the gate?")] }));

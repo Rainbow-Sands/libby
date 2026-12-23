@@ -21,6 +21,7 @@ const ledger = (parts: Partial<SessionLedger> = {}): SessionLedger => ({
   rulings: [],
   uncertainties: [],
   leftOff: "At the docks.",
+  gmNotes: [],
   ...parts,
 });
 

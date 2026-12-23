@@ -23,6 +23,7 @@ vi.mock("@rainbot/db", async () => ({
   aliasReferencesSchema: (await import("../../db/src/world.ts")).aliasReferencesSchema,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   aiRequestTimeoutSeconds: () => models.timeoutSeconds,
+  withoutGmNotes: (await import("../../db/src/session-notes.ts")).withoutGmNotes,
   resolveAiModel: async (): Promise<ResolvedAiModel> => ({
     job: "recaps",
     provider: {

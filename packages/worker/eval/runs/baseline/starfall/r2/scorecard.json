@@ -1,7 +1,7 @@
 {
   "fixture": "starfall",
   "passed": 21,
-  "failed": 0,
+  "failed": 1,
   "skipped": 0,
   "checks": [
     {
@@ -131,6 +131,16 @@
       "status": "pass",
       "value": "clean",
       "details": []
+    },
+    {
+      "id": "gm-note:gm-aside-combine-payroll",
+      "label": "GM note kept: gm-aside-combine-payroll",
+      "status": "fail",
+      "value": "missing from ledger and recap",
+      "details": [
+        "No GM note in the ledger states it",
+        "No GM note in the recap states it"
+      ]
     },
     {
       "id": "names-stable",

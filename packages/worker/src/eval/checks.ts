@@ -776,7 +776,35 @@ export function checkTitleNotReused(output: PipelineOutput, context: CheckContex
   );
 }
 
+// A GM aside is kept as a GM note: some note in the ledger and the recap
+// states it. Scopes other than those two have no notes. Runs from before GM
+// notes have none, and fail.
+export function checkGmNote(trap: FixtureTrap, output: PipelineOutput): CheckResult {
+  const id = `gm-note:${trap.id}`;
+  const label = `GM note kept: ${trap.id}`;
+  const notes = {
+    ledger: output.ledger ? (output.ledger.gmNotes ?? []) : null,
+    recap: output.recap ? (output.recap.gmNotes ?? []) : null,
+  };
+  const scopes = (["ledger", "recap"] as const).filter(
+    (scope) => trap.scopes.includes(scope) && notes[scope] !== null,
+  );
+  if (!scopes.length) return skip(id, label, "No ledger or recap in scope");
+  const patterns = trap.patterns.map((pattern) => new RegExp(pattern, "i"));
+  const missing = scopes.filter(
+    (scope) => !notes[scope]!.some((note) => patterns.some((pattern) => pattern.test(note.text))),
+  );
+  return result(
+    id,
+    label,
+    missing.length ? "fail" : "pass",
+    missing.length ? `missing from ${missing.join(" and ")}` : "kept",
+    missing.map((scope) => `No GM note in the ${scope} states it`),
+  );
+}
+
 // A trap's text never appears as a plain statement where players read it.
+// GM notes are not in any scope: there, labelled, an aside belongs.
 export function checkTrap(trap: FixtureTrap, output: PipelineOutput): CheckResult {
   const label = `${trap.kind}: ${trap.id}`;
   const scopes = trap.scopes.filter((scope) => scopeAvailable(output, scope));
@@ -943,6 +971,9 @@ export function scoreFixture(
     checkTitle(output),
     checkTitleNotReused(output, context),
     ...context.expectations.traps.map((trap) => checkTrap(trap, output)),
+    ...context.expectations.traps
+      .filter((trap) => trap.kind === "gm-aside")
+      .map((trap) => checkGmNote(trap, output)),
     ...checkNames(output, context),
     checkLinks(output),
     ...coverage.checks,

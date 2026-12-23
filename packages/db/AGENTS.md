@@ -288,6 +288,12 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the
   sectioned recap, shared by the worker (structured output) and readers.
+  Both have `gmNotes`: GM asides the characters don't know ("behind the
+  screen"), which every member sees labelled as the GM's out-of-character
+  notes and which no other field, world page or title states. Ledgers and
+  recaps stored before them have none (`parseSessionLedger` fills an empty
+  list; `RecapSections.gmNotes` is optional, since `recap_sections` is read
+  as stored).
 - `backfill.ts` — picks the next session a campaign recap backfill should
   regenerate.
 - `world.ts` — the world wiki's page kinds and content shape, the zod schema
