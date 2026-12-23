@@ -76,6 +76,24 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   worker gives such clips the line the published transcript has of them
   (`getPublishedLinesToKeep`, `keepPublishedLines`), matched by clip id and put
   back under the clip's own voice, so names apply as usual; the rest are gaps.
+  A re-transcription never clears a clip's text: it stays in `transcript`
+  while the clip is pending, and only the new text replaces it. A clip that is
+  given up on then goes back to `completed` with its earlier result
+  (`hasEarlierResult`; `transcribed_at` on a pending clip marks one that heard
+  nothing), and its `error` says why: an error on a completed clip means its
+  text was kept (`countKeptTexts`, shown to site admins). A clip in which the
+  provider hears nothing keeps its text too, with `HEARD_NOTHING_MESSAGE`, until
+  every clip of the run is terminal (`settleSilentClips`): if the run got words
+  out of any clip, the provider works, and those clips lose their text as
+  silent; if not, they keep it. Only clips the run transcribed count, those with
+  a `transcription_job_id`: a run that takes over a finished clip clears it.
+  When they gave a finished session nothing new (`gotNothingNew`), the run fails
+  and its results stay; a session that never finished goes on with the text it
+  has. So a session of nothing but invented text can't be cleared by
+  transcribing it again. **Never
+  set `transcript` to null to start work on a clip**: its audio may be gone.
+  A failed session with transcribed clips and no transcript goes on from
+  aggregation (`canContinueFromClips`).
   A clip's own transcription always wins, also an empty one, and a clip that
   was discarded or deleted gets nothing back. `takeOverClipsLeftBehind` frees
   runs that wait for clips of an earlier run, at worker startup and in

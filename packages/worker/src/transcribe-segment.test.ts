@@ -280,6 +280,21 @@ test("a clip's timeout comes from its own length, and an unknown length is passe
   expect(models.clipSeconds).toBeNull();
 });
 
+test("text without segments to judge by counts, and only judged silence is dropped", async () => {
+  for (const segments of [[], null, undefined]) {
+    respond(200, JSON.stringify({ text: " real words ", segments }));
+    expect(await transcribeSegment(audioPath, ref, target)).toMatchObject({
+      text: "real words",
+      noSpeechProb: 0,
+    });
+    respond(200, JSON.stringify({ text: " ", segments }));
+    expect(await transcribeSegment(audioPath, ref, target)).toBeNull();
+  }
+  const silent = { no_speech_prob: 0.95, avg_logprob: -2 };
+  respond(200, JSON.stringify({ text: "Thank you.", segments: [silent] }));
+  expect(await transcribeSegment(audioPath, ref, target)).toBeNull();
+});
+
 test("a whisper server that takes the clip and never answers is slow after the clip's timeout", async () => {
   // Before clips had their own timeout this waited background work's half
   // hour, and the test would time out.

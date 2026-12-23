@@ -28,7 +28,7 @@
   import WorldChanges from "$lib/components/WorldChanges.svelte";
   import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
-  import { partialTranscriptNote } from "$lib/transcript-gaps";
+  import { keptTextNotes, partialTranscriptNote } from "$lib/transcript-gaps";
   import LocalTime from "$lib/components/LocalTime.svelte";
   import { formatDate, sameDay } from "$lib/dates";
   import { readerTimeZone } from "$lib/reader-time.svelte";
@@ -215,7 +215,7 @@
         // A recording of the table whose voices were never found has no clips.
         sessionStatus === "failed" && roomProgress?.turns === 0
           ? "Run this session again? Libby starts over: she listens to the whole recording, tells the voices apart and then transcribes it."
-          : "Re-transcribe every saved audio clip and regenerate the recap and title?",
+          : "Re-transcribe every saved audio clip and regenerate the recap and title? A clip Libby can't transcribe again keeps the text it has.",
       )
     ) {
       event.preventDefault();
@@ -225,7 +225,9 @@
   function confirmFailedTranscriptionRetry(event: SubmitEvent) {
     if (
       !window.confirm(
-        "Re-transcribe only the failed audio clips and regenerate the recap and title?",
+        data.failedTranscriptions === 0
+          ? "Libby has already transcribed this session. Write its recap and title from that?"
+          : "Re-transcribe only the failed audio clips and regenerate the recap and title?",
       )
     ) {
       event.preventDefault();
@@ -599,12 +601,12 @@
           {:else}
             <form
               method="POST"
-              action={data.failedTranscriptions > 0
+              action={data.failedTranscriptions > 0 || data.continueFromClips
                 ? "?/retryFailedTranscriptions"
                 : data.hasTranscript
                   ? "?/regenerate"
                   : "?/regenerateTranscript"}
-              onsubmit={data.failedTranscriptions > 0
+              onsubmit={data.failedTranscriptions > 0 || data.continueFromClips
                 ? confirmFailedTranscriptionRetry
                 : data.hasTranscript
                   ? confirmRegeneration
@@ -612,7 +614,7 @@
             >
               <button class="btn" type="submit">Run again</button>
             </form>
-            <span class="muted">Once the cause is fixed. Nothing recorded is lost.</span>
+            <span class="muted">Once the cause is fixed. What Libby has already transcribed is kept.</span>
           {/if}
         </div>
       {/if}
@@ -726,6 +728,14 @@
     {#if data.session.worldLeftOut > 0}
       <p class="partial" role="note"><WorldKeepsVoice voices={data.session.worldLeftOut} /></p>
     {/if}
+
+    <!-- Site admins only. -->
+    {#each data.keptTexts ? keptTextNotes(data.keptTexts) : [] as note, index (note)}
+      <p class="partial" role="note">
+        {#if index === 0}<strong>Earlier text kept.</strong>{/if}
+        {note}
+      </p>
+    {/each}
 
     <nav class="tabs" aria-label="Session views">
       <a

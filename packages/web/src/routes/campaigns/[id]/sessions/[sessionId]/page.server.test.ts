@@ -7,6 +7,8 @@ const db = vi.hoisted(() => ({
   getCampaignDmState: vi.fn(),
   getCampaignMeta: vi.fn(),
   canFinishWithGaps: vi.fn(),
+  canContinueFromClips: vi.fn(),
+  countKeptTexts: vi.fn(),
   getTranscriptGapSummary: vi.fn(),
   getLatestRunError: vi.fn(),
   getRoomProgress: vi.fn(),
@@ -93,6 +95,8 @@ beforeEach(() => {
   db.getRoomProgress.mockResolvedValue(null);
   db.countFailedTranscriptions.mockResolvedValue(2);
   db.canFinishWithGaps.mockResolvedValue(false);
+  db.canContinueFromClips.mockResolvedValue(false);
+  db.countKeptTexts.mockResolvedValue(0);
   db.getTranscriptGapSummary.mockResolvedValue({ clips: 0, seconds: 0, unknownLength: 0 });
   db.getLatestRunError.mockResolvedValue(
     "Processing exhausted its retry limit: No model is set for Recaps and world.",

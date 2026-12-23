@@ -41,6 +41,7 @@ function body(session: Record<string, unknown>, data: Record<string, unknown> = 
         recapLinks: [],
         canViewDetails: true,
         failedTranscriptions: 0,
+        keptTexts: null,
         failedRegeneration: null,
         transcriptGaps: null,
         roomProgress: null,
@@ -81,6 +82,28 @@ it("says that the world keeps what a voice left out since said, only while it do
   expect(plain(2)).toContain(
     "when some voices were left out in Who's who. Anything she used from them stays",
   );
+});
+
+const panel = (html: string) =>
+  html.slice(html.indexOf("Libby couldn't finish this session"), html.indexOf("is kept."));
+
+it("goes on from the transcribed clips when Run again needs no transcription", () => {
+  const failure = { reason: "It broke.", next: "Soon.", recoverable: true };
+  const failed = (data: object) =>
+    body({ status: "failed" }, { failure, canRegenerate: true, hasTranscript: false, ...data });
+  expect(panel(failed({ continueFromClips: true }))).toContain("?/retryFailedTranscriptions");
+  expect(panel(failed({ continueFromClips: false }))).toContain("?/regenerateTranscript");
+});
+
+it("tells admins when clips kept their earlier text", () => {
+  expect(body({}, { keptTexts: { failed: 2, silent: 0 } })).toContain(
+    "Libby couldn't transcribe 2 clips again",
+  );
+  expect(body({})).not.toContain("Earlier text kept");
+  const both = body({}, { keptTexts: { failed: 1, silent: 5 } });
+  expect(both).toContain("Libby couldn't transcribe 1 clip again");
+  expect(both).toContain("5 clips keep the text");
+  expect(both.split("Earlier text kept.")).toHaveLength(2);
 });
 
 it("offers no new recap for a transcript without lines", () => {
