@@ -391,7 +391,13 @@ async function hearNothing(sessionId: string, segmentIds: string[]): Promise<voi
   for (const id of segmentIds) await transcribeClip(sessionId, id, null);
 }
 
-const lines = async (runId: string) =>
+const regenerate = (sessionId: string) =>
+  startTranscriptRegeneration(
+    sessionId,
+    CLIPS.map((ref) => ({ ...ref, userId: ref.label })),
+  );
+
+const lineIds = async (runId: string) =>
   (await getTranscriptSegments(runId)).map((line) => line.segmentId);
 
 const rename = async (sessionId: string, names: SpeakerChoice[] = RENAMED) => {
@@ -812,11 +818,6 @@ describe("new names for a transcript with a gap", () => {
     const all = CLIPS.map(({ segmentId }) => segmentId);
     // The third voice is left out.
     const shown = ["turn-00001", "turn-00002"];
-    const regenerate = (sessionId: string) =>
-      startTranscriptRegeneration(
-        sessionId,
-        CLIPS.map((ref) => ({ ...ref, userId: ref.label })),
-      );
 
     it("bring them back for new names, after a regeneration", async () => {
       const { sessionId, published } = await lost(all);
@@ -826,7 +827,7 @@ describe("new names for a transcript with a gap", () => {
 
       const rerun = await rename(sessionId);
       expect(await keepLines(rerun, published)).toEqual(shown);
-      expect(await lines(rerun)).toEqual(shown);
+      expect(await lineIds(rerun)).toEqual(shown);
       expect(await getTranscriptGaps(sessionId, rerun)).toEqual([]);
       expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 2 });
     });
@@ -837,7 +838,7 @@ describe("new names for a transcript with a gap", () => {
       await hearNothing(sessionId, ["turn-00002", "turn-00003"]);
       expect((await run(retry)).status).toBe("aggregating");
       expect(await keepLines(retry, published)).toEqual(["turn-00002"]);
-      expect(await lines(retry)).toEqual(shown);
+      expect(await lineIds(retry)).toEqual(shown);
     });
 
     it("bring none back once the run got words: those clips are silent", async () => {
@@ -866,7 +867,7 @@ describe("new names for a transcript with a gap", () => {
       await hearNothing(sessionId, all);
       const rerun = await rename(sessionId);
       await keepLines(rerun, published.slice(1));
-      expect(await lines(rerun)).toEqual(["turn-00002"]);
+      expect(await lineIds(rerun)).toEqual(["turn-00002"]);
       expect(await getTranscriptGaps(sessionId, rerun)).toEqual([]);
     });
   });
