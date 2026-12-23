@@ -4,7 +4,7 @@ import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
-import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
 
 // Per-player ("tracks") uploads: one long recording per speaker, all starting
 // together, such as a Craig export. Each track is stored whole, then the
@@ -191,6 +191,7 @@ export async function completeTrackSplit(job: SplitTrackJob, clips: TrackClip[])
 export async function failTrackSplit(job: SplitTrackJob, message: string): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
+    await lockRun(tx, job.runId);
     const failed = await tx
       .update(sessionSegments)
       .set({ audioStatus: "failed", error: message, updatedAt: new Date() })

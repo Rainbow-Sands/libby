@@ -26,6 +26,7 @@ import { utcClockTimestamp } from "./clock.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
 import { newestRunFailed } from "./run-failure.ts";
+import { transcriptSilentSql } from "./silent-transcript.ts";
 import { quietPendingWorldUpdateSql, quietWorldHeadSql } from "./session-problems.ts";
 import { listEarlierRetiredNames } from "./spelling-fixes.ts";
 import type { CampaignCastMember } from "./queries.ts";
@@ -307,6 +308,7 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       // A recap backfill that failed leaves the session done without a
       // recap, and the backfill passes over it, so the world does too.
       regenerationFailed: newestRunFailed(),
+      silent: transcriptSilentSql(),
     })
     .from(sessions)
     .where(eligibleForWorld(campaignId))
@@ -333,6 +335,7 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
   const kind = candidateStep({
     hasLedger: Boolean(ledger),
     hasTranscript: artifacts.some((artifact) => artifact.kind === "transcript"),
+    silent: candidate.silent,
     hasRecap: Boolean(candidate.recapSections),
     regenerationFailed: candidate.regenerationFailed,
   });
@@ -364,20 +367,21 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
 
 // What the world chain does with its next eligible session: write it from its
 // ledger, stop until a recap backfill gives it one (a session from before
-// ledgers), or skip it. Shared by nextWorldStep and getWorldProgress; the
+// ledgers), or skip it. One whose transcript has no lines (silent) never gets
+// a ledger, so it is skipped rather than waited for; a voice brought back
+// later puts it back in the chain (publishRun). Shared by nextWorldStep and getWorldProgress; the
 // failures page's worldNeedsRecapSql says "needs-recap" in SQL by the same
 // rule, so change both together.
 function candidateStep(candidate: {
   hasLedger: boolean;
   hasTranscript: boolean;
+  silent: boolean;
   hasRecap: boolean;
   regenerationFailed: boolean;
 }): "next" | "needs-recap" | "skip" {
   if (candidate.hasLedger) return "next";
-  if (candidate.hasTranscript && !candidate.hasRecap && !candidate.regenerationFailed) {
-    return "needs-recap";
-  }
-  return "skip";
+  const { hasTranscript, silent, hasRecap, regenerationFailed } = candidate;
+  return hasTranscript && !silent && !hasRecap && !regenerationFailed ? "needs-recap" : "skip";
 }
 
 async function settledWorldUpdate(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
@@ -533,7 +537,7 @@ export async function retryWorldUpdate(sessionId: string): Promise<RetryWorldUpd
     // Under the world lock, no later session can be applied between the check
     // and the reset.
     await lockWorld(tx, current.campaignId);
-    return requeueFailedWorldUpdate(tx, sessionId, current.campaignId);
+    return requeueWorldUpdate(tx, sessionId, current.campaignId);
   });
 }
 
@@ -544,10 +548,13 @@ export async function retryWorldUpdate(sessionId: string): Promise<RetryWorldUpd
 // results for the session calls it too (completeProcessingRun), so the world
 // reads the new ledger and recap without an admin retrying by hand. The reset
 // happens once: a second call finds the update pending and changes nothing.
-export async function requeueFailedWorldUpdate(
+// Such a run also passes "skipped": the world skipped the session because it
+// had no ledger, and now it has one.
+export async function requeueWorldUpdate(
   tx: DatabaseTransaction,
   sessionId: string,
   campaignId: string,
+  from: readonly WorldUpdateStatus[] = ["failed"],
 ): Promise<RetryWorldUpdateResult> {
   const [row] = await tx
     .select({ status: worldUpdates.status, retry: worldUpdateRetry })
@@ -555,7 +562,7 @@ export async function requeueFailedWorldUpdate(
     .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
     .where(eq(worldUpdates.sessionId, sessionId))
     .for("update", { of: worldUpdates });
-  if (row?.status !== "failed") return { kind: "not-failed" };
+  if (!row || !from.includes(row.status)) return { kind: "not-failed" };
   if (row.retry !== "available") return { kind: row.retry };
   await tx
     .update(worldUpdates)
@@ -686,6 +693,7 @@ export async function getWorldProgress(campaignId: string): Promise<WorldProgres
         hasTranscript: currentArtifact("transcript"),
         hasRecap: sql<boolean>`${sessions.recapSections} is not null`,
         regenerationFailed: newestRunFailed(),
+        silent: transcriptSilentSql(),
         // The recap backfill stopped here until a subscription is active.
         backfillWaits: sql<boolean>`exists (
           select 1 from "campaign_billing_waits" "wait"

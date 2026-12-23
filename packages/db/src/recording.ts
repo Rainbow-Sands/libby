@@ -401,8 +401,7 @@ export async function markSegmentReady(
     // and never blocks the plain or no key update session writes of
     // transactions that hold the run first (failRun,
     // storeAggregatedTranscript, completeProcessingRun, stopLostRecording).
-    // Run before clip is safe against transcription completions, which lock a
-    // clip and then the run: they never work on a clip this is saving.
+    // Everything else that takes both takes the run before the clip too.
     const [owner] = await tx
       .select({ activeRunId: sessions.activeRunId })
       .from(sessions)
@@ -578,8 +577,8 @@ export async function markSegmentDiscarded(
 // ones too, and lists their audio in orphaned_objects. Returns its object keys.
 // Each clip has a transaction of its own that locks nothing else, so this can't
 // deadlock with a transaction holding several clips, nor with markSegmentReady
-// (run, then clip) or a transcription completing (clip, then run). The barrier
-// is looked at after. Safe to repeat, which finishes one that was cut short.
+// or a transcription completing (run, then clip). The barrier is looked at
+// after. Safe to repeat, which finishes one that was cut short.
 export async function removeRecordedSegments(
   sessionId: string,
   segmentIds: readonly string[],
