@@ -700,9 +700,13 @@
         <span class="live-note">{regenerationNotice.note} {@render billingAction()}</span>
       </div>
     {:else if data.failedRegeneration && sessionStatus === "done"}
+      {@const note = failedRegenerationNote(data.failedRegeneration.kind, {
+        leftOut: data.session.notesWithheld,
+        hasRecap: Boolean(data.session.recap ?? data.session.recapSections),
+      })}
       <p class="partial" role="status">
-        <strong>Not regenerated.</strong>
-        {failedRegenerationNote(data.failedRegeneration.kind, data.session.notesWithheld)}
+        <strong>{note.title}</strong>
+        {note.text}
       </p>
     {:else if data.session.recapNamesBehind && !data.session.recapLeftOut && sessionStatus === "done"}
       <p class="partial" role="status">{RECAP_NAMES_BEHIND_NOTE}</p>

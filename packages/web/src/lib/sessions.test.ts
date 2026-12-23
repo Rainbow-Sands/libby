@@ -817,16 +817,28 @@ describe("failedWorldNote", () => {
 
 describe("failedRegenerationNote", () => {
   it("says what Libby couldn't redo, that the old results stand, and how to regenerate", () => {
-    expect(failedRegenerationNote("inference")).toBe(
+    expect(failedRegenerationNote("inference").text).toBe(
       "Libby couldn't finish rewriting this session's recap and is looking into it. The recap, transcript and world changes here are the ones from before. You can regenerate it from the session menu.",
     );
     // The lines of a voice left out since are hidden from the transcript already.
-    expect(failedRegenerationNote("inference", true)).toBe(
+    expect(failedRegenerationNote("inference", { leftOut: true }).text).toBe(
       "Libby couldn't finish rewriting this session's recap and is looking into it. The recap and world changes here are the ones from before. You can regenerate it from the session menu.",
     );
-    expect(failedRegenerationNote("retranscription")).toMatch(
+    expect(failedRegenerationNote("retranscription").text).toMatch(
       /^Libby couldn't finish re-transcribing this session and is looking into it\./,
     );
+    expect(failedRegenerationNote("inference").title).toBe("Not regenerated.");
+  });
+
+  it("speaks of no earlier results without a recap", () => {
+    expect(failedRegenerationNote("inference", { hasRecap: false })).toEqual({
+      title: "No recap.",
+      text: "Libby couldn't finish writing this session's recap and is looking into it. You can run it again from the session menu.",
+    });
+    expect(failedRegenerationNote("retranscription", { hasRecap: false })).toEqual({
+      title: "Not regenerated.",
+      text: "Libby couldn't finish re-transcribing this session and is looking into it. You can run it again from the session menu.",
+    });
   });
 });
 

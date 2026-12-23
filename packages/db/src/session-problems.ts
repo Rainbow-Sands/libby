@@ -92,8 +92,8 @@ export interface SessionProblem {
   // (publishedGapSql), and their seconds, for clips whose end is known.
   gaps: { lost: number; failed: number; seconds: number };
   // For a "names" problem, how many voices are known to have been left out
-  // since the recap was written, whether its recap has the right names but its
-  // notes were lost (notesLostSql), and whether the session is kept out of the
+  // since the recap was written, whether its notes were lost (notesLostSql) and
+  // its recap holds nothing a left out voice said, and whether the session is kept out of the
   // world for either (notesHoldLeftOutSql) and can still join once rewritten.
   leftOut: number;
   notesLost: boolean;
@@ -156,7 +156,7 @@ function epochMs(column: unknown) {
 //   starts a rewrite and a run picks up later changes itself, so this is one
 //   that failed for good, or one that published the recap it had because it
 //   couldn't write it again; its newest run says why. Also when the names are
-//   right but the notes are gone (lostNotes): everyone was left out, that
+//   right but the notes are gone (notesLostSql): everyone was left out, that
 //   rewrite failed, and so did the one after a voice came back. A session without lines
 //   isn't listed when no clip of it was transcribed: no name can give it a
 //   recap, its missing clips are listed as gaps, and its old notes are put away
@@ -219,12 +219,12 @@ function problemsQuery(options: { openOnly: boolean }) {
       from ${s}
       cross join lateral (
         select ${r.id} as id, coalesce(${r.finishedAt}, ${r.updatedAt}) as at,
-          ${r.failedStep} as failed_step, ${r.status} as status
+          ${r.failedStep} as failed_step
         from ${r} where ${r.sessionId} = ${s.id}
         order by ${r.createdAt} desc limit 1
       ) latest
       where ${s.source} = 'room' and ${s.status} = 'done' and ${s.activeRunId} is null
-        and (${namesBehindSql()} or (latest.status = 'failed' and ${notesLostSql()}))
+        and (${namesBehindSql()} or ${notesLostSql()})
         and not ${withoutLinesSql()}
     )
     select p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
@@ -279,7 +279,7 @@ function problemsQuery(options: { openOnly: boolean }) {
       where ${seg.sessionId} = p.session_id
     ) clips
     cross join lateral (
-      select p.kind = 'names' and not ${namesBehindSql()} as notes_lost,
+      select p.kind = 'names' and ${notesLostSql()} and not ${notesHoldLeftOutSql()} as notes_lost,
         p.kind = 'names' and ${s.recap} is null as no_recap
     ) names
     left join ${handledSessionProblems}
