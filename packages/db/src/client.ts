@@ -66,7 +66,9 @@ export class TimeLimitedDb {
       timer = setTimeout(() => {
         if (this.open === used) this.open = null;
         void used.client.end({ timeout: 0 }).catch(() => undefined);
-        reject(new Error(`the database did not answer within ${timeoutMs}ms`));
+        const error = new Error(`the database did not answer within ${timeoutMs}ms`);
+        // So that isDatabaseUnreachable knows it for an outage.
+        reject(Object.assign(error, { code: "ETIMEDOUT" }));
       }, timeoutMs);
     });
     try {

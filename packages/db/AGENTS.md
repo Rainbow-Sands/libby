@@ -60,6 +60,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
+  `startLateClipTranscription` starts one failed-clip retry without an admin,
+  only for a session that failed because no clip had reached storage and
+  whose clips have come in since (`onlyMissedLateClips`).
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
   Who's who names, remembered voices, and re-aggregating with new names.
