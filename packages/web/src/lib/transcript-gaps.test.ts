@@ -1,5 +1,5 @@
-import { describe, expect, test } from "vitest";
-import { describeGaps, partialTranscriptNote } from "./transcript-gaps.ts";
+import { describe, expect, test, it } from "vitest";
+import { describeGaps, partialTranscriptNote, keptTextNote } from "./transcript-gaps.ts";
 
 describe("partial transcript notice", () => {
   test("says Libby couldn't transcribe the missing clips", () => {
@@ -17,4 +17,13 @@ describe("partial transcript notice", () => {
     );
     expect(describeGaps({ clips: 2, seconds: 0, unknownLength: 2 })).toBe("2 clips");
   });
+});
+
+it("tells admins how many clips kept their earlier text", () => {
+  expect(keptTextNote(1)).toBe(
+    "Libby couldn't transcribe 1 clip again, so it keeps the text from an earlier transcription. The saved audio may be gone; the worker log has its error.",
+  );
+  expect(keptTextNote(3)).toBe(
+    "Libby couldn't transcribe 3 clips again, so they keep the text from an earlier transcription. The saved audio may be gone; the worker log has their errors.",
+  );
 });
