@@ -11,6 +11,7 @@ root `AGENTS.md` for workspace-wide conventions.
 - `session.ts` — voice join, per-activation recording, workflow signalling.
 - `recording.ts` — in-memory `activeSessions` map (keyed by guildId).
 - `recovery.ts` — rejoin/resume running sessions after a restart.
+- `failed-start.ts` — closes the session of a `/start` that failed.
 - `stop-outcome.ts` / `stop-report.ts` — what became of a stopped recording, and
   saying so in its notice.
 - `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
@@ -206,7 +207,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   session's directory (`stop-mark.ts`): `{"stoppedAt": "<ISO time>"}`, or null when
   the time isn't known. The write is synchronous, so the note is there before
   anyone is told that the recording ended. `recordingHadEnded` is the one check
-  before joining voice for an earlier session, whichever note says it: recovery
+  before joining voice for an earlier session, whichever note says it (also the
+  one of a `/start` that failed, which counts for its own run only): recovery
   closes such a session whatever its row says, with the time in the note.
   `"unexplained": true` means nobody has been told why yet.
   While the disk can't read a note, Libby doesn't join; recovery tries again.
@@ -224,6 +226,27 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   does `/stop`, which tells the user when it still can't save. A retry only
   saves, it never joins voice. Startup recovery finishes what a restart cut
   short.
+- When `/start` fails after it began to open the session, `closeFailedStart`
+  closes that session by the ids `/start` made itself, since the insert may
+  have been saved though its answer was lost. It registers with
+  `addUnfinishedShutdown` like a failed shutdown, and the next `/start` in the
+  server tries it first. A session that isn't in the database is looked for
+  again for 20 minutes, as a commit can arrive late. A note in the session's
+  directory (`failed-start.json`, naming the run) makes recovery end the
+  session instead of resuming it. Of two `/start`s at the same moment, the
+  database refuses one (`RecordingAlreadyOpenError`), which wrote nothing. Once
+  Libby records, `/start` must not throw: people would be told it failed.
+- Nobody may be recorded without anyone being told (`start-notice.ts`). When
+  `/start`'s public answer can't be posted, the notice goes to the channel
+  itself, tried until Discord takes it. When that channel refuses it (a 403 or
+  404, or it can't be found), it goes to the voice channel's own chat, which
+  then also gets the session's later messages (`notification_channel_id`).
+  When both refuse, Libby records on if the person who ran `/start` got the
+  private answer, and logs that; otherwise she ends the recording, which is
+  processed like any other. After posting, she checks whether the recording
+  ended meanwhile, from the session `/start` began (reading billing can take
+  seconds, and by then it may be gone), and closes the notice. Where the notice
+  is gets saved however many tries that takes: without it no one can edit it.
 - Shutdown and recovery wait for uploads only until no clip has been saved for
   90s, and 5 minutes in all (`save-limit.ts`), so storage that hangs can't hold
   the session `closing` or keep recovery out of voice. Every clip still gets

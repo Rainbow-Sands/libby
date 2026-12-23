@@ -14,6 +14,7 @@ import {
   shuffled,
 } from "./clip-files.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
+import { forgetFailedStart, forgetUnsavedStart } from "./failed-start.ts";
 import { getActiveSessions, getUnfinishedShutdowns } from "./recording.ts";
 import { readRemovedClips } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
@@ -62,7 +63,7 @@ export async function retryUnsavedClips(root: string, signal?: AbortSignal): Pro
   for (const { guildId, sessionId } of shuffled(await listSessionDirs(root))) {
     if (pass.over) break;
     try {
-      await retrySession(guildId, sessionId, pass);
+      await retrySession(root, guildId, sessionId, pass);
     } catch (error) {
       pass.failed();
       console.error(`[clips] could not retry unsaved clips of session ${sessionId}:`, error);
@@ -95,10 +96,18 @@ async function listSessionDirs(root: string): Promise<{ guildId: string; session
   return sessions.flat();
 }
 
-async function retrySession(guildId: string, sessionId: string, pass: RetryPass): Promise<void> {
+async function retrySession(
+  recordings: string,
+  guildId: string,
+  sessionId: string,
+  pass: RetryPass,
+): Promise<void> {
   // Asked right before each session: earlier ones may have taken a while.
   const [closed] = await getClosedSessionDirs(guildId, [sessionId]);
-  if (!closed) return;
+  if (!closed) {
+    await forgetUnsavedStart(path.join(recordings, guildId, sessionId));
+    return;
+  }
   // Closed elsewhere (the failures page) while this process still holds it:
   // its own shutdown comes first.
   if (getActiveSessions().some((session) => session.sessionId === sessionId)) return;
@@ -106,6 +115,7 @@ async function retrySession(guildId: string, sessionId: string, pass: RetryPass)
   removeStopNotes(closed.sessionDir);
   await saveUnsavedClips(sessionId, null, closed.sessionDir, { skip: busyClips, pass });
   await removeSavedClips(sessionId, closed.sessionDir);
+  forgetFailedStart(closed.sessionDir);
 }
 
 // Asks the database rather than going by this pass's clips, so a session

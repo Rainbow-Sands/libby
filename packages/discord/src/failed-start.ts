@@ -1,0 +1,183 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+import { getVoiceConnection } from "@discordjs/voice";
+import { failProcessingRun, getProcessingRun, settleNoSpeechNotice } from "@rainbot/db";
+import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
+import {
+  addUnfinishedShutdown,
+  type FinishShutdown,
+  getActiveSession,
+  getUnfinishedShutdowns,
+  removeUnfinishedShutdown,
+  type ShutdownResult,
+} from "./recording.ts";
+import { createShutdownFailures } from "./shutdown-failures.ts";
+
+const FILE_NAME = "failed-start.json";
+const noteFile = (sessionDir: string) => path.join(sessionDir, FILE_NAME);
+
+// How long a session that isn't in the database may still turn up there: the
+// commit of a /start whose connection broke can arrive late.
+export const LATE_COMMIT_MS = 20 * 60_000;
+
+export interface FailedStart {
+  guildId: string;
+  sessionId: string;
+  runId: string;
+  sessionDir: string;
+}
+
+// Tells recovery after a restart not to resume the session: people were told
+// that /start didn't work. Synchronous, so it is there before they are. It
+// names the run, so it can only ever stand for this one start.
+function noteFailedStart({ sessionId, runId, sessionDir }: FailedStart): void {
+  const file = noteFile(sessionDir);
+  try {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(`${file}.tmp`, JSON.stringify({ runId }), { flush: true });
+    renameSync(`${file}.tmp`, file);
+  } catch (error) {
+    // The session is still closed while this process runs.
+    console.error(`[start] could not note that session ${sessionId} never started:`, error);
+  }
+}
+
+// Whether /start reported a problem for this session. Throws when the disk
+// fails to say.
+export function startFailed(sessionDir: string, runId: string): boolean {
+  const noted = readNote(sessionDir);
+  // A damaged note still says that this session's /start failed.
+  return noted === runId || noted === "damaged";
+}
+
+// The run whose start failed, null without a note.
+function readNote(sessionDir: string): string | "damaged" | null {
+  let json: string;
+  try {
+    json = readFileSync(noteFile(sessionDir), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    return (JSON.parse(json) as { runId?: string }).runId ?? "damaged";
+  } catch {
+    return "damaged";
+  }
+}
+
+// Clears what a failed /start left on disk when its session never reached the
+// database and the bot restarted before closeFailedStart was sure of that.
+export async function forgetUnsavedStart(sessionDir: string): Promise<void> {
+  const runId = readNote(sessionDir);
+  if (runId === null || runId === "damaged") return;
+  if (Date.now() - statSync(noteFile(sessionDir)).mtimeMs < LATE_COMMIT_MS) return;
+  if (!(await getProcessingRun(runId))) forgetFailedStart(sessionDir);
+}
+
+// Only once the session is closed. Takes the directory along when nothing else
+// is in it. Does nothing for a session without the note.
+export function forgetFailedStart(sessionDir: string): void {
+  if (!existsSync(noteFile(sessionDir))) return;
+  try {
+    rmSync(noteFile(sessionDir), { force: true });
+  } catch (error) {
+    // Harmless: a closed session is never resumed.
+    console.error(`[start] could not delete the note in ${sessionDir}:`, error);
+  }
+  for (const dir of [path.join(sessionDir, "clips"), sessionDir]) {
+    try {
+      rmdirSync(dir);
+    } catch {
+      // Not there, or it holds something.
+    }
+  }
+}
+
+// Closes the session of a /start that failed, whether or not it got as far as
+// the database, and keeps trying until that is certain: /stop, the next /start
+// and unsaved-clips.ts call it again. It goes by this start's own ids, so it
+// can't close another recording. Never rejects.
+export function closeFailedStart(start: FailedStart): void {
+  const { guildId, sessionId, runId, sessionDir } = start;
+  noteFailedStart(start);
+  // Joined, but nothing that would leave again was set up.
+  if (!getActiveSession(guildId)) {
+    try {
+      getVoiceConnection(guildId)?.destroy();
+    } catch (error) {
+      console.error(`[start] could not leave voice in ${guildId}:`, error);
+    }
+  }
+
+  const failedAt = Date.now();
+  const giveUp = createShutdownFailures();
+  const close = async (): Promise<ShutdownResult> => {
+    try {
+      // It got as far as registering itself: its own shutdown leaves voice.
+      const active = getActiveSession(guildId);
+      if (active?.sessionId === sessionId) {
+        // First of all, whatever the database does: she must not go on
+        // recording when people were told that it didn't work.
+        await active
+          .end()
+          .catch((error: unknown) =>
+            console.error(`[start] could not end session ${sessionId}:`, error),
+          );
+      }
+      if (await getProcessingRun(runId)) {
+        await beginSessionShutdown(sessionId, runId);
+        // Nobody was recorded, so "didn't hear anyone speak" would only confuse.
+        await settleNoSpeechNotice(sessionId);
+        await finishSessionShutdown(sessionId, runId);
+        console.log(`[start] closed session ${sessionId}, which never started`);
+      } else if (Date.now() - failedAt < LATE_COMMIT_MS) {
+        return { outcome: "nothing-open" };
+      }
+    } catch (error) {
+      try {
+        if (!giveUp(error)) throw error;
+        await failProcessingRun(runId, `Session never started, and could not be closed: ${error}`);
+        console.error(`[start] gave up on closing session ${sessionId} and marked it failed`);
+      } catch {
+        console.error(`[start] could not close session ${sessionId} yet, trying later:`, error);
+        return { outcome: "unlisted" };
+      }
+    }
+    for (const other of getUnfinishedShutdowns(guildId)) {
+      // The session's own shutdown can't finish when only part of it was set up.
+      if (other === finish || other.sessionId === sessionId) {
+        removeUnfinishedShutdown(guildId, other);
+      }
+    }
+    forgetFailedStart(sessionDir);
+    return { outcome: "nothing-open" };
+  };
+
+  // Callers may overlap.
+  let closing: Promise<ShutdownResult> | null = null;
+  const finish: FinishShutdown = () => (closing ??= close().finally(() => (closing = null)));
+  finish.unsure = true;
+  finish.failedStart = true;
+  addUnfinishedShutdown(guildId, finish);
+  void finish();
+}
+
+// Before a new /start, so that an earlier one that failed isn't in its way.
+// Rejects while it still is.
+export async function finishFailedStarts(guildId: string): Promise<void> {
+  const failed = getUnfinishedShutdowns(guildId).filter((finish) => finish.failedStart);
+  const results = await Promise.all(failed.map((finish) => finish()));
+  if (results.some(({ outcome }) => outcome === "unlisted")) {
+    throw new Error(`An earlier /start in ${guildId} that failed could not be closed yet`);
+  }
+}

@@ -259,6 +259,7 @@ export {
   registerLateSegments,
   type LateRegistration,
   registerRecordingSegment,
+  RecordingAlreadyOpenError,
   SessionNotRecordingError,
   type AudioSegmentRef,
   type SegmentReadyResult,

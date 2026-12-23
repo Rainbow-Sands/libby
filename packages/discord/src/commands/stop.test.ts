@@ -508,6 +508,23 @@ describe("/stop", () => {
     });
   });
 
+  it("doesn't say nothing records while recovery may still resume a recording", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    const finish = vi.fn(async () => ({ outcome: "nothing-open" }));
+    recording.getUnfinishedShutdown.mockReturnValue(Object.assign(finish, { unsure: true }));
+    beginRecovery(recoveringBot());
+    try {
+      const interaction = fakeInteraction();
+      await stop.handler(interaction as unknown as StopInteraction);
+
+      expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^Libby isn't recording right now\. She can't check yet/),
+      );
+    } finally {
+      endRecovery("guild-1");
+    }
+  });
+
   it("is remembered while recovery may still resume a recording", async () => {
     recording.getActiveSession.mockReturnValue(null);
     beginRecovery(recoveringBot());

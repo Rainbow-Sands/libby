@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { startFailed } from "./failed-start.ts";
 import { getActiveSessions, wasStartedHere } from "./recording.ts";
 import { readRemovedClips, writeNote } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
@@ -21,6 +22,11 @@ const ASKED = "stop-asked.json";
 export interface StopMark {
   stoppedAt: Date | null;
   unexplained: boolean;
+}
+
+export interface EndedRecording extends StopMark {
+  // /start reported a problem for it, so as far as anyone knows it never began.
+  startFailed: boolean;
 }
 
 // Works without a session being recorded. The first mark stays: a recording
@@ -45,13 +51,20 @@ export function markStopped(
 
 // The one check before Libby joins voice again for a session: what a note on
 // disk says about its end, or null when it hasn't ended. A damaged mark still
-// counts, and so does the note about strangers' clips, which are only removed
-// once the recording has ended. Throws when the disk fails to say, which may
-// pass: don't join voice until it answers.
-export function recordingHadEnded(sessionDir: string): StopMark | null {
+// counts, and so do the note about strangers' clips, which are only removed
+// once the recording has ended, and the note of a /start that failed, for its
+// own run. Throws when the disk fails to say, which may pass: don't join voice
+// until it answers.
+export function recordingHadEnded(sessionDir: string, runId: string): EndedRecording | null {
+  // Nobody needs to be told why it ended: they know that /start didn't work.
+  if (startFailed(sessionDir, runId)) {
+    return { stoppedAt: null, unexplained: false, startFailed: true };
+  }
   const mark = readStopMark(sessionDir);
-  if (mark) return mark;
-  return readRemovedClips(sessionDir) ? { stoppedAt: null, unexplained: false } : null;
+  if (mark) return { ...mark, startFailed: false };
+  return readRemovedClips(sessionDir)
+    ? { stoppedAt: null, unexplained: false, startFailed: false }
+    : null;
 }
 
 export function readStopMark(sessionDir: string): StopMark | null {

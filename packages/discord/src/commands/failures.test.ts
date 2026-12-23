@@ -17,17 +17,14 @@ const db = vi.hoisted(() => ({
   getCampaignDmState: vi.fn(),
   getUnlinkedCampaignsForDm: vi.fn(),
   hasOpenRecordingForGuild: vi.fn(),
+  RecordingAlreadyOpenError: class extends Error {},
   linkCampaignToGuild: vi.fn(),
   setCampaignReminderChannel: vi.fn(),
   skipCampaignRecapper: vi.fn(),
 }));
-const worker = vi.hoisted(() => ({
-  startRecordingSession: vi.fn(),
-  beginSessionShutdown: vi.fn(),
-  finishSessionShutdown: vi.fn(),
-}));
+const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
-const fsPromises = vi.hoisted(() => ({ rm: vi.fn() }));
+const failedStart = vi.hoisted(() => ({ closeFailedStart: vi.fn(), finishFailedStarts: vi.fn() }));
 
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...db,
@@ -37,7 +34,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("../session.ts", () => session);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
-vi.mock("node:fs/promises", () => fsPromises);
+vi.mock("../failed-start.ts", () => failedStart);
 
 const { runCommand } = await import("../interaction-errors.ts");
 const { addPlayer } = await import("./add-player.ts");
@@ -107,7 +104,6 @@ beforeEach(() => {
   // The DM is paid up; pauses and the trial are covered in start.test.ts.
   db.getCampaignDmState.mockResolvedValue({ canRun: true, onTrial: false });
   worker.startRecordingSession.mockResolvedValue("run-1");
-  fsPromises.rm.mockResolvedValue(undefined);
 });
 
 describe("a failed database write", () => {
@@ -212,20 +208,19 @@ describe("a failed database call before the reply", () => {
 });
 
 describe("/start when joining voice fails", () => {
-  it("still removes the session folder and reports the join failure when closing the session fails", async () => {
+  it("reports the join failure and hands the session over to be closed", async () => {
     const joinFailure = new Error("could not join");
     session.attachRecordingSession.mockImplementation(() => {
       throw joinFailure;
     });
-    worker.beginSessionShutdown.mockRejectedValue(new Error("db down"));
-    const interaction = fakeInteraction("start");
+    await expect(start.handler(fakeInteraction("start") as never)).rejects.toBe(joinFailure);
 
-    await expect(start.handler(interaction as never)).rejects.toBe(joinFailure);
-
-    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
-    expect(fsPromises.rm).toHaveBeenCalledWith(expect.stringContaining(`guild-1`), {
-      recursive: true,
-      force: true,
+    const { id, runId } = worker.startRecordingSession.mock.calls[0][0];
+    expect(failedStart.closeFailedStart).toHaveBeenCalledExactlyOnceWith({
+      guildId: "guild-1",
+      sessionId: id,
+      runId,
+      sessionDir: expect.stringContaining(id),
     });
 
     // Through the router the caller gets the fallback in the deferred reply.
@@ -243,7 +238,7 @@ describe("/start validation", () => {
     await start.handler(interaction as never);
 
     expect(interaction.editReply).toHaveBeenCalledWith(
-      "A recording is already in progress. Use `/stop` to stop it first.",
+      "A recording has already started in this server. To record something else, use `/stop` first.",
     );
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });

@@ -7,6 +7,7 @@ import {
   getClosedSessionDirs,
   getRecoverableSessionsForGuild,
   isDatabaseUnreachable,
+  settleNoSpeechNotice,
   type RecoverableSession,
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
@@ -37,6 +38,7 @@ import {
   saveUnsavedClips,
   uploadsLeft,
 } from "./clip-files.ts";
+import { forgetFailedStart } from "./failed-start.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
 import { recordingsDir } from "./recordings-dir.ts";
@@ -147,9 +149,13 @@ async function closeRecoveredSession(
   session: RecoverableSession,
 ): Promise<StopOutcome> {
   const { id: sessionId, runId, status, sessionDir } = session;
-  const stoppedAt = ifReadable(() => recordingHadEnded(sessionDir))?.stoppedAt ?? undefined;
+  const ended = ifReadable(() => recordingHadEnded(sessionDir, runId));
+  const stoppedAt = ended?.stoppedAt ?? undefined;
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
   const doubtful = await finishRemovingClips(sessionId, sessionDir);
+  // Nobody was recorded, so "didn't hear anyone speak" would only confuse.
+  const neverStarted = ended?.startFailed;
+  if (neverStarted) await settleNoSpeechNotice(sessionId);
   try {
     await finishSessionShutdown(sessionId, runId, stoppedAt);
     removeStopNotes(sessionDir);
@@ -160,6 +166,7 @@ async function closeRecoveredSession(
       console.error(`[recovery] could not clear the clips of session ${sessionId}:`, error),
     );
   }
+  if (neverStarted) forgetFailedStart(sessionDir);
   // Nothing has recorded since the crash. When it stopped is known only if
   // someone stopped it before.
   const durationMs = stoppedAt && stoppedAt.getTime() - session.startedAt.getTime();
@@ -210,7 +217,7 @@ async function recoverSession(
   }
   // Never recorded again, whatever its row says. Tried again later when the disk
   // can't say.
-  const ended = recordingHadEnded(session.sessionDir);
+  const ended = recordingHadEnded(session.sessionDir, session.runId);
   if (ended) {
     state.stopAsked ||= !ended.unexplained;
     console.log(`[recovery] the recording of session ${session.id} had ended, closing it`);
@@ -312,7 +319,8 @@ function closeLater(
     let outcome: StopOutcome;
     try {
       ifReadable(() => rememberAskers(session, state));
-      state.stopAsked ||= ifReadable(() => recordingHadEnded(sessionDir))?.unexplained === false;
+      state.stopAsked ||=
+        ifReadable(() => recordingHadEnded(sessionDir, runId))?.unexplained === false;
       markEnded(session, state);
       await saveUnsavedClips(id, runId, sessionDir, { skip: busyClips });
       outcome = await closeRecoveredSession(bot, { ...session, status: "recording" });
@@ -473,6 +481,7 @@ async function clearClosedSessionClips(
       removeStopNotes(session.sessionDir);
       await saveUnsavedClips(session.id, null, session.sessionDir);
       await removeSavedClips(session.id, session.sessionDir);
+      forgetFailedStart(session.sessionDir);
     } catch (error) {
       console.error(`[recovery] could not clear clips of closed session ${session.id}:`, error);
     }

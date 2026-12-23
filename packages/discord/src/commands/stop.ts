@@ -139,7 +139,9 @@ export const stop = {
           await announce(interaction, await closedMessage(result.outcome, result.sessionId));
         } else {
           await interaction.editReply(
-            result.outcome === "unlisted" ? UNKNOWN_RECORDING_REPLY : NOTHING_RECORDING_REPLY,
+            recovering || result.outcome === "unlisted"
+              ? UNKNOWN_RECORDING_REPLY
+              : NOTHING_RECORDING_REPLY,
           );
         }
       });

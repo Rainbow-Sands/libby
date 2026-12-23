@@ -16,7 +16,7 @@ import {
   getActiveSession,
   setActiveSession,
   removeUnfinishedShutdown,
-  type ShutdownResult,
+  type FinishShutdown,
   trackEnding,
 } from "./recording.ts";
 import { createSessionEnder, SessionShutdownIncompleteError } from "./session-end.ts";
@@ -535,7 +535,7 @@ export function attachRecordingSession(
   };
   // One of its own errors must not keep it open, and /start refused, for ever.
   const giveUp = createShutdownFailures();
-  const finishEnding = async (): Promise<ShutdownResult> => {
+  const finishEnding: FinishShutdown = async () => {
     try {
       return { outcome: await endSession(), sessionId };
     } catch (error) {
@@ -556,6 +556,8 @@ export function attachRecordingSession(
       return { outcome: "failed", sessionId };
     }
   };
+
+  finishEnding.sessionId = sessionId;
 
   // For a process shutdown (a deploy or container restart): save the clips in
   // progress but leave the session open, so startup recovery rejoins voice and
@@ -610,6 +612,7 @@ export function attachRecordingSession(
     },
   });
 
+  let notificationChannel: Promise<string | null> | null = null;
   setActiveSession(guildId, {
     sessionId,
     campaignId,
@@ -619,7 +622,9 @@ export function attachRecordingSession(
     leftVoice,
     closed,
     settled,
+    recordedMs: () => recordedMs,
     suspend: suspendSession,
+    postTo: (postChannelId) => (notificationChannel = Promise.resolve(postChannelId)),
   });
 
   // Bots (music bots and the like) are not players. A member missing from
@@ -850,7 +855,6 @@ export function attachRecordingSession(
   // Posts to the channel /start was run in, if the session has one.
   // Looked up once, at the start, so that a message about an outage doesn't
   // wait for a database the same outage took away.
-  let notificationChannel: Promise<string | null> | null = null;
   const findNotificationChannel = () => {
     notificationChannel ??= getProcessingRun(runId).then(
       (run) => run?.notificationChannelId ?? null,

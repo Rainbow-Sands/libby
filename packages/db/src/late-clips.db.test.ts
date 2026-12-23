@@ -8,6 +8,7 @@ import {
   LOST_CLIP_MESSAGE,
   finishClosingSession,
   getRecentlyStoppedRecordings,
+  getRecordingNotice,
   setRecordingNoticeMessage,
   markSegmentAudioFailed,
   markSegmentReady,
@@ -387,6 +388,22 @@ describe("the failure notice of a recording whose clips were missing", () => {
     await giveUp(recording, runId!);
     expect((await run(runId!)).notificationStatus).toBeNull();
     expect(await noticeJobs(runId!)).toHaveLength(0);
+  });
+});
+
+describe("setRecordingNoticeMessage", () => {
+  it("takes the session's messages along when the notice is in another channel", async () => {
+    const { runId } = await startRecording({ notificationChannelId: "text-1" });
+    await setRecordingNoticeMessage(runId, "notice-1");
+    expect(await getRecordingNotice(runId)).toMatchObject({
+      channelId: "text-1",
+      messageId: "notice-1",
+    });
+    await setRecordingNoticeMessage(runId, "notice-2", "voice-1");
+    expect(await getRecordingNotice(runId)).toMatchObject({
+      channelId: "voice-1",
+      messageId: "notice-2",
+    });
   });
 });
 

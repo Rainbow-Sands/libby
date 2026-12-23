@@ -31,6 +31,7 @@ const db = vi.hoisted(() => ({
   getProcessingRun: vi.fn(),
   getStoppedSessionWait: vi.fn(async () => null),
   isRecordingOpen: vi.fn(),
+  setRecordingNoticeMessage: vi.fn(async () => {}),
   recordRecordingHeartbeat: vi.fn(),
   getSessionsMissingOnlyLateClips: vi.fn(async () => []),
   SessionNotRecordingError: class SessionNotRecordingError extends Error {},
@@ -177,6 +178,7 @@ const {
   removeUnfinishedShutdown,
   setActiveSession,
 } = await import("./recording.ts");
+const { postStartNotice } = await import("./start-notice.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { readStopMark } = await import("./stop-mark.ts");
@@ -1377,6 +1379,45 @@ describe("ending a session", () => {
     expect(stopOutcome.outcomeTold).toHaveBeenCalledExactlyOnceWith(SESSION, "recap");
   });
 
+  // /start reads billing between the two.
+  it.each(["a stop", "losing voice"])(
+    "closes a notice posted only after %s ended the recording",
+    async (how) => {
+      const { session, supervisor, client } = attach();
+      if (how === "a stop") await session.end();
+      else supervisor.onLost(REMOVED_REASON);
+      await session.closed;
+      await settle();
+      // Those found no notice to edit.
+      notice.closeRecordingNotice.mockClear();
+      await postStartNotice(
+        {
+          commandName: "start",
+          client,
+          editReply: async () => {},
+          followUp: async () => ({ id: "notice-1" }),
+          deleteReply: async () => {},
+        },
+        {} as never,
+        {
+          guildId: GUILD,
+          sessionId: SESSION,
+          runId: RUN,
+          channelId: "text-1",
+          voiceChannelId: "voice-1",
+          session,
+        },
+      );
+      await settle();
+      expect(db.setRecordingNoticeMessage).toHaveBeenCalledExactlyOnceWith(
+        RUN,
+        "notice-1",
+        undefined,
+      );
+      expect(noticeNotes()).toEqual([SAVING, RECAP]);
+    },
+  );
+
   it("does the same for an empty channel that nobody was checked in", async () => {
     const { session, supervisor, watch } = attach();
     supervisor.mayRecord.mockReturnValue(false);
@@ -1589,6 +1630,16 @@ describe("ending a session", () => {
     expect(sent).toEqual([voiceLostNotice("kicked")]);
   });
 
+  it("posts in the channel it is told to use instead", async () => {
+    const { watch, client } = attach();
+    await settle();
+    getActiveSession(GUILD)!.postTo("voice-1");
+    watch.options.onGraceStart!(120_000);
+    await settle();
+    expect(client.channels.fetch).toHaveBeenLastCalledWith("voice-1");
+    expect(sent).toHaveLength(1);
+  });
+
   it("posts nothing when the session has no notification channel", async () => {
     db.getProcessingRun.mockResolvedValue({ notificationChannelId: null });
     const { watch, channel } = attach();
@@ -1600,7 +1651,7 @@ describe("ending a session", () => {
   });
 
   it("ends the session when the channel stays empty", async () => {
-    const { watch } = attach();
+    const { watch, session } = attach();
 
     watch.options.onEmpty();
     await settle();
@@ -1617,6 +1668,7 @@ describe("ending a session", () => {
       );
     }
     expect(notice.closeRecordingNotice).toHaveBeenCalledTimes(2);
+    expect(session.recordedMs()).toBe(60 * 60_000);
   });
 });
 

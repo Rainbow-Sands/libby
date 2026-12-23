@@ -30,24 +30,36 @@ afterEach(() => {
 
 describe("the mark of an ended recording", () => {
   it("stays until it is removed, also without a directory yet", () => {
-    expect(recordingHadEnded(dir("s1"))).toBeNull();
+    expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
     markStopped(dir("s1"), STOPPED_AT);
-    expect(recordingHadEnded(dir("s1"))).toEqual({ stoppedAt: STOPPED_AT, unexplained: false });
+    expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({
+      stoppedAt: STOPPED_AT,
+      unexplained: false,
+      startFailed: false,
+    });
     removeStopNotes(dir("s1"));
-    expect(recordingHadEnded(dir("s1"))).toBeNull();
+    expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
     removeStopNotes(dir("s1"));
   });
 
   it("keeps the first end", () => {
     markStopped(dir("s1"), STOPPED_AT);
     markStopped(dir("s1"), null, { unexplained: true });
-    expect(recordingHadEnded(dir("s1"))).toEqual({ stoppedAt: STOPPED_AT, unexplained: false });
+    expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({
+      stoppedAt: STOPPED_AT,
+      unexplained: false,
+      startFailed: false,
+    });
     expect(console.error).not.toHaveBeenCalled();
   });
 
   it("says when people should still be told why", () => {
     markStopped(dir("s1"), null, { unexplained: true });
-    expect(recordingHadEnded(dir("s1"))).toEqual({ stoppedAt: null, unexplained: true });
+    expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({
+      stoppedAt: null,
+      unexplained: true,
+      startFailed: false,
+    });
   });
 
   it.each(["", "{", "null", '{"stoppedAt":null}', '{"stoppedAt":"soon"}'])(
@@ -55,13 +67,17 @@ describe("the mark of an ended recording", () => {
     (text) => {
       mkdirSync(dir("s1"), { recursive: true });
       writeFileSync(path.join(dir("s1"), "stopped.json"), text);
-      expect(recordingHadEnded(dir("s1"))).toEqual({ stoppedAt: null, unexplained: false });
+      expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({
+        stoppedAt: null,
+        unexplained: false,
+        startFailed: false,
+      });
     },
   );
 
   it("gives no answer when the disk fails to say", () => {
     mkdirSync(path.join(dir("s1"), "stopped.json"), { recursive: true });
-    expect(() => recordingHadEnded(dir("s1"))).toThrow("EISDIR");
+    expect(() => recordingHadEnded(dir("s1"), "run-1")).toThrow("EISDIR");
   });
 
   it("doesn't get in the way of a stop when the disk fails", () => {
@@ -74,7 +90,46 @@ describe("the mark of an ended recording", () => {
 
   it("isn't the only note that ends a recording: so does the one of strangers' clips", () => {
     noteRemovedClips(dir("s1"), ["clip"], ["alice"]);
-    expect(recordingHadEnded(dir("s1"))).toEqual({ stoppedAt: null, unexplained: false });
+    expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({
+      stoppedAt: null,
+      unexplained: false,
+      startFailed: false,
+    });
+  });
+
+  describe("beside the note of a /start that failed", () => {
+    const failedStart = (text: string) => {
+      mkdirSync(dir("s1"), { recursive: true });
+      writeFileSync(path.join(dir("s1"), "failed-start.json"), text);
+    };
+    const failed = { stoppedAt: null, unexplained: false, startFailed: true };
+
+    it.each(['{"runId":"run-1"}', "{"])("says that the start failed: %s", (text) => {
+      failedStart(text);
+      expect(recordingHadEnded(dir("s1"), "run-1")).toEqual(failed);
+    });
+
+    it("has nobody told why it ended, whatever else ended it", () => {
+      failedStart('{"runId":"run-1"}');
+      markStopped(dir("s1"), null, { unexplained: true });
+      expect(recordingHadEnded(dir("s1"), "run-1")).toEqual(failed);
+    });
+
+    it("goes by the other notes when it is about another run", () => {
+      failedStart('{"runId":"run-other"}');
+      expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
+      markStopped(dir("s1"), STOPPED_AT);
+      expect(recordingHadEnded(dir("s1"), "run-1")).toEqual({
+        stoppedAt: STOPPED_AT,
+        unexplained: false,
+        startFailed: false,
+      });
+    });
+
+    it("gives no answer when the disk fails to say", () => {
+      mkdirSync(path.join(dir("s1"), "failed-start.json"), { recursive: true });
+      expect(() => recordingHadEnded(dir("s1"), "run-1")).toThrow("EISDIR");
+    });
   });
 });
 
@@ -87,9 +142,10 @@ describe("a stop before recovery got to the server's sessions", () => {
 
   it("marks all of them when Libby is removed from voice, but none started since", () => {
     markEarlierSessionsStopped("guild-1");
-    for (const session of ["s1", "s2"]) expect(recordingHadEnded(dir(session))).not.toBeNull();
-    expect(recordingHadEnded(dir("here"))).toBeNull();
-    expect(recordingHadEnded(path.join(root, "guild-2", "s3"))).toBeNull();
+    for (const session of ["s1", "s2"])
+      expect(recordingHadEnded(dir(session), "run-1")).not.toBeNull();
+    expect(recordingHadEnded(dir("here"), "run-1")).toBeNull();
+    expect(recordingHadEnded(path.join(root, "guild-2", "s3"), "run-1")).toBeNull();
     markEarlierSessionsStopped("unknown");
   });
 
@@ -100,7 +156,7 @@ describe("a stop before recovery got to the server's sessions", () => {
     expect(readStopAskers(dir("s1"))).toEqual(["alice"]);
     expect(readStopAskers(dir("s2"))).toEqual(["alice", "bob"]);
     expect(readStopAskers(dir("here"))).toEqual([]);
-    expect(recordingHadEnded(dir("s1"))).toBeNull();
+    expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
 
     forgetStopAskers(dir("s1"));
     removeStopNotes(dir("s2"));

@@ -16,6 +16,7 @@ const db = vi.hoisted(() => ({
   getDeletedSessionIds: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(),
   getStoppedSessionWait: vi.fn(),
+  settleNoSpeechNotice: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({
   beginSessionShutdown: vi.fn(),
@@ -49,15 +50,17 @@ const stopMarks = vi.hoisted(() => new Map<string, StopMark>());
 const stopAskers = vi.hoisted(() => new Map<string, string[]>());
 vi.mock("./stop-mark.ts", async () => {
   const { readRemovedClips } = await import("./removed-clips.ts");
+  const { startFailed } = await import("./failed-start.ts");
   return {
     markStopped: (dir: string, stoppedAt: Date | null, { unexplained = false } = {}) => {
       if (!stopMarks.has(dir)) stopMarks.set(dir, { stoppedAt, unexplained });
     },
-    recordingHadEnded: vi.fn(
-      (dir: string) =>
-        stopMarks.get(dir) ??
-        (readRemovedClips(dir) ? { stoppedAt: null, unexplained: false } : null),
-    ),
+    recordingHadEnded: vi.fn((dir: string, runId: string) => {
+      const failed = startFailed(dir, runId);
+      if (!failed && !stopMarks.has(dir) && !readRemovedClips(dir)) return null;
+      const mark = (!failed && stopMarks.get(dir)) || { stoppedAt: null, unexplained: false };
+      return { ...mark, startFailed: failed };
+    }),
     markEarlierSessionsStopped: vi.fn(),
     readStopAskers: vi.fn((dir: string) => stopAskers.get(dir) ?? []),
     forgetStopAskers: (dir: string) => stopAskers.delete(dir),
@@ -160,7 +163,9 @@ function recordHere(sessionId: string) {
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
+    recordedMs: () => 0,
     suspend: async () => {},
+    postTo: () => {},
   });
 }
 
@@ -630,7 +635,9 @@ describe("recoverSessions", () => {
         leftVoice: Promise.resolve(),
         closed: Promise.resolve("recap" as const),
         settled: Promise.resolve(null),
+        recordedMs: () => 0,
         suspend: async () => {},
+        postTo: () => {},
       });
       throw new Error("voice adapter error");
     });
@@ -1351,5 +1358,53 @@ describe("a session that died while removing strangers' clips", () => {
     const { retries } = await recoverSessions(fakeBot(["guild-1"]));
     await retries;
     expect(clipFiles.finishRemovingClips).toHaveBeenCalledExactlyOnceWith("s1", sessionDir);
+  });
+});
+
+describe("a session whose /start reported a problem before the restart", () => {
+  let sessionDir: string;
+  const note = (runId: string) =>
+    writeFile(path.join(sessionDir, "failed-start.json"), JSON.stringify({ runId }));
+  const recover = async () => {
+    const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+    await (
+      await recoverSessions(bot, { retryDelaysMs: [0] })
+    ).retries;
+  };
+  beforeEach(async () => {
+    sessionDir = await mkdtemp(path.join(tmpdir(), "failed-start-test-"));
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { ...recoverable("s1", "recording"), sessionDir },
+    ]);
+  });
+  afterEach(() => rm(sessionDir, { recursive: true, force: true }));
+
+  it("is ended, not resumed, and without a word in the channel", async () => {
+    await note("run-s1");
+    // The note must outlast a try that fails.
+    worker.finishSessionShutdown.mockRejectedValueOnce(new Error("database down"));
+    await recover();
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(2);
+    expect(db.settleNoSpeechNotice).toHaveBeenCalledWith("s1");
+    expect(posted()).toEqual([]);
+    expect(existsSync(sessionDir)).toBe(false);
+  });
+
+  it("is closed without a word when its server couldn't be loaded for long", async () => {
+    await note("run-s1");
+    db.getRecoverableSessionsForGuild.mockRejectedValueOnce(new Error("database down"));
+    const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+    await recoverSessions(bot, { retryDelaysMs: [] });
+    await getUnfinishedShutdown("guild-1")!();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", undefined);
+    expect(posted()).toEqual([]);
+  });
+
+  it("is resumed when the note is about another start", async () => {
+    clipFiles.saveUnsavedClips.mockResolvedValue(0);
+    await note("run-other");
+    await recover();
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
   });
 });

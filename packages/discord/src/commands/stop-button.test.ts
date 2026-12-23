@@ -298,6 +298,18 @@ describe("Stop recording button", () => {
     expect(end).not.toHaveBeenCalled();
   });
 
+  it("doesn't leave the notice to a /start that failed since", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    recording.getUnfinishedShutdown.mockReturnValue(
+      Object.assign(vi.fn(), { unsure: true, failedStart: true }),
+    );
+    const interaction = click("player-1");
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(interaction.message.edit).toHaveBeenCalledOnce();
+  });
+
   it("leaves the notice to a shutdown still in progress", async () => {
     recording.getActiveSession.mockReturnValue(null);
     recording.getUnfinishedShutdown.mockReturnValue(vi.fn());
