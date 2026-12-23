@@ -37,7 +37,7 @@ const db = vi.hoisted(() => ({
 }));
 const clipFiles = vi.hoisted(() => ({
   busyClips: new Set<string>(),
-  hasMeaningfulAudio: vi.fn(),
+  checkClipAudio: vi.fn(),
   saveUnsavedClips: vi.fn(),
   removeSavedClips: vi.fn(),
   writeSidecar: vi.fn(),
@@ -324,7 +324,7 @@ beforeEach(() => {
   worker.finishSessionShutdown.mockImplementation(async () => {
     events.push("finished shutdown");
   });
-  clipFiles.hasMeaningfulAudio.mockReturnValue(true);
+  clipFiles.checkClipAudio.mockReturnValue("usable");
   clipFiles.saveUnsavedClips.mockImplementation(async () => {
     events.push("saved leftover clips");
     return 0;
@@ -426,7 +426,7 @@ describe("whether nobody spoke", () => {
 
   it("is certain when this process recorded all of it and lost nothing", async () => {
     const { receiver, session } = attach();
-    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    clipFiles.checkClipAudio.mockReturnValue("empty");
     worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
     receiver.speak("alice", packet("(cough)"));
     await settle();
@@ -443,7 +443,7 @@ describe("whether nobody spoke", () => {
   it("is not when the only one who spoke was a stranger", async () => {
     const { client, receiver, supervisor, session } = attach();
     worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
-    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    clipFiles.checkClipAudio.mockReturnValue("empty");
     client.emit(Events.ShardReconnecting, 0);
     receiver.speak("mallory", packet("who?"));
     await settle();
@@ -463,7 +463,7 @@ describe("whether nobody spoke", () => {
   });
 
   it("is not when someone's audio stream failed", async () => {
-    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    clipFiles.checkClipAudio.mockReturnValue("empty");
     const { receiver, session } = attach();
     receiver.speak("alice", packet("hello"));
     await settle();
@@ -474,7 +474,7 @@ describe("whether nobody spoke", () => {
   });
 
   it("is not when an encoder failed in the middle of a clip", async () => {
-    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    clipFiles.checkClipAudio.mockReturnValue("empty");
     const { receiver, session } = attach();
     receiver.speak("alice", packet("hello"));
     await settle();
@@ -660,7 +660,7 @@ describe("an activation", () => {
   });
 
   it("discards a clip without meaningful audio", async () => {
-    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    clipFiles.checkClipAudio.mockReturnValue("empty");
     const { receiver } = attach();
 
     receiver.speak("alice", packet("."));
@@ -675,6 +675,58 @@ describe("an activation", () => {
       "Audio clip did not contain meaningful data",
     );
     expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("leaves a clip the disk can't read for when the session ends", async () => {
+    clipFiles.checkClipAudio.mockReturnValue("unreadable");
+    const { receiver, session } = attach();
+
+    receiver.speak("alice", packet("hello"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(clipFiles.removeClip).not.toHaveBeenCalled();
+    // Not busy any more, so saveUnsavedClips looks at it.
+    expect(clipFiles.busyClips.size).toBe(0);
+    await session.end();
+    expect(clipFiles.saveUnsavedClips).toHaveBeenCalled();
+    expect(stopOutcome.readStopOutcome.mock.calls.at(-1)?.[2]).toEqual({ heardAll: false });
+  });
+
+  it("keeps the sidecar of an unregistered clip the disk can't read", async () => {
+    clipFiles.checkClipAudio.mockReturnValue("unreadable");
+    worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
+    const { receiver, session } = attach();
+
+    receiver.speak("alice", packet("hello"));
+    receiver.fallSilent("alice");
+    await settle();
+    await session.end();
+
+    expect(clipFiles.writeSidecar).toHaveBeenLastCalledWith(
+      expect.stringMatching(/\.ogg$/),
+      RUN,
+      expect.objectContaining({ userId: "alice", endedAt: expect.any(String) }),
+    );
+    expect(clipFiles.removeClip).not.toHaveBeenCalled();
+  });
+
+  it("doesn't call a clip empty whose file is gone", async () => {
+    clipFiles.checkClipAudio.mockReturnValue("missing");
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("hello"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(worker.discardAudioSegment).toHaveBeenCalledWith(
+      SESSION,
+      RUN,
+      expect.any(String),
+      "Recording was interrupted before a usable clip was written",
+    );
   });
 
   it("saves what a failed encoder wrote", async () => {
@@ -692,7 +744,7 @@ describe("an activation", () => {
   });
 
   it("discards a clip whose encoder failed before writing any audio", async () => {
-    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    clipFiles.checkClipAudio.mockReturnValue("empty");
     const { receiver } = attach();
 
     receiver.speak("alice", packet("hello"));
@@ -1627,8 +1679,7 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
   });
 
   describe("when everyone has left by the time the bot can see", () => {
-    async function gap(speakers: string[], resumed = false) {
-      const attached = attach(0, resumed);
+    async function gap(speakers: string[], resumed = false, attached = attach(0, resumed)) {
       attached.client.emit(Events.ShardReconnecting, 0);
       for (const speaker of speakers) attached.receiver.speak(speaker, packet("hi"));
       await settle();
@@ -1691,6 +1742,22 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
       await settle();
       expect(removedClips()).toEqual([]);
       expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    });
+
+    it("go though the disk couldn't say at first who spoke before a restart", async () => {
+      clipFiles.listSpeakers.mockResolvedValueOnce({ userIds: new Set(), complete: false });
+      const attached = attach(0, true);
+      // The next heartbeat asks again.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(clipFiles.listSpeakers).toHaveBeenCalledTimes(2);
+      const { watch, supervisor } = await gap(["mallory"], true, attached);
+      supervisor.mayRecord.mockReturnValue(false);
+      watch.options.onEmpty();
+      await settle();
+      expect(new Set(removedClips())).toEqual(new Set([refs()[0]!.segmentId]));
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(clipFiles.listSpeakers).toHaveBeenCalledTimes(2);
     });
 
     it("stay if someone from the session came back in time", async () => {
