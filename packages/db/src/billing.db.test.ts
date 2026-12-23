@@ -270,18 +270,18 @@ describe("the reason a campaign is refused", () => {
 
   it("is the ended subscription, not the trial its paid sessions used up", async () => {
     await useTrial();
-    expect(await refusalFor()).toBe("trial_used");
+    expect(await refusalFor()).toEqual({ reason: "trial_used", action: "subscribe" });
     await subscription({ status: "canceled", renewsAt: new Date(Date.now() - DAY) });
-    expect(await refusalFor()).toBe("subscription_ended");
+    expect(await refusalFor()).toEqual({ reason: "subscription_ended", action: "renew" });
     delete process.env.DM_TRIAL_SESSIONS;
-    expect(await refusalFor()).toBe("subscription_ended");
+    expect(await refusalFor()).toEqual({ reason: "subscription_ended", action: "renew" });
   });
 
   it("is nothing while an ended subscription leaves trial sessions, credit or free access", async () => {
     await subscription({ status: "canceled" });
     expect(await refusalFor()).toBeNull();
     await useTrial();
-    expect(await refusalFor()).toBe("subscription_ended");
+    expect(await refusalFor()).toEqual({ reason: "subscription_ended", action: "renew" });
     await grantDmCredit({ userId: DM, actorUserId: ADMIN, months: 1, source: "admin" });
     expect(await refusalFor()).toBeNull();
     await revokeDmCredit(DM, ADMIN);
@@ -298,7 +298,7 @@ describe("the reason a campaign is refused", () => {
     expect(await refusalFor()).toBeNull();
   });
 
-  it("is the credit that ran out, unless a subscription ended too", async () => {
+  it("is the credit that ran out when they never subscribed", async () => {
     await db
       .update(users)
       .set({ dmCreditUntil: new Date(Date.now() - DAY) })
@@ -306,16 +306,29 @@ describe("the reason a campaign is refused", () => {
     // Trial sessions left still run.
     expect(await refusalFor()).toBeNull();
     await useTrial();
-    expect(await refusalFor()).toBe("credit_ended");
+    expect(await refusalFor()).toEqual({ reason: "credit_ended", action: "subscribe" });
     delete process.env.DM_TRIAL_SESSIONS;
-    expect(await refusalFor()).toBe("credit_ended");
-    await subscription({ status: "canceled" });
-    expect(await refusalFor()).toBe("subscription_ended");
+    expect(await refusalFor()).toEqual({ reason: "credit_ended", action: "subscribe" });
+  });
+
+  const day = (ago: number) => new Date(Date.now() - ago * DAY);
+  const same = day(5);
+  it.each([
+    ["credit after the subscription", day(1), day(30), "credit_ended"],
+    ["the subscription after credit", day(30), day(1), "subscription_ended"],
+    ["both at the same moment", same, same, "subscription_ended"],
+    ["the subscription on an unknown date", day(1), null, "subscription_ended"],
+    ["only the subscription", null, day(1), "subscription_ended"],
+  ])("is what ended last, still to renew: %s", async (_case, credit, renewsAt, reason) => {
+    await useTrial();
+    await subscription({ status: "canceled", renewsAt });
+    await db.update(users).set({ dmCreditUntil: credit }).where(eq(users.id, DM));
+    expect(await refusalFor()).toEqual({ reason, action: "renew" });
   });
 
   it("is having no subscription when there was never anything else", async () => {
     delete process.env.DM_TRIAL_SESSIONS;
-    expect(await refusalFor()).toBe("not_subscribed");
+    expect(await refusalFor()).toEqual({ reason: "not_subscribed", action: "subscribe" });
   });
 });
 
@@ -335,7 +348,7 @@ describe("the session trial", () => {
 
     expect(await getCampaignDmState(campaignId)).toMatchObject({
       canRun: false,
-      pausedFor: "trial_used",
+      pausedFor: { reason: "trial_used" },
       trial: { used: 3, remaining: 0 },
     });
     expect(await canCreateCampaigns(DM)).toBe(false);
@@ -468,7 +481,7 @@ describe("subscriptions", () => {
     await applySubscriptionSnapshot("cus_1", snapshot({ status: "canceled" }));
     expect(await getCampaignDmState(campaignId)).toMatchObject({
       canRun: false,
-      pausedFor: "subscription_ended",
+      pausedFor: { reason: "subscription_ended" },
     });
   });
 });

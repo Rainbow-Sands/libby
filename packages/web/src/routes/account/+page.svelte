@@ -55,17 +55,19 @@
       You're subscribed{price ? ` at ${price}, ${TAX_NOTE}` : ""}. It renews on {renews}.
     {:else if creditLive}
       Credit covers you until {formatDay(account.dmCreditUntil)}.
-    {:else if data.refusal === "subscription_ended"}
+    {:else if data.refusal?.reason === "subscription_ended"}
       Your subscription ended{renews ? ` on ${renews}` : ""}. Your campaigns are all still on the
       shelf; Libby has paused recording until you subscribe again.
+    {:else if data.refusal?.reason === "credit_ended"}
+      Your credit ran out on {formatDay(account.dmCreditUntil)}. Your campaigns are all still on the
+      shelf; Libby has paused recording until you subscribe{data.refusal.action === "renew"
+        ? " again"
+        : ""}.
     {:else if account.subscriptionStatus === "canceled"}
       Your subscription ended{renews ? ` on ${renews}` : ""}. You still have {plural(
         account.trial.remaining,
         "free session",
       )} left, so Libby can still record. Renew any time and she won't miss a beat.
-    {:else if data.refusal === "credit_ended"}
-      Your credit ran out on {formatDay(account.dmCreditUntil)}. Your campaigns are all still on the
-      shelf; Libby has paused recording until you subscribe.
     {:else if account.trial.limit > 0 && account.trial.remaining > 0}
       You're on Libby's trial: {plural(account.trial.remaining, "free session")} left of {account
         .trial.limit}.

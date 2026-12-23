@@ -57,9 +57,16 @@ export const SUBSCRIPTION_LABELS: Record<SubscriptionStatus, string> = {
 // Why someone can't start a campaign while billing is on: the end of a
 // sentence.
 export function noAccess(refusal: CampaignRefusal): string {
-  if (refusal === "subscription_ended") return "your subscription has ended.";
-  if (refusal === "credit_ended") return "your credit has run out.";
+  if (refusal.reason === "subscription_ended") return "your subscription has ended.";
+  if (refusal.reason === "credit_ended") return "your credit has run out.";
   return "you have no subscription, credit or free sessions.";
+}
+
+// "Renew", "Renew your subscription" or "Subscribe", to start a sentence.
+// Someone told their credit ran out is told what to renew.
+export function startAgain({ reason, action }: CampaignRefusal): string {
+  if (action === "subscribe") return "Subscribe";
+  return reason === "subscription_ended" ? "Renew" : "Renew your subscription";
 }
 
 export function plural(count: number, one: string, many = `${one}s`): string {
@@ -83,8 +90,10 @@ export interface CampaignStanding {
   onTrial: boolean;
   trialRemaining: number;
   trialLimit: number;
-  // Why a paused campaign is paused; null while it isn't.
-  pausedFor: CampaignRefusal | null;
+  // Why a paused campaign is paused; null while it isn't. The reason is the
+  // DM's own business: anyone else gets only whether the DM renews or subscribes.
+  pausedFor: Pick<CampaignRefusal, "action"> | null;
+  dmPausedFor: CampaignRefusal | null;
   billingEnabled: boolean;
   canSponsor: boolean;
 }

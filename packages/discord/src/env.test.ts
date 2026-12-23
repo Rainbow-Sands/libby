@@ -39,17 +39,18 @@ it.each([
 });
 
 it.each([
-  ["semicolons between IDs", "123456789012345678;223456789012345678"],
-  ["an ID that is too short", "12345"],
-  ["one bad ID among good ones", "123456789012345678,someone"],
-])("starts without the list, and logs why, given %s", async (_case, value) => {
-  expect(await adminIds(value)).toEqual([]);
-  expect(errors).toHaveBeenCalledExactlyOnceWith(
-    expect.stringMatching(
-      /^\[env\] ADMIN_DISCORD_IDS: ".+" is not a Discord user ID\. Ignoring ADMIN_DISCORD_IDS/,
-    ),
-  );
-});
+  ["semicolons between IDs", "123456789012345678;223456789012345678", 1],
+  ["an ID that is too short", "12345", 1],
+  ["one bad entry among good IDs", "123456789012345678,pasted-secret", 2],
+])(
+  "starts without the list, and logs where but not what, given %s",
+  async (_case, value, entry) => {
+    expect(await adminIds(value)).toEqual([]);
+    expect(errors).toHaveBeenCalledExactlyOnceWith(
+      `[env] ADMIN_DISCORD_IDS: entry ${entry} is not a Discord user ID (17 to 20 digits, separated by commas). Ignoring ADMIN_DISCORD_IDS and carrying on; the web app won't start with this value.`,
+    );
+  },
+);
 
 it("still refuses to start without a variable it needs", async () => {
   vi.stubEnv("DISCORD_TOKEN", "");

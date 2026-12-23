@@ -37,13 +37,14 @@ function creation(
   hasDmAccess: boolean,
   limit = 0,
   used = 0,
-  refusal: CampaignRefusal = limit > 0 ? "trial_used" : "not_subscribed",
+  reason: CampaignRefusal["reason"] = limit > 0 ? "trial_used" : "not_subscribed",
+  action: CampaignRefusal["action"] = reason === "subscription_ended" ? "renew" : "subscribe",
 ): CampaignCreation {
   const remaining = Math.max(0, limit - used);
   const allowed = hasDmAccess || remaining > 0;
   return {
     allowed,
-    refusal: allowed ? null : refusal,
+    refusal: allowed ? null : { reason, action },
     hasDmAccess,
     billingEnabled,
     trial: { limit, used, remaining },
@@ -160,6 +161,12 @@ describe("/link-campaign with nothing to link", () => {
       creation(true, false, 3, 10, "credit_ended"),
       `Your Libby credit has run out. ${SUBSCRIBE}`,
       "your credit has run out, subscribe in the Libby web app",
+    ],
+    [
+      "billing on, credit ran out after a subscription ended",
+      creation(true, false, 3, 10, "credit_ended", "renew"),
+      "Your Libby credit has run out. To run a game, renew your subscription at <https://libby.example/account> and Libby will keep the record while you keep the table.",
+      "your credit has run out, renew in the Libby web app",
     ],
     [
       "billing off, subscription ended",

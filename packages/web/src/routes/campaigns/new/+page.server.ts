@@ -1,5 +1,5 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { campaignRefusal, createCampaign, getDmAccount } from "@rainbot/db";
+import { campaignRefusal, createCampaign, getDmAccount, type CampaignRefusal } from "@rainbot/db";
 import { cleanName } from "$lib/server/campaign-access";
 import { loginHref } from "$lib/login";
 import { billing } from "$lib/server/billing";
@@ -29,7 +29,9 @@ export const actions: Actions = {
   default: async ({ request, locals }) => {
     if (!locals.user) throw error(401, "Please log in to create a campaign.");
     const account = await getDmAccount(locals.user.id);
-    const refusal = account ? campaignRefusal(account) : "not_subscribed";
+    const refusal: CampaignRefusal | null = account
+      ? campaignRefusal(account)
+      : { reason: "not_subscribed", action: "subscribe" };
     if (refusal && !billing) throw error(403, NOT_ALLOWED_FREE);
 
     const formData = await request.formData();

@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   hasDmAccess: false,
   subscriptionStatus: "none" as SubscriptionStatus,
   dmCreditUntil: null as Date | null,
+  subscriptionRenewsAt: null as Date | null,
   price: null as object | null,
 }));
 
@@ -34,6 +35,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
     hasDmAccess: state.hasDmAccess,
     subscriptionStatus: state.subscriptionStatus,
     dmCreditUntil: state.dmCreditUntil,
+    subscriptionRenewsAt: state.subscriptionRenewsAt,
     trial: state.trial,
   })),
 }));
@@ -58,6 +60,7 @@ beforeEach(() => {
   state.hasDmAccess = false;
   state.subscriptionStatus = "none";
   state.dmCreditUntil = null;
+  state.subscriptionRenewsAt = null;
   state.price = PRICE;
 });
 
@@ -220,7 +223,7 @@ describe("with billing on", () => {
       expect(refused).toMatchObject({
         kind: "fail",
         status: 403,
-        data: { refusal: "subscription_ended", name: "Stormwreck" },
+        data: { refusal: { reason: "subscription_ended", action: "renew" }, name: "Stormwreck" },
       });
       const { body } = render(NewCampaignPage, {
         props: {
@@ -272,8 +275,37 @@ describe("with billing on", () => {
     expect(text + offer.text).not.toMatch(/free session|subscription has ended|Renew/);
     expect(await createCampaign()).toMatchObject({
       kind: "fail",
-      data: { refusal: "credit_ended" },
+      data: { refusal: { reason: "credit_ended", action: "subscribe" } },
     });
+  });
+
+  it("says credit ran out, and offers to renew, when it outlasted the subscription", async () => {
+    state.subscriptionStatus = "canceled";
+    state.subscriptionRenewsAt = new Date("2026-01-01");
+    state.dmCreditUntil = new Date("2026-06-01");
+    state.trial = { limit: 3, used: 10, remaining: 0 };
+    const { text, links } = await homePage();
+    expect(text).toContain(
+      "Want to run a game? Your Libby credit has run out. Renew your subscription and Libby will keep the record while you keep the table.",
+    );
+    expect(links).toEqual(["/account"]);
+    const offer = await runAGamePage("/run-a-game?from=new-campaign");
+    expect(offer.text).toContain(
+      "Libby can't start a campaign for you yet: your credit has run out.",
+    );
+    expect(offer.text).toContain(
+      "Your Libby credit has run out. Renew your subscription and Libby picks up right where you left off; everything she recorded is still on the shelf.",
+    );
+    expect(offer.buttons).toEqual(["Renew"]);
+    const refused = await createCampaign();
+    const { body } = render(NewCampaignPage, {
+      props: { data: { trial: null } as never, form: (refused as { data: unknown }).data as never },
+    });
+    const form = read(body);
+    expect(form.text).toContain(
+      "Libby can't start this campaign yet: your credit has run out. What you typed is still here. Renew in a new tab, then create it.",
+    );
+    expect(form.links).toContain("/account");
   });
 
   // "active" covers a subscription cancelled but paid up to its period's end.
@@ -305,7 +337,11 @@ describe("with billing on", () => {
     expect(refused).toEqual({
       kind: "fail",
       status: 403,
-      data: { refusal: "not_subscribed", name: "Stormwreck", description: "Dragons & isles" },
+      data: {
+        refusal: { reason: "not_subscribed", action: "subscribe" },
+        name: "Stormwreck",
+        description: "Dragons & isles",
+      },
     });
     expect(createCampaignQuery).not.toHaveBeenCalled();
     // SvelteKit then loads the page again for the same POST.

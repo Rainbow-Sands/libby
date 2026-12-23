@@ -24,7 +24,7 @@
   {#if form?.refusal}
     <p class="form-error" role="alert">
       Libby can't start this campaign yet: {noAccess(form.refusal)} What you typed is still here.
-      {#if form.refusal === "subscription_ended"}
+      {#if form.refusal.action === "renew"}
         <a href="/account" target="_blank">Renew in a new tab</a>, then create it.
       {:else}
         <a href="/run-a-game" target="_blank">Subscribe in a new tab</a>, then create it.

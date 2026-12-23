@@ -13,6 +13,11 @@ test("parses a comma-separated list, ignoring spaces and duplicates", () => {
 });
 
 test("rejects values that are not Discord user IDs", () => {
-  expect(() => parseAdminDiscordIds("123456789012345678,someone")).toThrow(/"someone"/);
-  expect(() => parseAdminDiscordIds("12345")).toThrow(/ADMIN_DISCORD_IDS/);
+  expect(() => parseAdminDiscordIds("12345")).toThrow(/^ADMIN_DISCORD_IDS: entry 1 is not/);
+});
+
+test("names the bad entry by position and never repeats it", () => {
+  const list = "123456789012345678, pasted-secret";
+  expect(() => parseAdminDiscordIds(list)).toThrow(/^ADMIN_DISCORD_IDS: entry 2 is not/);
+  expect(() => parseAdminDiscordIds(list)).not.toThrow(/pasted-secret/);
 });

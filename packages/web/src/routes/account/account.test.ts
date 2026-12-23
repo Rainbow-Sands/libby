@@ -28,6 +28,7 @@ const USED = { limit: 3, used: 10, remaining: 0 };
 const NONE = { limit: 0, used: 10, remaining: 0 };
 const ENDED = { subscriptionStatus: "canceled", subscriptionRenewsAt: PAST } as const;
 const CREDIT_OUT = { dmCreditUntil: PAST };
+const EARLIER = new Date("2025-11-15T12:00:00Z");
 
 beforeEach(() => {
   state.account = {
@@ -90,7 +91,19 @@ it.each([
     "You're on Libby's trial: 2 free sessions left of 3.",
     "Subscribe",
   ],
-  ["both ended", { ...ENDED, ...CREDIT_OUT, trial: USED }, PAUSED, "Renew"],
+  ["both ended at once", { ...ENDED, ...CREDIT_OUT, trial: USED }, PAUSED, "Renew"],
+  [
+    "subscription outlasted credit",
+    { ...ENDED, dmCreditUntil: EARLIER, trial: USED },
+    PAUSED,
+    "Renew",
+  ],
+  [
+    "credit outlasted the subscription",
+    { ...ENDED, subscriptionRenewsAt: EARLIER, ...CREDIT_OUT, trial: USED },
+    "Your credit ran out on January 15, 2026. Your campaigns are all still on the shelf; Libby has paused recording until you subscribe again.",
+    "Renew",
+  ],
   [
     "trial used up",
     { trial: USED },

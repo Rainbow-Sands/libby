@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { openCheckout } from "$lib/billing-checkout";
   import { discordLoginHref } from "$lib/login";
-  import { TAX_NOTE, firstSessions, formatPrice, noAccess, plural } from "$lib/billing";
+  import { TAX_NOTE, firstSessions, formatPrice, noAccess, plural, startAgain } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import type { ActionData, PageData } from "./$types";
 
@@ -75,15 +75,12 @@
       {:else}
         <p>Libby couldn't load the price right now. Try again in a minute.</p>
       {/if}
-      {#if data.refusal === "subscription_ended"}
+      {#if data.refusal?.reason === "subscription_ended" || data.refusal?.reason === "credit_ended"}
         <p>
-          Your Libby subscription has ended. Renew and Libby picks up right where you left off;
-          everything she recorded is still on the shelf.
-        </p>
-      {:else if data.refusal === "credit_ended"}
-        <p>
-          Your Libby credit has run out. Subscribe and Libby picks up right where you left off;
-          everything she recorded is still on the shelf.
+          Your Libby {data.refusal.reason === "credit_ended"
+            ? "credit has run out"
+            : "subscription has ended"}. {startAgain(data.refusal)} and Libby picks up right where you
+          left off; everything she recorded is still on the shelf.
         </p>
       {:else if data.trialLimit > 0}
         {#if data.trialRemaining === data.trialLimit}
@@ -117,7 +114,7 @@
         {:else}
           <form method="POST" action="?/subscribe" use:enhance>
             <button type="submit" class="btn" disabled={opening}>
-              {data.refusal === "subscription_ended" ? "Renew" : "Subscribe"}
+              {data.refusal?.action === "renew" ? "Renew" : "Subscribe"}
             </button>
           </form>
         {/if}

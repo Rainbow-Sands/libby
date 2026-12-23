@@ -15,7 +15,8 @@ export function campaignStanding(
     onTrial: state.onTrial,
     trialRemaining: state.trial.remaining,
     trialLimit: state.trial.limit,
-    pausedFor: state.pausedFor,
+    pausedFor: state.pausedFor && { action: state.pausedFor.action },
+    dmPausedFor: isDm ? state.pausedFor : null,
     billingEnabled: !!billing,
     canSponsor: !!billing?.sponsorshipsEnabled && !!dm && !isDm && viewer.isMember,
   };

@@ -243,13 +243,18 @@ describe("/start", () => {
   });
 
   it.each([
-    ["subscription_ended", "renews"],
-    ["credit_ended", "subscribes"],
-    ["trial_used", "subscribes"],
-    ["not_subscribed", "subscribes"],
-  ])("refuses privately while paused for %s, naming the DM", async (pausedFor, until) => {
+    ["subscription_ended", "renew", "renews"],
+    ["credit_ended", "renew", "renews"],
+    ["credit_ended", "subscribe", "subscribes"],
+    ["trial_used", "subscribe", "subscribes"],
+    ["not_subscribed", "subscribe", "subscribes"],
+  ])("refuses privately while paused for %s (%s), naming the DM", async (reason, action, until) => {
     db.getCampaignDmState.mockResolvedValue(
-      dmState({ canRun: false, pausedFor, trial: { limit: 3, used: 5, remaining: 0 } }),
+      dmState({
+        canRun: false,
+        pausedFor: { reason, action },
+        trial: { limit: 3, used: 5, remaining: 0 },
+      }),
     );
     const interaction = fakeInteraction();
 
@@ -267,20 +272,32 @@ describe("/start", () => {
   it.each([
     [
       "subscription_ended",
+      "renew",
       "Your Libby subscription has ended, so recording is paused for **Mirrorways**. Nothing has been deleted. Renew at <https://libby.example/account> and she'll pick up right where you left off.",
     ],
     [
       "credit_ended",
+      "renew",
+      "Your Libby credit has run out, so recording is paused for **Mirrorways**. Nothing has been deleted. Renew your subscription at <https://libby.example/account> and she'll pick up right where you left off.",
+    ],
+    [
+      "credit_ended",
+      "subscribe",
       "Your Libby credit has run out, so recording is paused for **Mirrorways**. Nothing has been deleted. Subscribe at <https://libby.example/run-a-game> and she'll pick up right where you left off.",
     ],
     [
       "not_subscribed",
+      "subscribe",
       "You don't have a Libby subscription, so recording is paused for **Mirrorways**. Nothing has been deleted. Subscribe at <https://libby.example/run-a-game> and she'll pick up right where you left off.",
     ],
-  ])("tells the DM why when paused for %s", async (pausedFor, words) => {
+  ])("tells the DM why when paused for %s (%s)", async (reason, action, words) => {
     vi.stubEnv("WEB_URL", "https://libby.example/");
     db.getCampaignDmState.mockResolvedValue(
-      dmState({ dm: { id: "user-1", username: "Morgan" }, canRun: false, pausedFor }),
+      dmState({
+        dm: { id: "user-1", username: "Morgan" },
+        canRun: false,
+        pausedFor: { reason, action },
+      }),
     );
     const interaction = fakeInteraction();
 
@@ -296,7 +313,7 @@ describe("/start", () => {
       dmState({
         dm: { id: "user-1", username: "Morgan" },
         canRun: false,
-        pausedFor: "trial_used",
+        pausedFor: { reason: "trial_used", action: "subscribe" },
         trial: { limit: 3, used: 3, remaining: 0 },
       }),
     );

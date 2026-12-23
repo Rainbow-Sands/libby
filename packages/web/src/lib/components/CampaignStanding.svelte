@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { plural, type CampaignStanding } from "$lib/billing";
+  import { plural, startAgain, type CampaignStanding } from "$lib/billing";
 
   let { standing, campaignId }: { standing: CampaignStanding; campaignId: string } = $props();
   const dmName = $derived(standing.dmName ?? "the DM");
@@ -8,36 +8,36 @@
 {#if standing.pausedFor}
   <section class="standing paused" aria-label="Recording paused">
     <h2>Libby has paused recording here</h2>
-    {#if standing.isDm && standing.pausedFor === "trial_used"}
+    {#if standing.dmPausedFor?.reason === "trial_used"}
       <p>
         You've used your {plural(standing.trialLimit, "free session")}, so Libby is holding off on new
         recordings and uploads. Everything she wrote down stays on the shelf for you and your players.
         Subscribe and she'll be back at the table for your next session.
       </p>
-    {:else if standing.isDm}
+    {:else if standing.dmPausedFor}
       <p>
-        {#if standing.pausedFor === "subscription_ended"}
+        {#if standing.dmPausedFor.reason === "subscription_ended"}
           Your subscription has ended,
-        {:else if standing.pausedFor === "credit_ended"}
+        {:else if standing.dmPausedFor.reason === "credit_ended"}
           Your credit has run out,
         {:else}
           You don't have a subscription,
         {/if}
         so Libby is holding off on new recordings, uploads and questions.
         Every session, recap and world page is still here for you and your players, and nothing will be
-        deleted. {standing.pausedFor === "subscription_ended" ? "Renew" : "Subscribe"} and she'll pick up right where you left off.
+        deleted. {startAgain(standing.dmPausedFor)} and she'll pick up right where you left off.
       </p>
     {:else}
       <p>
         Libby is holding off on new recordings until {dmName}
-        {standing.pausedFor === "subscription_ended" ? "renews their subscription" : "subscribes"}. Every session,
+        {standing.pausedFor.action === "renew" ? "renews their subscription" : "subscribes"}. Every session,
         recap and world page stays right here, and nothing will be deleted.
       </p>
     {/if}
     <div class="actions">
       {#if standing.isDm && standing.billingEnabled}
         <a class="btn" href="/run-a-game">
-          {standing.pausedFor === "subscription_ended" ? "Renew" : "Subscribe"}
+          {standing.pausedFor.action === "renew" ? "Renew" : "Subscribe"}
         </a>
       {/if}
       {#if standing.canSponsor}
