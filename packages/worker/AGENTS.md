@@ -69,7 +69,8 @@ conventions.
   A regeneration, re-transcription or retry of a failed session carries the
   recording run's channel; when an earlier run's failure notice went out, its
   link says Libby finished the recap after all (either wording counts as
-  already posted).
+  already posted). A run that finished without a recap found no speech, and
+  its link says that instead.
 - `prompts.ts` / `text.ts` — shared prompts and response cleanup.
 - `summarization-inference.ts` — text and structured completions with a resolved model.
 - `ai/` — exported as `@rainbot/worker/ai` for the web app too: builds AI SDK
@@ -121,7 +122,8 @@ of truth for workflow state:
   creates one `advance-processing-run` job after every activation is terminal.
   A clip whose audio was lost or that Whisper gave up on is a gap, not a
   failure: a `done` run can have a partial transcript (`Transcript.gaps`).
-  The run fails only when no clip was transcribed.
+  The run fails only when no clip was transcribed, or when those that were hold
+  no speech and others are gaps.
 - Queue messages carry stable application IDs; handlers still claim conditional
   application state before making an external request.
 - Never hold a database transaction open while calling Whisper or an LLM.

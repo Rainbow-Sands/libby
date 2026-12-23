@@ -72,7 +72,12 @@ export async function announce(
     const posted = await interaction.followUp(
       typeof message === "string" ? { content: message } : message,
     );
-    await interaction.deleteReply();
+    // The public message is out, whatever becomes of the private copy.
+    await interaction
+      .deleteReply()
+      .catch((error: unknown) =>
+        console.error(`Could not remove the private reply for /${interaction.commandName}:`, error),
+      );
     return messageId(posted);
   } catch (error) {
     console.error(`Could not post the public reply for /${interaction.commandName}:`, error);

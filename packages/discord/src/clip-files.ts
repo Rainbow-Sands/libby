@@ -337,6 +337,26 @@ const UPLOADS_AT_ONCE = 4;
 // uploads the same clip.
 export const busyClips = new Set<string>();
 
+// Uploads still going, by session.
+const uploadsGoing = new Map<string, Set<Promise<unknown>>>();
+
+export function trackUpload(sessionId: string, upload: Promise<unknown>): void {
+  const going = uploadsGoing.get(sessionId) ?? new Set();
+  uploadsGoing.set(sessionId, going.add(upload));
+  const ended = () => {
+    going.delete(upload);
+    if (going.size === 0 && uploadsGoing.get(sessionId) === going) uploadsGoing.delete(sessionId);
+  };
+  upload.then(ended, ended);
+}
+
+// Settles once the session's uploads going now have ended, well or not. Null
+// when there are none. Never rejects.
+export function uploadsLeft(sessionId: string): Promise<void> | null {
+  const going = uploadsGoing.get(sessionId);
+  return going ? Promise.allSettled(going).then(() => undefined) : null;
+}
+
 // Saves every clip of the run that is not stored yet: one interrupted by a
 // crash, one whose upload failed, or one left `recording` because the database
 // was unreachable when it finished. A clip with no usable local file is
@@ -451,6 +471,7 @@ export async function saveUnsavedClips(
     }
   };
   const uploads = Array.from({ length: Math.min(UPLOADS_AT_ONCE, queue.length) }, uploadQueued);
+  for (const upload of uploads) trackUpload(sessionId, upload);
   await unlessAborted(Promise.all(uploads), waiting.signal);
   if (waiting.signal.aborted) pass?.giveUp();
   if (!limit) waiting.stop();

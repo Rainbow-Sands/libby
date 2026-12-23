@@ -103,6 +103,7 @@ function activeSession(end = vi.fn(async () => {})) {
     campaignId: "campaign-1",
     startedAt: new Date("2026-12-18T20:00:00Z"),
     end,
+    leftVoice: Promise.resolve(),
   };
   recording.getActiveSession.mockReturnValue(session);
   return session;
@@ -251,6 +252,21 @@ describe("Stop recording button", () => {
     await stopButton(interaction as unknown as Interaction);
 
     expect(interaction.message.edit).not.toHaveBeenCalled();
+  });
+
+  it("confirms before the audio is saved", async () => {
+    let finish!: () => void;
+    activeSession(vi.fn(() => new Promise<void>((resolve) => (finish = resolve))));
+    const interaction = click("player-1");
+
+    const handled = stopButton(interaction as unknown as Interaction);
+    await vi.waitFor(() =>
+      expect(interaction.editReply).toHaveBeenCalledWith("Stopped. Libby recorded for 3h 02m."),
+    );
+
+    finish();
+    await handled;
+    expect(interaction.editReply).toHaveBeenCalledOnce();
   });
 
   it("says privately when the recording stopped but couldn't be saved", async () => {

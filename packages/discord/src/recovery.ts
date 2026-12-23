@@ -28,11 +28,13 @@ import {
   finishRemovingClips,
   removeSavedClips,
   saveUnsavedClips,
+  uploadsLeft,
 } from "./clip-files.ts";
 import { readRemovedClips } from "./removed-clips.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
-import { closeRecordingNotice } from "./recording-notice.ts";
 import { recordingsDir } from "./recordings-dir.ts";
+import { readStopOutcome, type StopOutcome } from "./stop-outcome.ts";
+import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
 
 // A session whose recovery throws is retried in the background with backoff,
 // so a database or storage outage at startup doesn't lose it and doesn't hold
@@ -100,7 +102,7 @@ async function closeRecoveredSession(
   runId: string,
   status: RecoverableSessionStatus,
   sessionDir: string,
-): Promise<void> {
+): Promise<StopOutcome> {
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
   await finishRemovingClips(sessionId, sessionDir);
   try {
@@ -113,7 +115,13 @@ async function closeRecoveredSession(
     );
   }
   // Nothing has recorded since the crash, and when it stopped isn't known.
-  await closeRecordingNotice(bot, runId);
+  const left = uploadsLeft(sessionId);
+  const outcome = await readStopOutcome(sessionId, sessionDir);
+  await reportOutcome(bot, { runId, sessionId }, outcome);
+  void outcomeAfterUploads(left, sessionId, sessionDir).then(async (final) => {
+    if (final) await reportOutcome(bot, { runId, sessionId }, final);
+  });
+  return outcome;
 }
 
 async function recoverSession(
@@ -251,10 +259,10 @@ function closeLater(
   let failures = 0;
   let lastFailure = -Infinity;
   const close = async (): Promise<ShutdownResult> => {
-    let did: "closed" | "failed" = "closed";
+    let outcome: StopOutcome;
     try {
       await saveUnsavedClips(id, runId, sessionDir, { skip: busyClips });
-      await closeRecoveredSession(bot, id, runId, "recording", sessionDir);
+      outcome = await closeRecoveredSession(bot, id, runId, "recording", sessionDir);
     } catch (error) {
       if (!isDatabaseUnreachable(error) && Date.now() - lastFailure >= CLOSE_FAILURE_INTERVAL_MS) {
         failures++;
@@ -262,10 +270,11 @@ function closeLater(
       }
       if (failures < CLOSE_FAILURES || isDatabaseUnreachable(error)) throw error;
       await failUnrecovered(session, error);
-      did = "failed";
+      await reportOutcome(bot, { runId, sessionId: id }, "failed");
+      outcome = "failed";
     }
     await explainEnd(bot, guildId, session, state);
-    return { did, sessionId: id };
+    return { outcome, sessionId: id };
   };
   return registerUnfinished(guildId, state, close);
 }
@@ -280,14 +289,17 @@ function closeGuildLater(bot: Client, guildId: string, startup: Date): void {
       left = await listSessionsBefore(guildId, startup);
     } catch (error) {
       console.error(`[recovery] still could not load sessions for guild ${guildId}:`, error);
-      return { did: "unknown" };
+      return { outcome: "unlisted" };
     }
     // Each is registered by itself from here on.
     removeUnfinishedShutdown(guildId, finish);
     const closing = left.map((session) => closeLater(bot, guildId, session, { ...state })());
-    const results = await Promise.all(closing);
-    return results.find(({ did }) => did === "closed") ?? results[0] ?? { did: "nothing-open" };
+    const [first, ...others] = await Promise.all(closing);
+    if (!first) return { outcome: "nothing-open" };
+    // Several at once: no one of them stands for the others.
+    return others.length ? { outcome: "unknown", sessionId: left[0]!.id } : first;
   });
+  finish.unsure = true;
 }
 
 // Registers close until it has settled the matter, for callers that may
@@ -302,7 +314,7 @@ function registerUnfinished(
     if (stopAsked) state.stopAsked = true;
     return (closing ??= close()
       .then((result) => {
-        if (result.did !== "unknown") removeUnfinishedShutdown(guildId, finish);
+        if (result.outcome !== "unlisted") removeUnfinishedShutdown(guildId, finish);
         return result;
       })
       .finally(() => (closing = null)));
@@ -373,6 +385,7 @@ async function retrySession(
     // Nothing is wrong with the session itself while the database is away.
     if (isDatabaseUnreachable(lastError)) throw lastError;
     await failUnrecovered(session, lastError);
+    await reportOutcome(bot, { runId: session.runId, sessionId: session.id }, "failed");
   } catch (error) {
     console.error(
       `[recovery] could not recover session ${session.id} (run ${session.runId}), closing it later:`,

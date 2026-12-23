@@ -57,7 +57,10 @@ function recordHere(sessionId: string) {
     campaignId: "campaign-1",
     segmentCount: 0,
     startedAt: new Date(),
-    end: async () => {},
+    end: async () => "recap",
+    leftVoice: Promise.resolve(),
+    closed: Promise.resolve("recap" as const),
+    settled: Promise.resolve(null),
     suspend: async () => {},
   });
 }
