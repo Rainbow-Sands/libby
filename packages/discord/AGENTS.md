@@ -83,7 +83,9 @@ became of it, and both are edited to say that: a recap is only promised when
 there will be one. `/stop` edits its message as an ordinary channel message once
 the interaction's 15 minutes are over. When an edit that says the session failed,
 or that nobody spoke, succeeded, `outcomeTold` takes back the worker's own
-notice; otherwise that is posted as usual. "Nobody spoke" is only said by the
+notice; otherwise that is posted as usual. It also takes back "no speech" when
+only strangers were heard, when nobody can tell whose the clips were, and when
+all of them were set aside, since that isn't what happened. "Nobody spoke" is only said by the
 process that recorded the whole session, and only when every clip was empty.
 Uploads that outlast the shutdown are tracked by session (`uploadsLeft`); once
 they end, the outcome is read and told again. A recap that waits for billing is
@@ -211,7 +213,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   one of a `/start` that failed, which counts for its own run only): recovery
   closes such a session whatever its row says, with the time in the note.
   `"unexplained": true` means nobody has been told why yet.
-  While the disk can't read a note, Libby doesn't join; recovery tries again.
+  While the disk can't read a note, Libby doesn't join; recovery tries again for as
+  long as the six hours run.
 - While recovery hasn't got to a server's sessions, a removal from voice writes
   `stopped.json` for all of them. `/stop` and the button write `stop-asked.json`
   (`{"userIds": [...]}`) instead, because only the database knows whether those
@@ -320,7 +323,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   an outage; at any other time it is a removal.
   For 2 minutes after a new gateway session a voice drop still starts the check,
   so until then being in the channel makes someone part of the session only
-  together with someone who already is (`company.doubt`).
+  together with someone who already is (`company.doubt`). Whoever is there when
+  they are over is admitted then.
   @discordjs/voice asks to join again whenever a voice connection closes; the
   adapter lets it do so once in 30s, so that a voice server refusing
   connections can't use up what the shard may send.
@@ -331,10 +335,15 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   (`post-retry.ts`), as it does for the notice that a lost connection ended the
   session. A session that ends while the gateway is down can't tell Discord to
   take the bot out of voice, so `leaveForgottenChannels` leaves once the gateway
-  is back. The people of the session are kept in memory only, so after a restart
-  they are whoever is in the channel when recovery rejoins and everyone who has a
-  clip in the session (`listSpeakers`). Until that list could be read, no clip
-  is removed.
+  is back. The people of the session are kept in memory; after a
+  restart they are everyone the session has a clip of and the campaign's members
+  (`getSessionPeople`, and `listSidecarSpeakers` for clips not in Postgres yet;
+  while one of those can't be read, no clip is removed, and it is asked again
+  every 30 seconds, also while recording). The message after a restart names the campaign, and is
+  posted once in a crash loop: a file beside the clips (`restart-note.ts`)
+  remembers it until the bot has stayed up for 5 minutes, or has said that nothing
+  is being recorded. It is still repeated
+  after a warning or a new gateway session since that restart.
   The empty-channel auto-end (`voice-channel-watch.ts`) follows the bot when it
   is moved to another channel. It waits a grace period (2 minutes,
   `EMPTY_CHANNEL_GRACE_SECONDS`) after the last human leaves, posting a notice
@@ -350,7 +359,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   in `@rainbot/db`), which with the clips it registers tells a long session
   from a lost one (`stalledRecordingSql`). So a bot that can't get back into
   voice reads as stalled after that hour plus `RECORDING_STALL_MINUTES`, while
-  it keeps trying; its first beat back clears it. Every way of ending or suspending
+  it keeps trying; its first beat back clears it. After a restart the first beat
+  waits until the bot is in voice, so that restarts on its way back don't start
+  recovery's six hours again. Every way of ending or suspending
   stops it (`stopListening`). A failed beat is logged and retried next
   minute; a beat answered false (the session was closed elsewhere, such as
   "Stop and process what was saved" on `/admin/failures` while the bot was
@@ -374,14 +385,37 @@ being ended is waited for as well (`getEndings`).
 
 On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or
-finishes shutdown. Recovery never throws: a session whose
+finishes shutdown. It rejoins the channel the bot was last in (a move is saved
+at once, without a heartbeat; one Discord still shows her in goes before it) under the rules for a new gateway session: only if one of the
+session's people is there, or into an empty channel, where the normal grace
+period applies and the first to come is checked. The channel is only told that
+everyone left once somebody has been there again. The return message is posted.
+The bot rejoins first and the session then saves the clips the last process left
+in the background (`resumed` in `attachRecordingSession`). It passes
+`saveUnsavedClips` every clip it began itself, a set that grows while the saving
+runs, so a clip in progress is never uploaded or discarded as an old one. Guilds
+are recovered at the same time. A session whose last heartbeat and last clip are
+both six hours old, or with only other people in the channel, is ended with what
+it has. While a clip on disk doesn't say yet whose it is, other people may be the
+session's: nobody is recorded, and it is asked again for the usual 13 minutes,
+by recovery and, once the bot is back in voice, by the session
+(`session-people.ts`). After about a minute the channel is told (`unsureMessage`), and
+someone who comes into it is looked up at once. If the wait runs out, the session
+ends as one that couldn't be resumed. A guild that is unavailable at startup, or listed only later, has its
+turn on `GuildAvailable`/`GuildCreate`; every guild has one turn per process. A
+`/stop` in an unavailable guild is remembered until then.
+Recovery never throws: a session whose
 recovery fails is retried in the background every 30 seconds for about 13
 minutes, then its run is marked failed (`failProcessingRun`) so the next startup doesn't
 crash-loop on it; the other sessions and guilds recover meanwhile. A guild
 whose sessions can't be listed is listed again on the same schedule and then
-recovered as usual. When the database is still down after that, the session (or
-the guild's sessions from before the startup, never one `/start` began in this
-process: `noteStartedHere`) is
+recovered as usual. A try that fails because the database is unreachable
+(`isDatabaseUnreachable`) doesn't count towards the 13 minutes: recovery goes on
+until the database is back, and the six hours then decide whether the session is
+resumed. The bot starts without a database too, so that a `/stop` meanwhile is
+remembered. When a session can't be marked failed either, or its guild can't be listed
+for another reason, it (or the guild's sessions from before the startup, never
+one `/start` began in this process: `noteStartedHere`) is
 registered with `addUnfinishedShutdown` and closed, not rejoined, once the
 database is back. Such a session, and one whose own shutdown keeps
 failing, is marked failed only after three passes failed on the session itself
@@ -428,13 +462,16 @@ segment, remains. `saveUnsavedClips` first registers clips that still have a
 sidecar (`registerLateSegments`, one statement for all of them, or one each
 when Postgres rejects one's details), then saves them like the rest. One
 refused because its session was deleted, or stopped before the clip began, is
-deleted. When they can't be registered it rejects, and shutdown and recovery
+deleted. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
 leave the session open and try again: closing it would make the transcript
-without them. Recovery rejoins voice all the same. A clip nothing identifies
+without them. A clip nothing identifies
 (no segment and no readable sidecar), or that Postgres rejects, moves to
 `unusable/` in the session directory: its audio is kept, and holds nothing up.
 A file that can't be read, moved or deleted is logged and never stops the
-other clips or the session. Before any clip is uploaded, `completeAudioSegment`
+other clips or the session, except while clips are being removed: if the disk
+can't read that list (`removed-clips.json`) nothing is saved or closed, and with
+a damaged list neither while a clip's sidecar can't be read or a clip that is
+stored already can't be moved. Before any clip is uploaded, `completeAudioSegment`
 asks when an admin stopped the session (`getRecordingStoppedAt`) and cuts off
 what came later, since the bot may have recorded on until it next reached the
 database; a clip that can't be cut (a full disk) is not uploaded, and tried again later. The

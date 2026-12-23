@@ -1,3 +1,5 @@
+import type { Client } from "discord.js";
+
 // Delays between tries, the last one repeating.
 const POST_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000];
 // A message about a session is of no use to anyone a day later.
@@ -47,6 +49,20 @@ export async function retryForADay(
     await new Promise((resolve) => setTimeout(resolve, delay));
   }
   return false;
+}
+
+// Resolves to a function that deletes the message again, or to nothing if there
+// is no channel to post in.
+export async function postToChannel(
+  client: Client,
+  channelId: string | null,
+  message: string,
+): Promise<(() => Promise<unknown>) | undefined> {
+  if (!channelId) return;
+  const channel = await client.channels.fetch(channelId);
+  if (!channel?.isSendable()) return;
+  const posted = await channel.send({ content: message, allowedMentions: { parse: [] } });
+  return () => posted.delete();
 }
 
 // Discord answered that the bot may not post there, or that the channel or

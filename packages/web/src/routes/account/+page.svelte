@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SUBSCRIPTION_LABELS, TAX_NOTE, formatDay, formatPrice, plural } from "$lib/billing";
+  import { SUBSCRIPTION_LABELS, TAX_NOTE, formatDay, formatPrice, plural, whyWaiting } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import type { PageData } from "./$types";
 
@@ -71,8 +71,11 @@
     {:else if account.trial.limit > 0 && account.trial.remaining > 0}
       You're on Libby's trial: {plural(account.trial.remaining, "free session")} left of {account
         .trial.limit}.
-    {:else if account.trial.limit > 0}
-      You've used your {plural(account.trial.limit, "free session")}. Libby still records new
+    {:else if account.trial.limit > 0 || data.refusal?.reason === "free_access_ended" || data.refusal?.reason === "credit_revoked"}
+      {#if data.refusal && whyWaiting(data.refusal, account.trial.limit)}
+        {whyWaiting(data.refusal, account.trial.limit)}.
+      {/if}
+      Libby still records new
       sessions; subscribe and she'll write up any that are waiting.
     {:else}
       You're a player here. To run a game of your own, see <a href="/run-a-game">Run a game</a>.

@@ -87,6 +87,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
   Who's who names, remembered voices, and re-aggregating with new names.
+  When detection failed there are no clips to transcribe again, so
+  `startSpeakerDetectionAgain` finds the voices once more in a new run (admins'
+  "Run again"). A recording ffmpeg refuses, or that storage says it doesn't
+  have, fails for good (`ROOM_RECORDING_UNREADABLE`, `ROOM_RECORDING_GONE`),
+  and the session page refuses another run.
   Saving compares names (`speaker-naming.ts`): only a name that really
   changed starts a rewrite, in the same transaction, and only when the
   transcript or recap shown lacks it. Saving the same names again never does,
@@ -565,7 +570,8 @@ and run lock order", pins each pairing that once did):
   when the session's is another, before every inference stage and before it
   publishes.
 - **Starting a run** (for example `startFailedTranscriptionRetry`,
-  `startTranscriptRegeneration`, `startInferenceRegeneration` and
+  `startTranscriptRegeneration`, `startInferenceRegeneration`,
+  `startSpeakerDetectionAgain` and
   `saveSpeakerAssignments` with no active run): lock the session `FOR UPDATE` first, and lock
   no existing run after it (the barrier on the run it just inserted is
   fine: nothing else can see that run yet). `deleteSession` locks the
@@ -782,12 +788,16 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   (`trialSessionsUsedSql`: sessions in campaigns they DM that Libby has
   processed, `sessions.billing_basis` not null, and that haven't
   failed, plus `dm_trial_sessions_deleted`, which `deleteSession` bumps so a
-  deleted session keeps its slot). `getCampaignDmState` (`billing.ts`) says whether Libby would process
+  deleted session keeps its slot). A run started for a failed session takes a
+  slot again or waits (`laterRunSession` clears its `billing_basis`), so a trial
+  never gives more sessions than it has. `getCampaignDmState` (`billing.ts`) says whether Libby would process
   a campaign's new session and, if not, why it would wait; only Ask Libby
   refuses on it. Recording, uploads and linking never do, nor does creating a
   campaign while billing is on. `campaignRefusal` is the one rule for why
   sessions wait (and, with billing off, for who may open a campaign), for the
-  web app's pages and the bot;
+  web app's pages and the bot. Free access or credit an admin took back is told
+  from the audit trail (`dmAccessEndedSql`), whichever ended last; the reason is
+  null for a former site admin, and then no text names one;
   `getCampaignCreation` answers it for any Discord user, signed in or not. The subscription columns only mirror the billing provider
   (written by `applySubscriptionSnapshot`, newest fetch wins); admin grants
   and sponsored months go through `dm-access.ts`, which writes the

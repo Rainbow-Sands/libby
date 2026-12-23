@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FAILURE_NEXT, describeSessionFailure } from "./session-failure.ts";
+import { FAILURE_NEXT, describeSessionFailure, roomRecordingRefusal } from "./session-failure.ts";
 
 describe("describeSessionFailure", () => {
   it("tells admins to pick a model in AI providers when one is missing", () => {
@@ -201,6 +201,39 @@ describe("describeSessionFailure", () => {
       recoverable: false,
     });
     expect(failure.fix.href).toBeNull();
+  });
+
+  it.each([
+    [
+      "Libby couldn't read the recording uploaded for this session.",
+      "Libby couldn't read the uploaded recording",
+      "Check that the file plays, or save it again as MP3 or WAV. Then upload it as a new session.",
+      "Running this again won't help, because Libby can't read the file itself. The error is in the worker log. Once the recording is uploaded again, delete this session from its page.",
+      "Libby can't read the recording uploaded for this session, so running it again won't help.",
+    ],
+    [
+      "Libby no longer has the recording uploaded for this session.",
+      "Libby no longer has the uploaded recording",
+      "If you still have the file, upload it as a new session.",
+      "Running this again won't help, because the recording isn't in the audio bucket any more. Once it's uploaded again, delete this session from its page.",
+      "Libby no longer has the recording uploaded for this session, so running it again won't help.",
+    ],
+  ])("promises no other try for a recording of the table: %s", (error, summary, next, fix, no) => {
+    expect(describeSessionFailure(error, { retryableClips: 0 })).toEqual({
+      reason: error,
+      summary,
+      next,
+      fix: { text: fix, href: null, label: null },
+      recoverable: false,
+    });
+    expect(roomRecordingRefusal(error)).toBe(no);
+  });
+
+  it("refuses no other failure of such a recording", () => {
+    for (const error of [null, "fetch failed", "Speaker detection exhausted its retry limit"]) {
+      expect(roomRecordingRefusal(error)).toBeNull();
+      expect(describeSessionFailure(error, { retryableClips: 0 }).recoverable).toBe(true);
+    }
   });
 
   it("names transcription when that job has no model", () => {

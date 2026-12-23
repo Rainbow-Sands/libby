@@ -384,6 +384,8 @@ the way to end the wait: subscribe or renew for the DM, sponsor for a player.
 The world says it too (`world-empty.ts`): an empty one names the session whose
 recap or world update waits, and one with pages gets a note above them
 (`worldHoldNote`, from `getWorldProgress`' `billingHold`), each with that link.
+Site admins also read why the DM's sessions wait (`whyDmWaits`) and where to
+end it; a reason Libby doesn't know (null) is left out, never guessed.
 
 ## World wiki
 

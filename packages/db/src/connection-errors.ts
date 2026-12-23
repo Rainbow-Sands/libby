@@ -27,10 +27,14 @@ const UNREACHABLE_CODES = new Set([
 // What pg, which pg-boss uses, says of the same without a code. Its time limit
 // can't tell a slow answer from none, but the queue's queries are quick.
 const UNREACHABLE_MESSAGES = new Set([
+  "Client has encountered a connection error and is not queryable",
+  "Client was closed and is not queryable",
+  "Connection terminated",
   "Connection terminated due to connection timeout",
   "Connection terminated unexpectedly",
   "Query read timeout",
   "timeout exceeded when trying to connect",
+  "timeout expired",
 ]);
 
 // Whether an error came from not reaching the database, rather than from what

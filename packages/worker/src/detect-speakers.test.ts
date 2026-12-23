@@ -11,13 +11,16 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rainbot/db")>()),
   ...db,
 }));
+const download = vi.hoisted(() => vi.fn());
 vi.mock("@rainbot/storage", () => {
   const storage = {
-    downloadFile: async (_key: string, file: string) => {
+    downloadFile: async (key: string, file: string) => {
+      await download(key);
       const { writeFile } = await import("node:fs/promises");
       await writeFile(file, "flac");
     },
     uploadFile: async () => undefined,
+    isMissing: async (error: Error) => error.name === "NoSuchKey",
   };
   return {
     getAudioStorage: () => storage,
@@ -43,7 +46,8 @@ vi.mock("./clip-audio.ts", async (importOriginal) => ({
 
 const { detectSpeakers } = await import("./detect-speakers.ts");
 const { FfmpegError } = await import("./clip-audio.ts");
-const { FfmpegStepError } = await import("./errors.ts");
+const { UnrecoverableTaskError } = await import("./errors.ts");
+const { ROOM_RECORDING_GONE, ROOM_RECORDING_UNREADABLE } = await import("@rainbot/db");
 
 const failure = () =>
   detectSpeakers({ sessionId: "room-1", runId: "run-1" }).then(
@@ -84,6 +88,30 @@ it.each([
 it("fails at once when the recording can't be read", async () => {
   audio.toWav.mockRejectedValue(new FfmpegError("bad header", true));
   const error = await failure();
-  expect(error).toBeInstanceOf(FfmpegError);
-  expect(error).not.toBeInstanceOf(FfmpegStepError);
+  expect(error).toBeInstanceOf(UnrecoverableTaskError);
+  // What the run stores; ffmpeg's own words go to the log.
+  expect(error).toMatchObject({
+    message: ROOM_RECORDING_UNREADABLE,
+    cause: { message: "bad header" },
+  });
 });
+
+const named = (name: string) => Object.assign(new Error("from storage"), { name });
+
+it("fails at once when storage doesn't have the recording any more", async () => {
+  download.mockRejectedValue(named("NoSuchKey"));
+  const error = await failure();
+  expect(error).toBeInstanceOf(UnrecoverableTaskError);
+  expect(error).toMatchObject({ message: ROOM_RECORDING_GONE });
+  expect(audio.toWav).not.toHaveBeenCalled();
+});
+
+it.each(["NoSuchBucket", "AccessDenied", "TimeoutError"])(
+  "retries when storage itself is the problem (%s)",
+  async (name) => {
+    download.mockRejectedValue(named(name));
+    const error = await failure();
+    expect(error).toMatchObject({ name });
+    expect(error).not.toBeInstanceOf(UnrecoverableTaskError);
+  },
+);

@@ -17,8 +17,11 @@ async function flakyProxy() {
   const state = { hanging: false, unnoticed: false };
   const sockets = new Set<net.Socket>();
   let opened = 0;
+  // The first message of each connection, which holds its settings.
+  const greetings: string[] = [];
   const server = net.createServer((client) => {
     opened++;
+    client.once("data", (data) => greetings.push(data.toString("latin1")));
     const upstream = net.connect(Number(target.port || 5432), target.hostname);
     for (const [from, to] of [
       [client, upstream],
@@ -41,6 +44,7 @@ async function flakyProxy() {
     url: url.href,
     state,
     opened: () => opened,
+    greetings,
     open: () => sockets.size / 2,
     close: () => {
       for (const socket of sockets) socket.destroy();
@@ -284,6 +288,49 @@ describe("limitQueries", () => {
       await closeDb();
     }
   }, 20_000);
+
+  it("closes connections nobody uses, the job queue's too", async () => {
+    await stopJobQueue();
+    await limited(async (proxy) => {
+      await startJobQueue();
+      try {
+        await Promise.all(Array.from({ length: 5 }, () => db.execute(sql`select pg_sleep(0.2)`)));
+        await send();
+        expect(proxy.open()).toBeGreaterThan(0);
+        await expect.poll(proxy.open, { timeout: 5_000 }).toBe(0);
+      } finally {
+        await stopJobQueue();
+      }
+    });
+  }, 15_000);
+
+  it("has Postgres end a silent transaction after a minute, on every connection", async () => {
+    await stopJobQueue();
+    await closeDb();
+    const proxy = await flakyProxy();
+    process.env.DATABASE_URL = proxy.url;
+    const others = new TimeLimitedDb({ timeoutMs: 5_000, connections: 1 });
+    const setting = "idle_in_transaction_session_timeout\u000060000\u0000";
+    // The connections opened by this work all ask for it.
+    const asks = async (work: () => Promise<unknown>) => {
+      const before = proxy.greetings.length;
+      await work();
+      const opened = proxy.greetings.slice(before);
+      expect(opened.length).toBeGreaterThan(0);
+      for (const greeting of opened) expect(greeting).toContain(setting);
+    };
+    try {
+      limitQueries();
+      await asks(startJobQueue);
+      await asks(one);
+      await asks(() => others.run((own) => own.execute(sql`select 1`)));
+    } finally {
+      await others.close();
+      await stopJobQueue();
+      await closeDb();
+      proxy.close();
+    }
+  }, 15_000);
 
   it("refuses to be called once queries run, when it would limit nothing", async () => {
     await one();

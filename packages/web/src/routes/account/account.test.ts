@@ -42,6 +42,7 @@ beforeEach(() => {
     billingCustomerId: null,
     billingSubscriptionId: null,
     hasDmAccess: false,
+    accessEnded: null,
     dmCampaignCount: 1,
     lastSeenAt: PAST,
   };
@@ -110,9 +111,30 @@ it.each([
     "You've used your 3 free sessions. Libby still records new sessions; subscribe and she'll write up any that are waiting.",
     "Subscribe",
   ],
-])("%s", async (_case, account, summary, button) => {
-  expect(await page(account)).toEqual({ summary, button });
-});
+  [
+    "free access ended",
+    { accessEnded: { what: "free_access", at: PAST }, trial: USED },
+    "Your free access has ended. Libby still records new sessions; subscribe and she'll write up any that are waiting.",
+    "Subscribe",
+  ],
+  [
+    "credit taken back, no trial",
+    { accessEnded: { what: "credit", at: PAST }, trial: NONE },
+    "Your credit is no longer available. Libby still records new sessions; subscribe and she'll write up any that are waiting.",
+    "Subscribe",
+  ],
+  [
+    "no longer a site admin",
+    { accessEnded: { what: "admin", at: PAST }, trial: USED },
+    "Libby still records new sessions; subscribe and she'll write up any that are waiting.",
+    "Subscribe",
+  ],
+] as [string, Partial<DmAccount>, string, string][])(
+  "%s",
+  async (_case, account, summary, button) => {
+    expect(await page(account)).toEqual({ summary, button });
+  },
+);
 
 it("says nothing is paused while a past-due subscription still gives access", async () => {
   const { summary } = await page({

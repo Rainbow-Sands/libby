@@ -9,13 +9,16 @@ import {
 import {
   DENIED_REASON,
   joinRecordingVoiceChannel,
+  NOT_RESUMED_REASON,
   REMOVED_REASON,
+  restartedMessage,
   superviseVoiceConnection,
   VOICE_LOST_WARNING,
   voiceRejoinedMessage,
   voiceLostNotice,
   type RecordingVoiceConnection,
   type VoiceConnectionSupervisor,
+  type VoiceRestart,
 } from "./voice-connection.ts";
 
 import type { Company } from "./session-company.ts";
@@ -54,6 +57,16 @@ function supervise(
     ...options,
   };
   return { ...handlers, ...superviseVoiceConnection(connection, "test", handlers) };
+}
+
+function restarted(alreadyAnnounced = false) {
+  return {
+    awaySince: new Date(Date.now() - 30_000),
+    campaignName: "The Sunken Library",
+    alreadyAnnounced: () => alreadyAnnounced,
+    onAnnounced: vi.fn(),
+    onWarning: vi.fn(),
+  } satisfies VoiceRestart;
 }
 
 function fakeNetworking() {
@@ -426,6 +439,149 @@ describe("superviseVoiceConnection", () => {
       up = true;
       await vi.advanceTimersByTimeAsync(1_000);
       expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
+    });
+
+    it.each([
+      ["someone from the session", "known", true],
+      ["only other people", "strangers", false],
+      ["nobody yet", "empty", false],
+    ] as const)("after a restart, with %s there", async (_who, who, records) => {
+      const { connection } = connect();
+      const restart = restarted();
+      const { onLost, notify, mayRecord } = supervise(connection, {
+        company: () => who,
+        restart,
+        timings: undefined,
+      });
+      setState(connection, { status: VoiceConnectionStatus.Signalling });
+      expect(mayRecord()).toBe(false);
+      becomeReady(connection);
+      expect(mayRecord()).toBe(records);
+      expect(onLost).toHaveBeenCalledTimes(who === "strangers" ? 1 : 0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.mocked(notify).mock.calls).toEqual(
+        records ? [[restartedMessage("The Sunken Library")]] : [],
+      );
+      expect(restart.onAnnounced).toHaveBeenCalledTimes(records ? 1 : 0);
+    });
+
+    it("announces the next restart when Discord took this one's message too late", async () => {
+      const { connection } = connect();
+      const restart = restarted();
+      const taken = Promise.withResolvers<void>();
+      const notify = vi.fn(() => Promise.resolve()).mockReturnValueOnce(taken.promise);
+      supervise(connection, { company: () => "known", restart, notify, timings: undefined });
+      setState(connection, { status: VoiceConnectionStatus.Signalling });
+      becomeReady(connection);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(notify).toHaveBeenCalledOnce();
+      setState(connection, { status: VoiceConnectionStatus.Signalling });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(restart.onWarning).toHaveBeenCalledOnce();
+      taken.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(restart.onAnnounced).not.toHaveBeenCalled();
+    });
+
+    it("waits, out of voice or in it, while it isn't sure who is there", async () => {
+      const { connection } = connect();
+      let who: "unsure" | "known" = "unsure";
+      const { onLost, notify, mayRecord, onResumed } = supervise(connection, {
+        company: () => who,
+        restart: restarted(),
+        timings: undefined,
+      });
+      setState(connection, { status: VoiceConnectionStatus.Signalling });
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      becomeReady(connection);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(mayRecord()).toBe(false);
+      expect(onLost).not.toHaveBeenCalled();
+      expect(onResumed).not.toHaveBeenCalled();
+      who = "known";
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(onResumed).toHaveBeenCalledOnce();
+      expect(notify).toHaveBeenLastCalledWith(restartedMessage("The Sunken Library"));
+    });
+
+    it.each([
+      ["before it recorded since a restart", "unsure", NOT_RESUMED_REASON],
+      // Then "nothing since the restart" would be untrue.
+      ["after", "known", "Libby lost the connection to the voice channel"],
+    ] as const)(
+      "never says that nobody was there when it can't find out, %s",
+      (_when, who, reason) => {
+        const { connection } = connect({ readyOnJoin: () => true });
+        const { mayRecord, onLost, unsureForGood } = supervise(connection, {
+          company: () => who,
+          restart: restarted(),
+        });
+        expect(mayRecord()).toBe(who === "known");
+        unsureForGood();
+        expect(onLost).toHaveBeenCalledExactlyOnceWith(reason);
+      },
+    );
+
+    it("has the next return announced once it warned that it was away", async () => {
+      const { connection } = connect();
+      const restart = restarted(true);
+      let forgotten = 0;
+      const { notify } = supervise(connection, {
+        restart,
+        timings: undefined,
+        // A crash right after the message must find it forgotten already.
+        notify: vi.fn(() => void (forgotten = restart.onWarning.mock.calls.length)),
+      });
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING);
+      expect(forgotten).toBe(1);
+    });
+
+    it("doesn't repeat itself after another restart, but reports a later outage", async () => {
+      const { connection } = connect({ readyOnJoin: () => true });
+      const { notify, mayRecord, onResumed, voiceReplaced } = supervise(connection, {
+        restart: restarted(true),
+        timings: undefined,
+      });
+      expect(mayRecord()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(onResumed).toHaveBeenCalledExactlyOnceWith(false);
+      expect(notify).not.toHaveBeenCalled();
+      voiceReplaced(null);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(vi.mocked(notify).mock.calls).toEqual([
+        [VOICE_LOST_WARNING],
+        [voiceRejoinedMessage(true)],
+      ]);
+    });
+
+    it.each([
+      ["warned that it was away", (c: RecordingVoiceConnection) => disconnect(c), null],
+      ["got a new gateway session", () => {}, "channel-1"],
+    ])("repeats itself after another restart if it %s", async (_case, before, listed) => {
+      const { connection } = connect({ readyOnJoin: () => true });
+      const { notify, mayRecord, voiceReplaced } = supervise(connection, {
+        restart: restarted(true),
+        timings: undefined,
+      });
+      before(connection);
+      if (listed) voiceReplaced(listed);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(mayRecord()).toBe(true);
+      expect(notify).toHaveBeenLastCalledWith(restartedMessage("The Sunken Library"));
+    });
+
+    it("repeats itself after another restart if nothing was recorded for long", async () => {
+      const { connection } = connect({ readyOnJoin: () => true });
+      const awaySince = new Date(Date.now() - 3 * 60 * 60_000);
+      const { notify, mayRecord } = supervise(connection, {
+        restart: { ...restarted(true), awaySince },
+        timings: undefined,
+      });
+      expect(mayRecord()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(restartedMessage("The Sunken Library"));
     });
 
     it("still posts its return after another drop came before Discord took the message", async () => {
@@ -822,6 +978,10 @@ describe("voice status messages", () => {
     expect(voiceRejoinedMessage(true)).toBe(
       "Libby lost the connection to the voice channel, but is back and recording again. Nothing was recorded while Libby was away. To end the recording, use `/stop` or disconnect Libby from the channel. If someone already did that while Libby was away, Libby didn't see it, so please do it again.",
     );
+    expect(restartedMessage("The Sunken Library")).toBe(
+      "Libby lost the connection to the voice channel, but is back and recording **The Sunken Library** again. Nothing was recorded while Libby was away. To end the recording, use `/stop` or disconnect Libby from the channel. If someone already did that while Libby was away, Libby didn't see it, so please do it again.",
+    );
+    expect(restartedMessage("**Loud** Heroes")).toContain("**\\*\\*Loud\\*\\* Heroes** again");
     expect(voiceLostNotice("Libby lost the connection to the voice channel")).toBe(
       "⚠️ Libby lost the connection to the voice channel, so the recording has ended. Use `/start` to record again.",
     );

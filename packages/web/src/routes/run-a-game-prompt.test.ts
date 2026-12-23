@@ -1,6 +1,6 @@
 import { render } from "svelte/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SubscriptionStatus, TrialState } from "@rainbot/db";
+import type { DmAccount, SubscriptionStatus, TrialState } from "@rainbot/db";
 import { PLAYER } from "../test/campaign-access.ts";
 import { formRequest, outcome, routeEvent } from "../test/route.ts";
 
@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   subscriptionStatus: "none" as SubscriptionStatus,
   dmCreditUntil: null as Date | null,
   subscriptionRenewsAt: null as Date | null,
+  accessEnded: null as DmAccount["accessEnded"],
   price: null as object | null,
 }));
 
@@ -36,6 +37,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
     subscriptionStatus: state.subscriptionStatus,
     dmCreditUntil: state.dmCreditUntil,
     subscriptionRenewsAt: state.subscriptionRenewsAt,
+    accessEnded: state.accessEnded,
     trial: state.trial,
   })),
 }));
@@ -62,6 +64,7 @@ beforeEach(() => {
   state.subscriptionStatus = "none";
   state.dmCreditUntil = null;
   state.subscriptionRenewsAt = null;
+  state.accessEnded = null;
   state.price = PRICE;
 });
 
@@ -268,6 +271,23 @@ describe("with billing on", () => {
     expect(offer.buttons).toEqual(["Subscribe"]);
     expect(text + offer.text).not.toMatch(/free session|subscription has ended|Renew/);
     expect(await createCampaign()).toMatchObject({ kind: "redirect" });
+  });
+
+  it.each([
+    ["free_access", "Your free access has ended."],
+    ["credit", "Your credit is no longer available."],
+    ["admin", null],
+  ] as const)("says what a site admin ended, not that the trial is used: %s", async (what, why) => {
+    state.accessEnded = { what, at: new Date("2026-06-01") };
+    state.trial = { limit: 3, used: 10, remaining: 0 };
+    const { text } = await homePage();
+    expect(text).toContain(`Want to run a game?${why ? ` ${why}` : ""} Set up a campaign`);
+    const offer = await runAGamePage("/run-a-game");
+    expect(offer.text).toContain(
+      `${why ? `${why} ` : ""}Subscribe and Libby picks up right where you left off`,
+    );
+    expect(offer.buttons).toEqual(["Subscribe"]);
+    expect(text + offer.text).not.toMatch(/free session|null/);
   });
 
   it("says credit ran out, and offers to renew, when it outlasted the subscription", async () => {

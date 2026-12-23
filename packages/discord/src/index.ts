@@ -4,7 +4,7 @@ import { recoverSessions } from "./recovery.ts";
 import { finishStoppedNotices } from "./stop-report.ts";
 import { startUnsavedClipRetries } from "./unsaved-clips.ts";
 import { startReminderScheduler } from "./reminders.ts";
-import { limitQueries, startJobQueue } from "@rainbot/db";
+import { isDatabaseUnreachable, limitQueries, startJobQueue } from "@rainbot/db";
 import { getActiveSessions, getEndings } from "./recording.ts";
 import { createProcessShutdown } from "./session-shutdown.ts";
 import type { Client } from "discord.js";
@@ -37,7 +37,14 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   });
 }
 
-await startJobQueue();
+// Not waited for, and whatever needs the queue starts it again. Without a
+// database Libby still has to be there: she remembers who tells her to stop, and
+// rejoins the sessions a restart cut off as soon as it is back (recovery.ts).
+// Any other error exits the process, above.
+void startJobQueue().catch((error: unknown) => {
+  if (!isDatabaseUnreachable(error)) throw error;
+  console.error("The database is away, starting without it:", error);
+});
 await registerCommands();
 ({ bot } = await startBot());
 leaveForgottenChannels(bot);

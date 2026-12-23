@@ -16,6 +16,7 @@ import {
   type SegmentRef,
 } from "@rainbot/worker";
 import { forgetRemovedClips, readRemovedClips, readSessionPeople } from "./removed-clips.ts";
+import { removeRestartNote } from "./restart-note.ts";
 import { DOUBTFUL_CLIP_REASON, STRANGERS_CLIP_REASON } from "./stop-outcome.ts";
 import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts";
 
@@ -167,7 +168,7 @@ async function registerUnregisteredClips(
   sessionId: string,
   runId: string | null,
   sessionDir: string,
-  skip: ReadonlySet<string>,
+  busy: (segmentId: string) => boolean,
 ): Promise<void> {
   const byRun = new Map<string, ClipSidecar[]>();
   for (const file of await listClips(sessionDir)) {
@@ -175,7 +176,7 @@ async function registerUnregisteredClips(
     if (ext !== SIDECAR_EXTENSION) continue;
     // Also one that began since: its file is still too short, and would be
     // taken for a clip without audio.
-    if (skip.has(segmentId) || busyClips.has(segmentId)) continue;
+    if (busy(segmentId)) continue;
     // One clip's bad sidecar must not keep the others out. removeSavedClips
     // deals with it.
     const sidecar = await readSidecar(sessionDir, segmentId);
@@ -237,37 +238,37 @@ async function registerBatch(
   }
 }
 
-export interface Speakers {
+export interface SidecarSpeakers {
   userIds: Set<string>;
+  lastClipAt: Date | null;
   // False when a sidecar or their folder can't be read, so someone may be missing.
   complete: boolean;
 }
 
-// Everyone who has a clip in the session from before then, registered or not.
-export async function listSpeakers(
-  sessionId: string,
+// Everyone who has a clip from before then that isn't in Postgres yet.
+export async function listSidecarSpeakers(
   sessionDir: string,
   before: Date,
-): Promise<Speakers> {
+): Promise<SidecarSpeakers> {
   const userIds = new Set<string>();
-  // The files first: one registered meanwhile is then in the database.
+  let last = 0;
+  let complete = true;
   const files = await listClips(sessionDir).catch((error: unknown) => {
     console.error(`[session] could not list the clips in ${sessionDir}:`, error);
-    return null;
+    complete = false;
+    return [];
   });
-  let complete = files !== null;
-  const add = (clip: { timestamp: string; userId?: string | null }) => {
-    if (clip.userId && new Date(clip.timestamp) < before) userIds.add(clip.userId);
-  };
-  for (const file of files ?? []) {
+  for (const file of files) {
     const { name: segmentId, ext } = path.parse(file);
     if (ext !== SIDECAR_EXTENSION) continue;
     const sidecar = await readSidecar(sessionDir, segmentId);
-    if (typeof sidecar !== "string") add(sidecar);
-    else if (sidecar !== "missing") complete = false;
+    if (typeof sidecar !== "string") {
+      if (Date.parse(sidecar.timestamp) >= before.getTime()) continue;
+      userIds.add(sidecar.userId);
+      last = Math.max(last, Date.parse(sidecar.endedAt ?? sidecar.timestamp));
+    } else if (sidecar !== "missing") complete = false;
   }
-  for (const segment of await getAudioSegmentsForRecovery(sessionId)) add(segment);
-  return { userIds, complete };
+  return { userIds, lastClipAt: last ? new Date(last) : null, complete };
 }
 
 // The audio goes first: a clip without a sidecar is one nobody may delete.
@@ -370,7 +371,9 @@ async function setDoubtfulClipsAside(sessionId: string, sessionDir: string): Pro
 }
 
 export interface SaveClipsOptions {
-  // Clips another part of the recorder is still finalizing (busyClips).
+  // Clips to leave alone, besides busyClips. Looked at again for each clip, so
+  // clips may be added while this runs: a session that records adds each one
+  // before registering it.
   skip?: ReadonlySet<string>;
   // How long to wait for the uploads, by default a limit of its own. After
   // that they carry on in the background, every clip still getting its try:
@@ -476,7 +479,8 @@ export async function saveUnsavedClips(
     noted === "damaged"
       ? (await listDoubtfulClips(sessionId, sessionDir)).map(({ segmentId }) => segmentId)
       : (noted ?? []);
-  const busy = new Set([...(skip ?? []), ...busyClips, ...removed]);
+  const busyBefore = new Set([...(skip ?? []), ...busyClips, ...removed]);
+  const busy = (id: string) => busyBefore.has(id) || busyClips.has(id) || skip?.has(id) === true;
   await registerUnregisteredClips(sessionId, runId, sessionDir, busy);
   const segments = await getAudioSegmentsForRecovery(sessionId);
   type QueuedClip = { segment: (typeof segments)[number]; runId: string; audioFile: string };
@@ -487,7 +491,7 @@ export async function saveUnsavedClips(
     const segmentRunId = segment.runId;
     if (segmentRunId === null || (runId !== null && segmentRunId !== runId)) continue;
     if (segment.audioStatus === "ready") continue;
-    if (busy.has(segment.segmentId) || busyClips.has(segment.segmentId)) continue;
+    if (busy(segment.segmentId)) continue;
 
     const extension = path.extname(segment.audioObjectKey) || ".ogg";
     const audioFile = `clips/${segment.segmentId}${extension}`;
@@ -635,6 +639,7 @@ export async function removeSavedClips(sessionId: string, sessionDir: string): P
     console.error(`[session] keeping ${kept.size} unsaved clip(s) in ${clipsDir}`);
     return;
   }
+  removeRestartNote(sessionDir);
   await rmdir(clipsDir).catch(() => undefined);
   try {
     // What a crash left of a note it cut short.

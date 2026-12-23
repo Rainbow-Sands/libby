@@ -2,7 +2,7 @@
   import type { PageData } from "./$types";
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
-  import { firstSessions, plural, startAgain } from "$lib/billing";
+  import { ACCESS_ENDED, firstSessions, plural, startAgain } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import LocalTime from "$lib/components/LocalTime.svelte";
 
@@ -45,7 +45,9 @@
             Your Libby subscription has ended.
           {:else if data.refusal?.reason === "credit_ended"}
             Your Libby credit has run out.
-          {:else if data.trial && data.trial.limit > 0}
+          {:else if data.refusal?.reason === "free_access_ended" || data.refusal?.reason === "credit_revoked"}
+            {ACCESS_ENDED[data.refusal.reason]}.
+          {:else if data.refusal?.reason === "trial_used" && data.trial}
             You've used your {plural(data.trial.limit, "free session")}.
           {/if}
           Set up a campaign and Libby will record your sessions and keep them safe.

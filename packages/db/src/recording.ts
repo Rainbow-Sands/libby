@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, ne, notInArray, sql } from "drizzle-orm";
 import { utcClockTimestamp } from "./clock.ts";
 import { db, TimeLimitedDb } from "./client.ts";
 import {
@@ -9,6 +9,8 @@ import {
   type SessionSource,
 } from "./domain.ts";
 import {
+  campaignMembers,
+  campaigns,
   deletedSessions,
   handledSessionProblems,
   processingRuns,
@@ -101,11 +103,14 @@ async function insertRecordingSession(
 export interface RecoverableSession {
   id: string;
   campaignId: string;
+  campaignName: string;
   channelId: string;
   sessionDir: string;
   runId: string;
   status: RecoverableSessionStatus;
   startedAt: Date;
+  // The bot's last beat (recordRecordingHeartbeat), null before the first.
+  lastHeartbeatAt: Date | null;
 }
 
 export async function getRecoverableSessionsForGuild(
@@ -115,13 +120,16 @@ export async function getRecoverableSessionsForGuild(
     .select({
       id: sessions.id,
       campaignId: sessions.campaignId,
+      campaignName: campaigns.name,
       channelId: sessions.channelId,
       sessionDir: sessions.sessionDir,
       runId: sessions.activeRunId,
       status: sessions.status,
       startedAt: sessions.startedAt,
+      lastHeartbeatAt: sessions.lastHeartbeatAt,
     })
     .from(sessions)
+    .innerJoin(campaigns, eq(campaigns.id, sessions.campaignId))
     .where(
       and(
         eq(sessions.guildId, guildId),
@@ -669,10 +677,18 @@ export async function removeRecordedSegments(
 // A live recording has no stuck problem, so a "Mark handled" an admin gave
 // an earlier stall of this run is cleared with the beat (one statement): a
 // later stall, or a later stuck step of the same run, shows again.
-export async function recordRecordingHeartbeat(sessionId: string, runId: string): Promise<boolean> {
+//
+// It also saves the voice channel the bot is in, which changes when someone
+// moves it, so recovery rejoins the right one after a restart.
+export async function recordRecordingHeartbeat(
+  sessionId: string,
+  runId: string,
+  channelId?: string,
+): Promise<boolean> {
   const [row] = await db.execute<{ recording: boolean }>(sql`
     with beat as (
-      update ${sessions} set last_heartbeat_at = now()
+      update ${sessions} set last_heartbeat_at = now(),
+        channel_id = coalesce(${channelId ?? null}, ${sessions.channelId})
       where ${sessions.id} = ${sessionId} and ${sessions.activeRunId} = ${runId}
         and ${sessions.status} = 'recording'
       returning 1
@@ -684,6 +700,25 @@ export async function recordRecordingHeartbeat(sessionId: string, runId: string)
     select exists (select 1 from beat) as recording
   `);
   return row?.recording ?? false;
+}
+
+// Someone moved the bot. Unlike a heartbeat this is no sign of life: after a
+// restart the bot may not be back in voice yet.
+export async function saveRecordingChannel(
+  sessionId: string,
+  runId: string,
+  channelId: string,
+): Promise<void> {
+  await db
+    .update(sessions)
+    .set({ channelId })
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.activeRunId, runId),
+        eq(sessions.status, "recording"),
+      ),
+    );
 }
 
 // Whether the session still records under this run. The bot asks before it
@@ -702,6 +737,45 @@ export async function isRecordingOpen(sessionId: string, runId: string): Promise
     )
     .limit(1);
   return row !== undefined;
+}
+
+export interface SessionPeople {
+  // Discord user ids.
+  userIds: string[];
+  // When the newest clip was recorded, null without any.
+  lastClipAt: Date | null;
+}
+
+// Who belongs to a recording, for a bot that lost its memory in a restart:
+// everyone it heard, and the campaign's DM and players, who may have been there
+// without a word. Only clips that began before then count.
+export async function getSessionPeople(sessionId: string, before: Date): Promise<SessionPeople> {
+  const [speakers, members] = await Promise.all([
+    db
+      .select({
+        userId: sessionSegments.userId,
+        // ISO strings in UTC, so the greatest is the latest.
+        lastClipAt: sql<string>`max(greatest(${sessionSegments.recordedAt}, ${sessionSegments.endedAt}))`,
+      })
+      .from(sessionSegments)
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          lt(sessionSegments.recordedAt, before.toISOString()),
+        ),
+      )
+      .groupBy(sessionSegments.userId),
+    db
+      .select({ userId: campaignMembers.userId })
+      .from(campaignMembers)
+      .innerJoin(sessions, eq(sessions.campaignId, campaignMembers.campaignId))
+      .where(eq(sessions.id, sessionId)),
+  ]);
+  const last = speakers.map((speaker) => Date.parse(speaker.lastClipAt));
+  return {
+    userIds: [...new Set([...speakers, ...members].map(({ userId }) => userId))],
+    lastClipAt: last.length > 0 ? new Date(Math.max(...last)) : null,
+  };
 }
 
 export async function beginClosingSession(sessionId: string, runId: string): Promise<void> {

@@ -5,6 +5,9 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
+  getAudioSegmentRefs: vi.fn(),
+  startSpeakerDetectionAgain: vi.fn(),
+  startTranscriptRegeneration: vi.fn(),
   getRecordingStoppedAt: vi.fn(),
   LOST_CLIP_MESSAGE: "lost",
   markSegmentReady: vi.fn(),
@@ -28,8 +31,13 @@ vi.mock("@rainbot/storage", () => ({
   getAudioStorage: () => storage,
 }));
 
-const { CLIP_RETRY_DELAYS_MS, completeAudioSegment, removeAudioSegments, requestWorldUpdateRetry } =
-  await import("./pipeline.ts");
+const {
+  CLIP_RETRY_DELAYS_MS,
+  completeAudioSegment,
+  removeAudioSegments,
+  requestWorldUpdateRetry,
+  requestTranscriptRegeneration,
+} = await import("./pipeline.ts");
 
 function failTimes(fn: ReturnType<typeof vi.fn>, times: number) {
   for (let i = 0; i < times; i++) fn.mockRejectedValueOnce(new Error(`blip ${i + 1}`));
@@ -440,5 +448,30 @@ describe("requestWorldUpdateRetry", () => {
       kind: "later-sessions",
     });
     expect(db.retryWorldUpdate).toHaveBeenCalledWith("session-1");
+  });
+});
+
+describe("requestTranscriptRegeneration", () => {
+  beforeEach(() => {
+    db.startSpeakerDetectionAgain.mockResolvedValue("detecting-run");
+    db.startTranscriptRegeneration.mockResolvedValue("transcribing-run");
+  });
+
+  it("transcribes the clips there are", async () => {
+    db.getAudioSegmentRefs.mockResolvedValue([ref]);
+    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("transcribing-run");
+    expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", [ref]);
+    expect(db.startSpeakerDetectionAgain).not.toHaveBeenCalled();
+  });
+
+  it("finds the voices again when there are none", async () => {
+    db.getAudioSegmentRefs.mockResolvedValue([]);
+    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("detecting-run");
+    expect(db.startTranscriptRegeneration).not.toHaveBeenCalled();
+
+    // Not a recording of the table: refused as before.
+    db.startSpeakerDetectionAgain.mockResolvedValue(null);
+    await requestTranscriptRegeneration("s1");
+    expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", []);
   });
 });

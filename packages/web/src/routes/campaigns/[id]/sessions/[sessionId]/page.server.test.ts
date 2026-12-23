@@ -33,7 +33,8 @@ vi.mock("@rainbot/storage", () => ({
 vi.mock("$lib/server/world", () => ({ toWorldLinkPages: () => [] }));
 
 const { actions, load } = await import("./+page.server.ts");
-const { UNSPLIT_TRACKS_REFUSAL } = await import("$lib/server/session-failure");
+const { UNSPLIT_TRACKS_REFUSAL, roomRecordingRefusal } =
+  await import("$lib/server/session-failure");
 
 const CAMPAIGN = "campaign-1";
 const SESSION = "session-1";
@@ -158,6 +159,47 @@ describe.each([
   });
 });
 
+describe("running a recording of the table again", () => {
+  const again = () =>
+    (actions.regenerateTranscript as (event: never) => Promise<unknown>)(event(ADMIN));
+
+  it.each([
+    "Libby couldn't read the recording uploaded for this session.",
+    "Libby no longer has the recording uploaded for this session.",
+  ])("refuses when that can't help: %s", async (error) => {
+    db.getLatestRunError.mockResolvedValue(error);
+    expect(await again()).toMatchObject({
+      status: 409,
+      data: { message: roomRecordingRefusal(error) },
+    });
+    expect(worker.requestTranscriptRegeneration).not.toHaveBeenCalled();
+  });
+
+  it("says so when another admin was first", async () => {
+    worker.requestTranscriptRegeneration.mockRejectedValueOnce(
+      new Error(`Session ${SESSION} is already being processed`),
+    );
+    expect(await outcome(again)).toEqual({ status: 409 });
+  });
+
+  it("isn't found once somebody deleted it", async () => {
+    worker.requestTranscriptRegeneration.mockRejectedValueOnce(
+      new Error(`Session ${SESSION} was not found`),
+    );
+    expect(await outcome(again)).toEqual({ status: 404 });
+  });
+
+  it("refuses while Libby is still finding the voices", async () => {
+    db.getSessionDetail.mockResolvedValue({
+      id: SESSION,
+      campaignId: CAMPAIGN,
+      status: "detecting",
+    });
+    expect(await outcome(again)).toEqual({ status: 409 });
+    expect(worker.requestTranscriptRegeneration).not.toHaveBeenCalled();
+  });
+});
+
 describe("where to end a wait for billing", () => {
   const paused = {
     dm: { id: DM, username: "Morgan" },
@@ -185,6 +227,26 @@ describe("where to end a wait for billing", () => {
       href: `/campaigns/${CAMPAIGN}/sponsor`,
       label: "Sponsor Morgan's table",
     });
+  });
+
+  it("tells site admins why, and nobody else", async () => {
+    const adminFor = async (userId: string) =>
+      ((await load(event(userId))) as { billingAdmin: unknown }).billingAdmin;
+    expect(await adminFor(ADMIN)).toEqual({
+      why: "Morgan's subscription has ended.",
+      dmName: "Morgan",
+    });
+    expect(await adminFor(DM)).toBeNull();
+    expect(await adminFor(PLAYER)).toBeNull();
+    db.getCampaignDmState.mockResolvedValue({
+      ...paused,
+      dm: null,
+      pausedFor: { reason: null, action: "subscribe" },
+    });
+    expect(await adminFor(ADMIN)).toEqual({ why: null, dmName: null });
+    // Billing is active and the session only waits its turn.
+    db.getCampaignDmState.mockResolvedValue({ ...paused, canRun: true, pausedFor: null });
+    expect(await adminFor(ADMIN)).toBeNull();
   });
 
   it("is nothing while billing is active, or can't be read", async () => {

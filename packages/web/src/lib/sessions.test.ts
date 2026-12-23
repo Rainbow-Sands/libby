@@ -72,6 +72,9 @@ describe("a wait for billing", () => {
     expect(transcriptNote(input, false)?.text).toBe(
       "Libby will add the transcript once a subscription is active for this campaign.",
     );
+    expect(transcriptNote({ ...input, status: "detecting" }, false)).toEqual(
+      transcriptNote(input, false),
+    );
     expect(transcriptNote(input, true)?.text).toMatch(/^Libby will add the rest of the transcript/);
     // One waiting only for the world, or its recap, has its transcript.
     expect(transcriptNote({ status: "done", waitingFor: "billing" }, true)).toBeNull();

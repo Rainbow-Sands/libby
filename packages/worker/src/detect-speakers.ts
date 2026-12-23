@@ -8,6 +8,8 @@ import {
   planClips,
   speakerLabel,
   speakerTimeline,
+  ROOM_RECORDING_GONE,
+  ROOM_RECORDING_UNREADABLE,
   type DetectSpeakersJob,
   type DetectedClip,
   type DetectedSpeaker,
@@ -19,8 +21,17 @@ import {
   getAudioStorage,
   speakerSampleObjectKey,
 } from "@rainbot/storage";
-import { CUT_CONCURRENCY, cutClip, ffmpeg, ffmpegStep, forEachLimit, toWav } from "./clip-audio.ts";
+import {
+  CUT_CONCURRENCY,
+  cutClip,
+  ffmpeg,
+  FfmpegError,
+  ffmpegStep,
+  forEachLimit,
+  toWav,
+} from "./clip-audio.ts";
 import { diarizationModel, requestDiarization } from "./diarization.ts";
+import { RoomRecordingError } from "./errors.ts";
 import {
   embedVoice,
   speakerEmbeddingModel,
@@ -106,9 +117,19 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
       directory,
       `original${path.extname(target.recordingObjectKey) || ".audio"}`,
     );
-    await getAudioStorage().downloadFile(target.recordingObjectKey, original);
+    const storage = getAudioStorage();
+    await storage
+      .downloadFile(target.recordingObjectKey, original)
+      .catch(async (error: unknown) => {
+        if (!(await storage.isMissing(error))) throw error;
+        throw new RoomRecordingError(ROOM_RECORDING_GONE, error);
+      });
     const wav = path.join(directory, "audio.wav");
-    await ffmpegStep("decode", () => toWav(original, wav));
+    await ffmpegStep("decode", () => toWav(original, wav)).catch((error: unknown) => {
+      // Any other failure is one a retry may fix (ffmpegStep).
+      if (!(error instanceof FfmpegError)) throw error;
+      throw new RoomRecordingError(ROOM_RECORDING_UNREADABLE, error);
+    });
     await rm(original);
 
     const started = Date.now();

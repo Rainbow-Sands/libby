@@ -48,12 +48,16 @@ describe("trackSessionCompany", () => {
     expect(company.who()).toBe("known");
   });
 
-  it("counts people it is told about who aren't there", () => {
-    const { company, set } = setup({ "voice-1": ["alice"] });
-    company.meet(["bob"]);
-    expect(company.knows("bob")).toBe(true);
-    set("voice-1", ["bob"]);
-    expect(company.who()).toBe("known");
+  it("takes the session's people after a restart, not whoever is there", () => {
+    const { client, state } = setup({ "voice-1": ["mallory"] });
+    state.recording = false;
+    const company = trackSessionCompany(client as unknown as Client, "guild-1", {
+      channelId: () => "voice-1",
+      recording: () => state.recording,
+      known: ["alice"],
+      onChange: () => {},
+    });
+    expect(company.who()).toBe("strangers");
   });
 
   it("does not count bots, in the channel or in the session", () => {
@@ -104,6 +108,40 @@ describe("trackSessionCompany", () => {
       set("voice-1", ["alice", "bob"]);
       set("voice-1", ["bob"]);
       expect(company.who()).toBe("known");
+    });
+
+    it("admits whoever is there when the doubt ends, while it records", () => {
+      const { company, state, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["bob"]);
+      state.recording = false;
+      vi.advanceTimersByTime(1_000);
+      expect(company.knows("bob")).toBe(false);
+      state.recording = true;
+      company.doubt(1_000);
+      vi.advanceTimersByTime(999);
+      expect(company.knows("bob")).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(company.knows("bob")).toBe(true);
+    });
+
+    // Node's timers and Date don't run on the same clock.
+    it("admits whoever is there though the timer fires a moment early", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["bob"]);
+      vi.setSystemTime(Date.now() - 1);
+      vi.advanceTimersByTime(1_000);
+      expect(company.knows("bob")).toBe(true);
+    });
+
+    it("admits nobody by the time once stopped", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["bob"]);
+      company.stop();
+      vi.advanceTimersByTime(1_000);
+      expect(company.knows("bob")).toBe(false);
     });
 
     it("admits whoever comes once a check has passed", () => {

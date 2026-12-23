@@ -189,7 +189,10 @@
   function confirmTranscriptRegeneration(event: SubmitEvent) {
     if (
       !window.confirm(
-        "Re-transcribe every saved audio clip and regenerate the recap and title?",
+        // A recording of the table whose voices were never found has no clips.
+        sessionStatus === "failed" && roomProgress?.turns === 0
+          ? "Run this session again? Libby starts over: she listens to the whole recording, tells the voices apart and then transcribes it."
+          : "Re-transcribe every saved audio clip and regenerate the recap and title?",
       )
     ) {
       event.preventDefault();
@@ -317,6 +320,12 @@
 {#snippet billingAction()}
   {#if waitingFor === "billing" && data.billingLink}
     <a href={data.billingLink.href}>{data.billingLink.label}</a>
+  {/if}
+  {#if waitingFor === "billing" && data.billingAdmin}
+    <span class="billing-admin">
+      {data.billingAdmin.why}
+      Give {data.billingAdmin.why ? "them" : (data.billingAdmin.dmName ?? "the DM")} credit or free access on the <a href="/admin">Members page</a>, and Libby will get to this session when its turn comes.
+    </span>
   {/if}
 {/snippet}
 
@@ -1143,6 +1152,10 @@
   }
   .live-facts {
     color: var(--ink);
+  }
+  .billing-admin {
+    display: block;
+    margin-top: 0.4rem;
   }
   .live-note {
     margin-left: auto;

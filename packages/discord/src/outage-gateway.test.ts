@@ -47,6 +47,8 @@ const { attachRecordingSession } = await import("./session.ts");
 const { busyClips } = await import("./clip-files.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
+const { restartedMessage, STRANGERS_REASON, voiceLostNotice } =
+  await import("./voice-connection.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { getActiveSession, getUnfinishedShutdowns, removeUnfinishedShutdown, setActiveSession } =
   await import("./recording.ts");
@@ -119,11 +121,13 @@ beforeEach(async () => {
   database.session = {
     id: SESSION,
     campaignId: "campaign-1",
+    campaignName: "The Sunken Library",
     channelId: VOICE,
     sessionDir,
     runId: RUN,
     status: "recording",
     startedAt,
+    lastHeartbeatAt: startedAt,
   };
   const channel = client.guilds.cache.get(GUILD)!.channels.cache.get(VOICE) as VoiceBasedChannel;
   attachRecordingSession(client, channel, GUILD, VOICE, SESSION, RUN, sessionDir, "campaign-1");
@@ -344,10 +348,10 @@ describe("the gateway and the database gone together, voice back first", () => {
       const { retries } = await finish(
         recoverSessions(client, { recordingsDir: root, retryDelaysMs: [1_000] }),
       );
-      await finish(retries);
+      await vi.advanceTimersByTimeAsync(3_000);
       expect(database.queued).toEqual([ALICE]);
       database.down = false;
-      await finish(retryUnsavedClips(root));
+      await finish(retries);
       await onlyAliceIsLeft();
     });
   });
@@ -375,6 +379,88 @@ describe("the gateway and the database gone together, voice back first", () => {
     expect(database.status).toBe("transcribing");
     expect(getActiveSession(GUILD)).toBeNull();
     expect(await clearedAway()).toBe(true);
+  });
+
+  describe("a restart while nobody is in the channel", () => {
+    beforeEach(async () => {
+      await say(ALICE);
+      await until(() => database.queued.length === 1);
+      await finish(getActiveSession(GUILD)!.suspend());
+      restartProcess();
+      gateway.move(ALICE, null, "a");
+      await until(() => !isInVoice(ALICE));
+      gateway.posts.length = 0;
+      await finish(recoverSessions(client, { recordingsDir: root }));
+      setVoice(VoiceConnectionStatus.Ready);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(getActiveSession(GUILD)).not.toBeNull();
+      expect(gateway.posts).toEqual([]);
+    });
+
+    it("records nobody when a stranger comes, and ends", async () => {
+      gateway.move(MALLORY, VOICE, "m");
+      await until(() => isInVoice(MALLORY));
+      if (connection()) await say(MALLORY);
+      await until(() => database.status === "transcribing");
+      expect([...database.rows.values()].map((row) => row.userId)).toEqual([ALICE]);
+      await until(() => gateway.posts.length > 0);
+      expect(gateway.posts).toEqual([voiceLostNotice(STRANGERS_REASON)]);
+    });
+
+    it("goes on when someone from the session comes back", async () => {
+      gateway.move(ALICE, VOICE, "a");
+      await until(() => isInVoice(ALICE));
+      await say(ALICE);
+      await until(() => database.queued.length === 2);
+      await until(() => gateway.posts.length > 0);
+      expect(gateway.posts).toEqual([restartedMessage("The Sunken Library")]);
+    });
+  });
+
+  describe("a restart, and hours without the database", () => {
+    const HOUR = 60 * 60_000;
+    let recovering: Promise<void>;
+
+    // The last process died that long ago, and its successor can't ask anything.
+    async function restartWithoutDatabase(hours: number) {
+      await say(ALICE);
+      await until(() => database.queued.length === 1);
+      await finish(getActiveSession(GUILD)!.suspend());
+      restartProcess();
+      database.down = true;
+      const diedAt = new Date(Date.now() - hours * HOUR);
+      Object.assign(database.session!, { startedAt: diedAt, lastHeartbeatAt: diedAt });
+      gateway.joins.length = 0;
+      const options = { recordingsDir: root, retryDelaysMs: [1_000] };
+      const { retries } = await finish(recoverSessions(client, options));
+      recovering = retries;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(getActiveSession(GUILD)).toBeNull();
+      expect(gateway.joins).toEqual([]);
+    }
+
+    it("goes on with the session, and says that nothing was recorded meanwhile", async () => {
+      await restartWithoutDatabase(5);
+      database.down = false;
+      await finish(recovering);
+      await until(() => gateway.joins.includes(VOICE));
+      setVoice(VoiceConnectionStatus.Ready);
+      await say(ALICE);
+      await until(() => database.queued.length === 2);
+      await until(() => gateway.posts.includes(restartedMessage("The Sunken Library")));
+    });
+
+    it("ends the session when only other people are there", async () => {
+      await restartWithoutDatabase(5);
+      gateway.voice.delete(ALICE);
+      gateway.move(ALICE, null, "a");
+      gateway.move(MALLORY, VOICE, "m");
+      await until(() => isInVoice(MALLORY) && !isInVoice(ALICE));
+      database.down = false;
+      await finish(recovering);
+      expect(gateway.joins).toEqual([]);
+      expect(database.status).toBe("transcribing");
+    });
   });
 
   it("records on, and keeps everything, when the session's people are still there", async () => {

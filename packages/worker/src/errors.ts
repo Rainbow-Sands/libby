@@ -68,6 +68,16 @@ function contextOverflowSizes({
   return "the request did not fit the model's context";
 }
 
+// A recording of the whole table that no retry can read: ffmpeg refused it, or
+// storage doesn't have it. The message is what the run stores.
+export class RoomRecordingError extends UnrecoverableTaskError {
+  constructor(message: string, cause: unknown) {
+    super(message);
+    this.name = "RoomRecordingError";
+    this.cause = cause;
+  }
+}
+
 // ffmpeg failing on an upload for a reason other than the file being
 // unreadable: finding the silences, joining a voice's turns or cutting a clip,
 // or a decode that was killed or that the disk failed. This is about the

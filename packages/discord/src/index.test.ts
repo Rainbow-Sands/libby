@@ -1,37 +1,85 @@
-import { afterEach, expect, it, vi } from "vitest";
+// What the process does on its way up, without Discord or a database.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const calls = vi.hoisted(() => [] as string[]);
-const note = vi.hoisted(() => (name: string, result: unknown = undefined) => async () => {
-  calls.push(name);
-  return result;
+const db = vi.hoisted(() => ({
+  limitQueries: vi.fn(),
+  startJobQueue: vi.fn(),
+  isDatabaseUnreachable: vi.fn(),
+}));
+const discord = vi.hoisted(() => ({ registerCommands: vi.fn(), startBot: vi.fn() }));
+const recovery = vi.hoisted(() => ({ recoverSessions: vi.fn() }));
+vi.mock("@rainbot/db", () => db);
+vi.mock("./discord.ts", () => discord);
+vi.mock("./recovery.ts", () => recovery);
+vi.mock("./gateway.ts", () => ({ leaveForgottenChannels: vi.fn() }));
+vi.mock("./stop-report.ts", () => ({ finishStoppedNotices: vi.fn() }));
+vi.mock("./unsaved-clips.ts", () => ({ startUnsavedClipRetries: vi.fn() }));
+vi.mock("./reminders.ts", () => ({ startReminderScheduler: vi.fn() }));
+vi.mock("./recording.ts", () => ({ getActiveSessions: vi.fn(), getEndings: vi.fn() }));
+vi.mock("./session-shutdown.ts", () => ({ createProcessShutdown: vi.fn() }));
+
+const bot = {};
+const unhandled: unknown[] = [];
+const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.resetModules();
+  unhandled.length = 0;
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  discord.startBot.mockResolvedValue({ bot });
+  recovery.recoverSessions.mockResolvedValue({ retries: Promise.resolve() });
+  // The process's own handlers would end the test run.
+  const on = process.on.bind(process);
+  vi.spyOn(process, "on").mockImplementation(((event: string) =>
+    event === "unhandledRejection"
+      ? on(event, onUnhandled)
+      : process) as unknown as typeof process.on);
 });
-vi.mock("@rainbot/db", () => ({
-  limitQueries: () => calls.push("limitQueries"),
-  startJobQueue: note("startJobQueue"),
-}));
-vi.mock("./discord.ts", () => ({
-  registerCommands: note("registerCommands"),
-  startBot: note("startBot", { bot: {} }),
-}));
-vi.mock("./gateway.ts", () => ({ leaveForgottenChannels: () => {} }));
-vi.mock("./recovery.ts", () => ({ recoverSessions: note("recoverSessions") }));
-vi.mock("./stop-report.ts", () => ({ finishStoppedNotices: note("finishStoppedNotices") }));
-vi.mock("./unsaved-clips.ts", () => ({ startUnsavedClipRetries: () => {} }));
-vi.mock("./reminders.ts", () => ({ startReminderScheduler: () => {} }));
-
-const events = ["unhandledRejection", "SIGTERM", "SIGINT"] as const;
-const before = new Map(events.map((event) => [event, process.listeners(event as "SIGTERM")]));
 afterEach(() => {
-  for (const event of events) {
-    for (const listener of process.listeners(event as "SIGTERM")) {
-      if (!before.get(event)!.includes(listener)) process.off(event, listener);
-    }
-  }
+  process.off("unhandledRejection", onUnhandled);
+  vi.restoreAllMocks();
 });
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 // Nothing else would show that it is missing, until a network goes silent.
 it("limits the bot's queries before anything can query", async () => {
+  db.startJobQueue.mockResolvedValue(undefined);
   await import("./index.ts");
-  expect(calls[0]).toBe("limitQueries");
-  expect(calls).toContain("recoverSessions");
+  await settle();
+  expect(db.limitQueries).toHaveBeenCalledOnce();
+  const [limited] = db.limitQueries.mock.invocationCallOrder;
+  for (const other of [
+    db.startJobQueue,
+    discord.registerCommands,
+    discord.startBot,
+    recovery.recoverSessions,
+  ]) {
+    expect(other.mock.invocationCallOrder[0]).toBeGreaterThan(limited!);
+  }
+});
+
+describe("starting without a database", () => {
+  it.each([
+    ["refuses connections", () => Promise.reject(new Error("connect ECONNREFUSED"))],
+    ["never answers", () => new Promise(() => {})],
+  ])("comes online and recovers when it %s", async (_how, start) => {
+    db.startJobQueue.mockImplementation(start);
+    db.isDatabaseUnreachable.mockReturnValue(true);
+    await import("./index.ts");
+    await settle();
+    expect(discord.startBot).toHaveBeenCalledOnce();
+    expect(recovery.recoverSessions).toHaveBeenCalledExactlyOnceWith(bot);
+    expect(unhandled).toEqual([]);
+  });
+
+  it("still exits when the queue fails for another reason", async () => {
+    const error = new Error("permission denied for schema pgboss");
+    db.startJobQueue.mockRejectedValue(error);
+    db.isDatabaseUnreachable.mockReturnValue(false);
+    await import("./index.ts");
+    await settle();
+    expect(unhandled).toEqual([error]);
+  });
 });

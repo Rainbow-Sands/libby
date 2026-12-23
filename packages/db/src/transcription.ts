@@ -25,7 +25,7 @@ import {
 } from "./processing-state.ts";
 import { markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { laterRunNotification } from "./run-notification.ts";
-import { laterRunSessionStatus } from "./run-session-status.ts";
+import { laterRunSession } from "./run-session-status.ts";
 import { failRun } from "./run-failure.ts";
 import {
   processingRuns,
@@ -816,7 +816,7 @@ export async function startTranscriptRegeneration(
 
     await tx
       .update(sessions)
-      .set({ activeRunId: runId, status: laterRunSessionStatus("transcribing") })
+      .set({ activeRunId: runId, ...laterRunSession("transcribing") })
       .where(eq(sessions.id, sessionId));
     return runId;
   });
@@ -1109,7 +1109,7 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
 
     await tx
       .update(sessions)
-      .set({ activeRunId: runId, status: laterRunSessionStatus("transcribing") })
+      .set({ activeRunId: runId, ...laterRunSession("transcribing") })
       .where(eq(sessions.id, sessionId));
     // With no jobs queued nothing else would advance this run, so it must
     // reach aggregation now; throwing rolls it back.

@@ -57,15 +57,17 @@ function setup(graceMs = 0, guild?: ReturnType<typeof fakeGuild>) {
   const onEmpty = vi.fn();
   const onGraceStart = vi.fn();
   const onGraceCancel = vi.fn();
+  const onMoved = vi.fn();
   const watch = watchVoiceChannel(client as unknown as Client, "guild-1", "channel-1", {
     onEmpty,
     onGraceStart,
     onGraceCancel,
+    onMoved,
     graceMs,
   });
   const update = (oldState: unknown, newState: unknown) =>
     client.emit(Events.VoiceStateUpdate, oldState, newState);
-  return { client, onEmpty, onGraceStart, onGraceCancel, watch, update };
+  return { client, onEmpty, onGraceStart, onGraceCancel, onMoved, watch, update };
 }
 
 describe("watchVoiceChannel", () => {
@@ -77,13 +79,14 @@ describe("watchVoiceChannel", () => {
   });
 
   it("follows the bot when it is moved to another channel", () => {
-    const { onEmpty, update, watch } = setup();
+    const { onEmpty, onMoved, update, watch } = setup();
     let guild = fakeGuild("guild-1", {
       "channel-1": ["bob"],
       "channel-2": [BOT_ID, "alice"],
     });
     update(voiceState(guild, BOT_ID, "channel-1"), voiceState(guild, BOT_ID, "channel-2"));
     expect(watch.channelId).toBe("channel-2");
+    expect(onMoved).toHaveBeenCalledExactlyOnceWith("channel-2");
     expect(onEmpty).not.toHaveBeenCalled();
 
     // Leaving the old channel no longer matters...
@@ -350,11 +353,12 @@ describe("watchVoiceChannel while the gateway is down", () => {
 
   it("follows a move that happened meanwhile", () => {
     const guild = fakeGuild("guild-1", { "channel-1": [], "channel-2": [BOT_ID, "bob"] });
-    const { client, watch, onGraceStart } = setup(GRACE_MS, guild);
+    const { client, watch, onGraceStart, onMoved } = setup(GRACE_MS, guild);
     guild.voiceStates.cache.set(BOT_ID, { channelId: "channel-2" });
 
     client.emit(Events.GuildAvailable, guild);
     expect(watch.channelId).toBe("channel-2");
+    expect(onMoved).toHaveBeenCalledExactlyOnceWith("channel-2");
     expect(onGraceStart).not.toHaveBeenCalled();
   });
 });

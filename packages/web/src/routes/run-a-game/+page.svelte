@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { openCheckout } from "$lib/billing-checkout";
   import { discordLoginHref } from "$lib/login";
-  import { TAX_NOTE, firstSessions, formatPrice, plural, startAgain } from "$lib/billing";
+  import { TAX_NOTE, firstSessions, formatPrice, plural, startAgain, whyWaiting } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import type { ActionData, PageData } from "./$types";
 
@@ -75,6 +75,12 @@
             ? "credit has run out"
             : "subscription has ended"}. {startAgain(data.refusal)} and Libby picks up right where you
           left off; everything she recorded is still on the shelf.
+        </p>
+      {:else if data.refusal && data.refusal.reason !== "not_subscribed"}
+        <p>
+          {#if whyWaiting(data.refusal, data.trialLimit)}{whyWaiting(data.refusal, data.trialLimit)}.{/if}
+          {startAgain(data.refusal)} and Libby picks up right where you left off; everything she recorded
+          is still on the shelf.
         </p>
       {:else if data.trialLimit > 0}
         {#if data.trialRemaining === data.trialLimit}

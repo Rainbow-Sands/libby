@@ -54,13 +54,37 @@ export const SUBSCRIPTION_LABELS: Record<SubscriptionStatus, string> = {
   canceled: "Ended",
 };
 
-// Why a DM's recaps wait: "Your subscription has ended".
-export function whyWaiting({ reason }: CampaignRefusal, trialLimit: number): string {
+// What a site admin ended, told to the DM whose recaps wait.
+export const ACCESS_ENDED = {
+  free_access_ended: "Your free access has ended",
+  credit_revoked: "Your credit is no longer available",
+} as const;
+
+// Why a DM's recaps wait: "Your subscription has ended". Null when it isn't
+// known.
+export function whyWaiting({ reason }: CampaignRefusal, trialLimit: number): string | null {
+  if (reason === null) return null;
   return {
+    ...ACCESS_ENDED,
     subscription_ended: "Your subscription has ended",
     credit_ended: "Your credit has run out",
     trial_used: `You've used your ${plural(trialLimit, "free session")}`,
     not_subscribed: "You don't have a subscription yet",
+  }[reason];
+}
+
+// Why a session waits, for site admins, who can end the wait with credit or
+// free access: "Morgan's credit has run out." Null when it isn't known.
+export function whyDmWaits({ reason }: CampaignRefusal, dmName: string | null): string | null {
+  if (reason === null) return null;
+  const dm = dmName ?? "The DM";
+  return {
+    subscription_ended: `${dm}'s subscription has ended.`,
+    credit_ended: `${dm}'s credit has run out.`,
+    credit_revoked: `A site admin took back ${dmName ?? "the DM"}'s credit.`,
+    free_access_ended: `${dm}'s free access has ended.`,
+    trial_used: `${dm} has used all their free trial sessions.`,
+    not_subscribed: `${dm} doesn't have a subscription.`,
   }[reason];
 }
 
