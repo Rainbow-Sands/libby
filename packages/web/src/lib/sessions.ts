@@ -142,6 +142,10 @@ export function sessionState(input: {
   // What worldStallNotice may call safe; the campaign list, which shows its
   // own summary instead, leaves it out.
   kept?: KeptResults;
+  // A later session is in the world (SessionDetail.laterInWorld).
+  laterInWorld?: boolean;
+  // Every voice is left out (SessionDetail.everyoneLeftOut), for transcriptNote.
+  everyoneLeftOut?: boolean;
 }): SessionState {
   const { status, waitingFor } = input;
   if (status === "failed") {
@@ -178,7 +182,12 @@ export function sessionState(input: {
       worldStallNotice: null,
     };
   }
-  if (step) return state("processing", step, null);
+  if (step) {
+    return {
+      ...state("processing", step, null),
+      note: sessionProgressNote(step, input.laterInWorld),
+    };
+  }
   if (status === "done" && input.worldStalled) {
     const kept = input.kept ?? { hasRecap: false, hasTranscript: false };
     return { ...state("done", status, null), worldStallNotice: worldStalledNote(kept) };
@@ -219,15 +228,16 @@ export function transcriptNote(
   failureShown = false,
 ): { text: string; listening: boolean } | null {
   const { phase } = sessionState(input);
+  // A finished session's lines may be there, but hidden.
+  const none = input.everyoneLeftOut
+    ? "Every voice in this session was left out in Who's who, so there are no lines to show."
+    : "This session has no transcript.";
   if (phase === "stalled") {
     // Libby stopped partway through: what is here stays, and nothing more is
     // promised. A finished session being regenerated keeps its transcript.
     if (hasLines) return null;
     return {
-      text:
-        input.status === "done"
-          ? "This session has no transcript."
-          : "This session has no transcript yet.",
+      text: input.status === "done" ? none : "This session has no transcript yet.",
       listening: false,
     };
   }
@@ -244,7 +254,7 @@ export function transcriptNote(
     // A regeneration: the finished transcript stays until a re-transcription
     // publishes, and rewriting the recap doesn't touch it.
     if (input.step === "summarizing") {
-      return hasLines ? null : { text: "This session has no transcript.", listening: false };
+      return hasLines ? null : { text: none, listening: false };
     }
     if (transcriptionHeld) {
       return {
@@ -297,7 +307,7 @@ export function transcriptNote(
     text:
       phase === "failed" && !failureShown
         ? "Libby couldn't finish this session, so it has no transcript."
-        : "This session has no transcript.",
+        : none,
     listening: false,
   };
 }
@@ -329,8 +339,13 @@ export function hasRecordedSession(sessions: readonly { status: SessionStatus }[
 
 // The line under a session's live banner: what happens next, true to where the
 // session really is. Only a recording session is still waiting for its end; an
-// uploaded or stopped session has ended and is being processed.
-export function sessionProgressNote(status: SessionStatus): string {
+// uploaded or stopped session has ended and is being processed. Once a later
+// session is in the world (`laterInWorld`), such as when a failed one is run
+// again, its world changes won't come, so the line promises only the recap.
+export function sessionProgressNote(status: SessionStatus, laterInWorld = false): string {
+  if (laterInWorld && ["closing", "transcribing", "summarizing"].includes(status)) {
+    return "The session has ended. The recap appears here once Libby finishes it.";
+  }
   switch (status) {
     case "recording":
       return "The recap and world changes appear here once the session ends.";
@@ -368,10 +383,19 @@ export function worldTooLateText(kept: KeptResults): string {
   return `Libby couldn't add this session to the world, and a later session has been added since, so she can't add it any more.${safeNote([kept], "This session's")}`;
 }
 
-// The tab for a session the world skipped for having no notes, which got them
-// (a voice was brought back) only after a later session was in the world.
-export function worldSkippedTooLateText(kept: KeptResults): string {
-  return `Libby had no notes for this session when a later one was added to the world, so she can't add it any more.${safeNote([kept], "This session's")}`;
+// While its notes may hold what a voice left out in Who's who said, the world
+// can't have a session: told to an admin who runs its world update again.
+export const WORLD_NOTES_WITHHELD_TEXT =
+  "Libby won't add this session to the world until its recap is rewritten.";
+
+// The tab for a session the world passed over for that, while it can still
+// join. Without a number of voices (names saved before Libby kept them) it
+// isn't known whether one was left out since.
+export function worldNotesWithheldText(voices: number): string {
+  if (voices === 0) return WORLD_NOTES_WITHHELD_TEXT;
+  const [left, them] =
+    voices === 1 ? ["A voice was left out", "it"] : ["Some voices were left out", "them"];
+  return `Libby hasn't added this session to the world. ${left} in Who's who, and she couldn't finish rewriting the recap without ${them}.`;
 }
 
 // The tab for a session without notes: nobody spoke, or everyone who did is
@@ -387,8 +411,9 @@ export function worldFinishedTooLateText(kept: KeptResults): string {
 const LATER_SESSION_IN_WORLD =
   "A later session is already in the world, and Libby adds sessions in order, so she can't add this one any more.";
 
-// The tab for a session the world went past that has no notes, such as a
-// failed one being run again.
+// The tab for a session the world went past: one that has no notes, such as a
+// failed one being run again, or one it skipped, for having none then or for
+// notes with what a voice left out said, whatever became of them since.
 export function worldPassedText(kept: KeptResults): string {
   return `${LATER_SESSION_IN_WORLD}${safeNote([kept], "This session's")}`;
 }
@@ -516,13 +541,14 @@ export function sessionWaitNotice(reason: SessionWaitReason, status: SessionStat
 
 // Shown to admins on a finished session whose newest regeneration failed. The
 // session keeps what it had, so the note says what still stands and that the
-// admin can regenerate it from the session menu.
-export function failedRegenerationNote(kind: ProcessingRunKind): string {
+// admin can regenerate it from the session menu. With a voice left out since
+// (`leftOut`), the transcript isn't as before: its lines are hidden.
+export function failedRegenerationNote(kind: ProcessingRunKind, leftOut = false): string {
   const what =
     kind === "retranscription"
       ? "Libby couldn't finish re-transcribing this session"
       : "Libby couldn't finish rewriting this session's recap";
-  return `${what} and is looking into it. The recap, transcript and world changes here are the ones from before. You can regenerate it from the session menu.`;
+  return `${what} and is looking into it. The ${leftOut ? "recap" : "recap, transcript"} and world changes here are the ones from before. You can regenerate it from the session menu.`;
 }
 
 // What a finished session says when the names in Who's who changed since its
@@ -530,6 +556,27 @@ export function failedRegenerationNote(kind: ProcessingRunKind): string {
 // admin who sees failedRegenerationNote doesn't get this one as well.
 export const RECAP_NAMES_BEHIND_NOTE =
   "The names in Who's who have changed since Libby wrote this recap, so it may still use the earlier ones. Libby couldn't finish rewriting it and is looking into it.";
+
+// Over a recap or record written before voices were left out in Who's who, until
+// it is rewritten or they are brought back. The transcript hides their lines at
+// once; this may still hold what they said. `failed` is for the recap when
+// nothing is rewriting it any more, instead of RECAP_NAMES_BEHIND_NOTE.
+export function leftOutNote(
+  what: "recap" | "record",
+  voices: number,
+  failed: { renamed: boolean } | null = null,
+): string | null {
+  if (voices === 0) return null;
+  const [left, said] =
+    voices === 1
+      ? ["a voice was left out", "what that person said"]
+      : ["some voices were left out", "what those people said"];
+  const [others, names] = failed?.renamed
+    ? [" and other names changed", " and use the earlier names"]
+    : ["", ""];
+  const note = `Libby wrote this ${what} before ${left}${others} in Who's who, so it may still contain ${said}${names}.`;
+  return failed ? `${note} She couldn't finish rewriting it and is looking into it.` : note;
+}
 
 // The banner over a finished session while Libby regenerates it: a recap
 // rewrite, a re-transcription or a failed-clip retry. The session stays done

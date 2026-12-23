@@ -205,7 +205,8 @@ for workspace-wide conventions.
   to the page's own `retryWorldUpdate` action (`requestWorldUpdateRetry`,
   admin-checked), which says what happened for each result; for
   `later-sessions` and `session-unfinished` the reason says why there is
-  nothing to run. "Mark handled" keys them by session and failure
+  nothing to run. One whose notes are withheld (`notes-withheld`) isn't
+  listed: its "Left-out voice in recap" entry says what to do. "Mark handled" keys them by session and failure
   (`markWorldUpdateHandled`), so one that fails again comes back.
 - `campaigns/[id]/schedule` — DM-only session schedule and recap rotation,
   linked from Discord's `/reminder`. Pages that need a login redirect to
@@ -239,6 +240,10 @@ for workspace-wide conventions.
   the session page says the recap may still use the earlier names
   (`RECAP_NAMES_BEHIND_NOTE`), except to a site admin already told that a
   regeneration failed.
+  A voice left out disappears from the transcript as soon as that is saved
+  (`sessionTranscriptLines`), and comes back as fast. The recap and the
+  detailed record stay, with a note that they may still hold what it said
+  (`leftOutNote`), until they are rewritten.
   The session page shows a room upload's steps from `getRoomProgress`,
   streamed as the `progress` event of `transcript/events`.
 - `src/hooks.server.ts` — session cookie verification + theme injection.

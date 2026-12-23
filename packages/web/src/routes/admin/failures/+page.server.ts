@@ -31,7 +31,7 @@ import {
   toFailureViews,
   toOutageViews,
 } from "$lib/server/session-problems";
-import { worldPassedMessage } from "$lib/sessions";
+import { WORLD_NOTES_WITHHELD_TEXT, worldPassedMessage } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
 
 const VIEWS = ["open", "handled", "all"] as const;
@@ -262,6 +262,8 @@ export const actions: Actions = {
         return fail(409, {
           message: await passedMessage(sessionId),
         });
+      case "notes-withheld":
+        return fail(409, { message: WORLD_NOTES_WITHHELD_TEXT });
       case "session-unfinished":
         return fail(409, {
           message:

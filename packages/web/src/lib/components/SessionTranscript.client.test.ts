@@ -27,6 +27,8 @@ const LINES: TranscriptLine[] = Array.from({ length: 1200 }, (_, index) => ({
 }));
 const TURNS = LINES.length / 3;
 
+// What the transcript has: LINES, unless a test takes them away.
+let served = LINES;
 let requests: string[] = [];
 // How many matches a search sends at a time (the route sends 1,000).
 let matchLimit = 1000;
@@ -67,9 +69,9 @@ async function fakeServer(input: RequestInfo | URL): Promise<Response> {
             ? { end: true }
             : {};
   return Response.json({
-    ...pageTranscriptLines(LINES, query, 150),
-    stats: transcriptLineStats(LINES),
-    startedAt: LINES[0].timestamp,
+    ...pageTranscriptLines(served, query, 150),
+    stats: transcriptLineStats(served),
+    startedAt: served[0]?.timestamp ?? null,
     durationSeconds: (LINES.length - 1) * 10,
     dmUserId: null,
     timeline: withTimeline ? [{ userId: "user-0", from: 0, to: (LINES.length - 1) * 10 }] : null,
@@ -143,7 +145,7 @@ async function settle() {
 
 let target: HTMLElement;
 let app: ReturnType<typeof mount> | null = null;
-async function open(url = SESSION_URL, recap: SessionRecap | null = null) {
+async function open(url = SESSION_URL, recap: SessionRecap | null = null, everyoneLeftOut = false) {
   page.url = new URL(url);
   target = document.createElement("div");
   document.body.append(target);
@@ -155,6 +157,7 @@ async function open(url = SESSION_URL, recap: SessionRecap | null = null) {
       active: true,
       status: "done",
       recap,
+      everyoneLeftOut,
       onstatus: () => {},
       oncomplete: () => {},
     },
@@ -182,6 +185,7 @@ const cited = () => target.querySelector<HTMLElement>("li.turn.cited");
 const readingTop = () => window.innerHeight / 3 - 4;
 
 beforeEach(() => {
+  served = LINES;
   requests = [];
   scrollY = 0;
   matchLimit = 1000;
@@ -208,6 +212,12 @@ afterEach(() => {
   observers.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("says why no line shows once every voice is left out", async () => {
+  served = [];
+  await open(SESSION_URL, null, true);
+  expect(target.textContent).toContain("Every voice in this session was left out in Who's who");
 });
 
 describe("SessionTranscript citations", () => {

@@ -922,7 +922,7 @@ describe("updateCampaignWorldStep", () => {
     db.nextWorldStep.mockResolvedValue({
       kind: "next",
       sessionId: "session-2",
-      ledgerArtifact: {},
+      ledgerArtifact: { id: "ledger-2" },
       recapSections: null,
       worldVersion: "2026-12-01 10:00:00.123456",
     });
@@ -939,6 +939,7 @@ describe("updateCampaignWorldStep", () => {
       { epicMoments: [], openThreads: [], newFaces: [] },
       [],
       "2026-12-01 10:00:00.123456",
+      "ledger-2",
     );
     expect(db.recordWorldUpdateFailure).not.toHaveBeenCalled();
     expect(db.enqueueWorldUpdate).toHaveBeenCalledWith({ campaignId: "campaign-1" });

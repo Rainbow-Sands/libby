@@ -3,7 +3,9 @@ import {
   castLegendLines,
   characterCast,
   formatTranscriptForInference,
+  elapsedSeconds,
   pageTranscriptLines,
+  withoutClips,
   parseTranscript,
   searchTranscriptLines,
   transcriptLineKey,
@@ -723,5 +725,33 @@ describe("parseTranscript gaps", () => {
     expect(() =>
       parseTranscript({ version: 1, segments: [], gaps: [{ segmentId: "s2", reason: "?" }] }),
     ).toThrow(TypeError);
+  });
+});
+
+describe("withoutClips", () => {
+  const all = ["a", "b", "a-2", "a", "b"].map((clip, index) => ({
+    id: `${clip}:000${index}`,
+    timestamp: `2026-01-01T00:0${index}:00.000Z`,
+    userId: "guest:Mae",
+    speaker: "Mae",
+    characterName: null,
+    text: `line ${index}`,
+  }));
+
+  it("hides the clips' lines and keeps the transcript's own times", () => {
+    const { lines, origin } = withoutClips(all, new Set(["a"]));
+    expect(lines.map((line) => line.text)).toEqual(["line 1", "line 2", "line 4"]);
+    // The first line is hidden, and the recap's times still count from it.
+    expect(origin).toBe(all[0]!.timestamp);
+    expect(elapsedSeconds(lines, lines[0]!, origin)).toBe(60);
+    expect(pageTranscriptLines(lines, { atSeconds: 130 }, 1, origin).lines[0]!.text).toBe("line 1");
+    expect(searchTranscriptLines(lines, "line 4", 5, {}, origin).matches[0]!.seconds).toBe(240);
+    expect(transcriptTimeline(lines, 4, origin).durationSeconds).toBe(240);
+  });
+
+  it("changes nothing without clips to hide, or with every line hidden", () => {
+    expect(withoutClips(all, undefined).lines).toBe(all);
+    expect(withoutClips(all, new Set(["a", "a-2", "b"])).lines).toEqual([]);
+    expect(withoutClips([], new Set(["a"]))).toEqual({ lines: [], origin: undefined });
   });
 });

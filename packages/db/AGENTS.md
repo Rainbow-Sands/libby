@@ -105,7 +105,21 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   kept per run (`processing_runs.transcript_naming`, `recap_naming`).
   `recapNamesBehindSql` says a finished recap has other names than Who's who
   has now (`getSessionDetail`'s `recapNamesBehind`); `namesBehindSql` says so
-  of the transcript too, for the failures page.
+  of the transcript too, for the failures page. `session_namings` keeps what
+  each fingerprint stands for (`rememberNamingSql`, on every save), so
+  `recapLeftOutSql` and `ledgerLeftOutSql` count the voices left out since the
+  recap or the notes were written. While there is one (`notesHoldLeftOutSql`),
+  only the session's own page shows them, with a note (a world page's
+  "Mentioned in" doesn't quote such a recap either): Ask Libby, the world and
+  the next session's recap get none until they are rewritten or the voice is
+  back, and the world passes over a session whose rewrite failed as it does
+  over one without notes (`rejoinWorld` puts it back while no later session is
+  in). A failed world update can't be run again meanwhile and isn't listed
+  (`worldUpdateRetry`'s `notes-withheld`). For a naming from before the table the page claims nothing, but its
+  recap and notes are kept back too while any voice is left out. It never
+  decides which lines are hidden: `getLeftOutClips` (`speakers.ts`) does, by
+  each clip's own voice, and every reader of a transcript drops those lines
+  with `withoutClips` (`transcript.ts`), whose `origin` keeps the times.
 - `tracks.ts` — per-player ("tracks") uploads: the session, a segment per
   track and its `split-track` job in one transaction. A track waiting to be
   cut into clips has audio `recording`, which holds the barrier;
@@ -372,8 +386,19 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   commits (`LostHoldMemo.forget`). Tests clear the memo in `db-setup.ts`.
   `world-stall.db.test.ts` pins every
   path against `listStuckWorldUpdates`.
-- `world-chain-sql.ts` — `laterSessionApplied`, shared by `world-store.ts`
-  and session-problems.ts without an import cycle.
+- `world-chain-sql.ts` — `laterSessionApplied` and `worldUpdateRetry`, shared
+  by `world-store.ts` and session-problems.ts without an import cycle.
+- `world-requeue.ts` — `lockWorld`, and what puts a failed or skipped world
+  update back in the chain. `rejoinWorldAfter` wraps every way a run fails, so
+  a session skipped for withheld notes gets back in once they can be used; a
+  run that ends without lines does the same with the notes it leaves. A session
+  without lines never has withheld notes: `putAwayNotesWithoutLines` takes them
+  out of use with the choice in Who's who, or when the run that is going then
+  ends, and `reconcilePendingJobs` does it for ones from before. A failed world
+  update left without notes becomes skipped (`skipWithoutNotes`), also when its
+  last attempt fails after they went (`recordWorldUpdateFailure`). An update
+  written from notes that aren't current any more is `stale`
+  (`recordWorldUpdate`'s `ledgerId`), so the chain looks at the session again.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run row first (see "Session and run lock order"). `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the

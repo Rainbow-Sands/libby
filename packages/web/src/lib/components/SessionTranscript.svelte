@@ -32,6 +32,7 @@
     stalled = false,
     recap = null,
     failureShown = false,
+    everyoneLeftOut = false,
     voices = $bindable(0),
     onstatus,
     onprogress,
@@ -53,6 +54,8 @@
     recap?: SessionRecap | null;
     // The page's failure panel already says Libby couldn't finish.
     failureShown?: boolean;
+    // Every voice is left out in Who's who, so no line shows.
+    everyoneLeftOut?: boolean;
     // How many people have spoken, for the live page's banner.
     voices?: number;
     // The status, why Libby is waiting for the AI settings, if it is, and
@@ -137,7 +140,7 @@
   let liveNote = $derived(status ? transcriptNote({ status, waitingFor, step, stalled }, true) : null);
   let emptyNote = $derived(
     status
-      ? transcriptNote({ status, waitingFor, step, stalled }, false, failureShown)
+      ? transcriptNote({ status, waitingFor, step, stalled, everyoneLeftOut }, false, failureShown)
       : { text: "Not yet available.", listening: false },
   );
   let loaded = $state(false);

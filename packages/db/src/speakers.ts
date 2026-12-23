@@ -12,13 +12,14 @@ import {
   sessionSpeakers,
   sessions,
 } from "./schema.ts";
-import { namesChangedSql, namesInUseSql } from "./speaker-naming.ts";
+import { namesChangedSql, namesInUseSql, rememberNamingSql } from "./speaker-naming.ts";
 import { meanEmbedding } from "./speaker-turns.ts";
 import { failRun } from "./run-failure.ts";
 import { laterRunNotification } from "./run-notification.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSession } from "./run-session-status.ts";
 import { advanceTranscriptionBarrier, takeOverClips } from "./transcription.ts";
+import { lockWorld, putAwayNotesWithoutLines, rejoinWorld } from "./world-requeue.ts";
 
 export interface CreateRoomRecordingInput {
   id: string;
@@ -443,7 +444,12 @@ export async function saveSpeakerAssignments(
     // advance that run's barrier. With no active run confirming may start
     // one, which takes the session FOR UPDATE.
     let session:
-      | { source: SessionSource; activeRunId: string | null; confirmedAt: Date | null }
+      | {
+          campaignId: string;
+          source: SessionSource;
+          activeRunId: string | null;
+          confirmedAt: Date | null;
+        }
       | undefined;
     // Each attempt is a savepoint: when the active run changed, rolling it
     // back releases that attempt's run and session locks, so the next one
@@ -453,7 +459,7 @@ export async function saveSpeakerAssignments(
       try {
         session = await tx.transaction(async (sp) => {
           const [seen] = await sp
-            .select({ activeRunId: sessions.activeRunId })
+            .select({ activeRunId: sessions.activeRunId, campaignId: sessions.campaignId })
             .from(sessions)
             .where(eq(sessions.id, sessionId));
           if (seen?.activeRunId) {
@@ -463,8 +469,13 @@ export async function saveSpeakerAssignments(
               .where(eq(processingRuns.id, seen.activeRunId))
               .for("update");
           }
+          // The world lock comes between them, as in publishRun: the world
+          // must not take the session in from notes that hold a voice being
+          // left out (recordWorldUpdate).
+          if (seen) await lockWorld(sp, seen.campaignId);
           const [locked] = await sp
             .select({
+              campaignId: sessions.campaignId,
               source: sessions.source,
               activeRunId: sessions.activeRunId,
               confirmedAt: sessions.speakersConfirmedAt,
@@ -506,6 +517,7 @@ export async function saveSpeakerAssignments(
     );
     let changed = false;
     if (rows.length > 0) {
+      await tx.execute(rememberNamingSql(sessionId));
       const updated = await tx.execute(sql`
         update ${sessionSpeakers}
         set user_id = choice.user_id, guest_name = choice.guest_name,
@@ -517,6 +529,7 @@ export async function saveSpeakerAssignments(
             is distinct from (choice.user_id, choice.guest_name, choice.ignored)
         returning ${sessionSpeakers.label}`);
       changed = updated.length > 0;
+      if (changed) await tx.execute(rememberNamingSql(sessionId));
     }
     if (!confirming) return { status: "saved" };
 
@@ -537,7 +550,10 @@ export async function saveSpeakerAssignments(
       }
       return { status: "confirmed", runId };
     }
+    // With the choice itself, so it doesn't depend on the rewrite.
+    if (changed) await putAwayNotesWithoutLines(tx, sessionId);
     const runId = first || changed ? await reaggregate(tx, sessionId) : null;
+    if (changed && !runId) await rejoinWorld(tx, sessionId, session.campaignId);
     return { status: "confirmed", runId };
   });
 }
@@ -625,6 +641,30 @@ async function reaggregate(tx: DatabaseTransaction, sessionId: string): Promise<
     .where(eq(sessions.id, sessionId));
   await advanceTranscriptionBarrier(tx, runId, { hasPublishedLines: true });
   return runId;
+}
+
+// The clips of voices left out in Who's who, by session, whether the names are
+// confirmed or only saved. A published transcript keeps its lines until it is
+// rewritten; readers hide the ones of these clips (withoutClips). A clip keeps
+// the voice it was cut for whatever names are applied, so this never guesses.
+export async function getLeftOutClips(sessionIds: string[]): Promise<Map<string, Set<string>>> {
+  if (sessionIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      sessionId: sessionSpeakers.sessionId,
+      clips: sql<string[]>`array_agg(${sessionSegments.segmentId})`,
+    })
+    .from(sessionSpeakers)
+    .innerJoin(
+      sessionSegments,
+      and(
+        eq(sessionSegments.sessionId, sessionSpeakers.sessionId),
+        eq(sessionSegments.userId, sessionSpeakers.label),
+      ),
+    )
+    .where(and(inArray(sessionSpeakers.sessionId, sessionIds), eq(sessionSpeakers.ignored, true)))
+    .groupBy(sessionSpeakers.sessionId);
+  return new Map(rows.map((row) => [row.sessionId, new Set(row.clips)]));
 }
 
 // Whether a segment id is one of a session's speaker samples, so only those

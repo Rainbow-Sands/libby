@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { notesHoldLeftOutSql } from "./speaker-naming.ts";
 import { STUCK_PROCESSING_MS } from "./stuck-times.ts";
 import {
   dmBillingEnabled,
@@ -88,7 +89,7 @@ export function mayRunAiSql(alias = "sessions", work: SessionAiWork = "run"): SQ
 // the world chain from later sessions: only while the world still needs what
 // it makes. The world has not settled the session (one skipped for want of a
 // ledger can still join, requeueWorldUpdate), nor gone past it, and no
-// earlier run gave it a ledger. A finished session's parked rewrite may wait
+// earlier run gave it a ledger it may use (notesHoldLeftOutSql). A finished session's parked rewrite may wait
 // for good, and the world can be written without it.
 export function parkedRunHoldsWorldSql(alias = "sessions"): SQL<boolean> {
   const s = sql.identifier(alias);
@@ -107,6 +108,7 @@ export function parkedRunHoldsWorldSql(alias = "sessions"): SQL<boolean> {
       select 1 from "session_artifacts" "ledger"
       where "ledger"."session_id" = ${s}."id" and "ledger"."is_current"
         and "ledger"."kind" = 'session_ledger'
+        and not ${notesHoldLeftOutSql(alias)}
     )
   )`;
 }

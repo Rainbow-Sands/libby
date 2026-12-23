@@ -248,6 +248,14 @@ describe("a recap for a session without lines", () => {
     const later = await unstartedSession(campaignId, 0);
     await record(campaignId, later.sessionId, update([]), noRecap);
     await leaveOut(sessionId);
+    // Without notes there is nothing to run again.
+    expect(await worldStatus(sessionId)).toBe("skipped");
+    expect(await listFailedWorldUpdates()).toEqual([]);
+    // As one from before Libby settled it.
+    await db
+      .update(worldUpdates)
+      .set({ status: "failed" })
+      .where(eq(worldUpdates.sessionId, sessionId));
     const neither = { hasRecap: false, hasTranscript: false };
     expect(await kept()).toEqual([neither, neither]);
     expect(await getSessionWorldChanges(sessionId)).toMatchObject({

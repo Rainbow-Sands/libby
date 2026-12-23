@@ -117,6 +117,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
       detailedRecordArtifact: null,
       transcriptArtifact: null,
     })),
+    getLeftOutClips: vi.fn(async () => new Map()),
     proposeWorldEdit: vi.fn(async () => ({
       proposalId: "77777777-7777-4777-8777-777777777777",
       preview,

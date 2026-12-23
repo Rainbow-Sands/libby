@@ -1,8 +1,10 @@
 import {
+  getLeftOutClips,
   listTranscribedSegments,
   transcriptLineStats,
   transcriptLines,
   type SessionDetail,
+  withoutClips,
   type TranscriptLine,
 } from "@rainbot/db";
 import { loadTranscriptArtifact } from "@rainbot/storage";
@@ -11,6 +13,9 @@ import type { TranscriptStats } from "$lib/transcript";
 export interface SessionTranscriptLines {
   // Sorted, with character names left null; see withCharacters.
   lines: TranscriptLine[];
+  // The time elapsed times count from: that of the first line, also when it
+  // is hidden. Undefined with no lines.
+  origin: string | undefined;
   // True while clips are still being transcribed into the live view.
   live: boolean;
   // For a live transcript, where the event stream picks up.
@@ -42,15 +47,22 @@ function finishedLines(artifact: NonNullable<SessionDetail["transcriptArtifact"]
 }
 
 // The finished transcript once aggregation has written one, otherwise the
-// clips transcribed so far.
+// clips transcribed so far. Without the lines of voices left out in Who's who,
+// from the moment that is saved: a finished transcript has them until it is
+// rewritten, and shows them again if the voice is brought back before that.
 export async function sessionTranscriptLines(
   session: Pick<SessionDetail, "id" | "transcriptArtifact">,
 ): Promise<SessionTranscriptLines> {
   if (session.transcriptArtifact) {
-    return { lines: await finishedLines(session.transcriptArtifact), live: false, cursor: null };
+    const [lines, leftOut] = await Promise.all([
+      finishedLines(session.transcriptArtifact),
+      getLeftOutClips([session.id]),
+    ]);
+    return { ...withoutClips(lines, leftOut.get(session.id)), live: false, cursor: null };
   }
   const { segments, latestTranscribedAt } = await listTranscribedSegments(session.id);
-  return { lines: transcriptLines(segments, []), live: true, cursor: latestTranscribedAt };
+  const lines = transcriptLines(segments, []);
+  return { lines, origin: lines[0]?.timestamp, live: true, cursor: latestTranscribedAt };
 }
 
 export function withCharacters(

@@ -33,7 +33,7 @@ import { failRun } from "./run-failure.ts";
 import { laterRunNotification, NOTICE_DELAY_SECONDS } from "./run-notification.ts";
 import { laterRunSession, laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
-import { namesChangedSql, sessionNamingSql } from "./speaker-naming.ts";
+import { namesChangedSql, notesHoldLeftOutSql, sessionNamingSql } from "./speaker-naming.ts";
 import { nothingToRecapSql } from "./silent-transcript.ts";
 import { useNewNames } from "./speakers.ts";
 import { waitingTracks } from "./tracks.ts";
@@ -44,7 +44,15 @@ import {
   hasTranscribedLines,
   takeOverClipsLeftBehind,
 } from "./transcription.ts";
-import { lockWorld, requeueWorldUpdate } from "./world-store.ts";
+import {
+  lockWorld,
+  putAwayNotes,
+  putAwayNotesLeftBehind,
+  rejoinWorld,
+  rejoinWorldAfter,
+  requeueWorldUpdate,
+  skipWithoutNotes,
+} from "./world-requeue.ts";
 
 function toArtifactRef(
   artifact: typeof sessionArtifacts.$inferSelect | undefined,
@@ -255,6 +263,7 @@ export async function storeRunLedger(
       .update(processingRuns)
       .set({
         status: "recapping",
+        ledgerNaming: sql`${processingRuns.transcriptNaming}`,
         updatedAt: new Date(),
       })
       .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "summarizing")))
@@ -318,33 +327,29 @@ export async function completeProcessingRun(runId: string): Promise<boolean> {
       .where(eq(processingRuns.id, runId));
     if (!(await publishRun(tx, { ...run, ...nothing }))) return false;
     await retireNotes(tx, run);
+    if (run.worldCampaignId) {
+      // Notes it left may be usable again: a voice left out was brought back.
+      await rejoinWorld(tx, run.sessionId, run.worldCampaignId);
+      await skipWithoutNotes(tx, run.sessionId);
+    }
     return true;
   });
 }
 
 // The session's notes once a run without lines has published. A
 // re-transcription that found no speech keeps the ones there were. But when
-// there are no lines because voices are left out, or the notes were written
-// with other names than the session has now, they may hold what a voice left
-// out said, so nothing reads them any more. Notes the run made itself, before
-// it went back for names, always go.
+// there are no lines because voices are left out, or the notes may hold what
+// one left out since said (notesHoldLeftOutSql), nothing reads them any more.
+// Notes the run made itself, before it went back for names, always go.
 async function retireNotes(tx: DatabaseTransaction, run: RunToPublish): Promise<void> {
   const leftOut = await hasTranscribedLines(run.id, tx);
-  const naming = sessionNamingSql(sql`${run.sessionId}`);
-  await tx.execute(sql`
-    update ${sessionArtifacts} "notes" set is_current = false
-    where "notes"."session_id" = ${run.sessionId} and "notes"."is_current"
-      and "notes"."kind" in ('session_ledger', 'detailed_record')
-      and (${leftOut} or "notes"."generated_by_run_id" = ${run.id} or (
-        exists (
-          select 1 from "session_speakers" "voice"
-          where "voice"."session_id" = ${run.sessionId} and "voice"."ignored"
-        )
-        and (
-          select "writer"."transcript_naming" from "processing_runs" "writer"
-          where "writer"."id" = "notes"."generated_by_run_id"
-        ) is distinct from ${naming}
-      ))`);
+  await putAwayNotes(
+    tx,
+    run.sessionId,
+    sql`(${leftOut} or ${sessionArtifacts.generatedByRunId} = ${run.id} or exists (
+      select 1 from ${sessions} where ${sessions.id} = ${run.sessionId} and ${notesHoldLeftOutSql()}
+    ))`,
+  );
 }
 
 type RunToPublish = NonNullable<Awaited<ReturnType<typeof lockRunToPublish>>>;
@@ -470,15 +475,17 @@ export type FailedRunOutcome = "failed" | "published" | null;
 
 export async function failProcessingRun(runId: string, message: string): Promise<FailedRunOutcome> {
   await startJobQueue();
-  return db.transaction(async (tx) => {
-    const outcome = (await publishWrittenRecap(tx, runId, message))
-      ? "published"
-      : (await failRun(tx, runId, message))
-        ? "failed"
-        : null;
-    if (outcome) await retireNotesOfNobody(tx, runId);
-    return outcome;
-  });
+  return db.transaction((tx) =>
+    rejoinWorldAfter(tx, runId, async () => {
+      const outcome = (await publishWrittenRecap(tx, runId, message))
+        ? "published"
+        : (await failRun(tx, runId, message))
+          ? "failed"
+          : null;
+      if (outcome) await retireNotesOfNobody(tx, runId);
+      return outcome;
+    }),
+  );
 }
 
 // When everyone is left out, a run that failed can't publish its transcript
@@ -492,15 +499,8 @@ async function retireNotesOfNobody(tx: DatabaseTransaction, runId: string): Prom
     .from(processingRuns)
     .where(eq(processingRuns.id, runId));
   if (!run || !(await everyoneLeftOut(tx, run.sessionId))) return;
-  await tx
-    .update(sessionArtifacts)
-    .set({ isCurrent: false })
-    .where(
-      and(
-        eq(sessionArtifacts.sessionId, run.sessionId),
-        inArray(sessionArtifacts.kind, ["session_ledger", "detailed_record"]),
-      ),
-    );
+  await putAwayNotes(tx, run.sessionId);
+  await skipWithoutNotes(tx, run.sessionId);
 }
 
 // A run that went back for new names already has a recap, with the names from
@@ -687,6 +687,7 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
 
 export async function reconcilePendingJobs(): Promise<void> {
   await startJobQueue();
+  await putAwayNotesLeftBehind();
   await db.transaction(async (tx) => {
     const segments = await tx
       .select({

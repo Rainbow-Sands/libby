@@ -23,14 +23,15 @@ import {
   processingRuns,
   sessionArtifacts,
   sessionSegments,
+  sessionSpeakers,
   sessions,
   users,
   worldUpdates,
 } from "./schema.ts";
 import { newestRunFailed } from "./run-failure.ts";
-import { transcriptSilentSql } from "./silent-transcript.ts";
-import { namesBehindSql } from "./speaker-naming.ts";
-import { laterSessionApplied } from "./world-chain-sql.ts";
+import { transcriptSilentSql, withoutLinesSql } from "./silent-transcript.ts";
+import { namesBehindSql, notesHoldLeftOutSql, recapLeftOutSql } from "./speaker-naming.ts";
+import { laterSessionApplied, worldUpdateRetry } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
   STUCK_RECORDING_MS,
@@ -82,6 +83,11 @@ export interface SessionProblem {
   // The gaps in the published transcript, as the session page counts them
   // (publishedGapSql), and their seconds, for clips whose end is known.
   gaps: { lost: number; failed: number; seconds: number };
+  // For a "names" problem, how many voices are known to have been left out
+  // since the recap was written, and whether the session is kept out of the
+  // world until it is rewritten (notesHoldLeftOutSql) and can still join then.
+  leftOut: number;
+  worldOpen: boolean;
   handledAt: Date | null;
   handledBy: string | null;
 }
@@ -107,6 +113,8 @@ interface ProblemRow extends Record<string, unknown> {
   gaps_lost: number;
   gaps_failed: number;
   gaps_seconds: number;
+  left_out: number;
+  world_open: boolean;
   handled_ms: number | null;
   handled_by: string | null;
 }
@@ -134,7 +142,8 @@ function epochMs(column: unknown) {
 //   that failed for good, or one that published the recap it had because it
 //   couldn't write it again; its newest run says why. A session without lines
 //   isn't listed when no clip of it was transcribed: no name can give it a
-//   recap, and its missing clips are listed as gaps. "Mark handled" is per run, so a retry that fails again is a new problem.
+//   recap, its missing clips are listed as gaps, and its old notes are put away
+//   whatever becomes of the run (putAwayNotesWithoutLines). "Mark handled" is per run, so a retry that fails again is a new problem.
 function problemsQuery(options: { openOnly: boolean }) {
   const s = sessions;
   const r = processingRuns;
@@ -199,10 +208,7 @@ function problemsQuery(options: { openOnly: boolean }) {
       ) latest
       where ${s.source} = 'room' and ${s.status} = 'done' and ${s.activeRunId} is null
         and ${namesBehindSql()}
-        and not (${transcriptSilentSql()} and not exists (
-          select 1 from ${seg} where ${seg.sessionId} = ${s.id}
-            and ${seg.transcriptionStatus} = 'completed' and ${seg.transcript} is not null
-        ))
+        and not ${withoutLinesSql()}
     )
     select p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
       ${s.title} as session_title, ${s.status} as session_status,
@@ -218,6 +224,15 @@ function problemsQuery(options: { openOnly: boolean }) {
       ) as has_transcript,
       clips.lost_clips, clips.failed_clips, clips.transcribed_clips,
       clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
+      case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
+      -- With every voice left out a rewritten session has nothing for the world.
+      p.kind = 'names' and ${notesHoldLeftOutSql()} and not ${laterSessionApplied} and not exists (
+        select 1 from ${worldUpdates}
+        where ${worldUpdates.sessionId} = ${s.id} and ${worldUpdates.status} = 'done'
+      ) and exists (
+        select 1 from ${sessionSpeakers}
+        where ${sessionSpeakers.sessionId} = ${s.id} and not ${sessionSpeakers.ignored}
+      ) as world_open,
       ${epochMs(handledSessionProblems.handledAt)} as handled_ms,
       ${users.username} as handled_by
     from problems p
@@ -275,6 +290,8 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     failedClips: row.failed_clips,
     transcribedClips: row.transcribed_clips,
     gaps: { lost: row.gaps_lost, failed: row.gaps_failed, seconds: row.gaps_seconds },
+    leftOut: row.left_out,
+    worldOpen: row.world_open,
     handledAt: row.handled_ms === null ? null : new Date(row.handled_ms),
     handledBy: row.handled_by,
   }));
@@ -351,7 +368,9 @@ export function openSessionProblemsCountQuery(): SQL {
         sql`select session_id from listed`,
       )}) slow_providers)
       + (select count(*) from ${w}
-          where ${w.status} = 'failed' and not ${worldUpdateHandled})
+          join ${s} on ${s.id} = ${w.sessionId}
+          where ${w.status} = 'failed' and not ${worldUpdateHandled}
+            and ${worldUpdateRetry} <> 'notes-withheld')
     )::int as count
   `;
 }

@@ -714,6 +714,8 @@ describe("failed world updates", () => {
       "later-sessions": WORLD_PASSED,
       "session-unfinished":
         /puts the world update back in line by itself, unless a later session has been added to the world by then\./,
+      "notes-withheld":
+        /^Libby won't add this session to the world until its recap is rewritten\.$/,
       "not-failed": /isn't failed any more/,
     };
     for (const [kind, message] of Object.entries(refusals)) {

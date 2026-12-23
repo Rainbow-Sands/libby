@@ -23,14 +23,12 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
   if (!session || session.campaignId !== params.id) throw error(404, "Session not found.");
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
 
-  const { lines } = await sessionTranscriptLines(session);
+  const { lines, origin } = await sessionTranscriptLines(session);
   const from = url.searchParams.get("from");
   // A match number is plain digits; anything else starts at the first.
   const offsetParam = url.searchParams.get("offset") ?? "";
   const offset = /^\d{1,9}$/.test(offsetParam) ? Number(offsetParam) : 0;
-  const result = searchTranscriptLines(lines, query, MATCH_LIMIT, {
-    ...(from !== null ? { from } : {}),
-    ...(offset > 0 ? { offset } : {}),
-  });
+  const start = { ...(from !== null ? { from } : {}), ...(offset > 0 ? { offset } : {}) };
+  const result = searchTranscriptLines(lines, query, MATCH_LIMIT, start, origin);
   return json({ query, ...result } satisfies TranscriptSearchResponse);
 };

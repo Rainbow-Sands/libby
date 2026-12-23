@@ -1,5 +1,6 @@
 import { error, json } from "@sveltejs/kit";
 import {
+  elapsedSeconds,
   getCampaignAccess,
   getCampaignCast,
   getCampaignMeta,
@@ -46,23 +47,17 @@ export const GET: RequestHandler = async ({ params, locals, url }) => {
   if (!session || session.campaignId !== params.id) throw error(404, "Session not found.");
   if (!access.canAccess) throw error(403, "You cannot view this campaign.");
 
-  const { lines, live, cursor } = await sessionTranscriptLines(session);
-  const page = pageTranscriptLines(lines, lineQuery(url.searchParams), PAGE_SIZE);
+  const { lines, origin, live, cursor } = await sessionTranscriptLines(session);
+  const page = pageTranscriptLines(lines, lineQuery(url.searchParams), PAGE_SIZE, origin);
   // Only a finished transcript has a timeline; it needs the whole session.
-  const timeline = live ? null : transcriptTimeline(lines, TIMELINE_BUCKETS);
+  const timeline = live ? null : transcriptTimeline(lines, TIMELINE_BUCKETS, origin);
 
   return json({
     ...page,
     lines: withCharacters(page.lines, cast),
     stats: statsWithCharacters(lines, cast),
-    startedAt: lines[0]?.timestamp ?? null,
-    durationSeconds:
-      lines.length > 0
-        ? Math.floor(
-            (new Date(lines.at(-1)!.timestamp).getTime() - new Date(lines[0].timestamp).getTime()) /
-              1000,
-          )
-        : 0,
+    startedAt: origin ?? null,
+    durationSeconds: lines.length > 0 ? elapsedSeconds(lines, lines.at(-1)!, origin) : 0,
     dmUserId: meta?.dmId ?? null,
     timeline: timeline?.bands ?? null,
     live,

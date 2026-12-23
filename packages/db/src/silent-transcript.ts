@@ -29,6 +29,16 @@ export function transcriptSilentSql(): SQL<boolean> {
   return silentTranscript(sql`true`);
 }
 
+// Whether it has no lines to write from either: no clip has a transcription,
+// so no name can give it a recap.
+export function withoutLinesSql(): SQL<boolean> {
+  return sql<boolean>`(${transcriptSilentSql()} and not exists (
+    select 1 from "session_segments" "heard"
+    where "heard"."session_id" = "sessions"."id"
+      and "heard"."transcription_status" = 'completed' and "heard"."transcript" is not null
+  ))`;
+}
+
 // Whether writing its recap again can't give one either: it has no lines, and
 // the names it was made with are the ones the session has now. With other names
 // a voice may be back, and the run puts the transcript together again first
@@ -38,6 +48,15 @@ export function nothingToRecapSql(): SQL<boolean> {
   return silentTranscript(
     sql`(${naming} is null or "maker"."transcript_naming" is not distinct from ${naming})`,
   );
+}
+
+// Whether Who's who says that no voice of the session in scope as sessions is
+// part of the game, so every line of its transcript is hidden.
+export function everyoneLeftOutSql(): SQL<boolean> {
+  return sql<boolean>`("sessions"."speakers_confirmed_at" is not null and coalesce((
+    select bool_and("voice"."ignored") from "session_speakers" "voice"
+    where "voice"."session_id" = "sessions"."id"
+  ), false))`;
 }
 
 // What a page may call safe of the session in scope as sessions: a recap, and

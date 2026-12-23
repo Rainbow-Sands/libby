@@ -4,6 +4,7 @@ import {
   correctSpellings,
   getCampaignTable,
   getCampaignName,
+  getLeftOutClips,
   getSessionArtifactRefs,
   getSessionDetail,
   getWorldPageHistory,
@@ -13,7 +14,7 @@ import {
   listWorldSessions,
   resolveAiModel,
   type CampaignCastMember,
-  type SessionArtifactRefs,
+  type CampaignArtifactRefs,
   type WorldSession,
 } from "@rainbot/db";
 import {
@@ -103,11 +104,18 @@ export async function loadCampaignChat(options: {
   // Sessions processed with a ledger carry it and the full transcript; older
   // ones keep their detailed record instead. Stored ledgers and records keep
   // the spellings they were written with; spelling fixes from hand edits
-  // apply as they are read.
-  async function readArtifacts(refs: SessionArtifactRefs): Promise<SearchMaterial> {
+  // apply as they are read. Of a voice left out in Who's who nothing is read:
+  // its lines are hidden from the transcript, and the notes that may hold what
+  // it said wait until they are rewritten or the voice is brought back.
+  async function readArtifacts(
+    refs: CampaignArtifactRefs,
+    leftOutClips: ReadonlySet<string> | undefined,
+  ): Promise<SearchMaterial> {
     const [ledger, detailedRecord, transcript] = await Promise.all([
-      refs.ledgerArtifact ? loadSessionLedgerArtifact(refs.ledgerArtifact) : null,
-      !refs.ledgerArtifact && refs.detailedRecordArtifact
+      refs.ledgerArtifact && !refs.notesWithheld
+        ? loadSessionLedgerArtifact(refs.ledgerArtifact)
+        : null,
+      !refs.ledgerArtifact && !refs.notesWithheld && refs.detailedRecordArtifact
         ? loadDetailedRecordArtifact(refs.detailedRecordArtifact)
         : null,
       refs.transcriptArtifact ? loadTranscriptArtifact(refs.transcriptArtifact) : null,
@@ -116,18 +124,22 @@ export async function loadCampaignChat(options: {
       ledger: ledger && correctLedgerSpelling(ledger, spelling),
       detailedRecord: detailedRecord && correctSpellings(detailedRecord, spelling).text,
       transcript,
+      leftOutClips,
+      notesWithheld: refs.notesWithheld,
     };
   }
 
   async function loadSession(sessionId: string): Promise<SessionViewMaterial | null> {
     const session = sessionsById.get(sessionId);
-    const detail = session ? await getSessionDetail(sessionId) : null;
+    const [detail, leftOut] = session
+      ? await Promise.all([getSessionDetail(sessionId), getLeftOutClips([sessionId])])
+      : [null, null];
     if (!session || !detail || detail.campaignId !== campaignId) return null;
     return {
       session,
-      recap: detail.recap,
-      recapSections: detail.recapSections?.sections ?? null,
-      ...(await readArtifacts(detail)),
+      recap: detail.notesWithheld ? null : detail.recap,
+      recapSections: detail.notesWithheld ? null : (detail.recapSections?.sections ?? null),
+      ...(await readArtifacts(detail, leftOut?.get(sessionId))),
     };
   }
 
@@ -135,13 +147,17 @@ export async function loadCampaignChat(options: {
   // objects a few sessions at a time.
   async function loadSearchMaterial(sessionIds: string[]): Promise<Map<string, SearchMaterial>> {
     const allowed = sessionIds.filter((id) => sessionsById.has(id));
-    const refs = [...(await getSessionArtifactRefs(campaignId, allowed))];
+    const [bySession, leftOut] = await Promise.all([
+      getSessionArtifactRefs(campaignId, allowed),
+      getLeftOutClips(allowed),
+    ]);
+    const refs = [...bySession];
     const materials = new Map<string, SearchMaterial>();
     for (let index = 0; index < refs.length; index += SEARCH_READ_CONCURRENCY) {
       await Promise.all(
         refs
           .slice(index, index + SEARCH_READ_CONCURRENCY)
-          .map(async ([id, ref]) => materials.set(id, await readArtifacts(ref))),
+          .map(async ([id, ref]) => materials.set(id, await readArtifacts(ref, leftOut.get(id)))),
       );
     }
     return materials;

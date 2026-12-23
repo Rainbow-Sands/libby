@@ -1,9 +1,11 @@
 import {
+  elapsedSeconds,
   formatElapsed,
   parseElapsed,
   searchTranscriptLines,
   transcriptLineKey,
   transcriptLines,
+  withoutClips,
   type CampaignCastMember,
   type SessionLedger,
   type Transcript,
@@ -18,6 +20,8 @@ export interface SearchableSession {
   ledger: SessionLedger | null;
   detailedRecord: string | null;
   lines: TranscriptLine[];
+  // The time elapsed times count from (withoutClips).
+  origin?: string;
 }
 
 export function searchableSession(
@@ -26,6 +30,8 @@ export function searchableSession(
     ledger: SessionLedger | null;
     detailedRecord: string | null;
     transcript: Transcript | null;
+    // Clips of voices left out in Who's who, whose lines are hidden.
+    leftOutClips?: ReadonlySet<string>;
   },
   cast: CampaignCastMember[],
 ): SearchableSession {
@@ -33,7 +39,10 @@ export function searchableSession(
     session,
     ledger: material.ledger,
     detailedRecord: material.detailedRecord,
-    lines: material.transcript ? transcriptLines(material.transcript.segments, cast) : [],
+    ...withoutClips(
+      material.transcript ? transcriptLines(material.transcript.segments, cast) : [],
+      material.leftOutClips,
+    ),
   };
 }
 
@@ -58,11 +67,6 @@ export function parseTime(value: string | number | null | undefined): number | n
   return parseElapsed(text);
 }
 
-function elapsed(lines: TranscriptLine[], line: TranscriptLine): number {
-  const ms = Date.parse(line.timestamp) - Date.parse(lines[0].timestamp);
-  return Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
-}
-
 function speakerLabel(line: Pick<TranscriptLine, "speaker" | "characterName">): string {
   return line.characterName ? `${line.speaker} (${line.characterName})` : line.speaker;
 }
@@ -79,15 +83,16 @@ export function formatTranscriptWindow(
   lines: TranscriptLine[],
   fromSeconds: number,
   toSeconds: number | null,
+  origin?: string,
 ): string {
   if (!lines.length) return `Session ${session.number} has no transcript.`;
-  const duration = elapsed(lines, lines.at(-1)!);
+  const duration = elapsedSeconds(lines, lines.at(-1)!, origin);
   const from = Math.min(Math.max(0, fromSeconds), duration);
   const wanted =
     toSeconds === null || toSeconds <= from ? from + WINDOW_DEFAULT_SECONDS : toSeconds;
   const to = Math.min(wanted, from + WINDOW_MAX_SECONDS, duration);
   const shown = lines.filter((line) => {
-    const seconds = elapsed(lines, line);
+    const seconds = elapsedSeconds(lines, line, origin);
     return seconds >= from && seconds <= to;
   });
   const header = [
@@ -98,7 +103,8 @@ export function formatTranscriptWindow(
     shown.length ? "" : "Nobody spoke in this stretch.",
   ];
   const body = shown.map(
-    (line) => `[${formatElapsed(elapsed(lines, line))}] ${speakerLabel(line)}: ${line.text}`,
+    (line) =>
+      `[${formatElapsed(elapsedSeconds(lines, line, origin))}] ${speakerLabel(line)}: ${line.text}`,
   );
   return [...header.filter(Boolean), ...body].join("\n");
 }
@@ -267,7 +273,7 @@ export function searchSession(
   const terms = searchTerms(query);
   const number = searchable.session.number;
   if (!terms.length) return { notes: [], transcript: [], speakers: [] };
-  const { lines } = searchable;
+  const { lines, origin } = searchable;
   const speakerTerms = new Map<string, SpeakerTerm>();
   for (const term of terms) {
     const speaker = speakerTerm(term, lines);
@@ -308,7 +314,7 @@ export function searchSession(
     });
   };
   for (const term of terms) {
-    for (const match of searchTranscriptLines(lines, term, lines.length).matches) {
+    for (const match of searchTranscriptLines(lines, term, lines.length, {}, origin).matches) {
       add(match.key, match.seconds, match.userId, match.text);
     }
     const speaker = speakerTerms.get(term);
@@ -317,7 +323,7 @@ export function searchSession(
       if (!speaker.userIds.has(line.userId)) continue;
       const text = line.text.toLocaleLowerCase();
       if (speaker.words.every((word) => text.includes(word))) {
-        add(transcriptLineKey(line), elapsed(lines, line), line.userId, line.text);
+        add(transcriptLineKey(line), elapsedSeconds(lines, line, origin), line.userId, line.text);
       }
     }
   }

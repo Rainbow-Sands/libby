@@ -5,7 +5,7 @@
     WORLD_NO_NOTES_TEXT,
     worldFinishedTooLateText,
     worldPassedText,
-    worldSkippedTooLateText,
+    worldNotesWithheldText,
     worldStalledNote,
     worldUpdateFailedText,
   } from "$lib/sessions";
@@ -23,6 +23,7 @@
     failedNote = worldUpdateFailedText(kept),
     adminNote = null,
     failureShown = false,
+    withheld = null,
   }: {
     // Proposed renames are the report's, less those the world no longer needs
     // (openProposedRenames).
@@ -47,6 +48,10 @@
     adminNote?: string | null;
     // The session page's failure panel already says Libby couldn't finish.
     failureShown?: boolean;
+    // Its notes may hold what a voice left out since said (notesWithheld), so
+    // the world doesn't read them: how many voices are known to have been, and
+    // whether Libby is rewriting them.
+    withheld?: { voices: number; rewriting: boolean } | null;
   } = $props();
 
   const created = $derived(changes.pages.filter((page) => page.created).length);
@@ -98,7 +103,11 @@
       <p class="muted">{adminNote}</p>
     {/if}
   {:else if changes.status === "skipped" && changes.tooLate}
-    <p class="empty">{worldSkippedTooLateText(kept)}</p>
+    <p class="empty">{worldPassedText(kept)}</p>
+  {:else if changes.status === "skipped" && changes.hasNotes && withheld?.rewriting}
+    <p class="empty">The world has not been updated from this session yet.</p>
+  {:else if changes.status === "skipped" && changes.hasNotes && withheld}
+    <p class="empty">{worldNotesWithheldText(withheld.voices)}</p>
   {:else if changes.status === "skipped"}
     <p class="empty">{WORLD_NO_NOTES_TEXT}</p>
   {:else if changes.pages.length === 0 && duplicates.length === 0}

@@ -5,6 +5,7 @@
   import { discordLoginHref } from "$lib/login";
   import {
     failedRegenerationNote,
+    leftOutNote,
     RECAP_NAMES_BEHIND_NOTE,
     isBillingWait,
     recapEmptyText,
@@ -106,8 +107,22 @@
       stalled,
       worldStalled,
       kept: data.kept,
+      laterInWorld: data.session.laterInWorld,
     }),
   );
+  // Voices left out since the recap and the notes were written. With nothing
+  // rewriting them any more the note says so, unless an admin reads that in
+  // failedRegenerationNote already.
+  let recapNote = $derived(
+    leftOutNote(
+      "recap",
+      data.session.recapLeftOut,
+      data.session.recapNamesBehind && !regeneration && !data.failedRegeneration
+        ? { renamed: data.session.recapRenamed }
+        : null,
+    ),
+  );
+  let recordNote = $derived(leftOutNote("record", data.session.recordLeftOut));
   let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor, stalled));
 
   function sessionTab(value: string | null): SessionTab {
@@ -670,9 +685,9 @@
     {:else if data.failedRegeneration && sessionStatus === "done"}
       <p class="partial" role="status">
         <strong>Not regenerated.</strong>
-        {failedRegenerationNote(data.failedRegeneration.kind)}
+        {failedRegenerationNote(data.failedRegeneration.kind, data.session.notesWithheld)}
       </p>
-    {:else if data.session.recapNamesBehind && sessionStatus === "done"}
+    {:else if data.session.recapNamesBehind && !data.session.recapLeftOut && sessionStatus === "done"}
       <p class="partial" role="status">{RECAP_NAMES_BEHIND_NOTE}</p>
     {/if}
 
@@ -729,6 +744,7 @@
     </nav>
 
     <div hidden={activeTab !== "recap"}>
+      {#if recapNote}<p class="partial" role="note">{recapNote}</p>{/if}
       {#if activeTab !== "recap"}
         <!-- Rendered only while open; another tab's load has no world to link. -->
       {:else if data.session.recapSections}
@@ -747,6 +763,7 @@
 
     {#if data.hasRecord}
       <div hidden={activeTab !== "record"}>
+        {#if recordNote}<p class="partial" role="note">{recordNote}</p>{/if}
         {#if data.ledger}
           <SessionLedger ledger={data.ledger} world={data.world} />
         {:else if data.detailedRecord}
@@ -769,6 +786,12 @@
           failedNote={data.failedWorldNote}
           adminNote={data.worldRetryNote}
           failureShown={Boolean(data.failure)}
+          withheld={data.session.notesWithheld
+            ? {
+                voices: Math.max(data.session.recapLeftOut, data.session.recordLeftOut),
+                rewriting: Boolean(regeneration),
+              }
+            : null}
         />
       </div>
     {/if}
@@ -783,6 +806,7 @@
         step={regeneration?.step ?? null}
         recap={data.session.recapSections}
         failureShown={Boolean(data.failure)}
+        everyoneLeftOut={data.session.everyoneLeftOut}
         {stalled}
         onstatus={(status, waiting, nowStalled) => {
           streamedStatus = status;

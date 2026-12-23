@@ -1,6 +1,6 @@
 import { render } from "svelte/server";
-import { expect, it, vi } from "vitest";
-import { RECAP_NAMES_BEHIND_NOTE } from "$lib/sessions";
+import { describe, expect, it, vi } from "vitest";
+import { RECAP_NAMES_BEHIND_NOTE, leftOutNote } from "$lib/sessions";
 
 // The note that a finished recap lacks the names Who's who has now, and when
 // a site admin can have the recap written again.
@@ -31,6 +31,9 @@ function body(session: Record<string, unknown>, data: Record<string, unknown> = 
           worldStalled: false,
           regeneration: null,
           recapNamesBehind: true,
+          recapLeftOut: 0,
+          recordLeftOut: 0,
+          recapRenamed: false,
           ...session,
         },
         world: { campaignId: "c1", asOf: "s1", pages: [] },
@@ -87,5 +90,68 @@ it("says a finished session without notes had none, once the world went past it"
   const kept = { hasRecap: false, hasTranscript: false };
   expect(body({ recap: null }, { worldChanges, kept })).toContain(
     "This session had no notes for Libby to update the world from.",
+  );
+});
+
+it("says why the world went on without a session, by the voices left out", () => {
+  const worldChanges = {
+    status: "skipped",
+    report: null,
+    pages: [],
+    tooLate: false,
+    hasNotes: true,
+  };
+  const out = { notesWithheld: true, recapLeftOut: 1, recordLeftOut: 2 };
+  const text = (session: Record<string, unknown>) =>
+    body(session, { worldChanges, kept: { hasRecap: true, hasTranscript: true } });
+  const why = "Libby hasn't added this session to the world. Some voices were left out";
+  expect(text(out)).toContain(why);
+  const regeneration = { kind: "inference", step: "summarizing", startedAt: new Date() };
+  expect(text({ ...out, regeneration })).not.toContain(why);
+  expect(text({})).toContain("This session had no notes for Libby");
+});
+
+const count = (html: string, note: string | null) => html.split(note!).length - 1;
+
+describe("a voice left out since the recap was written", () => {
+  const running = { kind: "inference", step: "summarizing", startedAt: new Date() };
+
+  it("is said over the recap while Libby rewrites it, and once she couldn't", () => {
+    const out = { recapLeftOut: 1, recapRenamed: true };
+    const rewriting = body({ ...out, regeneration: running });
+    expect(count(rewriting, leftOutNote("recap", 1))).toBe(1);
+    expect(rewriting).not.toContain("and other names changed");
+
+    const failed = body(out);
+    expect(count(failed, leftOutNote("recap", 1, { renamed: true }))).toBe(1);
+    expect(failed).not.toContain(RECAP_NAMES_BEHIND_NOTE);
+    expect(body({ recapLeftOut: 2 })).toContain(leftOutNote("recap", 2, { renamed: false }));
+  });
+
+  it("doesn't tell a site admin twice that the rewrite failed", () => {
+    const html = body(
+      { recapLeftOut: 1, notesWithheld: true },
+      { failedRegeneration: { kind: "inference" } },
+    );
+    expect(html).toContain(leftOutNote("recap", 1));
+    expect(html).toContain("The recap and world changes here are the ones from before.");
+    expect(html).not.toContain("She couldn't finish rewriting it");
+  });
+
+  it("is said over the detailed record, and not once that is rewritten", () => {
+    const record = { hasRecord: true, detailedRecord: "They walked far." };
+    const note = leftOutNote("record", 1)!;
+    expect(count(body({ recordLeftOut: 1 }, record), note)).toBe(1);
+    expect(body({ recapLeftOut: 1 }, record)).not.toContain(note);
+  });
+});
+
+it("promises only the recap of a session run again that the world has passed", () => {
+  const running = { status: "transcribing", recap: null, recapNamesBehind: false };
+  expect(body({ ...running, laterInWorld: true })).toContain(
+    "The recap appears here once Libby finishes it.",
+  );
+  expect(body({ ...running, laterInWorld: false })).toContain(
+    "The recap and world changes appear here once Libby finishes them.",
   );
 });

@@ -270,7 +270,15 @@ export interface SessionViewMaterial {
   ledger: SessionLedger | null;
   detailedRecord: string | null;
   transcript: Transcript | null;
+  // Clips of voices left out in Who's who, whose lines are hidden.
+  leftOutClips?: ReadonlySet<string>;
+  // The recap and notes may hold what a voice left out since said, so they are
+  // not here.
+  notesWithheld?: boolean;
 }
+
+const NOTES_WITHHELD =
+  "This session's recap and notes can't be used: they may hold what a voice said that is left out in Who's who, and haven't been rewritten yet. Its transcript, without that voice, can be read.";
 
 export function buildViewSystem(
   view: string,
@@ -278,6 +286,7 @@ export function buildViewSystem(
 ): SystemModelMessage {
   const parts = [tagged("current_view", view)];
   if (session) {
+    if (session.notesWithheld) parts.push(tagged("session_recap", NOTES_WITHHELD));
     if (session.recap) parts.push(tagged("session_recap", session.recap));
     if (session.recapSections) {
       parts.push(tagged("session_recap_fields", formatRecapFields(session.recapSections)));
@@ -310,7 +319,10 @@ export interface ChatToolSources {
 }
 
 // The part of a session the search and window tools read.
-export type SearchMaterial = Pick<SessionViewMaterial, "ledger" | "detailedRecord" | "transcript">;
+export type SearchMaterial = Pick<
+  SessionViewMaterial,
+  "ledger" | "detailedRecord" | "transcript" | "leftOutClips" | "notesWithheld"
+>;
 
 function findSession(sessions: WorldSession[], ref: string): WorldSession | undefined {
   const number = Number(ref.replace(/^session\s*/i, ""));
@@ -384,7 +396,7 @@ export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
         if (!found || !material) return `There is no session "${session}".`;
         return [
           formatSessionLine(found, sources.times),
-          material.recap ?? "No recap yet.",
+          material.notesWithheld ? NOTES_WITHHELD : (material.recap ?? "No recap yet."),
           material.recapSections
             ? `Recap fields, by id:\n${formatRecapFields(material.recapSections)}`
             : "",
@@ -430,7 +442,7 @@ export function campaignReadTools(sources: Omit<ChatToolSources, "userId">) {
         const found = findSession(sources.sessions, session);
         const [loaded] = found ? await loadSearchable([found]) : [];
         if (!found || !loaded?.lines.length) return `There is no transcript for "${session}".`;
-        return formatTranscriptWindow(found, loaded.lines, fromSeconds, toSeconds);
+        return formatTranscriptWindow(found, loaded.lines, fromSeconds, toSeconds, loaded.origin);
       },
     }),
   };

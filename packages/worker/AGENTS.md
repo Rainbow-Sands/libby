@@ -88,6 +88,9 @@ conventions.
   job's model and builds the system prompt (cast, sessions, world index,
   corrections, current view); `campaignReadTools` read pages, sessions and
   transcripts, and `campaignChatTools` adds `proposeChanges` for the web pane.
+  Nothing a voice left out in Who's who said is read: `loadCampaignChat` drops
+  its lines (`withoutClips`) and withholds a recap and notes that may still
+  hold it (`notesWithheld`), and the model is told why they are missing.
   `searchCampaign` loads every session it may search with one query
   (`getSessionArtifactRefs`) and keeps them for the rest of the turn; its
   output is capped (`SEARCH_MAX_CHARS`), showing the earliest and latest

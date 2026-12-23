@@ -382,6 +382,21 @@ export const sessionSpeakers = pgTable(
   ],
 );
 
+// What a naming of a room recording stands for (speaker-naming.ts): every
+// voice as [label, user id, guest name, left out]. Kept whenever names are
+// saved, so a recap's naming still says which voices it was written without.
+export const sessionNamings = pgTable(
+  "session_namings",
+  {
+    sessionId: varchar("session_id", { length: 30 })
+      .references(() => sessions.id, { onDelete: "cascade" })
+      .notNull(),
+    naming: text("naming").notNull(),
+    names: jsonb("names").$type<[string, string | null, string | null, boolean][]>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.naming] })],
+);
+
 export const processingRuns = pgTable(
   "processing_runs",
   {
@@ -425,6 +440,8 @@ export const processingRuns = pgTable(
     // written the recap again, that still has the earlier names. Null until
     // it has them.
     transcriptNaming: text("transcript_naming"),
+    // The same for its session ledger. Null for runs from before it was kept.
+    ledgerNaming: text("ledger_naming"),
     recapNaming: text("recap_naming"),
     // No longer read or written: the namings above replaced it. Kept so that
     // processes from before them keep working while a deploy replaces them.
