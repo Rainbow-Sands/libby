@@ -2,6 +2,7 @@
   import type { PageData } from "./$types";
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
+  import { plural } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import LocalTime from "$lib/components/LocalTime.svelte";
 
@@ -26,15 +27,36 @@
         Libby hasn't shelved any campaigns for you yet. Playing in someone's game? Open the invite
         link from your DM and Libby will add it here.
       </p>
-      <p class="muted">Running one yourself? Libby will keep the record while you keep the table.</p>
-      <p><a class="btn" href="/run-a-game">Run a game</a></p>
+      {#if data.trial && data.trial.remaining > 0}
+        <p class="muted">
+          Want to run a game?
+          {#if data.trial.used === 0}
+            Your first {plural(data.trial.limit, "session")} with Libby {data.trial.limit === 1
+              ? "is"
+              : "are"} free, no card needed.
+          {:else}
+            You have {plural(data.trial.remaining, "free session")} left with Libby, no card needed.
+          {/if}
+          <a href="/run-a-game">See what it costs after that</a>.
+        </p>
+        <p><a class="btn" href="/campaigns/new">Start a campaign</a></p>
+      {:else}
+        <p class="muted">
+          Want to run a game?
+          {#if data.trial && data.trial.limit > 0}
+            You've used your {plural(data.trial.limit, "free session")}.
+          {/if}
+          Subscribe and Libby will keep the record while you keep the table.
+        </p>
+        <p><a class="btn" href="/run-a-game">Run a game</a></p>
+      {/if}
     {:else}
       <p class="muted">
         You are not in any campaigns yet. Ask your DM for an invite link, and Libby will shelve your
         campaigns here.
       </p>
       <p class="muted">
-        Want to run a game? Libby is only taking on a few Dungeon Masters for now.
+        Want to run a game? Libby needs a site admin to give you access first.
       </p>
     {/if}
   </div>

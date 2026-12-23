@@ -5,11 +5,10 @@ import { loginHref } from "$lib/login";
 import { billing } from "$lib/server/billing";
 import type { Actions, PageServerLoad } from "./$types";
 
-const NOT_ALLOWED =
-  "Libby can't open a new campaign for you yet. See Run a game to subscribe, then try again.";
-// While billing is off, as before billing: only an admin or a DM an admin
-// gave access may open a campaign.
-const NOT_ALLOWED_FREE = "Libby is only taking on a few Dungeon Masters for now.";
+// While billing is off, only a site admin or a DM one gave access may open a
+// campaign. With billing on, "Run a game" explains how to get access.
+const NOT_ALLOWED_FREE =
+  "Libby needs a site admin to give you access before you can start a campaign.";
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   if (!locals.user) {
@@ -28,7 +27,8 @@ export const actions: Actions = {
   default: async ({ request, locals }) => {
     if (!locals.user) throw error(401, "Please log in to create a campaign.");
     if (!(await canCreateCampaigns(locals.user.id))) {
-      throw error(403, billing ? NOT_ALLOWED : NOT_ALLOWED_FREE);
+      if (!billing) throw error(403, NOT_ALLOWED_FREE);
+      throw redirect(303, "/run-a-game");
     }
 
     const formData = await request.formData();

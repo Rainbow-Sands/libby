@@ -62,11 +62,6 @@
       <a class="btn" href="/campaigns/new">New campaign</a>
       <a class="btn quiet" href="/account">Your account</a>
     </div>
-  {:else if !data.billingEnabled}
-    <p class="muted">
-      Libby is only taking on a few Dungeon Masters for now. When a seat opens for you, she'll have
-      it ready here and on your account page.
-    </p>
   {:else}
     <div class="price">
       {#if price}<p class="amount">{price}<span class="tax">, {TAX_NOTE}</span></p>{/if}

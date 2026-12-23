@@ -17,7 +17,6 @@ export const load: PageServerLoad = async ({ locals }) => {
     }) ?? null,
   ]);
   return {
-    billingEnabled: !!billing,
     price: prices?.subscription ?? null,
     trialLimit: account?.trial.limit ?? dmTrialSessions(),
     trialRemaining: account?.trial.remaining ?? dmTrialSessions(),
