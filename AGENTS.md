@@ -71,6 +71,8 @@ pnpm workspace; packages depend on each other via `workspace:*`.
 
 ```sh
 pnpm install
+pnpm dev:setup                        # this checkout's Postgres + S3 (docs/development.md)
+pnpm dev:down --volumes               # stop them and delete their data
 pnpm dev                              # run all package dev scripts (recursive)
 pnpm --filter @rainbot/discord dev    # one service (node --env-file --watch)
 pnpm --filter @rainbot/worker dev
@@ -81,6 +83,15 @@ pnpm check:migrations                 # migration clashes and schema drift
 pnpm test                             # unit tests, no database needed
 pnpm test:db:up && pnpm test:db       # Postgres-backed tests (see below)
 ```
+
+## Clean up dev environments
+
+If you start a dev or test environment, tear it down with its data before you
+finish: `pnpm dev:down --volumes` for `pnpm dev:setup`, `pnpm test:db:down`
+for `pnpm test:db:up`, and `docker rm -fv` for containers you started by hand (plus `docker volume rm`
+for any named volumes they used).
+If you need data that lasts, reuse one of the few long-lived environments
+(work in the checkout that owns it) instead of leaving a new one behind.
 
 ## Database tests
 

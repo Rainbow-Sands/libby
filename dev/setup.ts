@@ -159,7 +159,7 @@ run("pnpm", ["--filter", "@rainbot/storage", "create-buckets"], undefined, child
 run("pnpm", ["--filter", "@rainbot/db", "db:migrate"], undefined, childEnv);
 
 console.log(`
-Local infrastructure is ready.${stack ? ` Stop it with pnpm dev:down.` : ""} Start the web app with:
+Local infrastructure is ready.${stack ? ` Stop it with pnpm dev:down; add --volumes to delete its data too.` : ""} Start the web app with:
 
   pnpm --filter @rainbot/web dev
 
