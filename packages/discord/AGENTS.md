@@ -101,7 +101,8 @@ became of it, and both are edited to say that: a recap is only promised when
 there will be one. `/stop` edits its message as an ordinary channel message once
 the interaction's 15 minutes are over. When an edit that says the session failed,
 or that nobody spoke, succeeded, `outcomeTold` takes back the worker's own
-notice; otherwise that is posted as usual. It also takes back "no speech" when
+notice; otherwise that is posted as usual. If the database fails then, it goes on
+trying in the background until the message says something else. It also takes back "no speech" when
 only strangers were heard, when nobody can tell whose the clips were, and when
 all of them were set aside, since that isn't what happened. "Nobody spoke" is only said by the
 process that recorded the whole session, and only when every clip was empty.
@@ -278,7 +279,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   404, or it can't be found), it goes to the voice channel's own chat, which
   then also gets the session's later messages (`notification_channel_id`).
   When both refuse, Libby records on if the person who ran `/start` got the
-  private answer, and logs that; otherwise she ends the recording, which is
+  private answer, and logs that (`startedReply`: nobody can update that answer
+  later, so it says when Libby started, never that she is recording, and then
+  asks them to tell the players); otherwise she ends the recording, which is
   processed like any other. After posting, she checks whether the recording
   ended meanwhile, from the session `/start` began (reading billing can take
   seconds, and by then it may be gone), and closes the notice. Where the notice

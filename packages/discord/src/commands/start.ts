@@ -17,7 +17,7 @@ import { attachRecordingSession } from "../session.ts";
 import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, campaignAutocomplete } from "./autocomplete.ts";
 import { privately } from "./replies.ts";
 import { checkRecordingControl } from "./recording-control.ts";
-import { recordingNotice } from "../recording-notice.ts";
+import { recordingNotice, startedReply } from "../recording-notice.ts";
 import { postStartNotice } from "../start-notice.ts";
 import { WEB_URL } from "../env.ts";
 import { readStartNote } from "./dm-access.ts";
@@ -164,7 +164,7 @@ export const start = {
     // Read only now that Libby is recording: billing never refuses or delays a
     // recording, it only adds a line about the recap.
     const { note, waits } = await readStartNote(campaignId);
-    const notice = recordingNotice({
+    const input = {
       campaignId,
       campaignName: control.record.campaignName,
       sessionId,
@@ -174,14 +174,15 @@ export const start = {
       webUrl: WEB_URL,
       note,
       waits,
-    });
-    await postStartNotice(interaction, notice, {
+    };
+    const started = {
       guildId,
       sessionId,
       runId,
       channelId: interaction.channelId,
       voiceChannelId: channelId,
       session,
-    });
+    };
+    await postStartNotice(interaction, recordingNotice(input), started, startedReply(input));
   },
 };

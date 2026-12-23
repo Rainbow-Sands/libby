@@ -3,7 +3,10 @@ import type { StopOutcome } from "./stop-outcome.ts";
 
 const db = vi.hoisted(() => ({ setRecordingNoticeMessage: vi.fn(async () => {}) }));
 vi.mock("@rainbot/db", () => db);
-const recordingNotice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn(async () => true) }));
+const recordingNotice = vi.hoisted(() => ({
+  closeRecordingNotice: vi.fn(async () => true),
+  tellPlayersReply: (reply: string, one: boolean) => `${reply} Tell them (one channel: ${one}).`,
+}));
 vi.mock("./recording-notice.ts", () => recordingNotice);
 const stopReport = vi.hoisted(() => ({ reportOutcome: vi.fn(async () => {}) }));
 vi.mock("./stop-report.ts", () => stopReport);
@@ -19,6 +22,7 @@ const STARTED = {
   voiceChannelId: "voice-1",
 };
 const NOTICE = { embeds: [], components: [], allowedMentions: { parse: [] } } as never;
+const REPLY = "Libby started recording.";
 const refusal = (status = 403) => Object.assign(new Error("Missing Access"), { status });
 const down = () => Object.assign(new Error("Service Unavailable"), { status: 503 });
 
@@ -26,6 +30,7 @@ type Send = () => Promise<{ id: string }>;
 // What each channel does with a message. One left out doesn't exist (null).
 let sends: Record<string, Send>;
 const sent: string[] = [];
+const replies: unknown[] = [];
 const takes =
   (id: string): Send =>
   async () => ({ id });
@@ -57,6 +62,7 @@ function start({
   answers = false,
   followUp = refuses(),
   session = getActiveSession("guild-1"),
+  channelId = "text-1",
 } = {}) {
   const client = {
     channels: {
@@ -71,14 +77,16 @@ function start({
     {
       commandName: "start",
       client: client as never,
-      editReply: async () => {
+      editReply: async (content) => {
+        replies.push(content);
         if (!answers) throw new Error("Unknown interaction");
       },
       followUp,
       deleteReply: async () => {},
     },
     NOTICE,
-    { ...STARTED, session },
+    { ...STARTED, session, channelId },
+    REPLY,
   );
 }
 const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
@@ -90,6 +98,7 @@ beforeEach(() => {
     vi.spyOn(console, level).mockImplementation(() => undefined);
   }
   sent.length = 0;
+  replies.length = 0;
   sends = {};
   record();
 });
@@ -139,6 +148,8 @@ describe("postStartNotice", () => {
     // So that it can be edited, and the recap's link is seen.
     expect(db.setRecordingNoticeMessage).toHaveBeenCalledExactlyOnceWith("run-1", "n3", "voice-1");
     expect(postTo).toHaveBeenCalledExactlyOnceWith("voice-1");
+    // The players can read it there.
+    expect(replies).toEqual([REPLY]);
     expect(end).not.toHaveBeenCalled();
   });
 
@@ -157,12 +168,34 @@ describe("postStartNotice", () => {
     sends = { "text-1": refuses(), "voice-1": refuses() };
     await start({ answers: true });
     await wait(24 * 60 * 60_000);
+    // That answer stays, so it isn't the notice, which says that she is recording.
+    expect(replies).toEqual([REPLY, `${REPLY} Tell them (one channel: false).`]);
     // It doesn't keep asking.
     expect(sent).toEqual(["text-1", "voice-1"]);
     expect(end).not.toHaveBeenCalled();
     expect(console.warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining("only the person"),
     );
+  });
+
+  it("knows when /start was run in the voice channel's own chat", async () => {
+    sends = { "voice-1": refuses() };
+    await start({ answers: true, channelId: "voice-1" });
+    await wait();
+    expect(sent).toEqual(["voice-1"]);
+    expect(replies.at(-1)).toBe(`${REPLY} Tell them (one channel: true).`);
+  });
+
+  it("asks nothing of them while Discord is only down, or once the recording has ended", async () => {
+    sends = { "text-1": vi.fn(refuses()).mockRejectedValue(down()), "voice-1": refuses() };
+    await start({ answers: true });
+    await wait(60_000);
+    sends["text-1"] = async () => {
+      setActiveSession("guild-1", null);
+      throw refusal();
+    };
+    await wait(60_000);
+    expect(replies).toEqual([REPLY]);
   });
 
   it("ends the recording when nobody at all could be told", async () => {

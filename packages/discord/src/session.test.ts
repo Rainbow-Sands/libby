@@ -1554,6 +1554,7 @@ describe("ending a session", () => {
           voiceChannelId: "voice-1",
           session,
         },
+        "Libby started recording.",
       );
       await settle();
       expect(db.setRecordingNoticeMessage).toHaveBeenCalledExactlyOnceWith(

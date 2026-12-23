@@ -19,6 +19,7 @@ const db = vi.hoisted(() => ({
   getStoppedSessionWait: vi.fn(),
   settleFailureNotice: vi.fn(async () => {}),
   settleNoSpeechNotice: vi.fn(async () => {}),
+  noteUnsavedAudioTold: vi.fn(async () => {}),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...db,
@@ -279,14 +280,17 @@ describe("/stop", () => {
     expect(db.settleFailureNotice).not.toHaveBeenCalled();
   });
 
-  it("gives the news privately, and keeps the failure notice, without a public message", async () => {
+  // Such as where Libby may not post, so that /start had no notice with a button.
+  it("stops, gives the news privately and keeps the failure notice without a public message", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    activeSession(async () => "failed");
+    const end = vi.fn(async () => "failed" as const);
+    activeSession(end);
     const interaction = fakeInteraction();
     interaction.followUp.mockRejectedValue(new Error("Missing Access"));
 
     await stop.handler(interaction as unknown as StopInteraction);
 
+    expect(end).toHaveBeenCalledOnce();
     expect(interaction.editReply).toHaveBeenLastCalledWith(
       "Recording stopped. The session lasted 3h 02m. Libby couldn't transcribe this session and is looking into it.",
     );

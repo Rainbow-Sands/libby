@@ -61,13 +61,15 @@ export interface DeferredInteraction {
 // (so its validation errors stay private). A deferred reply can't change its
 // visibility, so the private reply is filled in first, then the public
 // follow-up is posted and the private copy removed. If the follow-up fails the
-// caller still has the private copy. Returns the public message's id, or null
+// caller still has the private copy, which `privateCopy` words differently when
+// the message wouldn't stay true: nobody updates that one. Returns the public message's id, or null
 // when it couldn't be posted.
 export async function announce(
   interaction: DeferredInteraction,
   message: string | AnnouncePayload,
+  privateCopy: string | AnnouncePayload = message,
 ): Promise<string | null> {
-  await interaction.editReply(message);
+  await interaction.editReply(privateCopy);
   try {
     const posted = await interaction.followUp(
       typeof message === "string" ? { content: message } : message,

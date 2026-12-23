@@ -269,9 +269,29 @@ describe("outcomeTold", () => {
     expect(db.noteUnsavedAudioTold).toHaveBeenLastCalledWith("s2");
   });
 
-  it("never rejects", async () => {
-    db.settleFailureNotice.mockRejectedValue(new Error("down"));
-    await expect(outcomeTold("s1", "failed")).resolves.toBeUndefined();
+  // Nothing else would do it, and the worker would then post its notice too.
+  describe("when the database fails", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("doesn't reject or wait, and tries again until it is told", async () => {
+      db.settleFailureNotice.mockReset();
+      for (let i = 0; i < 9; i++) db.settleFailureNotice.mockRejectedValueOnce(new Error("down"));
+      await expect(outcomeTold("s1", "failed")).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(db.settleFailureNotice).toHaveBeenCalledTimes(10);
+      expect(db.settleFailureNotice).toHaveBeenLastCalledWith("s1", "told");
+    });
+
+    it("stops once the message says something else", async () => {
+      db.settleFailureNotice.mockReset().mockRejectedValue(new Error("down"));
+      await outcomeTold("s1", "unsaved");
+      const tries = db.settleFailureNotice.mock.calls.length;
+      await outcomeTold("s1", "recap");
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(db.settleFailureNotice.mock.calls.length).toBeLessThanOrEqual(tries + 1);
+      db.settleFailureNotice.mockReset();
+    });
   });
 });
 

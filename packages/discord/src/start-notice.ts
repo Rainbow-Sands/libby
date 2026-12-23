@@ -3,7 +3,11 @@ import { setRecordingNoticeMessage } from "@rainbot/db";
 import { announce, type DeferredInteraction } from "./commands/replies.ts";
 import { isRefusedByDiscord, postUntilSent, retryForADay } from "./post-retry.ts";
 import { getActiveSession, type RecordingSession } from "./recording.ts";
-import { closeRecordingNotice, type recordingNotice } from "./recording-notice.ts";
+import {
+  closeRecordingNotice,
+  tellPlayersReply,
+  type recordingNotice,
+} from "./recording-notice.ts";
 import { SAVING_NOTE } from "./stop-outcome.ts";
 import { reportOutcome } from "./stop-report.ts";
 
@@ -32,12 +36,14 @@ export async function postStartNotice(
   interaction: DeferredInteraction & { client: Client },
   notice: Notice,
   started: StartedRecording,
+  // What the person who ran /start sees meanwhile (startedReply).
+  reply: string,
 ): Promise<void> {
   const { sessionId, channelId, voiceChannelId, session } = started;
   const { client } = interaction;
 
   let answered = true;
-  const noticeId = await announce(interaction, notice).catch((error: unknown) => {
+  const noticeId = await announce(interaction, notice, reply).catch((error: unknown) => {
     console.error(`Could not answer the /start of session ${sessionId}:`, error);
     answered = false;
     return null;
@@ -68,6 +74,11 @@ export async function postStartNotice(
       console.warn(
         `[start] no channel takes the notice of ${sessionId}; only the person who ran /start knows that Libby records`,
       );
+      await interaction
+        .editReply(tellPlayersReply(reply, channelId === voiceChannelId))
+        .catch((error: unknown) =>
+          console.error(`[start] could not ask to tell the players of ${sessionId}:`, error),
+        );
       return;
     }
     console.error(`[start] ending session ${sessionId}: nobody could be told that Libby records`);

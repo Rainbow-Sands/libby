@@ -9,6 +9,7 @@ import {
   waitsForMissingClips,
 } from "@rainbot/db";
 
+import { retryForADay } from "./post-retry.ts";
 import { readRemovedClips } from "./removed-clips.ts";
 import { readStopped, RECAP_ON_ITS_WAY, type StoppedRecap } from "./commands/dm-access.ts";
 
@@ -192,20 +193,45 @@ async function read(
   return unsaved ? "recap-incomplete" : "recap";
 }
 
+// The worker posts its own notice a minute after a run ends (NOTICE_DELAY_SECONDS
+// in @rainbot/db), or once the database is back.
+const SETTLE_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
+
+// What each session's message says while the database isn't told yet.
+const telling = new Map<string, StopOutcome>();
+
 // Call once a message in the channel really says what became of the session:
-// the worker's own notice would then only repeat it. Never rejects.
+// the worker's own notice would then only repeat it. Waits for one try; when
+// the database fails, it goes on in the background, since nothing else would,
+// until the message says something else. Never rejects.
 export async function outcomeTold(sessionId: string, outcome: StopOutcome): Promise<void> {
+  telling.set(sessionId, outcome);
+  const wanted = () => telling.get(sessionId) === outcome;
+  const settled = () => {
+    if (wanted()) telling.delete(sessionId);
+  };
   try {
-    // The worker would say that it found no speech, which isn't so in the others.
-    if (["silent", "strangers", "unplaced", "set-aside"].includes(outcome))
-      await settleNoSpeechNotice(sessionId);
-    if (outcome === "failed") await settleFailureNotice(sessionId, "told");
-    if (outcome === "unsaved") await settleFailureNotice(sessionId, "waiting");
-    if (outcome === "unsaved" || outcome === "recap-incomplete") {
-      await noteUnsavedAudioTold(sessionId);
-    }
+    await settleNotices(sessionId, outcome);
+    settled();
   } catch (error) {
     console.error(`[session] could not take back the notice of ${sessionId}:`, error);
+    void retryForADay(
+      `take back the notice of ${sessionId}`,
+      () => settleNotices(sessionId, outcome),
+      { wanted, delaysMs: SETTLE_RETRY_DELAYS_MS },
+    ).then(settled);
+  }
+}
+
+// Safe to repeat: it only changes a notice that is still to be posted.
+async function settleNotices(sessionId: string, outcome: StopOutcome): Promise<void> {
+  // The worker would say that it found no speech, which isn't so in the others.
+  if (["silent", "strangers", "unplaced", "set-aside"].includes(outcome))
+    await settleNoSpeechNotice(sessionId);
+  if (outcome === "failed") await settleFailureNotice(sessionId, "told");
+  if (outcome === "unsaved") await settleFailureNotice(sessionId, "waiting");
+  if (outcome === "unsaved" || outcome === "recap-incomplete") {
+    await noteUnsavedAudioTold(sessionId);
   }
 }
 

@@ -32,6 +32,17 @@ describe("announce", () => {
     expect(interaction.followUp).toHaveBeenCalledWith({ content: "Recording stopped." });
   });
 
+  it("leaves its own words in the private copy when it is given some", async () => {
+    const interaction = fakeInteraction();
+    interaction.followUp.mockRejectedValue(new Error("missing access"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await announce(interaction, "Libby is recording.", "Libby started recording.");
+
+    expect(interaction.calls).toEqual(["editReply:Libby started recording."]);
+    expect(interaction.followUp).toHaveBeenCalledWith({ content: "Libby is recording." });
+  });
+
   it("still knows the public message when the private copy can't be removed", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const interaction = fakeInteraction();
