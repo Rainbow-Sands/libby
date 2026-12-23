@@ -428,6 +428,13 @@
       "when": 1798066089405,
       "tag": "0060_unused_clips",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1798069468255,
+      "tag": "0061_storage_outages",
+      "breakpoints": true
     }
   ]
 }

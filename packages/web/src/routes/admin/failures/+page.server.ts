@@ -9,6 +9,7 @@ import {
   listFailedWorldUpdates,
   listHandledWorldUpdates,
   listSessionProblems,
+  listStorageOutages,
   listStuckWorldUpdates,
   listUnusedClips,
   markSessionProblemHandled,
@@ -16,6 +17,7 @@ import {
   markWorldHeadHandled,
   markWorldUpdateHandled,
   markUnusedClipsHandled,
+  maxHoldText,
   reopenSessionProblem,
   reopenWorldHead,
   reopenWorldUpdate,
@@ -34,6 +36,7 @@ import {
   listedSessions,
   toFailureViews,
   toOutageViews,
+  toStorageOutageView,
 } from "$lib/server/session-problems";
 import { worldNotesWithheldMessage, worldPassedMessage } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
@@ -56,6 +59,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     handledWorldUpdates,
     stuckWorldUpdates,
     unusedClips,
+    storageOutages,
   ] = await Promise.all([
     listSessionProblems(),
     listAiSettingsWaits(),
@@ -66,13 +70,21 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     listHandledWorldUpdates(),
     listStuckWorldUpdates(),
     listUnusedClips(),
+    listStorageOutages(),
   ]);
-  const worldUpdates = {
-    failed: failedWorldUpdates,
-    handled: handledWorldUpdates,
-    stuck: stuckWorldUpdates,
-  };
-  const problems = toFailureViews(sessionProblems, waits, now, worldUpdates, unusedClips);
+  const maxHold = maxHoldText();
+  const problems = toFailureViews(
+    sessionProblems,
+    waits,
+    now,
+    {
+      failed: failedWorldUpdates,
+      handled: handledWorldUpdates,
+      stuck: stuckWorldUpdates,
+    },
+    maxHold,
+    unusedClips,
+  );
   // Outages, busy providers and slow ones are listed apart from the
   // problems, each provider and job counted once, the way the header's badge counts them
   // (countOpenSessionProblems). They clear themselves, so they are never
@@ -93,18 +105,28 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     ),
     stuckWorldUpdates,
   );
-  const providers = outages.outages.length + outages.busy.length + outages.slow.length;
+  const storage = toStorageOutageView(
+    storageOutages,
+    sessionProblems,
+    waits,
+    now,
+    stuckWorldUpdates,
+    maxHold,
+  );
+  const services =
+    outages.outages.length + outages.busy.length + outages.slow.length + (storage ? 1 : 0);
   const open = problems.filter((problem) => !problem.handledAt);
   const handled = problems.filter((problem) => problem.handledAt);
   return {
     view,
     counts: {
-      open: open.length + providers,
+      open: open.length + services,
       handled: handled.length,
-      all: problems.length + providers,
+      all: problems.length + services,
     },
     problems: view === "open" ? open : view === "handled" ? handled : problems,
     outages: view === "handled" ? NO_OUTAGES : outages,
+    storage: view === "handled" ? null : storage,
     recordingStallMinutes: recordingStallMs() / 60_000,
   };
 };

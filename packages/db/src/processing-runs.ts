@@ -3,7 +3,7 @@ import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzl
 import type { SessionArtifactRef, SessionArtifactWrite } from "./artifacts.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type {
-  AiWaitReason,
+  HoldReason,
   NotificationStatus,
   ProcessingRunKind,
   ProcessingRunStatus,
@@ -87,7 +87,7 @@ export interface ProcessingRunData {
   // recap link says Libby got there after all.
   failureNoticePosted: boolean;
   // Set while the run is paused for the AI settings or an outage.
-  waitingFor: AiWaitReason | null;
+  waitingFor: HoldReason | null;
   waitingSince: Date | null;
   // Which names the session's voices have now (speaker-naming.ts), and
   // whether the run's transcript has others (useNewNames).
@@ -264,6 +264,7 @@ export async function storeRunLedger(
       .set({
         status: "recapping",
         ledgerNaming: sql`${processingRuns.transcriptNaming}`,
+        keptAnswer: null,
         updatedAt: new Date(),
       })
       .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "summarizing")))
@@ -313,7 +314,7 @@ export async function completeProcessingRun(runId: string): Promise<boolean> {
     if (await hasLinesNow(tx, runId)) {
       await tx
         .update(processingRuns)
-        .set({ status: "aggregating", updatedAt: new Date() })
+        .set({ status: "aggregating", keptAnswer: null, updatedAt: new Date() })
         .where(eq(processingRuns.id, runId));
       return false;
     }
@@ -446,6 +447,7 @@ async function publishRun(
     .set({
       status: "done",
       error: failure ?? null,
+      keptAnswer: null,
       ...(failure === undefined
         ? {}
         : {
@@ -572,7 +574,7 @@ export async function recordProcessingRunError(runId: string, message: string): 
 export async function waitProcessingRun(
   runId: string,
   jobId: string,
-  reason: AiWaitReason,
+  reason: HoldReason,
   message: string,
   delaySeconds: number,
   slowHolds?: number,

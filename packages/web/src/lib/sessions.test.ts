@@ -848,6 +848,44 @@ describe("sessionTitle", () => {
   });
 });
 
+describe("a hold for the storage", () => {
+  const waitingFor = "storage_unreachable" as const;
+
+  it("says nothing is lost and that Libby carries on by herself", () => {
+    for (const status of ["recording", "detecting", "transcribing", "summarizing"] as const) {
+      expect(sessionWaitNotice(waitingFor, status)).toBe(
+        "Libby can't get to her stored recordings and transcripts right now. She'll keep trying and pick this back up as soon as she can.",
+      );
+      expect(sessionWaitSummary(waitingFor, status)).toBe(
+        "Libby is waiting to get to her stored recordings",
+      );
+    }
+    expect(sessionWaitNotice(waitingFor, "done")).toBe(
+      "Libby can't get to this session's notes right now. She'll keep trying and add the session to the world as soon as she can.",
+    );
+    expect(sessionWaitSummary(waitingFor, "done")).toBe(
+      "Libby is waiting to get to this session's notes",
+    );
+  });
+
+  it("never says Libby is listening or transcribing meanwhile", () => {
+    const note = {
+      text: "Libby will add the transcript once she can get to the recording again.",
+      listening: false,
+    };
+    for (const status of ["recording", "closing", "transcribing", "summarizing"] as const) {
+      expect(transcriptNote({ status, waitingFor }, false)).toEqual(note);
+      expect(transcriptNote({ status, waitingFor }, true)).toBeNull();
+    }
+    const regeneration = { status: "done" as const, waitingFor };
+    expect(transcriptNote({ ...regeneration, step: "transcribing" }, false)).toEqual(note);
+    expect(transcriptNote({ ...regeneration, step: "transcribing" }, true)).toBeNull();
+    // The world update waits, or the recap's rewrite: the transcript is done.
+    expect(transcriptNote(regeneration, true)).toBeNull();
+    expect(transcriptNote({ ...regeneration, step: "summarizing" }, true)).toBeNull();
+  });
+});
+
 describe("sessionWaitSummary", () => {
   it("gives a short list line in Libby's voice for every wait", () => {
     for (const reason of AI_WAIT_REASONS) {

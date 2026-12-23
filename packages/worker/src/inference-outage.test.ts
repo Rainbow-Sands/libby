@@ -19,6 +19,7 @@ const models = vi.hoisted(() => ({
 }));
 
 vi.mock("@rainbot/db", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   // The real schema, for a structured request; world.ts needs no database.
   aliasReferencesSchema: (await import("../../db/src/world.ts")).aliasReferencesSchema,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),

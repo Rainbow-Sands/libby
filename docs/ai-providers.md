@@ -106,6 +106,9 @@ update is held, its page shows an **On hold** notice saying why.
   `AI_CHAT_TIMEOUT_SECONDS` (default 5 minutes) once, then says her AI service
   is too slow right now.
 
+Work also waits like this while Libby can't reach her object storage; see
+`docs/deployment.md`.
+
 Unreachable and busy holds end after `AI_OUTAGE_MAX_HOLD_HOURS` (default 7
 days). The work then fails as it would have without the hold: a clip becomes
 a gap in the transcript, a session in processing fails, and a world update is

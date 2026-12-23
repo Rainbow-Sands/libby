@@ -309,6 +309,11 @@ function heldLine(
       ];
     case "billing_queued":
       return ["Libby will write the first pages from ", session, " soon. It's in line."];
+    case "storage_unreachable":
+      return [
+        ...lead,
+        ": she can't get to its notes right now. She'll keep trying and write them as soon as she can.",
+      ];
     case "recaps_no_model":
       return [
         ...lead,

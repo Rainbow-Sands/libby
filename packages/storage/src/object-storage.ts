@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { Transform, type Readable } from "node:stream";
+import { addAbortSignal, Transform, type Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import {
@@ -11,11 +11,14 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
   S3Client,
   type PutObjectCommandInput,
 } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
-import type { SessionArtifactKind } from "@rainbot/db";
+import type { SessionArtifactKind, StorageOperation } from "@rainbot/db";
+import { isStorageUnavailable } from "./unavailable.ts";
 
 export interface ObjectStorageConfig {
   endpoint?: string;
@@ -47,6 +50,14 @@ export interface StorageTimeouts {
 // The SDK's idle timer starts 3s into a request and is dropped when a response
 // starts before that, so ObjectStorage watches the bodies of downloads itself.
 export const STORAGE_TIMEOUTS: StorageTimeouts = { connectMs: 10_000, idleMs: 120_000 };
+
+// The object isAnswering reads and writes in a bucket. Some storage servers keep
+// names apart from contents, and go on answering for an empty object, or for a
+// name alone, while they can't get to any content. A full disk may still take a
+// few bytes, so it is about as large as a clip, and random: some servers compress.
+const CHECK_KEY = "libby-storage-check";
+const CHECK_BODY = randomBytes(64 * 1024);
+const CHECK_TIMEOUT_MS = 20_000;
 
 export interface UploadedArtifactObject {
   bucket: string;
@@ -196,6 +207,50 @@ export class ObjectStorage {
 
   get bucket(): string {
     return this.#bucket;
+  }
+
+  // Whether storage gives content, or takes it: any answer about the request
+  // counts too, such as refused credentials. Never rejects.
+  async isAnswering(operation: StorageOperation, bucket = this.#bucket): Promise<boolean> {
+    const abortSignal = AbortSignal.timeout(CHECK_TIMEOUT_MS);
+    const check = { Bucket: bucket, Key: CHECK_KEY };
+    const write = () =>
+      this.#client.send(new PutObjectCommand({ ...check, Body: CHECK_BODY }), { abortSignal });
+    const read = async (object: { Bucket: string; Key: string; Range?: string }) => {
+      const { Body } = await this.#client.send(new GetObjectCommand(object), { abortSignal });
+      if (Body) await buffer(addAbortSignal(abortSignal, Body as Readable));
+    };
+    try {
+      if (operation === "write") {
+        await write();
+        return true;
+      }
+      try {
+        await read(check);
+      } catch (error) {
+        const { $metadata } = error as { $metadata?: { httpStatusCode?: number } };
+        const missing = $metadata?.httpStatusCode === 404;
+        if (!missing && !isStorageUnavailable(error)) return true;
+        // Never written yet, deleted by a rule for old objects, or a bad file
+        // itself: what storage does with a new one tells.
+        try {
+          await write();
+          await read(check);
+        } catch (writeError) {
+          // A full disk takes no new one, but may still give what it has.
+          if (!missing || !isStorageUnavailable(writeError)) throw writeError;
+          const list = new ListObjectsV2Command({ Bucket: bucket, MaxKeys: 20 });
+          const stored = (
+            await this.#client.send(list, { abortSignal }).catch(() => null)
+          )?.Contents?.find(({ Key, Size }) => Key && Key !== CHECK_KEY && Size);
+          if (!stored) throw writeError;
+          await read({ Bucket: bucket, Key: stored.Key!, Range: "bytes=0-1023" });
+        }
+      }
+      return true;
+    } catch (error) {
+      return !abortSignal.aborted && !isStorageUnavailable(error);
+    }
   }
 
   // Whether a download failed because storage has no such object. A bucket that

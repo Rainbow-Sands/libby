@@ -282,6 +282,20 @@ export function transcriptNote(
   ) {
     return { text: billingTranscriptNote(input, hasLines), listening: false };
   }
+  // Held for the storage: the lines there are stay, and the banner says why no
+  // more come. A finished session's wait is for its world update, unless it is
+  // being transcribed again.
+  if (
+    input.waitingFor === "storage_unreachable" &&
+    phase !== "failed" &&
+    (input.status !== "done" || (input.step && input.step !== "summarizing"))
+  ) {
+    if (hasLines) return null;
+    return {
+      text: "Libby will add the transcript once she can get to the recording again.",
+      listening: false,
+    };
+  }
   const transcriptionHeld = input.waitingFor?.startsWith("transcription_") ?? false;
   if (input.status === "done" && input.step) {
     // A regeneration: the finished transcript stays until a re-transcription
@@ -564,6 +578,10 @@ export function sessionWaitNotice(reason: SessionWaitReason, status: SessionStat
       return status === "done"
         ? `Libby can't add this session to the world yet: no model is set up for recaps. ${resume} one is.`
         : `Libby can't write this session's recap yet: no model is set up for recaps. ${resume} one is.`;
+    case "storage_unreachable":
+      return status === "done"
+        ? "Libby can't get to this session's notes right now. She'll keep trying and add the session to the world as soon as she can."
+        : "Libby can't get to her stored recordings and transcripts right now. She'll keep trying and pick this back up as soon as she can.";
     case "transcription_unreachable":
       return "Libby can't reach the transcription service right now. Libby will keep trying and pick this back up as soon as it answers.";
     case "diarization_no_model":
@@ -734,7 +752,8 @@ export function failedWorldNote(
 
 // sessionWaitNotice as one short line for lists such as the campaign page's
 // sessions, where it stands in for the status word. Covers every hold, for
-// the AI settings, an AI service outage or a busy provider; none is a failure.
+// the AI settings, an AI service outage, a busy provider or the storage; none
+// is a failure.
 export function sessionWaitSummary(reason: SessionWaitReason, status: SessionStatus): string {
   switch (reason) {
     case "billing":
@@ -754,6 +773,10 @@ export function sessionWaitSummary(reason: SessionWaitReason, status: SessionSta
       return status === "done"
         ? "Libby is waiting on a recaps model to add this to the world"
         : "Libby is waiting on a recaps model";
+    case "storage_unreachable":
+      return status === "done"
+        ? "Libby is waiting to get to this session's notes"
+        : "Libby is waiting to get to her stored recordings";
     case "transcription_unreachable":
       return "Libby is waiting on the transcription service to answer";
     case "recaps_unreachable":

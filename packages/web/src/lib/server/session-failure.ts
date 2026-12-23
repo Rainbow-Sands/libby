@@ -74,6 +74,17 @@ const CONTEXT_OVERFLOW_SUMMARY = "Libby's recaps model couldn't fit this session
 // Running the same session again on the same model fails the same way.
 const RUN_AFTER = "then run it again.";
 
+// The number is the worker's own limit (AI_OUTAGE_MAX_HOLD_HOURS).
+const STORAGE_GAVE_UP =
+  /Libby couldn't get to her stored recordings and transcripts for [\d.]+ \w+, so she stopped trying\./;
+const STORAGE_SUMMARY = "Libby couldn't get to her stored recordings";
+const STORAGE_FIX =
+  "Check that the object storage is running and that Libby's settings for it are right";
+
+function storageReason(error: string): string {
+  return error.match(STORAGE_GAVE_UP)![0];
+}
+
 function tokens(count: string): string {
   return new Intl.NumberFormat("en-US").format(Number(count));
 }
@@ -100,6 +111,27 @@ function contextOverflowFix(model: string, sizes: string): string {
 // keeps the last error after "Processing exhausted its retry limit: ", so the
 // underlying cause is tested before the generic retry-limit entry.
 const KNOWN_FAILURES: KnownFailure[] = [
+  // worker/src/storage-outage.ts storageGaveUpMessage: work held for the object
+  // storage for as long as a hold may last fails with this. It carries the
+  // storage's own error, which can say anything the entries below look for, so
+  // it is tested first. A per-player track that was never cut into clips has
+  // nothing to run again (TRACK_SPLIT_EXHAUSTED follows the message).
+  {
+    pattern: new RegExp(`${STORAGE_GAVE_UP.source}[^]*couldn't cut a player's recording`),
+    reason: ([reason]) => storageReason(reason),
+    summary: () => STORAGE_SUMMARY,
+    fix: () =>
+      noLink(
+        `${STORAGE_FIX}, then upload the session again. Once that's done, delete this session from its page.`,
+      ),
+    recoverable: false,
+  },
+  {
+    pattern: STORAGE_GAVE_UP,
+    reason: ([reason]) => storageReason(reason),
+    summary: () => STORAGE_SUMMARY,
+    fix: () => noLink(`${STORAGE_FIX}, ${RUN_AFTER}`),
+  },
   {
     // worker/src/errors.ts ContextOverflowError: the request didn't fit the
     // model's context. It names the model and, when the provider said, the

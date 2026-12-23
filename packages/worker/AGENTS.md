@@ -34,7 +34,7 @@ conventions.
   non-zero exit, no signal, caught or not, no disk or I/O error) is a gap
   at once (`TRACK_SPLIT_UNREADABLE`), unless the job was stopped by a
   shutdown; any other failure, a killed or out-of-disk
-  decode, `silencedetect` or a cut (`FfmpegStepError`), storage or the
+  decode, `silencedetect` or a cut (`FfmpegStepError`) or the
   database, is retried with the queue's backoff, 3 retries, and then the
   dead letter fails the run (`exhaustTrackSplit`, `TRACK_SPLIT_EXHAUSTED`),
   so the session page and `/admin/failures` show it as failed with no Run
@@ -440,6 +440,53 @@ world updates and recap links all wait this way.
   includes them (`cause: "outage"`), so the admin failures page lists them
   with the other holds. `listAiOutages` lists the unreachable providers
   themselves; no page reads it yet.
+
+### Storage outages
+
+`storage-outage.ts` holds work that can't reach the object storage
+(`StorageUnavailableError`, waiting as `storage_unreachable`): clips, run
+stages, speaker detection, tracks to cut and world updates. Every read and
+write of theirs goes through `useStorage`; **new work that needs the storage
+should too.** It holds only what `isStorageUnavailable` calls out of reach. An
+answer such as a missing object, a missing bucket or refused credentials spends
+an attempt, as before.
+
+- When a request fails so, `isAnswering` asks whether the storage answers
+  otherwise. If not, a `storage_outages` row (one per bucket, for reading and
+  writing apart: a full disk still reads) begins the outage, logged once, and
+  this worker's other work waits without trying. If it does, only that one
+  object is the trouble: its session waits alone, and no other work is held.
+- A worker holds work only for what it found itself. For a row another worker
+  wrote it asks the storage first, and ends the outage if it gets an answer.
+- Every worker checks each outage four times a minute (`checkStorageOutages`)
+  and ends it once the storage answers. A row unchecked for 5 minutes is from a
+  worker that died, and says nothing until another worker checks it. All its
+  times are the database's, since the workers' clocks may differ.
+- While one worker can't reach the storage and another can, there is no outage:
+  each says so on the row (`answered_at`, `answered_by`), and a check never
+  begins one within a minute of another worker's answer
+  (`"others-reach-it"`). The worker that can't then stops taking jobs from the
+  queues that need the storage (`watchStorage`), so they go to the other. It
+  starts again when it gets an answer, or when nobody has had one for a minute,
+  so that the work is held for all to see rather than left in the queue.
+- Held jobs look again after 8 to 20 seconds at first and 2 to 5 minutes later
+  on (`storageHoldSeconds`), each at its own random moment, so they don't all
+  come back at once. No attempt is spent.
+- `AI_OUTAGE_MAX_HOLD_HOURS` bounds the hold, counted from when the run began
+  to wait for the storage without a break (`waiting_reason_since`,
+  `getStorageHold`), not from an earlier hold for something else.
+  `endStorageHold` starts it again once the storage gave what a slow model
+  needs, a track is cut, or no clip is left to wait for. At the limit the run
+  or world update fails, saying so (`storageGaveUpMessage`). A clip becomes a
+  gap instead when it is the one thing still held for the storage
+  (`onlyClipHeldForStorage`): several files that fail at once are the storage's
+  trouble, and their session can be run again. A run still recording never
+  gives up.
+- What a model answered is kept in `processing_runs.kept_answer` when a later
+  step of the same stage fails: the ledger, and speaker detection's turns and
+  embeddings. The next try uses it instead of asking, and paying, again. It
+  goes once the stage is stored, the run ends, or the run goes back for new
+  names, and a ledger is used only for the transcript it was written from.
 
 ### Busy providers
 

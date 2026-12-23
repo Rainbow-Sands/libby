@@ -335,6 +335,13 @@ export async function enqueueJob(
 ): Promise<void>;
 export async function enqueueJob(
   tx: DrizzleTransactionLike,
+  name: typeof JOB_QUEUES.splitTrack,
+  data: SplitTrackJob,
+  id: string,
+  startAfterSeconds?: number,
+): Promise<void>;
+export async function enqueueJob(
+  tx: DrizzleTransactionLike,
   name: string,
   data: object,
   id: string,

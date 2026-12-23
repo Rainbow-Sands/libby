@@ -1,6 +1,11 @@
 import { building, dev } from "$app/environment";
 import { env } from "$env/dynamic/private";
-import { aiRequestTimeoutSeconds, parseAdminDiscordIds, recordingStallMs } from "@rainbot/db";
+import {
+  aiRequestTimeoutSeconds,
+  maxHoldHours,
+  parseAdminDiscordIds,
+  recordingStallMs,
+} from "@rainbot/db";
 import { devLoginAllowed } from "./dev-login";
 import { paddleConfigFromEnv } from "./billing/config.ts";
 
@@ -27,6 +32,10 @@ export const ADMIN_DISCORD_IDS = parseAdminDiscordIds(env.ADMIN_DISCORD_IDS);
 // Optional: how long Ask Libby waits for the model (see @rainbot/db's
 // ai-timeouts.ts). Read here so a bad value stops the app at startup.
 export const AI_CHAT_TIMEOUT_SECONDS = aiRequestTimeoutSeconds("chat");
+// Optional: how long Libby holds work, which the failures page says
+// (@rainbot/db's hold-limit.ts). Read here so a bad value stops the app at
+// startup.
+export const AI_OUTAGE_MAX_HOLD_HOURS = maxHoldHours();
 // Optional: how long a recording may go with no clip and no bot heartbeat
 // before it reads as Stalled (@rainbot/db's stuck-run-check.ts, which reads it
 // again per query). Read here so a bad value stops the app at startup rather

@@ -765,7 +765,7 @@ describe("waiting for the AI settings", () => {
       "recaps_no_model",
       "No model",
     );
-    expect(first).toEqual({ began: true, since: expect.any(Date) });
+    expect(first).toMatchObject({ began: true, since: expect.any(Date) });
     step();
     expect(
       await waitWorldUpdate(
@@ -774,7 +774,7 @@ describe("waiting for the AI settings", () => {
         "recaps_no_model",
         "No model",
       ),
-    ).toEqual({ began: false, since: first!.since });
+    ).toMatchObject({ began: false, since: first!.since });
     const [update] = await db
       .select()
       .from(worldUpdates)
@@ -832,7 +832,7 @@ describe("waiting for the AI settings", () => {
     step();
     expect(
       await waitWorldUpdate(recording.campaignId, recording.sessionId, "recaps_busy", "429"),
-    ).toEqual({ began: false, since: first!.since });
+    ).toMatchObject({ began: false, since: first!.since });
     const [update] = await db
       .select()
       .from(worldUpdates)
@@ -904,7 +904,7 @@ describe("waiting out a provider outage", () => {
       waitingFor: "recaps_unreachable",
       waitingSince: expect.any(Date),
     });
-    expect(world).toEqual({ began: true, since: expect.any(Date) });
+    expect(world).toMatchObject({ began: true, since: expect.any(Date) });
     expect((await getProcessingRun(held.runId))?.waitingSince).toBeInstanceOf(Date);
     const waits = await listAiSettingsWaits();
     expect(waits.map((wait) => [wait.stage, wait.reason, wait.cause]).toSorted()).toEqual([
@@ -949,7 +949,7 @@ describe("waiting for a busy provider", () => {
       waitingFor: "recaps_busy",
       waitingSince: expect.any(Date),
     });
-    expect(world).toEqual({ began: true, since: expect.any(Date) });
+    expect(world).toMatchObject({ began: true, since: expect.any(Date) });
     expect(await getSessionProgress(held.sessionId)).toMatchObject({ waitingFor: "recaps_busy" });
     const waits = await listAiSettingsWaits();
     expect(waits.map((wait) => [wait.stage, wait.reason, wait.cause]).toSorted()).toEqual([

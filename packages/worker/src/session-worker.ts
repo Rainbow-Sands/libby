@@ -12,6 +12,7 @@ import {
   nextBackfillStep,
   nextRecapLinkStep,
   nextWorldStep,
+  onlyClipHeldForStorage,
   recordRecapLinkFailure,
   recordRecapLinks,
   recordWorldUpdate,
@@ -58,14 +59,23 @@ import {
   waitWorldUpdate,
   clearProcessingRunWait,
   interruptProcessingRunWait,
+  endStorageHold,
+  getKeptAnswer,
+  getStorageHold,
+  hasUnsplitTracks,
+  keepAnswer,
+  STORAGE_WAIT_REASON,
+  waitTrackSplit,
   type AdvanceProcessingRunJob,
   type AiWaitReason,
   type BackfillCampaignRecapsJob,
   type DetectSpeakersJob,
+  type HoldReason,
   type LinkCampaignRecapsJob,
   type ProcessingRunData,
   type ProcessingRunStatus,
   type SessionArtifactKind,
+  type SessionArtifactRef,
   type SessionLedger,
   type SegmentForTranscription,
   type SplitTrackJob,
@@ -102,7 +112,16 @@ import {
   slowHoldsInARow,
   TRANSCRIPTION_SLOW_HOLD_LIMIT,
 } from "./outage.ts";
+import {
+  storageGaveUpMessage,
+  storageHeldTooLong,
+  storageHoldSeconds,
+  StorageUnavailableError,
+  useStorage,
+  watchStorage,
+} from "./storage-outage.ts";
 import { postSessionLink, sessionLinkPosted } from "./notify.ts";
+import { QueueGate } from "./queue-gate.ts";
 import {
   generateTitle,
   linkRecap,
@@ -148,10 +167,29 @@ async function uploadSessionArtifact(
   body: string,
   contentType: string,
 ) {
-  return getArtifactStorage().uploadArtifact(
-    artifactObjectKey(campaignId, sessionId, runId, kind, artifactContentHash(body)),
-    body,
-    contentType,
+  const objectKey = artifactObjectKey(
+    campaignId,
+    sessionId,
+    runId,
+    kind,
+    artifactContentHash(body),
+  );
+  const storage = getArtifactStorage();
+  return useStorage(storage, "write", objectKey, () =>
+    storage.uploadArtifact(objectKey, body, contentType),
+  );
+}
+
+function readArtifact<T>(
+  artifact: SessionArtifactRef,
+  load: (artifact: SessionArtifactRef) => Promise<T>,
+): Promise<T> {
+  return useStorage(
+    getArtifactStorage(),
+    "read",
+    artifact.objectKey,
+    () => load(artifact),
+    artifact.bucket,
   );
 }
 
@@ -162,7 +200,10 @@ async function materializeAudio(
   const extension = path.extname(segment.audioObjectKey) || ".ogg";
   const audioPath = path.join(directory, `${segment.segmentId}${extension}`);
   try {
-    await getAudioStorage().downloadFile(segment.audioObjectKey, audioPath);
+    const storage = getAudioStorage();
+    await useStorage(storage, "read", segment.audioObjectKey, () =>
+      storage.downloadFile(segment.audioObjectKey, audioPath),
+    );
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
     throw error;
@@ -196,6 +237,18 @@ function logAiWait(subject: string, failure: AiConfigurationError): void {
   console.warn(
     `[worker] ${subject} is waiting for the AI settings (${failure.reason}; ${target}): ${failure.message}`,
   );
+}
+
+// All of the storage being away is logged once, when it begins (useStorage).
+function logStorageWait(subject: string, failure: StorageUnavailableError): void {
+  if (failure.outage) return;
+  console.warn(
+    `[worker] ${subject} waits for one object the storage doesn't give or take: ${failure.message}`,
+  );
+}
+
+async function failRunHeldTooLong(runId: string, message: string): Promise<void> {
+  logPublishedRecap(runId, await failProcessingRun(runId, message));
 }
 
 // The most of an error's message a retry's log line carries: a server's error
@@ -314,6 +367,45 @@ async function transcribeClip(
       slowHoldsInARow(payload.slowHolds, retryCount, TRANSCRIPTION_SLOW_HOLD_LIMIT),
       TRANSCRIPTION_SLOW_HOLD_LIMIT,
     );
+    if (failure instanceof StorageUnavailableError) {
+      const hold = await getStorageHold(segment.runId);
+      // A recording under way is never ended for this.
+      if (!hold?.recording && storageHeldTooLong(hold?.since)) {
+        const message = storageGaveUpMessage(failure);
+        // With all of the storage away, or other files failing too, leaving this
+        // clip out would soon leave out the others. A player's track that was
+        // never cut into clips leaves nothing to run again.
+        if (failure.outage || !(await onlyClipHeldForStorage(segment.runId, segment.segmentId))) {
+          const uncut = await hasUnsplitTracks(segment.sessionId);
+          await failRunHeldTooLong(
+            segment.runId,
+            uncut ? `${message} (${TRACK_SPLIT_EXHAUSTED})` : message,
+          );
+        } else {
+          await failSegmentTranscription(
+            jobId,
+            segment.runId,
+            segment.sessionId,
+            segment.segmentId,
+            message,
+          );
+        }
+        return;
+      }
+      const wait = await waitSegmentTranscription(
+        jobId,
+        segment.runId,
+        segment.sessionId,
+        segment.segmentId,
+        STORAGE_WAIT_REASON,
+        failure.message,
+        storageHoldSeconds(hold?.since),
+      );
+      if (wait === "began") {
+        logStorageWait(`session ${segment.sessionId} segment ${segment.segmentId}`, failure);
+      }
+      return;
+    }
     if (failure instanceof AiServiceUnavailableError) {
       // The provider is down: hold the clip until a probe finds it answering,
       // spending none of its attempts. The outage itself is logged once.
@@ -393,7 +485,7 @@ async function keepLines(runId: string): Promise<void> {
   const kept = await getPublishedLinesToKeep(runId);
   if (!kept) return;
   const missing = new Set(kept.segmentIds);
-  const published = await loadTranscriptArtifact(kept.artifact);
+  const published = await readArtifact(kept.artifact, loadTranscriptArtifact);
   const lines = published.segments.filter((line) => missing.has(line.segmentId));
   if (lines.length > 0) await keepPublishedLines(runId, lines);
 }
@@ -430,18 +522,22 @@ async function aggregateRun(run: ProcessingRunData): Promise<void> {
   }
 }
 
-async function readTranscript(run: ProcessingRunData): Promise<Transcript> {
+function transcriptArtifact(run: ProcessingRunData): SessionArtifactRef {
   const artifact =
     run.kind === "inference" ? run.sourceTranscriptArtifact : run.generatedTranscriptArtifact;
   if (!artifact) throw new UnrecoverableTaskError(`Run ${run.id} has no transcript artifact`);
-  return loadTranscriptArtifact(artifact);
+  return artifact;
+}
+
+async function readTranscript(run: ProcessingRunData): Promise<Transcript> {
+  return readArtifact(transcriptArtifact(run), loadTranscriptArtifact);
 }
 
 async function readLedger(run: ProcessingRunData): Promise<SessionLedger> {
   if (!run.generatedLedgerArtifact) {
     throw new UnrecoverableTaskError(`Run ${run.id} has no session ledger artifact`);
   }
-  return loadSessionLedgerArtifact(run.generatedLedgerArtifact);
+  return readArtifact(run.generatedLedgerArtifact, loadSessionLedgerArtifact);
 }
 
 // The stages of a run that call a model.
@@ -468,16 +564,29 @@ async function processCurrentStage(
         }
         return;
       }
-      const ledger = await summarize(transcript, run.campaignId, run.sessionId);
-      const artifact = await uploadSessionArtifact(
-        run.campaignId,
-        run.sessionId,
-        run.id,
-        "session_ledger",
-        JSON.stringify(ledger),
-        "application/json",
-      );
-      await storeRunLedger(run.id, artifact);
+      const transcriptSha256 = transcriptArtifact(run).sha256;
+      const kept = await getKeptAnswer(run.id, "summarizing");
+      const known = kept?.transcriptSha256 === transcriptSha256 ? kept?.ledger : undefined;
+      // A slow model's time doesn't count as waiting for the storage.
+      if (!known) await endStorageHold(run.id);
+      const ledger = known ?? (await summarize(transcript, run.campaignId, run.sessionId));
+      try {
+        const artifact = await uploadSessionArtifact(
+          run.campaignId,
+          run.sessionId,
+          run.id,
+          "session_ledger",
+          JSON.stringify(ledger),
+          "application/json",
+        );
+        await storeRunLedger(run.id, artifact);
+      } catch (error) {
+        await keepAnswer(run.id, { step: "summarizing", transcriptSha256, ledger }).catch(
+          (keepError: unknown) =>
+            console.error(`[worker] could not keep the ledger of run ${run.id}:`, keepError),
+        );
+        throw error;
+      }
       return;
     }
     case "recapping": {
@@ -573,7 +682,7 @@ export async function processRun(
   retryCount = 0,
 ): Promise<void> {
   let sessionId: string | null = null;
-  let waitingFor: AiWaitReason | null = null;
+  let waitingFor: HoldReason | null = null;
   let waitingSince: Date | null = null;
   // Slow holds count one stage's: a stage that completes here starts the
   // next one's count again.
@@ -625,6 +734,22 @@ export async function processRun(
       logPublishedRecap(
         payload.runId,
         await failProcessingRun(payload.runId, errorMessage(failure)),
+      );
+      return;
+    }
+    if (failure instanceof StorageUnavailableError) {
+      const hold = await getStorageHold(payload.runId);
+      if (storageHeldTooLong(hold?.since)) {
+        await failRunHeldTooLong(payload.runId, storageGaveUpMessage(failure));
+        return;
+      }
+      if (!hold) logStorageWait(`session ${sessionId ?? "?"} run ${payload.runId}`, failure);
+      await waitProcessingRun(
+        payload.runId,
+        jobId,
+        STORAGE_WAIT_REASON,
+        failure.message,
+        storageHoldSeconds(hold?.since),
       );
       return;
     }
@@ -772,7 +897,7 @@ export async function updateCampaignWorldStep(
         return;
       }
       try {
-        const ledger = await loadSessionLedgerArtifact(step.ledgerArtifact);
+        const ledger = await readArtifact(step.ledgerArtifact, loadSessionLedgerArtifact);
         const { update, cast } = await updateWorld(
           payload.campaignId,
           ledger,
@@ -810,6 +935,24 @@ export async function updateCampaignWorldStep(
           asError(error),
           slowHoldsInARow(job.slowHolds, retryCount),
         );
+        if (failure instanceof StorageUnavailableError) {
+          const wait = await waitWorldUpdate(
+            payload.campaignId,
+            step.sessionId,
+            STORAGE_WAIT_REASON,
+            failure.message,
+          );
+          if (wait?.began) logStorageWait(`world update for session ${step.sessionId}`, failure);
+          if (storageHeldTooLong(wait?.reasonSince)) {
+            const message = storageGaveUpMessage(failure);
+            await recordWorldUpdateFailure(payload.campaignId, step.sessionId, message, 1);
+            console.error(`[world] session ${step.sessionId} failed (failed): ${message}`);
+            await enqueueWorldUpdate(payload);
+            return;
+          }
+          await enqueueWorldUpdate(payload, storageHoldSeconds(wait?.reasonSince));
+          return;
+        }
         if (failure instanceof AiServiceUnavailableError) {
           // The provider is down: hold the world here, spending no attempts,
           // until it answers or the hold runs past its upper bound.
@@ -995,6 +1138,22 @@ export async function detectSpeakersOne(
       await failSpeakerDetection(job.sessionId, job.runId, failure.message);
       return;
     }
+    if (failure instanceof StorageUnavailableError) {
+      const hold = await getStorageHold(job.runId);
+      if (storageHeldTooLong(hold?.since)) {
+        await failSpeakerDetection(job.sessionId, job.runId, storageGaveUpMessage(failure));
+        return;
+      }
+      const wait = await waitSpeakerDetection(
+        { sessionId: job.sessionId, runId: job.runId },
+        jobId,
+        STORAGE_WAIT_REASON,
+        failure.message,
+        storageHoldSeconds(hold?.since),
+      );
+      if (wait === "began") logStorageWait(`session ${job.sessionId} speaker detection`, failure);
+      return;
+    }
     if (failure instanceof AiServiceUnavailableError) {
       const hold = await holdForOutage(failure);
       const target = await getSpeakerDetectionTarget(job.sessionId, job.runId);
@@ -1046,15 +1205,39 @@ export const TRACK_SPLIT_UNREADABLE =
 // Cuts a per-player track into speech clips. A track ffmpeg read to the end
 // and refused is a gap at once: no retry reads it. Anything else (a decode
 // that was killed or ran out of disk, finding the silences, cutting a clip,
-// storage or the database) goes back to pg-boss to retry with its backoff,
+// or the database) goes back to pg-boss to retry with its backoff,
 // and a track that never splits fails the run from the dead letter queue
 // (exhaustTrackSplit), so the session shows as failed rather than missing a
-// player.
-export async function splitTrackOne(job: SplitTrackJob, signal?: AbortSignal): Promise<void> {
+// player. Storage that can't be reached holds it instead (storage-outage.ts).
+export async function splitTrackOne(
+  jobId: string,
+  job: SplitTrackJob,
+  signal?: AbortSignal,
+): Promise<void> {
   try {
     await splitTrack(job, signal);
   } catch (error) {
     const failure = asError(error);
+    if (failure instanceof StorageUnavailableError) {
+      const hold = await getStorageHold(job.runId);
+      if (storageHeldTooLong(hold?.since)) {
+        const message = storageGaveUpMessage(failure);
+        if (await exhaustTrackSplit(job, `${message} (${TRACK_SPLIT_EXHAUSTED})`)) {
+          console.error(`[tracks] session ${job.sessionId} track ${job.segmentId}: ${message}`);
+        }
+        return;
+      }
+      const wait = await waitTrackSplit(
+        job,
+        jobId,
+        failure.message,
+        storageHoldSeconds(hold?.since),
+      );
+      if (wait === "began") {
+        logStorageWait(`session ${job.sessionId} track ${job.segmentId}`, failure);
+      }
+      return;
+    }
     // A job stopped by a shutdown or a restart never writes the track off:
     // ffmpeg may have died with it. The job goes back to the queue.
     if (failure instanceof UnrecoverableTaskError && !signal?.aborted) {
@@ -1067,6 +1250,10 @@ export async function splitTrackOne(job: SplitTrackJob, signal?: AbortSignal): P
         `[tracks] session ${job.sessionId} track ${job.segmentId} failed, will retry:`,
         failure,
       );
+      // It spends an attempt now, so a run held for it stops saying so.
+      await endStorageHold(job.runId).catch((waitError: unknown) =>
+        console.error(`[tracks] could not end the wait of run ${job.runId}:`, waitError),
+      );
     }
     throw failure;
   }
@@ -1074,7 +1261,7 @@ export async function splitTrackOne(job: SplitTrackJob, signal?: AbortSignal): P
 
 // A track's split jobs all failed: its run fails, saying so in Libby's words.
 export async function exhaustTrackSplitJob(job: SplitTrackJob): Promise<void> {
-  if (await exhaustTrackSplit(job, TRACK_SPLIT_EXHAUSTED)) {
+  if (await exhaustTrackSplit(job)) {
     console.error(
       `[tracks] session ${job.sessionId} track ${job.segmentId} could not be split ` +
         `after every retry; run ${job.runId} failed`,
@@ -1133,6 +1320,8 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   const boss = await startJobQueue({ worker: true });
   const active = new ActiveJobs();
 
+  // The queues whose jobs need the storage. A worker that can't reach it leaves
+  // them to one that can (watchStorage).
   const transcriptionWork = {
     batchSize: TRANSCRIPTION_CONCURRENCY,
     burstWhenBatchFull: true,
@@ -1140,69 +1329,105 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     // For each job's own retry limit, in its retry log line.
     includeMetadata: true,
   } as const;
-  await boss.work<TranscribeSegmentJob, unknown, typeof transcriptionWork>(
-    JOB_QUEUES.transcribeSegment,
-    transcriptionWork,
-    async (jobs) => {
-      return Promise.all(
-        jobs.map(async (job) => {
-          try {
-            await active.run(JOB_QUEUES.transcribeSegment, job, () =>
-              transcribeOne(job.id, job.data, job.signal, job.retryCount, {
-                retryLimit: job.retryLimit,
-                shutdown: signal,
-                released: () => active.released(JOB_QUEUES.transcribeSegment, job.id),
+  const storageQueues: [name: string, start: () => Promise<string>][] = [
+    [
+      JOB_QUEUES.transcribeSegment,
+      () =>
+        boss.work<TranscribeSegmentJob, unknown, typeof transcriptionWork>(
+          JOB_QUEUES.transcribeSegment,
+          transcriptionWork,
+          async (jobs) => {
+            return Promise.all(
+              jobs.map(async (job) => {
+                try {
+                  await active.run(JOB_QUEUES.transcribeSegment, job, () =>
+                    transcribeOne(job.id, job.data, job.signal, job.retryCount, {
+                      retryLimit: job.retryLimit,
+                      shutdown: signal,
+                      released: () => active.released(JOB_QUEUES.transcribeSegment, job.id),
+                    }),
+                  );
+                  return { id: job.id, status: "completed" as const };
+                } catch (error) {
+                  return {
+                    id: job.id,
+                    status: "failed" as const,
+                    output: errorMessage(asError(error)),
+                  };
+                }
               }),
             );
-            return { id: job.id, status: "completed" as const };
-          } catch (error) {
-            return { id: job.id, status: "failed" as const, output: errorMessage(asError(error)) };
-          }
+          },
+        ),
+    ],
+    [
+      JOB_QUEUES.advanceProcessingRun,
+      () =>
+        boss.work<AdvanceProcessingRunJob>(
+          JOB_QUEUES.advanceProcessingRun,
+          { localConcurrency: PROCESSING_CONCURRENCY },
+          async ([job]) => {
+            if (job)
+              await active.run(JOB_QUEUES.advanceProcessingRun, job, () =>
+                processRun(job.id, job.data, job.retryCount),
+              );
+          },
+        ),
+    ],
+    // Speaker detection holds a whole recording in memory on the diarization
+    // server, so one at a time.
+    [
+      JOB_QUEUES.detectSpeakers,
+      () =>
+        boss.work<DetectSpeakersJob>(
+          JOB_QUEUES.detectSpeakers,
+          { localConcurrency: 1 },
+          async ([job]) => {
+            if (!job) return;
+            await active.run(JOB_QUEUES.detectSpeakers, job, () =>
+              detectSpeakersOne(job.id, job.data, job.signal, job.retryCount),
+            );
+          },
+        ),
+    ],
+    // ffmpeg reads a whole track at a time.
+    [
+      JOB_QUEUES.splitTrack,
+      () =>
+        boss.work<SplitTrackJob>(
+          JOB_QUEUES.splitTrack,
+          { localConcurrency: TRACK_SPLIT_CONCURRENCY },
+          async ([job]) => {
+            if (!job) return;
+            await active.run(JOB_QUEUES.splitTrack, job, () =>
+              splitTrackOne(job.id, job.data, job.signal),
+            );
+          },
+        ),
+    ],
+    [
+      JOB_QUEUES.updateCampaignWorld,
+      () =>
+        boss.work<UpdateCampaignWorldJob>(JOB_QUEUES.updateCampaignWorld, async ([job]) => {
+          if (job)
+            await active.run(JOB_QUEUES.updateCampaignWorld, job, () =>
+              updateCampaignWorldStep(job.data, job.retryCount),
+            );
         }),
-      );
-    },
+    ],
+  ];
+  const storageGates = storageQueues.map(
+    ([name, start]) =>
+      new QueueGate(
+        async () => void (await start()),
+        () => boss.offWork(name, { wait: true }),
+      ),
   );
-  await boss.work<AdvanceProcessingRunJob>(
-    JOB_QUEUES.advanceProcessingRun,
-    { localConcurrency: PROCESSING_CONCURRENCY },
-    async ([job]) => {
-      if (job)
-        await active.run(JOB_QUEUES.advanceProcessingRun, job, () =>
-          processRun(job.id, job.data, job.retryCount),
-        );
-    },
-  );
-  // Speaker detection holds a whole recording in memory on the diarization
-  // server, so one at a time.
-  await boss.work<DetectSpeakersJob>(
-    JOB_QUEUES.detectSpeakers,
-    { localConcurrency: 1 },
-    async ([job]) => {
-      if (!job) return;
-      await active.run(JOB_QUEUES.detectSpeakers, job, () =>
-        detectSpeakersOne(job.id, job.data, job.signal, job.retryCount),
-      );
-    },
-  );
-  // ffmpeg reads a whole track at a time.
-  await boss.work<SplitTrackJob>(
-    JOB_QUEUES.splitTrack,
-    { localConcurrency: TRACK_SPLIT_CONCURRENCY },
-    async ([job]) => {
-      if (!job) return;
-      await active.run(JOB_QUEUES.splitTrack, job, () => splitTrackOne(job.data, job.signal));
-    },
-  );
+  for (const [, start] of storageQueues) await start();
   await boss.work<BackfillCampaignRecapsJob>(JOB_QUEUES.backfillCampaignRecaps, async ([job]) => {
     if (job)
       await active.run(JOB_QUEUES.backfillCampaignRecaps, job, () =>
         backfillCampaignStep(job.data),
-      );
-  });
-  await boss.work<UpdateCampaignWorldJob>(JOB_QUEUES.updateCampaignWorld, async ([job]) => {
-    if (job)
-      await active.run(JOB_QUEUES.updateCampaignWorld, job, () =>
-        updateCampaignWorldStep(job.data, job.retryCount),
       );
   });
   await boss.work<LinkCampaignRecapsJob>(JOB_QUEUES.linkCampaignRecaps, async ([job]) => {
@@ -1243,6 +1468,10 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     );
   });
 
+  const endStorageWatch = watchStorage((cutOff) => {
+    if (signal.aborted) return;
+    for (const gate of storageGates) void gate.set(!cutOff);
+  });
   await reconcilePendingJobs();
   console.log("[worker] pg-boss workers started");
   void sweepOrphans();
@@ -1254,6 +1483,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   await abortPromise(signal);
   clearInterval(orphanSweep);
   clearInterval(billingSweep);
+  endStorageWatch();
   await drainAndStop({
     queues: Object.values(JOB_QUEUES),
     active,

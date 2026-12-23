@@ -16,6 +16,7 @@
     stuck: "Stuck",
     names: "Old names in recap",
     "on-hold": "Waiting on AI settings",
+    "storage-hold": "Waiting on storage",
     world: "World update failed",
     "world-stuck": "World update stuck",
     unused: "Unused clips",
@@ -61,6 +62,17 @@
   }
 </script>
 
+{#snippet heldSessions(sessions: PageData["outages"]["held"])}
+  <ul class="held">
+    {#each sessions as hold (hold.key)}
+      <li>
+        <a href={hold.sessionHref}>{sessionTitle(hold.session, readerTimeZone())}</a>
+        <span class="muted">· {hold.campaignName} · {hold.step} · waiting since <LocalTime value={hold.since} format={ago} /></span>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 <svelte:head><title>Failures — Admin — Libby</title></svelte:head>
 
 <Breadcrumbs items={[{ label: "Admin", href: "/admin" }, { label: "Failures" }]} />
@@ -91,6 +103,33 @@
     <p class="form-ok" role="status">{form.message}</p>
   {:else if form?.message}
     <p class="form-error" role="alert">{form.message}</p>
+  {/if}
+
+  {#if data.storage}
+    <section class="outages" aria-labelledby="storage-heading">
+      <h2 id="storage-heading">Storage out of reach</h2>
+      <div class="problem kind-outage">
+        <p class="reason first">
+          Libby hasn't been able to reach the object storage since <LocalTime value={data.storage.since} />.
+          Check that it's running and that Libby's settings for it are right.
+        </p>
+        {#if data.storage.recording.length > 0}
+          {@render heldSessions(data.storage.recording)}
+        {/if}
+        {#if data.storage.held.length > 0}
+          <p class="reason">
+            The sessions below go on by themselves once it answers, but each one fails after waiting {data.storage.maxHold}.
+          </p>
+        {/if}
+        <details class="raw">
+          <summary>Raw error</summary>
+          <code>{data.storage.errors.join("\n")}</code>
+        </details>
+      </div>
+      {#if data.storage.held.length > 0}
+        {@render heldSessions(data.storage.held)}
+      {/if}
+    </section>
   {/if}
 
   {#if data.outages.outages.length > 0}
@@ -266,8 +305,8 @@
     </section>
   {/if}
 
-  {#if data.problems.length === 0 && (data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
-    <!-- The outage, busy or slow service above is everything that needs a look. -->
+  {#if data.problems.length === 0 && (data.storage || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
+    <!-- The storage, or the outage, busy or slow service above, is everything that needs a look. -->
   {:else if data.problems.length === 0}
     <p class="empty">
       {data.view === "handled"
@@ -284,7 +323,7 @@
             <span class="when"
               >{problem.kind === "stuck" || problem.kind === "world-stuck"
                 ? "Last progress"
-                : problem.kind === "on-hold"
+                : problem.kind === "on-hold" || problem.kind === "storage-hold"
                   ? "Waiting since"
                   : problem.kind === "partial"
                     ? "Finished"
@@ -351,6 +390,8 @@
             <a class="btn quiet" href={problem.sessionHref}>Open session</a>
             {#if problem.kind === "on-hold"}
               <span class="muted handled-by">Clears itself once the AI setting is fixed.</span>
+            {:else if problem.kind === "storage-hold"}
+              <!-- It clears itself; its reason says what happens. -->
             {:else if problem.kind === "world-stuck" && !problem.markable}
               <span class="muted handled-by">Comes off this list once Libby picks it up again.</span>
             {:else if problem.handledAt}
@@ -467,6 +508,7 @@
     display: grid;
     gap: 0.3rem;
   }
+  .problem.kind-storage-hold,
   .problem.kind-on-hold {
     border-left-color: var(--warn);
   }
@@ -510,6 +552,7 @@
     color: var(--info);
     background: var(--info-soft);
   }
+  .kind-storage-hold .kind,
   .kind-on-hold .kind {
     color: var(--warn);
     background: var(--warn-soft);
@@ -536,6 +579,9 @@
   }
   .reason {
     margin: 0.55rem 0 0;
+  }
+  .reason.first {
+    margin-top: 0;
   }
   .fix {
     margin: 0.4rem 0 0;
