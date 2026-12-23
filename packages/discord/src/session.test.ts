@@ -40,6 +40,7 @@ const clipFiles = vi.hoisted(() => ({
   writeSidecar: vi.fn(),
   sidecarPath: (clipPath: string) => clipPath.replace(/\.ogg$/, ".json"),
   removeClip: vi.fn(),
+  removeStrangersClips: vi.fn(),
   listSpeakers: vi.fn(),
 }));
 const voice = vi.hoisted(() => ({
@@ -163,6 +164,7 @@ const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS, SPLIT_RETRY_
 const { getActiveSession, getUnfinishedShutdown, removeUnfinishedShutdown, setActiveSession } =
   await import("./recording.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
+const { readRemovedClips } = await import("./removed-clips.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
 const { REMOVED_REASON, STRANGERS_REASON, voiceLostNotice } = await import("./voice-connection.ts");
 
@@ -310,7 +312,15 @@ beforeEach(() => {
   });
   clipFiles.removeClip.mockImplementation(async (dir: string, id: string) => {
     for (const ext of [".ogg", ".json"]) rmSync(path.join(dir, "clips", id + ext), { force: true });
+    return true;
   });
+  clipFiles.removeStrangersClips.mockImplementation(
+    async (sessionId: string, dir: string, ids: string[]) => {
+      for (const id of ids) await clipFiles.removeClip(dir, id);
+      await worker.removeAudioSegments(sessionId, ids, "a stranger");
+      return true;
+    },
+  );
   clipFiles.listSpeakers.mockResolvedValue({ userIds: new Set(), complete: true });
   db.getProcessingRun.mockResolvedValue({ notificationChannelId: "text-1" });
   db.recordRecordingHeartbeat.mockResolvedValue(true);
@@ -1461,6 +1471,46 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
     expect(worker.removeAudioSegments.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
       worker.beginSessionShutdown.mock.invocationCallOrder[0]!,
     );
+  });
+
+  describe("noted on disk while they are being removed", () => {
+    async function endAmongStrangers() {
+      const { client, receiver, supervisor, session } = attach();
+      client.emit(Events.ShardReconnecting, 0);
+      receiver.speak("mallory", packet("who?"));
+      await settle();
+      let noted: string[] | null = null;
+      clipFiles.removeClip.mockImplementationOnce(async () => {
+        noted = readRemovedClips(sessionDir);
+        return true;
+      });
+      supervisor.onLost(STRANGERS_REASON);
+      const ending = session.end();
+      await settle();
+      return { ending, noted: () => noted };
+    }
+
+    it("from before the first is deleted until all are gone", async () => {
+      const removal = deferred();
+      worker.removeAudioSegments.mockResolvedValueOnce(undefined);
+      worker.removeAudioSegments.mockImplementationOnce(() => removal.promise);
+      const { ending, noted } = await endAmongStrangers();
+      const ids = refs().map((ref) => ref.segmentId);
+      expect(noted()).toEqual(ids);
+      // Gone from Postgres once, but a late registration may still arrive.
+      expect(readRemovedClips(sessionDir)).toEqual(ids);
+      removal.resolve();
+      await settle();
+      await ending;
+      expect(readRemovedClips(sessionDir)).toBeNull();
+    });
+
+    it("and after that if the disk won't delete one", async () => {
+      clipFiles.removeStrangersClips.mockResolvedValue(false);
+      const { ending } = await endAmongStrangers();
+      await ending;
+      expect(readRemovedClips(sessionDir)).toHaveLength(1);
+    });
   });
 
   it("go when their clip was split or replaced one that failed", async () => {

@@ -23,7 +23,13 @@ import {
 import { checkRecordingControl } from "./commands/recording-control.ts";
 import { beginRecovery, endRecovery, rememberStops } from "./pending-recovery.ts";
 import { postNotResumed } from "./recovery-notice.ts";
-import { busyClips, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
+import {
+  busyClips,
+  finishRemovingClips,
+  removeSavedClips,
+  saveUnsavedClips,
+} from "./clip-files.ts";
+import { readRemovedClips } from "./removed-clips.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
 import { recordingsDir } from "./recordings-dir.ts";
@@ -96,6 +102,7 @@ async function closeRecoveredSession(
   sessionDir: string,
 ): Promise<void> {
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
+  await finishRemovingClips(sessionId, sessionDir);
   try {
     await finishSessionShutdown(sessionId, runId);
   } finally {
@@ -132,6 +139,14 @@ async function recoverSession(
 
   if (session.status === "closing") {
     console.log(`[recovery] completing shutdown for session ${session.id}`);
+    await close();
+    return;
+  }
+  if (readRemovedClips(session.sessionDir)) {
+    // It was ending when the last process died, on an empty channel or among
+    // people who weren't in the session. Nobody is told that the restart did it.
+    console.log(`[recovery] ending session ${session.id}, which was ending before the restart`);
+    state.stopAsked = true;
     await close();
     return;
   }
@@ -395,6 +410,7 @@ async function clearClosedSessionClips(
 ): Promise<void> {
   for (const session of sessions) {
     try {
+      await finishRemovingClips(session.id, session.sessionDir);
       await saveUnsavedClips(session.id, null, session.sessionDir);
       await removeSavedClips(session.id, session.sessionDir);
     } catch (error) {

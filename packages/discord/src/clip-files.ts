@@ -12,8 +12,10 @@ import {
   completeAudioSegment,
   discardAudioSegment,
   registerLateAudioSegments,
+  removeAudioSegments,
   type SegmentRef,
 } from "@rainbot/worker";
+import { forgetRemovedClips, readRemovedClips } from "./removed-clips.ts";
 import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts";
 
 // An Ogg Opus file with only its mandatory header pages (OpusHead/OpusTags)
@@ -245,9 +247,34 @@ export async function listSpeakers(
 }
 
 // The audio goes first: a clip without a sidecar is one nobody may delete.
-export async function removeClip(sessionDir: string, segmentId: string): Promise<void> {
+// Returns whether both are gone.
+export async function removeClip(sessionDir: string, segmentId: string): Promise<boolean> {
   const clip = path.join(sessionDir, "clips", `${segmentId}.ogg`);
-  if (await removeFile(clip)) await removeFile(sidecarPath(clip));
+  return (await removeFile(clip)) && (await removeFile(sidecarPath(clip)));
+}
+
+// Removes clips of people who weren't in the session from disk, with the
+// sidecars that would register them, and from Postgres and storage. Returns
+// whether the disk let go of all of them. Safe to repeat.
+export async function removeStrangersClips(
+  sessionId: string,
+  sessionDir: string,
+  segmentIds: readonly string[],
+): Promise<boolean> {
+  const gone = await Promise.all(segmentIds.map((id) => removeClip(sessionDir, id)));
+  await removeAudioSegments(sessionId, segmentIds, "Recorded someone from outside the session");
+  return gone.every(Boolean);
+}
+
+// Finishes a removal that a crash or the disk cut short (noteRemovedClips).
+// A file the disk still won't delete keeps the note, so that nothing registers
+// it, and is tried again later.
+export async function finishRemovingClips(sessionId: string, sessionDir: string): Promise<void> {
+  const segmentIds = readRemovedClips(sessionDir);
+  if (!segmentIds) return;
+  if (await removeStrangersClips(sessionId, sessionDir, segmentIds)) {
+    forgetRemovedClips(sessionDir);
+  }
 }
 
 export interface SaveClipsOptions {
@@ -330,7 +357,9 @@ export async function saveUnsavedClips(
 ): Promise<number> {
   // Taken before the database is read: a clip whose upload finishes meanwhile
   // would still be listed as `recording` with its file gone, and be discarded.
-  const busy = new Set([...(skip ?? []), ...busyClips]);
+  // Clips on their way out must not come back.
+  const removed = readRemovedClips(sessionDir) ?? [];
+  const busy = new Set([...(skip ?? []), ...busyClips, ...removed]);
   await registerUnregisteredClips(sessionId, runId, sessionDir, busy);
   const segments = await getAudioSegmentsForRecovery(sessionId);
   type QueuedClip = { segment: (typeof segments)[number]; runId: string; audioFile: string };

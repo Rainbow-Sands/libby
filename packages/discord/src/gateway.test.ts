@@ -30,7 +30,7 @@ const worker = vi.hoisted(() => ({
   completeAudioSegment: vi.fn(
     async (_session: string, _run: string, _file: string, _ref: SegmentRef) => {},
   ),
-  removeAudioSegments: vi.fn(async () => {}),
+  removeAudioSegments: vi.fn(async (..._args: unknown[]) => {}),
   discardAudioSegment: vi.fn(async () => {}),
   beginSessionShutdown: vi.fn(async () => {}),
   finishSessionShutdown: vi.fn(async () => {}),
@@ -61,7 +61,12 @@ vi.mock("./clip-files.ts", () => ({
   hasMeaningfulAudio: () => true,
   writeSidecar: vi.fn(),
   sidecarPath: (clipPath: string) => `${clipPath}.json`,
-  removeClip: vi.fn(async () => {}),
+  busyClips: new Set<string>(),
+  removeClip: vi.fn(async () => true),
+  removeStrangersClips: vi.fn(async (sessionId: string, _dir: string, ids: string[]) => {
+    await worker.removeAudioSegments(sessionId, ids, "a stranger");
+    return true;
+  }),
   saveUnsavedClips: vi.fn(async () => 0),
   removeSavedClips: vi.fn(async () => {}),
 }));

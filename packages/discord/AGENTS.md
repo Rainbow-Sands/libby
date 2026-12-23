@@ -244,7 +244,10 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   removed from disk, with their sidecars, and from Postgres and storage
   (`unseen-clips.ts`, `removeAudioSegments`); all other clips stay. A clip that
   began before the last of the session's people was done talking stays too, since
-  a newcomer heard along with the group was probably part of it. The same goes for a
+  a newcomer heard along with the group was probably part of it. A list beside the
+  clips (`removed-clips.ts`) names them until they are gone, so that nothing saves
+  or registers them. Recovery and the passes of `unsaved-clips.ts` finish the
+  removal after a crash, and recovery then ends the session instead of resuming it. The same goes for a
   session that ends on an empty channel before anyone could be checked. The one
   exception is a bot still listed in the same channel whose voice connection
   never dropped: it carries on without a check or a message. It asks to join that
@@ -324,7 +327,8 @@ Until a guild is recovered, `pending-recovery.ts` remembers, in memory, who
 asked Libby to stop (`/stop` or the Stop button) and whether someone removed her
 from voice. When Discord still showed her in voice as a new gateway session
 began, a leave in that session's first minute is Discord clearing the old entry,
-not a removal; that minute is granted once per recovery. Right before rejoining,
+not a removal; that minute is granted once. A live recording goes by the same
+rule (`old-voice-place.ts`). Right before rejoining,
 recovery reads the session's row again, and leaves it alone if it no longer
 records under the same run. It closes the session instead if she was removed,
 any of them may stop it (`checkRecordingControl`), or the guild has a newer

@@ -9,6 +9,7 @@ import {
   type PlayerSubscription,
   type CreateVoiceConnectionOptions,
 } from "@discordjs/voice";
+import { OLD_PLACE_LIMIT_MS, OldVoicePlace } from "./old-voice-place.ts";
 import { postUntilSent } from "./post-retry.ts";
 import type { Company } from "./session-company.ts";
 
@@ -33,16 +34,12 @@ interface BotPresence {
   gatewaySession: string | null;
   // Whether that is the one it is on now. Also when either isn't known.
   isCurrent: () => boolean;
-  // When the first gateway session since then began, or null.
-  expiryFrom: number | null;
+  // Whether Discord may still drop that place by itself.
+  place: OldVoicePlace;
   // The bot was put in voice under an older gateway session, which Discord may
   // drop by itself some time after a new one began. Not taken for a removal.
   onSessionExpired: (() => void) | null;
 }
-// How long after a new gateway session began a leave may be Discord dropping the
-// old one, not a removal. A real removal can look like that only until the
-// bot's place in voice belongs to the new session (renewVoiceState).
-const OLD_SESSION_LIMIT_MS = 60_000;
 // @discordjs/voice asks to join again the moment a connection closes, also when
 // the voice server refuses every one, which would use up what the shard may
 // send. It gets one try of its own in this long; after that it is told the
@@ -84,7 +81,7 @@ export function joinRecordingVoiceChannel(
         current === null || presence.gatewaySession === null || presence.gatewaySession === current
       );
     },
-    expiryFrom: null,
+    place: new OldVoicePlace(),
     onSessionExpired: null,
   };
   let libraryJoinedAt: number | null = null;
@@ -99,15 +96,11 @@ export function joinRecordingVoiceChannel(
     if (state.channel_id) {
       presence.joined = true;
       presence.gatewaySession = currentGatewaySession();
-      presence.expiryFrom = null;
+      presence.place.renewed();
       return;
     }
     if (!presence.joined || presence.removed) return;
-    const { expiryFrom } = presence;
-    const expired =
-      !presence.isCurrent() &&
-      expiryFrom !== null &&
-      Date.now() - expiryFrom < OLD_SESSION_LIMIT_MS;
+    const expired = !presence.isCurrent() && presence.place.mayBeDropped();
     console.log(
       `[session] out of voice, taken for ${expired ? "an old gateway session" : "a removal"} — ` +
         `${options.guildId}:${sessionId}, voice state of session ${state.session_id}, ` +
@@ -697,7 +690,7 @@ export function superviseVoiceConnection(
     const since = newGatewaySessionAt;
     if (since === null || !presence) return;
     const done = () => stopped || presence.isCurrent() || newGatewaySessionAt !== since;
-    while (!done() && Date.now() - since < OLD_SESSION_LIMIT_MS) {
+    while (!done() && Date.now() - since < OLD_PLACE_LIMIT_MS) {
       const channel = connection.joinConfig.channelId;
       let waitMs = t.gatewayPollMs;
       // While it isn't Ready, rejoining does the same.
@@ -710,7 +703,7 @@ export function superviseVoiceConnection(
     if (stopped || isDestroyed()) return;
     const now = Date.now();
     newGatewaySessionAt = now;
-    if (presence && !presence.isCurrent()) presence.expiryFrom ??= now;
+    if (presence && !presence.isCurrent()) presence.place.outlivedSession(now);
     if (channelId === null) {
       dropOut();
       return;

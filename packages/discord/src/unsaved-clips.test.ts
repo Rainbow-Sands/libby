@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const clipFiles = vi.hoisted(() => ({
   busyClips: new Set<string>(),
+  finishRemovingClips: vi.fn(),
   saveUnsavedClips: vi.fn(),
   removeSavedClips: vi.fn(),
 }));
@@ -23,6 +24,7 @@ vi.mock("./clip-files.ts", async (importOriginal) => {
 });
 
 const { retryUnsavedClips, startUnsavedClipRetries } = await import("./unsaved-clips.ts");
+const { forgetRemovedClips, noteRemovedClips } = await import("./removed-clips.ts");
 const { setActiveSession } = await import("./recording.ts");
 
 let root: string;
@@ -86,6 +88,24 @@ describe("retryUnsavedClips", () => {
     );
     expect(saved()).toEqual(["session-guild-1", "session-guild-2"]);
     expect(clipFiles.removeSavedClips).toHaveBeenCalledTimes(2);
+  });
+
+  it("finishes removing strangers' clips before it saves any", async () => {
+    clipFiles.finishRemovingClips.mockRejectedValueOnce(new Error("database down"));
+    await retryUnsavedClips(root);
+    expect(clipFiles.finishRemovingClips).toHaveBeenCalledTimes(2);
+    expect(saved()).toHaveLength(1);
+  });
+
+  it("transcribes no session that still has strangers' clips to remove", async () => {
+    const sessionDir = path.join(root, "guild-1", "session-guild-1");
+    db.getSessionsMissingOnlyLateClips.mockResolvedValue([{ id: "s", sessionDir }]);
+    noteRemovedClips(sessionDir, ["stranger"]);
+    await retryUnsavedClips(root);
+    expect(db.startLateClipTranscription).not.toHaveBeenCalled();
+    forgetRemovedClips(sessionDir);
+    await retryUnsavedClips(root);
+    expect(db.startLateClipTranscription).toHaveBeenCalledExactlyOnceWith("s");
   });
 
   it("leaves a session this process still records alone, though its row says closed", async () => {

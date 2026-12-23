@@ -34,6 +34,7 @@ import { describeDuration, watchVoiceChannel } from "./voice-channel-watch.ts";
 import { EMPTY_CHANNEL_GRACE_MS } from "./env.ts";
 import { gatewaySessionId, isGatewayUp, watchGatewaySessions } from "./gateway.ts";
 import { isRefusedByDiscord, postUntilSent } from "./post-retry.ts";
+import { forgetRemovedClips, noteRemovedClips } from "./removed-clips.ts";
 import { trackUnseenClips } from "./unseen-clips.ts";
 import { trackSessionCompany } from "./session-company.ts";
 import {
@@ -42,6 +43,7 @@ import {
   listSpeakers,
   removeClip,
   removeSavedClips,
+  removeStrangersClips,
   saveUnsavedClips,
   sidecarPath,
   writeSidecar,
@@ -53,7 +55,6 @@ import {
   discardAudioSegment,
   finishSessionShutdown,
   registerAudioSegment,
-  removeAudioSegments,
   type SegmentRef,
 } from "@rainbot/worker";
 
@@ -331,17 +332,15 @@ export function attachRecordingSession(
   // Tells clips still waiting to be registered that recording has stopped.
   const recordingStopped = new AbortController();
 
-  // Clips of people who aren't part of the session, on their way out: from disk
-  // at once, with the sidecars that would register them later, and from
-  // Postgres and storage. Safe to repeat.
+  // Clips of people who aren't part of the session, on their way out.
   const removed = new Set<string>();
-  const removeStrangersClips = async (): Promise<void> => {
-    if (!removed.size) return;
+  const removeStrangers = async (): Promise<boolean> => {
     const ids = [...removed];
+    // At once, so nothing uploads them later.
     await Promise.all(ids.map((id) => removeClip(sessionDir, id)));
     // A clip Postgres doesn't have yet can't be marked there.
     await Promise.allSettled(registrations);
-    await removeAudioSegments(sessionId, ids, "Recorded someone from outside the session");
+    return removeStrangersClips(sessionId, sessionDir, ids);
   };
 
   const startRemoving = () => {
@@ -350,7 +349,10 @@ export function attachRecordingSession(
       return;
     }
     for (const id of unseen.ofStrangers()) removed.add(id);
-    removeStrangersClips().catch((err: unknown) =>
+    if (!removed.size) return;
+    // First, so that recovery finishes this if the process dies.
+    noteRemovedClips(sessionDir, removed);
+    removeStrangers().catch((err: unknown) =>
       console.error("[session] could not remove strangers' clips yet:", err),
     );
   };
@@ -399,7 +401,7 @@ export function attachRecordingSession(
     finishShutdown: async () => {
       // Before the transcript is made, and again if it was done already: a
       // registration that was given up on may have reached Postgres since.
-      await removeStrangersClips();
+      if (removed.size && (await removeStrangers())) forgetRemovedClips(sessionDir);
       await finishSessionShutdown(sessionId, runId);
     },
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),
