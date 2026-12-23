@@ -1,4 +1,5 @@
 import { registerCommands, startBot } from "./discord.ts";
+import { leaveForgottenChannels } from "./gateway.ts";
 import { recoverSessions } from "./recovery.ts";
 import { finishStoppedNotices } from "./stop-report.ts";
 import { startUnsavedClipRetries } from "./unsaved-clips.ts";
@@ -35,6 +36,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 await startJobQueue();
 await registerCommands();
 ({ bot } = await startBot());
+leaveForgottenChannels(bot);
 // recoverSessions handles each session's errors itself and retries failed
 // sessions in the background; this catch keeps any error it missed from
 // exiting the process, which would restart into the same error.

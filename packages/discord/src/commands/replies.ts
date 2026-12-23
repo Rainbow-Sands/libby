@@ -12,6 +12,35 @@ export function privately(content: string): { content: string; flags: MessageFla
   return { content, flags: MessageFlags.Ephemeral };
 }
 
+// Acknowledges a command privately before slow work. False when Discord no
+// longer takes an answer: a click or command sent while Libby had lost Discord
+// arrives once the bot is back, too late to answer but not to act on.
+export async function deferPrivately(interaction: {
+  deferReply(options: { flags: MessageFlags.Ephemeral }): Promise<unknown>;
+}): Promise<boolean> {
+  try {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    return true;
+  } catch (error) {
+    console.error("Could not acknowledge a command, carrying it out anyway:", error);
+    return false;
+  }
+}
+
+// Tells the caller how a command went that has already done its work, if Discord
+// still takes an answer (deferPrivately).
+export async function answerIfPossible(
+  answerable: boolean,
+  answer: () => Promise<unknown>,
+): Promise<void> {
+  if (!answerable) return;
+  try {
+    await answer();
+  } catch (error) {
+    console.error("Could not answer a command that was carried out:", error);
+  }
+}
+
 // A message with more than text, such as the recording notice's embed.
 export interface AnnouncePayload {
   content?: string;

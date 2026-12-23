@@ -1,0 +1,123 @@
+import { EventEmitter } from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Events, type Client } from "discord.js";
+import { trackSessionCompany } from "./session-company.ts";
+
+const human = { user: { bot: false } };
+const bot = { user: { bot: true } };
+
+function setup(present: Record<string, string[]>) {
+  const cache = new Map(
+    Object.entries(present).map(([id, ids]) => [
+      id,
+      {
+        isVoiceBased: () => true,
+        members: new Map(ids.map((m) => [m, m.startsWith("bot") ? bot : human])),
+      },
+    ]),
+  );
+  const guild = { id: "guild-1", channels: { cache } };
+  const client = Object.assign(new EventEmitter(), {
+    guilds: { cache: new Map([[guild.id, guild]]) },
+  });
+  const state = { channelId: "voice-1", recording: true };
+  const onChange = vi.fn();
+  const company = trackSessionCompany(client as unknown as Client, "guild-1", {
+    channelId: () => state.channelId,
+    recording: () => state.recording,
+    onChange,
+  });
+  const set = (id: string, ids: string[]) => {
+    cache.get(id)!.members = new Map(ids.map((m) => [m, m.startsWith("bot") ? bot : human]));
+    client.emit(Events.VoiceStateUpdate, {}, { guild });
+  };
+  return { client, guild, company, state, onChange, set };
+}
+
+describe("trackSessionCompany", () => {
+  it("knows who was there at the start and who came while it recorded", () => {
+    const { company, state, set } = setup({ "voice-1": ["alice", "bot-libby"] });
+    set("voice-1", ["alice", "bob"]);
+    state.recording = false;
+    set("voice-1", ["bob"]);
+    expect(company.who()).toBe("known");
+    set("voice-1", ["mallory"]);
+    expect(company.who()).toBe("strangers");
+    // One person from the session is enough.
+    set("voice-1", ["mallory", "alice"]);
+    expect(company.who()).toBe("known");
+  });
+
+  it("counts people it is told about who aren't there", () => {
+    const { company, set } = setup({ "voice-1": ["alice"] });
+    company.meet(["bob"]);
+    expect(company.knows("bob")).toBe(true);
+    set("voice-1", ["bob"]);
+    expect(company.who()).toBe("known");
+  });
+
+  it("does not count bots, in the channel or in the session", () => {
+    const { company, set } = setup({ "voice-1": ["alice", "bot-music"] });
+    set("voice-1", ["bot-music", "bot-libby"]);
+    expect(company.who()).toBe("empty");
+  });
+
+  it("follows the bot to another channel and the people there", () => {
+    const { company, state, set } = setup({ "voice-1": ["alice"], "voice-2": ["carol"] });
+    state.channelId = "voice-2";
+    expect(company.who()).toBe("strangers");
+    set("voice-2", ["carol"]);
+    expect(company.who()).toBe("known");
+  });
+
+  it("counts everyone present once the session carries on", () => {
+    const { company, state, set } = setup({ "voice-1": ["alice"] });
+    state.recording = false;
+    set("voice-1", ["alice", "dave"]);
+    company.admit();
+    set("voice-1", ["dave"]);
+    expect(company.who()).toBe("known");
+  });
+
+  describe("after a new gateway session", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("admits nobody by a voice state event until the doubt is over", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["mallory"]);
+      set("voice-1", ["mallory", "bot-libby"]);
+      expect(company.who()).toBe("strangers");
+      vi.advanceTimersByTime(1_000);
+      set("voice-1", ["mallory"]);
+      expect(company.who()).toBe("known");
+    });
+
+    it("admits everyone there with someone from the session", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["alice", "bob"]);
+      set("voice-1", ["bob"]);
+      expect(company.who()).toBe("known");
+    });
+
+    it("admits whoever comes once a check has passed", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      company.admit();
+      set("voice-1", ["bob"]);
+      expect(company.who()).toBe("known");
+    });
+  });
+
+  it("stops listening once stopped", () => {
+    const { client, company } = setup({ "voice-1": ["alice"] });
+    company.stop();
+    expect(client.listenerCount(Events.VoiceStateUpdate)).toBe(0);
+  });
+});

@@ -24,6 +24,7 @@ const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 const discordVoice = vi.hoisted(() => ({ getVoiceConnection: vi.fn() }));
 const clipFiles = vi.hoisted(() => ({
   busyClips: new Set<string>(),
+  finishRemovingClips: vi.fn(),
   removeSavedClips: vi.fn(),
   saveUnsavedClips: vi.fn(),
 }));
@@ -56,6 +57,7 @@ const {
   setActiveSession,
 } = await import("./recording.ts");
 const { trackUpload } = await import("./clip-files.ts");
+const { noteRemovedClips } = await import("./removed-clips.ts");
 const { requestStop } = await import("./pending-recovery.ts");
 
 function recoverable(id: string, status: "recording" | "closing" = "closing") {
@@ -989,5 +991,39 @@ describe("clips left for sessions that closed while the bot was away", () => {
     ).retries;
 
     expect(worker.finishSessionShutdown).toHaveBeenCalledWith("good", "run-good");
+  });
+});
+
+describe("a session that died while removing strangers' clips", () => {
+  let sessionDir: string;
+  beforeEach(async () => {
+    sessionDir = await mkdtemp(path.join(tmpdir(), "libby-removal-test-"));
+    noteRemovedClips(sessionDir, ["stranger"]);
+  });
+  afterEach(() => rm(sessionDir, { recursive: true, force: true }));
+
+  it("is ended once they are gone, not resumed, and without a word about the restart", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { ...recoverable("s1", "recording"), sessionDir },
+    ]);
+    // The first try fails, and the session must not close with them.
+    clipFiles.finishRemovingClips.mockRejectedValueOnce(new Error("database down"));
+    const { retries } = await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]), {
+      retryDelaysMs: [0],
+    });
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    await retries;
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(clipFiles.finishRemovingClips).toHaveBeenLastCalledWith("s1", sessionDir);
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    expect(posted()).toEqual([]);
+  });
+
+  it("has them removed though it was closed meanwhile", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([]);
+    db.getClosedSessionDirs.mockResolvedValue([{ id: "s1", sessionDir }]);
+    const { retries } = await recoverSessions(fakeBot(["guild-1"]));
+    await retries;
+    expect(clipFiles.finishRemovingClips).toHaveBeenCalledExactlyOnceWith("s1", sessionDir);
   });
 });
