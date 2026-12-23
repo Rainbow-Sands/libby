@@ -4,11 +4,13 @@ import { db } from "./client.ts";
 import type { SubscriptionStatus } from "./domain.ts";
 import { billingEvents, campaignMembers, users } from "./schema.ts";
 import {
+  dmAccessEndedSql,
   dmBillingEnabled,
   dmTrialSessions,
   hasDmAccess,
   hasDmAccessSql,
   trialSessionsUsedSql,
+  type DmAccessEnded,
 } from "./users.ts";
 
 // Where a user stands as a DM, for the account page and the subscribe flow.
@@ -26,6 +28,8 @@ export interface DmAccount {
   dmCampaignCount: number;
   // Null until their first web sign-in: a bot command can add someone first.
   lastSeenAt: Date | null;
+  // Free access or credit a site admin ended, for why their sessions wait.
+  accessEnded: DmAccessEnded | null;
   trial: TrialState;
 }
 
@@ -59,6 +63,7 @@ export async function getDmAccount(userId: string): Promise<DmAccount | null> {
         where "dm_of"."user_id" = "users"."id" and "dm_of"."role" = 'dm'
       )`,
       trialUsed: trialSessionsUsedSql(),
+      accessEnded: dmAccessEndedSql(),
     })
     .from(users)
     .where(eq(users.id, userId))
@@ -69,13 +74,21 @@ export async function getDmAccount(userId: string): Promise<DmAccount | null> {
 }
 
 // Why Libby runs no AI for a DM: their sessions are recorded and saved, and
-// wait to be written up. A subscription or credit that ended comes before the trial: sessions
-// run on either count towards it, so that DM has usually "used" the trial too,
-// but that isn't what stopped them. Of the two, it is whichever ended last.
+// wait to be written up. What ended comes before the trial: sessions run on a
+// subscription, credit or free access count towards it, so that DM has usually
+// "used" the trial too, but that isn't what stopped them. It is whichever ended
+// last. Null when it isn't known (a former site admin): then say no reason.
 export interface CampaignRefusal {
-  reason: "subscription_ended" | "credit_ended" | "trial_used" | "not_subscribed";
+  reason:
+    | "subscription_ended"
+    | "credit_ended"
+    | "credit_revoked"
+    | "free_access_ended"
+    | "trial_used"
+    | "not_subscribed"
+    | null;
   // What gets them going again: "renew" for anyone who once subscribed, even
-  // when credit is what ran out.
+  // when something else is what ended.
   action: "renew" | "subscribe";
 }
 
@@ -87,20 +100,36 @@ export interface CampaignRefusal {
 export function campaignRefusal(
   account: Pick<
     DmAccount,
-    "hasDmAccess" | "trial" | "subscriptionStatus" | "subscriptionRenewsAt" | "dmCreditUntil"
+    | "hasDmAccess"
+    | "trial"
+    | "subscriptionStatus"
+    | "subscriptionRenewsAt"
+    | "dmCreditUntil"
+    | "accessEnded"
   >,
 ): CampaignRefusal | null {
   if (account.hasDmAccess || account.trial.remaining > 0) return null;
   // Without access, any credit they had is in the past.
-  const { dmCreditUntil: creditEnd, subscriptionRenewsAt: subscriptionEnd } = account;
-  if (account.subscriptionStatus === "canceled") {
-    // A canceled subscription's renewal date is the day it ended. When that is
-    // missing or the same moment, the subscription: renewing it is the way back.
-    const creditLast = creditEnd && subscriptionEnd && creditEnd > subscriptionEnd;
-    return { reason: creditLast ? "credit_ended" : "subscription_ended", action: "renew" };
+  const { dmCreditUntil: creditEnd, subscriptionRenewsAt: subscriptionEnd, accessEnded } = account;
+  const canceled = account.subscriptionStatus === "canceled";
+  const action = canceled ? "renew" : "subscribe";
+  // A canceled subscription's renewal date is the day it ended. When that is
+  // missing or the same moment, the subscription: renewing it is the way back.
+  const creditLast =
+    creditEnd && (!canceled || (subscriptionEnd !== null && creditEnd > subscriptionEnd));
+  const last = creditLast ? creditEnd : canceled ? subscriptionEnd : null;
+  const revoked =
+    accessEnded && accessEnded.what !== "admin" && (!last || accessEnded.at > last)
+      ? accessEnded.what
+      : null;
+  // A subscription that ended on an unknown date stays the reason.
+  if (revoked && !(canceled && !last)) {
+    return { reason: revoked === "credit" ? "credit_revoked" : "free_access_ended", action };
   }
-  if (creditEnd) return { reason: "credit_ended", action: "subscribe" };
-  return { reason: account.trial.limit > 0 ? "trial_used" : "not_subscribed", action: "subscribe" };
+  if (creditLast) return { reason: "credit_ended", action };
+  if (canceled) return { reason: "subscription_ended", action };
+  if (account.trial.limit === 0) return { reason: "not_subscribed", action };
+  return { reason: accessEnded ? null : "trial_used", action };
 }
 
 // Whether someone may create a campaign. With billing on anyone may: a group
@@ -139,6 +168,7 @@ export async function getCampaignCreation(
     subscriptionStatus: account?.subscriptionStatus ?? "none",
     subscriptionRenewsAt: account?.subscriptionRenewsAt ?? null,
     dmCreditUntil: account?.dmCreditUntil ?? null,
+    accessEnded: account?.accessEnded ?? null,
   } as const;
   return {
     ...standing,
@@ -270,6 +300,7 @@ export async function getCampaignDmState(campaignId: string): Promise<CampaignDm
       billingSubscriptionId: users.billingSubscriptionId,
       access: hasDmAccessSql(),
       trialUsed: trialSessionsUsedSql(),
+      accessEnded: dmAccessEndedSql(),
     })
     .from(campaignMembers)
     .innerJoin(users, eq(users.id, campaignMembers.userId))
@@ -279,7 +310,7 @@ export async function getCampaignDmState(campaignId: string): Promise<CampaignDm
   if (!row) {
     return { dm: null, trial: trialState(0), onTrial: false, canRun: true, pausedFor: null };
   }
-  const { access, trialUsed, isAdmin: _isAdmin, ...dm } = row;
+  const { access, trialUsed, isAdmin: _isAdmin, accessEnded, ...dm } = row;
   const trial = trialState(trialUsed);
   // With billing off nothing waits (see dmBillingEnabled).
   const canRun = access || trial.remaining > 0 || !dmBillingEnabled();
@@ -288,6 +319,6 @@ export async function getCampaignDmState(campaignId: string): Promise<CampaignDm
     trial,
     onTrial: !access && trial.remaining > 0,
     canRun,
-    pausedFor: canRun ? null : campaignRefusal({ ...dm, hasDmAccess: access, trial }),
+    pausedFor: canRun ? null : campaignRefusal({ ...dm, accessEnded, hasDmAccess: access, trial }),
   };
 }

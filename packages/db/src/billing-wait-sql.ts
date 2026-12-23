@@ -39,12 +39,13 @@ export type SessionAiWork = "run" | "world" | "links";
 // anything after that, such as a regeneration or renamed voices, needs billing
 // of its own, or it could be repeated for free without end. A session is
 // "done" from its first finished run on, also while a later one runs or after
-// one failed.
+// one failed. One that failed before that gave its slot back, and takes another
+// when it is run again (laterRunSession).
 export function firstTimeSql(alias: string, work: SessionAiWork): SQL<boolean> {
   const s = sql.identifier(alias);
   switch (work) {
     case "run":
-      return sql<boolean>`${s}."status" <> 'done'`;
+      return sql<boolean>`${s}."status" not in ('done', 'failed')`;
     case "world":
       return sql<boolean>`not exists (
         select 1 from "world_updates" "applied"

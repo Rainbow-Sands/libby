@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { plural } from "$lib/billing";
   import { deserialize } from "$app/forms";
   import type { ActionResult } from "@sveltejs/kit";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
@@ -168,7 +169,8 @@
   {/if}
   {#if data.trialRemaining !== null}
     <p class="trial">
-      This upload counts as one of the DM's free trial sessions: {data.trialRemaining} left.
+      The DM has {plural(data.trialRemaining, "free trial session")} left. This upload uses {data.trialRemaining === 1 ? "it" : "one"}
+      when Libby starts working on it. If the session fails, it doesn't count.
     </p>
   {/if}
   <div class="seg" role="group" aria-label="Recording type">

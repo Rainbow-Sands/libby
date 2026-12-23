@@ -64,7 +64,7 @@ export function hasDmAccess(
 // counts from the first time she does, taken under a lock (claimInference) so
 // two at once can't both take the last one; one that is only recorded, waiting
 // for billing, doesn't count. It stops counting if it fails (a broken
-// upload). Deleting a session doesn't give its slot back: deleteSession adds
+// upload), and takes a slot again when it is run again. Deleting a session doesn't give its slot back: deleteSession adds
 // it to users.dm_trial_sessions_deleted.
 // For the users row in scope (see hasDmAccessSql on the raw names).
 export function trialSessionsUsedSql(): SQL<number> {
@@ -77,6 +77,43 @@ export function trialSessionsUsedSql(): SQL<number> {
       and "trial_session"."status" <> 'failed'
       and "trial_session"."billing_basis" is not null
   ) + "users"."dm_trial_sessions_deleted")`;
+}
+
+// The last time a site admin ended a DM's free access, took back their credit,
+// or ended their own time as a site admin.
+export interface DmAccessEnded {
+  what: "free_access" | "credit" | "admin";
+  at: Date;
+}
+
+// That, for the users row in scope, from the audit lists. Null once a session
+// played after it took a trial slot: then the trial is what they went on with,
+// and what ran out.
+export function dmAccessEndedSql() {
+  return sql<DmAccessEnded | null>`(
+    select json_build_object('what', "ended"."what",
+      'at', extract(epoch from "ended"."at") * 1000)
+    from (
+      select case "action" when 'revoke_free_access' then 'free_access' else 'credit' end as "what",
+        "created_at" as "at"
+      from "dm_access_grants"
+      where "user_id" = "users"."id" and "action" in ('revoke_free_access', 'revoke_credit')
+      union all
+      select 'admin', "created_at" from "admin_role_changes"
+      where "user_id" = "users"."id" and "action" = 'revoke'
+      order by "at" desc limit 1
+    ) "ended"
+    where not exists (
+      select 1 from "sessions" "after"
+      join "campaign_members" "after_dm" on "after_dm"."campaign_id" = "after"."campaign_id"
+      where "after_dm"."user_id" = "users"."id" and "after_dm"."role" = 'dm'
+        and "after"."billing_basis" = 'trial' and "after"."status" <> 'failed'
+        and "after"."started_at" > ("ended"."at" at time zone 'UTC')
+    )
+  )`.mapWith((ended: { what: DmAccessEnded["what"]; at: number }) => ({
+    what: ended.what,
+    at: new Date(ended.at),
+  }));
 }
 
 export interface AdminUserSummary {

@@ -57,6 +57,8 @@ it.each([
   ["credit_ended", "subscribe", "Your credit has run out.", "subscribe"],
   ["not_subscribed", "subscribe", "You don't have a subscription yet.", "subscribe"],
   ["trial_used", "subscribe", "You've used your 3 free sessions.", "subscribe"],
+  ["free_access_ended", "subscribe", "Your free access has ended.", "subscribe"],
+  ["credit_revoked", "renew", "Your credit is no longer available.", "renew your subscription"],
 ] as const)(
   "tells the DM why recaps wait for %s (%s), and links to Run a game",
   (reason, action, why, until) => {
@@ -67,6 +69,12 @@ it.each([
     expect(links).toEqual([[action === "renew" ? "Renew" : "Subscribe", "/run-a-game"]]);
   },
 );
+
+it("gives the DM no reason when Libby doesn't know it", () => {
+  const { text } = banner("dm", { reason: null, action: "subscribe" });
+  expect(text).toContain("new recaps will wait Libby still records your sessions");
+  expect(text).not.toMatch(/free session|null/);
+});
 
 const PLAYER_CASES = [
   ["subscription_ended", "renew", "renews their subscription"],

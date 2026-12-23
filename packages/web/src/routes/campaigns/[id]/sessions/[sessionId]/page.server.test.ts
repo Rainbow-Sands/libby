@@ -229,6 +229,23 @@ describe("where to end a wait for billing", () => {
     });
   });
 
+  it("tells site admins why, and nobody else", async () => {
+    const adminFor = async (userId: string) =>
+      ((await load(event(userId))) as { billingAdmin: unknown }).billingAdmin;
+    expect(await adminFor(ADMIN)).toEqual({ why: "Morgan's subscription has ended." });
+    expect(await adminFor(DM)).toBeNull();
+    expect(await adminFor(PLAYER)).toBeNull();
+    db.getCampaignDmState.mockResolvedValue({
+      ...paused,
+      dm: null,
+      pausedFor: { reason: null, action: "subscribe" },
+    });
+    expect(await adminFor(ADMIN)).toEqual({ why: null });
+    // Billing is active and the session only waits its turn.
+    db.getCampaignDmState.mockResolvedValue({ ...paused, canRun: true, pausedFor: null });
+    expect(await adminFor(ADMIN)).toBeNull();
+  });
+
   it("is nothing while billing is active, or can't be read", async () => {
     db.getCampaignDmState.mockResolvedValue({ ...paused, canRun: true, pausedFor: null });
     expect(await linkFor(DM)).toBeNull();

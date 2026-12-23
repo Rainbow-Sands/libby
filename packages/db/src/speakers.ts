@@ -17,7 +17,7 @@ import { meanEmbedding } from "./speaker-turns.ts";
 import { failRun } from "./run-failure.ts";
 import { laterRunNotification } from "./run-notification.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
-import { laterRunSessionStatus } from "./run-session-status.ts";
+import { laterRunSession } from "./run-session-status.ts";
 import { advanceTranscriptionBarrier, takeOverClips } from "./transcription.ts";
 
 export interface CreateRoomRecordingInput {
@@ -621,7 +621,7 @@ async function reaggregate(tx: DatabaseTransaction, sessionId: string): Promise<
     .update(sessions)
     // A finished session stays done, with its old transcript and recap,
     // until the run publishes; one that never finished moves on.
-    .set({ activeRunId: runId, status: laterRunSessionStatus("transcribing") })
+    .set({ activeRunId: runId, ...laterRunSession("transcribing") })
     .where(eq(sessions.id, sessionId));
   await advanceTranscriptionBarrier(tx, runId, { hasPublishedLines: true });
   return runId;

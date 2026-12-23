@@ -62,6 +62,7 @@ import {
   transcribeClip,
   type RecordingFixture,
 } from "./testing/fixtures.ts";
+import { startTranscriptRegeneration } from "./transcription.ts";
 import { campaign as worldCampaign, unstartedSession } from "./testing/world-fixtures.ts";
 
 // AI work waiting for a DM's billing, against a real Postgres
@@ -156,6 +157,29 @@ const finish = async (made: RecordingFixture, hoursAgo = 3) => {
     .set({ status: "done", activeRunId: null })
     .where(eq(sessions.id, made.sessionId));
 };
+
+// Runs a session's transcription again, as a site admin does.
+async function retranscribe(sessionId: string): Promise<string> {
+  return startTranscriptRegeneration(sessionId, [clipRef("clip-1")]);
+}
+
+// Stops the recording and fails its run for good, as the worker does.
+async function fail(made: RecordingFixture): Promise<void> {
+  await beginClosingSession(made.sessionId, made.runId);
+  await finishClosingSession(made.sessionId, made.runId);
+  await failProcessingRun(made.runId, "boom");
+  expect((await session(made.sessionId)).status).toBe("failed");
+}
+
+async function failedOnTrial(campaignId?: string): Promise<RecordingFixture> {
+  const made = await recording(campaignId);
+  await recordClip(made, "clip-1");
+  expect(await claimInference(made.sessionId)).toBe(true);
+  await fail(made);
+  return made;
+}
+
+const trialUsed = async () => (await getDmAccount(DM))!.trial.used;
 
 describe("a recording without active billing", () => {
   it.each(["never subscribed", "lapsed subscription", "spent credit", "used trial"])(
@@ -500,27 +524,60 @@ describe("a session Libby has finished", () => {
     expect(await releaseBillingWaits()).toBe(0);
   });
 
-  it("on the trial may be retried after failing, its slot gone since, until it finishes", async () => {
+  it("takes a trial slot again when it is retried after failing, or waits", async () => {
     process.env.DM_TRIAL_SESSIONS = "1";
-    const first = await recording();
-    await recordClip(first, "clip-1");
-    expect(await claimInference(first.sessionId)).toBe(true);
-    await beginClosingSession(first.sessionId, first.runId);
-    await finishClosingSession(first.sessionId, first.runId);
-    await failProcessingRun(first.runId, "boom");
-
+    const first = await failedOnTrial();
+    expect(await trialUsed()).toBe(0);
     const second = await recording(first.campaignId);
     expect(await claimInference(second.sessionId)).toBe(true);
-    const third = await recording(first.campaignId);
-    expect(await claimInference(third.sessionId)).toBe(false);
-
-    await db
-      .update(sessions)
-      .set({ status: "transcribing", activeRunId: first.runId })
-      .where(eq(sessions.id, first.sessionId));
-    expect(await claimInference(first.sessionId)).toBe(true);
-    await finish(first, 0);
+    // Its slot went to another session, so a retry would wait, and does.
+    expect(await wouldWaitForBilling(first.sessionId)).toBe(true);
+    const retry = await retranscribe(first.sessionId);
     expect(await claimInference(first.sessionId)).toBe(false);
+    expect(await trialUsed()).toBe(1);
+    await parkRun(retry, "transcribing");
+    expect(await releaseBillingWaits()).toBe(0);
+    expect((await segment(first.sessionId, "clip-1"))!.audioStatus).toBe("ready");
+
+    // A slot that is free again lets it go on, counted once.
+    await fail(second);
+    expect(await releaseBillingWaits()).toBe(1);
+    expect(await claimInference(first.sessionId)).toBe(true);
+    expect(await claimInference(first.sessionId)).toBe(true);
+    expect(await trialUsed()).toBe(1);
+  });
+
+  it("gives the last slot to one of two failed sessions retried at once", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    const first = await failedOnTrial();
+    const second = await failedOnTrial(first.campaignId);
+    const ids = [first.sessionId, second.sessionId];
+    await Promise.all(ids.map((id) => retranscribe(id)));
+    const claims = await Promise.all(ids.map((id) => claimInference(id)));
+    expect(claims.toSorted()).toEqual([false, true]);
+    expect(await trialUsed()).toBe(1);
+  });
+
+  it("takes a slot when its access ended before the retry", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    await setDmFreeAccess(DM, ADMIN, true);
+    const first = await failedOnTrial();
+    await setDmFreeAccess(DM, ADMIN, false);
+    const second = await recording(first.campaignId);
+    expect(await claimInference(second.sessionId)).toBe(true);
+    await retranscribe(first.sessionId);
+    expect(await claimInference(first.sessionId)).toBe(false);
+  });
+
+  it("keeps the slot of a finished session whose regeneration fails", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    const made = await recording();
+    await recordClip(made, "clip-1");
+    expect(await claimInference(made.sessionId)).toBe(true);
+    await finish(made, 0);
+    await failProcessingRun(await retranscribe(made.sessionId), "boom");
+    await retranscribe(made.sessionId);
+    expect(await trialUsed()).toBe(1);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   setBillingCustomer,
   type SubscriptionSnapshot,
 } from "./billing.ts";
+import { revokeAdmin } from "./admin-roles.ts";
 import { recordUserSignIn } from "./campaigns.ts";
 import { db } from "./client.ts";
 import { grantDmCredit, listDmSponsorships, revokeDmCredit, setDmFreeAccess } from "./dm-access.ts";
@@ -333,6 +334,58 @@ describe("the reason sessions wait", () => {
     await subscription({ status: "canceled", renewsAt });
     await db.update(users).set({ dmCreditUntil: credit }).where(eq(users.id, DM));
     expect(await refusalFor()).toEqual({ reason, action: "renew" });
+  });
+
+  it("is the free access or credit a site admin ended, not the trial it used up", async () => {
+    await setDmFreeAccess(DM, ADMIN, true);
+    await useTrial();
+    await setDmFreeAccess(DM, ADMIN, false);
+    expect(await refusalFor()).toEqual({ reason: "free_access_ended", action: "subscribe" });
+    await grantDmCredit({ userId: DM, actorUserId: ADMIN, months: 1, source: "admin" });
+    await revokeDmCredit(DM, ADMIN);
+    expect(await refusalFor()).toEqual({ reason: "credit_revoked", action: "subscribe" });
+    delete process.env.DM_TRIAL_SESSIONS;
+    expect(await refusalFor()).toEqual({ reason: "credit_revoked", action: "subscribe" });
+  });
+
+  it("is the trial once they went on with it after that", async () => {
+    await setDmFreeAccess(DM, ADMIN, true);
+    await useTrial();
+    await setDmFreeAccess(DM, ADMIN, false);
+    await db.update(dmAccessGrants).set({ createdAt: new Date(Date.now() - DAY) });
+    expect(await refusalFor()).toMatchObject({ reason: "free_access_ended" });
+    await db.update(sessions).set({ billingBasis: "trial" });
+    expect(await refusalFor()).toEqual({ reason: "trial_used", action: "subscribe" });
+  });
+
+  it("is whichever ended last of that, credit and a subscription", async () => {
+    await useTrial();
+    await setDmFreeAccess(DM, ADMIN, true);
+    await setDmFreeAccess(DM, ADMIN, false);
+    const ended = async (at: Date) => {
+      await db.update(dmAccessGrants).set({ createdAt: at });
+      return refusalFor();
+    };
+    await db
+      .update(users)
+      .set({ dmCreditUntil: day(5) })
+      .where(eq(users.id, DM));
+    expect(await ended(day(1))).toEqual({ reason: "free_access_ended", action: "subscribe" });
+    expect(await ended(day(9))).toEqual({ reason: "credit_ended", action: "subscribe" });
+    await subscription({ status: "canceled", renewsAt: day(3) });
+    expect(await ended(day(1))).toEqual({ reason: "free_access_ended", action: "renew" });
+    expect(await ended(day(4))).toEqual({ reason: "subscription_ended", action: "renew" });
+    // On an unknown date it stays the reason.
+    await subscription({ status: "canceled", renewsAt: null });
+    await db.update(users).set({ dmCreditUntil: null }).where(eq(users.id, DM));
+    expect(await ended(day(1))).toEqual({ reason: "subscription_ended", action: "renew" });
+  });
+
+  it("isn't given for a former site admin, whose sessions were never on the trial", async () => {
+    await db.update(users).set({ isAdmin: true }).where(eq(users.id, DM));
+    await useTrial();
+    await revokeAdmin(ADMIN, DM);
+    expect(await refusalFor()).toEqual({ reason: null, action: "subscribe" });
   });
 
   it("is having no subscription when there was never anything else", async () => {
