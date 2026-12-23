@@ -361,6 +361,8 @@ export function attachRecordingSession(
     }
     for (const id of unseen.ofStrangers()) removed.add(id);
     if (!removed.size) return;
+    // Someone was heard, though nothing is left of it.
+    heardAll = false;
     // First, so that recovery finishes this if the process dies.
     noteRemovedClips(sessionDir, removed);
     removeStrangers().catch((err: unknown) =>

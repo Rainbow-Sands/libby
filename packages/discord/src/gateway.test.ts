@@ -68,6 +68,8 @@ vi.mock("./clip-files.ts", () => ({
     return true;
   }),
   saveUnsavedClips: vi.fn(async () => 0),
+  trackUpload: vi.fn(),
+  uploadsLeft: () => null,
   removeSavedClips: vi.fn(async () => {}),
 }));
 

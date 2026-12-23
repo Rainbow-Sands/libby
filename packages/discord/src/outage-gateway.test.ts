@@ -22,7 +22,7 @@ vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 vi.mock("@rainbot/db", () => fakeDb);
 vi.mock("@rainbot/worker", () => fakeWorker);
 vi.mock("./env.ts", () => ({ EMPTY_CHANNEL_GRACE_MS: 120_000 }));
-vi.mock("./recording-notice.ts", () => ({ closeRecordingNotice: async () => {} }));
+vi.mock("./recording-notice.ts", () => ({ closeRecordingNotice: async () => true }));
 vi.mock("./commands/recording-control.ts", () => ({
   checkRecordingControl: async () => ({ allowed: true }),
 }));

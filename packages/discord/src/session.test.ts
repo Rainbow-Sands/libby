@@ -433,6 +433,19 @@ describe("whether nobody spoke", () => {
     expect(heardAll()).toEqual({ heardAll: false });
   });
 
+  it("is not when the only one who spoke was a stranger", async () => {
+    const { client, receiver, supervisor, session } = attach();
+    worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
+    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    client.emit(Events.ShardReconnecting, 0);
+    receiver.speak("mallory", packet("who?"));
+    await settle();
+    supervisor.onLost(STRANGERS_REASON);
+    await settle();
+    await session.end();
+    expect(heardAll()).toEqual({ heardAll: false });
+  });
+
   it("is not when no encoder could be started for someone", async () => {
     voice.cannotSpawn = true;
     const { receiver, session } = attach();
@@ -1210,6 +1223,28 @@ describe("ending a session", () => {
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect([first, second]).toEqual(["recap", "recap"]);
     expect(stopOutcome.readStopOutcome).toHaveBeenCalledOnce();
+    expect(noticeNotes()).toEqual([SAVING, RECAP]);
+  });
+
+  it.each([
+    STRANGERS_REASON,
+    "Libby lost the connection to the voice channel for more than 6 hours",
+  ])("says why, and in the notice what became of it: %s", async (reason) => {
+    const { session, supervisor } = attach();
+    supervisor.onLost(reason);
+    await session.closed;
+    await settle();
+    expect(sent).toEqual([voiceLostNotice(reason)]);
+    expect(noticeNotes()).toEqual([SAVING, RECAP]);
+    expect(stopOutcome.outcomeTold).toHaveBeenCalledExactlyOnceWith(SESSION, "recap");
+  });
+
+  it("does the same for an empty channel that nobody was checked in", async () => {
+    const { session, supervisor, watch } = attach();
+    supervisor.mayRecord.mockReturnValue(false);
+    watch.options.onEmpty();
+    await session.closed;
+    await settle();
     expect(noticeNotes()).toEqual([SAVING, RECAP]);
   });
 
