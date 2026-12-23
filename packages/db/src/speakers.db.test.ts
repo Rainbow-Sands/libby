@@ -25,6 +25,7 @@ import {
   failSpeakerDetection,
   getRoomProgress,
   getSessionSpeakers,
+  isSpeakerSample,
   getSpeakerDetectionTarget,
   saveSpeakerAssignments,
   useNewNames,
@@ -165,6 +166,23 @@ describe("room recordings", () => {
         end: at(30),
       }),
     ]);
+  });
+
+  it("quote no voice that is left out, but keep its samples to play", async () => {
+    const room = await namedRoom();
+    const samples = async () =>
+      (await getSessionSpeakers(room.sessionId))!.speakers.map((speaker) => speaker.samples);
+    const [gm, guest] = await samples();
+    expect(guest).toEqual([{ segmentId: "turn-00002", text: expect.stringMatching(/./) }]);
+
+    const leftOut = NAMES.with(1, { label: "speaker:2", kind: "ignore" });
+    await saveSpeakerAssignments(room.sessionId, leftOut, true);
+    expect(await samples()).toEqual([gm, [{ segmentId: "turn-00002", text: null }], []]);
+    expect(await isSpeakerSample(room.sessionId, "turn-00002")).toBe(true);
+
+    // Brought back, it has its line again.
+    await saveSpeakerAssignments(room.sessionId, NAMES, true);
+    expect(await samples()).toEqual([gm, guest, []]);
   });
 
   it("fail only while detection is still pending", async () => {

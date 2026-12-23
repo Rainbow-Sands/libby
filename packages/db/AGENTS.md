@@ -85,6 +85,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   changed starts a rewrite, in the same transaction, and only when the
   transcript or recap shown lacks it. Saving the same names again never does,
   whatever became of an earlier rewrite: only site admins retry those.
+  `getSessionSpeakers` gives a left out voice's samples without their text:
+  Who's who plays them, so the voice can be recognised and brought back, but
+  quotes nothing it said.
   `speaker-turns.ts` holds the pure parts (clip planning, samples, voice
   matching, putting names on clips).
 - `speaker-naming.ts` — which names a room recording's transcript and recap
