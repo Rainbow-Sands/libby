@@ -1,6 +1,7 @@
-import type { CampaignDmState } from "@rainbot/db";
+import type { CampaignCreation, CampaignDmState } from "@rainbot/db";
 
-// /start's words about the DM's subscription and trial. WEB_URL is read when
+// What Discord replies say about a DM's subscription and trial, for /start and
+// /link-campaign. WEB_URL is read when
 // a message is built (env.ts asserts it at startup), so tests need no env.
 function link(path: string): string {
   const base = process.env.WEB_URL?.replace(/\/$/, "");
@@ -38,4 +39,50 @@ export function trialNote(state: CampaignDmState): string | null {
     return `Libby's free trial: ${sessions(left)} left after this one.`;
   }
   return `This is the last session of Libby's free trial. Subscribe at ${link("/run-a-game")} to keep her at the table.`;
+}
+
+// Matches the web home page's line (packages/web/src/routes/+page.svelte).
+const FEW_DMS = "Libby is only taking on a few Dungeon Masters for now";
+
+// /link-campaign's reply to someone with nothing to link: how they can run a
+// game of their own, matching what the web app would let them do.
+export function runYourOwnReply({
+  allowed,
+  hasDmAccess,
+  billingEnabled,
+  trial,
+}: CampaignCreation): string {
+  if (allowed) {
+    const create = `To run your own, create one at ${link("/campaigns/new")}, then run this again.`;
+    if (hasDmAccess) return create;
+    if (trial.used > 0) {
+      return `${create} You have ${sessions(trial.remaining)} left with Libby, no card needed.`;
+    }
+    const first =
+      trial.limit === 1
+        ? "Your first session with Libby is"
+        : `Your first ${trial.limit} sessions with Libby are`;
+    return `${create} ${first} free, no card needed.`;
+  }
+  if (!billingEnabled) return `${FEW_DMS}.`;
+  const used = trial.limit > 0 ? `You've used your ${sessions(trial.limit)}. ` : "";
+  return `${used}To run a game, subscribe at ${link("/run-a-game")} and Libby will keep the record while you keep the table.`;
+}
+
+// The same for /link-campaign's picker. Discord caps a choice's name at 100
+// characters and shows no links in it; picking it sends the reply above.
+export function runYourOwnHint({
+  allowed,
+  hasDmAccess,
+  billingEnabled,
+  trial,
+}: CampaignCreation): string {
+  if (allowed) {
+    const create = "create one in the Libby web app";
+    return hasDmAccess ? create : `${create}, ${sessions(trial.remaining)} left`;
+  }
+  if (!billingEnabled) return FEW_DMS;
+  return trial.limit > 0
+    ? "free trial used up, subscribe in the Libby web app"
+    : "subscribe in the Libby web app to run a game";
 }

@@ -4,18 +4,21 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   applySubscriptionSnapshot,
+  canCreateCampaigns,
   claimBillingEvent,
+  getCampaignCreation,
   getCampaignDmState,
   getDmAccount,
   markBillingEventProcessed,
   setBillingCustomer,
   type SubscriptionSnapshot,
 } from "./billing.ts";
+import { recordUserSignIn } from "./campaigns.ts";
 import { db } from "./client.ts";
 import { grantDmCredit, listDmSponsorships, revokeDmCredit, setDmFreeAccess } from "./dm-access.ts";
 import { campaignMembers, campaigns, dmAccessGrants, sessions, users } from "./schema.ts";
 import { deleteSession } from "./session-deletion.ts";
-import { canCreateCampaigns, listRecentDmGrants } from "./users.ts";
+import { listRecentDmGrants } from "./users.ts";
 
 const DM = "100000000000000001";
 const PLAYER = "100000000000000002";
@@ -152,6 +155,91 @@ describe("the grandfathering migration", () => {
     expect(await getCampaignDmState(campaignId)).toMatchObject({ canRun: true, onTrial: false });
     expect(await canCreateCampaigns(DM)).toBe(true);
     expect(await canCreateCampaigns(PLAYER)).toBe(false);
+  });
+});
+
+// What /link-campaign tells someone with nothing to link.
+describe("getCampaignCreation", () => {
+  const STRANGER = "100000000000000009";
+  const LISTED = new Set([STRANGER]);
+  const NOBODY = new Set<string>();
+
+  it("offers the whole trial to someone who never signed in, as the web app would", async () => {
+    const offer = {
+      allowed: true,
+      hasDmAccess: false,
+      billingEnabled: true,
+      trial: { limit: 3, used: 0, remaining: 3 },
+    };
+    expect(await getCampaignCreation(STRANGER, NOBODY)).toEqual(offer);
+    await recordUserSignIn({ id: STRANGER, username: "sam" });
+    expect(await getCampaignCreation(STRANGER, NOBODY)).toEqual(offer);
+    expect(await canCreateCampaigns(STRANGER)).toBe(true);
+  });
+
+  it("refuses someone who never signed in without a trial or with billing off", async () => {
+    delete process.env.DM_TRIAL_SESSIONS;
+    expect(await getCampaignCreation(STRANGER, NOBODY)).toMatchObject({
+      allowed: false,
+      billingEnabled: true,
+      trial: { limit: 0 },
+    });
+    process.env.DM_TRIAL_SESSIONS = "3";
+    delete process.env.PADDLE_PRICE_ID;
+    expect(await getCampaignCreation(STRANGER, NOBODY)).toMatchObject({
+      allowed: false,
+      billingEnabled: false,
+      trial: { limit: 0, remaining: 0 },
+    });
+  });
+
+  it("counts a listed admin who has yet to sign in, with or without a row", async () => {
+    delete process.env.PADDLE_PRICE_ID;
+    const allowed = { allowed: true, hasDmAccess: true };
+    expect(await getCampaignCreation(STRANGER, LISTED)).toMatchObject(allowed);
+    // /add-player makes the row before any sign-in.
+    await db.insert(users).values({ id: STRANGER, username: "sam" });
+    expect(await getCampaignCreation(STRANGER, LISTED)).toMatchObject(allowed);
+    // The list applies at sign-in only: signed in and not an admin is refused.
+    await recordUserSignIn({ id: STRANGER, username: "sam" });
+    expect(await getCampaignCreation(STRANGER, LISTED)).toMatchObject({ allowed: false });
+    await recordUserSignIn({ id: STRANGER, username: "sam" }, { isAdmin: true });
+    expect(await getCampaignCreation(STRANGER, NOBODY)).toMatchObject(allowed);
+  });
+
+  it("follows the trial, then a subscription, credit or free access", async () => {
+    await addSession("done");
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject({
+      allowed: true,
+      hasDmAccess: false,
+      trial: { used: 1, remaining: 2 },
+    });
+    await addSession("done");
+    await addSession("done");
+    const refused = { allowed: false, hasDmAccess: false, trial: { limit: 3, remaining: 0 } };
+    const allowed = { allowed: true, hasDmAccess: true };
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(refused);
+
+    await setBillingCustomer(DM, "cus_1");
+    await applySubscriptionSnapshot("cus_1", snapshot({}));
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(allowed);
+    await applySubscriptionSnapshot("cus_1", snapshot({ status: "canceled" }));
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(refused);
+
+    await grantDmCredit({
+      userId: DM,
+      actorUserId: PLAYER,
+      months: 1,
+      source: "sponsor",
+      campaignId,
+      checkoutId: "chk_1",
+    });
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(allowed);
+    await revokeDmCredit(DM, ADMIN);
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(refused);
+
+    await setDmFreeAccess(DM, ADMIN, true);
+    expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(allowed);
   });
 });
 

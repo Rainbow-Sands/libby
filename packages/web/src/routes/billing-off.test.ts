@@ -37,6 +37,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
         billingCustomerId: null,
         billingSubscriptionId: null,
         hasDmAccess: account.hasDmAccess,
+        lastSeenAt: new Date(),
         dmCampaignCount: 0,
         // Billing off: dmTrialSessions() is 0 whatever DM_TRIAL_SESSIONS says.
         trial: { limit: 0, used: 0, remaining: 0 },

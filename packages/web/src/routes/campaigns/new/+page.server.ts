@@ -1,5 +1,5 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { canCreateCampaigns, createCampaign, getDmAccount } from "@rainbot/db";
+import { canCreateCampaigns, createCampaign, getDmAccount, mayCreateCampaigns } from "@rainbot/db";
 import { cleanName } from "$lib/server/campaign-access";
 import { loginHref } from "$lib/login";
 import { billing } from "$lib/server/billing";
@@ -17,7 +17,7 @@ export const load: PageServerLoad = async ({ locals, url, request }) => {
   // how to get them. After a refused submit this runs again for the POST; the
   // form stays, so nothing typed is lost.
   const account = await getDmAccount(locals.user.id);
-  if (!account || (!account.hasDmAccess && account.trial.remaining === 0)) {
+  if (!account || !mayCreateCampaigns(account)) {
     if (!billing) throw error(403, NOT_ALLOWED_FREE);
     if (request.method === "POST") return { trial: null };
     throw redirect(303, "/run-a-game?from=new-campaign");

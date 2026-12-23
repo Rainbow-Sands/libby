@@ -372,7 +372,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   subscription mirroring and webhook dedupe, and admin/sponsor grants (see
   the data model notes).
 - `admin-ids.ts` — parses `ADMIN_DISCORD_IDS`, the Discord users the web app
-  makes admins at sign-in.
+  makes admins at sign-in (the bot reads it for `/link-campaign`).
 - `admin-roles.ts` — site admin grants at sign-in and removals from the
   Members page, recorded in `admin_role_changes`, and their listing.
 - `secrets.ts` — AES-256-GCM encryption of provider API keys with
@@ -618,7 +618,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   failed, plus `dm_trial_sessions_deleted`, which `deleteSession` bumps so a
   deleted session keeps its slot). `getCampaignDmState` (`billing.ts`) says whether a campaign can
   start sessions and, if not, why it is paused; `/start`, uploads and Ask
-  Libby check it. The subscription columns only mirror the billing provider
+  Libby check it. `mayCreateCampaigns` is the one rule for opening a campaign;
+  `getCampaignCreation` answers it for any Discord user, signed in or not. The subscription columns only mirror the billing provider
   (written by `applySubscriptionSnapshot`, newest fetch wins); admin grants
   and sponsored months go through `dm-access.ts`, which writes the
   `dm_access_grants` audit trail. Credit stacks from the later of now,

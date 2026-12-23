@@ -131,7 +131,6 @@ export {
 } from "./admin-roles.ts";
 export { canManageCampaign } from "./campaign-roles.ts";
 export {
-  canCreateCampaigns,
   dmBillingEnabled,
   dmTrialSessions,
   hasDmAccess,
@@ -151,11 +150,15 @@ export {
 } from "./dm-access.ts";
 export {
   applySubscriptionSnapshot,
+  canCreateCampaigns,
   claimBillingEvent,
+  getCampaignCreation,
   getCampaignDmState,
   getDmAccount,
   markBillingEventProcessed,
+  mayCreateCampaigns,
   setBillingCustomer,
+  type CampaignCreation,
   type CampaignDmState,
   type DmAccount,
   type SubscriptionSnapshot,

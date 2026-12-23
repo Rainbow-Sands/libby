@@ -1,4 +1,4 @@
-import { aiRequestTimeoutSeconds } from "@rainbot/db";
+import { aiRequestTimeoutSeconds, parseAdminDiscordIds } from "@rainbot/db";
 import { emptyChannelGraceMs } from "./voice-channel-watch.ts";
 
 function get(name: string): string {
@@ -10,6 +10,9 @@ function get(name: string): string {
 export const DISCORD_TOKEN = get("DISCORD_TOKEN");
 export const DISCORD_APPLICATION_ID = get("DISCORD_APPLICATION_ID");
 export const WEB_URL = get("WEB_URL");
+// Optional: the web app makes these people admins when they sign in, so
+// /link-campaign can tell one who hasn't yet that they may create a campaign.
+export const ADMIN_DISCORD_IDS = parseAdminDiscordIds(process.env.ADMIN_DISCORD_IDS);
 export const S3_BUCKET_AUDIO = get("S3_BUCKET_AUDIO");
 export const S3_REGION = get("S3_REGION");
 // Optional: how long an empty voice channel waits before the session ends.
