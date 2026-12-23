@@ -6,6 +6,7 @@ import {
   failProcessingRun,
   getClosedSessionDirs,
   getRecoverableSessionsForGuild,
+  getSessionPeople,
   isDatabaseUnreachable,
   settleNoSpeechNotice,
   type RecoverableSession,
@@ -27,6 +28,7 @@ import {
   endRecovery,
   firstTryDone,
   keepTrying,
+  lastShownIn,
   noteClosed,
   rememberStops,
 } from "./pending-recovery.ts";
@@ -257,8 +259,15 @@ async function recoverSession(
     return;
   }
 
-  const { lastHeartbeatAt } = session;
-  if (lastHeartbeatAt && Date.now() - lastHeartbeatAt.getTime() >= MAX_AWAY_MS) {
+  // A clip is a sign of life too: while the database is away no beat arrives,
+  // and those on disk were registered above.
+  const { lastClipAt } = await getSessionPeople(session.id);
+  const awaySince = Math.max(
+    session.startedAt.getTime(),
+    session.lastHeartbeatAt?.getTime() ?? 0,
+    lastClipAt?.getTime() ?? 0,
+  );
+  if (Date.now() - awaySince >= MAX_AWAY_MS) {
     console.log(`[recovery] ending session ${session.id}: it was away for too long`);
     await close();
     await explainEnd(bot, guild.id, session, state);
@@ -396,7 +405,10 @@ function registerUnfinished(
 async function listLeftSessions(guildId: string): Promise<RecoverableSession[]> {
   const sessions = await getRecoverableSessionsForGuild(guildId);
   const live = new Set(getActiveSessions().map(({ sessionId }) => sessionId));
-  return sessions.filter(({ id }) => !wasStartedHere(id) && !live.has(id));
+  const channelId = lastShownIn(guildId);
+  return sessions
+    .filter(({ id }) => !wasStartedHere(id) && !live.has(id))
+    .map((session) => (channelId ? { ...session, channelId } : session));
 }
 
 async function failUnrecovered(session: RecoverableSession, error: unknown): Promise<void> {
@@ -578,7 +590,8 @@ export async function recoverSessions(
   };
 
   // Each guild has its turn once: after that, this process knows its sessions.
-  const available = [...bot.guilds.cache.values()].filter((guild) => guild.available);
+  const guilds = [...bot.guilds.cache.values()];
+  const available = guilds.filter((guild) => guild.available);
   const recovered = new Set(available.map(({ id }) => id));
   const recoverLate = (guild: Guild) => {
     if (recovered.has(guild.id) || !guild.available) return;
@@ -591,7 +604,8 @@ export async function recoverSessions(
   bot.on(Events.GuildCreate, recoverLate);
 
   // Commands already work, so a /stop from here on is remembered.
-  beginRecovery(bot, available);
+  // Also in a server that Discord can't tell about yet.
+  beginRecovery(bot, guilds);
   for (const guild of available) retries.push(...(await recoverGuild(guild)));
 
   return { retries: Promise.all(retries).then(() => undefined) };

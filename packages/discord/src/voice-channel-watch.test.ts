@@ -353,11 +353,12 @@ describe("watchVoiceChannel while the gateway is down", () => {
 
   it("follows a move that happened meanwhile", () => {
     const guild = fakeGuild("guild-1", { "channel-1": [], "channel-2": [BOT_ID, "bob"] });
-    const { client, watch, onGraceStart } = setup(GRACE_MS, guild);
+    const { client, watch, onGraceStart, onMoved } = setup(GRACE_MS, guild);
     guild.voiceStates.cache.set(BOT_ID, { channelId: "channel-2" });
 
     client.emit(Events.GuildAvailable, guild);
     expect(watch.channelId).toBe("channel-2");
+    expect(onMoved).toHaveBeenCalledExactlyOnceWith("channel-2");
     expect(onGraceStart).not.toHaveBeenCalled();
   });
 });

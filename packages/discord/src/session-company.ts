@@ -89,7 +89,11 @@ export function trackSessionCompany(
       meet();
       // Those who came meanwhile may stay without another voice state from anyone.
       clearTimeout(doubtTimer);
-      doubtTimer = setTimeout(meet, ms);
+      doubtTimer = setTimeout(() => {
+        // The clock may still be a little short of it.
+        doubtUntil = 0;
+        meet();
+      }, ms);
     },
     stop: () => {
       clearTimeout(doubtTimer);

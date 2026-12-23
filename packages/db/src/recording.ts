@@ -9,6 +9,7 @@ import {
   type SessionSource,
 } from "./domain.ts";
 import {
+  campaignMembers,
   deletedSessions,
   handledSessionProblems,
   processingRuns,
@@ -713,6 +714,40 @@ export async function isRecordingOpen(sessionId: string, runId: string): Promise
     )
     .limit(1);
   return row !== undefined;
+}
+
+export interface SessionPeople {
+  // Discord user ids.
+  userIds: string[];
+  // When the newest clip was recorded, null without any.
+  lastClipAt: Date | null;
+}
+
+// Who belongs to a recording, for a bot that lost its memory in a restart:
+// everyone it heard, and the campaign's DM and players, who may have been there
+// without a word.
+export async function getSessionPeople(sessionId: string): Promise<SessionPeople> {
+  const [speakers, members] = await Promise.all([
+    db
+      .select({
+        userId: sessionSegments.userId,
+        // ISO strings in UTC, so the greatest is the latest.
+        lastClipAt: sql<string>`max(greatest(${sessionSegments.recordedAt}, ${sessionSegments.endedAt}))`,
+      })
+      .from(sessionSegments)
+      .where(eq(sessionSegments.sessionId, sessionId))
+      .groupBy(sessionSegments.userId),
+    db
+      .select({ userId: campaignMembers.userId })
+      .from(campaignMembers)
+      .innerJoin(sessions, eq(sessions.campaignId, campaignMembers.campaignId))
+      .where(eq(sessions.id, sessionId)),
+  ]);
+  const last = speakers.map((speaker) => Date.parse(speaker.lastClipAt));
+  return {
+    userIds: [...new Set([...speakers, ...members].map(({ userId }) => userId))],
+    lastClipAt: last.length > 0 ? new Date(Math.max(...last)) : null,
+  };
 }
 
 export async function beginClosingSession(sessionId: string, runId: string): Promise<void> {

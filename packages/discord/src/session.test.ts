@@ -68,6 +68,7 @@ const voice = vi.hoisted(() => ({
     options: {
       onEmpty: () => void;
       onGraceStart?: (graceMs: number) => void;
+      onMoved?: (channelId: string) => void;
       onGraceCancel?: () => void;
       graceMs?: number;
     };
@@ -78,6 +79,8 @@ const voice = vi.hoisted(() => ({
   // Every try to start an encoder, and whether they fail.
   spawns: 0,
   cannotSpawn: false,
+  // Whether nobody is in the channel when the bot joins.
+  emptyAtFirst: false,
 }));
 
 // Clip files are deleted synchronously, so a test sees the deletion as soon
@@ -162,7 +165,9 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
       options,
       channelId,
       stop: vi.fn(() => events.push("stopped watching")),
-      checkNow: vi.fn(),
+      checkNow: vi.fn(() => {
+        if (voice.emptyAtFirst) options.onGraceStart!(120_000);
+      }),
     };
     voice.watches.push(watch);
     return watch;
@@ -309,6 +314,7 @@ beforeEach(() => {
   voice.encoders.length = 0;
   voice.spawns = 0;
   voice.cannotSpawn = false;
+  voice.emptyAtFirst = false;
   FakeOpusDecoder.created = 0;
   sessionDir = mkdtempSync(path.join(tmpdir(), "libby-session-test-"));
 
@@ -1605,6 +1611,27 @@ describe("ending a session", () => {
       "Everyone left the voice channel, so Libby will stop recording in 2 minutes unless someone rejoins.",
       "Someone's back, so Libby is still recording.",
     ]);
+  });
+
+  it("says nothing of an empty channel that a restart found, until someone has been there", async () => {
+    voice.emptyAtFirst = true;
+    const { watch } = attach(0, true);
+    // The gateway was away when the time ran out, and it starts again.
+    watch.options.onGraceStart!(120_000);
+    await settle();
+    expect(sent).toEqual([]);
+    watch.options.onGraceCancel!();
+    watch.options.onGraceStart!(120_000);
+    await settle();
+    expect(sent.at(-1)).toMatch("Everyone left the voice channel");
+  });
+
+  it("saves the channel it is moved to at once", async () => {
+    const { watch } = attach();
+    await settle();
+    db.recordRecordingHeartbeat.mockClear();
+    watch.options.onMoved!("voice-2");
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledExactlyOnceWith(SESSION, RUN, "voice-2");
   });
 
   it("does not say it is still recording when someone returns while it is away", async () => {

@@ -107,6 +107,12 @@ export const fakeDb = {
   waitsForMissingClips: () => answer(false),
   settleFailureNotice: () => answer(undefined),
   settleNoSpeechNotice: () => answer(undefined),
+  // Whoever has a clip, and no campaign members.
+  getSessionPeople: () =>
+    answer({
+      userIds: [...new Set([...database.rows.values()].map((row) => row.userId))],
+      lastClipAt: null,
+    }),
   isRecordingOpen: () => answer(database.status === "recording"),
   getProcessingRun: async () => null,
   getCampaignMeta: async () => null,

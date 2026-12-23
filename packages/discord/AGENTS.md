@@ -376,10 +376,13 @@ being ended is waited for as well (`getEndings`).
 On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. It rejoins the channel the bot was last in (a move is saved
-with a heartbeat), also when it is empty: the normal grace period then applies.
-A session whose last heartbeat is six hours old is ended instead. A guild that is
-unavailable at startup, or listed only later, has its turn on
-`GuildAvailable`/`GuildCreate`; every guild has one turn per process.
+with a heartbeat; one Discord still shows her in goes before it), also when it is
+empty: the normal grace period then applies, and the channel is only told of it
+once somebody has been there again.
+A session whose last heartbeat and last clip are both six hours old is ended
+instead. A guild that is unavailable at startup, or listed only later, has its turn on
+`GuildAvailable`/`GuildCreate`; every guild has one turn per process. A `/stop`
+in an unavailable guild is remembered until then.
 Recovery never throws: a session whose
 recovery fails is retried in the background every 30 seconds for about 13
 minutes, then its run is marked failed (`failProcessingRun`) so the next startup doesn't

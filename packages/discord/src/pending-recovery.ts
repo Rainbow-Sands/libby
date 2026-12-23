@@ -19,6 +19,9 @@ interface PendingRecovery {
   removedFromVoice: boolean;
   // Whether a leave may be Discord's own doing.
   place: OldVoicePlace;
+  // The voice channel Discord showed her in last. Someone may have moved her
+  // there while the database could not be told.
+  shownIn: string | null;
   // What recovery has yet to get done here, and will try again.
   tasks: Set<PendingTask>;
   // What recovery closed here since the restart, instead of resuming it.
@@ -42,16 +45,24 @@ const pending = new Map<string, PendingRecovery>();
 
 // Remembers what people ask of Libby in these servers, by default every one she
 // is in, until endRecovery is called for each. since is when Discord first said
-// who is in voice there.
+// who is in voice there. Called again for a server Discord only now tells about,
+// it keeps what was asked before.
 export function beginRecovery(
   client: Client,
   guilds: Iterable<Guild> = client.guilds.cache.values(),
   since = client.readyTimestamp ?? Date.now(),
 ): void {
   for (const guild of guilds) {
-    const place = new OldVoicePlace();
-    if (isShownInVoice(client, guild)) place.outlivedSession(since);
+    const shownIn = voiceChannelOf(client, guild);
+    const place = pending.get(guild.id)?.place ?? new OldVoicePlace();
+    if (shownIn) place.outlivedSession(since);
+    const known = pending.get(guild.id);
+    if (known) {
+      known.shownIn = shownIn;
+      continue;
+    }
     pending.set(guild.id, {
+      shownIn,
       stopRequests: [],
       removedFromVoice: false,
       place,
@@ -68,6 +79,7 @@ function watchVoice(client: Client): () => void {
     const recovery = state.id === client.user?.id && pending.get(state.guild.id);
     if (!recovery) return;
     if (state.channelId) {
+      recovery.shownIn = state.channelId;
       // Muting or moving her leaves the place the old one.
       if (!old.channelId || old.sessionId !== state.sessionId) recovery.place.renewed();
     } else if (!recovery.place.mayBeDropped()) {
@@ -78,7 +90,7 @@ function watchVoice(client: Client): () => void {
   // Another new gateway session, while recovery is still waiting.
   const onNewSession = (shardId: number) => {
     for (const guild of client.guilds.cache.values()) {
-      if (guild.shardId !== shardId || !isShownInVoice(client, guild)) continue;
+      if (guild.shardId !== shardId || !voiceChannelOf(client, guild)) continue;
       pending.get(guild.id)?.place.outlivedSession();
     }
   };
@@ -90,8 +102,13 @@ function watchVoice(client: Client): () => void {
   };
 }
 
-function isShownInVoice(client: Client, guild: Guild): boolean {
-  return Boolean(client.user && guild.voiceStates.cache.get(client.user.id)?.channelId);
+function voiceChannelOf(client: Client, guild: Guild): string | null {
+  return (client.user && guild.voiceStates.cache.get(client.user.id)?.channelId) || null;
+}
+
+// The voice channel Libby was in when she restarted, as far as Discord knew.
+export function lastShownIn(guildId: string): string | null {
+  return pending.get(guildId)?.shownIn ?? null;
 }
 
 let stopWatching: (() => void) | null = null;

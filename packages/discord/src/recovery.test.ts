@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
   getProcessingRun: vi.fn(),
   getDeletedSessionIds: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(),
+  getSessionPeople: vi.fn(),
   getStoppedSessionWait: vi.fn(),
   settleNoSpeechNotice: vi.fn(),
 }));
@@ -199,6 +200,7 @@ beforeEach(() => {
   });
   db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: true, canAccess: true });
   db.getDeletedSessionIds.mockResolvedValue([]);
+  db.getSessionPeople.mockResolvedValue({ userIds: ["user-1"], lastClipAt: null });
   notice.closeRecordingNotice.mockResolvedValue(true);
   stopOutcome.readStopOutcome.mockResolvedValue("unsaved");
 });
@@ -627,14 +629,36 @@ describe("recoverSessions", () => {
   it.each([
     ["into an empty channel, where the normal grace period applies", [], new Date()],
     ["just under six hours after the last beat", undefined, hoursAgo(5.99)],
-    ["a session that never beat", undefined, null],
+    ["a session that began lately and never beat", undefined, null],
   ])("resumes %s", async (_case, members, lastHeartbeatAt) => {
+    const startedAt = lastHeartbeatAt ? hoursAgo(20) : hoursAgo(1);
     db.getRecoverableSessionsForGuild.mockResolvedValue([
-      { ...recoverable("s1", "recording"), lastHeartbeatAt },
+      { ...recoverable("s1", "recording"), startedAt, lastHeartbeatAt },
     ]);
     await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1", members)]));
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+  });
+
+  it("resumes a session that recorded all along while the database heard no beat", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { ...recoverable("s1", "recording"), lastHeartbeatAt: hoursAgo(6.2) },
+    ]);
+    db.getSessionPeople.mockResolvedValue({ userIds: ["user-1"], lastClipAt: hoursAgo(0.03) });
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("goes back to the channel Discord shows her in, if she was moved unsaved", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    const channels = [voiceChannel("channel-s1"), voiceChannel("channel-moved")];
+    const client = fakeBot(["guild-1"], channels);
+    client.guilds.cache
+      .get("guild-1")!
+      .voiceStates.cache.set("libby", { channelId: "channel-moved" } as never);
+    await recoverSessions(client);
+    const [, joined, , channelId] = session.attachRecordingSession.mock.calls[0]!;
+    expect([joined.id, channelId]).toEqual(["channel-moved", "channel-moved"]);
   });
 
   it("lets a session that registered itself before failing to attach end itself", async () => {
@@ -1203,6 +1227,14 @@ describe("telling people that a restart ended their recording", () => {
     ]);
   });
 
+  it("says so when the bot was away for six hours", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { ...recoverable("s1", "recording"), lastHeartbeatAt: hoursAgo(6) },
+    ]);
+    await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    expect(posted()).toEqual([NOT_RESUMED]);
+  });
+
   it("says nothing when nobody is there, or it had been stopped before", async () => {
     db.getRecoverableSessionsForGuild.mockResolvedValue([
       recoverable("s1", "closing"),
@@ -1239,6 +1271,30 @@ describe("a guild that Discord can't tell about at startup", () => {
     emit(client, "guildAvailable", guild);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(db.getRecoverableSessionsForGuild).toHaveBeenCalledTimes(asked);
+  });
+
+  it("isn't resumed after a /stop from before it was available", async () => {
+    const client = fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+    const guild = Object.assign(client.guilds.cache.get("guild-1")!, { available: false });
+    await recoverSessions(client);
+    expect(requestStop("guild-1", "dm-1")).toBe(true);
+
+    Object.assign(guild, { available: true });
+    showInVoice(client);
+    emit(client, "guildAvailable", guild);
+    await vi.waitFor(() => expect(worker.finishSessionShutdown).toHaveBeenCalledOnce());
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("takes Discord dropping her old place there for no removal", async () => {
+    const client = fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+    const guild = Object.assign(client.guilds.cache.get("guild-1")!, { available: false });
+    await recoverSessions(client);
+    Object.assign(guild, { available: true });
+    showInVoice(client);
+    emit(client, "guildAvailable", guild);
+    leave(client);
+    await vi.waitFor(() => expect(session.attachRecordingSession).toHaveBeenCalledOnce());
   });
 
   it("is recovered when it is listed only later, unless someone removed her by then", async () => {

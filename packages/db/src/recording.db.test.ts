@@ -12,6 +12,7 @@ import {
   getRecoverableSessionsForGuild,
   createRecordingSession,
   hasOpenRecordingForGuild,
+  getSessionPeople,
   isRecordingOpen,
   RecordingAlreadyOpenError,
   markSegmentAudioFailed,
@@ -46,6 +47,7 @@ import {
 } from "./transcription.ts";
 import { listOrphanedObjects } from "./orphaned-objects.ts";
 import { deleteSession } from "./session-deletion.ts";
+import { campaignMembers, users } from "./schema.ts";
 
 async function orphans() {
   return (await listOrphanedObjects()).map(({ kind, bucket, objectKey }) => ({
@@ -735,6 +737,28 @@ describe("closing a session", () => {
 });
 
 describe("recovery after a crash", () => {
+  it("knows a session's people: everyone heard, and the campaign's members", async () => {
+    const recording = await startRecording();
+    expect(await getSessionPeople(recording.sessionId)).toEqual({ userIds: [], lastClipAt: null });
+
+    await db.insert(users).values([
+      { id: "quiet-player", username: "quiet" },
+      { id: "elsewhere", username: "elsewhere" },
+    ]);
+    await db.insert(campaignMembers).values([
+      { campaignId: recording.campaignId, userId: "quiet-player" },
+      { campaignId: await createCampaign(), userId: "elsewhere" },
+    ]);
+    const { sessionId, runId } = recording;
+    await registerRecordingSegment(sessionId, runId, { ...clipRef("late", 7), userId: "guest" });
+    await registerRecordingSegment(sessionId, runId, clipRef("early", 2));
+    await registerRecordingSegment(sessionId, runId, clipRef("again", 3));
+
+    const people = await getSessionPeople(sessionId);
+    expect(people.userIds.toSorted()).toEqual(["guest", "quiet-player", "user-1"]);
+    expect(people.lastClipAt).toEqual(new Date(clipRef("late", 7).timestamp));
+  });
+
   it("finds the guild's recording and closing sessions with their clips", async () => {
     const recording = await startRecording({ guildId: "guild-1" });
     await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("open"));

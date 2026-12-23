@@ -121,6 +121,16 @@ describe("trackSessionCompany", () => {
       expect(company.knows("bob")).toBe(true);
     });
 
+    // Node's timers and Date don't run on the same clock.
+    it("admits whoever is there though the timer fires a moment early", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["bob"]);
+      vi.setSystemTime(Date.now() - 1);
+      vi.advanceTimersByTime(1_000);
+      expect(company.knows("bob")).toBe(true);
+    });
+
     it("admits nobody by the time once stopped", () => {
       const { company, set } = setup({ "voice-1": ["alice"] });
       company.doubt(1_000);
