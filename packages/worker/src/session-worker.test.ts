@@ -376,6 +376,7 @@ describe("the recap link notification", () => {
     campaignId: "campaign-1",
     kind: "recording",
     status: "done",
+    recap: "They found the vault.",
     notificationChannelId: "channel-1",
     notificationStatus: "pending",
     waitingFor: null,

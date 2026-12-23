@@ -1,0 +1,157 @@
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+import {
+  getSegmentAudioStatuses,
+  getSessionProgress,
+  settleFailureNotice,
+  settleNoSpeechNotice,
+  waitsForMissingClips,
+} from "@rainbot/db";
+
+import { readStopped, RECAP_ON_ITS_WAY, type StoppedRecap } from "./commands/dm-access.ts";
+
+// What became of a session once its recording stopped, as far as the people at
+// the table care.
+// - recap: all its audio is saved and it is being written up.
+// - recap-incomplete: the same, but some clips are not saved yet.
+// - unsaved: no clip is saved yet. It is written up once they are.
+// - failed: it failed for another reason.
+// - silent: nobody was recorded, for certain.
+// - finished: it is done already, so the recap link says the rest.
+// - unclosed: the database could not be told that it ended.
+// - unknown: the answer could not be read.
+export type StopOutcome =
+  | "recap"
+  | "recap-incomplete"
+  | "unsaved"
+  | "failed"
+  | "silent"
+  | "finished"
+  | "unclosed"
+  | "unknown";
+
+export const SAVING_NOTE = "Libby is saving the audio.";
+
+const NOTES: Record<Exclude<StopOutcome, "recap" | "recap-incomplete">, string | null> = {
+  unsaved:
+    "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap has to wait until it's saved.",
+  failed: "Libby couldn't transcribe this session and is looking into it.",
+  silent: "Libby didn't hear anyone speak, so there won't be a recap.",
+  finished: null,
+  unclosed: "Libby couldn't save the session yet and is looking into it.",
+  unknown: null,
+};
+
+// What the recording notice and /stop's message say after "Recording stopped".
+export function stopNote(
+  outcome: StopOutcome,
+  recap: StoppedRecap = RECAP_ON_ITS_WAY,
+): string | null {
+  if (outcome === "recap") return recap.recapNote;
+  if (outcome === "recap-incomplete") return recap.incompleteNote;
+  return NOTES[outcome];
+}
+
+// The same once it is asked whether the recap waits for a subscription.
+// noTranscript is only given when that was asked. Never rejects.
+export async function readStopNote(
+  outcome: StopOutcome,
+  sessionId: string,
+): Promise<{ note: string | null; noTranscript?: boolean }> {
+  if (outcome !== "recap" && outcome !== "recap-incomplete") return { note: stopNote(outcome) };
+  const recap = await readStopped(sessionId);
+  return { note: stopNote(outcome, recap), noTranscript: recap.noTranscript };
+}
+
+// Why a clip whose speaker made no real sound was discarded.
+export const EMPTY_CLIP_REASON = "Audio clip did not contain meaningful data";
+
+export interface ReadOutcomeOptions {
+  // Whether this process saw the whole recording and lost none of it. What was
+  // said without a clip, or in one that was set aside, leaves no trace in the
+  // database, so without this nobody can say that no one spoke.
+  heardAll?: boolean;
+}
+
+// Nobody should wait long for the words of a message.
+const READ_TIMEOUT_MS = 5_000;
+
+// Read once the session's shutdown is over. Never rejects.
+export async function readStopOutcome(
+  sessionId: string,
+  sessionDir: string,
+  { heardAll = false }: ReadOutcomeOptions = {},
+): Promise<StopOutcome> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      read(sessionId, sessionDir, heardAll),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timed out")), READ_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error) {
+    console.error(`[session] could not read what became of ${sessionId}:`, error);
+    return "unknown";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function read(
+  sessionId: string,
+  sessionDir: string,
+  heardAll: boolean,
+): Promise<StopOutcome> {
+  const [progress, segments, files] = await Promise.all([
+    getSessionProgress(sessionId),
+    getSegmentAudioStatuses(sessionId),
+    clipFiles(sessionDir),
+  ]);
+  if (!progress) return "unknown";
+  if (progress.status === "recording" || progress.status === "closing") return "unclosed";
+
+  const statuses = new Map(segments.map((segment) => [segment.segmentId, segment.audioStatus]));
+  // A clip on disk that the database doesn't know is not saved either.
+  const unsaved = files.some((segmentId) => {
+    const status = statuses.get(segmentId);
+    return status !== "ready" && status !== "discarded";
+  });
+  const heard = segments.some((segment) => segment.audioStatus !== "discarded");
+  // Clips the database never heard of are saved later, but this session is
+  // written up without them, so neither "no recap" nor "a recap" is certain.
+  if (!heard) {
+    const silent = segments.every((segment) => segment.error === EMPTY_CLIP_REASON);
+    return !unsaved && heardAll && silent ? "silent" : "unknown";
+  }
+  if (progress.status === "done") return "finished";
+  if (progress.status === "failed") {
+    return unsaved && (await waitsForMissingClips(sessionId)) ? "unsaved" : "failed";
+  }
+  if (!segments.some((segment) => segment.audioStatus === "ready")) {
+    return unsaved ? "unsaved" : "unknown";
+  }
+  return unsaved ? "recap-incomplete" : "recap";
+}
+
+// Call once a message in the channel really says what became of the session:
+// the worker's own notice would then only repeat it. Never rejects.
+export async function outcomeTold(sessionId: string, outcome: StopOutcome): Promise<void> {
+  try {
+    if (outcome === "silent") await settleNoSpeechNotice(sessionId);
+    if (outcome === "failed") await settleFailureNotice(sessionId, "told");
+    if (outcome === "unsaved") await settleFailureNotice(sessionId, "waiting");
+  } catch (error) {
+    console.error(`[session] could not take back the notice of ${sessionId}:`, error);
+  }
+}
+
+async function clipFiles(sessionDir: string): Promise<string[]> {
+  try {
+    const files = await readdir(path.join(sessionDir, "clips"));
+    return files.map((file) => path.parse(file).name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}

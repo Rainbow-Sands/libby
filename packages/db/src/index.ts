@@ -242,6 +242,7 @@ export {
   getClosedSessionDirs,
   getSegmentAudioStatuses,
   getRecoverableSessionsForGuild,
+  getRecentlyStoppedRecordings,
   getRecordingNotice,
   setRecordingNoticeMessage,
   hasOpenRecordingForGuild,
@@ -281,6 +282,7 @@ export {
   listTranscribedSegments,
   startFailedTranscriptionRetry,
   startLateClipTranscription,
+  waitsForMissingClips,
   startTranscriptRegeneration,
   waitSegmentTranscription,
   type SegmentForTranscription,
@@ -670,3 +672,4 @@ export {
   type SpeakerAssignment,
 } from "./speaker-turns.ts";
 export { isDatabaseUnreachable } from "./connection-errors.ts";
+export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";

@@ -69,7 +69,8 @@ conventions.
   A regeneration, re-transcription or retry of a failed session carries the
   recording run's channel; when an earlier run's failure notice went out, its
   link says Libby finished the recap after all (either wording counts as
-  already posted).
+  already posted). A run that finished without a recap found no speech, and
+  its link says that instead.
 - `prompts.ts` / `text.ts` — shared prompts and response cleanup.
 - `summarization-inference.ts` — text and structured completions with a resolved model.
 - `ai/` — exported as `@rainbot/worker/ai` for the web app too: builds AI SDK

@@ -494,10 +494,18 @@ async function processCurrentStage(
 // Tells the /start channel how processing ended. A failure notice is tried
 // once. A recap link Discord could not take throws so pg-boss retries its job;
 // when the retries run out, the dead-letter handler marks it failed. A recap
-// link after an earlier run's failure notice says Libby got there after all.
+// link after an earlier run's failure notice says Libby got there after all. A
+// session in which nobody spoke finishes without a recap, and says that.
 async function notifyChannel(run: ProcessingRunData, result: "ready" | "failed"): Promise<void> {
   if (run.notificationStatus !== "pending" || !run.notificationChannelId) return;
-  const outcome = result === "ready" && run.failureNoticePosted ? "recovered" : result;
+  const outcome =
+    result === "failed"
+      ? "failed"
+      : !run.recap
+        ? "no-speech"
+        : run.failureNoticePosted
+          ? "recovered"
+          : "ready";
   const notification = {
     channelId: run.notificationChannelId,
     campaignId: run.campaignId,

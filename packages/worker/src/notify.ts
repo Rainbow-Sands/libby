@@ -32,7 +32,9 @@ export async function sessionLinkPosted(
   const contents = new Set(
     outcome === "failed"
       ? [sessionMessage(outcome, url)]
-      : [sessionMessage("ready", url), sessionMessage("recovered", url, input.title)],
+      : outcome === "no-speech"
+        ? [sessionMessage(outcome, url)]
+        : [sessionMessage("ready", url), sessionMessage("recovered", url, input.title)],
   );
   const response = await fetch(
     `${DISCORD_API}/channels/${encodeURIComponent(input.channelId)}/messages?limit=100`,

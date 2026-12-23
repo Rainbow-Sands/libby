@@ -690,7 +690,7 @@ export async function startTranscriptRegeneration(
       sessionId,
       kind: "retranscription",
       status: "transcribing",
-      ...laterRunNotification(sessionId),
+      ...(await laterRunNotification(tx, sessionId)),
     });
 
     // Every clip is written and enqueued in a few statements rather than two
@@ -820,12 +820,12 @@ export async function startFailedTranscriptionRetry(sessionId: string): Promise<
 const LATE_CLIPS_START_DAYS = 7;
 
 // Whether the session in scope as sessions failed only because its clips had
-// not reached storage, and they have now: its one run, the recording's, found
-// no clip to transcribe, and every clip with audio came in late. A clip whose
-// transcription failed needs an admin to look first. Any other run, whoever
-// started it and however it ended, rules the session out, so Libby starts at
-// most one by herself.
-function onlyMissedLateClips(): SQL {
+// not reached storage: its one run, the recording's, found no clip to
+// transcribe, and any clip with audio came in late. A clip whose transcription
+// failed needs an admin to look first. Any other run, whoever started it and
+// however it ended, rules the session out, so Libby starts at most one by
+// herself.
+function failedForMissingClips(): SQL {
   const seg = sessionSegments;
   const run = processingRuns;
   return sql`(${sessions.status} = 'failed' and ${sessions.activeRunId} is null
@@ -835,6 +835,26 @@ function onlyMissedLateClips(): SQL {
         and ${run.error} = ${NO_CLIP_MESSAGE}
     )
     and (select count(*) from ${run} where ${run.sessionId} = ${sessions.id}) = 1
+    and not exists (
+      select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
+        and ${seg.audioStatus} = 'ready' and ${seg.error} is distinct from ${LATE_CLIP_MESSAGE}
+    ))`;
+}
+
+// Whether the session will be transcribed by itself once its clips are saved
+// (startLateClipTranscription).
+export async function waitsForMissingClips(sessionId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), failedForMissingClips()));
+  return Boolean(row);
+}
+
+// failedForMissingClips, and the clips have come in since.
+function onlyMissedLateClips(): SQL {
+  const seg = sessionSegments;
+  return sql`(${failedForMissingClips()}
     and exists (
       select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
         and ${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE}
@@ -842,8 +862,7 @@ function onlyMissedLateClips(): SQL {
     )
     and not exists (
       select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
-        and (${seg.audioStatus} = 'recording'
-          or (${seg.audioStatus} = 'ready' and ${seg.error} is distinct from ${LATE_CLIP_MESSAGE}))
+        and ${seg.audioStatus} = 'recording'
     ))`;
 }
 
@@ -891,7 +910,7 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
       sessionId,
       kind: "retranscription",
       status: "transcribing",
-      ...laterRunNotification(sessionId),
+      ...(await laterRunNotification(tx, sessionId)),
     });
 
     await tx

@@ -136,7 +136,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   so refused objects never hold up newer ones.
 - `run-failure.ts` — `failRun`, the one way a run becomes `failed`; it also
   queues the run's single Discord failure notice when /start asked for one.
-  Only a recording run posts one; a later run that fails stays quiet.
+  Only a recording run posts one, a minute later, so the bot can take it back
+  (`settleFailureNotice`) after saying it in the message about the stop. A later
+  run that fails stays quiet, unless the channel was only told that the recap
+  waits for the audio: then the first one to fail posts the notice.
   The session becomes `failed` only if no run of it ever finished: a failed
   regeneration leaves a finished session `done` with its old results, and
   `getFailedRegeneration` tells admins about it on the session page.
@@ -148,7 +151,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `run-notification.ts` — gives a regeneration, re-transcription or retry run
   of a failed session the /start channel of its recording run, so a run that
   recovers the session posts its link. A done session's runs stay quiet, as
-  do runs started while a recap link or the failure notice is still queued.
+  do runs started while a recap link is still queued. A failure notice still
+  queued is taken back, and the new run speaks for both. Its delay
+  (`NOTICE_DELAY_SECONDS`) also holds the notice of a recording without a recap,
+  so the bot can say that nobody spoke (`settleNoSpeechNotice`).
 - `run-waiting.ts` — marks and clears a run's wait for the AI settings
   (`processing_runs.waiting_for`, also on `world_updates`); see the worker's
   AGENTS.md for when work waits instead of retrying. `waiting_since` is the
