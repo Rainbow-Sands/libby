@@ -76,7 +76,10 @@ export const stop = {
     let session = getActiveSession(interaction.guildId);
     // A session recovery still has to get to must not be resumed after this.
     const recovering = !session && requestStop(interaction.guildId, interaction.user.id);
-    if (!session && !recovering && !getUnfinishedShutdown(interaction.guildId)) {
+    // Taken now: it may finish while the reply is being deferred. Calling it
+    // after that still says how the session ended.
+    const unfinished = getUnfinishedShutdown(interaction.guildId);
+    if (!session && !recovering && !unfinished) {
       await interaction.reply(privately(NOTHING_RECORDING_REPLY));
       return;
     }
@@ -89,7 +92,7 @@ export const stop = {
     const answerable = await deferPrivately(interaction);
 
     // With a shutdown to retry as well, that is what the answer is about.
-    if (recovering && getUnfinishedShutdown(interaction.guildId)) {
+    if (recovering && unfinished) {
       void tryRecoveryNow(interaction.guildId);
     } else if (recovering) {
       const tried = await tryRecoveryNow(interaction.guildId);
@@ -105,8 +108,13 @@ export const stop = {
     if (!session) {
       // An earlier stop left voice but could not close the session; retry it.
       // Recording has already stopped, so this only saves what was recorded.
-      const retry = getUnfinishedShutdown(interaction.guildId);
-      if (!retry) return;
+      const retry = unfinished ?? getUnfinishedShutdown(interaction.guildId);
+      if (!retry) {
+        await tryReply("say nothing is recording", () =>
+          interaction.editReply(NOTHING_RECORDING_REPLY),
+        );
+        return;
+      }
       const retrying = retry(true);
       // Handled below; the reply in between must not leave it unhandled.
       retrying.catch(() => undefined);

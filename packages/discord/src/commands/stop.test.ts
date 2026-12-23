@@ -478,6 +478,31 @@ describe("/stop", () => {
     });
   });
 
+  it.each([
+    ["", false],
+    [", with recovery still trying", true],
+  ])("answers when the shutdown finishes while the reply is deferred%s", async (_case, trying) => {
+    recording.getActiveSession.mockReturnValue(null);
+    const retry = vi.fn(async () => ({ outcome: "recap", sessionId: "session-9" }));
+    recording.getUnfinishedShutdown.mockReturnValue(retry);
+    if (trying) beginRecovery(recoveringBot());
+    const interaction = fakeInteraction();
+    interaction.deferReply.mockImplementation(async () => {
+      recording.getUnfinishedShutdown.mockReturnValue(null);
+    });
+    try {
+      await stop.handler(interaction as unknown as StopInteraction);
+    } finally {
+      endRecovery("guild-1");
+    }
+
+    expect(retry).toHaveBeenCalledExactlyOnceWith(true);
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({
+      content:
+        "Libby has saved the previous recording. The recap will be posted here when it's ready.",
+    });
+  });
+
   it("is remembered while recovery may still resume a recording", async () => {
     recording.getActiveSession.mockReturnValue(null);
     beginRecovery(recoveringBot());
