@@ -1,12 +1,13 @@
-import {
-  InteractionContextType,
-  MessageFlags,
-  SlashCommandBuilder,
-  type CommandInteraction,
-} from "discord.js";
+import { InteractionContextType, SlashCommandBuilder, type CommandInteraction } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown, type ShutdownResult } from "../recording.ts";
 import { requestStop, tryRecoveryNow, type TriedRecovery } from "../pending-recovery.ts";
-import { announce, formatDuration, privately } from "./replies.ts";
+import {
+  announce,
+  answerIfPossible,
+  deferPrivately,
+  formatDuration,
+  privately,
+} from "./replies.ts";
 import {
   outcomeTold,
   readStopNote,
@@ -82,8 +83,10 @@ export const stop = {
 
     // Finalizing clips can take longer than Discord's 3-second window to reply.
     // The deferred reply is private, so whatever is refused or fails stays
-    // private; what happened to the recording is told publicly.
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    // private; what happened to the recording is told publicly. A /stop that
+    // can't be answered any more still stops: the notice then says that the
+    // recording ended.
+    const answerable = await deferPrivately(interaction);
 
     // With a shutdown to retry as well, that is what the answer is about.
     if (recovering && getUnfinishedShutdown(interaction.guildId)) {
@@ -134,7 +137,7 @@ export const stop = {
 
     const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
     if (!control.allowed) {
-      await interaction.editReply(control.reply);
+      await answerIfPossible(answerable, () => interaction.editReply(control.reply));
       return;
     }
     const duration = formatDuration(Date.now() - session.startedAt.getTime());
@@ -144,6 +147,13 @@ export const stop = {
     const ending = session.end();
     // Handled below; the message in between must not leave it unhandled.
     ending.catch(() => undefined);
+    if (!answerable) {
+      // The notice says how it went.
+      await ending.catch((error: unknown) =>
+        console.error(`[stop] could not end session in ${interaction.guildId}:`, error),
+      );
+      return;
+    }
     await Promise.race([session.leftVoice, ending.catch(() => undefined)]);
 
     // Saving can take minutes when storage is slow. The table hears at once

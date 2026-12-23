@@ -19,6 +19,7 @@ const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
 vi.mock("./recording-notice.ts", () => notice);
 
 const { outcomeTold, readStopNote, readStopOutcome, stopNote } = await import("./stop-outcome.ts");
+const { noteRemovedClips } = await import("./removed-clips.ts");
 const { finishStoppedNotices } = await import("./stop-report.ts");
 
 const client = {} as Client;
@@ -70,6 +71,12 @@ describe("readStopOutcome", () => {
   it("counts a clip the database doesn't know as not saved", async () => {
     await clipsOnDisk("clip-0", "stranger");
     expect(await readStopOutcome("s1", dir)).toBe("recap-incomplete");
+  });
+
+  it("doesn't count a stranger's clip that the disk won't delete", async () => {
+    await clipsOnDisk("clip-0", "stranger");
+    noteRemovedClips(dir, ["stranger"]);
+    expect(await readStopOutcome("s1", dir)).toBe("recap");
   });
 
   it("says the recap waits only when Libby will start it herself", async () => {

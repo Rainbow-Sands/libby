@@ -7,6 +7,7 @@ import {
 } from "@rainbot/db";
 import {
   busyClips,
+  finishRemovingClips,
   removeSavedClips,
   RetryPass,
   saveUnsavedClips,
@@ -14,6 +15,7 @@ import {
 } from "./clip-files.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { getActiveSessions, getUnfinishedShutdowns } from "./recording.ts";
+import { readRemovedClips } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 
 export const RETRY_INTERVAL_MS = 5 * 60_000;
@@ -99,6 +101,7 @@ async function retrySession(guildId: string, sessionId: string, pass: RetryPass)
   // Closed elsewhere (the failures page) while this process still holds it:
   // its own shutdown comes first.
   if (getActiveSessions().some((session) => session.sessionId === sessionId)) return;
+  await finishRemovingClips(sessionId, closed.sessionDir);
   await saveUnsavedClips(sessionId, null, closed.sessionDir, { skip: busyClips, pass });
   await removeSavedClips(sessionId, closed.sessionDir);
 }
@@ -112,7 +115,8 @@ async function transcribeLateSessions(signal?: AbortSignal): Promise<void> {
   try {
     for (const { id, sessionDir } of await getSessionsMissingOnlyLateClips()) {
       if (signal?.aborted) return;
-      if (await hasClipsLeft(sessionDir)) continue;
+      // Nor one with clips still to be removed: they may be stored already.
+      if (readRemovedClips(sessionDir) || (await hasClipsLeft(sessionDir))) continue;
       const runId = await startLateClipTranscription(id);
       if (runId) console.log(`[clips] transcribing the late clips of session ${id} (run ${runId})`);
     }

@@ -12,6 +12,7 @@ import {
   markSegmentAudioFailed,
   markSegmentReady,
   registerRecordingSegment,
+  removeRecordedSegments,
 } from "./recording.ts";
 import {
   clipRef,
@@ -84,6 +85,27 @@ describe("startLateClipTranscription", () => {
     expect(await jobs(JOB_QUEUES.transcribeSegment)).toHaveLength(1);
     await transcribeClip(recording.sessionId, "late");
     expect((await run(runId!)).status).toBe("aggregating");
+  });
+
+  it("leaves out a stranger's clip, removed before or after it was saved", async () => {
+    const recording = await failedForStorage("own", "early", "late");
+    const { sessionId, runId } = recording;
+    await removeRecordedSegments(sessionId, ["early"], "a stranger");
+    for (const clip of ["own", "early", "late"]) await markSegmentReady(sessionId, runId, clip);
+    await removeRecordedSegments(sessionId, ["late"], "a stranger");
+
+    const started = await startLateClipTranscription(sessionId);
+
+    expect(started).toEqual(expect.any(String));
+    expect((await jobs(JOB_QUEUES.transcribeSegment)).map(({ data }) => data)).toEqual([
+      expect.objectContaining({ segmentId: "own" }),
+    ]);
+    for (const clip of ["early", "late"]) {
+      expect(await segment(sessionId, clip)).toMatchObject({
+        audioStatus: "discarded",
+        transcriptionStatus: null,
+      });
+    }
   });
 
   it("starts once, and not again after that run fails", async () => {

@@ -9,6 +9,7 @@ import {
   waitsForMissingClips,
 } from "@rainbot/db";
 
+import { readRemovedClips } from "./removed-clips.ts";
 import { readStopped, RECAP_ON_ITS_WAY, type StoppedRecap } from "./commands/dm-access.ts";
 
 // What became of a session once its recording stopped, as far as the people at
@@ -120,7 +121,10 @@ async function read(
 
   const statuses = new Map(segments.map((segment) => [segment.segmentId, segment.audioStatus]));
   // A clip on disk that the database doesn't know is not saved either.
+  // One of a stranger's that the disk won't delete is not the session's.
+  const removed = readRemovedClips(sessionDir) ?? [];
   const unsaved = files.some((segmentId) => {
+    if (removed.includes(segmentId)) return false;
     const status = statuses.get(segmentId);
     return status !== "ready" && status !== "discarded";
   });
