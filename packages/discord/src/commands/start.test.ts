@@ -3,7 +3,7 @@ import { MessageFlags, type Client } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
-  hasOpenRecordingForGuild: vi.fn(),
+  getRecoverableSessionsForGuild: vi.fn(async () => []),
   RecordingAlreadyOpenError: class extends Error {},
   getCampaignsForGuild: vi.fn(),
   getCampaignMeta: vi.fn(),
@@ -13,7 +13,12 @@ const db = vi.hoisted(() => ({
 }));
 const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));
 vi.mock("../clip-folder.ts", () => ({ nameRecordingsDisk: () => "disk-1" }));
-const failedStart = vi.hoisted(() => ({ closeFailedStart: vi.fn(), finishFailedStarts: vi.fn() }));
+const failedStart = vi.hoisted(() => ({
+  closeFailedStart: vi.fn(),
+  forgetFailedStart: vi.fn(),
+  noteFailedStart: vi.fn(),
+  retryFailedStarts: vi.fn(),
+}));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 
 vi.mock("@rainbot/db", async (importOriginal) => ({
@@ -90,10 +95,6 @@ beforeEach(() => {
   calls.length = 0;
   vi.clearAllMocks();
   session.attachRecordingSession.mockReset();
-  db.hasOpenRecordingForGuild.mockImplementation(async () => {
-    calls.push("hasOpenRecordingForGuild");
-    return false;
-  });
   db.getCampaignsForGuild.mockImplementation(async () => {
     calls.push("getCampaignsForGuild");
     return [{ id: "campaign-1", name: "Mirrorways" }];
@@ -122,8 +123,7 @@ describe("/start", () => {
 
     expect(calls[0]).toBe("deferReply");
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
-    expect(calls.slice(1, 5)).toEqual([
-      "hasOpenRecordingForGuild",
+    expect(calls.slice(1, 4)).toEqual([
       "getCampaignsForGuild",
       "getCampaignMeta",
       "startRecordingSession",
@@ -192,7 +192,7 @@ describe("/start", () => {
     } finally {
       endRecovery("guild-1");
     }
-    expect(calls.slice(0, 3)).toEqual(["deferReply", "recovered", "hasOpenRecordingForGuild"]);
+    expect(calls.slice(0, 3)).toEqual(["deferReply", "recovered", "getCampaignsForGuild"]);
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
   });
 
@@ -265,7 +265,7 @@ describe("/start", () => {
   it("tells the channel itself when only the answer can't be sent", async () => {
     vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
     session.attachRecordingSession.mockImplementation((...args: unknown[]) =>
-      setActiveSession("guild-1", { sessionId: args[4] } as never),
+      setActiveSession("guild-1", { sessionId: args[4], lastedMs: () => 0 } as never),
     );
     const interaction = fakeInteraction();
     interaction.editReply.mockRejectedValue(new Error("Discord is down"));

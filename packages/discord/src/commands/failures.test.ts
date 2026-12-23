@@ -18,7 +18,7 @@ const db = vi.hoisted(() => ({
   getCampaignsForGuild: vi.fn(),
   getCampaignDmState: vi.fn(),
   getUnlinkedCampaignsForDm: vi.fn(),
-  hasOpenRecordingForGuild: vi.fn(),
+  getRecoverableSessionsForGuild: vi.fn(async () => []),
   RecordingAlreadyOpenError: class extends Error {},
   linkCampaignToGuild: vi.fn(),
   setCampaignReminderChannel: vi.fn(),
@@ -27,7 +27,12 @@ const db = vi.hoisted(() => ({
 const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));
 vi.mock("../clip-folder.ts", () => ({ nameRecordingsDisk: () => "disk-1" }));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
-const failedStart = vi.hoisted(() => ({ closeFailedStart: vi.fn(), finishFailedStarts: vi.fn() }));
+const failedStart = vi.hoisted(() => ({
+  closeFailedStart: vi.fn(),
+  forgetFailedStart: vi.fn(),
+  noteFailedStart: vi.fn(),
+  retryFailedStarts: vi.fn(),
+}));
 
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...db,
@@ -46,6 +51,7 @@ const { reminder } = await import("./reminder.ts");
 const { linkCampaign } = await import("./link-campaign.ts");
 const { skipRecapper } = await import("./skip-recapper.ts");
 const { start } = await import("./start.ts");
+const { setActiveSession } = await import("../recording.ts");
 
 const CAMPAIGN = "3f2c1a7e-9b1d-4c3e-8f2a-1b2c3d4e5f60";
 const FALLBACK =
@@ -103,7 +109,6 @@ beforeEach(() => {
   db.getCampaignAccess.mockResolvedValue({ isMember: true });
   db.getCampaignRoleHolders.mockResolvedValue({ memberIds: ["dm-1"], adminIds: [] });
   db.getUnlinkedCampaignsForDm.mockResolvedValue([{ id: CAMPAIGN, name: "Curse of Strahd" }]);
-  db.hasOpenRecordingForGuild.mockResolvedValue(false);
   db.getCampaignsForGuild.mockResolvedValue([{ id: CAMPAIGN }]);
   // The DM is paid up; pauses and the trial are covered in start.test.ts.
   db.getCampaignDmState.mockResolvedValue({ canRun: true, onTrial: false });
@@ -191,7 +196,6 @@ describe("a failed database call before the reply", () => {
   });
 
   it.each([
-    ["checking for an open recording", () => db.hasOpenRecordingForGuild],
     ["loading the server's campaigns", () => db.getCampaignsForGuild],
     ["opening the session", () => worker.startRecordingSession],
   ])("/start fills in its deferred reply when %s fails", async (_step, query) => {
@@ -232,8 +236,8 @@ describe("/start when joining voice fails", () => {
 });
 
 describe("/start validation", () => {
-  it("refuses privately while a recording is open in the database", async () => {
-    db.hasOpenRecordingForGuild.mockResolvedValue(true);
+  it("refuses privately while Libby is recording", async () => {
+    setActiveSession("guild-1", { sessionId: "live" } as never);
     const interaction = fakeInteraction("start");
 
     await start.handler(interaction as never);
@@ -242,6 +246,7 @@ describe("/start validation", () => {
       "A recording has already started in this server. To record something else, use `/stop` first.",
     );
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    setActiveSession("guild-1", null);
   });
 
   it("refuses privately when the caller isn't in a voice channel", async () => {

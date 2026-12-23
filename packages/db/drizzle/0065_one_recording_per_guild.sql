@@ -1,0 +1,2 @@
+DROP INDEX "sessions_open_guild_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "sessions_recording_guild_unique" ON "sessions" USING btree ("guild_id") WHERE "sessions"."guild_id" is not null and "sessions"."status" = 'recording';

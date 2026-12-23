@@ -26,10 +26,14 @@ interface PendingRecovery {
   shownIn: string | null;
   // What recovery has yet to get done here, and will try again.
   tasks: Set<PendingTask>;
+  // Settles once Libby won't rejoin voice here any more. Recovery may still have
+  // sessions to close.
+  resumed: Promise<void>;
+  settleResumed: () => void;
   // What recovery closed here since the restart, instead of resuming it.
   closed: ClosedSession[];
-  // How many sessions it is closing now, which it no longer resumes.
-  closing: number;
+  // The sessions it is closing now, which it no longer resumes.
+  closing: Set<string>;
   // How many /stop commands wait for the try under way, to tell everyone how it
   // went.
   waitingStops: number;
@@ -68,7 +72,11 @@ export function beginRecovery(
       known.shownIn = shownIn;
       continue;
     }
+    let settleResumed!: () => void;
+    const resumed = new Promise<void>((resolve) => (settleResumed = resolve));
     pending.set(guild.id, {
+      resumed,
+      settleResumed,
       shownIn,
       stopRequests: [],
       removedFromVoice: false,
@@ -76,7 +84,7 @@ export function beginRecovery(
       // Recovery's first try, which ends with firstTryDone or endRecovery.
       tasks: new Set([newTask()]),
       closed: [],
-      closing: 0,
+      closing: new Set(),
       waitingStops: 0,
     });
   }
@@ -209,12 +217,21 @@ async function wokenBefore(task: PendingTask, due: number): Promise<boolean> {
 
 // Call it once recovery has decided to close a session instead of resuming it.
 // Returns what to call when that is over, whether it went well or not.
-export function noteClosing(guildId: string): () => void {
+export function noteClosing(guildId: string, sessionId: string): () => void {
   const recovery = pending.get(guildId);
-  if (recovery) recovery.closing++;
-  return () => {
-    if (recovery) recovery.closing--;
-  };
+  recovery?.closing.add(sessionId);
+  return () => void recovery?.closing.delete(sessionId);
+}
+
+// Every session here that was recording is recorded again, or closed.
+export function nothingToResume(guildId: string): void {
+  pending.get(guildId)?.settleResumed();
+}
+
+// For a new recording: tries at once to get back to an earlier one, which comes
+// first, but doesn't wait for sessions that are only being closed. Never rejects.
+export async function tryResumeNow(guildId: string): Promise<void> {
+  await Promise.race([tryRecoveryNow(guildId), pending.get(guildId)?.resumed]);
 }
 
 // Returns whether a /stop is waiting to tell everyone.
@@ -228,8 +245,8 @@ export interface TriedRecovery {
   // Whether nothing is left to try. It may still have been handed to
   // getUnfinishedShutdown, or have been resumed.
   settled: boolean;
-  // Whether it found a recording and is still busy ending it.
-  closing: boolean;
+  // The recordings it found and is still busy ending.
+  closing: readonly string[];
   closed: readonly ClosedSession[];
 }
 
@@ -281,7 +298,7 @@ export async function tryRecoveryNow(
   if (tellsAll) recovery.waitingStops--;
   return {
     settled: recovery.tasks.size === 0,
-    closing: recovery.closing > 0,
+    closing: [...recovery.closing],
     closed: recovery.closed,
   };
 }

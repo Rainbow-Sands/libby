@@ -11,6 +11,8 @@ root `AGENTS.md` for workspace-wide conventions.
 - `session.ts` — voice join, per-activation recording, workflow signalling.
 - `recording.ts` — in-memory `activeSessions` map (keyed by guildId).
 - `recovery.ts` — rejoin/resume running sessions after a restart.
+- `open-recording.ts` — opens the session of a `/start`, past earlier ones that
+  are still closing.
 - `failed-start.ts` — closes the session of a `/start` that failed.
 - `stop-outcome.ts` / `stop-report.ts` — what became of a stopped recording, and
   saying so in its notice.
@@ -276,21 +278,45 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   (about 15s, or up to 2 minutes when the database never answers: a call that
   hangs is given up on after 5s, or 15s for the last step, and still counts if
   it goes through later, however slow the database is). If they still fail, the
-  session's row stays `recording`/`closing`; `/start` stays refused until that
-  row is closed. A failed shutdown isn't cached: `unsaved-clips.ts` retries
+  session's row stays `recording`/`closing`. A failed shutdown isn't cached: `unsaved-clips.ts` retries
   every one still registered (`addUnfinishedShutdown`) every 5 minutes, and so
   does `/stop`, which tells the user when it still can't save. A retry only
   saves, it never joins voice. Startup recovery finishes what a restart cut
   short.
+- `/start` is refused only while Libby records in the server (`getActiveSession`,
+  and `sessions_recording_guild_unique`, which leaves out `closing` rows). An
+  earlier session finishes closing in the background, for as long as it takes, so
+  several sessions of a guild can be open at once: go by session id, never by
+  guild, for anything that isn't about the live one. A row still `recording` that
+  nothing records (its stop didn't reach the database, its `/start` failed, or
+  recovery can't get back to it) is moved to `closing` by the new `/start`
+  (`open-recording.ts`), and whoever was closing it carries on. Recovery then
+  doesn't rejoin voice for it (`getTakenOver`), and says that nothing records
+  if that `/start` failed after all. The old notice is closed at the takeover. A
+  session that beat since this process started, and lately, is another process's
+  and never taken over (`isRecordedElsewhere`). A `/start` whose database
+  connection went silent keeps the next one waiting for 5s, and never
+  attaches after that. With a slow database the next one waits longer, for 40 of
+  its answers, and none goes ahead of a `/start` that went ahead itself: people who
+  try again must not keep cutting off each other. What counts between `/start` and
+  `/stop` is which command was given first. A `/stop` given before a `/start` never ends
+  that recording, however long it waits (`wasStartedHere`), and its answers don't say
+  that nothing is recorded, or to run `/stop` again to retry. One given after it, by
+  someone who may stop it, keeps it from recording, also when it ends another recording
+  (`start-under-way.ts`): `StartUnderWay.check()` is asked in the same tick as
+  `attachRecordingSession`. `/start` writes `failed-start.json` before the insert and
+  removes it in that tick, so a restart in between never resumes the session. After a restart `/start` still
+  waits up to 30s for a session that may be resumed (`tryResumeNow`), but not for
+  ones only being closed, and recovery resumes before it closes.
 - When `/start` fails after it began to open the session, `closeFailedStart`
   closes that session by the ids `/start` made itself, since the insert may
   have been saved though its answer was lost. It registers with
   `addUnfinishedShutdown` like a failed shutdown, and the next `/start` in the
-  server tries it first. A session that isn't in the database is looked for
+  server tries it again, without waiting for it. A session that isn't in the database is looked for
   again for 20 minutes, as a commit can arrive late. A note in the session's
   directory (`failed-start.json`, naming the run) makes recovery end the
-  session instead of resuming it. Of two `/start`s at the same moment, the
-  database refuses one (`RecordingAlreadyOpenError`), which wrote nothing. Once
+  session instead of resuming it. Two `/start`s at the same moment have their turn
+  one after the other. Once
   Libby records, `/start` must not throw: people would be told it failed.
 - Nobody may be recorded without anyone being told (`start-notice.ts`). When
   `/start`'s public answer can't be posted, the notice goes to the channel

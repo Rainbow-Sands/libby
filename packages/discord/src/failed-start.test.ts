@@ -20,7 +20,7 @@ const reach = vi.hoisted(() => () => {
 const open = vi.hoisted(
   () => (guildId: string) =>
     [...database.rows.values()].some(
-      (row) => row.guildId === guildId && ["recording", "closing"].includes(row.status),
+      (row) => row.guildId === guildId && row.status === "recording",
     ),
 );
 
@@ -40,9 +40,11 @@ vi.mock("@rainbot/db", () => ({
     reach();
     database.settled.push(sessionId);
   },
-  hasOpenRecordingForGuild: async (guildId: string) => {
+  getRecoverableSessionsForGuild: async (guildId: string) => {
     reach();
-    return open(guildId);
+    return [...database.rows]
+      .filter(([, row]) => row.guildId === guildId && /recording|closing/.test(row.status))
+      .map(([runId, row]) => ({ id: row.sessionId, runId, status: row.status }));
   },
   getCampaignsForGuild: async () => [{ id: "campaign-1" }],
   setRecordingNoticeMessage: async () => {},
@@ -86,13 +88,20 @@ vi.mock("./commands/dm-access.ts", () => ({
 
 const { start } = await import("./commands/start.ts");
 const { stop } = await import("./commands/stop.ts");
-const { closeFailedStart, forgetFailedStart, forgetUnsavedStart, LATE_COMMIT_MS, startFailed } =
-  await import("./failed-start.ts");
+const {
+  closeFailedStart,
+  forgetFailedStart,
+  forgetUnsavedStart,
+  LATE_COMMIT_MS,
+  noteFailedStart,
+  startFailed,
+} = await import("./failed-start.ts");
 const {
   addUnfinishedShutdown,
   getActiveSession,
   getUnfinishedShutdown,
   getUnfinishedShutdowns,
+  noteStartedHere,
   removeUnfinishedShutdown,
   setActiveSession,
 } = await import("./recording.ts");
@@ -214,7 +223,7 @@ describe("a /start whose answer from the database is lost", () => {
     await pass();
     expect(statuses()).toEqual(["recording"]);
     expect(await runStop()).toBe(UNSURE);
-    await expect(runStart()).rejects.toThrow("could not be closed yet");
+    await expect(runStart()).rejects.toThrow("database down");
     const [[runId, row]] = [...database.rows];
     const dir = path.join(root, GUILD, row.sessionId);
     // For a restart meanwhile.
@@ -223,8 +232,9 @@ describe("a /start whose answer from the database is lost", () => {
     database.down = false;
     database.loseAnswer = false;
     await runStart();
-    expect(statuses()).toEqual(["transcribing", "recording"]);
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    await pass();
+    expect(statuses()).toEqual(["transcribing", "recording"]);
     expect(existsSync(dir)).toBe(false);
   });
 
@@ -333,9 +343,21 @@ describe("two /starts at the same moment", () => {
 
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
     expect(answers[1].editReply).toHaveBeenCalledExactlyOnceWith(ALREADY);
+    expect(worker.startRecordingSession).toHaveBeenCalledOnce();
+    expect(getUnfinishedShutdowns()).toEqual([]);
+    expect(statuses()).toEqual(["recording"]);
+  });
+});
+
+describe("two /starts at the same moment, the first of which fails", () => {
+  it("keeps their sessions apart", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    worker.startRecordingSession.mockRejectedValueOnce(new Error("bad row"));
+    const answers = await Promise.allSettled([runStart(), runStart()]);
+
+    expect(answers.map(({ status }) => status)).toEqual(["rejected", "fulfilled"]);
     const [[first], [second]] = worker.startRecordingSession.mock.calls;
     expect(first.id).not.toBe(second.id);
-    expect(getUnfinishedShutdowns()).toEqual([]);
     expect(statuses()).toEqual(["recording"]);
   });
 });
@@ -423,5 +445,28 @@ describe("closing a failed start", () => {
     database.rows.clear();
     await forgetUnsavedStart(sessionDir);
     expect(existsSync(sessionDir)).toBe(false);
+  });
+
+  it("stays on the disk while this process works on its session, whatever the clock says", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { sessionDir } = failed("started-here", "run-1");
+    noteStartedHere("started-here");
+    noteFailedStart({ ...failed("started-here", "run-1"), guildId: GUILD });
+    vi.setSystemTime(Date.now() + LATE_COMMIT_MS + 1_000);
+    await forgetUnsavedStart(sessionDir);
+    expect(startFailed(sessionDir, "run-1")).toBe(true);
+  });
+
+  it("isn't what a /stop is about when a recording waits to be saved, the latest of several", () => {
+    const [first, last] = ["1", "2"].map((sessionId) =>
+      Object.assign(async () => ({ outcome: "unknown" as const, sessionId }), { sessionId }),
+    );
+    const failedOne = Object.assign(async () => ({ outcome: "nothing-open" as const }), {
+      failedStart: true,
+      unsure: true,
+    });
+    for (const finish of [first!, last!, failedOne]) addUnfinishedShutdown(GUILD, finish);
+    expect(getUnfinishedShutdown(GUILD)).toBe(last);
+    for (const finish of [first!, last!, failedOne]) removeUnfinishedShutdown(GUILD, finish);
   });
 });

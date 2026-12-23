@@ -52,7 +52,21 @@ export function setActiveSession(guildId: string, session: RecordingSession | nu
     activeSessions.delete(guildId);
   } else {
     activeSessions.set(guildId, session);
+    recordedHere.add(session.sessionId);
   }
+}
+
+// Every session this process has recorded, also one it resumed, or beat for.
+const recordedHere = new Set<string>();
+
+// Recovery beats for a session before Libby is back in voice. No other process
+// must be thought to record it for that.
+export function noteBeatHere(sessionId: string): void {
+  recordedHere.add(sessionId);
+}
+
+export function wasRecordedHere(sessionId: string): boolean {
+  return recordedHere.has(sessionId) || startedHere.has(sessionId);
 }
 
 // The sessions /start began in this process, from before their row is written.
@@ -69,6 +83,32 @@ export function wasStartedHere(sessionId: string): boolean {
 // Sessions this process knows to be closed in the database, whose directories
 // may still be there.
 export const closedSessions = new Set<string>();
+
+// Sessions that a new recording in their server took over from. Libby must not
+// go back into voice for them: they are only saved.
+// "starting" until the database has it as closing: should that fail, there is no
+// new recording, and Libby may still go back to the old one.
+const takenOver = new Map<string, "starting" | "done">();
+
+export function setTakenOver(sessionId: string, state: "starting" | "done" | null): void {
+  if (state) takenOver.set(sessionId, state);
+  else takenOver.delete(sessionId);
+}
+
+export function getTakenOver(sessionId: string): "starting" | "done" | null {
+  return takenOver.get(sessionId) ?? null;
+}
+
+// Those whose new recording really began, so that people know that Libby records.
+const replaced = new Set<string>();
+
+export function noteReplaced(sessionId: string): void {
+  replaced.add(sessionId);
+}
+
+export function wasReplaced(sessionId: string): boolean {
+  return replaced.has(sessionId);
+}
 
 // Sessions being ended right now, for a process shutdown to wait for: they
 // leave voice, and the list above, long before they are saved and closed.
@@ -107,10 +147,16 @@ export interface FinishShutdown {
 }
 const unfinishedShutdowns = new Map<string, Set<FinishShutdown>>();
 
-// The one /stop is about: a recording that has to be saved comes first.
+// The one /stop is about: a recording that has to be saved comes first, and of
+// several this process recorded, the latest.
 export function getUnfinishedShutdown(guildId: string): FinishShutdown | null {
   const shutdowns = getUnfinishedShutdowns(guildId);
-  return shutdowns.find((finish) => !finish.unsure) ?? shutdowns[0] ?? null;
+  return (
+    shutdowns.findLast((finish) => finish.sessionId !== undefined) ??
+    shutdowns.find((finish) => !finish.unsure) ??
+    shutdowns[0] ??
+    null
+  );
 }
 
 // Of one guild, or of all.

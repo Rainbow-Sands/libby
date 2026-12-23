@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const recording = vi.hoisted(() => ({
   getActiveSession: vi.fn(),
-  getUnfinishedShutdown: vi.fn(),
+  getUnfinishedShutdowns: vi.fn(),
+  wasStartedHere: vi.fn(() => false),
 }));
 vi.mock("../recording.ts", () => recording);
 const stopMark = vi.hoisted(() => ({
@@ -98,7 +99,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-18T23:02:30Z"));
   control = "members";
-  recording.getUnfinishedShutdown.mockReturnValue(null);
+  recording.getUnfinishedShutdowns.mockReturnValue([]);
   db.getCampaignMeta.mockImplementation(async () => ({
     guildId: "guild-1",
     name: "The Sunken Library",
@@ -364,7 +365,7 @@ describe("Stop recording button", () => {
     vi.useFakeTimers();
     recording.getActiveSession.mockReturnValue(null);
     beginRecovery(recoveringBot());
-    if (busy) noteClosing("guild-1");
+    if (busy) noteClosing("guild-1", SESSION);
     else noteClosed("guild-1", { sessionId: SESSION, outcome: "recap" });
     const interaction = click("player-1");
     try {
@@ -376,6 +377,42 @@ describe("Stop recording button", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
     }
     expect(interaction.editReply.mock.calls).toEqual([[CHECKING_REPLY], [reply]]);
+  });
+
+  it("doesn't say so of a recording because she is ending another one", async () => {
+    vi.useFakeTimers();
+    recording.getActiveSession.mockReturnValue(null);
+    beginRecovery(recoveringBot());
+    noteClosing("guild-1", "an-older-one");
+    const interaction = click("player-1");
+    try {
+      const handled = stopButton(interaction as unknown as Interaction);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await handled;
+    } finally {
+      endRecovery("guild-1");
+      vi.useFakeTimers({ toFake: ["Date"] });
+    }
+    expect(interaction.editReply).toHaveBeenLastCalledWith(unknownRecordingReply(false));
+  });
+
+  it("answers at once for a recording begun since the restart, whatever recovery is at", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    recording.wasStartedHere.mockReturnValueOnce(true);
+    beginRecovery(recoveringBot());
+    noteClosing("guild-1", "an-older-one");
+    const interaction = click("player-1");
+    try {
+      await stopButton(interaction as unknown as Interaction);
+      // Nor is it a request to stop the older one.
+      expect(await stopWasAsked("guild-1", "an-older-one", async () => true)).toBe(false);
+    } finally {
+      endRecovery("guild-1");
+    }
+    expect(interaction.reply).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: ALREADY_STOPPED_REPLY }),
+    );
+    expect(interaction.editReply).not.toHaveBeenCalled();
   });
 
   it("follows the usual rule when recovery resumes the recording", async () => {
@@ -404,9 +441,9 @@ describe("Stop recording button", () => {
 
   it("doesn't leave the notice to a /start that failed since", async () => {
     recording.getActiveSession.mockReturnValue(null);
-    recording.getUnfinishedShutdown.mockReturnValue(
+    recording.getUnfinishedShutdowns.mockReturnValue([
       Object.assign(vi.fn(), { unsure: true, failedStart: true }),
-    );
+    ]);
     const interaction = click("player-1");
 
     await stopButton(interaction as unknown as Interaction);
@@ -435,9 +472,22 @@ describe("Stop recording button", () => {
     expect(interaction.editReply).not.toHaveBeenCalled();
   });
 
-  it("leaves the notice to a shutdown still in progress", async () => {
+  it("doesn't leave the notice to the shutdown of another recording", async () => {
+    recording.getActiveSession.mockReturnValue({ sessionId: "3" });
+    recording.getUnfinishedShutdowns.mockReturnValue([Object.assign(vi.fn(), { sessionId: "2" })]);
+    const interaction = click("player-1");
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(interaction.message.edit).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["its own", SESSION],
+    ["one that may be about any session", undefined],
+  ])("leaves the notice to a shutdown still in progress: %s", async (_case, sessionId) => {
     recording.getActiveSession.mockReturnValue(null);
-    recording.getUnfinishedShutdown.mockReturnValue(vi.fn());
+    recording.getUnfinishedShutdowns.mockReturnValue([Object.assign(vi.fn(), { sessionId })]);
     const interaction = click("player-1");
 
     await stopButton(interaction as unknown as Interaction);

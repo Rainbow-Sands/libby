@@ -1,5 +1,5 @@
 import type { ButtonInteraction } from "discord.js";
-import { getActiveSession, getUnfinishedShutdown } from "../recording.ts";
+import { getActiveSession, getUnfinishedShutdowns, wasStartedHere } from "../recording.ts";
 import {
   noticeIsLive,
   noticeTranscriptUrl,
@@ -12,10 +12,10 @@ import { noteStopAsked } from "../stop-mark.ts";
 import { checkStopControl } from "./recording-control.ts";
 import { answerIfPossible, deferPrivately, formatDuration, privately } from "./replies.ts";
 import {
-  CHECKING_REPLY,
+  checkingReply,
   STILL_OPEN_NOTE,
   STILL_SAVING_REPLY,
-  UNFINISHED_SHUTDOWN_REPLY,
+  unfinishedShutdownReply,
   unknownRecordingReply,
 } from "./stop.ts";
 
@@ -37,16 +37,16 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   let answerable: boolean | null = null;
 
   // After a restart, recovery may still be about to resume this recording, or
-  // another process after the next one.
+  // another process after the next one. One that a /start began in this process
+  // has a notice only once it recorded, so without a session it has ended.
+  const mayResume = sessionId !== null && !session && !wasStartedHere(sessionId);
   const noted =
-    sessionId !== null &&
-    !session &&
+    mayResume &&
     interaction.guildId !== null &&
     noteStopAsked(interaction.guildId, interaction.user.id, sessionId);
   let recovering = false;
   if (
-    sessionId &&
-    !session &&
+    mayResume &&
     interaction.guildId &&
     requestStop(interaction.guildId, interaction.user.id, sessionId)
   ) {
@@ -54,7 +54,9 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
     answerable = await deferPrivately(interaction);
     recovering = true;
     const tried = await sayWhileWaiting(trying, () =>
-      answerIfPossible(answerable === true, () => interaction.editReply(CHECKING_REPLY)),
+      answerIfPossible(answerable === true, () =>
+        interaction.editReply(checkingReply(interaction.guildId!)),
+      ),
     );
     session = getActiveSession(interaction.guildId);
     if (
@@ -63,7 +65,9 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
       !tried.settled &&
       !tried.closed.some((closed) => closed.sessionId === sessionId)
     ) {
-      const reply = tried.closing ? STILL_SAVING_REPLY : unknownRecordingReply(noted);
+      const reply = tried.closing.includes(sessionId)
+        ? STILL_SAVING_REPLY
+        : unknownRecordingReply(noted);
       await answerIfPossible(answerable, () => interaction.editReply(reply));
       return;
     }
@@ -73,10 +77,13 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   if (!sessionId || !session || session.sessionId !== sessionId) {
     if (answerable === null) await interaction.reply(privately(ALREADY_STOPPED_REPLY));
     else await answerIfPossible(answerable, () => interaction.editReply(ALREADY_STOPPED_REPLY));
-    // While a shutdown is still finishing, it updates the notice itself.
-    const unfinished = interaction.guildId && getUnfinishedShutdown(interaction.guildId);
-    // A /start that failed has no notice.
-    if (!unfinished || unfinished.failedStart) {
+    // While its shutdown is still finishing, that updates the notice itself. One
+    // without an id may be about any session. A /start that failed has no notice.
+    const unfinished = interaction.guildId ? getUnfinishedShutdowns(interaction.guildId) : [];
+    const updatesNotice = unfinished.some(
+      (finish) => !finish.failedStart && (finish.sessionId ?? sessionId) === sessionId,
+    );
+    if (!updatesNotice) {
       await repairNotice(interaction, sessionId);
     }
     return;
@@ -106,7 +113,8 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
     await ending;
   } catch (error) {
     console.error(`[stop button] could not end session ${sessionId}:`, error);
-    await answerIfPossible(answerable, () => interaction.editReply(UNFINISHED_SHUTDOWN_REPLY));
+    const reply = unfinishedShutdownReply(interaction.guildId!, sessionId);
+    await answerIfPossible(answerable, () => interaction.editReply(reply));
   }
 }
 

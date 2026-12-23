@@ -1,5 +1,11 @@
 import { InteractionContextType, SlashCommandBuilder, type CommandInteraction } from "discord.js";
-import { getActiveSession, getUnfinishedShutdown, type ShutdownResult } from "../recording.ts";
+import {
+  getActiveSession,
+  getUnfinishedShutdown,
+  type RecordingSession,
+  type ShutdownResult,
+  wasStartedHere,
+} from "../recording.ts";
 import {
   requestStop,
   sayWhileWaiting,
@@ -15,6 +21,7 @@ import {
   sessionPageUrl,
 } from "./replies.ts";
 import { noteStopAsked } from "../stop-mark.ts";
+import { startsUnderWay } from "../start-under-way.ts";
 import {
   outcomeTold,
   readStopNote,
@@ -40,15 +47,16 @@ async function closedMessage(outcome: StopOutcome, sessionId: string): Promise<s
 // What /stop answers when recovery had the server's earlier recording in hand.
 async function tellRecovered(
   interaction: CommandInteraction,
+  guildId: string,
   tried: TriedRecovery | null,
   noted: boolean,
 ): Promise<void> {
   const [first, ...others] = tried?.closed ?? [];
-  if (tried?.closing) await interaction.editReply(STILL_SAVING_REPLY);
+  const say = (reply: string) => interaction.editReply(unlessNewer(guildId, reply));
+  if (tried?.closing.length) await say(STILL_SAVING_REPLY);
   // Once she has closed one, it is said even if something else is left to do.
-  else if (!first && tried && !tried.settled)
-    await interaction.editReply(unknownRecordingReply(noted));
-  else if (!first) await interaction.editReply(NOTHING_RECORDING_REPLY);
+  else if (!first && tried && !tried.settled) await say(unknownRecordingReply(noted));
+  else if (!first) await say(NOTHING_RECORDING_REPLY);
   // Several at once: no one of them stands for the others.
   else
     await announceClosed(
@@ -165,6 +173,8 @@ async function tryReply(action: string, reply: () => Promise<unknown>): Promise<
   }
 }
 
+const ENDED_START_REPLY =
+  "Libby wasn't recording yet, and now she won't start. Nothing was recorded.";
 const NOTHING_RECORDING_REPLY = "No recording is currently in progress.";
 // Said when the database takes long, until it is known.
 export const CHECKING_REPLY =
@@ -182,32 +192,69 @@ export function unknownRecordingReply(noted: boolean): string {
 // Before why, for someone who may not stop the recording that recovery resumed.
 export const STILL_OPEN_NOTE = "Libby found the earlier recording still open and hasn't ended it.";
 
+// A /stop run while nothing recorded was meant for a recording from before the
+// restart, which recovery may have resumed meanwhile. It must never end one that
+// a /start began since: nobody asked for that.
+function resumedSession(guildId: string): RecordingSession | null {
+  const session = getActiveSession(guildId);
+  return session && !wasStartedHere(session.sessionId) ? session : null;
+}
+
+// Instead of saying that nothing is recorded, when a new recording began while
+// someone waited for the answer.
+const NEWER_RECORDING_REPLY =
+  "There's no earlier recording left to stop, but a new one has started since. If you meant the new one, use `/stop` again.";
+// Another /stop would end the new recording rather than retry.
+const UNSAVED_BESIDE_NEWER_REPLY =
+  "Libby couldn't save the earlier recording yet, but she'll keep trying. A new recording has started since. If you meant the new one, use `/stop` again.";
+
+// Whether Libby records a session that a /start began, other than this one.
+function recordsNewer(guildId: string, sessionId?: string): boolean {
+  const live = getActiveSession(guildId);
+  return live !== null && live.sessionId !== sessionId && wasStartedHere(live.sessionId);
+}
+
+const unlessNewer = (guildId: string, reply: string) =>
+  recordsNewer(guildId) ? NEWER_RECORDING_REPLY : reply;
+
+export const checkingReply = (guildId: string) => unlessNewer(guildId, CHECKING_REPLY);
+
+// For a recording that has ended but couldn't be saved. `endedId` is its session
+// when that was still recording.
+export function unfinishedShutdownReply(guildId: string, endedId?: string): string {
+  return recordsNewer(guildId, endedId) ? UNSAVED_BESIDE_NEWER_REPLY : UNFINISHED_SHUTDOWN_REPLY;
+}
+
 export const stop = {
   data: new SlashCommandBuilder()
     .setName("stop")
     .setDescription("Stop recording and start transcription")
     .setContexts(InteractionContextType.Guild),
   handler: async (interaction: CommandInteraction) => {
-    if (!interaction.guildId) {
+    const { guildId } = interaction;
+    if (!guildId) {
       await interaction.reply(privately("This command can only be used in a server."));
       return;
     }
 
-    let session = getActiveSession(interaction.guildId);
+    let session = getActiveSession(guildId);
+    // One given before this must not record after it, whatever records now.
+    const starts = startsUnderWay(guildId);
+    const asked = Promise.all(starts.map((start) => start.stop(interaction.user.id)));
     // A session recovery still has to get to must not be resumed after this.
-    const recovering = !session && requestStop(interaction.guildId, interaction.user.id);
+    const recovering = !session && requestStop(guildId, interaction.user.id);
     // Both taken now: they may finish while the reply is being deferred, and
     // still say how the session ended after that.
-    const unfinished = getUnfinishedShutdown(interaction.guildId);
+    const unfinished = getUnfinishedShutdown(guildId);
     const trying = recovering
-      ? tryRecoveryNow(interaction.guildId, { tellsAll: !unfinished })
+      ? tryRecoveryNow(guildId, { tellsAll: !unfinished && !starts.length })
       : null;
-    if (!session && !recovering && !unfinished) {
+    if (!session && !recovering && !unfinished && !starts.length) {
       await interaction.reply(privately(NOTHING_RECORDING_REPLY));
       return;
     }
     // Nor after another restart.
-    const noted = !session && noteStopAsked(interaction.guildId, interaction.user.id);
+    const noted = !session && noteStopAsked(guildId, interaction.user.id);
 
     // Finalizing clips can take longer than Discord's 3-second window to reply.
     // The deferred reply is private, so whatever is refused or fails stays
@@ -217,16 +264,33 @@ export const stop = {
     const checking = session && checkStopControl(interaction.user.id, session);
     const answerable = await deferPrivately(interaction);
     const sayChecking = () =>
-      answerIfPossible(answerable, () => interaction.editReply(CHECKING_REPLY));
+      answerIfPossible(answerable, () => interaction.editReply(checkingReply(guildId)));
 
+    // With a recording to stop, that is what the answer is about.
+    if (!session && starts.length) {
+      const results = await (recovering ? sayWhileWaiting(asked, sayChecking) : asked);
+      // Whoever may not stop it by what that /start read is checked again below.
+      session = results.find((result) => result !== null && result !== "stopped") ?? null;
+      if (!session && results.includes("stopped")) {
+        await tryReply("say that nothing will be recorded", () =>
+          interaction.editReply(ENDED_START_REPLY),
+        );
+        return;
+      }
+    }
+
+    let resumed = false;
     // With a shutdown to retry as well, that is what the answer is about.
-    if (trying && !unfinished) {
+    if (!session && trying && !unfinished) {
       const tried = await sayWhileWaiting(trying, sayChecking);
       // Resumed all the same: the person asking may not stop it, which they
       // are told below.
-      session = getActiveSession(interaction.guildId);
-      if (!session && !getUnfinishedShutdown(interaction.guildId)) {
-        await tryReply("say how recovery went", () => tellRecovered(interaction, tried, noted));
+      session = resumedSession(guildId);
+      resumed = session !== null;
+      if (!session && !getUnfinishedShutdown(guildId)) {
+        await tryReply("say how recovery went", () =>
+          tellRecovered(interaction, guildId, tried, noted),
+        );
         return;
       }
     }
@@ -234,10 +298,10 @@ export const stop = {
     if (!session) {
       // An earlier stop left voice but could not close the session; retry it.
       // Recording has already stopped, so this only saves what was recorded.
-      const retry = unfinished ?? getUnfinishedShutdown(interaction.guildId);
+      const retry = unfinished ?? getUnfinishedShutdown(guildId);
       if (!retry) {
         await tryReply("say nothing is recording", () =>
-          interaction.editReply(NOTHING_RECORDING_REPLY),
+          interaction.editReply(unlessNewer(guildId, NOTHING_RECORDING_REPLY)),
         );
         return;
       }
@@ -248,18 +312,20 @@ export const stop = {
       const announcement = retry.sessionId && announced.get(retry.sessionId);
       const told = announcement ? await answerWhereItIs(interaction, announcement) : false;
       if (!told && !retry.unsure) {
-        await tryReply("say it is still saving", () => interaction.editReply(STILL_SAVING_REPLY));
+        await tryReply("say it is still saving", () =>
+          interaction.editReply(unlessNewer(guildId, STILL_SAVING_REPLY)),
+        );
       }
       let result: ShutdownResult;
       try {
         // Otherwise it was said that she is still saving.
         result = await (retry.unsure ? sayWhileWaiting(retrying, sayChecking) : retrying);
       } catch (error) {
-        console.error(`[stop] could not finish shutdown in ${interaction.guildId}:`, error);
+        console.error(`[stop] could not finish shutdown in ${guildId}:`, error);
         await tryReply("say it could not save", () =>
           told
-            ? interaction.followUp(privately(UNFINISHED_SHUTDOWN_REPLY))
-            : interaction.editReply(UNFINISHED_SHUTDOWN_REPLY),
+            ? interaction.followUp(privately(unfinishedShutdownReply(guildId)))
+            : interaction.editReply(unfinishedShutdownReply(guildId)),
         );
         return;
       }
@@ -271,9 +337,12 @@ export const stop = {
           await announceClosed(interaction, result.sessionId, message);
         } else {
           await interaction.editReply(
-            recovering || result.outcome === "unlisted"
-              ? unknownRecordingReply(noted)
-              : NOTHING_RECORDING_REPLY,
+            unlessNewer(
+              guildId,
+              recovering || result.outcome === "unlisted"
+                ? unknownRecordingReply(noted)
+                : NOTHING_RECORDING_REPLY,
+            ),
           );
         }
       });
@@ -282,7 +351,7 @@ export const stop = {
 
     const control = await (checking ?? checkStopControl(interaction.user.id, session));
     if (!control.allowed) {
-      const reply = recovering ? `${STILL_OPEN_NOTE} ${control.reply}` : control.reply;
+      const reply = resumed ? `${STILL_OPEN_NOTE} ${control.reply}` : control.reply;
       await answerIfPossible(answerable, () => interaction.editReply(reply));
       return;
     }
@@ -296,7 +365,7 @@ export const stop = {
     if (!answerable) {
       // The notice says how it went.
       await ending.catch((error: unknown) =>
-        console.error(`[stop] could not end session in ${interaction.guildId}:`, error),
+        console.error(`[stop] could not end session in ${guildId}:`, error),
       );
       return;
     }
@@ -354,12 +423,12 @@ export const stop = {
     try {
       outcome = await ending;
     } catch (error) {
-      console.error(`[stop] could not end session in ${interaction.guildId}:`, error);
+      console.error(`[stop] could not end session in ${guildId}:`, error);
       // The bot has left voice either way; the session waits for a retry.
       // That won't stay true, and a private copy can't be edited for long.
       if (posted) await edit(say(stopNote("unclosed")));
       await tryReply("say how to retry", () =>
-        interaction.followUp(privately(UNFINISHED_SHUTDOWN_REPLY)),
+        interaction.followUp(privately(unfinishedShutdownReply(guildId, session.sessionId))),
       );
       // Libby keeps trying; the message follows once she has closed it.
       void session.closed.then(tell).then(tellLater);
