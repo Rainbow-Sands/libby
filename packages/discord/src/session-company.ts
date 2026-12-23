@@ -44,6 +44,7 @@ export function trackSessionCompany(
 ): SessionCompany {
   const known = new Set<string>();
   let doubtUntil = 0;
+  let doubtTimer: ReturnType<typeof setTimeout> | undefined;
 
   const present = (): string[] => {
     const channel = client.guilds.cache.get(guildId)?.channels.cache.get(channelId());
@@ -86,8 +87,12 @@ export function trackSessionCompany(
     doubt: (ms) => {
       doubtUntil = Date.now() + ms;
       meet();
+      // Those who came meanwhile may stay without another voice state from anyone.
+      clearTimeout(doubtTimer);
+      doubtTimer = setTimeout(meet, ms);
     },
     stop: () => {
+      clearTimeout(doubtTimer);
       client.off(Events.VoiceStateUpdate, onVoiceState);
     },
   };

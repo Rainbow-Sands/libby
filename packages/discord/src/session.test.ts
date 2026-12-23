@@ -2381,7 +2381,7 @@ describe("the recording heartbeat", () => {
     attach();
     await settle();
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(1);
-    expect(db.recordRecordingHeartbeat).toHaveBeenCalledWith(SESSION, RUN);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledWith(SESSION, RUN, "voice-1");
 
     await vi.advanceTimersByTimeAsync(3 * MINUTE);
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(4);

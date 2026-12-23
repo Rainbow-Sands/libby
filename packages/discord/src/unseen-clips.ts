@@ -8,6 +8,8 @@ interface Clip {
   startedAt: number;
   // Null while it is being recorded.
   endedAt: number | null;
+  // Whether a check passed while it was open, so that it is the session's.
+  confirmed: boolean;
 }
 
 export interface UnseenClips {
@@ -35,6 +37,7 @@ export function trackUnseenClips(knows: (userId: string) => boolean): UnseenClip
   let clips: Clip[] = [];
   let lostAt: number | null = null;
   let backAt: number | null = null;
+  const isKnown = (clip: Clip) => clip.confirmed || knows(clip.userId);
 
   return {
     add: (segmentId, userId) => {
@@ -43,7 +46,7 @@ export function trackUnseenClips(knows: (userId: string) => boolean): UnseenClip
       if (backAt !== null && now - backAt > NOTICED_LATE_MS) lostAt = backAt = null;
       // A later loss reaches back no further than this.
       if (lostAt === null) clips = clips.filter((c) => now - (c.endedAt ?? now) <= NOTICED_LATE_MS);
-      const clip: Clip = { segmentId, userId, startedAt: now, endedAt: null };
+      const clip: Clip = { segmentId, userId, startedAt: now, endedAt: null, confirmed: false };
       clips.push(clip);
       return () => (clip.endedAt = Date.now());
     },
@@ -58,16 +61,16 @@ export function trackUnseenClips(knows: (userId: string) => boolean): UnseenClip
       // Said without the gateway, it only means that voice is back.
       if (backAt === null) return;
       lostAt = backAt = null;
-      clips = [];
+      // One still open may run on into the next gap, and somebody be heard along with it.
+      clips = clips.filter((clip) => clip.endedAt === null);
+      for (const clip of clips) clip.confirmed = true;
     },
     ofStrangers: () => {
       if (lostAt === null) return [];
       const since = lostAt - NOTICED_LATE_MS;
-      const lastKnown = Math.max(
-        ...clips.filter((c) => knows(c.userId)).map((c) => c.endedAt ?? Infinity),
-      );
+      const lastKnown = Math.max(...clips.filter(isKnown).map((c) => c.endedAt ?? Infinity));
       return clips
-        .filter((c) => !knows(c.userId) && c.startedAt >= since && c.startedAt > lastKnown)
+        .filter((c) => !isKnown(c) && c.startedAt >= since && c.startedAt > lastKnown)
         .map((c) => c.segmentId);
     },
   };

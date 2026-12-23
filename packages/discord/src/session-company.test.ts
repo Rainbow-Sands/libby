@@ -106,6 +106,30 @@ describe("trackSessionCompany", () => {
       expect(company.who()).toBe("known");
     });
 
+    it("admits whoever is there when the doubt ends, while it records", () => {
+      const { company, state, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["bob"]);
+      state.recording = false;
+      vi.advanceTimersByTime(1_000);
+      expect(company.knows("bob")).toBe(false);
+      state.recording = true;
+      company.doubt(1_000);
+      vi.advanceTimersByTime(999);
+      expect(company.knows("bob")).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(company.knows("bob")).toBe(true);
+    });
+
+    it("admits nobody by the time once stopped", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["bob"]);
+      company.stop();
+      vi.advanceTimersByTime(1_000);
+      expect(company.knows("bob")).toBe(false);
+    });
+
     it("admits whoever comes once a check has passed", () => {
       const { company, set } = setup({ "voice-1": ["alice"] });
       company.doubt(1_000);

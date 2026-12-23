@@ -40,12 +40,17 @@ export interface ClosedSession {
 
 const pending = new Map<string, PendingRecovery>();
 
-// Remembers what people ask of Libby in every server she is in, until
-// endRecovery is called for it.
-export function beginRecovery(client: Client): void {
-  for (const guild of client.guilds.cache.values()) {
+// Remembers what people ask of Libby in these servers, by default every one she
+// is in, until endRecovery is called for each. since is when Discord first said
+// who is in voice there.
+export function beginRecovery(
+  client: Client,
+  guilds: Iterable<Guild> = client.guilds.cache.values(),
+  since = client.readyTimestamp ?? Date.now(),
+): void {
+  for (const guild of guilds) {
     const place = new OldVoicePlace();
-    if (isShownInVoice(client, guild)) place.outlivedSession(client.readyTimestamp ?? undefined);
+    if (isShownInVoice(client, guild)) place.outlivedSession(since);
     pending.set(guild.id, {
       stopRequests: [],
       removedFromVoice: false,
@@ -55,6 +60,10 @@ export function beginRecovery(client: Client): void {
       closed: [],
     });
   }
+  stopWatching ??= watchVoice(client);
+}
+
+function watchVoice(client: Client): () => void {
   const onVoiceState = (old: VoiceState, state: VoiceState) => {
     const recovery = state.id === client.user?.id && pending.get(state.guild.id);
     if (!recovery) return;
@@ -75,7 +84,7 @@ export function beginRecovery(client: Client): void {
   };
   client.on(Events.VoiceStateUpdate, onVoiceState);
   client.on(Events.ShardReady, onNewSession);
-  stopWatching = () => {
+  return () => {
     client.off(Events.VoiceStateUpdate, onVoiceState);
     client.off(Events.ShardReady, onNewSession);
   };
@@ -85,13 +94,15 @@ function isShownInVoice(client: Client, guild: Guild): boolean {
   return Boolean(client.user && guild.voiceStates.cache.get(client.user.id)?.channelId);
 }
 
-let stopWatching = () => {};
+let stopWatching: (() => void) | null = null;
 
 export function endRecovery(guildId: string): void {
   const recovery = pending.get(guildId);
   if (recovery) endTasks(recovery);
   pending.delete(guildId);
-  if (pending.size === 0) stopWatching();
+  if (pending.size > 0) return;
+  stopWatching?.();
+  stopWatching = null;
 }
 
 function newTask(): PendingTask {

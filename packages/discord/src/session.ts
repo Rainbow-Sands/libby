@@ -603,6 +603,13 @@ export function attachRecordingSession(
         console.error("[session] could not post rejoin notice:", err),
       );
     },
+    // Recovery rejoins the channel the bot was in last. If this fails, the next
+    // heartbeat saves it.
+    onMoved: (movedTo) => {
+      recordRecordingHeartbeat(sessionId, runId, movedTo).catch((err: unknown) =>
+        console.error("[session] could not save the new voice channel:", err),
+      );
+    },
     onEmpty: () => {
       console.log("[session] voice channel empty, auto-ending");
       // Only if it still had to be checked who was there. Otherwise Libby went on
@@ -922,7 +929,7 @@ export function attachRecordingSession(
     inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
     beat: () => {
       void meetEarlierSpeakers();
-      return recordRecordingHeartbeat(sessionId, runId);
+      return recordRecordingHeartbeat(sessionId, runId, channelWatch.channelId);
     },
     onSessionGone: endClosedSession,
   });

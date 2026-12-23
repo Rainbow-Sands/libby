@@ -1,5 +1,5 @@
 import { getVoiceConnection } from "@discordjs/voice";
-import type { Client, Guild, VoiceBasedChannel } from "discord.js";
+import { Events, type Client, type Guild, type VoiceBasedChannel } from "discord.js";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -51,6 +51,7 @@ import {
 } from "./stop-mark.ts";
 import { readStopOutcome, type StopOutcome } from "./stop-outcome.ts";
 import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
+import { DEFAULT_VOICE_CONNECTION_TIMINGS } from "./voice-connection.ts";
 
 // A session whose recovery throws is retried in the background,
 // so a database or storage outage at startup doesn't lose it and doesn't hold
@@ -63,6 +64,11 @@ import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
 // for about 13 minutes in all. /start, /stop and the Stop button bring the next
 // try forward (tryRecoveryNow).
 const RETRY_DELAYS_MS: readonly number[] = [5_000, ...Array.from({ length: 25 }, () => 30_000)];
+
+// As long as a live session waits for its lost voice connection: people in the
+// channel this long after the last sign of life are not taken for the same
+// session.
+const MAX_AWAY_MS = DEFAULT_VOICE_CONNECTION_TIMINGS.maxOutageMs;
 
 export interface RecoverSessionsOptions {
   retryDelaysMs?: readonly number[];
@@ -235,12 +241,6 @@ async function recoverSession(
   }
 
   const voiceChannel = channel as VoiceBasedChannel;
-  const humanCount = [...voiceChannel.members.values()].filter((member) => !member.user.bot).length;
-  if (humanCount === 0) {
-    console.log(`[recovery] channel empty for session ${session.id}, ending session`);
-    await close();
-    return;
-  }
 
   // A retry comes long after the session was listed. It may have been closed
   // since (from the failures page), and another recording started.
@@ -254,6 +254,14 @@ async function recoverSession(
   if (current.status !== "recording") {
     console.log(`[recovery] completing shutdown for session ${session.id}`);
     await close();
+    return;
+  }
+
+  const { lastHeartbeatAt } = session;
+  if (lastHeartbeatAt && Date.now() - lastHeartbeatAt.getTime() >= MAX_AWAY_MS) {
+    console.log(`[recovery] ending session ${session.id}: it was away for too long`);
+    await close();
+    await explainEnd(bot, guild.id, session, state);
     return;
   }
 
@@ -272,6 +280,8 @@ async function recoverSession(
     return;
   }
 
+  // Also when everyone has left: an empty channel gets the same grace period as
+  // in a session that was never interrupted.
   console.log(`[recovery] resuming session ${session.id} in guild ${guild.id}`);
   try {
     attachRecordingSession(
@@ -533,7 +543,8 @@ async function retryGuild(
 
 // Never rejects, so one bad session or guild can't stop the bot from starting.
 // Each session gets one attempt before this resolves; sessions that fail are
-// retried in the background (see `retries`).
+// retried in the background (see `retries`). A guild whose channels Discord
+// can't tell yet is recovered once it can, however long that takes.
 export async function recoverSessions(
   bot: Client,
   {
@@ -544,31 +555,44 @@ export async function recoverSessions(
   console.log("Recovering active sessions from Postgres.");
   const retries: Promise<void>[] = [clearDeletedSessions(root)];
 
-  // Commands already work, so a /stop from here on is remembered.
-  beginRecovery(bot);
-  // What is left to do for a guild; until then Libby may still rejoin voice.
-  const finishInBackground = (guildId: string, work: Promise<unknown>) => {
-    retries.push(work.then(() => endRecovery(guildId)));
+  // Resolves to what is left to do for the guild; until that is done Libby may
+  // still rejoin voice. Never rejects.
+  const recoverGuild = async (guild: Guild): Promise<Promise<void>[]> => {
+    const left: Promise<void>[] = [];
+    const closed = await listClosedSessionDirs(guild.id, root);
+    if (closed.length) left.push(clearClosedSessionClips(closed));
+    let sessions: RecoverableSession[] | null = null;
+    try {
+      sessions = await listLeftSessions(guild.id);
+    } catch (error) {
+      console.error(`[recovery] could not load sessions for guild ${guild.id}:`, error);
+    }
+    const failed = sessions
+      ? await recoverGuildSessions(bot, guild, sessions, retryDelaysMs)
+      : [retryGuild(bot, guild, retryDelaysMs)];
+    if (failed.length) {
+      left.push(Promise.all(failed).then(() => endRecovery(guild.id)));
+      firstTryDone(guild.id);
+    } else endRecovery(guild.id);
+    return left;
   };
 
-  for (const [guildId, guild] of bot.guilds.cache) {
-    const closed = await listClosedSessionDirs(guildId, root);
-    if (closed.length) retries.push(clearClosedSessionClips(closed));
-    let sessions: RecoverableSession[];
-    try {
-      sessions = await listLeftSessions(guildId);
-    } catch (error) {
-      console.error(`[recovery] could not load sessions for guild ${guildId}:`, error);
-      finishInBackground(guildId, retryGuild(bot, guild, retryDelaysMs));
-      firstTryDone(guildId);
-      continue;
-    }
-    const failed = await recoverGuildSessions(bot, guild, sessions, retryDelaysMs);
-    if (failed.length) {
-      finishInBackground(guildId, Promise.all(failed));
-      firstTryDone(guildId);
-    } else endRecovery(guildId);
-  }
+  // Each guild has its turn once: after that, this process knows its sessions.
+  const available = [...bot.guilds.cache.values()].filter((guild) => guild.available);
+  const recovered = new Set(available.map(({ id }) => id));
+  const recoverLate = (guild: Guild) => {
+    if (recovered.has(guild.id) || !guild.available) return;
+    recovered.add(guild.id);
+    console.log(`[recovery] guild ${guild.id} has become available`);
+    beginRecovery(bot, [guild], Date.now());
+    void recoverGuild(guild);
+  };
+  bot.on(Events.GuildAvailable, recoverLate);
+  bot.on(Events.GuildCreate, recoverLate);
+
+  // Commands already work, so a /stop from here on is remembered.
+  beginRecovery(bot, available);
+  for (const guild of available) retries.push(...(await recoverGuild(guild)));
 
   return { retries: Promise.all(retries).then(() => undefined) };
 }

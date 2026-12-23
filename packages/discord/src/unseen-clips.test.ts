@@ -120,6 +120,22 @@ describe("trackUnseenClips", () => {
     });
   });
 
+  it("still counts a clip that was open when the last check passed", () => {
+    const { clips } = track();
+    clips.gatewayLost();
+    clips.gatewayBack();
+    const alice = clips.add("a", "alice");
+    clips.confirmed();
+    pass(MINUTE);
+    clips.gatewayLost();
+    pass(MINUTE);
+    clips.add("along", "guest")();
+    alice();
+    pass(SECOND);
+    clips.add("after", "guest")();
+    expect(clips.ofStrangers()).toEqual(["after"]);
+  });
+
   it("names nothing if the gateway was never lost", () => {
     const { clips } = track();
     clips.add("m", "mallory");

@@ -124,6 +124,7 @@ beforeEach(async () => {
     runId: RUN,
     status: "recording",
     startedAt,
+    lastHeartbeatAt: startedAt,
   };
   const channel = client.guilds.cache.get(GUILD)!.channels.cache.get(VOICE) as VoiceBasedChannel;
   attachRecordingSession(client, channel, GUILD, VOICE, SESSION, RUN, sessionDir, "campaign-1");

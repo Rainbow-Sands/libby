@@ -106,6 +106,8 @@ export interface RecoverableSession {
   runId: string;
   status: RecoverableSessionStatus;
   startedAt: Date;
+  // The bot's last beat (recordRecordingHeartbeat), null before the first.
+  lastHeartbeatAt: Date | null;
 }
 
 export async function getRecoverableSessionsForGuild(
@@ -120,6 +122,7 @@ export async function getRecoverableSessionsForGuild(
       runId: sessions.activeRunId,
       status: sessions.status,
       startedAt: sessions.startedAt,
+      lastHeartbeatAt: sessions.lastHeartbeatAt,
     })
     .from(sessions)
     .where(
@@ -669,10 +672,18 @@ export async function removeRecordedSegments(
 // A live recording has no stuck problem, so a "Mark handled" an admin gave
 // an earlier stall of this run is cleared with the beat (one statement): a
 // later stall, or a later stuck step of the same run, shows again.
-export async function recordRecordingHeartbeat(sessionId: string, runId: string): Promise<boolean> {
+//
+// It also saves the voice channel the bot is in, which changes when someone
+// moves it, so recovery rejoins the right one after a restart.
+export async function recordRecordingHeartbeat(
+  sessionId: string,
+  runId: string,
+  channelId?: string,
+): Promise<boolean> {
   const [row] = await db.execute<{ recording: boolean }>(sql`
     with beat as (
-      update ${sessions} set last_heartbeat_at = now()
+      update ${sessions} set last_heartbeat_at = now(),
+        channel_id = coalesce(${channelId ?? null}, ${sessions.channelId})
       where ${sessions.id} = ${sessionId} and ${sessions.activeRunId} = ${runId}
         and ${sessions.status} = 'recording'
       returning 1
