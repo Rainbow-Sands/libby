@@ -4,14 +4,24 @@ import { sessionNamingSql } from "./speaker-naming.ts";
 // Finished sessions with nothing to write a recap from: nobody spoke, or Who's
 // who leaves out everyone who did. A run whose transcript has lines never
 // finishes without a recap, and one without lines never keeps one
-// (completeProcessingRun), so the run that made the transcript tells.
-const silentTranscript = (when: SQL) => sql<boolean>`exists (
+// (completeProcessingRun), so the run that made the transcript tells. In some
+// old sessions it doesn't: it failed after its empty transcript was published,
+// or finished with a recap from before it went back for names. There the
+// session's newest finished run does, once one has ended without a recap.
+const silentTranscript = (when: SQL) => sql<boolean>`(exists (
   select 1 from "session_artifacts" "silent"
   join "processing_runs" "maker" on "maker"."id" = "silent"."generated_by_run_id"
   where "silent"."session_id" = "sessions"."id" and "silent"."is_current"
     and "silent"."kind" = 'transcript'
     and "maker"."status" = 'done' and "maker"."recap" is null and ${when}
-)`;
+) or exists (
+  select 1 from (
+    select "finished"."recap", "finished"."transcript_naming" from "processing_runs" "finished"
+    where "finished"."session_id" = "sessions"."id" and "finished"."status" = 'done'
+    order by "finished"."created_at" desc limit 1
+  ) "maker"
+  where "maker"."recap" is null and ${when}
+))`;
 
 // Whether the current transcript of the session in scope as sessions is known
 // to have no lines.

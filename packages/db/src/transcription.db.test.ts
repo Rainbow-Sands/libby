@@ -23,6 +23,7 @@ import {
   runsOf,
   segment,
   session,
+  silenceClips,
   startRecording,
   steppedClock,
   transcribeClip,
@@ -502,6 +503,7 @@ describe("retrying failed clips", () => {
     await recordClip(recording, "clip-1");
     await transcribeClip(recording.sessionId, "clip-1");
     await closeSession(recording);
+    await silenceClips(recording.sessionId);
     await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
     await completeProcessingRun(recording.runId);
 
@@ -567,6 +569,7 @@ describe("re-transcribing a session", () => {
     await transcribeClip(recording.sessionId, "clip-1");
     await transcribeClip(recording.sessionId, "clip-2");
     await closeSession(recording);
+    await silenceClips(recording.sessionId);
     await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
     await completeProcessingRun(recording.runId);
 

@@ -114,9 +114,13 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   that ends without lines keeps no recap, and publishing it also retires the
   session's notes (`retireNotes`) when voices are left out, so nothing reads
   what they said; a re-transcription that found no speech keeps the old notes.
+  With everyone left out, `failProcessingRun` retires them too. Ending without
+  lines checks for them in its own transaction (`hasLinesNow`), since another
+  job may have put some in since this one read none.
 - `silent-transcript.ts` — `transcriptSilentSql`, whether a finished session's
   transcript has no lines (nobody spoke, or everyone who did is left out),
-  told by the run that made it having finished without a recap. The world
+  told by the run that made it, or the session's newest finished run, having
+  finished without a recap. The world
   skips such a session instead of waiting for a recap, the backfill passes
   over it, and `startInferenceRegeneration` refuses it (`nothingToRecapSql`)
   unless names changed since. A run that gives it a ledger later, because a
