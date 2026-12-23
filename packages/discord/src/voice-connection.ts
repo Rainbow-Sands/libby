@@ -217,6 +217,9 @@ export interface VoiceConnectionSupervisor {
   onClosed: () => void;
   // Who is in the voice channel now, set against who was during the session.
   company: () => Company;
+  // Nobody may be recorded from now on, until onResumed: who is there has to be
+  // checked first. Clips still open must end.
+  onUnconfirmed: () => void;
   // Everyone in the channel now is part of the session: it records again.
   onResumed: () => void;
   timings?: Partial<VoiceConnectionTimings>;
@@ -319,6 +322,7 @@ export function superviseVoiceConnection(
     stillOpen,
     onClosed,
     company,
+    onUnconfirmed,
     onResumed,
     timings,
   }: VoiceConnectionSupervisor,
@@ -411,10 +415,15 @@ export function superviseVoiceConnection(
     }
   };
 
+  const unconfirm = () => {
+    if (unconfirmed) return;
+    unconfirmed = true;
+    onUnconfirmed();
+  };
   const outageIsTooLong = () => outageSince !== null && Date.now() - outageSince >= t.maxOutageMs;
   // Checked while the bot is away and again the moment it is back.
   const noteLongOutage = () => {
-    if (outageSince !== null && Date.now() - outageSince >= t.longOutageMs) unconfirmed = true;
+    if (outageSince !== null && Date.now() - outageSince >= t.longOutageMs) unconfirm();
   };
   const mayRecord = () => {
     if (stopped) return false;
@@ -650,7 +659,7 @@ export function superviseVoiceConnection(
         outageSince - newGatewaySessionAt <= NEW_GATEWAY_SESSION_LEAD_MS
       ) {
         missed = true;
-        unconfirmed = true;
+        unconfirm();
       }
     }
     void recover().catch((error: unknown) => {
@@ -662,7 +671,7 @@ export function superviseVoiceConnection(
   const dropOut = () => {
     if (stopped || isDestroyed()) return;
     missed = true;
-    unconfirmed = true;
+    unconfirm();
     drop();
   };
   const drop = () => {
@@ -715,7 +724,7 @@ export function superviseVoiceConnection(
     const moved = channelId !== connection.joinConfig.channelId;
     if (dropped || moved) {
       missed = true;
-      unconfirmed = true;
+      unconfirm();
     }
     // The connection is for the channel it was in before.
     if (moved) drop();

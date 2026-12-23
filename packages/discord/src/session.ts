@@ -614,7 +614,6 @@ export function attachRecordingSession(
     // saveUnsavedClips tries again when the session ends, and drops it only if
     // the session was deleted, or stopped before the clip began.
     const startedAtMs = Date.now();
-    let failed = false;
     const activation = startActivation(
       sessionDir,
       ref,
@@ -648,7 +647,6 @@ export function attachRecordingSession(
       },
       (outcome) => {
         if (outcome === "encoded") return restarts.succeeded(userId);
-        failed = true;
         restarts.failed(userId, outcome, Date.now() - startedAtMs);
       },
     );
@@ -671,7 +669,9 @@ export function attachRecordingSession(
       clearTimeout(splitTimer);
       if (listening.get(userId) !== activation) return;
       listening.delete(userId);
-      if (failed) resumeSpeaker(userId);
+      // If they still talk: it failed, or ended because nobody could be
+      // recorded, which may be over already.
+      resumeSpeaker(userId);
     });
     void activation.completed.finally(() => activeActivations.delete(activation));
     // The session was stopped elsewhere (the failures page, or deleted), so
@@ -783,6 +783,11 @@ export function attachRecordingSession(
     },
     onClosed: endClosedSession,
     company: company.who,
+    onUnconfirmed: () => {
+      // Their speakers may be others by now. What was said is saved as usual.
+      for (const activation of activeActivations) void activation.finish();
+      for (const stream of awaitingPacket.values()) stream.destroy();
+    },
     onResumed: () => {
       company.admit();
       unseen.confirmed();

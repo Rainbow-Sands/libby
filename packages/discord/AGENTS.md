@@ -233,6 +233,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   lets recording go on, everyone already talking gets a clip from their next
   packet (`resumeSpeaker`), since the receiver doesn't announce them again.
   Splits and clips that follow a failed one start from timers, so they ask too.
+  Clips still open when it stops letting recording go on end there
+  (`onUnconfirmed`), as nothing asks again within a clip.
   Voice can come back before the gateway does, and the bot then records
   without seeing who comes. If the check then finds only other people, the clips
   begun since shortly before the loss by people the session never met are

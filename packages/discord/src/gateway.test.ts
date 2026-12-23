@@ -15,6 +15,7 @@ import {
   TEXT,
   VOICE,
 } from "./testing/fake-gateway.ts";
+import type { FakeClipEncoder } from "./testing/fake-voice.ts";
 
 // A recording session against the real discord.js client and a local gateway.
 // The voice server is not real: a test says when the voice connection is up.
@@ -33,6 +34,7 @@ const worker = vi.hoisted(() => ({
   beginSessionShutdown: vi.fn(async () => {}),
   finishSessionShutdown: vi.fn(async () => {}),
 }));
+const encoders = vi.hoisted(() => [] as FakeClipEncoder[]);
 // Real reconnects and a real retry wait take seconds.
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
 vi.mock("@rainbot/db", () => db);
@@ -46,7 +48,11 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
   const { FakeClipEncoder } = await import("./testing/fake-voice.ts");
   return {
     ...(await importOriginal<typeof import("./clip-encoder.ts")>()),
-    spawnClipEncoder: (outputPath: string) => new FakeClipEncoder(outputPath),
+    spawnClipEncoder: (outputPath: string) => {
+      const encoder = new FakeClipEncoder(outputPath);
+      encoders.push(encoder);
+      return encoder;
+    },
   };
 });
 vi.mock("./recording-notice.ts", () => ({ closeRecordingNotice: vi.fn(async () => {}) }));
@@ -97,6 +103,7 @@ function voiceDown() {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  encoders.length = 0;
   for (const method of ["log", "warn", "error"] as const) {
     vi.spyOn(console, method).mockImplementation(() => {});
   }
@@ -218,6 +225,49 @@ describe("a gateway drop that starts a new session", () => {
       gateway.voice.set(MALLORY, { channelId: VOICE, sessionId: "m" });
     });
     await ended();
+  });
+
+  describe("while someone talks without a pause", () => {
+    let talking: ReturnType<typeof setInterval>;
+    let says = "before";
+    const heard = () => encoders.map((encoder) => Buffer.concat(encoder.input).toString("latin1"));
+
+    beforeEach(async () => {
+      says = "before";
+      talking = setInterval(() => {
+        const { receiver } = connection()!;
+        receiver.speaking.onPacket(ALICE);
+        receiver.subscriptions.get(ALICE)?.push(Buffer.from(says));
+      }, 20);
+      await until(() => expect(heard().join()).toContain("before"));
+    });
+    afterEach(() => clearInterval(talking));
+
+    it("records nothing until one of the session's people is there", async () => {
+      await newSession(() => {
+        voiceDown();
+        voiceUp();
+        gateway.voice.delete(ALICE);
+      });
+      await until(() => expect(worker.completeAudioSegment).toHaveBeenCalledOnce());
+      says = "secret";
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(encoders).toHaveLength(1);
+
+      says = "after";
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      gateway.move(ALICE, VOICE, "a2");
+      await until(() => expect(heard()[1]).toContain("after"));
+      expect(heard().join()).not.toContain("secret");
+    });
+
+    it("goes on in the same clip through a move to another voice server", async () => {
+      voiceDown();
+      voiceUp();
+      says = "after";
+      await until(() => expect(heard()[0]).toContain("after"));
+      expect(encoders).toHaveLength(1);
+    });
   });
 
   it("keeps no clip of a stranger heard after voice came back before the gateway did", async () => {

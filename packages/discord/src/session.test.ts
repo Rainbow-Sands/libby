@@ -49,6 +49,7 @@ const voice = vi.hoisted(() => ({
     rejoinable: () => { channelId: string } | { lost: string };
     stillOpen: () => Promise<boolean>;
     company: () => string;
+    onUnconfirmed: () => void;
     onResumed: () => void;
     stop: ReturnType<typeof vi.fn>;
     mayRecord: ReturnType<typeof vi.fn>;
@@ -1532,6 +1533,40 @@ describe("someone already talking when the check passes", () => {
 });
 
 describe("while the check of who is there has not passed", () => {
+  it("records nothing more in a clip that was open, and saves what came before", async () => {
+    const { receiver, supervisor } = attach();
+    receiver.speak("alice", packet("before"));
+    await settle();
+    supervisor.mayRecord.mockReturnValue(false);
+    supervisor.onUnconfirmed();
+    // No pause between these.
+    receiver.speak("alice", packet("secret"));
+    await settle();
+    receiver.speak("alice", packet("secret"));
+    await settle();
+    expect(voice.encoders.map(clipAudio)).toEqual(["before"]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(receiver.subscriptions.size).toBe(0);
+
+    supervisor.mayRecord.mockReturnValue(true);
+    supervisor.onResumed();
+    receiver.speak("alice", packet("after"));
+    await settle();
+    expect(voice.encoders.map(clipAudio)).toEqual(["before", "after"]);
+  });
+
+  it("goes on in a new clip when it passes at once", async () => {
+    const { receiver, supervisor } = attach();
+    receiver.speak("alice", packet("before"));
+    await settle();
+    supervisor.onUnconfirmed();
+    supervisor.onResumed();
+    await settle();
+    receiver.speak("alice", packet("after"));
+    await settle();
+    expect(voice.encoders.map(clipAudio)).toEqual(["before", "after"]);
+  });
+
   it("splits no clip, at a pause or by its timer, until it does", async () => {
     const { receiver, supervisor } = attach();
     receiver.speak("alice", packet("a"));

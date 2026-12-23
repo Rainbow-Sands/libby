@@ -48,6 +48,7 @@ function supervise(
     rejoinable: () => ({ channelId: "channel-1" }),
     stillOpen: async () => true,
     company: (): Company => "known",
+    onUnconfirmed: vi.fn(),
     onResumed: vi.fn(),
     timings,
     ...options,
@@ -310,7 +311,8 @@ describe("superviseVoiceConnection", () => {
     }
 
     it("records again when someone from the session is there, and says so as it is back", async () => {
-      const { notify, onResumed, onLost, mayRecord, joins } = await outage(HOUR);
+      const { notify, onUnconfirmed, onResumed, onLost, mayRecord, joins } = await outage(HOUR);
+      expect(onUnconfirmed).toHaveBeenCalledTimes(1);
       expect(joins).toEqual(["channel-1"]);
       expect(mayRecord()).toBe(true);
       expect(onResumed).toHaveBeenCalledTimes(1);
@@ -330,7 +332,8 @@ describe("superviseVoiceConnection", () => {
 
     it("does not ask who is there after a short drop", async () => {
       const company = vi.fn((): Company => "strangers");
-      const { onLost, joins } = await outage(60_000, { company });
+      const { onUnconfirmed, onLost, joins } = await outage(60_000, { company });
+      expect(onUnconfirmed).not.toHaveBeenCalled();
       expect(joins).toEqual(["channel-1"]);
       expect(company).not.toHaveBeenCalled();
       expect(onLost).not.toHaveBeenCalled();
@@ -393,13 +396,14 @@ describe("superviseVoiceConnection", () => {
       ],
     ])("ends with only other people there when listed in %s", async (_case, listed, before) => {
       const { connection, joins } = connect({ readyOnJoin: () => true });
-      const { onLost, voiceReplaced, mayRecord } = supervise(connection, {
+      const { onUnconfirmed, onLost, voiceReplaced, mayRecord } = supervise(connection, {
         company: () => "strangers",
         rejoinable: () => ({ channelId: listed }),
         timings: undefined,
       });
       before(connection);
       voiceReplaced(listed);
+      expect(onUnconfirmed).toHaveBeenCalledTimes(1);
       expect(mayRecord()).toBe(false);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
