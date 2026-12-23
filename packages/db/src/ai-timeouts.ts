@@ -12,7 +12,8 @@
 // transcriptionTimeoutSeconds), so a whisper server that takes connections
 // but never answers turns it into a gap in minutes, not hours.
 // Unset means the default. Each service that makes such requests reads its
-// variable in its env module, so a bad value stops it at startup.
+// variable in its env module, so a bad value stops it at startup (in the bot,
+// which has to record all the same, it only turns off Ask Libby).
 
 export const DEFAULT_AI_REQUEST_TIMEOUT_SECONDS = 30 * 60;
 export const DEFAULT_AI_CHAT_TIMEOUT_SECONDS = 5 * 60;

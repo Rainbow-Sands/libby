@@ -1,4 +1,4 @@
-import { registerCommands, startBot } from "./discord.ts";
+import { keepRegisteringCommands, startBot } from "./discord.ts";
 import { leaveForgottenChannels } from "./gateway.ts";
 import { recoverSessions } from "./recovery.ts";
 import { finishStoppedNotices } from "./stop-report.ts";
@@ -40,12 +40,16 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 // Not waited for, and whatever needs the queue starts it again. Without a
 // database Libby still has to be there: she remembers who tells her to stop, and
 // rejoins the sessions a restart cut off as soon as it is back (recovery.ts).
-// Any other error exits the process, above.
+// Nor does any other error keep her from recording: clips wait on disk.
 void startJobQueue().catch((error: unknown) => {
-  if (!isDatabaseUnreachable(error)) throw error;
-  console.error("The database is away, starting without it:", error);
+  console.error(
+    isDatabaseUnreachable(error)
+      ? "The database is away, starting without it:"
+      : "The job queue could not be started, so nothing is transcribed until it can:",
+    error,
+  );
 });
-await registerCommands();
+void keepRegisteringCommands(stopping.signal);
 ({ bot } = await startBot());
 leaveForgottenChannels(bot);
 // recoverSessions handles each session's errors itself and retries failed

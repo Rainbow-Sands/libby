@@ -21,10 +21,17 @@ const CHAIN_DEPTH = 10;
 // Discord shows "typing…" for about 10 seconds per call.
 const TYPING_INTERVAL_MS = 8000;
 
+export const CLOSED_REPLY = `My reference desk is closed right now, so I can't look that up. I can still record your sessions, and every page is on the shelf at ${WEB_URL}.`;
+
 // Answers a message that mentions Libby or replies to one of her answers, the way the web
 // app's Ask Libby pane does: same model, prompt and campaign material, but
 // without proposing wiki fixes.
-export async function handleAskMessage(message: Message): Promise<void> {
+//
+// While `closed`, because something it needs isn't set up, she only says so.
+export async function handleAskMessage(
+  message: Message,
+  { closed = false }: { closed?: boolean } = {},
+): Promise<void> {
   const bot = message.client.user;
   if (!message.inGuild() || !bot) return;
   const repliedToId = message.reference?.messageId;
@@ -47,6 +54,13 @@ export async function handleAskMessage(message: Message): Promise<void> {
   });
   if (!trigger || !message.channel.isSendable()) return;
   const channel = message.channel;
+
+  if (closed) {
+    await reply(message, CLOSED_REPLY).catch((error: unknown) =>
+      console.error("[ask] could not say that Ask Libby is off:", error),
+    );
+    return;
+  }
 
   let typing: NodeJS.Timeout | undefined;
   try {
@@ -85,7 +99,7 @@ export async function handleAskMessage(message: Message): Promise<void> {
     if (!dmState.canRun) {
       await reply(
         message,
-        `My reference desk for **${campaign.name}** is closed until this campaign has an active subscription. I still record every session, and every page is on the shelf at ${WEB_URL}/campaigns/${campaign.id}.`,
+        `My reference desk for **${campaign.name}** is closed until this campaign has an active subscription. I can still record your sessions, and every page is on the shelf at ${WEB_URL}/campaigns/${campaign.id}.`,
       );
       return;
     }

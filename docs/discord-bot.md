@@ -11,8 +11,8 @@ own.
    create an application. Its **Application ID** is `DISCORD_APPLICATION_ID`.
 2. Under **Bot**, reset the token and copy it into `DISCORD_TOKEN`.
 3. Under **Bot › Privileged Gateway Intents**, switch on **Message Content
-   Intent** and save. Without it the bot fails to log in with "Used
-   disallowed intents". Bots in more than 100 servers need Discord's approval
+   Intent** and save. Without it the bot still records, but doesn't answer
+   questions (Ask Libby); restart it after switching it on. Bots in more than 100 servers need Discord's approval
    for it.
 4. For logging in to the web app with Discord, under **OAuth2** copy the
    client secret into `DISCORD_CLIENT_SECRET` and add `<ORIGIN>/auth/callback`

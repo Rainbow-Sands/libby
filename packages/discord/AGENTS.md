@@ -19,7 +19,9 @@ root `AGENTS.md` for workspace-wide conventions.
 - `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
   choice, conversation and message-splitting rules, unit tested) and
   `handler.ts` (the `messageCreate` handler).
-- `env.ts` — asserts Discord, S3-compatible storage and `SECRETS_KEY` configuration.
+- `env.ts` — asserts the Discord and S3-compatible storage configuration that
+  recording needs. Anything else that is missing or invalid must not stop the bot: it is
+  logged, and only the part that needs it is off (`ASK_LIBBY_WORKS`).
 - `testing/fake-voice.ts` — test doubles for the voice connection and receiver,
   the ffmpeg clip encoder and the Opus decoder (see `session.test.ts`).
 
@@ -32,8 +34,8 @@ To add one:
 2. Add it to the `commands` object in `discord.ts`. **The object key must equal
    the command's name** — routing does `commands[interaction.commandName]`. For
    hyphenated names use a quoted key, e.g. `"add-player": addPlayer`.
-3. Commands **re-register on every startup** via `registerCommands()`; no manual
-   deploy step.
+3. Commands **re-register on every startup**, in the background until Discord takes
+   them (`keepRegisteringCommands()`); no manual deploy step.
 
 Routing runs every handler through `runCommand` (`interaction-errors.ts`): a
 thrown error is logged and answered with a fallback reply (ephemeral, or an
@@ -139,6 +141,9 @@ skipped rather than sent late. Claiming also assigns recap duty, and
 
 ## Asking Libby in Discord
 
+While Ask Libby is off (its settings are bad, or the Message Content intent is off),
+she answers only that her reference desk is closed.
+
 Libby answers in a channel only when a message mentions the bot user
 (`<@id>`; not @everyone, @here, roles or her name in text) or uses Discord's
 reply on one of her Ask Libby answers. Bots, herself included, are never
@@ -186,7 +191,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
 
 - Gateway intents: `Guilds` and `GuildVoiceStates` (voice state cache is how we
   find the caller's channel and resolve usernames), plus `GuildMessages` and
-  the privileged `MessageContent` for answering questions.
+  the privileged `MessageContent` for answering questions. Without the latter Discord
+  refuses the login, and the bot logs in again without it, with Ask Libby off.
 - Each voice activation becomes one ogg/opus clip via **ffmpeg** and is uploaded
   to S3-compatible object storage. Recording starts in the receiver's "start"
   handler, which runs on the user's first packet before that packet reaches
