@@ -24,7 +24,6 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     countOpenSessionProblems: vi.fn(async () => 0),
     getCampaignsForUser: vi.fn(async () => []),
     getCampaignSessionStats: vi.fn(async () => new Map()),
-    canCreateCampaigns: vi.fn(async () => account.hasDmAccess),
     getDmAccount: vi.fn(
       async (userId: string): Promise<DmAccount> => ({
         userId,

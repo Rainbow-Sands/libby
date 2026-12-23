@@ -618,7 +618,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   failed, plus `dm_trial_sessions_deleted`, which `deleteSession` bumps so a
   deleted session keeps its slot). `getCampaignDmState` (`billing.ts`) says whether a campaign can
   start sessions and, if not, why it is paused; `/start`, uploads and Ask
-  Libby check it. `mayCreateCampaigns` is the one rule for opening a campaign;
+  Libby check it. `campaignRefusal` is the one rule for opening a campaign,
+  and why someone may not, for the web app's pages and the bot;
   `getCampaignCreation` answers it for any Discord user, signed in or not. The subscription columns only mirror the billing provider
   (written by `applySubscriptionSnapshot`, newest fetch wins); admin grants
   and sponsored months go through `dm-access.ts`, which writes the

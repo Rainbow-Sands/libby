@@ -1,6 +1,6 @@
 <script lang="ts">
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
-  import { NO_ACCESS, plural } from "$lib/billing";
+  import { noAccess, plural } from "$lib/billing";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -21,10 +21,14 @@
     </p>
   {/if}
 
-  {#if form?.refused}
+  {#if form?.refusal}
     <p class="form-error" role="alert">
-      Libby can't start this campaign yet: {NO_ACCESS} What you typed is still here.
-      <a href="/run-a-game" target="_blank">Subscribe in a new tab</a>, then create it.
+      Libby can't start this campaign yet: {noAccess(form.refusal)} What you typed is still here.
+      {#if form.refusal === "subscription_ended"}
+        <a href="/account" target="_blank">Renew in a new tab</a>, then create it.
+      {:else}
+        <a href="/run-a-game" target="_blank">Subscribe in a new tab</a>, then create it.
+      {/if}
     </p>
   {:else if form?.message}
     <p class="form-error" role="alert">{form.message}</p>

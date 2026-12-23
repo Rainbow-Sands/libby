@@ -1,5 +1,5 @@
 import { MessageFlags } from "discord.js";
-import type { CampaignCreation } from "@rainbot/db";
+import type { CampaignCreation, CampaignRefusal } from "@rainbot/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // What /link-campaign tells someone with nothing to link, in the reply and in
@@ -27,6 +27,9 @@ const CREATE =
   "To run your own, create one at <https://libby.example/campaigns/new>, then run this again.";
 const SUBSCRIBE =
   "To run a game, subscribe at <https://libby.example/run-a-game> and Libby will keep the record while you keep the table.";
+const RENEW =
+  "Your Libby subscription has ended. To run a game, renew at <https://libby.example/account> and Libby will keep the record while you keep the table.";
+const RENEW_HINT = "your subscription has ended, renew in the Libby web app";
 const FEW = "Libby is only taking on a few Dungeon Masters for now";
 
 function creation(
@@ -34,10 +37,13 @@ function creation(
   hasDmAccess: boolean,
   limit = 0,
   used = 0,
+  refusal: CampaignRefusal = limit > 0 ? "trial_used" : "not_subscribed",
 ): CampaignCreation {
   const remaining = Math.max(0, limit - used);
+  const allowed = hasDmAccess || remaining > 0;
   return {
-    allowed: hasDmAccess || remaining > 0,
+    allowed,
+    refusal: allowed ? null : refusal,
     hasDmAccess,
     billingEnabled,
     trial: { limit, used, remaining },
@@ -136,6 +142,24 @@ describe("/link-campaign with nothing to link", () => {
       creation(true, false),
       SUBSCRIBE,
       "subscribe in the Libby web app to run a game",
+    ],
+    [
+      "billing on, subscription ended after the trial's sessions",
+      creation(true, false, 3, 10, "subscription_ended"),
+      RENEW,
+      RENEW_HINT,
+    ],
+    [
+      "billing on, subscription ended and no trial",
+      creation(true, false, 0, 10, "subscription_ended"),
+      RENEW,
+      RENEW_HINT,
+    ],
+    [
+      "billing off, subscription ended",
+      creation(false, false, 0, 10, "subscription_ended"),
+      `${FEW}.`,
+      FEW,
     ],
   ])("%s", async (_case, state, words, hint) => {
     db.getCampaignCreation.mockResolvedValue(state);

@@ -1,5 +1,5 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { canCreateCampaigns, createCampaign, getDmAccount, mayCreateCampaigns } from "@rainbot/db";
+import { campaignRefusal, createCampaign, getDmAccount } from "@rainbot/db";
 import { cleanName } from "$lib/server/campaign-access";
 import { loginHref } from "$lib/login";
 import { billing } from "$lib/server/billing";
@@ -17,7 +17,7 @@ export const load: PageServerLoad = async ({ locals, url, request }) => {
   // how to get them. After a refused submit this runs again for the POST; the
   // form stays, so nothing typed is lost.
   const account = await getDmAccount(locals.user.id);
-  if (!account || !mayCreateCampaigns(account)) {
+  if (!account || campaignRefusal(account)) {
     if (!billing) throw error(403, NOT_ALLOWED_FREE);
     if (request.method === "POST") return { trial: null };
     throw redirect(303, "/run-a-game?from=new-campaign");
@@ -28,15 +28,16 @@ export const load: PageServerLoad = async ({ locals, url, request }) => {
 export const actions: Actions = {
   default: async ({ request, locals }) => {
     if (!locals.user) throw error(401, "Please log in to create a campaign.");
-    const allowed = await canCreateCampaigns(locals.user.id);
-    if (!allowed && !billing) throw error(403, NOT_ALLOWED_FREE);
+    const account = await getDmAccount(locals.user.id);
+    const refusal = account ? campaignRefusal(account) : "not_subscribed";
+    if (refusal && !billing) throw error(403, NOT_ALLOWED_FREE);
 
     const formData = await request.formData();
     const typedName = String(formData.get("name") ?? "");
     const name = cleanName(typedName, 200);
     const description = String(formData.get("description") ?? "").trim();
     // Access ended while the form was open.
-    if (!allowed) return fail(403, { refused: true, name: typedName, description });
+    if (refusal) return fail(403, { refusal, name: typedName, description });
     if (!name) {
       return fail(400, {
         message: "Give the campaign a name of up to 200 characters.",

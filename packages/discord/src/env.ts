@@ -7,12 +7,25 @@ function get(name: string): string {
   return value;
 }
 
+// The web app refuses to start on an invalid list. Here it only words one
+// reply, and stopping would mean no recording, so the bot goes without it.
+function adminDiscordIds(): ReadonlySet<string> {
+  try {
+    return parseAdminDiscordIds(process.env.ADMIN_DISCORD_IDS);
+  } catch (err) {
+    console.error(
+      `[env] ${err instanceof Error ? err.message : String(err)}. Ignoring ADMIN_DISCORD_IDS and carrying on; the web app won't start with this value.`,
+    );
+    return new Set();
+  }
+}
+
 export const DISCORD_TOKEN = get("DISCORD_TOKEN");
 export const DISCORD_APPLICATION_ID = get("DISCORD_APPLICATION_ID");
 export const WEB_URL = get("WEB_URL");
 // Optional: the web app makes these people admins when they sign in, so
 // /link-campaign can tell one who hasn't yet that they may create a campaign.
-export const ADMIN_DISCORD_IDS = parseAdminDiscordIds(process.env.ADMIN_DISCORD_IDS);
+export const ADMIN_DISCORD_IDS = adminDiscordIds();
 export const S3_BUCKET_AUDIO = get("S3_BUCKET_AUDIO");
 export const S3_REGION = get("S3_REGION");
 // Optional: how long an empty voice channel waits before the session ends.

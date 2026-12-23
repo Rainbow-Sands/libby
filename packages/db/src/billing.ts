@@ -67,20 +67,28 @@ export async function getDmAccount(userId: string): Promise<DmAccount | null> {
   return { ...account, hasDmAccess: hasDmAccess(row), trial: trialState(trialUsed) };
 }
 
-// Creating a campaign takes DM access or trial sessions left. The one rule,
-// for the web app's pages and the bot's /link-campaign.
-export function mayCreateCampaigns(account: Pick<DmAccount, "hasDmAccess" | "trial">): boolean {
-  return account.hasDmAccess || account.trial.remaining > 0;
-}
+// Why someone may not create a campaign. A subscription that ended comes
+// before the trial: sessions run while paying count towards it, so that DM has
+// usually "used" the trial too, but that isn't what stopped them.
+export type CampaignRefusal = "subscription_ended" | "trial_used" | "not_subscribed";
 
-export async function canCreateCampaigns(userId: string): Promise<boolean> {
-  const account = await getDmAccount(userId);
-  return account !== null && mayCreateCampaigns(account);
+// Null for someone who may create one, which takes DM access (a subscription
+// that is past due, or cancelled but paid up, still gives it) or trial sessions
+// left. The one rule, for the web app's pages and the bot's /link-campaign.
+// While billing is off the refusal stands, but callers don't give the reason.
+export function campaignRefusal(
+  account: Pick<DmAccount, "hasDmAccess" | "trial" | "subscriptionStatus">,
+): CampaignRefusal | null {
+  if (account.hasDmAccess || account.trial.remaining > 0) return null;
+  if (account.subscriptionStatus === "canceled") return "subscription_ended";
+  return account.trial.limit > 0 ? "trial_used" : "not_subscribed";
 }
 
 // What the web app would let a Discord user do about running a game.
 export interface CampaignCreation {
   allowed: boolean;
+  // Null when allowed.
+  refusal: CampaignRefusal | null;
   hasDmAccess: boolean;
   billingEnabled: boolean;
   trial: TrialState;
@@ -100,9 +108,14 @@ export async function getCampaignCreation(
     hasDmAccess: (account?.hasDmAccess ?? false) || adminAtSignIn,
     trial: account?.trial ?? trialState(0),
   };
+  const refusal = campaignRefusal({
+    ...standing,
+    subscriptionStatus: account?.subscriptionStatus ?? "none",
+  });
   return {
     ...standing,
-    allowed: mayCreateCampaigns(standing),
+    allowed: refusal === null,
+    refusal,
     billingEnabled: dmBillingEnabled(),
   };
 }

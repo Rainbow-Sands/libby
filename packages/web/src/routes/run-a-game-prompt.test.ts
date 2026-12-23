@@ -1,6 +1,6 @@
 import { render } from "svelte/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { TrialState } from "@rainbot/db";
+import type { SubscriptionStatus, TrialState } from "@rainbot/db";
 import { PLAYER } from "../test/campaign-access.ts";
 import { formRequest, outcome, routeEvent } from "../test/route.ts";
 
@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   billing: null as object | null,
   trial: { limit: 0, used: 0, remaining: 0 } as TrialState,
   hasDmAccess: false,
+  subscriptionStatus: "none" as SubscriptionStatus,
   price: null as object | null,
 }));
 
@@ -27,11 +28,10 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rainbot/db")>()),
   getCampaignsForUser: vi.fn(async () => []),
   getCampaignSessionStats: vi.fn(async () => new Map()),
-  canCreateCampaigns: vi.fn(async () => state.hasDmAccess || state.trial.remaining > 0),
   createCampaign: vi.fn(async () => ({ id: "new-id" })),
   getDmAccount: vi.fn(async () => ({
     hasDmAccess: state.hasDmAccess,
-    subscriptionStatus: "none",
+    subscriptionStatus: state.subscriptionStatus,
     trial: state.trial,
   })),
 }));
@@ -54,10 +54,15 @@ const PRICE = { amount: 1000, currency: "CAD", interval: "month", intervalCount:
 beforeEach(() => {
   vi.clearAllMocks();
   state.hasDmAccess = false;
+  state.subscriptionStatus = "none";
   state.price = PRICE;
 });
 
-function read(body: string): { text: string; links: (string | undefined)[] } {
+function read(body: string): {
+  text: string;
+  links: (string | undefined)[];
+  buttons: string[];
+} {
   return {
     text: body
       .replace(/<!--.*?-->/g, "")
@@ -65,6 +70,7 @@ function read(body: string): { text: string; links: (string | undefined)[] } {
       .replace(/\s+/g, " ")
       .replace(/ ([.,])/g, "$1"),
     links: [...body.matchAll(/<a[^>]*href="([^"]*)"/g)].map((match) => match[1]),
+    buttons: [...body.matchAll(/<button[^>]*>([^<]*)</g)].map((match) => match[1]!.trim()),
   };
 }
 
@@ -172,13 +178,105 @@ describe("with billing on", () => {
     expect(createCampaignQuery).toHaveBeenCalledOnce();
   });
 
+  // The trial's sessions ran while they were paying, so it reads as used up.
+  describe.each([
+    ["with the trial used up", { limit: 3, used: 10, remaining: 0 }],
+    ["with no trial", { limit: 0, used: 10, remaining: 0 }],
+  ])("after a subscription ended, %s", (_case, trial) => {
+    beforeEach(() => {
+      state.subscriptionStatus = "canceled";
+      state.trial = trial;
+    });
+
+    it("says so on the home page and links to the account page's Renew", async () => {
+      const { text, links } = await homePage();
+      expect(text).toContain(
+        "Want to run a game? Your Libby subscription has ended. Renew and Libby will keep the record while you keep the table.",
+      );
+      expect(text).not.toMatch(/free session|Subscribe/);
+      expect(text).not.toMatch(NOBODY);
+      expect(links).toEqual(["/account"]);
+    });
+
+    it("says so on Run a game, with a Renew button", async () => {
+      const { text, buttons } = await runAGamePage("/run-a-game?from=new-campaign");
+      expect(text).toContain(
+        "Libby can't start a campaign for you yet: your subscription has ended.",
+      );
+      expect(text).toContain(
+        "Your Libby subscription has ended. Renew and Libby picks up right where you left off; everything she recorded is still on the shelf.",
+      );
+      expect(text).not.toMatch(/free session|no subscription/);
+      expect(text).not.toMatch(NOBODY);
+      expect(buttons).toEqual(["Renew"]);
+      expect((await runAGamePage()).text).not.toContain("can't start a campaign");
+    });
+
+    it("says so on the refused new campaign form, which keeps what was typed", async () => {
+      const refused = await createCampaign();
+      expect(refused).toMatchObject({
+        kind: "fail",
+        status: 403,
+        data: { refusal: "subscription_ended", name: "Stormwreck" },
+      });
+      const { body } = render(NewCampaignPage, {
+        props: {
+          data: { trial: null } as never,
+          form: (refused as { data: unknown }).data as never,
+        },
+      });
+      const { text, links } = read(body);
+      expect(text).toContain(
+        "Libby can't start this campaign yet: your subscription has ended. What you typed is still here. Renew in a new tab, then create it.",
+      );
+      expect(links).toContain("/account");
+      expect(links).not.toContain("/run-a-game");
+    });
+  });
+
+  it("keeps offering the trial sessions left after a subscription ended", async () => {
+    state.subscriptionStatus = "canceled";
+    state.trial = { limit: 3, used: 1, remaining: 2 };
+    const { text, links } = await homePage();
+    expect(text).toContain("You have 2 free sessions left with Libby, no card needed.");
+    expect(links).toContain("/campaigns/new");
+    const offer = await runAGamePage();
+    expect(offer.text).toContain("You have 2 free sessions left. Subscribe any time");
+    expect(offer.buttons).toEqual(["Subscribe now"]);
+    expect(text + offer.text).not.toMatch(/subscription has ended|Renew/);
+    expect(await createCampaign()).toMatchObject({ kind: "redirect" });
+  });
+
+  // "active" covers a subscription cancelled but paid up to its period's end.
+  it.each(["past_due", "active", "canceled"] as const)(
+    "doesn't call a %s subscription ended while the DM has access",
+    async (status) => {
+      state.subscriptionStatus = status;
+      state.hasDmAccess = true;
+      state.trial = { limit: 3, used: 10, remaining: 0 };
+      const { text, links } = await homePage();
+      const offer = await runAGamePage("/run-a-game?from=new-campaign");
+      expect(links).toEqual(["/campaigns/new"]);
+      expect(offer.text).toContain("Your table is already open.");
+      expect(text + offer.text).not.toMatch(/has ended|Renew|free session/);
+      expect(await createCampaign()).toMatchObject({ kind: "redirect" });
+    },
+  );
+
+  it("still says Subscribe to someone who never did", async () => {
+    state.trial = { limit: 3, used: 3, remaining: 0 };
+    const { text, buttons } = await runAGamePage();
+    expect(text).toContain("You've used your 3 free sessions. Subscribe and Libby picks up");
+    expect(buttons).toEqual(["Subscribe"]);
+  });
+
   it("keeps what was typed when access ended before the form was sent", async () => {
     state.trial = { limit: 0, used: 0, remaining: 0 };
     const refused = await createCampaign();
     expect(refused).toEqual({
       kind: "fail",
       status: 403,
-      data: { refused: true, name: "Stormwreck", description: "Dragons & isles" },
+      data: { refusal: "not_subscribed", name: "Stormwreck", description: "Dragons & isles" },
     });
     expect(createCampaignQuery).not.toHaveBeenCalled();
     // SvelteKit then loads the page again for the same POST.
@@ -236,6 +334,15 @@ describe("with billing off", () => {
     expect(text).not.toMatch(/free|subscribe|cost/i);
     expect(text).not.toMatch(NOBODY);
     expect(links).toEqual([]);
+  });
+
+  it("says the same to someone whose subscription ended before billing was turned off", async () => {
+    state.subscriptionStatus = "canceled";
+    const { text, links } = await homePage();
+    expect(text).toContain("Libby is only taking on a few Dungeon Masters for now.");
+    expect(text).not.toMatch(/subscription|renew/i);
+    expect(links).toEqual([]);
+    expect(await createCampaign()).toMatchObject({ kind: "error", status: 403 });
   });
 
   it("says the same when a new campaign is refused", async () => {

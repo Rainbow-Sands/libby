@@ -4,7 +4,6 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   applySubscriptionSnapshot,
-  canCreateCampaigns,
   claimBillingEvent,
   getCampaignCreation,
   getCampaignDmState,
@@ -25,6 +24,11 @@ const PLAYER = "100000000000000002";
 const ADMIN = "100000000000000003";
 const DAY = 86_400_000;
 let campaignId: string;
+
+async function canCreateCampaigns(userId: string): Promise<boolean> {
+  return (await getCampaignCreation(userId, new Set())).allowed;
+}
+
 let sessionCount = 0;
 
 async function addSession(status: "recording" | "done" | "failed" | "transcribing") {
@@ -167,6 +171,7 @@ describe("getCampaignCreation", () => {
   it("offers the whole trial to someone who never signed in, as the web app would", async () => {
     const offer = {
       allowed: true,
+      refusal: null,
       hasDmAccess: false,
       billingEnabled: true,
       trial: { limit: 3, used: 0, remaining: 3 },
@@ -240,6 +245,59 @@ describe("getCampaignCreation", () => {
 
     await setDmFreeAccess(DM, ADMIN, true);
     expect(await getCampaignCreation(DM, NOBODY)).toMatchObject(allowed);
+  });
+});
+
+// Why the web app and /link-campaign refuse a campaign.
+describe("the reason a campaign is refused", () => {
+  const refusalFor = async () => (await getCampaignCreation(DM, new Set())).refusal;
+  const subscription = async (overrides: Partial<SubscriptionSnapshot>) => {
+    await setBillingCustomer(DM, "cus_1");
+    await applySubscriptionSnapshot("cus_1", snapshot(overrides));
+  };
+  const useTrial = async () => {
+    for (let i = 0; i < 3; i++) await addSession("done");
+  };
+
+  it("is the ended subscription, not the trial its paid sessions used up", async () => {
+    await useTrial();
+    expect(await refusalFor()).toBe("trial_used");
+    await subscription({ status: "canceled", renewsAt: new Date(Date.now() - DAY) });
+    expect(await refusalFor()).toBe("subscription_ended");
+    delete process.env.DM_TRIAL_SESSIONS;
+    expect(await refusalFor()).toBe("subscription_ended");
+  });
+
+  it("is nothing while an ended subscription leaves trial sessions, credit or free access", async () => {
+    await subscription({ status: "canceled" });
+    expect(await refusalFor()).toBeNull();
+    await useTrial();
+    expect(await refusalFor()).toBe("subscription_ended");
+    await grantDmCredit({ userId: DM, actorUserId: ADMIN, months: 1, source: "admin" });
+    expect(await refusalFor()).toBeNull();
+    await revokeDmCredit(DM, ADMIN);
+    await setDmFreeAccess(DM, ADMIN, true);
+    expect(await refusalFor()).toBeNull();
+  });
+
+  it.each([
+    ["past due", { status: "past_due" as const, renewsAt: new Date(Date.now() - DAY) }],
+    ["cancelled but paid up", { cancelsAtPeriodEnd: true }],
+  ])("is nothing while a subscription is %s", async (_case, overrides) => {
+    await useTrial();
+    await subscription(overrides);
+    expect(await refusalFor()).toBeNull();
+  });
+
+  it("stays the trial once credit runs out, or no subscription without a trial", async () => {
+    await useTrial();
+    await db
+      .update(users)
+      .set({ dmCreditUntil: new Date(Date.now() - DAY) })
+      .where(eq(users.id, DM));
+    expect(await refusalFor()).toBe("trial_used");
+    delete process.env.DM_TRIAL_SESSIONS;
+    expect(await refusalFor()).toBe("not_subscribed");
   });
 });
 

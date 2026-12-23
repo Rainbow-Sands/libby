@@ -1,6 +1,6 @@
 // Display helpers for DM subscriptions, credit and the trial. Safe for the
 // browser: only types come from @rainbot/db.
-import type { SubscriptionStatus } from "@rainbot/db";
+import type { CampaignRefusal, SubscriptionStatus } from "@rainbot/db";
 
 export interface PriceDisplay {
   amount: number | null;
@@ -54,8 +54,13 @@ export const SUBSCRIPTION_LABELS: Record<SubscriptionStatus, string> = {
   canceled: "Ended",
 };
 
-// Why someone can't start a campaign while billing is on.
-export const NO_ACCESS = "you have no subscription, credit or free sessions.";
+// Why someone can't start a campaign while billing is on: the end of a
+// sentence.
+export function noAccess(refusal: CampaignRefusal): string {
+  return refusal === "subscription_ended"
+    ? "your subscription has ended."
+    : "you have no subscription, credit or free sessions.";
+}
 
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;

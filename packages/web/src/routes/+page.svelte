@@ -38,6 +38,12 @@
           <a href="/run-a-game">See what it costs after that</a>.
         </p>
         <p><a class="btn" href="/campaigns/new">Start a campaign</a></p>
+      {:else if data.refusal === "subscription_ended"}
+        <p class="muted">
+          Want to run a game? Your Libby subscription has ended. Renew and Libby will keep the record
+          while you keep the table.
+        </p>
+        <p><a class="btn" href="/account">Renew</a></p>
       {:else}
         <p class="muted">
           Want to run a game?

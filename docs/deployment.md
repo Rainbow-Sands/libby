@@ -42,7 +42,9 @@ jobs finish for 15 seconds and hands the rest back to the queue.
 ## Admins
 
 Each sign-in makes the users listed in `ADMIN_DISCORD_IDS` admins. The list
-only grants admin, so taking an ID out of it doesn't remove anyone.
+only grants admin, so taking an ID out of it doesn't remove anyone. If the list
+has an invalid ID, the web app doesn't start; the bot logs an error, ignores the
+whole list and keeps recording.
 
 To remove an admin, use **Remove admin…** on their row in **Admin › Members**.
 You can't remove yourself, and Libby always keeps at least one admin. If the

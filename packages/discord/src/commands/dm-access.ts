@@ -48,6 +48,7 @@ const FEW_DMS = "Libby is only taking on a few Dungeon Masters for now";
 // game of their own, matching what the web app would let them do.
 export function runYourOwnReply({
   allowed,
+  refusal,
   hasDmAccess,
   billingEnabled,
   trial,
@@ -65,7 +66,10 @@ export function runYourOwnReply({
     return `${create} ${first} free, no card needed.`;
   }
   if (!billingEnabled) return `${FEW_DMS}.`;
-  const used = trial.limit > 0 ? `You've used your ${sessions(trial.limit)}. ` : "";
+  if (refusal === "subscription_ended") {
+    return `Your Libby subscription has ended. To run a game, renew at ${link("/account")} and Libby will keep the record while you keep the table.`;
+  }
+  const used = refusal === "trial_used" ? `You've used your ${sessions(trial.limit)}. ` : "";
   return `${used}To run a game, subscribe at ${link("/run-a-game")} and Libby will keep the record while you keep the table.`;
 }
 
@@ -73,6 +77,7 @@ export function runYourOwnReply({
 // characters and shows no links in it; picking it sends the reply above.
 export function runYourOwnHint({
   allowed,
+  refusal,
   hasDmAccess,
   billingEnabled,
   trial,
@@ -82,7 +87,10 @@ export function runYourOwnHint({
     return hasDmAccess ? create : `${create}, ${sessions(trial.remaining)} left`;
   }
   if (!billingEnabled) return FEW_DMS;
-  return trial.limit > 0
+  if (refusal === "subscription_ended") {
+    return "your subscription has ended, renew in the Libby web app";
+  }
+  return refusal === "trial_used"
     ? "free trial used up, subscribe in the Libby web app"
     : "subscribe in the Libby web app to run a game";
 }
