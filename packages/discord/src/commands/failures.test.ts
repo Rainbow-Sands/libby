@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   addCampaignMember: vi.fn(),
   removeCampaignMember: vi.fn(),
   getCampaignMeta: vi.fn(),
+  getCampaignReminder: vi.fn(),
   isAdmin: vi.fn(async (_userId: string) => false),
   getCampaignAccess: vi.fn(),
   getCampaignRoleHolders: vi.fn(),

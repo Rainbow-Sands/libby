@@ -387,6 +387,7 @@ export {
   setCampaignReminderSchedule,
   setRecapRotation,
   skipCampaignRecapper,
+  type RecapAssignment,
   type CampaignReminder,
   type ClaimedReminder,
   type DueCampaignReminder,

@@ -7,7 +7,9 @@ import {
 import {
   getCampaignAccess,
   getCampaignMeta,
+  getCampaignReminder,
   getCampaignRemindersForChannel,
+  type RecapAssignment,
   skipCampaignRecapper,
 } from "@rainbot/db";
 import {
@@ -17,6 +19,28 @@ import {
   isCampaignId,
 } from "./autocomplete.ts";
 import { privately } from "./replies.ts";
+
+// Whom a /skip-recapper that failed meant to skip, by campaign. It may have
+// worked with only its answer lost: trying again must not skip the next person
+// too. Kept for a while only, since a later command means whoever is on duty.
+const triedToSkip = new Map<string, { assignment: RecapAssignment; at: number }>();
+const TRY_AGAIN_MS = 10 * 60_000;
+
+async function skipCurrentRecapper(campaignId: string) {
+  const tried = triedToSkip.get(campaignId);
+  let assignment = tried && Date.now() - tried.at < TRY_AGAIN_MS ? tried.assignment : undefined;
+  if (!assignment) {
+    const reminder = await getCampaignReminder(campaignId);
+    if (reminder?.recapUserId && reminder.recapSessionAt) {
+      const { recapUserId, recapSessionAt } = reminder;
+      assignment = { recapUserId, recapSessionAt };
+    }
+  }
+  if (assignment) triedToSkip.set(campaignId, { assignment, at: Date.now() });
+  const result = await skipCampaignRecapper(campaignId, new Date(), assignment);
+  triedToSkip.delete(campaignId);
+  return result;
+}
 
 export const skipRecapper = {
   data: new SlashCommandBuilder()
@@ -72,7 +96,7 @@ export const skipRecapper = {
 
     let result;
     try {
-      result = await skipCampaignRecapper(campaignId);
+      result = await skipCurrentRecapper(campaignId);
     } catch (err) {
       console.error("[skip-recapper] failed to skip recapper:", err);
       await interaction.reply(

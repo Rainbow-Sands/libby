@@ -2,6 +2,7 @@ import type { Client } from "discord.js";
 import {
   claimCampaignReminder,
   getCampaignCast,
+  getCampaignReminder,
   getDueCampaignReminders,
   nextSessionAfter,
   REMINDER_LEAD_MS,
@@ -30,31 +31,62 @@ export function startReminderScheduler(bot: Client): void {
   void poll();
 }
 
-async function sendDueReminders(bot: Client, now: Date): Promise<void> {
+// Reminders claimed, or perhaps claimed (its answer may be lost), and not posted
+// yet, by campaign: the session each is for, and the one after it.
+const unposted = new Map<string, { occurrence: Date; next: Date }>();
+
+export async function sendDueReminders(bot: Client, now: Date): Promise<void> {
+  for (const [campaignId, reminder] of unposted) {
+    await postClaimed(bot, campaignId, reminder, now).catch((error: unknown) =>
+      console.error(`[reminders] still could not post reminder for ${campaignId}:`, error),
+    );
+  }
+
   const due = await getDueCampaignReminders(new Date(now.getTime() + REMINDER_LEAD_MS));
-  for (const reminder of due) {
-    const occurrence = reminder.nextSessionAt;
-    const next = nextSessionAfter(reminder.schedule, occurrence > now ? occurrence : now);
-    // Claim before sending so a reminder is posted at most once. Claiming also
-    // assigns recap duty, unless the session started while the bot was down.
-    const started = occurrence <= now;
-    const claim = await claimCampaignReminder(reminder.campaignId, occurrence, next, !started);
-    if (!claim.claimed) continue;
-
-    if (started) {
-      console.warn(
-        `[reminders] skipped reminder for campaign ${reminder.campaignId}: ` +
-          `session at ${occurrence.toISOString()} already started`,
-      );
-      continue;
-    }
-
+  for (const { campaignId, schedule, nextSessionAt: occurrence } of due) {
     try {
-      await postReminder(bot, reminder, occurrence, claim.recapUserId);
-    } catch (err) {
-      console.error(`[reminders] failed to post reminder for ${reminder.campaignId}:`, err);
+      const next = nextSessionAfter(schedule, occurrence > now ? occurrence : now);
+      // Claim before sending so a reminder is posted once. Claiming also
+      // assigns recap duty, unless the session started while the bot was down.
+      const started = occurrence <= now;
+      if (!started) unposted.set(campaignId, { occurrence, next });
+      const claim = await claimCampaignReminder(campaignId, occurrence, next, !started);
+      if (started) {
+        if (claim.claimed) {
+          console.warn(
+            `[reminders] skipped reminder for campaign ${campaignId}: ` +
+              `session at ${occurrence.toISOString()} already started`,
+          );
+        }
+        continue;
+      }
+      await postClaimed(bot, campaignId, { occurrence, next }, now);
+    } catch (error) {
+      console.error(`[reminders] could not post reminder for ${campaignId}, trying again:`, error);
     }
   }
+}
+
+// Posts a claimed reminder and forgets it, or throws to have it tried at the
+// next poll. Reads it again, since minutes may have passed: the channel, the
+// schedule and who is on recap duty may be others now.
+async function postClaimed(
+  bot: Client,
+  campaignId: string,
+  { occurrence, next }: { occurrence: Date; next: Date },
+  now: Date,
+): Promise<void> {
+  const reminder = occurrence > now ? await getCampaignReminder(campaignId) : null;
+  // Not claimed after all (it is still due), rescheduled, or too late.
+  if (
+    reminder?.nextSessionAt?.getTime() === next.getTime() &&
+    reminder.recapSessionAt?.getTime() === occurrence.getTime()
+  ) {
+    await postReminder(bot, reminder, occurrence, reminder.recapUserId);
+  } else {
+    console.warn(`[reminders] did not post reminder for ${campaignId}: it no longer applies`);
+  }
+  unposted.delete(campaignId);
 }
 
 async function postReminder(
@@ -79,6 +111,10 @@ async function postReminder(
 
   await channel.send({
     content: lines.join("\n"),
+    // Discord takes a message with the same nonce only once, for the case that
+    // it had posted one whose answer was lost.
+    nonce: `${timestamp}-${reminder.campaignId.slice(0, 8)}`,
+    enforceNonce: true,
     allowedMentions: { users: recapUserId ? [recapUserId, ...playerIds] : playerIds },
   });
 }

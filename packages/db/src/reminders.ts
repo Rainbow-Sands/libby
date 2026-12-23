@@ -129,6 +129,11 @@ export function isRecapAssignmentCurrent(
   );
 }
 
+export interface RecapAssignment {
+  recapUserId: string;
+  recapSessionAt: Date;
+}
+
 export type SkipRecapperResult =
   | { status: "no-recapper" }
   // The assignment belongs to a session that is already over.
@@ -138,10 +143,14 @@ export type SkipRecapperResult =
 // Takes recap duty away from the current recapper and gives it to whoever
 // recapped least recently among those not yet skipped for that session. The
 // skipped member's previous recap date is restored, so they go first next time.
-// Refuses once the session is over (see isRecapAssignmentCurrent).
+// Refuses once the session is over (see isRecapAssignmentCurrent). With
+// `expected`, the assignment the caller means to skip, one skipped already is
+// answered the same way again and nobody else is: so it is safe to repeat when
+// its answer was lost, and two callers at once skip one person.
 export async function skipCampaignRecapper(
   campaignId: string,
   now: Date = new Date(),
+  expected?: RecapAssignment,
 ): Promise<SkipRecapperResult> {
   return db.transaction(async (tx) => {
     const [reminder] = await tx
@@ -154,6 +163,15 @@ export async function skipCampaignRecapper(
       .from(campaignReminders)
       .where(eq(campaignReminders.campaignId, campaignId))
       .for("update");
+    if (
+      expected &&
+      reminder?.recapSessionAt?.getTime() === expected.recapSessionAt.getTime() &&
+      reminder.recapUserId !== expected.recapUserId &&
+      reminder.recapSkippedUserIds.includes(expected.recapUserId)
+    ) {
+      const { recapUserId } = reminder;
+      return { status: "skipped", skippedUserId: expected.recapUserId, recapUserId };
+    }
     if (!reminder?.recapUserId || !reminder.recapSessionAt) return { status: "no-recapper" };
     if (!isRecapAssignmentCurrent(reminder, now)) {
       return { status: "session-over", recapSessionAt: reminder.recapSessionAt };

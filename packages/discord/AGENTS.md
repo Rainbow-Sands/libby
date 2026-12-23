@@ -137,10 +137,13 @@ command in `commands/registration.test.ts`.
 `/reminder` records the channel it was run in (`campaign_reminders`, one row per
 campaign) and replies with a link to the web app's schedule page, where the DM
 sets the weekly day, time and time zone plus the recap rotation. The scheduler
-claims each occurrence with a conditional update before posting, so a reminder
-is sent at most once; an occurrence that started while the bot was down is
+claims each occurrence with a conditional update before posting, so overlapping
+polls send it once. One that was claimed but not posted, or whose claim's answer
+was lost, is tried again at every poll until the session starts (in memory, so
+not after a restart); an occurrence that started while the bot was down is
 skipped rather than sent late. Claiming also assigns recap duty, and
-`/skip-recapper` hands it to the next member in line.
+`/skip-recapper` hands it to the next member in line. It names whom it skips, so
+trying it again after an error doesn't skip the next member too.
 
 ## Asking Libby in Discord
 
