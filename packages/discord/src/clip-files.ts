@@ -150,13 +150,15 @@ async function removeFile(file: string): Promise<boolean> {
   }
 }
 
+const unusableDir = (sessionDir: string) => path.join(sessionDir, "unusable");
+
 // Moves a clip that can never be registered, since nothing says whose it is or
 // the database has no place for it, out of the clips to save. Its audio is
 // kept for someone to look at, without holding anything up, with whatever
 // there is of its sidecar.
 // Returns whether it was moved.
 async function setAside(sessionDir: string, segmentId: string, reason: string): Promise<boolean> {
-  const unusable = path.join(sessionDir, "unusable");
+  const unusable = unusableDir(sessionDir);
   const clip = path.join(sessionDir, "clips", `${segmentId}.ogg`);
   const sidecar = sidecarPath(clip);
   try {
@@ -307,15 +309,42 @@ export async function removeClip(sessionDir: string, segmentId: string): Promise
   return (await removeFile(clip)) && (await removeFile(sidecarPath(clip)));
 }
 
+// Deletes what was set aside of a clip: the clip itself (setAside), or what a
+// cut left out of it, named after it (truncateClip in @rainbot/worker). Returns
+// whether all of it is gone.
+async function removeSetAside(sessionDir: string, segmentId: string): Promise<boolean> {
+  const unusable = unusableDir(sessionDir);
+  let files: string[];
+  try {
+    files = await readdir(unusable);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    console.error(`[session] could not look for clip ${segmentId} in ${unusable}:`, error);
+    return false;
+  }
+  const own = files.filter(
+    (file) => file.startsWith(segmentId) && /^[-.]/.test(file.slice(segmentId.length)),
+  );
+  if (own.length === 0) return true;
+  const gone = await Promise.all(own.map((file) => removeFile(path.join(unusable, file))));
+  // Only when nothing else is in it. An empty one would keep the session's
+  // directory for ever.
+  await rmdir(unusable).catch(() => undefined);
+  return gone.every(Boolean);
+}
+
 // Removes clips of people who weren't in the session from disk, with the
-// sidecars that would register them, and from Postgres and storage. Returns
-// whether the disk let go of all of them. Safe to repeat.
+// sidecars that would register them and anything set aside of them, and from
+// Postgres and storage. Returns whether the disk let go of all of them. Safe to
+// repeat.
 export async function removeStrangersClips(
   sessionId: string,
   sessionDir: string,
   segmentIds: readonly string[],
 ): Promise<boolean> {
-  const gone = await Promise.all(segmentIds.map((id) => removeClip(sessionDir, id)));
+  const gone = await Promise.all(
+    segmentIds.flatMap((id) => [removeClip(sessionDir, id), removeSetAside(sessionDir, id)]),
+  );
   await removeAudioSegments(sessionId, segmentIds, STRANGERS_CLIP_REASON);
   return gone.every(Boolean);
 }

@@ -35,7 +35,8 @@ const SERIAL_AT = 14;
 // Pages of another recording may be in the file, and no rule can always tell
 // which are the clip's own. What isn't taken for them is written to
 // `leftOutDir`, one file per recording and cut at the same time, before the
-// clip is touched. So nothing readable from before the cut is ever lost, and
+// clip is touched. So nothing readable from before the cut is ever lost, except
+// that a clip of MIN_CLIP_BYTES or less counts as no audio ("nothing"), and
 // nothing from after it is kept anywhere. When that can't be written, this
 // throws too.
 export async function truncateClip(
