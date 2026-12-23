@@ -22,7 +22,11 @@ const worker = vi.hoisted(() => ({
   beginSessionShutdown: vi.fn(),
   finishSessionShutdown: vi.fn(),
 }));
-const db = vi.hoisted(() => ({ getProcessingRun: vi.fn(), recordRecordingHeartbeat: vi.fn() }));
+const db = vi.hoisted(() => ({
+  getProcessingRun: vi.fn(),
+  recordRecordingHeartbeat: vi.fn(),
+  getSessionsMissingOnlyLateClips: vi.fn(async () => []),
+}));
 const clipFiles = vi.hoisted(() => ({
   busyClips: new Set<string>(),
   hasMeaningfulAudio: vi.fn(),
@@ -62,7 +66,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("@rainbot/db", () => db);
-vi.mock("./clip-files.ts", () => clipFiles);
+vi.mock("./clip-files.ts", async (importOriginal) => {
+  const { RetryPass, shuffled } = await importOriginal<typeof import("./clip-files.ts")>();
+  return { ...clipFiles, RetryPass, shuffled };
+});
 const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn(async () => {}) }));
 vi.mock("./recording-notice.ts", () => notice);
 vi.mock("./env.ts", () => ({ EMPTY_CHANNEL_GRACE_MS: 120_000 }));
@@ -123,8 +130,9 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
 }));
 
 const { attachRecordingSession } = await import("./session.ts");
-const { getActiveSession, getUnfinishedShutdown, setActiveSession, setUnfinishedShutdown } =
+const { getActiveSession, getUnfinishedShutdown, removeUnfinishedShutdown, setActiveSession } =
   await import("./recording.ts");
+const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
 const { voiceLostNotice } = await import("./voice-connection.ts");
 
@@ -241,7 +249,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setActiveSession(GUILD, null);
-  setUnfinishedShutdown(GUILD, null);
+  for (let left; (left = getUnfinishedShutdown(GUILD)); ) removeUnfinishedShutdown(GUILD, left);
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -728,6 +736,36 @@ describe("ending a session", () => {
       RUN,
       60 * 60_000,
     );
+  });
+});
+
+describe("a database that stays down after the stop", () => {
+  it("closes the session once it is back, without a restart or another word recorded", async () => {
+    worker.beginSessionShutdown.mockRejectedValue(new Error("database down"));
+    const { receiver, session, connection } = attach();
+    receiver.speak("alice", packet("goodnight"));
+    await settle();
+    const ending = expect(session.end()).rejects.toBeInstanceOf(SessionShutdownIncompleteError);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await ending;
+
+    // Still down at the next pass.
+    const pass = retryUnsavedClips(path.join(sessionDir, "none"));
+    await vi.advanceTimersByTimeAsync(15_000);
+    await pass;
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    expect(getUnfinishedShutdown(GUILD)).toBe(session.end);
+
+    worker.beginSessionShutdown.mockResolvedValue(undefined);
+    receiver.speak("alice", packet("still here"));
+    await retryUnsavedClips(path.join(sessionDir, "none"));
+
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith(SESSION, RUN);
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
+    expect(getActiveSession(GUILD)).toBeNull();
+    expect(voice.connections).toHaveLength(1);
+    expect(connection.destroyCount).toBe(1);
+    expect(worker.registerAudioSegment).toHaveBeenCalledOnce();
   });
 });
 

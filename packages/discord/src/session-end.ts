@@ -37,8 +37,9 @@ export interface SessionEnder {
 }
 
 // Thrown once the bot has left voice but the session could not be closed in
-// the database. The row stays `recording` or `closing`, which startup recovery
-// finishes; calling end() again retries now.
+// the database. The row stays `recording` or `closing` until end() is called
+// again (by /stop, or every few minutes by unsaved-clips.ts) or startup
+// recovery finishes it.
 export class SessionShutdownIncompleteError extends Error {
   constructor(cause: unknown) {
     super("the recording stopped, but the session could not be closed", { cause });

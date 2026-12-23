@@ -177,7 +177,7 @@ describe("/stop", () => {
 
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(interaction.editReply).toHaveBeenCalledWith(
-      "Libby stopped recording but couldn't save the session, and is looking into it. Run `/stop` again to retry; otherwise Libby will finish saving it the next time Libby restarts.",
+      "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.",
     );
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
@@ -225,7 +225,7 @@ describe("/stop", () => {
     await stop.handler(interaction as unknown as StopInteraction);
 
     expect(interaction.editReply).toHaveBeenCalledWith(
-      expect.stringMatching(/^Libby stopped recording but couldn't save the session, and is/),
+      expect.stringMatching(/^Libby stopped recording but couldn't save the session yet\./),
     );
     expect(interaction.followUp).not.toHaveBeenCalled();
   });

@@ -31,23 +31,28 @@ export function setActiveSession(guildId: string, session: RecordingSession | nu
   }
 }
 
-export interface UnfinishedShutdown {
-  sessionId: string;
-  retry: () => Promise<void>;
+// Sessions that left voice but are not closed in the database, by guild. Each
+// is called to save and close one, never to record: by /stop, and every few
+// minutes by unsaved-clips.ts. A session's own shutdown removes itself once it
+// is closed.
+export type FinishShutdown = () => Promise<void>;
+const unfinishedShutdowns = new Map<string, Set<FinishShutdown>>();
+
+export function getUnfinishedShutdown(guildId: string): FinishShutdown | null {
+  return unfinishedShutdowns.get(guildId)?.values().next().value ?? null;
 }
 
-// Sessions that left voice but could not be closed in the database, by guild.
-// /stop retries them; otherwise startup recovery finishes them.
-const unfinishedShutdowns = new Map<string, UnfinishedShutdown>();
-
-export function getUnfinishedShutdown(guildId: string): UnfinishedShutdown | null {
-  return unfinishedShutdowns.get(guildId) ?? null;
+export function getUnfinishedShutdowns(): FinishShutdown[] {
+  return [...unfinishedShutdowns.values()].flatMap((shutdowns) => [...shutdowns]);
 }
 
-export function setUnfinishedShutdown(guildId: string, shutdown: UnfinishedShutdown | null): void {
-  if (shutdown === null) {
-    unfinishedShutdowns.delete(guildId);
-  } else {
-    unfinishedShutdowns.set(guildId, shutdown);
-  }
+export function addUnfinishedShutdown(guildId: string, finish: FinishShutdown): void {
+  const shutdowns = unfinishedShutdowns.get(guildId) ?? new Set();
+  unfinishedShutdowns.set(guildId, shutdowns.add(finish));
+}
+
+export function removeUnfinishedShutdown(guildId: string, finish: FinishShutdown): void {
+  const shutdowns = unfinishedShutdowns.get(guildId);
+  shutdowns?.delete(finish);
+  if (shutdowns?.size === 0) unfinishedShutdowns.delete(guildId);
 }

@@ -7,10 +7,10 @@ import { rm } from "node:fs/promises";
 import path from "path";
 import { randomUUID } from "node:crypto";
 import {
+  addUnfinishedShutdown,
   getActiveSession,
-  getUnfinishedShutdown,
   setActiveSession,
-  setUnfinishedShutdown,
+  removeUnfinishedShutdown,
 } from "./recording.ts";
 import { createSessionEnder } from "./session-end.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
@@ -255,8 +255,9 @@ export function attachRecordingSession(
       // The connection may already be gone (that is why some sessions end).
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       setActiveSession(guildId, null);
-      // Until the session is closed, /stop joins (or retries) this shutdown.
-      setUnfinishedShutdown(guildId, { sessionId, retry: endSession });
+      // Until the session is closed, /stop and unsaved-clips.ts join (or retry)
+      // this shutdown.
+      addUnfinishedShutdown(guildId, endSession);
       // Recording has stopped, whatever happens to the rest of the shutdown.
       void closeRecordingNotice(client, runId, Date.now() - startedAt.getTime());
     },
@@ -271,7 +272,7 @@ export function attachRecordingSession(
   });
 
   let ended = false;
-  // A failed shutdown stays registered (see releaseVoice), so /stop can retry it.
+  // A failed shutdown stays registered (see releaseVoice), so it is retried.
   const endSession = async (): Promise<void> => {
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
@@ -285,7 +286,7 @@ export function attachRecordingSession(
     await ender.end();
     if (ended) return;
     ended = true;
-    if (getUnfinishedShutdown(guildId)?.retry === endSession) setUnfinishedShutdown(guildId, null);
+    removeUnfinishedShutdown(guildId, endSession);
     console.log(`[session] ended — ${guildId}:${sessionId}`);
   };
 

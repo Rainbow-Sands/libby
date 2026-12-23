@@ -33,8 +33,47 @@ export interface SaveClipsOptions {
   // one left `recording` with nobody uploading it would hold the transcript
   // until the next restart.
   limit?: SaveLimit;
-  // Tries each clip once, for a caller that comes back later anyway.
-  singleAttempt?: boolean;
+  // The pass over closed sessions' clips this call is part of.
+  pass?: RetryPass;
+}
+
+// A pass that tries many clips once each and comes back later for the rest.
+// It is over once several tries in a row failed (storage or the database is
+// down, and every further try would fail too), or when the bot shuts down.
+export class RetryPass {
+  static readonly FAILURES_IN_A_ROW = 5;
+  #failures = 0;
+  readonly #stop: AbortSignal | undefined;
+
+  constructor(stop?: AbortSignal) {
+    this.#stop = stop;
+  }
+
+  get over(): boolean {
+    return this.#failures >= RetryPass.FAILURES_IN_A_ROW || this.#stop?.aborted === true;
+  }
+
+  succeeded(): void {
+    if (!this.over) this.#failures = 0;
+  }
+
+  failed(): void {
+    this.#failures++;
+  }
+
+  // Storage hangs: waiting for it again at every session would take hours.
+  giveUp(): void {
+    this.#failures = RetryPass.FAILURES_IN_A_ROW;
+  }
+}
+
+// In a new order each time, so a few clips that can never be saved don't end
+// every pass before the others had their turn.
+export function shuffled<T>(items: readonly T[]): T[] {
+  return items
+    .map((item) => ({ item, order: Math.random() }))
+    .toSorted((a, b) => a.order - b.order)
+    .map(({ item }) => item);
 }
 
 const UPLOADS_AT_ONCE = 4;
@@ -59,13 +98,14 @@ export async function saveUnsavedClips(
   sessionId: string,
   runId: string | null,
   sessionDir: string,
-  { skip, limit, singleAttempt = false }: SaveClipsOptions = {},
+  { skip, limit, pass }: SaveClipsOptions = {},
 ): Promise<number> {
   // Taken before the database is read: a clip whose upload finishes meanwhile
   // would still be listed as `recording` with its file gone, and be discarded.
   const busy = new Set([...(skip ?? []), ...busyClips]);
   const segments = await getAudioSegmentsForRecovery(sessionId);
-  const queue: { segment: (typeof segments)[number]; runId: string; audioFile: string }[] = [];
+  type QueuedClip = { segment: (typeof segments)[number]; runId: string; audioFile: string };
+  let queue: QueuedClip[] = [];
   // Clips without audio first: the session must not close before they are
   // settled, and that needs no storage.
   for (const segment of segments) {
@@ -113,23 +153,39 @@ export async function saveUnsavedClips(
   // completeAudioSegment has its own retries, so once one clip still fails,
   // storage is down: the clips after it get a single attempt each, and keep
   // their files for the next try.
-  let storageDown = singleAttempt;
+  let storageDown = pass !== undefined;
+  if (pass) {
+    // First the clips still `recording`: they hold up their session's transcript.
+    const { recording = [], rest = [] } = Object.groupBy(shuffled(queue), ({ segment }) =>
+      segment.audioStatus === "recording" ? "recording" : "rest",
+    );
+    queue = [...recording, ...rest];
+  }
   const waiting = limit ?? createSaveLimit();
   const uploadQueued = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const { segment, runId: segmentRunId, audioFile } = next;
+      if (pass?.over) {
+        busyClips.delete(segment.segmentId);
+        continue;
+      }
       try {
         await completeAudioSegment(
           sessionId,
           segmentRunId,
           path.join(sessionDir, audioFile),
           { ...segment, audioFile },
-          storageDown ? { retryDelaysMs: [] } : {},
+          {
+            ...(storageDown ? { retryDelaysMs: [] } : {}),
+            ...(segment.audioStatus === "failed" ? { alreadyFailed: true } : {}),
+          },
         );
         waiting.saved();
+        pass?.succeeded();
       } catch (error) {
         // Keep going: a clip that still can't be saved keeps its local file.
         storageDown = true;
+        pass?.failed();
         console.error(`[session] could not save segment ${segment.segmentId}:`, error);
       } finally {
         busyClips.delete(segment.segmentId);
@@ -138,6 +194,7 @@ export async function saveUnsavedClips(
   };
   const uploads = Array.from({ length: Math.min(UPLOADS_AT_ONCE, queue.length) }, uploadQueued);
   await unlessAborted(Promise.all(uploads), waiting.signal);
+  if (waiting.signal.aborted) pass?.giveUp();
   if (!limit) waiting.stop();
   return segments.length;
 }

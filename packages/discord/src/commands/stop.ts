@@ -10,7 +10,9 @@ import { announce, formatDuration, privately } from "./replies.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 
 export const UNFINISHED_SHUTDOWN_REPLY =
-  "Libby stopped recording but couldn't save the session, and is looking into it. Run `/stop` again to retry; otherwise Libby will finish saving it the next time Libby restarts.";
+  "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.";
+const SHUTDOWN_RETRIED_MESSAGE =
+  "Libby has saved the previous recording. The recap will be posted here when it's ready.";
 
 export const stop = {
   data: new SlashCommandBuilder()

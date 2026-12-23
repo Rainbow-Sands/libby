@@ -18,13 +18,17 @@ process.on("unhandledRejection", (reason) => {
 // A deploy or container restart sends SIGTERM. Save the clips being recorded
 // and leave the sessions open for recovery instead of dying mid-clip.
 let bot: Client | undefined;
+const stopping = new AbortController();
 const shutdown = createProcessShutdown({
   sessions: getActiveSessions,
   disconnect: () => bot?.destroy(),
   exit: (code) => process.exit(code),
 });
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
-  process.on(signal, () => void shutdown(signal));
+  process.on(signal, () => {
+    stopping.abort();
+    void shutdown(signal);
+  });
 }
 
 await startJobQueue();
@@ -36,5 +40,5 @@ await registerCommands();
 await recoverSessions(bot).catch((error: unknown) => {
   console.error("[recovery] session recovery failed:", error);
 });
-startUnsavedClipRetries();
+startUnsavedClipRetries({ signal: stopping.signal });
 startReminderScheduler(bot);

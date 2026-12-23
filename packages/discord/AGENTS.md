@@ -163,10 +163,12 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   stuck clip can't keep the bot in voice.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
   (about 15s). If they still fail, the bot leaves voice anyway and the
-  session's row stays `recording`/`closing` for startup recovery; `/start`
-  stays refused until that row is closed. A failed shutdown isn't cached:
-  `/stop` retries it (via `getUnfinishedShutdown`) and tells the user when it
-  still can't save.
+  session's row stays `recording`/`closing`; `/start` stays refused until that
+  row is closed. A failed shutdown isn't cached: `unsaved-clips.ts` retries
+  every one still registered (`addUnfinishedShutdown`) every 5 minutes, and so
+  does `/stop`, which tells the user when it still can't save. A retry only
+  saves, it never joins voice. Startup recovery finishes what a restart cut
+  short.
 - Shutdown and recovery wait for uploads only until no clip has been saved for
   90s, and 5 minutes in all (`save-limit.ts`), so storage that hangs can't hold
   the session `closing` or keep recovery out of voice. Every clip still gets
@@ -230,7 +232,10 @@ repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. Recovery never throws: a session whose
 recovery fails is retried in the background with backoff (about 13 minutes),
 then its run is marked failed (`failProcessingRun`) so the next startup doesn't
-crash-loop on it; the other sessions and guilds recover meanwhile. A session
+crash-loop on it; the other sessions and guilds recover meanwhile. When the
+database is down for that too (or was when a guild's sessions were listed), the
+session is registered with `addUnfinishedShutdown` and closed, not rejoined,
+once the database is back. A session
 that can't be reattached to voice is ended instead of retried in voice. Segment IDs must remain globally unique so a restarted bot
 cannot overwrite clips from the previous process.
 
@@ -239,7 +244,8 @@ Uploads retry with backoff for about a minute; a clip that still fails keeps
 its file, and both shutdown and recovery retry such clips
 (`clip-files.ts: saveUnsavedClips`) before closing the session. After that,
 `unsaved-clips.ts` tries the clips of closed sessions once every 5 minutes while
-the bot runs. For a session that failed only because no clip had reached
+the bot runs, in a new order each time, and ends the pass (`RetryPass`) after 5
+failures in a row, when storage hangs, or on SIGTERM. For a session that failed only because no clip had reached
 storage, it then starts the transcription itself, once, when no clip is left on
 disk (`startLateClipTranscription`); any other late clip waits for an admin's
 "Transcribe N failed clips". `busyClips` names every clip this process is recording, encoding

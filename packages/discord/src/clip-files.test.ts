@@ -18,7 +18,8 @@ const worker = vi.hoisted(() => ({
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
 
-const { busyClips, removeSavedClips, saveUnsavedClips } = await import("./clip-files.ts");
+const { busyClips, removeSavedClips, RetryPass, saveUnsavedClips } =
+  await import("./clip-files.ts");
 const { createSaveLimit } = await import("./save-limit.ts");
 
 let sessionDir: string;
@@ -73,7 +74,7 @@ describe("saveUnsavedClips", () => {
         segmentId: "failed-with-file",
         audioFile: "clips/failed-with-file.ogg",
       }),
-      {},
+      { alreadyFailed: true },
     );
     // A failed clip with no file stays failed rather than being discarded.
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
@@ -185,10 +186,79 @@ describe("saveUnsavedClips", () => {
       segment("b", "failed"),
     ]);
 
-    await saveUnsavedClips("session-1", null, sessionDir, { singleAttempt: true });
+    await saveUnsavedClips("session-1", null, sessionDir, { pass: new RetryPass() });
 
+    // Both are on record as failed already, so failing again writes nothing.
     const options = worker.completeAudioSegment.mock.calls.map((call) => call[4]);
-    expect(options).toEqual([{ retryDelaysMs: [] }, { retryDelaysMs: [] }]);
+    expect(options).toEqual([
+      { retryDelaysMs: [], alreadyFailed: true },
+      { retryDelaysMs: [], alreadyFailed: true },
+    ]);
+  });
+
+  it("ends a pass after a few failures in a row, starting elsewhere each time", async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `clip-${i}`);
+    for (const id of ids) await writeClip(id);
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      ...ids.map((id) => segment(id, "failed")),
+      segment("holds-up", "recording"),
+    ]);
+    await writeClip("holds-up");
+    worker.completeAudioSegment.mockRejectedValue(new Error("storage down"));
+
+    const tried = new Set<string>();
+    for (let passes = 0; passes < 5; passes++) {
+      worker.completeAudioSegment.mockClear();
+      const pass = new RetryPass();
+      await saveUnsavedClips("session-1", null, sessionDir, { pass });
+      expect(pass.over).toBe(true);
+      const calls = worker.completeAudioSegment.mock.calls;
+      expect(calls.length).toBeLessThanOrEqual(8);
+      // The clip its transcript waits for comes first.
+      expect(calls[0]![3].segmentId).toBe("holds-up");
+      expect(calls[0]![4]).toEqual({ retryDelaysMs: [] });
+      for (const call of calls) tried.add(call[3].segmentId);
+      // Those not tried are free for the next pass.
+      expect(busyClips.size).toBe(0);
+    }
+    expect(tried.size).toBeGreaterThan(9);
+  });
+
+  it("carries a pass on past a few clips that can't be saved", async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `clip-${i}`);
+    for (const id of ids) await writeClip(id);
+    db.getAudioSegmentsForRecovery.mockResolvedValue(ids.map((id) => segment(id, "failed")));
+    worker.completeAudioSegment.mockImplementation(async (_s, _r, _p, ref) => {
+      if (["clip-3", "clip-7"].includes(ref.segmentId)) throw new Error("unreadable");
+    });
+
+    await saveUnsavedClips("session-1", null, sessionDir, { pass: new RetryPass() });
+
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(12);
+  });
+
+  it("ends a pass when storage hangs or the bot shuts down", async () => {
+    for (const id of ["a", "b", "c", "d", "e"]) await writeClip(id);
+    db.getAudioSegmentsForRecovery.mockResolvedValue(
+      ["a", "b", "c", "d", "e"].map((id) => segment(id, "failed")),
+    );
+    const stopping = new AbortController();
+    stopping.abort();
+    const stopped = new RetryPass(stopping.signal);
+    await saveUnsavedClips("session-1", null, sessionDir, { pass: stopped });
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+
+    let answer!: () => void;
+    const hanging = new Promise<void>((resolve) => (answer = resolve));
+    worker.completeAudioSegment.mockReturnValue(hanging);
+    const pass = new RetryPass();
+    const limit = createSaveLimit({ idleMs: 20, maxMs: 1000 });
+    await saveUnsavedClips("session-1", null, sessionDir, { pass, limit });
+    expect(pass.over).toBe(true);
+
+    answer();
+    await vi.waitFor(() => expect(busyClips.size).toBe(0));
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(4);
   });
 
   it("keeps going after a clip still fails, trying the ones after it once each", async () => {
@@ -201,7 +271,9 @@ describe("saveUnsavedClips", () => {
 
     // The first four start together, before any has failed.
     const options = worker.completeAudioSegment.mock.calls.map((call) => call[4]);
-    expect(options).toEqual([{}, {}, {}, {}, { retryDelaysMs: [] }, { retryDelaysMs: [] }]);
+    const first = { alreadyFailed: true };
+    const later = { retryDelaysMs: [], alreadyFailed: true };
+    expect(options).toEqual([first, first, first, first, later, later]);
   });
 });
 

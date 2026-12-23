@@ -8,13 +8,17 @@ const clipFiles = vi.hoisted(() => ({
   saveUnsavedClips: vi.fn(),
   removeSavedClips: vi.fn(),
 }));
+vi.mock("@rainbot/worker", () => ({}));
 const db = vi.hoisted(() => ({
   getClosedSessionDirs: vi.fn(),
   getSessionsMissingOnlyLateClips: vi.fn(),
   startLateClipTranscription: vi.fn(),
 }));
 vi.mock("@rainbot/db", () => db);
-vi.mock("./clip-files.ts", () => clipFiles);
+vi.mock("./clip-files.ts", async (importOriginal) => {
+  const { RetryPass, shuffled } = await importOriginal<typeof import("./clip-files.ts")>();
+  return { ...clipFiles, RetryPass, shuffled };
+});
 
 const { retryUnsavedClips, startUnsavedClipRetries } = await import("./unsaved-clips.ts");
 const { setActiveSession } = await import("./recording.ts");
@@ -50,7 +54,7 @@ describe("retryUnsavedClips", () => {
       "session-guild-1",
       null,
       path.join(root, "guild-1", "session-guild-1"),
-      { skip: clipFiles.busyClips, singleAttempt: true },
+      { skip: clipFiles.busyClips, pass: expect.anything() },
     );
     expect(saved()).toEqual(["session-guild-1", "session-guild-2"]);
     expect(clipFiles.removeSavedClips).toHaveBeenCalledTimes(2);
@@ -87,6 +91,28 @@ describe("retryUnsavedClips", () => {
     await retryUnsavedClips(root);
 
     expect(saved()).toEqual(["session-guild-1", "session-guild-2"]);
+  });
+
+  it("ends once several sessions in a row fail", async () => {
+    for (let i = 0; i < 20; i++) await mkdir(path.join(root, "guild-1", `extra-${i}`));
+    db.getClosedSessionDirs.mockRejectedValue(new Error("database down"));
+
+    await retryUnsavedClips(root);
+
+    expect(db.getClosedSessionDirs).toHaveBeenCalledTimes(5);
+  });
+
+  it("starts no other session once the bot shuts down", async () => {
+    const stopping = new AbortController();
+    clipFiles.saveUnsavedClips.mockImplementation(async () => stopping.abort());
+    db.getSessionsMissingOnlyLateClips.mockResolvedValue([
+      { id: "settled", sessionDir: path.join(root, "guild-2", "gone") },
+    ]);
+
+    await retryUnsavedClips(root, stopping.signal);
+
+    expect(clipFiles.saveUnsavedClips).toHaveBeenCalledOnce();
+    expect(db.startLateClipTranscription).not.toHaveBeenCalled();
   });
 
   it("does nothing before anything was ever recorded", async () => {
@@ -127,7 +153,8 @@ describe("startUnsavedClipRetries", () => {
     clipFiles.saveUnsavedClips.mockImplementationOnce(
       () => new Promise<void>((resolve) => (finish = resolve)),
     );
-    const stop = startUnsavedClipRetries({ root, intervalMs: 5 });
+    const stopping = new AbortController();
+    startUnsavedClipRetries({ root, intervalMs: 5, signal: stopping.signal });
 
     await vi.waitFor(() => expect(clipFiles.saveUnsavedClips).toHaveBeenCalledOnce());
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -137,6 +164,9 @@ describe("startUnsavedClipRetries", () => {
     await vi.waitFor(() =>
       expect(clipFiles.saveUnsavedClips.mock.calls.length).toBeGreaterThanOrEqual(4),
     );
-    stop();
+    stopping.abort();
+    const passes = clipFiles.saveUnsavedClips.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(clipFiles.saveUnsavedClips.mock.calls.length).toBeLessThanOrEqual(passes + 1);
   });
 });
