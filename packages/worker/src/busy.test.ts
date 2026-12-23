@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AiBusy } from "@rainbot/db";
 
-vi.mock("@rainbot/db", () => ({
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
 }));
 

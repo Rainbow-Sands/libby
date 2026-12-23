@@ -60,8 +60,12 @@ const tasks = vi.hoisted(() => ({
   linkRecap: vi.fn(),
 }));
 
-vi.mock("@rainbot/db", () => db);
-vi.mock("@rainbot/storage", () => ({
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
+  ...db,
+}));
+vi.mock("@rainbot/storage", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageMock,
   ArtifactIntegrityError: class ArtifactIntegrityError extends Error {},
   artifactContentHash: () => "hash",
   artifactObjectKey: () => "key",

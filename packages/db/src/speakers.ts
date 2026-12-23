@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, getTableColumns, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type DatabaseTransaction } from "./client.ts";
-import type { AiWaitReason, SessionSource } from "./domain.ts";
+import type { HoldReason, SessionSource } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
 import {
@@ -126,7 +126,7 @@ export interface SpeakerDetectionTarget {
   expectedSpeakers: number | null;
   // What the run is waiting for, and since when, while it waits for the AI
   // settings or a provider outage.
-  waitingFor: AiWaitReason | null;
+  waitingFor: HoldReason | null;
   waitingSince: Date | null;
 }
 
@@ -244,6 +244,7 @@ export async function completeSpeakerDetection(
       // Detection got past anything it was waiting for.
       .set({
         status: "transcribing",
+        keptAnswer: null,
         waitingFor: null,
         waitingSince: null,
         waitingReasonSince: null,
@@ -272,7 +273,7 @@ export async function completeSpeakerDetection(
 export async function waitSpeakerDetection(
   job: { sessionId: string; runId: string; slowHolds?: number },
   jobId: string,
-  reason: AiWaitReason,
+  reason: HoldReason,
   message: string,
   delaySeconds: number,
 ): Promise<"began" | "continued" | null> {
@@ -584,6 +585,8 @@ async function aggregateAgain(
       status: "aggregating",
       kind: sql`case when ${processingRuns.kind} = 'inference' then 'retranscription' else ${processingRuns.kind} end`,
       sourceTranscriptArtifactId: null,
+      // It has the old names, or what a voice left out said.
+      keptAnswer: null,
       billingWaitingSince: null,
       updatedAt: new Date(),
     })

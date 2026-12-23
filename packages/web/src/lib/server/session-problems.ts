@@ -3,6 +3,7 @@ import type {
   FailedWorldUpdate,
   HandledWorldUpdate,
   SessionProblem,
+  StorageOutage,
   StuckWorldUpdate,
   UnusedClipsProblem,
 } from "@rainbot/db";
@@ -52,12 +53,14 @@ export interface ProblemView {
   key: string;
   // "on-hold": Libby is holding the session until the AI settings are fixed.
   // It clears itself once they are, so it is never marked handled.
+  // "storage-hold": Libby is holding it for one object the storage doesn't give
+  // or take, though it answers otherwise. It clears itself too.
   // "world": the session's world update gave up (listFailedWorldUpdates).
   // "world-stuck": its world update is pending with no job left to wake it
   // (listStuckWorldUpdates). Restarting it is the fix, so it is never marked
   // handled.
   // "unused": the Discord bot keeps clips it couldn't use (listUnusedClips).
-  kind: SessionProblem["kind"] | "on-hold" | "world" | "world-stuck" | "unused";
+  kind: SessionProblem["kind"] | "on-hold" | "storage-hold" | "world" | "world-stuck" | "unused";
   // A "names" problem's own label, when it is more than old names.
   label?: string;
   runId: string;
@@ -360,7 +363,7 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
   };
 }
 
-const WAIT_STEPS: Record<AiSettingsWait["reason"], string> = {
+const WAIT_STEPS: Record<Exclude<AiSettingsWait["reason"], "storage_unreachable">, string> = {
   transcription_no_model: "Transcribing",
   transcription_unsupported: "Transcribing",
   transcription_refused: "Transcribing",
@@ -377,7 +380,10 @@ const WAIT_STEPS: Record<AiSettingsWait["reason"], string> = {
 };
 
 function waitStep(wait: AiSettingsWait): string {
-  return wait.stage === "world" ? "Updating the world" : WAIT_STEPS[wait.reason];
+  if (wait.stage === "world") return "Updating the world";
+  // Any step may need the storage.
+  if (wait.reason === "storage_unreachable") return STEP_LABELS[wait.step ?? wait.sessionStatus];
+  return WAIT_STEPS[wait.reason];
 }
 
 // A session Libby is holding for the AI settings. The reason is the session
@@ -408,6 +414,18 @@ export function toHoldView(wait: AiSettingsWait, now: Date): ProblemView {
     fixHref: "/admin/ai",
     handledAt: null,
     handledBy: null,
+  };
+}
+
+// A session held for one object (its name starts the raw error), while the
+// storage answers otherwise. `maxHold` is how long a hold may last (maxHoldText).
+function toStorageHoldView(wait: AiSettingsWait, now: Date, maxHold: string): ProblemView {
+  return {
+    ...toHoldView(wait, now),
+    key: `storage-hold:${wait.stage}:${wait.sessionId}`,
+    kind: "storage-hold",
+    reason: `The object storage keeps failing on one of this session's files, though it answers otherwise. The raw error names the file; check the storage's own logs for it. Libby will keep trying for ${maxHold}. After that the session fails and can be run again. Only if a single clip is the one file still failing does she leave it out and finish without it.`,
+    fixHref: null,
   };
 }
 
@@ -628,14 +646,13 @@ export function toFailureViews(
     failed: FailedWorldUpdate[];
     handled: HandledWorldUpdate[];
     stuck?: StuckWorldUpdate[];
-  } = {
-    failed: [],
-    handled: [],
   },
+  maxHold: string,
   unused: UnusedClipsProblem[] = [],
 ): ProblemView[] {
   const handled = new Map(worldUpdates.handled.map((entry) => [entry.sessionId, entry]));
   const stuck = worldUpdates.stuck ?? [];
+  const listed = listedSessions(problems, stuck);
   return [
     ...problems.map((problem) => toProblemView(problem, now)),
     ...worldUpdates.failed.map((update) =>
@@ -643,8 +660,9 @@ export function toFailureViews(
     ),
     ...stuck.map((update) => toStuckWorldUpdateView(update, now)),
     ...unused.map(toUnusedClipsView),
-    ...heldSessions(waits, "settings", listedSessions(problems, stuck)).map((wait) =>
-      toHoldView(wait, now),
+    ...heldSessions(waits, "settings", listed).map((wait) => toHoldView(wait, now)),
+    ...heldSessions(waits, "storage-object", listed).map((wait) =>
+      toStorageHoldView(wait, now, maxHold),
     ),
   ].toSorted((a, b) => b.at.getTime() - a.at.getTime());
 }
@@ -712,7 +730,7 @@ export const NO_OUTAGES: OutagesView = {
 
 function toHeldViews(
   waits: AiSettingsWait[],
-  cause: "outage" | "busy" | "slow",
+  cause: "outage" | "busy" | "slow" | "storage",
   listed: Set<string>,
   now: Date,
 ): OutageHoldView[] {
@@ -768,5 +786,43 @@ export function toOutageViews(
     })),
     // And each session held for a slow provider.
     slowHeld: toHeldViews(waits, "slow", listed, now),
+  };
+}
+
+// The object storage while Libby can't reach it: one entry, whichever buckets
+// it is and whether it is reading or writing (countOpenSessionProblems counts
+// it once too). It clears itself: the worker asks the storage again four times a
+// minute, and the work it holds looks again every few minutes.
+export interface StorageOutageView {
+  since: Date;
+  errors: string[];
+  held: OutageHoldView[];
+  // Held too, but still recording: such a session has no limit yet.
+  recording: OutageHoldView[];
+  maxHold: string;
+}
+
+function isRecording(wait: AiSettingsWait): boolean {
+  return wait.stage === "run" && wait.step === "recording";
+}
+
+export function toStorageOutageView(
+  outages: StorageOutage[],
+  problems: SessionProblem[],
+  waits: AiSettingsWait[],
+  now: Date,
+  stuckWorldUpdates: StuckWorldUpdate[],
+  maxHold: string,
+): StorageOutageView | null {
+  if (outages.length === 0) return null;
+  const listed = listedSessions(problems, stuckWorldUpdates);
+  const recording = waits.filter(isRecording);
+  const others = waits.filter((wait) => !isRecording(wait));
+  return {
+    since: new Date(Math.min(...outages.map((outage) => outage.startedAt.getTime()))),
+    errors: outages.map(({ bucket, operation, error }) => `${operation} ${bucket}: ${error}`),
+    held: toHeldViews(others, "storage", listed, now),
+    recording: toHeldViews(recording, "storage", listed, now),
+    maxHold,
   };
 }

@@ -248,6 +248,17 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   is cleared with the reason; `listAiSettingsWaits` gives it as `since`
   (falling back to `waiting_since` for holds from before it), for the
   failures page's "waiting since".
+- `storage-outages.ts` — buckets of the object storage the worker can't read
+  from or write to (`storage_outages`). An ended outage keeps its row
+  (`ended_at`): work held since before that hasn't tried again, so
+  `heldForOutageSql` tells it from work held for one object that never comes.
+  While one worker can't reach the storage and another can, both keep the row
+  up to date (`checked_at`, `answered_at`) but it stays ended.
+  `listAiSettingsWaits` calls them `cause: "storage"` and `"storage-object"`,
+  and the badge counts a current outage once and each `storage-object` session.
+- `kept-answers.ts` — a model's answer kept on its run while storing it fails
+  (`processing_runs.kept_answer`). Whatever ends the run's step, or sends it
+  back for new names, must clear it.
 - `ai-outages.ts` — providers Libby cannot reach (`ai_outages`, one row per
   provider and job, since each job asks a different endpoint): records an
   outage once, claims probes one worker at a time, ends it, and lists them

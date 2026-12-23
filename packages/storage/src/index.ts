@@ -27,3 +27,4 @@ export {
   sweepOrphanedObjects,
   type OrphanStores,
 } from "./orphaned-objects.ts";
+export { isStorageUnavailable } from "./unavailable.ts";

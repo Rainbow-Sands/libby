@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@rainbot/db")>()),
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   ...db,
 }));
 
@@ -26,7 +27,8 @@ const storage = vi.hoisted(() => ({
   uploadFile: vi.fn(async () => undefined),
   deleteObjects: vi.fn(async () => []),
 }));
-vi.mock("@rainbot/storage", () => ({
+vi.mock("@rainbot/storage", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageMock,
   getAudioStorage: () => storage,
   audioObjectKey: (sessionId: string, segmentId: string) => `audio/${sessionId}/${segmentId}.ogg`,
 }));

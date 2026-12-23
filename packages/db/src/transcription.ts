@@ -15,7 +15,7 @@ import {
 } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
-import type { AiWaitReason } from "./domain.ts";
+import type { HoldReason } from "./domain.ts";
 import {
   LATE_CLIP_MESSAGE,
   evaluateTranscriptionBarrier,
@@ -23,7 +23,7 @@ import {
   waitingSegmentJobId,
   type TranscriptGapSummary,
 } from "./processing-state.ts";
-import { markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
+import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { laterRunNotification } from "./run-notification.ts";
 import { laterRunSession } from "./run-session-status.ts";
 import { failRun } from "./run-failure.ts";
@@ -231,7 +231,7 @@ export async function waitSegmentTranscription(
   runId: string,
   sessionId: string,
   segmentId: string,
-  reason: AiWaitReason,
+  reason: HoldReason,
   message: string,
   delaySeconds: number,
   slowHolds?: number,
@@ -403,6 +403,8 @@ export async function advanceTranscriptionBarrier(
     .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "transcribing")))
     .returning({ id: processingRuns.id });
   if (!claimed[0]) return false;
+  // A clip given up on leaves its hold, long over its limit.
+  await endStorageHold(runId, tx);
 
   await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, runId);
   return true;

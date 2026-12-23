@@ -83,12 +83,7 @@ import {
   type WorldRecap,
   type WorldUpdateReport,
 } from "./world.ts";
-import type {
-  AiWaitReason,
-  SessionStatus,
-  SessionWaitReason,
-  WorldUpdateStatus,
-} from "./domain.ts";
+import type { HoldReason, SessionStatus, SessionWaitReason, WorldUpdateStatus } from "./domain.ts";
 
 type Queryable = typeof db | DatabaseTransaction;
 
@@ -805,12 +800,16 @@ const SESSION_UNFINISHED: SessionStatus[] = [
 export async function waitWorldUpdate(
   campaignId: string,
   sessionId: string,
-  reason: AiWaitReason,
+  reason: HoldReason,
   message: string,
-): Promise<{ began: boolean; since: Date } | null> {
+): Promise<{ began: boolean; since: Date; reasonSince: Date } | null> {
   const now = sql.param(new Date(), worldUpdates.waitingSince);
   const w = worldUpdates;
-  const [row] = await db.execute<{ since_ms: number | null; began: boolean }>(sql`
+  const [row] = await db.execute<{
+    since_ms: number | null;
+    reason_since_ms: number;
+    began: boolean;
+  }>(sql`
     with held_before as (
       select ${w.waitingFor} as waiting_for from ${w} where ${w.sessionId} = ${sessionId}
     )
@@ -830,10 +829,15 @@ export async function waitWorldUpdate(
       updated_at = ${utcClockTimestamp()}
     where ${w.status} = 'pending'
     returning (extract(epoch from ${w.waitingSince}) * 1000)::float8 as since_ms,
+      (extract(epoch from ${w.waitingReasonSince}) * 1000)::float8 as reason_since_ms,
       (select waiting_for from held_before) is null as began
   `);
   if (row?.since_ms == null) return null;
-  return { began: row.began, since: new Date(row.since_ms) };
+  return {
+    began: row.began,
+    since: new Date(row.since_ms),
+    reasonSince: new Date(row.reason_since_ms),
+  };
 }
 
 function characterOwner(name: string, cast: CampaignCastMember[]): string | null {

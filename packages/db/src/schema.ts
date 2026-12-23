@@ -23,7 +23,8 @@ import {
   AI_JOBS,
   AI_PROVIDER_KINDS,
   AI_REASONING_EFFORTS,
-  AI_WAIT_REASONS,
+  HOLD_REASONS,
+  STORAGE_OPERATIONS,
   AUDIO_STATUSES,
   BILLING_BASES,
   CAMPAIGN_BILLING_WORK,
@@ -48,7 +49,8 @@ import {
   type AiJob,
   type AiProviderKind,
   type AiReasoningEffort,
-  type AiWaitReason,
+  type HoldReason,
+  type StorageOperation,
   type AudioStatus,
   type BillingBasis,
   type CampaignBillingWork,
@@ -67,6 +69,7 @@ import {
   type WorldUpdateStatus,
   type RecapLinkStatus,
 } from "./domain.ts";
+import type { KeptAnswer } from "./kept-answers.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import type { TranscriptSegment } from "./transcript.ts";
 import type { WorldEditSnapshot } from "./world-edit-store.ts";
@@ -425,9 +428,9 @@ export const processingRuns = pgTable(
     // its audio isn't saved yet (noteUnsavedAudioTold).
     unsavedAudioToldAt: timestamp("unsaved_audio_told_at"),
     error: text("error"),
-    // Set while the run is paused until an admin fixes the AI settings (see
-    // AI_WAIT_REASONS); `error` then holds the provider's details.
-    waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),
+    // Set while the run is paused until an admin fixes the AI settings or
+    // storage is back (see HOLD_REASONS); `error` then holds the details.
+    waitingFor: varchar("waiting_for", { length: 40 }).$type<HoldReason>(),
     // When the hold began, whatever its reasons since: the worker's upper
     // bound on a hold (heldTooLong) counts from it.
     waitingSince: timestamp("waiting_since"),
@@ -450,6 +453,9 @@ export const processingRuns = pgTable(
     // No longer read or written: the namings above replaced it. Kept so that
     // processes from before them keep working while a deploy replaces them.
     speakersConfirmedAt: timestamp("speakers_confirmed_at", { withTimezone: true }),
+    // The answer a model gave this run's current step when storing what came of
+    // it failed, so the next try doesn't ask, and pay, again (kept-answers.ts).
+    keptAnswer: jsonb("kept_answer").$type<KeptAnswer>(),
     // The status a failed run was in when it failed: the step that failed.
     // Null for runs that have not failed and for failures from before it was kept.
     failedStep: varchar("failed_step", { length: 20 }).$type<ProcessingRunStatus>(),
@@ -469,7 +475,7 @@ export const processingRuns = pgTable(
       .where(sql`${t.billingWaitingSince} is not null`),
     check("processing_runs_kind_check", oneOf(t.kind, PROCESSING_RUN_KINDS)),
     check("processing_runs_status_check", oneOf(t.status, PROCESSING_RUN_STATUSES)),
-    check("processing_runs_waiting_for_check", oneOf(t.waitingFor, AI_WAIT_REASONS)),
+    check("processing_runs_waiting_for_check", oneOf(t.waitingFor, HOLD_REASONS)),
     check(
       "processing_runs_notification_status_check",
       oneOf(t.notificationStatus, NOTIFICATION_STATUSES),
@@ -748,7 +754,7 @@ export const worldUpdates = pgTable(
     pagesBefore: jsonb("pages_before").$type<WorldPageBefore[]>(),
     error: text("error"),
     // Set while a pending update is paused until an admin picks a model.
-    waitingFor: varchar("waiting_for", { length: 40 }).$type<AiWaitReason>(),
+    waitingFor: varchar("waiting_for", { length: 40 }).$type<HoldReason>(),
     // When the hold began, whatever its reasons since: the worker's upper
     // bound on a hold (heldTooLong) counts from it.
     waitingSince: timestamp("waiting_since"),
@@ -769,7 +775,7 @@ export const worldUpdates = pgTable(
       .on(t.waitingFor)
       .where(sql`${t.waitingFor} is not null`),
     check("world_updates_status_check", oneOf(t.status, WORLD_UPDATE_STATUSES)),
-    check("world_updates_waiting_for_check", oneOf(t.waitingFor, AI_WAIT_REASONS)),
+    check("world_updates_waiting_for_check", oneOf(t.waitingFor, HOLD_REASONS)),
   ],
 );
 
@@ -985,6 +991,32 @@ export const aiOutages = pgTable(
   (t) => [
     primaryKey({ columns: [t.providerId, t.job] }),
     check("ai_outages_job_check", oneOf(t.job, AI_HELD_JOBS)),
+  ],
+);
+
+// A bucket of the object storage the worker can't read from, or write to. Work
+// that needs it is held (waiting_for is storage_unreachable) instead of
+// spending retries. The first failure inserts the row; every worker tries the
+// storage again every few seconds (checked_at, when one last found it away)
+// until it answers one of them (ended_at). A row that nobody has checked for a
+// while is from a worker that died, and says nothing. While a worker still
+// can't reach the storage, those that can say so (answered_at, answered_by),
+// and that worker leaves the work to them (storage-outages.ts).
+export const storageOutages = pgTable(
+  "storage_outages",
+  {
+    bucket: text("bucket").notNull(),
+    operation: varchar("operation", { length: 5 }).$type<StorageOperation>().notNull(),
+    error: text("error").notNull(),
+    startedAt: timestamp("started_at").notNull(),
+    checkedAt: timestamp("checked_at").notNull(),
+    endedAt: timestamp("ended_at"),
+    answeredAt: timestamp("answered_at"),
+    answeredBy: varchar("answered_by", { length: 36 }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.bucket, t.operation] }),
+    check("storage_outages_operation_check", oneOf(t.operation, STORAGE_OPERATIONS)),
   ],
 );
 

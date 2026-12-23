@@ -18,7 +18,8 @@ const models = vi.hoisted(() => ({
 // The provider's busy row (ai_busy_providers), in memory.
 const busy = vi.hoisted(() => ({ row: null as unknown }));
 
-vi.mock("@rainbot/db", () => ({
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   aiRequestTimeoutSeconds: (kind?: string) =>
     kind === "diarization" ? models.diarizationTimeoutSeconds : 1800,

@@ -18,6 +18,7 @@ import {
   paddedSpan,
   toWav,
 } from "./clip-audio.ts";
+import { useStorage } from "./storage-outage.ts";
 import { parseSilences, silenceDetectFilter, speechSpans } from "./silence.ts";
 
 // 16 kHz mono 16-bit samples, as toWav writes them.
@@ -43,7 +44,10 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
       directory,
       `original${path.extname(target.audioObjectKey) || ".audio"}`,
     );
-    await getAudioStorage().downloadFile(target.audioObjectKey, original);
+    const storage = getAudioStorage();
+    await useStorage(storage, "read", target.audioObjectKey, () =>
+      storage.downloadFile(target.audioObjectKey, original),
+    );
     const wav = path.join(directory, "audio.wav");
     await ffmpegStep("decode", () => toWav(original, wav));
     await rm(original);
@@ -79,7 +83,9 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
       const file = path.join(directory, `${clip.segmentId}.ogg`);
       await ffmpegStep("cut", () => cutClip(wav, clip, file));
       const objectKey = audioObjectKey(target.sessionId, clip.segmentId, file);
-      await getAudioStorage().uploadFile(objectKey, file, "audio/ogg");
+      await useStorage(storage, "write", objectKey, () =>
+        storage.uploadFile(objectKey, file, "audio/ogg"),
+      );
       await rm(file);
       // Dated by where its audio starts, since Whisper's times count from
       // there, so a line's time is when it was said.
@@ -95,7 +101,7 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
 
     if (await completeTrackSplit(job, cut)) {
       // Its clips hold all of its speech now.
-      await getAudioStorage()
+      await storage
         .deleteObjects([target.audioObjectKey])
         .catch((error: unknown) =>
           console.error(`[tracks] could not remove split track ${target.audioObjectKey}:`, error),

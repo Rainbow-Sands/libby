@@ -7,6 +7,7 @@ import {
   getAiOutage,
   isAiBusyWait,
   markAiOutageAnswered,
+  maxHoldHours,
   type AiHeldJob,
   type AiBusyWaitReason,
   type AiOutageWaitReason,
@@ -43,17 +44,7 @@ export const MAX_PROBE_SECONDS = 600;
 // How long jobs that lost the claim wait for its probe to answer. Longer than
 // the probe's own 10-second timeout.
 export const PROBE_SETTLE_SECONDS = 15;
-export const OUTAGE_MAX_HOLD_SECONDS = outageMaxHoldHours() * 60 * 60;
-
-function outageMaxHoldHours(): number {
-  const value = process.env.AI_OUTAGE_MAX_HOLD_HOURS;
-  if (!value) return 7 * 24;
-  const hours = Number(value);
-  if (!Number.isFinite(hours) || hours <= 0) {
-    throw new Error("AI_OUTAGE_MAX_HOLD_HOURS must be a positive number");
-  }
-  return hours;
-}
+export const OUTAGE_MAX_HOLD_SECONDS = maxHoldHours() * 60 * 60;
 
 // The wait after the given number of probes: 30 s, 1, 2, 4, 8, then 10 min.
 export function probeDelaySeconds(probes: number): number {

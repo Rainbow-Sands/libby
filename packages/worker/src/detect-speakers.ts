@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   completeSpeakerDetection,
+  endStorageHold,
+  getKeptAnswer,
   getSpeakerDetectionTarget,
+  keepAnswer,
   pickSamples,
   planClips,
   speakerLabel,
@@ -13,6 +16,7 @@ import {
   type DetectSpeakersJob,
   type DetectedClip,
   type DetectedSpeaker,
+  type KeptAnswer,
   type PlannedClip,
 } from "@rainbot/db";
 import {
@@ -38,6 +42,7 @@ import {
   voiceMemoryBudget,
   type SpeakerEmbeddingTarget,
 } from "./speaker-embedding.ts";
+import { useStorage } from "./storage-outage.ts";
 
 // How much of a voice its embedding hears: its longest turns, up to this many
 // seconds (audio.cpp's speaker encoders take at most 30).
@@ -109,8 +114,10 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
   if (!target) return;
   // Before downloading anything, so a session waiting for the settings or an
   // outage costs a query each time it looks.
-  const model = await diarizationModel(target.campaignId);
+  const kept = await getKeptAnswer(target.runId, "detecting");
+  const model = kept ? null : await diarizationModel(target.campaignId);
 
+  let answer: KeptAnswer | null = null;
   const directory = await mkdtemp(path.join(tmpdir(), "rainbot-room-"));
   try {
     const original = path.join(
@@ -118,12 +125,14 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
       `original${path.extname(target.recordingObjectKey) || ".audio"}`,
     );
     const storage = getAudioStorage();
-    await storage
-      .downloadFile(target.recordingObjectKey, original)
-      .catch(async (error: unknown) => {
-        if (!(await storage.isMissing(error))) throw error;
-        throw new RoomRecordingError(ROOM_RECORDING_GONE, error);
-      });
+    await useStorage(storage, "read", target.recordingObjectKey, () =>
+      storage.downloadFile(target.recordingObjectKey, original),
+    ).catch(async (error: unknown) => {
+      if (!(await storage.isMissing(error))) throw error;
+      throw new RoomRecordingError(ROOM_RECORDING_GONE, error);
+    });
+    // The model can take hours, which don't count as waiting for the storage.
+    if (!kept) await endStorageHold(target.runId);
     const wav = path.join(directory, "audio.wav");
     await ffmpegStep("decode", () => toWav(original, wav)).catch((error: unknown) => {
       // Any other failure is one a retry may fix (ffmpegStep).
@@ -133,7 +142,8 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     await rm(original);
 
     const started = Date.now();
-    const turns = await requestDiarization(wav, model, signal);
+    const turns = model ? await requestDiarization(wav, model, signal) : (kept?.turns ?? []);
+    answer = { step: "detecting", turns, embeddings: kept?.embeddings ?? null };
     console.log(
       `[speakers] session ${target.sessionId}: ${new Set(turns.map((t) => t.speaker)).size} speakers, ` +
         `${turns.length} turns in ${Math.round((Date.now() - started) / 1000)}s`,
@@ -151,13 +161,19 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
       talk.set(clip.speaker, (talk.get(clip.speaker) ?? 0) + clip.end - clip.start);
     }
     const ranked = [...talk.entries()].toSorted((a, b) => b[1] - a[1]);
-    const embeddings = await embedVoices(
-      wav,
-      directory,
-      ranked.map(([speaker]) => ({ speaker, clips: clips.filter((c) => c.speaker === speaker) })),
-      await speakerEmbeddingModel(target.campaignId),
-      signal,
-    );
+    const embeddings = answer.embeddings
+      ? new Map(answer.embeddings)
+      : await embedVoices(
+          wav,
+          directory,
+          ranked.map(([speaker]) => ({
+            speaker,
+            clips: clips.filter((c) => c.speaker === speaker),
+          })),
+          await speakerEmbeddingModel(target.campaignId),
+          signal,
+        );
+    answer.embeddings = [...embeddings];
     const labels = new Map(ranked.map(([speaker], index) => [speaker, speakerLabel(index + 1)]));
 
     const speakers: DetectedSpeaker[] = ranked.map(([speaker, seconds], index) => {
@@ -179,14 +195,20 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
       const file = path.join(directory, `${clip.segmentId}.ogg`);
       await ffmpegStep("cut", () => cutClip(wav, clip, file));
       const objectKey = audioObjectKey(target.sessionId, clip.segmentId, file);
-      await getAudioStorage().uploadFile(objectKey, file, "audio/ogg");
+      await useStorage(storage, "write", objectKey, () =>
+        storage.uploadFile(objectKey, file, "audio/ogg"),
+      );
       // The audio bucket forgets clips after a while; samples stay for the
       // Who's who page.
       if (samples.has(clip.segmentId)) {
-        await getArtifactStorage().uploadFile(
-          speakerSampleObjectKey(target.campaignId, target.sessionId, clip.segmentId),
-          file,
-          "audio/ogg",
+        const sampleStorage = getArtifactStorage();
+        const sampleKey = speakerSampleObjectKey(
+          target.campaignId,
+          target.sessionId,
+          clip.segmentId,
+        );
+        await useStorage(sampleStorage, "write", sampleKey, () =>
+          sampleStorage.uploadFile(sampleKey, file, "audio/ogg"),
         );
       }
       await rm(file);
@@ -203,6 +225,14 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
 
     detected.sort((a, b) => a.segmentId.localeCompare(b.segmentId));
     await completeSpeakerDetection(target.sessionId, target.runId, speakers, detected);
+  } catch (error) {
+    // The server may have taken hours over it.
+    if (answer) {
+      await keepAnswer(target.runId, answer).catch((keepError: unknown) =>
+        console.error(`[speakers] could not keep the turns of ${target.sessionId}:`, keepError),
+      );
+    }
+    throw error;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -13,7 +13,8 @@ const state = vi.hoisted(() => ({
   busy: new Map<string, AiBusy>(),
 }));
 
-vi.mock("@rainbot/db", () => ({
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   claimInference: async () => true,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   isAiBusyWait: (reason: string) => reason.endsWith("_busy"),

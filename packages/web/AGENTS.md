@@ -196,6 +196,12 @@ for workspace-wide conventions.
   when, when the next request goes and the sessions each job holds, and the
   sessions held for them (`cause: "busy"`) below; no action, counted once
   each, and never beside the same session's failure or stuck run.
+  While Libby can't reach the object storage (`listStorageOutages`), one entry
+  shows under "Storage out of reach" with the sessions it holds, counted once.
+  Sessions still recording stand apart there (`recording`): they have no limit.
+  A session held for one object, while the storage answers otherwise (`cause:
+"storage-object"`), is a "Waiting on storage" entry of its own
+  (`storage-hold`), with no action. Both clear themselves.
   A world update still pending with no world job left to wake it
   (`listStuckWorldUpdates`) is "World update stuck", with "Restart this
   step" (`restartStuckWorld`, calling `restartStuckWorldUpdate`, which says

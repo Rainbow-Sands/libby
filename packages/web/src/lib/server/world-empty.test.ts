@@ -231,6 +231,20 @@ describe("emptyWorldNote", () => {
       note({
         writing: {
           sessionId: "s1",
+          waitingFor: "storage_unreachable",
+          stalled: false,
+          stopped: null,
+          kept: KEPT,
+          blockedBy: null,
+        },
+      }).lines,
+    ).toEqual([
+      "Libby can't write the first pages from [Session 1](s1) yet: she can't get to its notes right now. She'll keep trying and write them as soon as she can.",
+    ]);
+    expect(
+      note({
+        writing: {
+          sessionId: "s1",
           waitingFor: "recaps_busy",
           stalled: false,
           stopped: null,

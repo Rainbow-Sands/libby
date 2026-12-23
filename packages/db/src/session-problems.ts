@@ -4,9 +4,9 @@ import { aiBusyHoldingSql } from "./ai-busy.ts";
 import { holdsUpWorldSql, worldParkedSql } from "./billing-wait-sql.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
 import { liveWorldJobSql } from "./jobs.ts";
-import { AI_BUSY_WAIT_REASONS, AI_OUTAGE_WAIT_REASONS } from "./domain.ts";
+import { AI_BUSY_WAIT_REASONS, AI_OUTAGE_WAIT_REASONS, STORAGE_WAIT_REASON } from "./domain.ts";
 import type {
-  AiWaitReason,
+  HoldReason,
   ProcessingRunKind,
   ProcessingRunStatus,
   SessionProblemKind,
@@ -25,6 +25,7 @@ import {
   sessionSegments,
   sessionSpeakers,
   sessions,
+  storageOutages,
   unusedClips,
   users,
   worldUpdates,
@@ -37,6 +38,7 @@ import {
   notesLostSql,
   recapLeftOutSql,
 } from "./speaker-naming.ts";
+import { heldForOutageSql, shownStorageOutageSql } from "./storage-outages.ts";
 import { laterSessionApplied, worldUpdateRetry } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
@@ -339,6 +341,10 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 //   once per provider; the sessions they hold are listed under them.
 // - Providers too slow to answer (slowProvidersSql), likewise once per
 //   provider and job; the sessions they hold are listed under them.
+// - The object storage while Libby can't reach it (listStorageOutages), once,
+//   whichever buckets it is; the sessions it holds are listed under it. A
+//   session held for one object the storage doesn't give, while it answers
+//   otherwise, counts like one held for the AI settings.
 // - World updates that gave up (listFailedWorldUpdates) and no admin has
 //   marked handled, once per session. A failed world update is a problem of
 //   its own, apart from the session's runs.
@@ -376,13 +382,16 @@ export function openSessionProblemsCountQuery(): SQL {
       union
       select session_id from stuck_world
     ),
+    storage_away as (select 1 from ${storageOutages} where ${shownStorageOutageSql} limit 1),
     held as (
       select ${s.id} as session_id from ${r} join ${s} on ${s.activeRunId} = ${r.id}
       where ${r.waitingFor} is not null and ${r.waitingFor} not in (${providerReasons})
+        and not (${r.waitingFor} = ${STORAGE_WAIT_REASON} and ${heldForOutageSql(r.updatedAt, r.waitingReasonSince)})
       union
       select ${w.sessionId} from ${w}
       where ${w.waitingFor} is not null and ${w.waitingFor} not in (${providerReasons})
         and ${w.status} = 'pending'
+        and not (${w.waitingFor} = ${STORAGE_WAIT_REASON} and ${heldForOutageSql(w.updatedAt, w.waitingReasonSince)})
     )
     select (
       (select count(*) from all_problems where handled_ms is null)
@@ -401,6 +410,7 @@ export function openSessionProblemsCountQuery(): SQL {
           where ${w.status} = 'failed' and not ${worldUpdateHandled}
             and ${worldUpdateRetry} <> 'notes-withheld')
       + (select count(*) from ${unusedClips} where ${unusedClips.clips} > 0 and ${unusedClips.handledAt} is null)
+      + (select count(*) from storage_away)
     )::int as count
   `;
 }
@@ -442,7 +452,7 @@ export interface StuckWorldUpdate {
   // restart, or, with no update yet, the session's or the campaign's world's
   // last change (worldHeadActivitySql).
   at: Date;
-  waitingFor: AiWaitReason | null;
+  waitingFor: HoldReason | null;
   error: string | null;
   attempts: number;
   // A "needs-recap" stop an admin marked handled (markWorldHeadHandled),
@@ -664,7 +674,7 @@ export async function listStuckWorldUpdates(): Promise<StuckWorldUpdate[]> {
     campaign_name: string;
     stage: StuckWorldStage;
     at_ms: number;
-    waiting_for: AiWaitReason | null;
+    waiting_for: HoldReason | null;
     error: string | null;
     attempts: number;
     handled_ms: number | null;

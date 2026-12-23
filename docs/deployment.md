@@ -65,6 +65,12 @@ manage users and DM access (see [DM access and billing](billing.md)).
 Keep both buckets private. Transcripts and session ledgers go in the artifact
 bucket; recaps and titles stay in Postgres.
 
+While the worker can't reach the storage, sessions wait and go on by themselves
+once it answers; **Admin › Failures** says so, and each session fails after
+`AI_OUTAGE_MAX_HOLD_HOURS`. To see whether a bucket takes writes again, the
+worker writes a 64 KB object named `libby-storage-check` to it. You can delete
+that object.
+
 **Don't put a lifecycle expiration rule on the audio bucket.** Libby may still
 need a session's audio long after it was recorded: sessions wait for a DM's
 billing, for missing AI settings or through a provider's outage, and failed
@@ -181,20 +187,20 @@ All optional; see [DM access and billing](billing.md).
 
 All optional; blank uses the default.
 
-| Variable                           | Used by      | Default           | Description                                                                          |
-| ---------------------------------- | ------------ | ----------------- | ------------------------------------------------------------------------------------ |
-| `EMPTY_CHANNEL_GRACE_SECONDS`      | discord      | `120`             | Seconds the voice channel may stay empty before recording ends; `0` ends at once     |
-| `RECORDINGS_DIR`                   | discord      | `$TMPDIR/rainbot` | Where clips wait to be uploaded; must last (see [above](#the-recordings-folder))     |
-| `RECORDING_STALL_MINUTES`          | web          | `30`              | Minutes with no clip and no bot heartbeat before a recording shows as Stalled (≥ 15) |
-| `TRANSCRIPTION_CONCURRENCY`        | worker       | `4`               | Clips transcribed at once                                                            |
-| `PROCESSING_CONCURRENCY`           | worker       | `2`               | Sessions processed at once by one worker                                             |
-| `TRANSCRIPTION_MAX_ATTEMPTS`       | worker       | `12`              | Attempts for a clip's transcription before it fails                                  |
-| `PROCESSING_MAX_ATTEMPTS`          | worker       | `13`              | Attempts for a processing step before it fails                                       |
-| `AI_OUTAGE_MAX_HOLD_HOURS`         | worker       | `168`             | Hours work waits for an unreachable or busy provider before it fails                 |
-| `AI_REQUEST_TIMEOUT_SECONDS`       | worker       | `1800`            | Wait for a background AI answer to start or continue (at most `10800`)               |
-| `AI_TRANSCRIPTION_TIMEOUT_SECONDS` | worker       | `300`             | The same for one clip, plus the clip's length (at most `10800`)                      |
-| `AI_DIARIZATION_TIMEOUT_SECONDS`   | worker       | `14400`           | The same for speaker detection (at most `28800`)                                     |
-| `AI_CHAT_TIMEOUT_SECONDS`          | web, discord | `300`             | The same for Ask Libby                                                               |
+| Variable                           | Used by      | Default           | Description                                                                           |
+| ---------------------------------- | ------------ | ----------------- | ------------------------------------------------------------------------------------- |
+| `EMPTY_CHANNEL_GRACE_SECONDS`      | discord      | `120`             | Seconds the voice channel may stay empty before recording ends; `0` ends at once      |
+| `RECORDINGS_DIR`                   | discord      | `$TMPDIR/rainbot` | Where clips wait to be uploaded; must last (see [above](#the-recordings-folder))      |
+| `RECORDING_STALL_MINUTES`          | web          | `30`              | Minutes with no clip and no bot heartbeat before a recording shows as Stalled (≥ 15)  |
+| `TRANSCRIPTION_CONCURRENCY`        | worker       | `4`               | Clips transcribed at once                                                             |
+| `PROCESSING_CONCURRENCY`           | worker       | `2`               | Sessions processed at once by one worker                                              |
+| `TRANSCRIPTION_MAX_ATTEMPTS`       | worker       | `12`              | Attempts for a clip's transcription before it fails                                   |
+| `PROCESSING_MAX_ATTEMPTS`          | worker       | `13`              | Attempts for a processing step before it fails                                        |
+| `AI_OUTAGE_MAX_HOLD_HOURS`         | worker, web  | `168`             | Hours work waits for an unreachable or busy provider, or for storage, before it fails |
+| `AI_REQUEST_TIMEOUT_SECONDS`       | worker       | `1800`            | Wait for a background AI answer to start or continue (at most `10800`)                |
+| `AI_TRANSCRIPTION_TIMEOUT_SECONDS` | worker       | `300`             | The same for one clip, plus the clip's length (at most `10800`)                       |
+| `AI_DIARIZATION_TIMEOUT_SECONDS`   | worker       | `14400`           | The same for speaker detection (at most `28800`)                                      |
+| `AI_CHAT_TIMEOUT_SECONDS`          | web, discord | `300`             | The same for Ask Libby                                                                |
 
 Keep the clocks of the machines running the web app and the bot in sync (NTP).
 When an admin stops a recording the bot lost, the web app notes the time, and

@@ -25,6 +25,8 @@ const db = vi.hoisted(() => ({
   listUnusedClips: vi.fn(),
   markUnusedClipsHandled: vi.fn(),
   reopenUnusedClips: vi.fn(),
+  listStorageOutages: vi.fn(),
+  maxHoldText: () => "7 days",
   restartStuckRun: vi.fn(),
   restartStuckWorldUpdate: vi.fn(),
   stopLostRecording: vi.fn(),
@@ -76,6 +78,7 @@ beforeEach(() => {
   db.listHandledWorldUpdates.mockResolvedValue([]);
   db.listStuckWorldUpdates.mockResolvedValue([]);
   db.listUnusedClips.mockResolvedValue([]);
+  db.listStorageOutages.mockResolvedValue([]);
 });
 
 describe("admin failures page", () => {
@@ -304,6 +307,84 @@ describe("sessions on hold for the AI settings", () => {
     // One for the settings hold, one for the outage: the session held behind
     // the outage adds nothing.
     expect(page.counts).toMatchObject({ open: 2, all: 2 });
+  });
+
+  describe("for the storage", () => {
+    const startedAt = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    const away = [
+      { bucket: "audio", operation: "read", error: "connect ECONNREFUSED", startedAt },
+      { bucket: "artifacts", operation: "write", error: "SlowDown", startedAt: new Date() },
+    ];
+    const storageWait = {
+      ...wait,
+      sessionId: "s3",
+      reason: "storage_unreachable",
+      cause: "storage",
+      step: "summarizing",
+      detail: "artifacts/s3/ledger.json: no answer",
+    };
+    type Page = {
+      problems: { kind: string; sessionId: string }[];
+      storage: {
+        since: Date;
+        errors: string[];
+        held: { step: string; key: string }[];
+        maxHold: string;
+      } | null;
+      counts: { open: number; all: number };
+    };
+
+    it("shows one outage with the sessions it holds, counted once", async () => {
+      db.listStorageOutages.mockResolvedValue(away);
+      db.listAiSettingsWaits.mockResolvedValue([
+        wait,
+        storageWait,
+        { ...storageWait, sessionId: "s4", stage: "world", step: undefined },
+        { ...storageWait, sessionId: "s5" },
+      ]);
+      db.listSessionProblems.mockResolvedValue([failedProblem("stuck", "s5")]);
+      const page = (await load(event(ADMIN))) as Page;
+      expect(page.storage).toMatchObject({
+        since: startedAt,
+        errors: ["read audio: connect ECONNREFUSED", "write artifacts: SlowDown"],
+        maxHold: "7 days",
+      });
+      expect(page.storage!.held.map((hold) => hold.step).toSorted()).toEqual([
+        "Updating the world",
+        "Writing the session notes",
+      ]);
+      expect(page.problems.map((problem) => problem.sessionId).toSorted()).toEqual(["s2", "s5"]);
+      expect(page.counts).toMatchObject({ open: 3, all: 3 });
+
+      const handled = (await load(event(ADMIN, {}, "?show=handled"))) as Page;
+      expect(handled.storage).toBeNull();
+    });
+
+    it("shows nothing once it is back, while the sessions haven't tried again", async () => {
+      db.listAiSettingsWaits.mockResolvedValue([storageWait]);
+      const page = (await load(event(ADMIN))) as Page;
+      expect(page).toMatchObject({ storage: null, problems: [], counts: { open: 0 } });
+    });
+
+    it("lists a session held for one object on its own, with nothing to press", async () => {
+      db.listAiSettingsWaits.mockResolvedValue([{ ...storageWait, cause: "storage-object" }]);
+      const page = (await load(event(ADMIN))) as Page;
+      expect(page.storage).toBeNull();
+      expect(page.problems).toEqual([
+        expect.objectContaining({
+          kind: "storage-hold",
+          sessionId: "s3",
+          step: "Writing the session notes",
+          reason:
+            "The object storage keeps failing on one of this session's files, though it answers otherwise. The raw error names the file; check the storage's own logs for it. Libby will keep trying for 7 days. After that the session fails and can be run again. Only if a single clip is the one file still failing does she leave it out and finish without it.",
+          error: "artifacts/s3/ledger.json: no answer",
+          fixHref: null,
+          fix: null,
+          retry: null,
+        }),
+      ]);
+      expect(page.counts.open).toBe(1);
+    });
   });
 
   it("gives a provider down for two jobs one entry per job, each counted once", async () => {

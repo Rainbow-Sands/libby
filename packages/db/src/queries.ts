@@ -6,9 +6,11 @@ import type { SessionArtifactKind, SessionArtifactRef } from "./artifacts.ts";
 import {
   isAiBusyWait,
   isAiOutageWait,
-  type AiWaitReason,
+  STORAGE_WAIT_REASON,
+  type HoldReason,
   type CampaignMemberRole,
   type ProcessingRunKind,
+  type ProcessingRunStatus,
   type RecordingControl,
   type SessionStatus,
   type SessionWaitReason,
@@ -37,6 +39,7 @@ import {
   recapRenamedSql,
   worldLeftOutSql,
 } from "./speaker-naming.ts";
+import { heldForOutageSql } from "./storage-outages.ts";
 import { recordingDoubtSql, stallSql, withStalls, type RecordingDoubt } from "./stuck-run-check.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
@@ -782,14 +785,19 @@ export interface AiSettingsWait {
   sessionNumber: number;
   campaignId: string;
   campaignName: string;
-  reason: AiWaitReason;
+  reason: HoldReason;
   // "settings" waits for an admin to fix the AI settings; "outage" waits for
   // a provider Libby cannot reach to answer again (see listAiOutages); "busy"
   // waits for a provider that keeps answering 429 Too Many Requests to have
   // room again (see listAiBusy); "slow" waits for a provider that answered
   // too slowly, sent again a minute later (see listAiSlowHolds). Busy and
   // slow work wait under the same reasons.
-  cause: "settings" | "outage" | "busy" | "slow";
+  // "storage" waits for the object storage, or hasn't tried again since it came
+  // back (see listStorageOutages); "storage-object" waits for one object that
+  // the storage doesn't give or take though it answers otherwise.
+  cause: "settings" | "outage" | "busy" | "slow" | "storage" | "storage-object";
+  // The step a held run is at. Absent for a world update.
+  step?: ProcessingRunStatus;
   // For a slow hold, when its work is sent again: null while it is being
   // sent. Absent for other holds.
   resendAt?: Date | null;
@@ -820,6 +828,8 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
         campaignId: campaigns.id,
         campaignName: campaigns.name,
         reason: processingRuns.waitingFor,
+        step: processingRuns.status,
+        forOutage: heldForOutageSql(processingRuns.updatedAt, processingRuns.waitingReasonSince),
         detail: processingRuns.error,
         since:
           sql<Date | null>`coalesce(${processingRuns.waitingReasonSince}, ${processingRuns.waitingSince})`.mapWith(
@@ -840,6 +850,7 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
         campaignId: campaigns.id,
         campaignName: campaigns.name,
         reason: worldUpdates.waitingFor,
+        forOutage: heldForOutageSql(worldUpdates.updatedAt, worldUpdates.waitingReasonSince),
         detail: worldUpdates.error,
         since:
           sql<Date | null>`coalesce(${worldUpdates.waitingReasonSince}, ${worldUpdates.waitingSince})`.mapWith(
@@ -857,8 +868,11 @@ export async function listAiSettingsWaits(): Promise<AiSettingsWait[]> {
     ...runs.map((row) => ({ ...row, stage: "run" as const, reason: row.reason! })),
     ...world.map((row) => ({ ...row, stage: "world" as const, reason: row.reason! })),
   ]
-    .map((row): AiSettingsWait => {
+    .map(({ forOutage, ...row }): AiSettingsWait => {
       if (isAiOutageWait(row.reason)) return { ...row, cause: "outage" };
+      if (row.reason === STORAGE_WAIT_REASON) {
+        return { ...row, cause: forOutage ? "storage" : "storage-object" };
+      }
       if (!isAiBusyWait(row.reason)) return { ...row, cause: "settings" };
       const hold = slow.get(`${row.stage}:${row.sessionId}`);
       return hold ? { ...row, cause: "slow", resendAt: hold.resendAt } : { ...row, cause: "busy" };

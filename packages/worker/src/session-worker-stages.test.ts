@@ -97,6 +97,7 @@ const tasks = vi.hoisted(() => ({
 const notify = vi.hoisted(() => ({ postSessionLink: vi.fn(), sessionLinkPosted: vi.fn() }));
 
 vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   JOB_QUEUES,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   isAiBusyWait: (reason: string | null) => reason?.endsWith("_busy") ?? false,
@@ -105,7 +106,8 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   dmBillingEnabled: () => false,
   ...db,
 }));
-vi.mock("@rainbot/storage", () => ({
+vi.mock("@rainbot/storage", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageMock,
   ArtifactIntegrityError: class ArtifactIntegrityError extends Error {},
   artifactContentHash: (body: string) => `hash-${body.length}`,
   artifactObjectKey: (...parts: string[]) => parts.join("/"),
@@ -1160,7 +1162,7 @@ describe("splitTrackOne", () => {
     tracks.splitTrack.mockRejectedValueOnce(
       new UnrecoverableTaskError("ffmpeg failed: bad header"),
     );
-    await splitTrackOne(job);
+    await splitTrackOne("job-1", job);
     // ffmpeg's stderr goes to the log, never into the stored error.
     expect(db.failTrackSplit).toHaveBeenCalledWith(job, TRACK_SPLIT_UNREADABLE);
   });
@@ -1172,7 +1174,7 @@ describe("splitTrackOne", () => {
       new UnrecoverableTaskError("ffmpeg failed: Exiting normally, received signal 15."),
     );
     // Back to the queue, which releases it without spending an attempt.
-    await expect(splitTrackOne(job, stop.signal)).rejects.toThrow("received signal");
+    await expect(splitTrackOne("job-1", job, stop.signal)).rejects.toThrow("received signal");
     expect(db.failTrackSplit).not.toHaveBeenCalled();
   });
 
@@ -1182,7 +1184,7 @@ describe("splitTrackOne", () => {
       tracks.splitTrack.mockRejectedValueOnce(
         new FfmpegStepError(step, new UnrecoverableTaskError("ffmpeg failed: No space left")),
       );
-      await expect(splitTrackOne(job)).rejects.toThrow(FfmpegStepError);
+      await expect(splitTrackOne("job-1", job)).rejects.toThrow(FfmpegStepError);
       expect(db.failTrackSplit).not.toHaveBeenCalled();
       expect(db.exhaustTrackSplit).not.toHaveBeenCalled();
     },
@@ -1190,14 +1192,14 @@ describe("splitTrackOne", () => {
 
   it("leaves other failures to pg-boss's retries", async () => {
     tracks.splitTrack.mockRejectedValueOnce(new Error("storage down"));
-    await expect(splitTrackOne(job)).rejects.toThrow("storage down");
+    await expect(splitTrackOne("job-1", job)).rejects.toThrow("storage down");
     expect(db.failTrackSplit).not.toHaveBeenCalled();
   });
 
   it("fails the run in Libby's words once the retries are used up", async () => {
     db.exhaustTrackSplit.mockResolvedValueOnce(true);
     await exhaustTrackSplitJob(job);
-    expect(db.exhaustTrackSplit).toHaveBeenCalledWith(job, TRACK_SPLIT_EXHAUSTED);
+    expect(db.exhaustTrackSplit).toHaveBeenCalledWith(job);
     expect(TRACK_SPLIT_EXHAUSTED).toMatch(/^Libby couldn't/);
     expect(TRACK_SPLIT_EXHAUSTED).not.toMatch(/ffmpeg/);
   });

@@ -478,10 +478,12 @@ describe("a world update's give-up clock", () => {
     });
 
     const again = await waitWorldUpdate(campaignId, sessionId, "recaps_no_model", "No model");
-    expect(again).toEqual({ began: true, since: new Date(firstHold!) });
+    expect(again).toMatchObject({ began: true, since: new Date(firstHold!) });
     // The reason's own time starts with the new hold, for the failures page.
     expect((await worldOf(sessionId)).reason_since).toBeGreaterThan(firstHold!);
-    expect(await waitWorldUpdate(campaignId, sessionId, "recaps_no_model", "No model")).toEqual({
+    expect(
+      await waitWorldUpdate(campaignId, sessionId, "recaps_no_model", "No model"),
+    ).toMatchObject({
       began: false,
       since: new Date(firstHold!),
     });

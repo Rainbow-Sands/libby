@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
-import { JOB_QUEUES, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
+import { STORAGE_WAIT_REASON } from "./domain.ts";
+import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
+import { waitingTrackSplitJobId } from "./processing-state.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
+import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
 
 // Per-player ("tracks") uploads: one long recording per speaker, all starting
@@ -181,8 +184,55 @@ export async function completeTrackSplit(job: SplitTrackJob, clips: TrackClip[])
         data: { jobId, sessionId: job.sessionId, runId: job.runId, segmentId },
       })),
     );
+    // Another track still held says so again.
+    await endStorageHold(job.runId, tx);
     await advanceTranscriptionBarrier(tx, job.runId);
     return true;
+  });
+}
+
+// Holds a track whose split can't reach the storage, and tries it again after
+// a delay without spending the job's attempts. Null when it no longer waits to
+// be split, else whether it began the run's wait.
+export async function waitTrackSplit(
+  job: SplitTrackJob,
+  jobId: string,
+  message: string,
+  delaySeconds: number,
+): Promise<WaitResult> {
+  await startJobQueue();
+  return db.transaction(async (tx) => {
+    await lockRun(tx, job.runId);
+    const [track] = await tx
+      .select({ segmentId: sessionSegments.segmentId })
+      .from(sessionSegments)
+      .where(
+        and(
+          eq(sessionSegments.sessionId, job.sessionId),
+          eq(sessionSegments.segmentId, job.segmentId),
+          eq(sessionSegments.transcriptionRunId, job.runId),
+          eq(sessionSegments.audioStatus, "recording"),
+        ),
+      );
+    if (!track) return null;
+    const wait = await markProcessingRunWaiting(
+      tx,
+      job.runId,
+      STORAGE_WAIT_REASON,
+      message,
+      "transcribing",
+    );
+    if (wait) {
+      const { sessionId, runId, segmentId } = job;
+      await enqueueJob(
+        tx,
+        JOB_QUEUES.splitTrack,
+        { sessionId, runId, segmentId },
+        waitingTrackSplitJobId(jobId),
+        delaySeconds,
+      );
+    }
+    return wait;
   });
 }
 
@@ -238,9 +288,13 @@ export async function hasUnsplitTracks(sessionId: string): Promise<boolean> {
 // A track ffmpeg could read but Libby still couldn't cut into clips after
 // every retry fails its run, so the session shows as failed on its page and
 // the admin failures page instead of quietly missing a player. The track is
-// marked failed with the same message. A late dead letter, for a track
+// marked failed with TRACK_SPLIT_EXHAUSTED, whatever the run's message says, so
+// that it is known to have no clips (hasUnsplitTracks). A late dead letter, for a track
 // already split or a run already over, changes nothing.
-export async function exhaustTrackSplit(job: SplitTrackJob, message: string): Promise<boolean> {
+export async function exhaustTrackSplit(
+  job: SplitTrackJob,
+  message = TRACK_SPLIT_EXHAUSTED,
+): Promise<boolean> {
   await startJobQueue();
   return db.transaction(async (tx) => {
     const [run] = await tx
@@ -251,7 +305,7 @@ export async function exhaustTrackSplit(job: SplitTrackJob, message: string): Pr
     if (run?.status !== "transcribing") return false;
     const failed = await tx
       .update(sessionSegments)
-      .set({ audioStatus: "failed", error: message, updatedAt: new Date() })
+      .set({ audioStatus: "failed", error: TRACK_SPLIT_EXHAUSTED, updatedAt: new Date() })
       .where(
         and(
           eq(sessionSegments.sessionId, job.sessionId),

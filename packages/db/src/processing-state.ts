@@ -114,6 +114,11 @@ export function waitingSegmentJobId(jobId: string): string {
   return derivedJobId(`segment-wait:${jobId}`);
 }
 
+// Likewise for a track waiting for the storage.
+export function waitingTrackSplitJobId(jobId: string): string {
+  return derivedJobId(`track-split-wait:${jobId}`);
+}
+
 // The job an admin's retry of a stuck run queues gets an id derived from the
 // run and the last progress the admin saw, so submitting the retry twice
 // queues one job. A later retry, after the run moved, gets a new id; the

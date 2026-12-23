@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { FAILURE_NEXT, describeSessionFailure, roomRecordingRefusal } from "./session-failure.ts";
 
+// worker storage-outage.ts storageGaveUpMessage. What the storage said can look
+// like any other failure.
+const gaveUp = (limit: string, raw: string) =>
+  `Libby couldn't get to her stored recordings and transcripts for ${limit}, so she stopped trying. audio/s1/c1.ogg: ${raw}`;
+
 describe("describeSessionFailure", () => {
   it("tells admins to pick a model in AI providers when one is missing", () => {
     const failure = describeSessionFailure(
@@ -33,6 +38,50 @@ describe("describeSessionFailure", () => {
     ).toBe(
       "This session was too long for the AI model Libby writes recaps with: it didn't fit in what the model can read at once.",
     );
+  });
+
+  describe("a session held for the storage too long", () => {
+    it.each([
+      "connect ETIMEDOUT 10.0.0.5:9000 (Error, ETIMEDOUT)",
+      "Please reduce your request rate (SlowDown, status 429)",
+      "We encountered an internal error (InternalError, status 401)",
+      "prompt is too long",
+    ])("names the storage whatever it said: %s", (raw) => {
+      expect(describeSessionFailure(gaveUp("7 days", raw))).toEqual({
+        reason:
+          "Libby couldn't get to her stored recordings and transcripts for 7 days, so she stopped trying.",
+        next: FAILURE_NEXT,
+        summary: "Libby couldn't get to her stored recordings",
+        fix: {
+          text: "Check that the object storage is running and that Libby's settings for it are right, then run it again.",
+          href: null,
+          label: null,
+        },
+        recoverable: true,
+      });
+    });
+
+    it("says the limit that is set", () => {
+      for (const limit of ["12 hours", "1 day", "1.5 hours"]) {
+        expect(describeSessionFailure(gaveUp(limit, "timed out")).reason).toContain(
+          `for ${limit}, so she stopped trying.`,
+        );
+      }
+    });
+
+    it("asks for the upload again when a player's track was never cut", () => {
+      const failure = describeSessionFailure(
+        `${gaveUp("7 days", "no answer")} (Libby couldn't cut a player's recording into lines after several tries.)`,
+      );
+      expect(failure).toMatchObject({
+        reason:
+          "Libby couldn't get to her stored recordings and transcripts for 7 days, so she stopped trying.",
+        recoverable: false,
+      });
+      expect(failure.fix.text).toBe(
+        "Check that the object storage is running and that Libby's settings for it are right, then upload the session again. Once that's done, delete this session from its page.",
+      );
+    });
   });
 
   describe("a session too long for the model's context", () => {

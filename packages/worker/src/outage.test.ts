@@ -26,7 +26,8 @@ const provider = {
   updatedAt: new Date(0),
 };
 
-vi.mock("@rainbot/db", () => ({
+vi.mock("@rainbot/db", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   claimInference: async () => true,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   JOB_QUEUES: {},
@@ -139,7 +140,8 @@ vi.mock("@rainbot/db", () => ({
     state.runWaitingFor = null;
   },
 }));
-vi.mock("@rainbot/storage", () => ({
+vi.mock("@rainbot/storage", async () => ({
+  ...(await import("./testing/storage-mocks.ts")).storageMock,
   ArtifactIntegrityError: class ArtifactIntegrityError extends Error {},
   getAudioStorage: () => ({
     downloadFile: async (_key: string, target: string) => writeFile(target, "audio"),

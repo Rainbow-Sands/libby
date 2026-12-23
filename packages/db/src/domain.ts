@@ -150,16 +150,24 @@ export const AI_WAIT_REASONS = [
   ...AI_BUSY_WAIT_REASONS,
 ] as const;
 export type AiWaitReason = ValueOf<typeof AI_WAIT_REASONS>;
+// Work that can't reach the object storage waits it out too (storage-outages.ts).
+export const STORAGE_WAIT_REASON = "storage_unreachable";
+// Storage may still answer reads when it takes no writes (a full disk).
+export const STORAGE_OPERATIONS = ["read", "write"] as const;
+export type StorageOperation = ValueOf<typeof STORAGE_OPERATIONS>;
+// Everything a run or a world update is held for (its waiting_for).
+export const HOLD_REASONS = [...AI_WAIT_REASONS, STORAGE_WAIT_REASON] as const;
+export type HoldReason = ValueOf<typeof HOLD_REASONS>;
 export type AiOutageWaitReason = ValueOf<typeof AI_OUTAGE_WAIT_REASONS>;
 export type AiBusyWaitReason = ValueOf<typeof AI_BUSY_WAIT_REASONS>;
 // Work held for its provider rather than for the settings: unreachable or busy.
 export type AiProviderWaitReason = AiOutageWaitReason | AiBusyWaitReason;
 
-// Why a session waits, for the pages players and DMs see: an AI wait, or
+// Why a session waits, for the pages players and DMs see: a hold, or
 // billing. "billing" waits for the DM's billing to be active; with
 // "billing_queued" it is, and Libby starts the session when its turn comes,
 // oldest first.
-export type SessionWaitReason = AiWaitReason | "billing" | "billing_queued";
+export type SessionWaitReason = HoldReason | "billing" | "billing_queued";
 
 export function isBillingWait(
   reason: SessionWaitReason | null,
@@ -167,11 +175,11 @@ export function isBillingWait(
   return reason === "billing" || reason === "billing_queued";
 }
 
-export function isAiOutageWait(reason: AiWaitReason | null): reason is AiOutageWaitReason {
+export function isAiOutageWait(reason: SessionWaitReason | null): reason is AiOutageWaitReason {
   return (AI_OUTAGE_WAIT_REASONS as readonly string[]).includes(reason ?? "");
 }
 
-export function isAiBusyWait(reason: AiWaitReason | null): reason is AiBusyWaitReason {
+export function isAiBusyWait(reason: SessionWaitReason | null): reason is AiBusyWaitReason {
   return (AI_BUSY_WAIT_REASONS as readonly string[]).includes(reason ?? "");
 }
 

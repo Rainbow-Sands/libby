@@ -11,6 +11,16 @@ Shared S3-compatible object storage and durable artifact loading. See the root
   limit on how long an upload or download may take while it keeps moving. A
   large upload that storage finished too late to answer is checked for by size
   and counts as uploaded.
+- `unavailable.ts` (`isStorageUnavailable`) tells a request that failed because
+  storage can't be reached or can't answer now (no connection, a timeout, 429,
+  a 5xx) from an answer about the request itself (a missing object or bucket,
+  refused credentials) and from trouble with this machine's disk.
+  `ObjectStorage.isAnswering` asks whether storage gives content, or takes it,
+  by reading or writing 64 KB of random bytes (`libby-storage-check`): an
+  answer about the request, such as refused credentials, counts too. A name, an
+  empty object or a few bytes would not do: SeaweedFS answers for those without
+  its volume server, or with a full disk. The worker's `storage-outage.ts` uses
+  both.
 - `artifacts.ts` owns checksum verification and typed transcript/detailed-record
   loading.
 - Keep storage independent of worker and web internals. Artifact types and

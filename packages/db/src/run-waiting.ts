@@ -1,14 +1,13 @@
 import { and, eq, isNotNull, ne, notExists, notInArray, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
-import type { AiWaitReason, ProcessingRunStatus } from "./domain.ts";
-import { processingRuns, sessionSegments } from "./schema.ts";
+import { STORAGE_WAIT_REASON, type HoldReason, type ProcessingRunStatus } from "./domain.ts";
+import { processingRuns, sessionSegments, worldUpdates } from "./schema.ts";
 
 // "began" when this call started the wait, "continued" when the run was
 // already waiting, null when the run has finished and does not wait.
 export type WaitResult = "began" | "continued" | null;
 
-// Records that an unfinished run is paused until an admin fixes the AI
-// settings, keeping when it started waiting and the provider's details in
+// Records that an unfinished run is held (HOLD_REASONS), keeping when it started waiting and the provider's details in
 // `error`. `waiting_since` stays put across reasons, so the worker's upper
 // bound on a hold (heldTooLong) still fires for work that moves between
 // reasons (a 503 during a model swap, then 429s); `waiting_reason_since`
@@ -26,7 +25,7 @@ export type WaitResult = "began" | "continued" | null;
 export async function markProcessingRunWaiting(
   tx: DatabaseTransaction | typeof db,
   runId: string,
-  reason: AiWaitReason,
+  reason: HoldReason,
   message: string,
   onlyAt?: ProcessingRunStatus,
 ): Promise<WaitResult> {
@@ -54,6 +53,60 @@ export async function markProcessingRunWaiting(
   `);
   if (!row) return null;
   return row.began ? "began" : "continued";
+}
+
+// Since when the run is held for the storage without a break, and whether it is
+// still recording: such a run never gives up. Null when it isn't held for it.
+export async function getStorageHold(
+  runId: string,
+): Promise<{ since: Date; recording: boolean } | null> {
+  const [run] = await db
+    .select({ since: processingRuns.waitingReasonSince, status: processingRuns.status })
+    .from(processingRuns)
+    .where(and(eq(processingRuns.id, runId), eq(processingRuns.waitingFor, STORAGE_WAIT_REASON)));
+  return run?.since ? { since: run.since, recording: run.status === "recording" } : null;
+}
+
+// Whether nothing else waits for the storage beside this clip: no other clip of
+// its run is unfinished, and no other session is held for it. Only then is it one
+// bad file, which the session can do without. Several that fail at once are the
+// storage's trouble, though it may answer otherwise.
+export async function onlyClipHeldForStorage(runId: string, segmentId: string): Promise<boolean> {
+  const [row] = await db.execute<{ alone: boolean }>(sql`
+    select not exists (
+      select 1 from ${sessionSegments}
+      where ${sessionSegments.transcriptionRunId} = ${runId}
+        and ${sessionSegments.segmentId} <> ${segmentId}
+        and ${sessionSegments.transcriptionStatus} in ('pending', 'processing')
+    ) and not exists (
+      select 1 from ${processingRuns}
+      where ${processingRuns.id} <> ${runId} and ${processingRuns.waitingFor} = ${STORAGE_WAIT_REASON}
+        and ${processingRuns.status} not in ('done', 'failed')
+    ) and not exists (
+      select 1 from ${worldUpdates}
+      where ${worldUpdates.waitingFor} = ${STORAGE_WAIT_REASON} and ${worldUpdates.status} = 'pending'
+    ) as alone
+  `);
+  return row!.alone;
+}
+
+// The storage gave or took what the run waited for, or nothing of the run waits
+// for it any more, so the hold's time goes too: a later one gets all of its own.
+// Leaves a hold for anything else alone, and the time of one from before this.
+export async function endStorageHold(
+  runId: string,
+  tx: DatabaseTransaction | typeof db = db,
+): Promise<void> {
+  await tx
+    .update(processingRuns)
+    .set({
+      waitingFor: null,
+      waitingSince: sql`nullif(${processingRuns.waitingSince}, ${processingRuns.waitingReasonSince})`,
+      waitingReasonSince: null,
+      error: null,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(processingRuns.id, runId), eq(processingRuns.waitingFor, STORAGE_WAIT_REASON)));
 }
 
 // The run got past what it was waiting for: a clip transcribed, or a stage
