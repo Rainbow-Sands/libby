@@ -98,10 +98,11 @@ describe("skipCampaignRecapper", () => {
     expect(fake.state.writes).toBe(0);
   });
 
-  it("skips whoever is on duty when the one it means was for another session", async () => {
+  it("skips nobody when the one it means was for another session", async () => {
     const earlier = { recapUserId: "omar", recapSessionAt: at(-7 * 24 * HOUR) };
     const result = await skipCampaignRecapper("campaign-1", at(0), earlier);
-    expect(result).toMatchObject({ status: "skipped", skippedUserId: "priya" });
+    expect(result).toEqual({ status: "changed" });
+    expect(fake.state.writes).toBe(0);
   });
 
   it("reports no recapper before anyone is assigned", async () => {
