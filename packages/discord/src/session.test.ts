@@ -127,7 +127,7 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
   },
 }));
 
-const { attachRecordingSession } = await import("./session.ts");
+const { attachRecordingSession, SPLIT_ANYWAY_MS, SPLIT_AT_PAUSE_MS } = await import("./session.ts");
 const { getActiveSession, getUnfinishedShutdown, setActiveSession, setUnfinishedShutdown } =
   await import("./recording.ts");
 const { SessionShutdownIncompleteError } = await import("./session-end.ts");
@@ -190,8 +190,11 @@ function attach(initialSegmentCount = 0) {
   };
 }
 
-function clipAudioOf(encoder: FakeClipEncoder): string {
-  return Buffer.concat(encoder.input).toString();
+// What an encoder was given, without the silence that fills pauses.
+function clipAudio(encoder: FakeClipEncoder): string {
+  return Buffer.concat(encoder.input)
+    .toString("latin1")
+    .replace(/\xf8\xff\xfe/g, "");
 }
 
 function deferred<T = void>() {
@@ -403,7 +406,7 @@ describe("an activation", () => {
     await settle();
 
     const [encoder] = voice.encoders;
-    expect(clipAudioOf(encoder)).toBe("said before anyone knew");
+    expect(clipAudio(encoder)).toBe("said before anyone knew");
     expect(events).toContain("left voice");
     // Whether it began before the session was stopped is for
     // registerLateSegments to say, through saveUnsavedClips.
@@ -475,7 +478,7 @@ describe("an activation", () => {
     expect(worker.completeAudioSegment).not.toHaveBeenCalled();
   });
 
-  it("discards a clip whose encoder failed", async () => {
+  it("saves what a failed encoder wrote", async () => {
     const { receiver } = attach();
 
     receiver.speak("alice", packet("hello"));
@@ -484,6 +487,22 @@ describe("an activation", () => {
     receiver.fallSilent("alice");
     await settle();
 
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(voice.encoders).toHaveLength(1);
+  });
+
+  it("discards a clip whose encoder failed before writing any audio", async () => {
+    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("hello"));
+    await settle();
+    voice.encoders[0].outcome = "fail";
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
     expect(worker.discardAudioSegment).toHaveBeenCalledWith(
       SESSION,
       RUN,
@@ -524,6 +543,176 @@ describe("an activation", () => {
 
     expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("partial");
     expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a speaker whose clip fails while they talk", () => {
+  it("gets a new clip at once when the encoder fails, and both are saved", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("first half"));
+    await settle();
+
+    voice.encoders[0].crash();
+    await settle();
+    // No pause, so Discord doesn't say they start speaking again.
+    receiver.speak("alice", packet("second half"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(voice.encoders.map(clipAudio)).toEqual(["first half", "second half"]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(2);
+    expect(session.segmentCount).toBe(2);
+  });
+
+  it("gets a new clip at once when the receive stream fails", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("first half"));
+    await settle();
+
+    receiver.fail("alice");
+    await settle();
+    receiver.speak("alice", packet("second half"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(voice.encoders.map(clipAudio)).toEqual(["first half", "second half"]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits longer and longer while clips keep failing, though they pause and start again", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("a"));
+    await settle();
+    for (let ms = 0; ms < 60_000; ms += 100) {
+      const encoder = voice.encoders.at(-1)!;
+      if (encoder.exitCode === null) encoder.crash();
+      await settle(3);
+      await vi.advanceTimersByTimeAsync(100);
+      receiver.pause("alice");
+      receiver.speak("alice", packet("a"));
+    }
+
+    // At 0, 0, 0.5, 1.5, 3.5, 8.5, 23.5, 38.5 and 53.5 seconds or just after.
+    expect(voice.encoders.length).toBeGreaterThanOrEqual(8);
+    expect(voice.encoders.length).toBeLessThanOrEqual(9);
+  });
+
+  it("is recorded again once the wait is over, though they never paused", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("a"));
+    await settle();
+    voice.encoders[0].crash();
+    await settle();
+    voice.encoders[1].crash();
+    await settle();
+    expect(voice.encoders).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(500);
+    receiver.speak("alice", packet("b"));
+    await settle();
+
+    expect(voice.encoders).toHaveLength(3);
+    expect(clipAudio(voice.encoders[2])).toBe("b");
+  });
+
+  it("is not recorded again if they stopped talking, or once the session ends", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("a"));
+    await settle();
+    receiver.pause("alice");
+    voice.encoders[0].crash();
+    await settle();
+    expect(voice.encoders).toHaveLength(1);
+
+    receiver.speak("alice", packet("b"));
+    await settle();
+    voice.encoders[1].crash();
+    await settle();
+    await session.end();
+    await vi.advanceTimersByTimeAsync(60_000);
+    receiver.speak("alice", packet("c"));
+    await settle();
+
+    expect(voice.encoders).toHaveLength(2);
+  });
+});
+
+describe("a clip that goes on for minutes", () => {
+  it("is split at the first short pause after 5 minutes, losing nothing", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("one "));
+    await vi.advanceTimersByTimeAsync(SPLIT_AT_PAUSE_MS - 1);
+    receiver.pause("alice");
+    receiver.speak("alice", packet("two "));
+    await settle();
+    expect(voice.encoders).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    receiver.speak("alice", packet("three "));
+    receiver.pause("alice");
+    receiver.speak("alice", packet("four "), packet("five"));
+    await settle();
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(voice.encoders.map(clipAudio)).toEqual(["one two three ", "four five"]);
+    expect(receiver.history).toHaveLength(1);
+    const uploads = worker.completeAudioSegment.mock.calls.map(([, , , ref]) => ref);
+    expect(uploads).toHaveLength(2);
+    expect(uploads[1].timestamp).toBe("2026-12-18T21:05:00.000Z");
+    expect(uploads[0].endedAt).toBe("2026-12-18T21:05:00.000Z");
+  });
+
+  it("is split after 10 minutes without a pause, each packet in exactly one clip", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("one "));
+    await vi.advanceTimersByTimeAsync(SPLIT_ANYWAY_MS - 1);
+    // Still queued when the timer fires.
+    receiver.speak("alice", packet("two "), packet("three "));
+    vi.advanceTimersByTime(1);
+    receiver.speak("alice", packet("four "), packet("five"));
+    await settle();
+    expect(voice.encoders).toHaveLength(2);
+
+    vi.advanceTimersByTime(SPLIT_ANYWAY_MS);
+    receiver.speak("alice", packet("six"));
+    receiver.fallSilent("alice");
+    await settle();
+
+    expect(voice.encoders.map(clipAudio)).toEqual(["one two three ", "four five", "six"]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(3);
+  });
+
+  it("is not split during a pause, but when they speak again", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("one"));
+    await settle();
+    receiver.pause("alice");
+    await vi.advanceTimersByTimeAsync(SPLIT_ANYWAY_MS);
+    expect(voice.encoders).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    receiver.speak("alice", packet("two"));
+    await settle();
+
+    expect(voice.encoders.map(clipAudio)).toEqual(["one", "two"]);
+    expect(worker.registerAudioSegment.mock.calls[1][2].timestamp).toBe("2026-12-18T21:10:01.000Z");
+  });
+
+  it("stops at once when the session ends after a split", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("one"));
+    await vi.advanceTimersByTimeAsync(SPLIT_ANYWAY_MS);
+    receiver.speak("alice", packet("two"));
+    await settle();
+
+    const ending = session.end();
+    receiver.speak("alice", packet("too late"));
+    await ending;
+    await vi.advanceTimersByTimeAsync(SPLIT_ANYWAY_MS);
+
+    expect(voice.encoders.map(clipAudio)).toEqual(["one", "two"]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -718,7 +907,7 @@ describe("ending a session", () => {
     expect(worker.registerAudioSegment).not.toHaveBeenCalled();
   });
 
-  it("aborts and discards a clip whose encoder is stuck, so the bot still leaves voice", async () => {
+  it("aborts a clip whose encoder is stuck and saves what it wrote, so the bot still leaves voice", async () => {
     const { receiver, session } = attach();
     receiver.speak("alice", packet("words"));
     await settle();
@@ -733,12 +922,8 @@ describe("ending a session", () => {
     await ending;
 
     expect(voice.encoders[0].signalCode).toBe("SIGKILL");
-    expect(worker.discardAudioSegment).toHaveBeenCalledWith(
-      SESSION,
-      RUN,
-      expect.any(String),
-      "ffmpeg was killed by SIGKILL",
-    );
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
     expect(events).toContain("left voice");
   });
 

@@ -163,8 +163,17 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   when every activation is terminal. Keep this ordering so speech in progress
   during `/stop` or auto-end is retained. Clips stop taking audio the moment
   shutdown starts (`stopListening`), before any database call. A clip still
-  finalizing 30s after shutdown starts is aborted (ffmpeg is killed and the
-  clip discarded), so one stuck clip can't keep the bot in voice.
+  finalizing 30s after shutdown starts is aborted (ffmpeg is killed and what
+  it wrote is saved), so one stuck clip can't keep the bot in voice.
+- A clip whose encoder or receive stream fails is saved with whatever it has,
+  and only discarded when it holds no usable audio. If its speaker is still
+  talking they get a new clip at once, since Discord sends no "start" until
+  they pause. Repeated failures wait up to 15s between clips
+  (`clip-restarts.ts`), so a full disk doesn't start an ffmpeg per packet.
+- Someone who keeps talking gets a new clip at their first pause (over 100ms)
+  after 5 minutes, or after 10 minutes without one. The old clip hands its
+  receive stream to the new one synchronously (`handOver`), so every packet
+  lands in exactly one of them.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
   (about 15s). If they still fail, the bot leaves voice anyway and the
   session's row stays `recording`/`closing` for startup recovery; `/start`
