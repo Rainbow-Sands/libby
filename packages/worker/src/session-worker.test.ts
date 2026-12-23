@@ -16,6 +16,7 @@ const db = vi.hoisted(() => ({
   getPublishedLinesToKeep: vi.fn(async () => null),
   getTranscriptSegments: vi.fn(),
   getTranscriptGaps: vi.fn(),
+  hasTranscribedLines: vi.fn(async () => false),
   storeAggregatedTranscript: vi.fn(),
   completeProcessingRun: vi.fn(),
   recordProcessingRunError: vi.fn(),
@@ -396,6 +397,14 @@ describe("a transcript without speech", () => {
 
   it("finishes the session when it is whole", async () => {
     db.getTranscriptGaps.mockResolvedValue([]);
+    await processRun("job-1", { runId: "run-1" });
+    expect(db.completeProcessingRun).toHaveBeenCalledWith("run-1");
+    expect(db.failRunWithoutSpeech).not.toHaveBeenCalled();
+  });
+
+  it("finishes the session when everyone who spoke was left out, clips missing or not", async () => {
+    db.getTranscriptGaps.mockResolvedValue([{ segmentId: "gone", reason: "transcription_failed" }]);
+    db.hasTranscribedLines.mockResolvedValueOnce(true);
     await processRun("job-1", { runId: "run-1" });
     expect(db.completeProcessingRun).toHaveBeenCalledWith("run-1");
     expect(db.failRunWithoutSpeech).not.toHaveBeenCalled();

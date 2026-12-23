@@ -339,7 +339,7 @@ export async function advanceTranscriptionBarrier(
     .where(eq(sessionSegments.sessionId, run.sessionId));
 
   const barrier = evaluateTranscriptionBarrier(runId, segments);
-  if (barrier === "failed" && !hasPublishedLines) {
+  if (barrier === "failed" && !hasPublishedLines && !(await everyoneLeftOut(tx, run.sessionId))) {
     await failRun(tx, runId, NO_CLIP_MESSAGE);
     return false;
   }
@@ -356,6 +356,17 @@ export async function advanceTranscriptionBarrier(
 
   await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, runId);
   return true;
+}
+
+// Whether Who's who says that no voice of the session is part of the game.
+// Then no clip is missed, and the session ends without a recap.
+async function everyoneLeftOut(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ leftOut: sql<boolean>`bool_and(${sessionSpeakers.ignored})` })
+    .from(sessionSpeakers)
+    .innerJoin(sessions, eq(sessions.id, sessionSpeakers.sessionId))
+    .where(and(eq(sessions.id, sessionId), isNotNull(sessions.speakersConfirmedAt)));
+  return row?.leftOut ?? false;
 }
 
 // A room recording's transcript waits for its speakers to be named, so a
@@ -500,6 +511,22 @@ export async function getTranscriptSegments(runId: string): Promise<TranscriptSe
     .toSorted((a, b) => a.timestamp.localeCompare(b.timestamp));
   const speakers = run ? await getSpeakerAssignments(run.sessionId) : [];
   return speakers.length > 0 ? applySpeakerAssignments(segments, speakers) : segments;
+}
+
+// Whether any clip of a run has a line, also of a voice that was left out.
+export async function hasTranscribedLines(runId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .where(
+      and(
+        eq(sessionSegments.transcriptionRunId, runId),
+        eq(sessionSegments.transcriptionStatus, "completed"),
+        isNotNull(sessionSegments.transcript),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 // Clips of a run that will never be transcribed, in recording order: their

@@ -39,6 +39,7 @@ import {
   getProcessingRun,
   getPublishedLinesToKeep,
   getTranscriptGaps,
+  hasTranscribedLines,
   keepPublishedLines,
   getTranscriptSegments,
   markNotificationComplete,
@@ -403,7 +404,9 @@ async function aggregateRun(run: ProcessingRunData): Promise<void> {
     getTranscriptSegments(run.id),
     getTranscriptGaps(run.sessionId, run.id),
   ]);
-  if (segments.length === 0 && gaps.length > 0) {
+  // Lines of voices left out as not part of the game are speech too: without
+  // them the session ends without a recap, which is what its DM asked for.
+  if (segments.length === 0 && gaps.length > 0 && !(await hasTranscribedLines(run.id))) {
     await failRunWithoutSpeech(run.id);
     return;
   }

@@ -99,6 +99,7 @@ describe("toProblemView", () => {
     // Also when no clip can be transcribed any more: names don't need it.
     const lost = { ...names, failedClips: 3, error: "No clip could be transcribed" };
     // Why the re-transcription failed is no cause of this, nor its fix a fix.
+    expect(toProblemView({ ...lost, step: "aggregating" }, now).fix).toBeNull();
     expect(toProblemView({ ...lost, step: "transcribing" }, now)).toMatchObject({
       retry: { action: "regenerate" },
       reason: unknown.reason,

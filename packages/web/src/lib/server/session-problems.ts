@@ -258,7 +258,11 @@ function problemFix(problem: SessionProblem, failure: SessionFailureReason | nul
 const TRANSCRIPTION_STEPS: SessionProblem["step"][] = ["recording", "detecting", "transcribing"];
 
 export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
-  const unrelated = problem.kind === "names" && TRANSCRIPTION_STEPS.includes(problem.step);
+  const unrelated =
+    problem.kind === "names" &&
+    (TRANSCRIPTION_STEPS.includes(problem.step) ||
+      // failRunWithoutSpeech says this a step later.
+      /No clip could be transcribed/.test(problem.error ?? ""));
   const session = {
     title: problem.sessionTitle,
     number: problem.sessionNumber,

@@ -45,6 +45,7 @@ const db = vi.hoisted(() => ({
   claimAggregationIfReady: vi.fn(),
   getTranscriptSegments: vi.fn(),
   getTranscriptGaps: vi.fn(),
+  hasTranscribedLines: vi.fn(async () => false),
   getPublishedLinesToKeep: vi.fn(),
   keepPublishedLines: vi.fn(),
   storeAggregatedTranscript: vi.fn(),

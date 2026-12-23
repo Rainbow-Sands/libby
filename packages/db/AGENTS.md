@@ -742,7 +742,9 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   not a failure: the barrier moves on once every clip is terminal and fails
   the run only when no clip was transcribed. A run whose transcribed clips
   hold no speech fails too while it has gaps (`failRunWithoutSpeech`): someone
-  may have spoken in the missing clips. The transcript artifact lists
+  may have spoken in the missing clips. Lines of voices left out in Who's who
+  count as speech there (`hasTranscribedLines`), and with every voice left out
+  no clip is missed at all: such a session ends without a recap. The transcript artifact lists
   its gaps (`Transcript.gaps`), `session_segments.ended_at` gives their
   length, and the session page says how much is missing. A failed-clip retry
   re-transcribes clips whose audio exists and leaves lost audio as gaps.
