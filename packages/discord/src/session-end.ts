@@ -1,3 +1,5 @@
+import { createSaveLimit, unlessAborted, type SaveLimit, type SaveLimits } from "./save-limit.ts";
+
 // The steps of ending a recording session, in order. session.ts supplies the
 // real ones; tests supply fakes.
 export interface SessionEndSteps {
@@ -10,8 +12,11 @@ export interface SessionEndSteps {
   finishActivations: () => Promise<void>;
   // Leave voice and free the guild for a new /start.
   releaseVoice: () => void;
-  waitForUploads: () => Promise<void>;
-  saveLeftoverClips: () => Promise<void>;
+  // Calls saved for each clip saved meanwhile. Uploads still running when the
+  // ender stops waiting carry on.
+  waitForUploads: (saved: () => void) => Promise<void>;
+  // Must return soon after the limit's signal aborts.
+  saveLeftoverClips: (limit: SaveLimit) => Promise<void>;
   // DB: closing -> transcribing.
   finishShutdown: () => Promise<void>;
   removeSavedClips: () => Promise<void>;
@@ -21,6 +26,8 @@ export interface SessionEndOptions {
   // Delays between attempts at each database transition.
   retryDelaysMs?: readonly number[];
   sleep?: (ms: number) => Promise<void>;
+  // How long to wait for uploads and leftover clips together.
+  saveLimits?: SaveLimits;
 }
 
 export interface SessionEnder {
@@ -69,7 +76,11 @@ async function withRetry(
 
 export function createSessionEnder(
   steps: SessionEndSteps,
-  { retryDelaysMs = SHUTDOWN_RETRY_DELAYS_MS, sleep = defaultSleep }: SessionEndOptions = {},
+  {
+    retryDelaysMs = SHUTDOWN_RETRY_DELAYS_MS,
+    sleep = defaultSleep,
+    saveLimits,
+  }: SessionEndOptions = {},
 ): SessionEnder {
   let stopped = false;
   let begun = false;
@@ -109,23 +120,27 @@ export function createSessionEnder(
       }
     }
 
-    // An upload retries for longer than the finalize deadline, and closing
-    // the session while one is in progress would leave its clip behind.
-    await steps.waitForUploads();
+    // An upload retries for longer than the finalize deadline, so it gets
+    // more time here. One still running after that keeps its file and carries
+    // on: its clip stays `recording`, so the transcript waits for it.
+    const limit = createSaveLimit(saveLimits);
     try {
+      await unlessAborted(steps.waitForUploads(limit.saved), limit.signal);
       // Give clips whose upload failed during the session another chance
       // before the session closes on them.
       await steps
-        .saveLeftoverClips()
+        .saveLeftoverClips(limit)
         .catch((error: unknown) =>
           console.error("[session] could not save leftover clips:", error),
         );
+      limit.stop();
       await withRetry("finishing shutdown", steps.finishShutdown, retryDelaysMs, sleep).catch(
         (error: unknown) => {
           throw new SessionShutdownIncompleteError(error);
         },
       );
     } finally {
+      limit.stop();
       // A clean-up failure must not hide why the shutdown failed.
       await steps
         .removeSavedClips()

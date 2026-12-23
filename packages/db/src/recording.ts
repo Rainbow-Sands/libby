@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
 import { db } from "./client.ts";
 import {
   RECOVERABLE_SESSION_STATUSES,
@@ -362,6 +362,8 @@ export async function markSegmentDiscarded(
         eq(sessionSegments.sessionId, sessionId),
         eq(sessionSegments.segmentId, segmentId),
         eq(sessionSegments.transcriptionRunId, runId),
+        // Never drop audio that was saved meanwhile.
+        ne(sessionSegments.audioStatus, "ready"),
       ),
     );
 }

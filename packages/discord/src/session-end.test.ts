@@ -190,4 +190,20 @@ describe("createSessionEnder", () => {
     expect(session.calls).toContain("waitForRegistrations");
     expect(session.db.status).toBe("transcribing");
   });
+
+  it("closes the session without waiting any longer for storage that hangs", async () => {
+    const session = fakeSession();
+    session.steps.waitForUploads = () => new Promise(() => {});
+    const aborted: boolean[] = [];
+    session.steps.saveLeftoverClips = async ({ signal }) => void aborted.push(signal.aborted);
+
+    await createSessionEnder(session.steps, {
+      ...options,
+      saveLimits: { idleMs: 20, maxMs: 1000 },
+    }).end();
+
+    expect(aborted).toEqual([true]);
+    expect(session.db.status).toBe("transcribing");
+    expect(session.calls.at(-1)).toBe("removeSavedClips");
+  });
 });

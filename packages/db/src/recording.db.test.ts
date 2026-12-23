@@ -305,6 +305,15 @@ describe("a clip whose upload failed", () => {
     expect((await run(retryRunId)).status).toBe("aggregating");
   });
 
+  it("never discards a clip that was already saved", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "clip-1");
+
+    await markSegmentDiscarded(recording.sessionId, recording.runId, "clip-1", "no file");
+
+    expect((await segment(recording.sessionId, "clip-1"))!.audioStatus).toBe("ready");
+  });
+
   it("never undoes a clip that was already saved", async () => {
     const recording = await startRecording();
     await recordClip(recording, "clip-1");

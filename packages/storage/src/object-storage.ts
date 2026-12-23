@@ -2,14 +2,17 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
-import type { Readable } from "node:stream";
+import { Transform, type Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import {
   CreateBucketCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   S3Client,
+  type PutObjectCommandInput,
 } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import type { SessionArtifactKind } from "@rainbot/db";
@@ -23,7 +26,27 @@ export interface ObjectStorageConfig {
     secretAccessKey: string;
   };
   forcePathStyle: boolean;
+  // Overrides for tests.
+  timeouts?: StorageTimeouts;
 }
+
+export interface StorageTimeouts {
+  // How long opening a connection may take.
+  connectMs: number;
+  // How long a request may go without sending or receiving a byte.
+  idleMs: number;
+}
+
+// Storage that accepts a request and never answers would otherwise hold it
+// forever. There is no limit on a request's whole length: a big upload on a
+// slow link is fine for as long as it keeps moving. Uploads are sent in parts
+// already read into memory, so a browser that sends its file slowly leaves no
+// request idle. The SDK tries a timed-out request three times in all.
+// Two minutes, because the kernel may hold a few MB of each part: on a slow
+// link the request looks idle here while that is still being sent.
+// The SDK's idle timer starts 3s into a request and is dropped when a response
+// starts before that, so ObjectStorage watches the bodies of downloads itself.
+export const STORAGE_TIMEOUTS: StorageTimeouts = { connectMs: 10_000, idleMs: 120_000 };
 
 export interface UploadedArtifactObject {
   bucket: string;
@@ -156,14 +179,18 @@ export function bytesContentHash(body: Uint8Array): string {
 export class ObjectStorage {
   readonly #bucket: string;
   readonly #client: S3Client;
+  readonly #idleMs: number;
 
   constructor(config: ObjectStorageConfig) {
     this.#bucket = config.bucket;
+    const { connectMs, idleMs } = config.timeouts ?? STORAGE_TIMEOUTS;
+    this.#idleMs = idleMs;
     this.#client = new S3Client({
       region: config.region,
       endpoint: config.endpoint,
       forcePathStyle: config.forcePathStyle,
       credentials: config.credentials,
+      requestHandler: { connectionTimeout: connectMs, socketTimeout: idleMs },
     });
   }
 
@@ -195,37 +222,82 @@ export class ObjectStorage {
     }
   }
 
-  async uploadFile(objectKey: string, filePath: string, contentType: string): Promise<void> {
-    const file = await stat(filePath);
+  async #upload(params: Omit<PutObjectCommandInput, "Bucket"> & { Key: string }): Promise<void> {
     const upload = new Upload({
       client: this.#client,
-      params: {
-        Bucket: this.#bucket,
-        Key: objectKey,
-        Body: createReadStream(filePath),
-        ContentLength: file.size,
-        ContentType: contentType,
+      params: { ...params, Bucket: this.#bucket },
+    });
+    let sent = 0;
+    upload.on("httpUploadProgress", ({ loaded }) => {
+      sent = loaded ?? sent;
+    });
+    try {
+      await upload.done();
+    } catch (error) {
+      // Storage may take longer than the idle limit to put a big upload's
+      // parts together. It finished all the same, and the SDK's next try is
+      // told that the upload is gone.
+      if ((error as { name?: string }).name !== "NoSuchUpload") throw error;
+      if (!(await this.#isStored(params.Key, sent))) throw error;
+    }
+  }
+
+  async #isStored(objectKey: string, byteSize: number): Promise<boolean> {
+    try {
+      const object = await this.#client.send(
+        new HeadObjectCommand({ Bucket: this.#bucket, Key: objectKey }),
+      );
+      return object.ContentLength === byteSize;
+    } catch {
+      return false;
+    }
+  }
+
+  // An object's body, which fails once no byte has come for the idle limit.
+  async #download(objectKey: string, bucket: string): Promise<Readable> {
+    const response = await this.#client.send(
+      new GetObjectCommand({ Bucket: bucket, Key: objectKey }),
+    );
+    if (!response.Body) throw new Error(`Object has no body: ${objectKey}`);
+    const body = response.Body as Readable;
+    const stalled = () =>
+      body.destroy(
+        Object.assign(new Error(`Download of ${objectKey} stalled for ${this.#idleMs}ms`), {
+          name: "TimeoutError",
+        }),
+      );
+    const timer = setTimeout(stalled, this.#idleMs);
+    const watched = new Transform({
+      transform(chunk, _encoding, callback) {
+        timer.refresh();
+        callback(null, chunk);
       },
     });
-    await upload.done();
+    // A failure reaches the reader through `watched`.
+    void pipeline(body, watched)
+      .catch(() => undefined)
+      .finally(() => clearTimeout(timer));
+    return watched;
+  }
+
+  async uploadFile(objectKey: string, filePath: string, contentType: string): Promise<void> {
+    const file = await stat(filePath);
+    await this.#upload({
+      Key: objectKey,
+      Body: createReadStream(filePath),
+      ContentLength: file.size,
+      ContentType: contentType,
+    });
   }
 
   // For uploads of unknown length, such as a request body on its way in.
   async uploadStream(objectKey: string, body: Readable, contentType: string): Promise<void> {
-    const upload = new Upload({
-      client: this.#client,
-      params: { Bucket: this.#bucket, Key: objectKey, Body: body, ContentType: contentType },
-    });
-    await upload.done();
+    await this.#upload({ Key: objectKey, Body: body, ContentType: contentType });
   }
 
   async downloadFile(objectKey: string, destination: string): Promise<void> {
-    const response = await this.#client.send(
-      new GetObjectCommand({ Bucket: this.#bucket, Key: objectKey }),
-    );
-    if (!response.Body) throw new Error(`Object has no body: ${objectKey}`);
     await mkdir(path.dirname(destination), { recursive: true });
-    await pipeline(response.Body as NodeJS.ReadableStream, createWriteStream(destination));
+    await pipeline(await this.#download(objectKey, this.#bucket), createWriteStream(destination));
   }
 
   async uploadArtifact(
@@ -235,17 +307,12 @@ export class ObjectStorage {
     formatVersion = 1,
   ): Promise<UploadedArtifactObject> {
     const bytes = Buffer.from(body, "utf8");
-    const upload = new Upload({
-      client: this.#client,
-      params: {
-        Bucket: this.#bucket,
-        Key: objectKey,
-        Body: bytes,
-        ContentLength: bytes.byteLength,
-        ContentType: contentType,
-      },
+    await this.#upload({
+      Key: objectKey,
+      Body: bytes,
+      ContentLength: bytes.byteLength,
+      ContentType: contentType,
     });
-    await upload.done();
     return {
       bucket: this.#bucket,
       objectKey,
@@ -257,25 +324,16 @@ export class ObjectStorage {
   }
 
   async uploadBytes(objectKey: string, body: Uint8Array, contentType: string): Promise<void> {
-    const upload = new Upload({
-      client: this.#client,
-      params: {
-        Bucket: this.#bucket,
-        Key: objectKey,
-        Body: body,
-        ContentLength: body.byteLength,
-        ContentType: contentType,
-      },
+    await this.#upload({
+      Key: objectKey,
+      Body: body,
+      ContentLength: body.byteLength,
+      ContentType: contentType,
     });
-    await upload.done();
   }
 
   async downloadBytes(objectKey: string, bucket = this.#bucket): Promise<Uint8Array<ArrayBuffer>> {
-    const response = await this.#client.send(
-      new GetObjectCommand({ Bucket: bucket, Key: objectKey }),
-    );
-    if (!response.Body) throw new Error(`Object has no body: ${objectKey}`);
-    return new Uint8Array(await response.Body.transformToByteArray());
+    return new Uint8Array(await buffer(await this.#download(objectKey, bucket)));
   }
 
   // Removes objects in batches of up to 1,000 (the S3 limit per request).
@@ -298,10 +356,6 @@ export class ObjectStorage {
   }
 
   async downloadText(objectKey: string, bucket = this.#bucket): Promise<string> {
-    const response = await this.#client.send(
-      new GetObjectCommand({ Bucket: bucket, Key: objectKey }),
-    );
-    if (!response.Body) throw new Error(`Object has no body: ${objectKey}`);
-    return response.Body.transformToString("utf-8");
+    return (await buffer(await this.#download(objectKey, bucket))).toString("utf-8");
   }
 }

@@ -160,6 +160,12 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   stays refused until that row is closed. A failed shutdown isn't cached:
   `/stop` retries it (via `getUnfinishedShutdown`) and tells the user when it
   still can't save.
+- Shutdown and recovery wait for uploads only until no clip has been saved for
+  90s, and 5 minutes in all (`save-limit.ts`), so storage that hangs can't hold
+  the session `closing` or keep recovery out of voice. Every clip still gets
+  its try in the background, four at a time: one that stays `recording` holds
+  the transcript until it is saved (it joins the transcription) or fails (a
+  gap, its file kept).
 - ffmpeg's stderr must always be read (`clip-encoder.ts`). An unread pipe fills
   on a long clip and ffmpeg then blocks forever.
 - ffmpeg writes each second of a clip to disk as it is encoded
