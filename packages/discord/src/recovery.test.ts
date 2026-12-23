@@ -68,18 +68,37 @@ function voiceChannel(
 function fakeBot(guildIds: string[], channels: ReturnType<typeof voiceChannel>[] = []): Client {
   const guilds = new Map(
     guildIds.map(
-      (id) => [id, { id, channels: { cache: new Map(channels.map((c) => [c.id, c])) } }] as const,
+      (id) =>
+        [
+          id,
+          {
+            id,
+            shardId: 0,
+            channels: { cache: new Map(channels.map((c) => [c.id, c])) },
+            voiceStates: { cache: new Map<string, { channelId: string }>() },
+          },
+        ] as const,
     ),
   );
   return Object.assign(new EventEmitter(), {
     guilds: { cache: guilds },
     channels: { fetch: async () => ({ isSendable: () => true, send }) },
     user: { id: "libby" },
+    readyTimestamp: Date.now(),
   }) as unknown as Client;
 }
 
 // Someone's voice state once they are out of voice.
 const left = (id: string) => ({ id, guild: { id: "guild-1" }, channelId: null });
+
+const emit = (client: Client, ...args: [string, ...unknown[]]) =>
+  (client as unknown as EventEmitter).emit(...args);
+const leave = (client: Client, id = "libby") => emit(client, "voiceStateUpdate", {}, left(id));
+// Discord still has her in voice from before the crash.
+const showInVoice = (client: Client) =>
+  client.guilds.cache
+    .get("guild-1")!
+    .voiceStates.cache.set("libby", { channelId: "channel-s1" } as never);
 
 // The channel /start was run in.
 const send = vi.fn();
@@ -542,21 +561,64 @@ describe("a guild whose sessions can't be listed at startup", () => {
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
   });
 
-  it("doesn't resume after someone removed Libby from voice", async () => {
-    await recoverWhile((client) => {
-      (client as unknown as EventEmitter).emit("voiceStateUpdate", {}, left("libby"));
+  describe("when Libby leaves voice meanwhile", () => {
+    // The database is back after 5 minutes; steps run at their second.
+    async function recoverAfter(client: Client, steps: Record<number, () => void>) {
+      const { retries } = await recoverSessions(client, { retryDelaysMs: [300_000] });
+      let now = 0;
+      for (const [second, step] of Object.entries(steps)) {
+        await vi.advanceTimersByTimeAsync(Number(second) * 1000 - now);
+        now = Number(second) * 1000;
+        step();
+      }
+      await vi.advanceTimersByTimeAsync(300_000 - now);
+      await retries;
+      expect(client.listenerCount("voiceStateUpdate")).toBe(0);
+      return session.attachRecordingSession.mock.calls.length === 1 ? "resumed" : "closed";
+    }
+
+    it("resumes when Discord only cleared her entry from before the restart", async () => {
+      const client = bot();
+      showInVoice(client);
+      await expect(recoverAfter(client, { 59: () => leave(client) })).resolves.toBe("resumed");
     });
 
-    expect(session.attachRecordingSession).not.toHaveBeenCalled();
-    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
-  });
-
-  it("stays when someone else leaves voice", async () => {
-    await recoverWhile((client) => {
-      (client as unknown as EventEmitter).emit("voiceStateUpdate", {}, left("player-1"));
+    it("takes a leave after the first minute for a removal, also after an earlier one", async () => {
+      const client = bot();
+      showInVoice(client);
+      const steps = { 20: () => leave(client), 60: () => leave(client) };
+      await expect(recoverAfter(client, steps)).resolves.toBe("closed");
     });
 
-    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    it("takes any leave for a removal when Discord didn't show her in voice", async () => {
+      const client = bot();
+      await expect(recoverAfter(client, { 1: () => leave(client) })).resolves.toBe("closed");
+    });
+
+    it("gives a later gateway session its own minute", async () => {
+      const client = bot();
+      const steps = {
+        120: () => {
+          showInVoice(client);
+          emit(client, "shardReady", 0);
+        },
+        150: () => leave(client),
+      };
+      await expect(recoverAfter(client, steps)).resolves.toBe("resumed");
+    });
+
+    it("counts the minute from the start of the session, not of recovery", async () => {
+      const client = bot();
+      showInVoice(client);
+      client.readyTimestamp = Date.now() - 50_000;
+      await expect(recoverAfter(client, { 15: () => leave(client) })).resolves.toBe("closed");
+    });
+
+    it("stays when someone else leaves", async () => {
+      const client = bot();
+      const steps = { 90: () => leave(client, "player-1") };
+      await expect(recoverAfter(client, steps)).resolves.toBe("resumed");
+    });
   });
 
   it("closes its session after the last try, and tells the people still there", async () => {

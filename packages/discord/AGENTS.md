@@ -243,8 +243,10 @@ counts. The registered function says what it did, and `/stop` words its reply by
 that.
 
 Until a guild is recovered, `pending-recovery.ts` remembers, in memory, who
-asked Libby to stop (`/stop` or the Stop button), and once a first attempt has
-failed also whether someone removed her from voice. Right before rejoining,
+asked Libby to stop (`/stop` or the Stop button) and whether someone removed her
+from voice. When Discord still showed her in voice as a new gateway session
+began, a leave in that session's first minute is Discord clearing the old entry,
+not a removal. Right before rejoining,
 recovery closes the session instead if she was removed or any of them may stop
 it (`checkRecordingControl`). When she ends a recording because of the restart
 while people are still in its voice channel, `recovery-notice.ts` tells them in

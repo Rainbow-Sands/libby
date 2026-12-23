@@ -1,4 +1,5 @@
-import { MessageFlags } from "discord.js";
+import { EventEmitter } from "node:events";
+import { MessageFlags, type Client } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const recording = vi.hoisted(() => ({
@@ -32,6 +33,11 @@ function fakeInteraction(guildId: string | null = "guild-1") {
     followUp: vi.fn(async () => {}),
     deleteReply: vi.fn(async () => {}),
   };
+}
+
+function recoveringBot(): Client {
+  const guilds = { cache: new Map([["guild-1", { id: "guild-1" }]]) };
+  return Object.assign(new EventEmitter(), { guilds, user: null }) as unknown as Client;
 }
 
 beforeEach(() => {
@@ -246,7 +252,7 @@ describe("/stop", () => {
 
   it("is remembered while recovery may still resume a recording", async () => {
     recording.getActiveSession.mockReturnValue(null);
-    beginRecovery("guild-1");
+    beginRecovery(recoveringBot());
     try {
       const interaction = fakeInteraction();
       await stop.handler(interaction as unknown as StopInteraction);

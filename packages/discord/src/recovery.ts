@@ -21,7 +21,7 @@ import {
   type ShutdownResult,
 } from "./recording.ts";
 import { checkRecordingControl } from "./commands/recording-control.ts";
-import { beginRecovery, endRecovery, stopWasAsked, watchForRemoval } from "./pending-recovery.ts";
+import { beginRecovery, endRecovery, stopWasAsked } from "./pending-recovery.ts";
 import { postNotResumed } from "./recovery-notice.ts";
 import { busyClips, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
@@ -390,15 +390,10 @@ export async function recoverSessions(
   const retries: Promise<void>[] = [];
 
   // Commands already work, so a /stop from here on is remembered.
-  for (const guildId of bot.guilds.cache.keys()) beginRecovery(guildId);
+  beginRecovery(bot);
   // What is left to do for a guild; until then Libby may still rejoin voice.
   const finishInBackground = (guildId: string, work: Promise<unknown>) => {
-    const stopWatching = watchForRemoval(bot, guildId);
-    const finished = work.finally(() => {
-      stopWatching();
-      endRecovery(guildId);
-    });
-    retries.push(finished.then(() => undefined));
+    retries.push(work.then(() => endRecovery(guildId)));
   };
 
   for (const [guildId, guild] of bot.guilds.cache) {

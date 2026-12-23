@@ -1,4 +1,5 @@
-import { MessageFlags, type APIEmbed } from "discord.js";
+import { EventEmitter } from "node:events";
+import { MessageFlags, type APIEmbed, type Client } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const recording = vi.hoisted(() => ({
@@ -71,6 +72,11 @@ function click(userId: string, message = noticeMessage(), customId = stopButtonI
 }
 
 let control: "members" | "dm" = "members";
+
+function recoveringBot(): Client {
+  const guilds = { cache: new Map([["guild-1", { id: "guild-1" }]]) };
+  return Object.assign(new EventEmitter(), { guilds, user: null }) as unknown as Client;
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -208,7 +214,7 @@ describe("Stop recording button", () => {
 
   it("is remembered while recovery may still resume the recording, leaving the notice live", async () => {
     recording.getActiveSession.mockReturnValue(null);
-    beginRecovery("guild-1");
+    beginRecovery(recoveringBot());
     try {
       const interaction = click("player-1");
       await stopButton(interaction as unknown as Interaction);

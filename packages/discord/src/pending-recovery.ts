@@ -1,4 +1,4 @@
-import { Events, type Client, type VoiceState } from "discord.js";
+import { Events, type Client, type Guild, type VoiceState } from "discord.js";
 
 // Servers whose sessions from before a restart are not recovered yet. Libby
 // may still rejoin voice there, so whoever tells her to stop meanwhile is
@@ -14,16 +14,58 @@ export interface StopRequest {
 interface PendingRecovery {
   stopRequests: StopRequest[];
   removedFromVoice: boolean;
+  // Until when a leave is Discord's own doing (see OLD_ENTRY_MS).
+  oldEntryUntil: number;
 }
+
+// Discord may go on showing Libby in voice from before a crash, and drops that
+// entry soon after she is back on a new gateway session. That looks exactly
+// like a removal, but nobody asked her to stop.
+const OLD_ENTRY_MS = 60_000;
 
 const pending = new Map<string, PendingRecovery>();
 
-export function beginRecovery(guildId: string): void {
-  pending.set(guildId, { stopRequests: [], removedFromVoice: false });
+// Remembers what people ask of Libby in every server she is in, until
+// endRecovery is called for it.
+export function beginRecovery(client: Client): void {
+  for (const guild of client.guilds.cache.values()) {
+    pending.set(guild.id, {
+      stopRequests: [],
+      removedFromVoice: false,
+      oldEntryUntil: oldEntryUntil(client, guild, client.readyTimestamp ?? Date.now()),
+    });
+  }
+  const onVoiceState = (_old: VoiceState, state: VoiceState) => {
+    if (state.id !== client.user?.id || state.channelId) return;
+    const recovery = pending.get(state.guild.id);
+    if (recovery && Date.now() >= recovery.oldEntryUntil) recovery.removedFromVoice = true;
+  };
+  // Another new gateway session, while recovery is still waiting.
+  const onNewSession = (shardId: number) => {
+    for (const guild of client.guilds.cache.values()) {
+      const recovery = pending.get(guild.id);
+      if (!recovery || guild.shardId !== shardId) continue;
+      recovery.oldEntryUntil = oldEntryUntil(client, guild, Date.now());
+    }
+  };
+  client.on(Events.VoiceStateUpdate, onVoiceState);
+  client.on(Events.ShardReady, onNewSession);
+  stopWatching = () => {
+    client.off(Events.VoiceStateUpdate, onVoiceState);
+    client.off(Events.ShardReady, onNewSession);
+  };
 }
+
+function oldEntryUntil(client: Client, guild: Guild, sessionBegan: number): number {
+  const shown = client.user && guild.voiceStates.cache.get(client.user.id)?.channelId;
+  return shown ? sessionBegan + OLD_ENTRY_MS : 0;
+}
+
+let stopWatching = () => {};
 
 export function endRecovery(guildId: string): void {
   pending.delete(guildId);
+  if (pending.size === 0) stopWatching();
 }
 
 // Returns false when the server has nothing left to recover.
@@ -55,16 +97,4 @@ export async function stopWasAsked(
     if (await mayStop(request.userId)) return true;
   }
   return true;
-}
-
-// Notes when someone disconnects Libby from voice, where Discord may still
-// show her from before the restart. Returns a function that stops watching.
-export function watchForRemoval(client: Client, guildId: string): () => void {
-  const handler = (_old: VoiceState, state: VoiceState) => {
-    if (state.guild.id !== guildId || state.id !== client.user?.id || state.channelId) return;
-    const recovery = pending.get(guildId);
-    if (recovery) recovery.removedFromVoice = true;
-  };
-  client.on(Events.VoiceStateUpdate, handler);
-  return () => client.off(Events.VoiceStateUpdate, handler);
 }
