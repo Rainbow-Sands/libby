@@ -442,6 +442,13 @@
       "when": 1798070268562,
       "tag": "0062_recordings_disk",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798071400839,
+      "tag": "0063_wide_vindicator",
+      "breakpoints": true
     }
   ]
 }

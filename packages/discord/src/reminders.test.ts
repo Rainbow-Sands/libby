@@ -14,13 +14,16 @@ const stored = vi.hoisted(() => ({
   nextSessionAt: new Date(0),
   recapUserId: null as string | null,
   recapSessionAt: null as Date | null,
+  postedSessionAt: null as Date | null,
 }));
 const db = vi.hoisted(() => ({
   claimCampaignReminder: vi.fn(),
   getCampaignCast: vi.fn(async () => [{ userId: "alice" }, { userId: "bob" }]),
   getCampaignReminder: vi.fn(),
-  getClaimedCampaignReminders: vi.fn(),
+  getCampaignRemindersForChannel: vi.fn(async (): Promise<unknown[]> => []),
+  getUnpostedCampaignReminders: vi.fn(),
   getDueCampaignReminders: vi.fn(),
+  setCampaignReminderPosted: vi.fn(),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => {
   const { nextSessionAfter, REMINDER_LEAD_MS } =
@@ -37,7 +40,7 @@ const said = (content: string, id = "someone") => ({
   content,
   createdTimestamp: NOW.getTime() - 24 * 60 * 60_000,
 });
-type Sent = { content: string; nonce: string };
+type Sent = { content: string; nonce: string; enforceNonce: boolean };
 const send = vi.fn(async (_: Sent) => {});
 const post = async ({ content }: Sent) => void channel.push(said(content, "libby"));
 const fetchMessages = vi.fn();
@@ -51,8 +54,10 @@ const bot = {
     })),
   },
 } as unknown as Client;
-let sendDueReminders: (now: Date) => Promise<void>;
-const restart = () => void (sendDueReminders = createReminderPoll(bot));
+let now: Date;
+let poll: () => Promise<void>;
+const sendDueReminders = (at: Date) => ((now = at), poll());
+const restart = () => void (poll = createReminderPoll(bot, () => now));
 const lostAnswer = new Error("connection closed");
 const minutes = (count: number) => new Date(NOW.getTime() + count * 60_000);
 const claim = async (_id: string, occurrence: Date, next: Date, assign: boolean) => {
@@ -66,14 +71,27 @@ beforeEach(async () => {
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  Object.assign(stored, { nextSessionAt: SESSION, recapUserId: null, recapSessionAt: null });
+  Object.assign(stored, {
+    nextSessionAt: SESSION,
+    recapUserId: null,
+    recapSessionAt: null,
+    postedSessionAt: null,
+    campaignName: "The Sunken Library",
+  });
   db.claimCampaignReminder.mockReset().mockImplementation(claim);
   db.getCampaignReminder.mockReset().mockImplementation(async () => ({ ...stored }));
-  db.getClaimedCampaignReminders
+  db.getUnpostedCampaignReminders
     .mockReset()
-    .mockImplementation(async (now: Date) =>
-      stored.recapSessionAt && stored.recapSessionAt > now ? [{ ...stored }] : [],
+    .mockImplementation(async (after: Date) =>
+      stored.recapSessionAt &&
+      stored.recapSessionAt > after &&
+      stored.recapSessionAt !== stored.postedSessionAt
+        ? [{ ...stored }]
+        : [],
     );
+  db.setCampaignReminderPosted
+    .mockReset()
+    .mockImplementation(async (_id: string, at: Date) => void (stored.postedSessionAt = at));
   channel = [said("hi")];
   send.mockReset().mockImplementation(post);
   fetchMessages.mockReset().mockImplementation(async () => new Map(channel.entries()));
@@ -123,6 +141,8 @@ describe("a session reminder", () => {
     // So Discord drops the second, should it have posted the first.
     expect(send.mock.calls[1]![0].nonce).toBe(send.mock.calls[0]![0].nonce);
     expect(send.mock.calls[0]![0].nonce.length).toBeLessThanOrEqual(25);
+    // Without this Discord doesn't look at the nonce.
+    expect(send.mock.calls[1]![0].enforceNonce).toBe(true);
   });
 
   it("is given up once the session starts, or is moved", async () => {
@@ -150,6 +170,55 @@ describe("a session reminder", () => {
     db.getCampaignReminder.mockResolvedValueOnce(null);
     await sendDueReminders(minutes(1));
   });
+
+  it("isn't held up by another campaign's slow channel", async () => {
+    const other = { ...stored, campaignId: "other" };
+    db.getDueCampaignReminders.mockResolvedValueOnce([other]);
+    db.claimCampaignReminder.mockResolvedValueOnce({ claimed: true });
+    db.getCampaignReminder.mockResolvedValueOnce({
+      ...other,
+      nextSessionAt: NEXT,
+      recapSessionAt: SESSION,
+    });
+    let answer: (() => void) | undefined;
+    send.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const slow = sendDueReminders(NOW);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+
+    await sendDueReminders(minutes(1));
+    await sendDueReminders(minutes(2));
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(stored.postedSessionAt).toEqual(SESSION);
+    answer!();
+    await slow;
+  });
+
+  it("is tried by one poll at a time", async () => {
+    let answer: (() => void) | undefined;
+    send.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const slow = sendDueReminders(NOW);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await sendDueReminders(minutes(1));
+    answer!();
+    await slow;
+    await sendDueReminders(minutes(2));
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each(["getCampaignReminder", "getCampaignCast"] as const)(
+    "isn't posted when the session starts while %s is still running",
+    async (query) => {
+      const real = db[query].getMockImplementation()!;
+      db[query].mockImplementationOnce(async (): Promise<never> => {
+        const result = await real();
+        now = minutes(30);
+        return result as never;
+      });
+      await sendDueReminders(minutes(29));
+      await sendDueReminders(minutes(31));
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
 
   it("isn't posted by a bot that lost the claim to another", async () => {
     db.claimCampaignReminder.mockImplementationOnce(async (...args: Parameters<typeof claim>) => {
@@ -199,20 +268,69 @@ describe("a session reminder", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it("is stored as posted once the database is back, without posting it again", async () => {
+    db.setCampaignReminderPosted.mockRejectedValueOnce(new Error("database down"));
+    await sendDueReminders(NOW);
+    channel = [said("hi")];
+    await sendDueReminders(minutes(1));
+    await sendDueReminders(minutes(2));
+    expect(send).toHaveBeenCalledOnce();
+    expect(db.setCampaignReminderPosted).toHaveBeenCalledTimes(2);
+    expect(stored.postedSessionAt).toEqual(SESSION);
+  });
+
   describe("after a restart", () => {
     it("is posted when it was only claimed", async () => {
       await claim("", SESSION, NEXT, true);
       await sendDueReminders(minutes(1));
       await sendDueReminders(minutes(2));
       expect(send).toHaveBeenCalledOnce();
-      expect(db.getClaimedCampaignReminders).toHaveBeenCalledOnce();
+      expect(db.getUnpostedCampaignReminders).toHaveBeenCalledOnce();
     });
 
-    it("isn't posted again", async () => {
+    it.each([
+      ["somebody deleted it", () => void (channel = [said("hi")])],
+      ["the campaign was renamed", () => void (stored.campaignName = "The Drowned Stacks")],
+    ])("isn't posted again when %s", async (_what, change) => {
       await sendDueReminders(NOW);
+      change();
       restart();
       await sendDueReminders(minutes(1));
       expect(send).toHaveBeenCalledOnce();
+      expect(fetchMessages).not.toHaveBeenCalled();
+    });
+
+    describe("that came before it was stored as posted", () => {
+      beforeEach(async () => {
+        db.setCampaignReminderPosted.mockRejectedValueOnce(new Error("database down"));
+        await sendDueReminders(NOW);
+        expect(stored.postedSessionAt).toBeNull();
+        restart();
+      });
+
+      it("is found in the channel by its session, whatever the campaign is called now", async () => {
+        stored.campaignName = "The Drowned Stacks";
+        await sendDueReminders(minutes(1));
+        expect(send).toHaveBeenCalledOnce();
+        // So the next restart needn't look.
+        expect(stored.postedSessionAt).toEqual(SESSION);
+      });
+
+      it("doesn't take someone's copy of it for its own", async () => {
+        channel = channel.map((message) => ({ ...message, author: { id: "someone" } }));
+        await sendDueReminders(minutes(1));
+        expect(send).toHaveBeenCalledTimes(2);
+      });
+
+      it("doesn't take the reminder of another campaign or session for its own", async () => {
+        stored.campaignName = "The Drowned Stacks";
+        const neighbour = { campaignId: "other", campaignName: "The Sunken Library" };
+        db.getCampaignRemindersForChannel.mockResolvedValueOnce([{ ...stored }, neighbour]);
+        const lastWeek = channel.at(-1)!.content.replace(/<t:\d+/, "<t:1");
+        channel.push(said(lastWeek, "libby"));
+        await sendDueReminders(minutes(1));
+        expect(send).toHaveBeenCalledTimes(2);
+      });
     });
 
     it("isn't posted when nothing tells whether it was", async () => {
@@ -227,6 +345,10 @@ describe("a session reminder", () => {
         await sendDueReminders(minutes(1));
       }
       expect(send).not.toHaveBeenCalled();
+      expect(console.warn).toHaveBeenCalledTimes(2);
+      expect(console.warn).toHaveBeenCalledWith(
+        expect.stringContaining("doesn't show whether it was posted"),
+      );
     });
 
     it("isn't posted for a time the session was moved away from", async () => {

@@ -36,7 +36,11 @@ async function skipCurrentRecapper(campaignId: string) {
     meant = { recapUserId: reminder.recapUserId, recapSessionAt: reminder.recapSessionAt };
   }
   if (meant) untold.set(campaignId, meant);
-  return skipCampaignRecapper(campaignId, new Date(), meant);
+  const result = await skipCampaignRecapper(campaignId, new Date(), meant);
+  if (result.status !== "changed") return result;
+  // Changed since it was read just now. Running the command again reads it anew.
+  untold.delete(campaignId);
+  throw new Error("The recapper changed meanwhile");
 }
 
 export const skipRecapper = {

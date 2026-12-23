@@ -4,8 +4,9 @@ import { db } from "./client.ts";
 import {
   claimCampaignReminder,
   getCampaignReminder,
-  getClaimedCampaignReminders,
+  getUnpostedCampaignReminders,
   setCampaignReminderChannel,
+  setCampaignReminderPosted,
   setCampaignReminderSchedule,
   skipCampaignRecapper,
 } from "./reminders.ts";
@@ -67,6 +68,17 @@ describe("skipping the recapper it names", () => {
     expect(await onDuty()).toBe("bob");
   });
 
+  it("refuses to skip anyone but whom it names", async () => {
+    const week = 7 * 24 * 60 * 60_000;
+    for (const other of [
+      { recapUserId: "alice", recapSessionAt: new Date(SESSION.getTime() - week) },
+      { recapUserId: "bob", recapSessionAt: SESSION },
+    ]) {
+      expect(await skipCampaignRecapper(campaignId, BEFORE, other)).toEqual({ status: "changed" });
+    }
+    expect(await onDuty()).toBe("alice");
+  });
+
   it("still skips whoever is on duty without a name", async () => {
     await skipCampaignRecapper(campaignId, BEFORE);
     await skipCampaignRecapper(campaignId, BEFORE);
@@ -74,13 +86,21 @@ describe("skipping the recapper it names", () => {
   });
 });
 
-describe("getClaimedCampaignReminders", () => {
-  it("lists a claimed reminder until its session starts", async () => {
-    expect(await getClaimedCampaignReminders(BEFORE)).toEqual([]);
+describe("getUnpostedCampaignReminders", () => {
+  it("leaves out a reminder stored as posted, until the next is claimed", async () => {
     await claimCampaignReminder(campaignId, SESSION, NEXT, true);
-    expect(await getClaimedCampaignReminders(BEFORE)).toMatchObject([
+    await setCampaignReminderPosted(campaignId, SESSION);
+    expect(await getUnpostedCampaignReminders(BEFORE)).toEqual([]);
+    await claimCampaignReminder(campaignId, NEXT, new Date("2027-01-01T22:30:00Z"), true);
+    expect(await getUnpostedCampaignReminders(BEFORE)).toMatchObject([{ recapSessionAt: NEXT }]);
+  });
+
+  it("lists a claimed reminder until its session starts", async () => {
+    expect(await getUnpostedCampaignReminders(BEFORE)).toEqual([]);
+    await claimCampaignReminder(campaignId, SESSION, NEXT, true);
+    expect(await getUnpostedCampaignReminders(BEFORE)).toMatchObject([
       { campaignId, recapSessionAt: SESSION, nextSessionAt: NEXT, schedule },
     ]);
-    expect(await getClaimedCampaignReminders(SESSION)).toEqual([]);
+    expect(await getUnpostedCampaignReminders(SESSION)).toEqual([]);
   });
 });

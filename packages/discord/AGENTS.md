@@ -141,9 +141,12 @@ claims each occurrence with a conditional update before posting, so of several
 bots one posts it. One that was claimed but not posted, or whose claim's answer was
 lost, is tried again at every poll until the session starts. Discord may have
 taken a try whose answer was lost, so a later try first looks for the reminder in
-the channel's latest messages, and a nonce covers the first minutes. After a
-restart, reminders claimed for a session still ahead are looked for the same way,
-and posted only when the channel shows that they are missing. An occurrence that
+the channel's latest messages, and a nonce covers the first minutes. A
+posted reminder is stored (`posted_session_at`) and never posted again, even when
+somebody deletes it. After a restart, reminders claimed for a session still ahead
+and not stored as posted are looked for the same way, by the bot's own message
+with that session's time, and posted only when the channel shows that they are
+missing. Campaigns are handled side by side, so a slow channel holds up only its own. An occurrence that
 started while the bot was down is skipped rather than sent late. Claiming also
 assigns recap duty, and `/skip-recapper` hands it to the next member in line. It
 names whom it skips, and remembers them until someone was told, so running it

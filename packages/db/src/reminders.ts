@@ -76,10 +76,21 @@ export async function getDueCampaignReminders(until: Date): Promise<DueCampaignR
   return rows.map(toReminder).filter((r): r is DueCampaignReminder => r.schedule !== null);
 }
 
-// Reminders claimed for a session that starts after `now`, posted or not.
-export async function getClaimedCampaignReminders(now: Date): Promise<CampaignReminder[]> {
-  const rows = await selectReminders().where(gt(campaignReminders.recapSessionAt, now));
+// Reminders claimed for a session that starts after `now` and not stored as
+// posted. They may be: the bot stores it only after Discord took one.
+export async function getUnpostedCampaignReminders(now: Date): Promise<CampaignReminder[]> {
+  const { recapSessionAt, postedSessionAt } = campaignReminders;
+  const rows = await selectReminders().where(
+    and(gt(recapSessionAt, now), sql`${postedSessionAt} is distinct from ${recapSessionAt}`),
+  );
   return rows.map(toReminder);
+}
+
+export async function setCampaignReminderPosted(campaignId: string, sessionAt: Date) {
+  await db
+    .update(campaignReminders)
+    .set({ postedSessionAt: sessionAt })
+    .where(eq(campaignReminders.campaignId, campaignId));
 }
 
 export type ClaimedReminder = { claimed: false } | { claimed: true; recapUserId: string | null };
@@ -142,6 +153,8 @@ export interface RecapAssignment {
 
 export type SkipRecapperResult =
   | { status: "no-recapper" }
+  // Someone else, or nobody, is on duty instead of whom the caller means.
+  | { status: "changed" }
   // The assignment belongs to a session that is already over.
   | { status: "session-over"; recapSessionAt: Date }
   | { status: "skipped"; skippedUserId: string; recapUserId: string | null };
@@ -151,8 +164,8 @@ export type SkipRecapperResult =
 // skipped member's previous recap date is restored, so they go first next time.
 // Refuses once the session is over (see isRecapAssignmentCurrent). With
 // `expected`, the assignment the caller means to skip, one skipped already is
-// answered the same way again and nobody else is: so it is safe to repeat when
-// its answer was lost, and two callers at once skip one person.
+// answered the same way again and any other is refused, so nobody but that person
+// is skipped: it is safe to repeat when its answer was lost.
 export async function skipCampaignRecapper(
   campaignId: string,
   now: Date = new Date(),
@@ -169,12 +182,12 @@ export async function skipCampaignRecapper(
       .from(campaignReminders)
       .where(eq(campaignReminders.campaignId, campaignId))
       .for("update");
-    if (
-      expected &&
-      reminder?.recapSessionAt?.getTime() === expected.recapSessionAt.getTime() &&
-      reminder.recapUserId !== expected.recapUserId &&
-      reminder.recapSkippedUserIds.includes(expected.recapUserId)
-    ) {
+    const sameSession =
+      expected && reminder?.recapSessionAt?.getTime() === expected.recapSessionAt.getTime();
+    if (expected && !(sameSession && reminder?.recapUserId === expected.recapUserId)) {
+      if (!sameSession || !reminder?.recapSkippedUserIds.includes(expected.recapUserId)) {
+        return { status: "changed" };
+      }
       const { recapUserId } = reminder;
       return { status: "skipped", skippedUserId: expected.recapUserId, recapUserId };
     }

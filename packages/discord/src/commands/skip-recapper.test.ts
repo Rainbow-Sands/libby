@@ -73,6 +73,22 @@ describe("/skip-recapper", () => {
     expect(interaction.deleteReply).toHaveBeenCalledOnce();
   });
 
+  it("skips nobody when the recapper changes meanwhile, and works when run again", async () => {
+    db.skipCampaignRecapper.mockImplementationOnce(async () => {
+      onDuty++;
+      return { status: "changed" };
+    });
+    const first = await run();
+    expect(first.followUp).not.toHaveBeenCalled();
+    expect(first.editReply).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Try `/skip-recapper` again in a moment."),
+    );
+    const second = await run();
+    expect(second.followUp.mock.calls[0]![0]).toMatchObject({
+      content: expect.stringContaining("Skipped <@bob>"),
+    });
+  });
+
   it("skips one person when the answer to the change is lost and it is run again", async () => {
     db.skipCampaignRecapper.mockImplementationOnce(async (...args: Parameters<typeof skip>) => {
       await skip(...args);

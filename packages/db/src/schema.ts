@@ -279,6 +279,8 @@ export const campaignReminders = pgTable(
     recapSessionAt: timestamp("recap_session_at", { withTimezone: true }),
     recapPreviousAt: timestamp("recap_previous_at", { withTimezone: true }),
     recapSkippedUserIds: jsonb("recap_skipped_user_ids").$type<string[]>().notNull().default([]),
+    // The session whose reminder was posted last, stored once Discord took it.
+    postedSessionAt: timestamp("posted_session_at", { withTimezone: true }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },

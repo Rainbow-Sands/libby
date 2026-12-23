@@ -103,11 +103,17 @@ export const actions: Actions = {
     const formData = await request.formData();
     const recapUserId = String(formData.get("recapper") ?? "");
     const recapSessionAt = new Date(String(formData.get("sessionAt") ?? ""));
-    const shown =
+    // A page from before it said whom it shows doesn't tell either.
+    const result =
       recapUserId && !Number.isNaN(recapSessionAt.getTime())
-        ? { recapUserId, recapSessionAt }
-        : undefined;
-    const result = await skipCampaignRecapper(params.id, new Date(), shown);
+        ? await skipCampaignRecapper(params.id, new Date(), { recapUserId, recapSessionAt })
+        : ({ status: "changed" } as const);
+    if (result.status === "changed") {
+      return fail(409, {
+        message:
+          "This page was out of date, so Libby didn't skip anyone. It now shows who is on recap duty.",
+      });
+    }
     if (result.status === "no-recapper") {
       return fail(400, {
         message: "Nobody is on recap duty yet. A recapper is picked when the reminder goes out.",
