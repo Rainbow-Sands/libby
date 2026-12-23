@@ -1,19 +1,22 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { db } from "./client.ts";
+import { db, isDataError } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import { failureNoticeJobId } from "./processing-state.ts";
 import {
   beginClosingSession,
   finishClosingSession,
   getAudioSegmentsForRecovery,
+  getDeletedSessionIds,
   getRecoverableSessionsForGuild,
   hasOpenRecordingForGuild,
   markSegmentAudioFailed,
   markSegmentDiscarded,
   markSegmentReady,
   LATE_CLIP_MESSAGE,
+  registerLateSegments,
   registerRecordingSegment,
+  SessionNotRecordingError,
 } from "./recording.ts";
 import {
   clipEnd,
@@ -34,6 +37,7 @@ import {
   startFailedTranscriptionRetry,
 } from "./transcription.ts";
 import { listOrphanedObjects } from "./orphaned-objects.ts";
+import { deleteSession } from "./session-deletion.ts";
 
 async function orphans() {
   return (await listOrphanedObjects()).map(({ kind, bucket, objectKey }) => ({
@@ -101,6 +105,17 @@ describe("recording a clip", () => {
     await expect(
       registerRecordingSegment(recording.sessionId, crypto.randomUUID(), clipRef("stray")),
     ).rejects.toThrow("no longer accepting");
+  });
+
+  it("never discards a clip that was already saved", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "saved");
+    // Another caller found its file gone, because the clip had just been saved.
+    await markSegmentDiscarded(recording.sessionId, recording.runId, "saved", "no file");
+    expect(await segment(recording.sessionId, "saved")).toMatchObject({
+      audioStatus: "ready",
+      transcriptionStatus: "pending",
+    });
   });
 
   it("keeps a discarded clip out of the barrier", async () => {
@@ -338,6 +353,194 @@ describe("a clip whose upload failed", () => {
       transcriptionStatus: "pending",
       error: null,
     });
+  });
+});
+
+const late = (id: string, timestamp: string) => ({ ...clipRef(id), timestamp });
+const before = () => new Date(Date.now() - 60_000).toISOString();
+const ACCEPTED = { refused: [], unusable: [] };
+const after = () => new Date(Date.now() + 60_000).toISOString();
+
+describe("a clip recorded while the database was down", () => {
+  it("is registered once however often it is tried, even after the session closed", async () => {
+    const recording = await startRecording();
+    const register = () =>
+      registerRecordingSegment(recording.sessionId, recording.runId, clipRef("retried"));
+    await register();
+    await register();
+    // The answer to the first try was lost and the session closed since.
+    await beginClosingSession(recording.sessionId, recording.runId);
+    await register();
+    expect((await segment(recording.sessionId, "retried"))!.audioStatus).toBe("recording");
+    await expect(
+      registerRecordingSegment(recording.sessionId, recording.runId, clipRef("new")),
+    ).rejects.toBeInstanceOf(SessionNotRecordingError);
+  });
+
+  it.each(["recording", "closing"])("is registered while the session is %s", async (status) => {
+    const recording = await startRecording();
+    if (status === "closing") await beginClosingSession(recording.sessionId, recording.runId);
+
+    const refs = [{ ...late("a", before()), endedAt: clipEnd(1) }, late("b", before())];
+    expect(await registerLateSegments(recording.sessionId, recording.runId, refs)).toEqual(
+      ACCEPTED,
+    );
+    expect(await registerLateSegments(recording.sessionId, recording.runId, refs)).toEqual(
+      ACCEPTED,
+    );
+
+    expect(await segment(recording.sessionId, "a")).toMatchObject({
+      audioStatus: "recording",
+      endedAt: clipEnd(1),
+      transcriptionRunId: recording.runId,
+      username: "Libby",
+    });
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "a")).toBe("queued");
+  });
+
+  it("joins the transcription when the session closed but still transcribes", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "slow");
+    await closeSession(recording.sessionId, recording.runId);
+
+    const refs = [late("late", before())];
+    expect(await registerLateSegments(recording.sessionId, recording.runId, refs)).toEqual(
+      ACCEPTED,
+    );
+    await transcribeClip(recording.sessionId, "slow");
+    // The barrier waits for its audio.
+    expect((await run(recording.runId)).status).toBe("transcribing");
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "late")).toBe("queued");
+    await transcribeClip(recording.sessionId, "late");
+    expect((await run(recording.runId)).status).toBe("aggregating");
+  });
+
+  it("is kept as a clip to transcribe later once the transcript is being made", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "heard");
+    await transcribeClip(recording.sessionId, "heard");
+    await closeSession(recording.sessionId, recording.runId);
+    expect((await run(recording.runId)).status).toBe("aggregating");
+
+    const refs = [late("late", before())];
+    expect(await registerLateSegments(recording.sessionId, recording.runId, refs)).toEqual(
+      ACCEPTED,
+    );
+    // A gap until its audio is saved, so it never holds a later run.
+    expect(await segment(recording.sessionId, "late")).toMatchObject({
+      audioStatus: "failed",
+      transcriptionStatus: "failed",
+    });
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "late")).toBe("saved");
+    expect(await segment(recording.sessionId, "late")).toMatchObject({
+      audioStatus: "ready",
+      transcriptionStatus: "failed",
+      error: LATE_CLIP_MESSAGE,
+    });
+  });
+
+  it("is refused when it began after the session ended", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "slow");
+    await closeSession(recording.sessionId, recording.runId);
+
+    const refs = [late("in-time", before()), late("too-late", after())];
+    expect(await registerLateSegments(recording.sessionId, recording.runId, refs)).toEqual({
+      refused: ["too-late"],
+      unusable: [],
+    });
+    expect(await segment(recording.sessionId, "in-time")).toBeDefined();
+    expect(await segment(recording.sessionId, "too-late")).toBeUndefined();
+  });
+
+  it("is refused once its session was deleted, but not when the session is merely unknown", async () => {
+    const recording = await startRecording();
+    const refs = [late("late", before())];
+    await db.execute(
+      sql`update sessions set status = 'done', active_run_id = null where id = ${recording.sessionId}`,
+    );
+    await deleteSession(recording.campaignId, recording.sessionId, "dm", []);
+    expect(await registerLateSegments(recording.sessionId, recording.runId, refs)).toEqual({
+      refused: ["late"],
+      unusable: [],
+    });
+    // The wrong database, or a new one: nobody may delete audio over that.
+    await expect(registerLateSegments("elsewhere", recording.runId, refs)).rejects.toThrow(
+      "not in this database",
+    );
+    expect(await getDeletedSessionIds([recording.sessionId, "elsewhere"])).toEqual([
+      recording.sessionId,
+    ]);
+  });
+
+  it("has no place in a session that never had its run", async () => {
+    const recording = await startRecording();
+    const other = await startRecording();
+    const refs = [late("late", before())];
+    for (const runId of [other.runId, crypto.randomUUID()]) {
+      expect(await registerLateSegments(recording.sessionId, runId, refs)).toEqual({
+        refused: [],
+        unusable: ["late"],
+      });
+    }
+  });
+
+  it("fails with a data error when Postgres rejects its details", async () => {
+    const recording = await startRecording();
+    const bad = { ...late("bad", before()), username: "nul\u0000" };
+    const failure = await registerLateSegments(recording.sessionId, recording.runId, [
+      late("good", before()),
+      bad,
+    ]).catch((error: unknown) => error);
+    expect(isDataError(failure)).toBe(true);
+    expect(isDataError(new Error("connection refused"))).toBe(false);
+    expect(await segment(recording.sessionId, "good")).toBeUndefined();
+  });
+
+  it("never deadlocks with a writer that holds the run and then updates the session", async () => {
+    const recording = await startRecording();
+    await beginClosingSession(recording.sessionId, recording.runId);
+    let proceed!: () => void;
+    const go = new Promise<void>((resolve) => (proceed = resolve));
+    let locked!: () => void;
+    const runLocked = new Promise<void>((resolve) => (locked = resolve));
+    // As finishClosingSession and stopLostRecording do.
+    const writer = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${recording.runId} for update`);
+      locked();
+      await go;
+      await tx.execute(sql`update processing_runs set status = 'aggregating'
+        where id = ${recording.runId}`);
+      await tx.execute(sql`update sessions set status = 'transcribing', ended_at = now()
+        where id = ${recording.sessionId}`);
+    });
+    await runLocked;
+    const registering = registerLateSegments(recording.sessionId, recording.runId, [
+      late("late", before()),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    proceed();
+
+    await expect(writer).resolves.toBeUndefined();
+    expect(await registering).toEqual(ACCEPTED);
+    // It waited for the close, and saw it.
+    expect((await segment(recording.sessionId, "late"))!.audioStatus).toBe("failed");
+  });
+
+  it("is registered whole on either side of a concurrent close", async () => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const recording = await startRecording();
+      await recordClip(recording, "slow");
+      await beginClosingSession(recording.sessionId, recording.runId);
+      const [answer] = await Promise.all([
+        registerLateSegments(recording.sessionId, recording.runId, [late("late", before())]),
+        finishClosingSession(recording.sessionId, recording.runId),
+      ]);
+      expect(answer).toEqual(ACCEPTED);
+      expect(await markSegmentReady(recording.sessionId, recording.runId, "late")).toBe("queued");
+      await transcribeClip(recording.sessionId, "slow");
+      expect((await run(recording.runId)).status).toBe("transcribing");
+    }
   });
 });
 

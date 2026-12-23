@@ -571,6 +571,11 @@ export async function deleteSession(
             )
           )
         ),
+        tombstone as (
+          insert into deleted_sessions (id)
+          select id from sessions where id = ${sessionId} and campaign_id = ${campaignId}
+          on conflict do nothing
+        ),
         removed as (delete from sessions where id = ${sessionId} and campaign_id = ${campaignId})
       insert into orphaned_objects (kind, bucket, object_key)
       select kind, bucket, key from stored

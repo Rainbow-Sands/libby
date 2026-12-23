@@ -5,6 +5,7 @@ export {
   discardAudioSegment,
   finishSessionShutdown,
   registerAudioSegment,
+  registerLateAudioSegments,
   requestFailedTranscriptionRetry,
   requestInferenceRegeneration,
   requestTranscriptRegeneration,

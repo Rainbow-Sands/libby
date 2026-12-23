@@ -1,13 +1,19 @@
-import { statSync } from "node:fs";
-import { readdir, rm, rmdir } from "node:fs/promises";
+import { renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import {
   getAudioSegmentsForRecovery,
   getSegmentAudioStatuses,
+  isDataError,
   LOST_CLIP_MESSAGE,
   markSegmentAudioFailed,
 } from "@rainbot/db";
-import { completeAudioSegment, discardAudioSegment } from "@rainbot/worker";
+import {
+  completeAudioSegment,
+  discardAudioSegment,
+  registerLateAudioSegments,
+  type SegmentRef,
+} from "@rainbot/worker";
 import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts";
 
 // An Ogg Opus file with only its mandatory header pages (OpusHead/OpusTags)
@@ -23,6 +29,193 @@ export function hasMeaningfulAudio(filePath: string): boolean {
   } catch {
     return false;
   }
+}
+
+// Beside each clip that Postgres doesn't know about yet lies a sidecar, a
+// small JSON file saying whose clip it is and when it was said. A clip that
+// starts while the database is down can then still be registered when the
+// session stops or the bot restarts.
+interface ClipSidecar extends SegmentRef {
+  runId: string;
+}
+
+const SIDECAR_EXTENSION = ".json";
+
+export function sidecarPath(clipPath: string): string {
+  const { dir, name } = path.parse(clipPath);
+  return path.join(dir, name + SIDECAR_EXTENSION);
+}
+
+const TEMPORARY_EXTENSION = ".tmp";
+
+// Synchronous, so the sidecar is there before the clip is, and written beside
+// the old one before replacing it, so a crash leaves one of them whole. A
+// failure is only logged: the clip is recorded either way, and usually
+// registered at once.
+export function writeSidecar(clipPath: string, runId: string, ref: SegmentRef): void {
+  try {
+    const sidecar: ClipSidecar = { ...ref, runId };
+    const target = sidecarPath(clipPath);
+    writeFileSync(target + TEMPORARY_EXTENSION, JSON.stringify(sidecar));
+    renameSync(target + TEMPORARY_EXTENSION, target);
+  } catch (error) {
+    console.error(`[session] could not write the sidecar of segment ${ref.segmentId}:`, error);
+  }
+}
+
+function parseSidecar(segmentId: string, json: string): ClipSidecar {
+  const value = JSON.parse(json) as Partial<ClipSidecar>;
+  const { runId, audioFile, timestamp, userId, username, endedAt } = value;
+  if (
+    value.segmentId !== segmentId ||
+    typeof runId !== "string" ||
+    typeof audioFile !== "string" ||
+    typeof userId !== "string" ||
+    typeof timestamp !== "string" ||
+    Number.isNaN(Date.parse(timestamp))
+  ) {
+    throw new Error("not a clip's sidecar");
+  }
+  return { segmentId, runId, audioFile, timestamp, userId, username, endedAt };
+}
+
+async function listClips(sessionDir: string): Promise<string[]> {
+  return readdir(path.join(sessionDir, "clips")).catch(() => []);
+}
+
+// Damaged: it says nothing useful, or the bot may not read it, and never will.
+// Unreadable: the disk failed to give it now, which may pass.
+type SidecarProblem = "missing" | "damaged" | "unreadable";
+
+async function readSidecar(
+  sessionDir: string,
+  segmentId: string,
+): Promise<ClipSidecar | SidecarProblem> {
+  try {
+    const file = sidecarPath(path.join(sessionDir, "clips", `${segmentId}.ogg`));
+    return parseSidecar(segmentId, await readFile(file, "utf8"));
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") return "missing";
+    console.error(`[session] could not read the sidecar of segment ${segmentId}:`, error);
+    return code && code !== "EACCES" && code !== "EPERM" ? "unreadable" : "damaged";
+  }
+}
+
+// A file that can't be deleted or moved is only logged, and tried again
+// whenever the session's clips are: nothing in the database waits for it.
+async function removeFile(file: string): Promise<boolean> {
+  try {
+    await rm(file, { force: true });
+    return true;
+  } catch (error) {
+    console.error(`[session] could not delete ${file}:`, error);
+    return false;
+  }
+}
+
+// Moves a clip that can never be registered, since nothing says whose it is or
+// the database has no place for it, out of the clips to save. Its audio is
+// kept for someone to look at, without holding anything up, with whatever
+// there is of its sidecar.
+async function setAside(sessionDir: string, segmentId: string, reason: string): Promise<void> {
+  const unusable = path.join(sessionDir, "unusable");
+  const clip = path.join(sessionDir, "clips", `${segmentId}.ogg`);
+  const sidecar = sidecarPath(clip);
+  try {
+    await mkdir(unusable, { recursive: true });
+    for (const file of [clip, sidecar, sidecar + TEMPORARY_EXTENSION]) {
+      await rename(file, path.join(unusable, path.basename(file))).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+        },
+      );
+    }
+    console.error(`[session] moved clip ${segmentId} to ${unusable}: ${reason}`);
+  } catch (error) {
+    console.error(`[session] could not move clip ${segmentId} (${reason}):`, error);
+  }
+}
+
+// Registers the clips that have a sidecar, so they can be saved like any
+// other. A clip refused for good (its session was deleted, or stopped before
+// the clip began) is deleted, as is one with no usable audio. Rejects when a
+// clip couldn't be registered but may be later: the session must not close
+// without it. Two callers may do this at once: registering a clip twice
+// changes nothing.
+async function registerUnregisteredClips(
+  sessionId: string,
+  runId: string | null,
+  sessionDir: string,
+  skip: ReadonlySet<string>,
+): Promise<void> {
+  const byRun = new Map<string, ClipSidecar[]>();
+  for (const file of await listClips(sessionDir)) {
+    const { name: segmentId, ext } = path.parse(file);
+    if (ext !== SIDECAR_EXTENSION || skip.has(segmentId)) continue;
+    // One clip's bad sidecar must not keep the others out. removeSavedClips
+    // deals with it.
+    const sidecar = await readSidecar(sessionDir, segmentId);
+    if (typeof sidecar === "string" || (runId !== null && sidecar.runId !== runId)) continue;
+    // A clip that has a row after all keeps it: with no usable audio,
+    // saveUnsavedClips deals with the row.
+    if (!hasMeaningfulAudio(path.join(sessionDir, "clips", `${segmentId}.ogg`))) {
+      await removeClip(sessionDir, segmentId);
+      continue;
+    }
+    byRun.set(sidecar.runId, [...(byRun.get(sidecar.runId) ?? []), sidecar]);
+  }
+
+  for (const [sidecarRunId, sidecars] of byRun) {
+    try {
+      await registerBatch(sessionId, sidecarRunId, sessionDir, sidecars);
+    } catch (error) {
+      if (!isDataError(error)) throw error;
+      // One bad clip must not keep the others out.
+      for (const sidecar of sidecars) {
+        try {
+          await registerBatch(sessionId, sidecarRunId, sessionDir, [sidecar]);
+        } catch (clipError) {
+          if (!isDataError(clipError)) throw clipError;
+          console.error(`[session] Postgres rejects clip ${sidecar.segmentId}:`, clipError);
+          await setAside(sessionDir, sidecar.segmentId, "Postgres rejects its details");
+        }
+      }
+    }
+  }
+}
+
+async function registerBatch(
+  sessionId: string,
+  runId: string,
+  sessionDir: string,
+  sidecars: readonly ClipSidecar[],
+): Promise<void> {
+  const answer = await registerLateAudioSegments(sessionId, runId, sidecars);
+  const refused = new Set(answer.refused);
+  const unusable = new Set(answer.unusable);
+  for (const { segmentId } of sidecars) {
+    if (refused.has(segmentId)) {
+      await removeClip(sessionDir, segmentId);
+    } else if (unusable.has(segmentId)) {
+      await setAside(sessionDir, segmentId, "its session never had its run");
+    } else {
+      await removeFile(sidecarPath(path.join(sessionDir, "clips", `${segmentId}.ogg`)));
+    }
+  }
+  const kept = sidecars.length - refused.size - unusable.size;
+  if (kept) console.log(`[session] registered ${kept} late clip(s) of ${sessionId}`);
+  if (refused.size) {
+    console.warn(
+      `[session] deleted ${refused.size} clip(s) of ${sessionId}: it was deleted, or stopped before they began`,
+    );
+  }
+}
+
+// The audio goes first: a clip without a sidecar is one nobody may delete.
+async function removeClip(sessionDir: string, segmentId: string): Promise<void> {
+  const clip = path.join(sessionDir, "clips", `${segmentId}.ogg`);
+  if (await removeFile(clip)) await removeFile(sidecarPath(clip));
 }
 
 export interface SaveClipsOptions {
@@ -93,7 +286,10 @@ export const busyClips = new Set<string>();
 // (markSegmentReady still saves a late clip, or refuses it for good and the
 // upload and file are deleted); it discards no clip, but a clip left
 // `recording` with no usable audio becomes a gap, and files too short to
-// hold audio are deleted. Returns the number of the session's clips.
+// hold audio are deleted. Clips the database never heard of are registered
+// first (registerUnregisteredClips). Rejects when the database can't be
+// reached; a clip that only storage refuses keeps its file for the next try.
+// Returns the number of the session's clips.
 export async function saveUnsavedClips(
   sessionId: string,
   runId: string | null,
@@ -103,6 +299,7 @@ export async function saveUnsavedClips(
   // Taken before the database is read: a clip whose upload finishes meanwhile
   // would still be listed as `recording` with its file gone, and be discarded.
   const busy = new Set([...(skip ?? []), ...busyClips]);
+  await registerUnregisteredClips(sessionId, runId, sessionDir, busy);
   const segments = await getAudioSegmentsForRecovery(sessionId);
   type QueuedClip = { segment: (typeof segments)[number]; runId: string; audioFile: string };
   let queue: QueuedClip[] = [];
@@ -199,12 +396,31 @@ export async function saveUnsavedClips(
   return segments.length;
 }
 
+// Also of "id.json.tmp", a sidecar whose writing a crash cut off.
+function segmentOf(file: string): string {
+  return file.split(".", 1)[0]!;
+}
+
 // Deletes the local clips whose audio is stored or was discarded, and the
-// session directory once nothing else is left in it. A clip whose segment is
-// still `recording` or `failed` is the only copy of that audio, so it stays.
+// session directory once nothing else is left in it. Everything else stays: a
+// clip whose segment is still `recording` or `failed` is the only copy of its
+// audio, and one with a sidecar is still to be registered. A clip with neither
+// a segment nor a readable sidecar is set aside. Never rejects.
 export async function removeSavedClips(sessionId: string, sessionDir: string): Promise<void> {
+  const clipsDir = path.join(sessionDir, "clips");
+  // Before the statuses: a clip registered meanwhile loses its sidecar, and
+  // then has a status.
+  const files = await listClips(sessionDir);
+  const unregistered = new Set<string>();
   let statuses: Map<string, string>;
   try {
+    for (const file of files) {
+      if (path.extname(file) !== SIDECAR_EXTENSION) continue;
+      const segmentId = segmentOf(file);
+      const sidecar = await readSidecar(sessionDir, segmentId);
+      // It may be readable next time.
+      if (typeof sidecar !== "string" || sidecar === "unreadable") unregistered.add(segmentId);
+    }
     const segments = await getSegmentAudioStatuses(sessionId);
     statuses = new Map(segments.map((segment) => [segment.segmentId, segment.audioStatus]));
   } catch (error) {
@@ -212,26 +428,29 @@ export async function removeSavedClips(sessionId: string, sessionDir: string): P
     return;
   }
 
-  const clipsDir = path.join(sessionDir, "clips");
-  let files: string[];
-  try {
-    files = await readdir(clipsDir);
-  } catch {
-    files = [];
-  }
-
-  let kept = 0;
+  const kept = new Set<string>();
+  const unknown = new Set<string>();
   for (const file of files) {
-    const status = statuses.get(path.parse(file).name);
-    if (status === "recording" || status === "failed") {
-      kept++;
-      continue;
+    const segmentId = segmentOf(file);
+    const ext = path.extname(file);
+    const status = statuses.get(segmentId);
+    const known = status !== undefined || unregistered.has(segmentId);
+    const confirmed = status === "ready" || status === "discarded";
+    // A sidecar has done its work once its clip has a segment, and a cut-off
+    // one is no use beside a whole one.
+    const spent = ext === SIDECAR_EXTENSION ? status !== undefined : ext === TEMPORARY_EXTENSION;
+    if (!known) {
+      unknown.add(segmentId);
+    } else if (!(confirmed || spent) || !(await removeFile(path.join(clipsDir, file)))) {
+      kept.add(segmentId);
     }
-    await rm(path.join(clipsDir, file), { force: true });
+  }
+  for (const segmentId of unknown) {
+    await setAside(sessionDir, segmentId, "nothing says whose it is");
   }
 
-  if (kept > 0) {
-    console.error(`[session] keeping ${kept} unsaved clip(s) in ${clipsDir}`);
+  if (kept.size > 0) {
+    console.error(`[session] keeping ${kept.size} unsaved clip(s) in ${clipsDir}`);
     return;
   }
   await rmdir(clipsDir).catch(() => undefined);

@@ -1,14 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
 import { utcClockTimestamp } from "./clock.ts";
-import { db } from "./client.ts";
+import { db, TimeLimitedDb } from "./client.ts";
 import {
   RECOVERABLE_SESSION_STATUSES,
   type AudioStatus,
   type RecoverableSessionStatus,
   type SessionSource,
 } from "./domain.ts";
-import { handledSessionProblems, processingRuns, sessionSegments, sessions } from "./schema.ts";
+import {
+  deletedSessions,
+  handledSessionProblems,
+  processingRuns,
+  sessionSegments,
+  sessions,
+} from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
 import { listOrphanedAudioObject } from "./orphaned-objects.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
@@ -143,16 +149,30 @@ export async function hasOpenRecordingForGuild(guildId: string): Promise<boolean
   return row !== undefined;
 }
 
-// One statement, because recording only starts once the clip is registered.
-// The share lock on the session stands in for a row lock: a concurrent close
-// waits for the insert, and a registration after a close sees the new status
-// and inserts nothing.
+// The database's answer that a session no longer records under this run, as
+// opposed to a query that failed: only this means a clip isn't wanted.
+export class SessionNotRecordingError extends Error {
+  constructor(sessionId: string) {
+    super(`Session ${sessionId} is no longer accepting audio segments`);
+    this.name = "SessionNotRecordingError";
+  }
+}
+
+// Registering clips has connections of its own, closed when an attempt hangs:
+// a recording registers one per clip, and its heartbeat needs the others.
+const registrationDb = new TimeLimitedDb({ timeoutMs: 10_000, connections: 2 });
+
+// One statement, to spare the clip's upload a round trip. Safe to repeat: a
+// clip whose first try committed before its answer was lost counts as
+// registered, even if the session closed since. The share lock on the session
+// stands in for a row lock: a concurrent close waits for the insert, and a
+// registration after a close sees the new status and inserts nothing.
 export async function registerRecordingSegment(
   sessionId: string,
   runId: string,
   ref: AudioSegmentRef,
 ): Promise<void> {
-  const [row] = await db.execute<{ accepting: boolean }>(sql`
+  const query = sql`
     with accepting as (
       select 1 from ${sessions}
       where ${sessions.id} = ${sessionId}
@@ -169,11 +189,147 @@ export async function registerRecordingSegment(
       from accepting
       on conflict do nothing
     )
-    select exists (select 1 from accepting) as accepting
-  `);
-  if (!row?.accepting) {
-    throw new Error(`Session ${sessionId} is no longer accepting audio segments`);
-  }
+    select exists (select 1 from accepting) or exists (
+      select 1 from ${sessionSegments}
+      where ${sessionSegments.sessionId} = ${sessionId}
+        and ${sessionSegments.segmentId} = ${ref.segmentId}
+        and ${sessionSegments.transcriptionRunId} = ${runId}
+    ) as accepting
+  `;
+  const [row] = await registrationDb.run((limited) =>
+    limited.execute<{ accepting: boolean }>(query),
+  );
+  if (!row?.accepting) throw new SessionNotRecordingError(sessionId);
+}
+
+// A clip recorded while the database couldn't be reached.
+export interface LateAudioSegmentRef extends AudioSegmentRef {
+  endedAt?: string;
+}
+
+export interface LateRegistration {
+  // Clips nobody may keep: the session was deleted, or stopped before they
+  // began.
+  refused: string[];
+  // Clips the database has no place for: the session never had their run.
+  unusable: string[];
+}
+
+// Registers clips the recorder still holds that never got a row, when the
+// session stops or the bot restarts. Safe to repeat. Unlike
+// registerRecordingSegment it accepts clips of a session that is closing or
+// closed, as long as they began before it was stopped; markSegmentReady then
+// saves them by its late-clip rules. Throws when the session is missing but
+// not known to be deleted, since this may be the wrong database.
+export async function registerLateSegments(
+  sessionId: string,
+  runId: string,
+  refs: readonly LateAudioSegmentRef[],
+): Promise<LateRegistration> {
+  if (!refs.length) return { refused: [], unusable: [] };
+  const ids = refs.map((ref) => ref.segmentId);
+  return registrationDb.run((limited) =>
+    limited.transaction(async (tx) => {
+      // The session (key share), then the run (share): markSegmentReady's lock
+      // order, for the same reasons. The run's lock holds off the close and the
+      // barrier, so what is read here stays true until this commits.
+      const [locked] = await tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId))
+        .for("key share");
+      if (!locked) {
+        const deleted = await tx
+          .select({ id: deletedSessions.id })
+          .from(deletedSessions)
+          .where(eq(deletedSessions.id, sessionId));
+        if (deleted.length) return { refused: ids, unusable: [] };
+        throw new Error(
+          `Session ${sessionId} is not in this database, and was not deleted from it`,
+        );
+      }
+      const [run] = await tx
+        .select({ status: processingRuns.status })
+        .from(processingRuns)
+        .where(and(eq(processingRuns.id, runId), eq(processingRuns.sessionId, sessionId)))
+        .for("share");
+      if (!run) return { refused: [], unusable: ids };
+      // Read after the run is locked, so a close that was waited for is seen.
+      const [session] = await tx
+        .select({
+          activeRunId: sessions.activeRunId,
+          endedAt: sessions.endedAt,
+          recordingStoppedAt: sessions.recordingStoppedAt,
+        })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId));
+      if (!session) throw new Error(`Session ${sessionId} disappeared`);
+
+      // While this run still records or transcribes, it waits for the clip.
+      // Afterwards the clip starts out as a gap, so that it never holds a later
+      // run's barrier if its audio can't be saved.
+      const awaited =
+        session.activeRunId === runId &&
+        (run.status === "recording" || run.status === "transcribing");
+      // The bot closes a session only after its last clip. An admin stops one the
+      // bot lost, whose endedAt is then the end of its last registered clip.
+      const stoppedAt = session.recordingStoppedAt ?? session.endedAt;
+      const refused = stoppedAt ? refs.filter((ref) => new Date(ref.timestamp) >= stoppedAt) : [];
+      const accepted = refs.filter((ref) => !refused.includes(ref));
+      if (accepted.length) {
+        const now = new Date();
+        await tx
+          .insert(sessionSegments)
+          .values(
+            accepted.map((ref) => ({
+              sessionId,
+              segmentId: ref.segmentId,
+              audioObjectKey: ref.audioObjectKey,
+              recordedAt: ref.timestamp,
+              endedAt: ref.endedAt ?? null,
+              userId: ref.userId,
+              username: ref.username ?? null,
+              transcriptionRunId: runId,
+              // When it was recorded, so that an old clip doesn't count as
+              // progress of a run that is stuck (runActivitySql).
+              updatedAt: new Date(ref.timestamp),
+              ...(awaited
+                ? { audioStatus: "recording" as const }
+                : {
+                    audioStatus: "failed" as const,
+                    transcriptionStatus: "failed" as const,
+                    transcribedAt: now,
+                    error: LOST_CLIP_MESSAGE,
+                  }),
+            })),
+          )
+          .onConflictDoNothing();
+      }
+      return { refused: refused.map((ref) => ref.segmentId), unusable: [] };
+    }),
+  );
+}
+
+// When an admin stopped the session's recording, if one did. Nothing said
+// after that may be kept, though the bot may have gone on recording until it
+// next reached the database.
+export async function getRecordingStoppedAt(sessionId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ stoppedAt: sessions.recordingStoppedAt })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId));
+  return row?.stoppedAt ?? null;
+}
+
+// Which of these sessions were deleted. The recorder may delete what it still
+// holds for them; a session not listed is one it knows nothing about.
+export async function getDeletedSessionIds(sessionIds: readonly string[]): Promise<string[]> {
+  if (!sessionIds.length) return [];
+  const rows = await db
+    .select({ id: deletedSessions.id })
+    .from(deletedSessions)
+    .where(inArray(deletedSessions.id, [...sessionIds]));
+  return rows.map((row) => row.id);
 }
 
 // What became of a finished clip's upload (markSegmentReady).
@@ -367,7 +523,8 @@ export async function markSegmentDiscarded(
         eq(sessionSegments.sessionId, sessionId),
         eq(sessionSegments.segmentId, segmentId),
         eq(sessionSegments.transcriptionRunId, runId),
-        // Never drop audio that was saved meanwhile.
+        // Never undo a clip that was saved: a caller may find its file gone
+        // because another has just uploaded it.
         ne(sessionSegments.audioStatus, "ready"),
       ),
     );

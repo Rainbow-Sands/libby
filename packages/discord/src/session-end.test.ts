@@ -139,6 +139,37 @@ describe("createSessionEnder", () => {
     expect(session.calls.filter((c) => c === "releaseVoice")).toHaveLength(1);
   });
 
+  it("does not close the session until the database knows every clip", async () => {
+    const { steps, calls, db } = fakeSession();
+    let failures = 2;
+    steps.saveLeftoverClips = async () => {
+      calls.push("saveLeftoverClips");
+      if (failures-- > 0) throw new Error("database unavailable");
+    };
+    await createSessionEnder(steps, options).end();
+    expect(calls.filter((call) => /Leftover|finishShutdown/.test(call))).toEqual([
+      "saveLeftoverClips",
+      "saveLeftoverClips",
+      "saveLeftoverClips",
+      "finishShutdown",
+    ]);
+    expect(db.status).toBe("transcribing");
+  });
+
+  it("leaves the session closing while a clip can't be registered, and finishes later", async () => {
+    const { steps, db } = fakeSession();
+    let down = true;
+    steps.saveLeftoverClips = async () => {
+      if (down) throw new Error("database unavailable");
+    };
+    const ender = createSessionEnder(steps, options);
+    await expect(ender.end()).rejects.toBeInstanceOf(SessionShutdownIncompleteError);
+    expect(db.status).toBe("closing");
+    down = false;
+    await ender.end();
+    expect(db.status).toBe("transcribing");
+  });
+
   it("shares one attempt between concurrent callers", async () => {
     const session = fakeSession();
     const ender = createSessionEnder(session.steps, options);

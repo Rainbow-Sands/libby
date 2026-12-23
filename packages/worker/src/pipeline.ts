@@ -5,10 +5,14 @@ import {
   createRecordingSession,
   finishClosingSession,
   getAudioSegmentRefs,
+  getRecordingStoppedAt,
+  LOST_CLIP_MESSAGE,
   listOrphanedAudioObject,
   markSegmentAudioFailed,
   markSegmentDiscarded,
   markSegmentReady,
+  registerLateSegments,
+  type LateRegistration,
   registerRecordingSegment,
   retryWorldUpdate,
   startFailedTranscriptionRetry,
@@ -19,6 +23,7 @@ import {
   type SegmentReadyResult,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
+import { truncateClip } from "./clip-audio.ts";
 import type { SegmentRef } from "./types.ts";
 
 export function audioMimeType(filename: string): string {
@@ -75,21 +80,58 @@ export async function startRecordingSession(input: CreateRecordingSessionInput):
   return createRecordingSession(input);
 }
 
-export async function registerAudioSegment(
-  sessionId: string,
-  runId: string,
-  ref: SegmentRef,
-): Promise<void> {
-  await registerRecordingSegment(sessionId, runId, {
+function audioSegmentRef(sessionId: string, ref: SegmentRef) {
+  return {
     segmentId: ref.segmentId,
     audioObjectKey: audioObjectKey(sessionId, ref.segmentId, ref.audioFile),
     timestamp: ref.timestamp,
     userId: ref.userId,
     username: ref.username,
-  });
+  };
 }
 
-// Uploads a finished clip and saves it (markSegmentReady). A clip refused
+export async function registerAudioSegment(
+  sessionId: string,
+  runId: string,
+  ref: SegmentRef,
+): Promise<void> {
+  await registerRecordingSegment(sessionId, runId, audioSegmentRef(sessionId, ref));
+}
+
+// Registers clips that were recorded while the database couldn't be reached
+// (see registerLateSegments).
+export async function registerLateAudioSegments(
+  sessionId: string,
+  runId: string,
+  refs: readonly SegmentRef[],
+): Promise<LateRegistration> {
+  return registerLateSegments(
+    sessionId,
+    runId,
+    refs.map((ref) => ({ ...audioSegmentRef(sessionId, ref), endedAt: ref.endedAt })),
+  );
+}
+
+// Drops what a finished clip recorded after an admin stopped its session:
+// Libby must never keep that. A clip whose end isn't known (the bot crashed)
+// is cut too, which leaves a shorter one as it is. Returns the clip's end, or
+// null when none of it came before the stop.
+async function cutAtStop(
+  sessionId: string,
+  localPath: string,
+  ref: SegmentRef,
+): Promise<{ endedAt?: string } | null> {
+  const stoppedAt = await getRecordingStoppedAt(sessionId);
+  if (!stoppedAt || (ref.endedAt && new Date(ref.endedAt) <= stoppedAt)) {
+    return { endedAt: ref.endedAt };
+  }
+  const seconds = (stoppedAt.getTime() - Date.parse(ref.timestamp)) / 1000;
+  if (!(await truncateClip(localPath, seconds))) return null;
+  return { endedAt: ref.endedAt && stoppedAt.toISOString() };
+}
+
+// Uploads a finished clip and saves it (markSegmentReady), without anything
+// said after the session was stopped (cutAtStop). A clip refused
 // for good (discarded, or gone with its session) leaves no copies: its
 // upload is deleted (listed in orphaned_objects if storage refuses, for the
 // worker's sweep) along with the local file. Saved clips' local files are deleted too; a clip whose
@@ -104,21 +146,31 @@ export async function completeAudioSegment(
   const objectKey = audioObjectKey(sessionId, ref.segmentId, ref.audioFile);
   const contentType = audioMimeType(ref.audioFile);
 
+  let endedAt: string | undefined;
   let result: SegmentReadyResult;
   try {
+    // Asked once the clip is finished, so a later stop can't concern it. When
+    // it can't be asked or the clip can't be cut, nothing is uploaded.
+    const cut = await withRetry(() => cutAtStop(sessionId, localPath, ref), retryDelaysMs);
+    if (!cut) {
+      await markSegmentAudioFailed(sessionId, runId, ref.segmentId, LOST_CLIP_MESSAGE);
+      await unlink(localPath).catch(() => undefined);
+      return "refused";
+    }
+    endedAt = cut.endedAt;
     await withRetry(
       () => getAudioStorage().uploadFile(objectKey, localPath, contentType),
       retryDelaysMs,
     );
     result = await withRetry(
-      () => markSegmentReady(sessionId, runId, ref.segmentId, ref.endedAt),
+      () => markSegmentReady(sessionId, runId, ref.segmentId, endedAt),
       retryDelaysMs,
     );
   } catch (error) {
     // The local file is kept: it is the only copy until an upload succeeds.
     if (alreadyFailed) throw error;
     const message = error instanceof Error ? error.stack || error.message : String(error);
-    await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message, ref.endedAt).catch(
+    await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message, endedAt).catch(
       (markError: unknown) => {
         console.error(`[pipeline] could not mark segment ${ref.segmentId} failed:`, markError);
       },

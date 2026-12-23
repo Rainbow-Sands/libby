@@ -311,6 +311,10 @@ export const sessions = pgTable(
     recapSections: jsonb("recap_sections").$type<SessionRecap>(),
     startedAt: timestamp("started_at").defaultNow().notNull(),
     endedAt: timestamp("ended_at"),
+    // When an admin stopped a recording the bot had lost (stopLostRecording).
+    // endedAt is then when its last clip ended, which may be long before.
+    // Clips the bot still holds from before this moment are kept.
+    recordingStoppedAt: timestamp("recording_stopped_at", { withTimezone: true }),
     source: varchar("source", { length: 20 }).$type<SessionSource>().notNull().default("discord"),
     // A room recording's original upload, and how many people the uploader
     // said were talking.
@@ -470,6 +474,14 @@ export const campaignBillingWaits = pgTable(
     check("campaign_billing_waits_work_check", oneOf(t.work, CAMPAIGN_BILLING_WORK)),
   ],
 );
+
+// The ids of deleted sessions, written by deleteSession. The bot may still hold
+// clips of one on its disk. It deletes them only for an id listed here: a
+// session merely missing could mean the wrong or a new database.
+export const deletedSessions = pgTable("deleted_sessions", {
+  id: varchar("id", { length: 30 }).primaryKey(),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 // Stored objects whose rows are gone: a deleted session's audio, transcripts
 // and ledgers, and the avatars of world pages it created. Written in the same

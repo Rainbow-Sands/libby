@@ -528,6 +528,7 @@ export async function stopLostRecording(runId: string): Promise<LostRecordingSto
       .update(sessions)
       .set({
         status: "transcribing",
+        recordingStoppedAt: now,
         endedAt: sql`coalesce((
           select max(coalesce(${sessionSegments.endedAt}, ${sessionSegments.recordedAt})::timestamptz)
           from ${sessionSegments} where ${sessionSegments.sessionId} = ${session.id}

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,6 +12,7 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getClosedSessionDirs: vi.fn(),
   getProcessingRun: vi.fn(),
+  getDeletedSessionIds: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({
@@ -133,6 +135,7 @@ beforeEach(() => {
     recordingControl: "dm",
   });
   db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: true, canAccess: true });
+  db.getDeletedSessionIds.mockResolvedValue([]);
 });
 
 describe("recoverSessions", () => {
@@ -697,6 +700,33 @@ describe("telling people that a restart ended their recording", () => {
   });
 });
 
+describe("a session whose clips can't be saved", () => {
+  beforeEach(() => {
+    clipFiles.saveUnsavedClips.mockRejectedValue(new Error("connection refused"));
+  });
+
+  it("still gets Libby back in voice", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("live", "recording")]);
+    const { retries } = await recoverSessions(
+      fakeBot(["guild-1"], [voiceChannel("channel-live")]),
+      { retryDelaysMs: [] },
+    );
+    await retries;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("is not closed without them", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("ending")]);
+    clipFiles.saveUnsavedClips.mockRejectedValueOnce(new Error("connection refused"));
+    clipFiles.saveUnsavedClips.mockResolvedValue(1);
+    const { retries } = await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [0] });
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    await retries;
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+  });
+});
+
 describe("clips left for sessions that closed while the bot was away", () => {
   it("saves or clears them, after listing them before recovering the guild's sessions", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "recovery-test-"));
@@ -733,6 +763,33 @@ describe("clips left for sessions that closed while the bot was away", () => {
       expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("stopped", stoppedDir);
       // The recording session is recovery's, under its own run.
       expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith("live", "run-live", "/media/live");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("deletes them only for sessions known to be deleted, never merely unknown ones", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "recovery-test-"));
+    try {
+      // Also of a server the bot has left.
+      for (const dir of ["guild-1/deleted", "guild-1/unknown", "guild-2/deleted-too"]) {
+        await mkdir(path.join(root, dir, "clips"), { recursive: true });
+      }
+      db.getRecoverableSessionsForGuild.mockResolvedValue([]);
+      db.getDeletedSessionIds.mockRejectedValueOnce(new Error("database error"));
+      const recover = async () =>
+        (await recoverSessions(fakeBot(["guild-1"]), { recordingsDir: root })).retries;
+      await recover();
+      expect(existsSync(path.join(root, "guild-1", "deleted"))).toBe(true);
+
+      db.getDeletedSessionIds.mockImplementation(async (ids: string[]) =>
+        ids.filter((id) => id.startsWith("deleted")),
+      );
+      await recover();
+
+      expect(existsSync(path.join(root, "guild-1", "deleted"))).toBe(false);
+      expect(existsSync(path.join(root, "guild-2", "deleted-too"))).toBe(false);
+      expect(existsSync(path.join(root, "guild-1", "unknown", "clips"))).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
