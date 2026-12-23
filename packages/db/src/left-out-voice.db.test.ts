@@ -12,7 +12,8 @@ import {
   storeRunRecap,
 } from "./processing-runs.ts";
 import { getPreviousSessionNotes, getSessionArtifactRefs, getSessionDetail } from "./queries.ts";
-import { sessionArtifacts, sessionNamings, worldUpdates } from "./schema.ts";
+import { nextRecapLinkStep, recordRecapLinks } from "./recap-link-store.ts";
+import { sessionArtifacts, sessionNamings, sessions, worldUpdates } from "./schema.ts";
 import { countOpenSessionProblems, listSessionProblems } from "./session-problems.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import {
@@ -31,13 +32,23 @@ import {
   artifactsOf,
 } from "./testing/fixtures.ts";
 import { CLIPS, NAMES, aggregate, named, namedRoom, writeUp } from "./testing/room-fixtures.ts";
-import { noRecap, record, setRecap, unstartedSession, update } from "./testing/world-fixtures.ts";
+import {
+  findPageId,
+  noRecap,
+  page,
+  record,
+  setRecap,
+  unstartedSession,
+  update,
+} from "./testing/world-fixtures.ts";
 import {
   failRunWithoutSpeech,
   failSegmentTranscription,
   startTranscriptRegeneration,
 } from "./transcription.ts";
+import { putAwayNotes, skipWithoutNotes } from "./world-requeue.ts";
 import {
+  getWorldPage,
   getWorldUpdateRetry,
   listFailedWorldUpdates,
   lockWorld,
@@ -482,6 +493,35 @@ describe("the world and a voice left out since the notes were written", () => {
     expect(await write(again)).toBe("recorded");
   });
 
+  it("quotes its recap on no page until the voice is back", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    await setRecap(sessionId, "The bakery burned down.");
+    const met = page("Bakery", "location", null, ["It burned down."], "A bakery.");
+    expect(await record(campaignId, sessionId, update([met]), noRecap)).toBe("recorded");
+    const quoted = async () =>
+      (await getWorldPage(campaignId, "bakery", null))!.mentions.map((said) => said.sessionId);
+    // Links the recap as the worker does; the choice may be saved meanwhile.
+    const link = async (meanwhile: () => Promise<unknown>) => {
+      const step = await nextRecapLinkStep(campaignId);
+      if (step.kind !== "next") throw new Error(step.kind);
+      await meanwhile();
+      await recordRecapLinks(campaignId, sessionId, step.recapHash, step.recapSections, [
+        {
+          slug: "bakery",
+          pageId: await findPageId(campaignId, "bakery"),
+          field: "recap",
+          phrase: "bakery",
+          occurrence: 1,
+        },
+      ]);
+    };
+    await link(() => failedRewrite(sessionId));
+    expect(await quoted()).toEqual([]);
+    expect((await nextRecapLinkStep(campaignId)).kind).toBe("finished");
+    await save(sessionId, NAMES);
+    expect(await quoted()).toEqual([sessionId]);
+  });
+
   it("can't take it in while the voice is being left out", async () => {
     const { sessionId, campaignId } = await finishedRoom();
     const step = await nextWorldStep(campaignId);
@@ -540,6 +580,104 @@ describe("the old notes of a session without speech", () => {
     expect(await failed()).toEqual([]);
     expect(await listed()).toEqual([]);
     expect(await countOpenSessionProblems()).toBe(0);
+  });
+
+  it("give the world nothing when they were read before the choice", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await finishWithoutSpeech(sessionId);
+    const step = await nextWorldStep(campaignId);
+    if (step.kind !== "next") throw new Error(step.kind);
+    const rewrite = (await save(sessionId, OUT_AGAIN))!;
+    const write = () =>
+      recordWorldUpdate(
+        campaignId,
+        sessionId,
+        update([]),
+        noRecap,
+        [],
+        step.worldVersion,
+        step.ledgerArtifact.id,
+      );
+    expect(await write()).toBe("stale");
+    await aggregate(rewrite);
+    expect(await completeProcessingRun(rewrite)).toBe(true);
+    expect(await write()).toBe("stale");
+    // Starting again ends there: the session is passed over, not read again.
+    expect((await nextWorldStep(campaignId)).kind).toBe("skip");
+    await markWorldUpdateSkipped(campaignId, sessionId);
+    expect(await write()).not.toBe("recorded");
+    expect((await nextWorldStep(campaignId)).kind).toBe("finished");
+  });
+
+  it("leave nothing to run again when the last attempt fails after them", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await finishWithoutSpeech(sessionId);
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 3);
+    await save(sessionId, OUT_AGAIN);
+    expect(await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 3)).toEqual({
+      status: "pending",
+      attempts: 2,
+    });
+    expect(await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 3)).toEqual({
+      status: "skipped",
+      attempts: 3,
+    });
+    expect(await failed()).toEqual([]);
+  });
+
+  it("leave nothing to run again when the last attempt fails at the same moment", async () => {
+    for (let round = 0; round < 8; round++) {
+      const { sessionId, campaignId } = await roomWithEveryoneIn();
+      await finishWithoutSpeech(sessionId);
+      const run = round % 2 ? await hearNothing(sessionId) : null;
+      if (run) await save(sessionId, OUT_AGAIN);
+      await Promise.all([
+        recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1),
+        run ? failProcessingRun(run, "storage is down") : save(sessionId, OUT_AGAIN),
+      ]);
+      expect(await notesInUse(sessionId)).toBe(0);
+      expect(await worldStatus(sessionId)).toBe("skipped");
+    }
+  });
+
+  it("wait for a last attempt that is failing, and then settle it", async () => {
+    const { sessionId, campaignId } = await roomWithEveryoneIn();
+    await finishWithoutSpeech(sessionId);
+    await hearNothing(sessionId);
+    await save(sessionId, OUT_AGAIN);
+    // The run's end holds the session but hasn't put the notes away yet.
+    const { promise: ending, resolve: end } = Promise.withResolvers<void>();
+    const { promise: holding, resolve: held } = Promise.withResolvers<void>();
+    const putting = db.transaction(async (tx) => {
+      await tx.update(sessions).set({ activeRunId: null }).where(eq(sessions.id, sessionId));
+      held();
+      await ending;
+      await putAwayNotes(tx, sessionId);
+      await skipWithoutNotes(tx, sessionId);
+    });
+    await holding;
+    const failing = recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    try {
+      await vi.waitFor(async () => {
+        const waiting = await db.execute(sql`
+          select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`);
+        expect(waiting.length).toBe(1);
+      });
+    } finally {
+      end();
+    }
+    await putting;
+    expect(await failing).toEqual({ status: "skipped", attempts: 1 });
+  });
+
+  it("go with a failed world update when everyone is left out and the rewrite fails", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    await failedRewrite(sessionId, EVERYONE_OUT);
+    expect(await notesInUse(sessionId)).toBe(0);
+    expect(await worldStatus(sessionId)).toBe("skipped");
+    expect(await failed()).toEqual([]);
   });
 
   it("stay when only a name changes", async () => {

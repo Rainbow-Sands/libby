@@ -25,7 +25,12 @@ import {
 import { utcClockTimestamp } from "./clock.ts";
 import { notesHoldLeftOutSql } from "./speaker-naming.ts";
 import { laterSessionApplied, worldUpdateRetry, type WorldUpdateRetry } from "./world-chain-sql.ts";
-import { lockWorld, requeueWorldUpdate, type RetryWorldUpdateResult } from "./world-requeue.ts";
+import {
+  lockWorld,
+  requeueWorldUpdate,
+  skipWithoutNotes,
+  type RetryWorldUpdateResult,
+} from "./world-requeue.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { keptResultsSql, transcriptSilentSql, type KeptResults } from "./silent-transcript.ts";
@@ -425,7 +430,9 @@ export async function markWorldUpdateSkipped(campaignId: string, sessionId: stri
 // Counts a failed attempt, ending a hold's reason but not its time (see
 // interruptProcessingRunWait for runs). After maxAttempts the session is marked failed and
 // the world moves on without it, so one bad session cannot stall a campaign;
-// an admin can retry it (retryWorldUpdate). Returns the status and the
+// an admin can retry it (retryWorldUpdate). When its notes were put away while
+// the attempt ran there is nothing to retry, and it is skipped instead, as the
+// chain's next look at it would do. Returns the status and the
 // attempts spent so far, or null when the update was already settled (another
 // delivery applied it) and nothing was counted.
 export async function recordWorldUpdateFailure(
@@ -434,35 +441,46 @@ export async function recordWorldUpdateFailure(
   message: string,
   maxAttempts: number,
 ): Promise<{ status: WorldUpdateStatus; attempts: number } | null> {
-  const [row] = await db
-    .insert(worldUpdates)
-    .values({
-      sessionId,
-      campaignId,
-      status: maxAttempts <= 1 ? "failed" : "pending",
-      attempts: 1,
-      error: message,
-    })
-    .onConflictDoUpdate({
-      target: worldUpdates.sessionId,
-      set: {
-        attempts: sql`${worldUpdates.attempts} + 1`,
-        status: sql`case when ${worldUpdates.attempts} + 1 >= ${maxAttempts} then 'failed' else 'pending' end`,
+  return db.transaction(async (tx) => {
+    // Whatever puts the session's notes away holds its row too, so either it
+    // finds this failure, or this finds the notes gone.
+    await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .for("no key update");
+    const [row] = await tx
+      .insert(worldUpdates)
+      .values({
+        sessionId,
+        campaignId,
+        status: maxAttempts <= 1 ? "failed" : "pending",
+        attempts: 1,
         error: message,
-        // No longer held but spending attempts, so it stops saying it waits.
-        // The hold's time stays while the update is still pending: it has not
-        // got past the trouble, so if it is held again the give-up clock (the
-        // worker's heldTooLong) goes on from the first hold. Only applying the
-        // update (recordWorldUpdate), or its giving up, clears it.
-        waitingFor: null,
-        waitingSince: sql`case when ${worldUpdates.attempts} + 1 >= ${maxAttempts} then null else ${worldUpdates.waitingSince} end`,
-        waitingReasonSince: null,
-        updatedAt: utcClockTimestamp(),
-      },
-      setWhere: eq(worldUpdates.status, "pending"),
-    })
-    .returning({ status: worldUpdates.status, attempts: worldUpdates.attempts });
-  return row ?? null;
+      })
+      .onConflictDoUpdate({
+        target: worldUpdates.sessionId,
+        set: {
+          attempts: sql`${worldUpdates.attempts} + 1`,
+          status: sql`case when ${worldUpdates.attempts} + 1 >= ${maxAttempts} then 'failed' else 'pending' end`,
+          error: message,
+          // No longer held but spending attempts, so it stops saying it waits.
+          // The hold's time stays while the update is still pending: it has not
+          // got past the trouble, so if it is held again the give-up clock (the
+          // worker's heldTooLong) goes on from the first hold. Only applying the
+          // update (recordWorldUpdate), or its giving up, clears it.
+          waitingFor: null,
+          waitingSince: sql`case when ${worldUpdates.attempts} + 1 >= ${maxAttempts} then null else ${worldUpdates.waitingSince} end`,
+          waitingReasonSince: null,
+          updatedAt: utcClockTimestamp(),
+        },
+        setWhere: eq(worldUpdates.status, "pending"),
+      })
+      .returning({ status: worldUpdates.status, attempts: worldUpdates.attempts });
+    if (row?.status === "failed" && (await skipWithoutNotes(tx, sessionId)))
+      return { ...row, status: "skipped" };
+    return row ?? null;
+  });
 }
 
 export { laterSessionApplied, worldUpdateRetry, type WorldUpdateRetry };
@@ -1092,7 +1110,8 @@ export async function getWorldPage(
   // compare with one another in memory.
   const bound = asOf?.startedAt ?? null;
   // Sessions whose recap the linking model found mentioning this page, from
-  // links still matching the recap as it reads now.
+  // links still matching the recap as it reads now. A recap that may hold what
+  // a voice left out since said is quoted nowhere but on its own page.
   const readMentions = () =>
     db
       .select({
@@ -1110,6 +1129,7 @@ export async function getWorldPage(
           thisPage,
           isNotNull(worldRecapLinks.sentence),
           eq(worldRecapLinkRuns.recapHash, sql`md5(${sessions.recapSections}::text)`),
+          sql`not ${notesHoldLeftOutSql()}`,
         ),
       )
       .orderBy(desc(sessions.startedAt), asc(worldRecapLinks.position));

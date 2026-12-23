@@ -109,7 +109,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   each fingerprint stands for (`rememberNamingSql`, on every save), so
   `recapLeftOutSql` and `ledgerLeftOutSql` count the voices left out since the
   recap or the notes were written. While there is one (`notesHoldLeftOutSql`),
-  only the session's own page shows them, with a note: Ask Libby, the world and
+  only the session's own page shows them, with a note (a world page's
+  "Mentioned in" doesn't quote such a recap either): Ask Libby, the world and
   the next session's recap get none until they are rewritten or the voice is
   back, and the world passes over a session whose rewrite failed as it does
   over one without notes (`rejoinWorld` puts it back while no later session is
@@ -394,7 +395,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   without lines never has withheld notes: `putAwayNotesWithoutLines` takes them
   out of use with the choice in Who's who, or when the run that is going then
   ends, and `reconcilePendingJobs` does it for ones from before. A failed world
-  update left without notes becomes skipped (`skipWithoutNotes`).
+  update left without notes becomes skipped (`skipWithoutNotes`), also when its
+  last attempt fails after they went (`recordWorldUpdateFailure`). An update
+  written from notes that aren't current any more is `stale`
+  (`recordWorldUpdate`'s `ledgerId`), so the chain looks at the session again.
 - `stuck-runs.ts` — the failures page's retries for stuck sessions, each one
   transaction holding the run row first (see "Session and run lock order"). `restartStuckRun` queues a
   stalled step again only while the run's last progress is still what the

@@ -111,11 +111,14 @@ export async function putAwayNotes(
   return put.length > 0;
 }
 
-// Settles a failed world update of a session that has no notes any more as the
-// chain would: there is nothing for an admin to run again. The caller holds
-// the world lock, and knows that no recap backfill will give it notes.
-export async function skipWithoutNotes(tx: DatabaseTransaction, sessionId: string): Promise<void> {
-  await tx
+// Settles a failed world update of a session whose notes were all put away as
+// the chain would: there is nothing for an admin to run again. Returns whether
+// it did. The caller holds the session's row.
+export async function skipWithoutNotes(
+  tx: DatabaseTransaction,
+  sessionId: string,
+): Promise<boolean> {
+  const skipped = await tx
     .update(worldUpdates)
     .set({
       status: "skipped",
@@ -129,12 +132,14 @@ export async function skipWithoutNotes(tx: DatabaseTransaction, sessionId: strin
       and(
         eq(worldUpdates.sessionId, sessionId),
         eq(worldUpdates.status, "failed"),
-        sql`not exists (
-          select 1 from "session_artifacts" "notes" where "notes"."session_id" = ${sessionId}
-            and "notes"."is_current" and "notes"."kind" = 'session_ledger'
+        sql`(
+          select not bool_or("notes"."is_current") from "session_artifacts" "notes"
+          where "notes"."session_id" = ${sessionId} and "notes"."kind" = 'session_ledger'
         )`,
       ),
-    );
+    )
+    .returning({ sessionId: worldUpdates.sessionId });
+  return skipped.length > 0;
 }
 
 const withheldWithoutLines = () =>
