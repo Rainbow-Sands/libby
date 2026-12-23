@@ -34,6 +34,7 @@ import {
 import { settleFailureNotice } from "./run-failure.ts";
 import {
   failRunWithoutSpeech,
+  noteUnsavedAudioTold,
   failSegmentTranscription,
   getSessionsMissingOnlyLateClips,
   startFailedTranscriptionRetry,
@@ -173,13 +174,18 @@ describe("startLateClipTranscription", () => {
 
 describe("a recording whose saved clips hold no speech while others are missing", () => {
   // One clip without speech, one that missed storage, and what became of it.
-  async function silentBesides(minute2: (recording: RecordingFixture) => Promise<unknown>) {
+  async function silentBesides(
+    minute2: (recording: RecordingFixture) => Promise<unknown>,
+    { told = true } = {},
+  ) {
     const recording = await startRecording({ notificationChannelId: "notify-1" });
     await recordClip(recording, "silent");
     await minute2(recording);
     await transcribeClip(recording.sessionId, "silent");
     await close(recording);
     expect((await run(recording.runId)).status).toBe("aggregating");
+    if (told) await noteUnsavedAudioTold(recording.sessionId);
+    expect((await run(recording.runId)).notificationStatus).toBe("pending");
     await failRunWithoutSpeech(recording.runId);
     expect((await session(recording.sessionId)).status).toBe("failed");
     return recording;
@@ -206,6 +212,29 @@ describe("a recording whose saved clips hold no speech while others are missing"
     expect(await noticeJobs(runId!)).toHaveLength(1);
     expect(await listed()).toEqual([]);
     expect(await startLateClipTranscription(recording.sessionId)).toBeNull();
+  });
+
+  it("tells the channel it failed when no message could say that audio isn't saved", async () => {
+    const recording = await silentBesides((made) => missClip(made, "late", 1), { told: false });
+    expect((await run(recording.runId)).notificationStatus).toBe("pending");
+    expect(await noticeJobs(recording.runId)).toHaveLength(1);
+
+    // A message that says so after all, before the notice is posted.
+    await noteUnsavedAudioTold(recording.sessionId);
+    expect((await run(recording.runId)).notificationStatus).toBeNull();
+  });
+
+  it("stays quiet when the channel is told at the moment it fails", async () => {
+    const recording = await startRecording({ notificationChannelId: "notify-1" });
+    await recordClip(recording, "silent");
+    await missClip(recording, "late", 1);
+    await transcribeClip(recording.sessionId, "silent");
+    await close(recording);
+    await Promise.all([
+      failRunWithoutSpeech(recording.runId),
+      noteUnsavedAudioTold(recording.sessionId),
+    ]);
+    expect((await run(recording.runId)).notificationStatus).toBeNull();
   });
 
   it("stays quiet when a clip came in just before it failed", async () => {

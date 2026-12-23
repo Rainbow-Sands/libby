@@ -283,6 +283,7 @@ export {
   startFailedTranscriptionRetry,
   startLateClipTranscription,
   failRunWithoutSpeech,
+  noteUnsavedAudioTold,
   waitsForMissingClips,
   startTranscriptRegeneration,
   waitSegmentTranscription,

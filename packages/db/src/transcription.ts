@@ -846,41 +846,66 @@ export function failedForMissingClips(): SQL {
 // Fails a run whose transcript has no speech but does have gaps: nobody can
 // say yet that no one spoke. Once its missing clips are saved, the session is
 // started again by itself (startLateClipTranscription). While that may still
-// happen the channel hears nothing more, since the message about the stop said
-// that some audio isn't saved; the run that follows tells it how it went. A
-// clip that is lost, or that Whisper gave up on, is not waited for.
+// happen, a channel that was told that some audio isn't saved hears nothing
+// more; the run that follows tells it how it went.
 export async function failRunWithoutSpeech(runId: string): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
     if (!(await failRun(tx, runId, NO_CLIP_MESSAGE))) return;
-    const seg = sessionSegments;
-    const stillSaving = tx
-      .select({ id: sessions.id })
-      .from(sessions)
-      .where(
-        and(
-          eq(sessions.id, processingRuns.sessionId),
-          failedForMissingClips(),
-          sql`exists (
-            select 1 from ${seg} where ${seg.sessionId} = ${sessions.id} and (
-              (${seg.audioStatus} = 'failed' and ${seg.error} is distinct from ${LOST_CLIP_MESSAGE})
-              or (${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE})
-            )
-          )`,
-        ),
-      );
-    // The notice failRun queued then finds nothing to post.
-    await tx
-      .update(processingRuns)
-      .set({ notificationStatus: null })
-      .where(
-        and(
-          eq(processingRuns.id, runId),
-          eq(processingRuns.notificationStatus, "pending"),
-          exists(stillSaving),
-        ),
-      );
+    await dropNoticeWhileSaving(tx, eq(processingRuns.id, runId));
   });
+}
+
+// Call once a message in the channel really says that some of the session's
+// audio isn't saved yet. Its recording may have failed for that already.
+export async function noteUnsavedAudioTold(sessionId: string): Promise<void> {
+  const recording = and(
+    eq(processingRuns.sessionId, sessionId),
+    eq(processingRuns.kind, "recording"),
+  )!;
+  // Waits for a failRunWithoutSpeech under way, whose result only a statement
+  // of its own can see.
+  await db
+    .update(processingRuns)
+    .set({ unsavedAudioToldAt: new Date() })
+    .where(and(recording, isNull(processingRuns.unsavedAudioToldAt)));
+  await dropNoticeWhileSaving(db, recording);
+}
+
+// Takes back the failure notice of runs whose channel knows that audio isn't
+// saved, while clips may still come in. A clip that is lost, or that Whisper
+// gave up on, is not waited for. The notice's job then finds nothing to post.
+async function dropNoticeWhileSaving(
+  tx: DatabaseTransaction | typeof db,
+  runs: SQL,
+): Promise<void> {
+  const seg = sessionSegments;
+  const stillSaving = tx
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.id, processingRuns.sessionId),
+        failedForMissingClips(),
+        sql`exists (
+          select 1 from ${seg} where ${seg.sessionId} = ${sessions.id} and (
+            (${seg.audioStatus} = 'failed' and ${seg.error} is distinct from ${LOST_CLIP_MESSAGE})
+            or (${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE})
+          )
+        )`,
+      ),
+    );
+  await tx
+    .update(processingRuns)
+    .set({ notificationStatus: null })
+    .where(
+      and(
+        runs,
+        isNotNull(processingRuns.unsavedAudioToldAt),
+        eq(processingRuns.notificationStatus, "pending"),
+        exists(stillSaving),
+      ),
+    );
 }
 
 // Whether the session will be transcribed by itself once its clips are saved
