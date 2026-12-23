@@ -1,8 +1,12 @@
-import { Events, type Client, type VoiceState } from "discord.js";
+import { Events, type Client, type GuildBasedChannel, type VoiceState } from "discord.js";
 
 // Who is in the voice channel, set against who was there during the session:
 // someone who was, nobody, or only people who weren't.
 export type Company = "known" | "empty" | "strangers";
+
+// "unsure": nobody there is known, but it isn't certain that everyone from the
+// session is.
+export type CompanyFound = Company | "unsure";
 
 export interface SessionCompany {
   who: () => Company;
@@ -28,8 +32,21 @@ export interface SessionCompanyOptions {
   // Whether the bot is in voice and recording. People who arrive while it is
   // away are not part of the session.
   recording: () => boolean;
+  // The session's people after a restart. Whoever is in the channel now is then
+  // not taken for one of them.
+  known?: Iterable<string>;
   // Someone came, went or moved.
   onChange: () => void;
+}
+
+export function humansIn(channel: GuildBasedChannel | undefined): string[] {
+  if (!channel?.isVoiceBased()) return [];
+  return [...channel.members].filter(([, member]) => !member.user.bot).map(([id]) => id);
+}
+
+export function companyOf(present: readonly string[], known: ReadonlySet<string>): Company {
+  if (present.length === 0) return "empty";
+  return present.some((id) => known.has(id)) ? "known" : "strangers";
 }
 
 /**
@@ -40,26 +57,18 @@ export interface SessionCompanyOptions {
 export function trackSessionCompany(
   client: Client,
   guildId: string,
-  { channelId, recording, onChange }: SessionCompanyOptions,
+  { channelId, recording, known: before, onChange }: SessionCompanyOptions,
 ): SessionCompany {
-  const known = new Set<string>();
+  const known = new Set<string>(before);
   let doubtUntil = 0;
   let doubtTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const present = (): string[] => {
-    const channel = client.guilds.cache.get(guildId)?.channels.cache.get(channelId());
-    if (!channel?.isVoiceBased()) return [];
-    return [...channel.members].filter(([, member]) => !member.user.bot).map(([id]) => id);
-  };
+  const present = () => humansIn(client.guilds.cache.get(guildId)?.channels.cache.get(channelId()));
   const admit = () => {
     doubtUntil = 0;
     for (const id of present()) known.add(id);
   };
-  const who = (): Company => {
-    const ids = present();
-    if (ids.length === 0) return "empty";
-    return ids.some((id) => known.has(id)) ? "known" : "strangers";
-  };
+  const who = () => companyOf(present(), known);
   // Admits a newcomer along with those there.
   const meet = () => {
     if (!recording()) return;
@@ -75,7 +84,7 @@ export function trackSessionCompany(
   };
 
   client.on(Events.VoiceStateUpdate, onVoiceState);
-  admit();
+  if (!before) admit();
   return {
     who,
     knows: (userId) => known.has(userId),

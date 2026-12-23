@@ -76,7 +76,7 @@ vi.mock("@rainbot/worker", () => worker);
 const {
   busyClips,
   finishRemovingClips,
-  listSpeakers,
+  listSidecarSpeakers,
   removeSavedClips,
   RetryPass,
   saveUnsavedClips,
@@ -86,6 +86,7 @@ const {
 const { forgetRemovedClips, noteRemovedClips, readRemovedClips } =
   await import("./removed-clips.ts");
 const { createSaveLimit } = await import("./save-limit.ts");
+const { openRestartNote } = await import("./restart-note.ts");
 
 let sessionDir: string;
 
@@ -161,6 +162,24 @@ describe("saveUnsavedClips", () => {
     );
     // A failed clip with no file stays failed rather than being discarded.
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("leaves alone a clip that begins while it runs", async () => {
+    await writeClip("old");
+    const live = new Set<string>();
+    db.getAudioSegmentsForRecovery.mockImplementation(async () => {
+      // Someone starts to speak while the clips are listed. Its file is still
+      // empty, as that of a clip a crash cut off.
+      live.add("live");
+      await writeClip("live", 0);
+      return [segment("live", "recording"), segment("old", "recording")];
+    });
+
+    await saveUnsavedClips("session-1", "run-1", sessionDir, { skip: live });
+
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(worker.completeAudioSegment.mock.calls[0]![3]).toMatchObject({ segmentId: "old" });
   });
 
   it("saves a clip left recording and discards one with no usable file", async () => {
@@ -755,6 +774,7 @@ describe("removeSavedClips", () => {
 
   it("removes the session directory once every clip is saved", async () => {
     await writeClip("ready");
+    openRestartNote(sessionDir).write();
     db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "ready", audioStatus: "ready" }]);
 
     await removeSavedClips("session-1", sessionDir);
@@ -772,17 +792,30 @@ describe("removeSavedClips", () => {
   });
 });
 
-describe("listSpeakers", () => {
-  const before = new Date("2026-01-01T00:00:01.000Z");
+describe("saving earlier clips while the session records again", () => {
+  it("leaves alone a clip that began meanwhile, though it has no audio yet", async () => {
+    await writeUnregisteredClip("earlier");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([]);
+    worker.registerLateAudioSegments.mockResolvedValue({ refused: [], unusable: [] });
+    const startedHere = new Set<string>();
+    const saving = saveUnsavedClips("session-1", "run-1", sessionDir, { skip: startedHere });
+    // The clips have not been listed yet.
+    startedHere.add("new");
+    const { clip, sidecar } = await writeUnregisteredClip("new", 0);
+    await saving;
+    expect([existsSync(clip), existsSync(sidecar)]).toEqual([true, true]);
+  });
+});
 
-  it("names everyone with a clip from before then, registered or not", async () => {
+describe("listSidecarSpeakers", () => {
+  const later = new Date("2026-01-02");
+
+  it("names everyone with a clip Postgres doesn't have, and when the last one ended", async () => {
     await writeUnregisteredClip("unregistered");
-    db.getAudioSegmentsForRecovery.mockResolvedValue([
-      { ...segment("saved", "ready"), userId: "user-2" },
-      { ...segment("new", "ready"), userId: "user-3", timestamp: "2026-01-01T00:00:02.000Z" },
-    ]);
-    expect(await listSpeakers("session-1", sessionDir, before)).toEqual({
-      userIds: new Set(["user-1", "user-2"]),
+    await writeClip("registered");
+    expect(await listSidecarSpeakers(sessionDir, later)).toEqual({
+      userIds: new Set(["user-1"]),
+      lastClipAt: new Date("2026-01-01T00:00:05.000Z"),
       complete: true,
     });
   });
@@ -790,22 +823,24 @@ describe("listSpeakers", () => {
   it("says when a sidecar can't be read", async () => {
     const { sidecar } = await writeUnregisteredClip("damaged");
     await writeFile(sidecar, "{");
-    db.getAudioSegmentsForRecovery.mockResolvedValue([]);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect(await listSpeakers("session-1", sessionDir, before)).toEqual({
-      userIds: new Set(),
-      complete: false,
-    });
+    expect(await listSidecarSpeakers(sessionDir, later)).toMatchObject({ complete: false });
   });
-});
 
-describe("listSpeakers with a folder the disk can't list", () => {
-  it("says that someone may be missing", async () => {
+  it("says when the disk can't list the clips", async () => {
     await writeUnregisteredClip("one");
-    db.getAudioSegmentsForRecovery.mockResolvedValue([]);
     unreadable.add(path.join(sessionDir, "clips"));
-    const speakers = await listSpeakers("session-1", sessionDir, new Date("2026-01-02"));
-    expect(speakers.complete).toBe(false);
+    expect(await listSidecarSpeakers(sessionDir, later)).toMatchObject({ complete: false });
+  });
+
+  it("leaves out clips from then on", async () => {
+    await writeUnregisteredClip("one");
+    const before = new Date("2026-01-01T00:00:00.000Z");
+    expect(await listSidecarSpeakers(sessionDir, before)).toEqual({
+      userIds: new Set(),
+      lastClipAt: null,
+      complete: true,
+    });
   });
 });
 

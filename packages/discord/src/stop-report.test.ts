@@ -8,6 +8,7 @@ const db = vi.hoisted(() => ({
   getRecentlyStoppedRecordings: vi.fn(),
   getSegmentAudioStatuses: vi.fn(),
   getSessionProgress: vi.fn(),
+  isDatabaseUnreachable: vi.fn(),
   getStoppedSessionWait: vi.fn(),
   noteUnsavedAudioTold: vi.fn(),
   settleFailureNotice: vi.fn(),
@@ -285,8 +286,19 @@ describe("finishStoppedNotices", () => {
     );
   });
 
-  it("never rejects when the database is down", async () => {
-    db.getRecentlyStoppedRecordings.mockRejectedValue(new Error("down"));
+  it("waits for a database that is away", async () => {
+    db.isDatabaseUnreachable.mockReturnValue(true);
+    db.getRecentlyStoppedRecordings
+      .mockRejectedValueOnce(new Error("away"))
+      .mockRejectedValueOnce(new Error("away"))
+      .mockResolvedValue([{ runId: "run-1", sessionId: "s1", sessionDir: dir }]);
+    await finishStoppedNotices(client, 1);
+    expect(notice.closeRecordingNotice).toHaveBeenCalledOnce();
+  });
+
+  it("never rejects when the database refuses", async () => {
+    db.isDatabaseUnreachable.mockReturnValue(false);
+    db.getRecentlyStoppedRecordings.mockRejectedValue(new Error("bad query"));
     await expect(finishStoppedNotices(client)).resolves.toBeUndefined();
   });
 });

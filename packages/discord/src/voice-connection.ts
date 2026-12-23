@@ -10,8 +10,9 @@ import {
   type CreateVoiceConnectionOptions,
 } from "@discordjs/voice";
 import { OLD_PLACE_LIMIT_MS, OldVoicePlace } from "./old-voice-place.ts";
+import { escapeMarkdown } from "discord.js";
 import { postUntilSent } from "./post-retry.ts";
-import type { Company } from "./session-company.ts";
+import type { CompanyFound } from "./session-company.ts";
 
 export type RecordingVoiceConnection = ReturnType<typeof joinVoiceChannel>;
 
@@ -217,13 +218,33 @@ export interface VoiceConnectionSupervisor {
   // elsewhere while the bot was away.
   onClosed: () => void;
   // Who is in the voice channel now, set against who was during the session.
-  company: () => Company;
+  company: () => CompanyFound;
   // Nobody may be recorded from now on, until onResumed: who is there has to be
   // checked first. Clips still open must end.
   onUnconfirmed: () => void;
   // Everyone in the channel now is part of the session: it records again.
-  onResumed: () => void;
+  // `announced` is whether a message about it goes out.
+  onResumed: (announced: boolean) => void;
+  // The bot is back from a restart: the same as a new gateway session after an
+  // outage since `awaySince`.
+  restart?: VoiceRestart;
   timings?: Partial<VoiceConnectionTimings>;
+}
+
+export interface VoiceRestart {
+  // When the bot last held the session.
+  awaySince: Date;
+  // Named in the return message: a group playing something else in the same
+  // channel may have to stop this session.
+  campaignName: string;
+  // Whether the return message of an earlier restart still stands, so a bot
+  // that keeps crashing doesn't repeat it. Asked when recording resumes.
+  alreadyAnnounced: () => boolean;
+  // Discord took the return message.
+  onAnnounced: () => void;
+  // The channel is about to be told that nothing is recorded, so the next
+  // return has to be announced whatever was said before.
+  onWarning: () => void;
 }
 
 export interface SupervisedVoice {
@@ -240,12 +261,14 @@ export interface SupervisedVoice {
   voiceReplaced: (channelId: string | null, lostAt?: number | null) => void;
   // The bot was removed from the server.
   guildGone: () => void;
+  // Whether the people there belong to the session can't be found out: ends it.
+  unsureForGood: () => void;
 }
 
 export const VOICE_LOST_WARNING =
   "⚠️ Libby lost the connection to the voice channel and is trying to rejoin. Nothing is being recorded until Libby is back.";
-const VOICE_REJOINED_MESSAGE =
-  "Libby lost the connection to the voice channel, but is back and recording again. Nothing was recorded while Libby was away. To end the recording, use `/stop` or disconnect Libby from the channel.";
+const voiceRejoined = (what: string) =>
+  `Libby lost the connection to the voice channel, but is back and ${what} again. Nothing was recorded while Libby was away. To end the recording, use \`/stop\` or disconnect Libby from the channel.`;
 // Discord doesn't tell a new gateway session what the last one missed.
 const MISSED_STOP_NOTE =
   "If someone already did that while Libby was away, Libby didn't see it, so please do it again.";
@@ -254,14 +277,21 @@ const MISSED_STOP_NOTE =
 // whether a /stop or a disconnect during it may have gone unseen.
 export function voiceRejoinedMessage(newGatewaySession: boolean): string {
   return newGatewaySession
-    ? `${VOICE_REJOINED_MESSAGE} ${MISSED_STOP_NOTE}`
-    : VOICE_REJOINED_MESSAGE;
+    ? `${voiceRejoined("recording")} ${MISSED_STOP_NOTE}`
+    : voiceRejoined("recording");
+}
+
+// Posted when recording goes on after a restart.
+export function restartedMessage(campaignName: string): string {
+  return `${voiceRejoined(`recording **${escapeMarkdown(campaignName)}**`)} ${MISSED_STOP_NOTE}`;
 }
 
 export const REMOVED_REASON = "Libby was disconnected from the voice channel";
 export const DENIED_REASON = "Libby is no longer allowed to join the voice channel";
 const CLOSED_REASON = "Libby lost the connection to the voice channel";
-const TOO_LONG_REASON = `${CLOSED_REASON} for more than 6 hours`;
+export const TOO_LONG_REASON = `${CLOSED_REASON} for more than 6 hours`;
+// Has a message of its own (notResumedMessage), not voiceLostNotice.
+export const NOT_RESUMED_REASON = "Libby restarted and couldn't get back to recording";
 export const STRANGERS_REASON = `${CLOSED_REASON}. Nobody from this session was there when Libby got back`;
 
 // The notice posted once the connection is gone for good and the recording
@@ -310,7 +340,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * channel, and the session ends if only other people are there. It also ends
  * after six hours away. A Destroyed connection is reported lost straight away.
  *
- * When recording resumes it says so at once, and how to stop it.
+ * When recording resumes it says so at once, and how to stop it. A bot that keeps
+ * crashing says it after the first restart only.
  */
 export function superviseVoiceConnection(
   connection: RecordingVoiceConnection,
@@ -325,6 +356,7 @@ export function superviseVoiceConnection(
     company,
     onUnconfirmed,
     onResumed,
+    restart,
     timings,
   }: VoiceConnectionSupervisor,
 ): SupervisedVoice {
@@ -336,13 +368,17 @@ export function superviseVoiceConnection(
   let droppedHere = false;
 
   // When the connection was found not Ready, until the bot records again.
-  let outageSince: number | null = null;
+  let outageSince: number | null = restart?.awaySince.getTime() ?? null;
   // After a long outage, or when the bot may have been removed unseen, until
   // someone from the session is in the channel.
-  let unconfirmed = false;
+  let unconfirmed = restart !== undefined;
   // Whether a /stop or a removal since the bot last recorded may have gone
   // unseen.
-  let missed = false;
+  let missed = restart !== undefined;
+  // The restart is the only reason for that.
+  let onlyRestarted = restart !== undefined;
+  // Until recording first resumes after a restart.
+  let restarting = restart !== undefined;
   // When Discord last began a new gateway session.
   let newGatewaySessionAt: number | null = null;
   // Whether the connection was Ready before, and when it last came back.
@@ -353,6 +389,8 @@ export function superviseVoiceConnection(
   // The return message still to be posted, kept if the bot is away again before
   // Discord takes it. `owedId` counts them.
   let owed: "plain" | "note" | null = null;
+  // Whether it is about a restart.
+  let owedForRestart = false;
   let owedId = 0;
   let saying = false;
   // Rejoins made without the connection settling, for the backoff.
@@ -405,6 +443,8 @@ export function superviseVoiceConnection(
   const warn = async () => {
     warning = "posting";
     const about = outage;
+    // Before it is posted: a crash in between costs one message too many.
+    restart?.onWarning();
     try {
       const takeBack = await notify(VOICE_LOST_WARNING);
       if (about === outage && warning === "posting") warning = "posted";
@@ -452,12 +492,24 @@ export function superviseVoiceConnection(
 
   const resumed = () => {
     console.log(`[session] recording again — ${label}`);
-    owed = missed || owed === "note" ? "note" : "plain";
-    owedId++;
+    // A warning that Libby is away always gets its answer, and a long gap is
+    // always told.
+    const silent =
+      onlyRestarted &&
+      warning === "none" &&
+      (outageSince === null || Date.now() - outageSince < t.longOutageMs) &&
+      restart?.alreadyAnnounced() === true;
+    if (!silent) {
+      owed = missed || owed === "note" ? "note" : "plain";
+      owedForRestart ||= restarting;
+      owedId++;
+    }
+    restarting = false;
+    onlyRestarted = false;
     missed = false;
     outageSince = null;
     warning = "none";
-    onResumed();
+    onResumed(!silent);
     void sayBack();
   };
 
@@ -480,8 +532,19 @@ export function superviseVoiceConnection(
         let sent = false;
         const post = async () => {
           const id = owedId;
-          await notify(voiceRejoinedMessage(owed === "note"));
+          const forRestart = owedForRestart && restart;
+          await notify(
+            forRestart
+              ? restartedMessage(restart.campaignName)
+              : voiceRejoinedMessage(owed === "note"),
+          );
           sent = true;
+          if (forRestart) {
+            owedForRestart = false;
+            // Taken so late that the bot is away again, which the channel is
+            // told too: the next return has to be announced.
+            if (isRecording()) restart.onAnnounced();
+          }
           if (owedId === id) owed = null;
         };
         await postUntilSent(`the return to voice — ${label}`, post, { wanted: isRecording });
@@ -511,7 +574,7 @@ export function superviseVoiceConnection(
     } else {
       // A drop the library mended by itself in seconds isn't worth a message.
       outageSince = null;
-      onResumed();
+      onResumed(owed !== null);
       void sayBack();
     }
   };
@@ -594,8 +657,9 @@ export function superviseVoiceConnection(
           giveUp(STRANGERS_REASON);
           return;
         }
-        if (who === "empty") {
-          // The empty-channel watch ends the session if nobody comes.
+        if (who === "empty" || who === "unsure") {
+          // The empty-channel watch ends the session if nobody comes, and the
+          // session asks again who belongs to it.
           attempt = 0;
           await sleep(t.gatewayPollMs);
           continue;
@@ -649,6 +713,11 @@ export function superviseVoiceConnection(
     }
   };
 
+  const mayHaveMissed = () => {
+    missed = true;
+    unconfirm();
+    onlyRestarted = false;
+  };
   const onNotReady = () => {
     if (stopped) return;
     if (outageSince === null) {
@@ -659,8 +728,7 @@ export function superviseVoiceConnection(
         newGatewaySessionAt !== null &&
         outageSince - newGatewaySessionAt <= NEW_GATEWAY_SESSION_LEAD_MS
       ) {
-        missed = true;
-        unconfirm();
+        mayHaveMissed();
       }
     }
     void recover().catch((error: unknown) => {
@@ -671,8 +739,7 @@ export function superviseVoiceConnection(
   // may no longer be recorded, and it has to join again.
   const dropOut = () => {
     if (stopped || isDestroyed()) return;
-    missed = true;
-    unconfirm();
+    mayHaveMissed();
     drop();
   };
   const drop = () => {
@@ -724,8 +791,7 @@ export function superviseVoiceConnection(
       (backAt !== null && backAt >= (lostAt ?? now) - NEW_GATEWAY_SESSION_LEAD_MS);
     const moved = channelId !== connection.joinConfig.channelId;
     if (dropped || moved) {
-      missed = true;
-      unconfirm();
+      mayHaveMissed();
     }
     // The connection is for the channel it was in before.
     if (moved) drop();
@@ -773,5 +839,7 @@ export function superviseVoiceConnection(
     else if (connection.state.status !== VoiceConnectionStatus.Ready) onNotReady();
   });
 
-  return { stop, mayRecord, voiceReplaced, guildGone: onRemoved };
+  const unsureForGood = () => giveUp(restarting ? NOT_RESUMED_REASON : CLOSED_REASON);
+
+  return { stop, mayRecord, voiceReplaced, guildGone: onRemoved, unsureForGood };
 }

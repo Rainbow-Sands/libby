@@ -151,23 +151,28 @@ export function firstTryDone(guildId: string): void {
 
 // Tries after each delay until attempt says it is done, and whenever
 // tryRecoveryNow is called: such a try is an extra one, so the last comes no
-// sooner. attempt must not reject. Resolves to whether it got done.
+// sooner. One that says "not-counted" is tried again, however often: the last
+// delay repeats. attempt must not reject. Resolves to whether it got done.
 export async function keepTrying(
   guildId: string,
   delaysMs: readonly number[],
-  attempt: () => Promise<boolean>,
+  attempt: () => Promise<boolean | "not-counted">,
 ): Promise<boolean> {
   const task = newTask();
   const recovery = pending.get(guildId);
   recovery?.tasks.add(task);
   try {
-    for (const delayMs of delaysMs) {
-      const due = Date.now() + delayMs;
+    let counted = 0;
+    for (let tried = 0; counted < delaysMs.length; tried++) {
+      const due = Date.now() + delaysMs[Math.min(tried, delaysMs.length - 1)]!;
+      let result: boolean | "not-counted" = false;
       for (let early = true; early; ) {
         early = await wokenBefore(task, due);
-        if (await attempt()) return true;
+        result = await attempt();
+        if (result === true) return true;
         nextTry(task);
       }
+      if (result === false) counted++;
     }
     return false;
   } finally {

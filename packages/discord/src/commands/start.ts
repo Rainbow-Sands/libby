@@ -143,7 +143,7 @@ export const start = {
         runId,
         sessionDir,
         campaignId,
-        0,
+        null,
         startedAt,
       );
       // Looked up now: it may have ended by the time the notice is posted.

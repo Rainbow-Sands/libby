@@ -23,6 +23,7 @@ import type { FakeClipEncoder } from "./testing/fake-voice.ts";
 const db = vi.hoisted(() => ({
   getProcessingRun: vi.fn(),
   isRecordingOpen: vi.fn(),
+  saveRecordingChannel: vi.fn(async () => {}),
   recordRecordingHeartbeat: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({

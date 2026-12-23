@@ -15,6 +15,7 @@ import {
   getSessionPeople,
   isRecordingOpen,
   RecordingAlreadyOpenError,
+  saveRecordingChannel,
   markSegmentAudioFailed,
   markSegmentDiscarded,
   markSegmentReady,
@@ -725,6 +726,17 @@ describe("closing a session", () => {
     expect(await isRecordingOpen(sessionId, runId)).toBe(false);
   });
 
+  it("saves the channel she was moved to while it records, without a sign of life", async () => {
+    const { sessionId, runId } = await startRecording();
+    const { runId: otherRunId } = await startRecording({ guildId: "guild-2" });
+    await saveRecordingChannel(sessionId, runId, "voice-2");
+    expect(await session(sessionId)).toMatchObject({ channelId: "voice-2", lastHeartbeatAt: null });
+    await saveRecordingChannel(sessionId, otherRunId, "voice-3");
+    await beginClosingSession(sessionId, runId);
+    await saveRecordingChannel(sessionId, runId, "voice-3");
+    expect((await session(sessionId)).channelId).toBe("voice-2");
+  });
+
   it("only closes a session that is recording under that run", async () => {
     const recording = await startRecording();
     await beginClosingSession(recording.sessionId, crypto.randomUUID());
@@ -739,7 +751,11 @@ describe("closing a session", () => {
 describe("recovery after a crash", () => {
   it("knows a session's people: everyone heard, and the campaign's members", async () => {
     const recording = await startRecording();
-    expect(await getSessionPeople(recording.sessionId)).toEqual({ userIds: [], lastClipAt: null });
+    const later = new Date(Date.parse(clipRef("late", 7).timestamp) + 1);
+    expect(await getSessionPeople(recording.sessionId, later)).toEqual({
+      userIds: [],
+      lastClipAt: null,
+    });
 
     await db.insert(users).values([
       { id: "quiet-player", username: "quiet" },
@@ -754,9 +770,13 @@ describe("recovery after a crash", () => {
     await registerRecordingSegment(sessionId, runId, clipRef("early", 2));
     await registerRecordingSegment(sessionId, runId, clipRef("again", 3));
 
-    const people = await getSessionPeople(sessionId);
+    const people = await getSessionPeople(sessionId, later);
     expect(people.userIds.toSorted()).toEqual(["guest", "quiet-player", "user-1"]);
     expect(people.lastClipAt).toEqual(new Date(clipRef("late", 7).timestamp));
+
+    // Someone first heard from then on isn't one of them yet.
+    const earlier = await getSessionPeople(sessionId, new Date(clipRef("late", 7).timestamp));
+    expect(earlier.userIds.toSorted()).toEqual(["quiet-player", "user-1"]);
   });
 
   it("finds the guild's recording and closing sessions with their clips", async () => {
@@ -774,6 +794,7 @@ describe("recovery after a crash", () => {
       expect.objectContaining({
         id: recording.sessionId,
         runId: recording.runId,
+        campaignName: "The Mirrorways",
         status: "recording",
       }),
     ]);

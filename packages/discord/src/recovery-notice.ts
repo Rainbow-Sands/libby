@@ -1,4 +1,4 @@
-import type { Client } from "discord.js";
+import { escapeMarkdown, type Client } from "discord.js";
 import { getCampaignMeta, getProcessingRun, type RecoverableSession } from "@rainbot/db";
 import { getActiveSession } from "./recording.ts";
 
@@ -7,6 +7,12 @@ export function notResumedMessage(campaignName: string | null): string {
     ? `couldn't get back to recording **${campaignName}**, so that recording has ended`
     : "couldn't get back to this recording, so it has ended";
   return `⚠️ Libby restarted and ${what}. Nothing has been recorded since the restart. Use \`/start\` to record again.`;
+}
+
+// Said while only people nobody knows are in the channel, but a clip on disk
+// can't tell yet whose it is.
+export function unsureMessage(campaignName: string): string {
+  return `⚠️ Libby restarted and can't tell yet whether anyone in the voice channel was part of the session for **${escapeMarkdown(campaignName)}**. Nothing is being recorded until she knows. If the DM or a player joins, she'll record again right away.`;
 }
 
 // Tells people who are still playing that a restart ended their recording, in

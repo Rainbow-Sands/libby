@@ -24,6 +24,10 @@ export interface RecordingHeartbeatOptions {
   // on for awayLimitMs after it last was, and then stop: a connection that
   // never comes back should let the recording read as stalled.
   inVoice: () => boolean;
+  // After a restart, nothing beats until the bot is in voice for the first time:
+  // recovery counts how long nobody recorded from the last beat, and a bot that
+  // restarts again on its way back must not start that time anew.
+  resumed?: boolean;
   onSessionGone: () => void;
   label: string;
   intervalMs?: number;
@@ -42,11 +46,14 @@ export function startRecordingHeartbeat(options: RecordingHeartbeatOptions): {
   let beating = false;
   // When a tick first found the bot out of voice since it was last in it.
   let awaySince: number | null = null;
+  let wasInVoice = !options.resumed;
   const holdsRecording = () => {
     if (options.inVoice()) {
       awaySince = null;
+      wasInVoice = true;
       return true;
     }
+    if (!wasInVoice) return false;
     awaySince ??= Date.now();
     return Date.now() - awaySince < (options.awayLimitMs ?? AWAY_BEAT_LIMIT_MS);
   };

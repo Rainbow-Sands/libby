@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, ne, notInArray, sql } from "drizzle-orm";
 import { utcClockTimestamp } from "./clock.ts";
 import { db, TimeLimitedDb } from "./client.ts";
 import {
@@ -10,6 +10,7 @@ import {
 } from "./domain.ts";
 import {
   campaignMembers,
+  campaigns,
   deletedSessions,
   handledSessionProblems,
   processingRuns,
@@ -102,6 +103,7 @@ async function insertRecordingSession(
 export interface RecoverableSession {
   id: string;
   campaignId: string;
+  campaignName: string;
   channelId: string;
   sessionDir: string;
   runId: string;
@@ -118,6 +120,7 @@ export async function getRecoverableSessionsForGuild(
     .select({
       id: sessions.id,
       campaignId: sessions.campaignId,
+      campaignName: campaigns.name,
       channelId: sessions.channelId,
       sessionDir: sessions.sessionDir,
       runId: sessions.activeRunId,
@@ -126,6 +129,7 @@ export async function getRecoverableSessionsForGuild(
       lastHeartbeatAt: sessions.lastHeartbeatAt,
     })
     .from(sessions)
+    .innerJoin(campaigns, eq(campaigns.id, sessions.campaignId))
     .where(
       and(
         eq(sessions.guildId, guildId),
@@ -698,6 +702,25 @@ export async function recordRecordingHeartbeat(
   return row?.recording ?? false;
 }
 
+// Someone moved the bot. Unlike a heartbeat this is no sign of life: after a
+// restart the bot may not be back in voice yet.
+export async function saveRecordingChannel(
+  sessionId: string,
+  runId: string,
+  channelId: string,
+): Promise<void> {
+  await db
+    .update(sessions)
+    .set({ channelId })
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.activeRunId, runId),
+        eq(sessions.status, "recording"),
+      ),
+    );
+}
+
 // Whether the session still records under this run. The bot asks before it
 // goes back into voice, so it never rejoins for a session stopped while it was
 // away. Unlike a heartbeat it leaves no sign of life.
@@ -725,8 +748,8 @@ export interface SessionPeople {
 
 // Who belongs to a recording, for a bot that lost its memory in a restart:
 // everyone it heard, and the campaign's DM and players, who may have been there
-// without a word.
-export async function getSessionPeople(sessionId: string): Promise<SessionPeople> {
+// without a word. Only clips that began before then count.
+export async function getSessionPeople(sessionId: string, before: Date): Promise<SessionPeople> {
   const [speakers, members] = await Promise.all([
     db
       .select({
@@ -735,7 +758,12 @@ export async function getSessionPeople(sessionId: string): Promise<SessionPeople
         lastClipAt: sql<string>`max(greatest(${sessionSegments.recordedAt}, ${sessionSegments.endedAt}))`,
       })
       .from(sessionSegments)
-      .where(eq(sessionSegments.sessionId, sessionId))
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          lt(sessionSegments.recordedAt, before.toISOString()),
+        ),
+      )
       .groupBy(sessionSegments.userId),
     db
       .select({ userId: campaignMembers.userId })
