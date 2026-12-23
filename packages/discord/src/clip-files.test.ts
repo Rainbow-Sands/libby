@@ -21,6 +21,23 @@ const worker = vi.hoisted(() => ({
 
 // One file the disk refuses to read or delete.
 const failing = vi.hoisted(() => ({ path: "", code: "" }));
+// What the disk fails to look at (a file) or list (a folder).
+const unreadable = vi.hoisted(() => new Set<string>());
+const refuseUnreadable = vi.hoisted(() => (file: unknown) => {
+  if (unreadable.has(file as string)) {
+    throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+  }
+});
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...fs,
+    statSync: (file: string) => {
+      refuseUnreadable(file);
+      return fs.statSync(file);
+    },
+  };
+});
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   const refuse = (file: unknown) => {
@@ -30,6 +47,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
   return {
     ...fs,
+    readdir: async (folder: string) => {
+      refuseUnreadable(folder);
+      return fs.readdir(folder);
+    },
     readFile: async (...args: Parameters<typeof fs.readFile>) => {
       if (failing.code !== "" && !failing.path.endsWith("registered.json")) refuse(args[0]);
       return fs.readFile(...args);
@@ -95,6 +116,7 @@ beforeEach(async () => {
   busyClips.clear();
   failing.path = "";
   failing.code = "";
+  unreadable.clear();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   sessionDir = await mkdtemp(path.join(tmpdir(), "clip-files-test-"));
   await mkdir(path.join(sessionDir, "clips"));
@@ -632,6 +654,69 @@ describe("clips the database never heard of", () => {
   });
 });
 
+describe("a clip the disk can't read for now", () => {
+  it.each([
+    ["failed", null],
+    ["recording", null],
+    ["recording", "run-1"],
+    ["failed", "run-1"],
+  ])("is left alone, and saved the next time (%s, run %s)", async (status, runId) => {
+    const clip = await writeClip("one", 50_000);
+    db.getAudioSegmentsForRecovery.mockResolvedValue([segment("one", status)]);
+    db.getSegmentAudioStatuses.mockResolvedValue([{ segmentId: "one", audioStatus: status }]);
+    unreadable.add(clip);
+
+    await saveUnsavedClips("session-1", runId, sessionDir);
+    await removeSavedClips("session-1", sessionDir);
+
+    expect(existsSync(clip)).toBe(true);
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining(clip),
+      expect.objectContaining({ code: "EIO" }),
+    );
+
+    unreadable.clear();
+    await saveUnsavedClips("session-1", runId, sessionDir);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
+  it("keeps its sidecar, and is registered the next time", async () => {
+    const { clip, sidecar } = await writeUnregisteredClip("one");
+    worker.registerLateAudioSegments.mockResolvedValue({ refused: [], unusable: [] });
+    db.getAudioSegmentsForRecovery.mockResolvedValue([]);
+    db.getSegmentAudioStatuses.mockResolvedValue([]);
+    unreadable.add(clip);
+
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+    await removeSavedClips("session-1", sessionDir);
+    expect([existsSync(clip), existsSync(sidecar)]).toEqual([true, true]);
+    expect(worker.registerLateAudioSegments).not.toHaveBeenCalled();
+
+    unreadable.clear();
+    await saveUnsavedClips("session-1", "run-1", sessionDir);
+    expect(worker.registerLateAudioSegments).toHaveBeenCalledOnce();
+  });
+
+  it("is not lost when their folder can't be listed", async () => {
+    const { clip, sidecar } = await writeUnregisteredClip("one");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([]);
+    db.getSegmentAudioStatuses.mockResolvedValue([]);
+    unreadable.add(path.join(sessionDir, "clips"));
+
+    await saveUnsavedClips("session-1", null, sessionDir);
+    await removeSavedClips("session-1", sessionDir);
+
+    expect([existsSync(clip), existsSync(sidecar)]).toEqual([true, true]);
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("could not list"),
+      expect.objectContaining({ code: "EIO" }),
+    );
+  });
+});
+
 describe("removeSavedClips", () => {
   it("keeps the clips that are the only copy of their audio", async () => {
     const failed = await writeClip("failed");
@@ -700,6 +785,16 @@ describe("listSpeakers", () => {
       userIds: new Set(),
       complete: false,
     });
+  });
+});
+
+describe("listSpeakers with a folder the disk can't list", () => {
+  it("says that someone may be missing", async () => {
+    await writeUnregisteredClip("one");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([]);
+    unreadable.add(path.join(sessionDir, "clips"));
+    const speakers = await listSpeakers("session-1", sessionDir, new Date("2026-01-02"));
+    expect(speakers.complete).toBe(false);
   });
 });
 

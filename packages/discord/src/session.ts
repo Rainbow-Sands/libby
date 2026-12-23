@@ -54,7 +54,7 @@ import { trackUnseenClips } from "./unseen-clips.ts";
 import { trackSessionCompany } from "./session-company.ts";
 import {
   busyClips,
-  hasMeaningfulAudio,
+  checkClipAudio,
   listSpeakers,
   removeClip,
   removeSavedClips,
@@ -117,7 +117,8 @@ function startActivation(
   firstStream: AudioReceiveStream,
   resubscribe: () => AudioReceiveStream | null,
   onStreamError: (error: Error) => void,
-  onDone: (endedAt: string) => Promise<void>,
+  // Readable is false when the disk can't say now what the clip holds.
+  onDone: (endedAt: string, readable: boolean) => Promise<void>,
   onDiscard: (reason: string) => Promise<void>,
   // Called once the clip is encoded, or before it stops listening: as soon as
   // its encoder fails, or once none of the speaker's packets could be read for
@@ -310,13 +311,16 @@ function startActivation(
       onOutcome("encoded");
     }
     try {
-      if (hasMeaningfulAudio(outputPath)) {
+      const audio = checkClipAudio(outputPath);
+      if (audio === "usable" || audio === "unreadable") {
         markEnded();
-        await onDone(endedAt!);
+        await onDone(endedAt!, audio === "usable");
       } else {
         await onDiscard(
           code === 0
-            ? EMPTY_CLIP_REASON
+            ? audio === "empty"
+              ? EMPTY_CLIP_REASON
+              : "Recording was interrupted before a usable clip was written"
             : signal
               ? `ffmpeg was killed by ${signal}`
               : `ffmpeg exited with ${code}`,
@@ -761,7 +765,7 @@ export function attachRecordingSession(
         heardAll = false;
         logStreamError(userId, error);
       },
-      async (endedAt) => {
+      async (endedAt, readable) => {
         const registration = await registered;
         if (removed.has(segmentId)) {
           await removeClip(sessionDir, segmentId);
@@ -771,6 +775,11 @@ export function attachRecordingSession(
           // Its row will say that someone spoke, unless it is set aside.
           heardAll = false;
           writeSidecar(clipPath, runId, { ...ref, endedAt });
+          return;
+        }
+        if (!readable) {
+          // Left as it is: saveUnsavedClips looks again when the session ends.
+          heardAll = false;
           return;
         }
         const upload = completeAudioSegment(sessionId, runId, clipPath, {
@@ -872,7 +881,8 @@ export function attachRecordingSession(
   const unseen = trackUnseenClips(company.knows);
 
   // Whoever spoke before a restart is part of the session too, though they may
-  // be away now. Tried again until the database answers. Never rejects.
+  // be away now. Tried again until the database and the disk have told all.
+  // Never rejects.
   let knowsEveryone = !resumed;
   let meeting: Promise<void> | null = null;
   const meetEarlierSpeakers = async (): Promise<void> => {
@@ -881,6 +891,7 @@ export function attachRecordingSession(
       ({ userIds, complete }) => {
         company.meet(userIds);
         knowsEveryone = complete;
+        if (!complete) meeting = null;
       },
       (error: unknown) => {
         meeting = null;

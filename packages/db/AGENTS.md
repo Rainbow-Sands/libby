@@ -64,6 +64,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
+  `listTranscribedSegments` is the live transcript people see, so it leaves out
+  the clips of voices left out in Who's who; the worker reads clips with
+  `getTranscriptSegments`.
   A run that only puts a transcript together again (new names) takes over
   every saved clip (`takeOverClips`) and waits for none: one without a
   transcription becomes `failed` in that run. Before any run aggregates, the
@@ -87,6 +90,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   changed starts a rewrite, in the same transaction, and only when the
   transcript or recap shown lacks it. Saving the same names again never does,
   whatever became of an earlier rewrite: only site admins retry those.
+  `getSessionSpeakers` gives a left out voice's samples without their text:
+  Who's who plays them, so the voice can be recognised and brought back, but
+  quotes nothing it said.
   `speaker-turns.ts` holds the pure parts (clip planning, samples, voice
   matching, putting names on clips).
 - `speaker-naming.ts` — which names a room recording's transcript and recap
