@@ -86,9 +86,9 @@ export interface DmAccessEnded {
   at: Date;
 }
 
-// That, for the users row in scope, from the audit lists. Null once a session
-// played after it took a trial slot: then the trial is what they went on with,
-// and what ran out.
+// That, for the users row in scope, from the audit lists. Null once Libby has
+// worked on a trial session since, whenever it was played: then the trial is
+// what they went on with, and what ran out.
 export function dmAccessEndedSql() {
   return sql<DmAccessEnded | null>`(
     select json_build_object('what', "ended"."what",
@@ -108,7 +108,11 @@ export function dmAccessEndedSql() {
       join "campaign_members" "after_dm" on "after_dm"."campaign_id" = "after"."campaign_id"
       where "after_dm"."user_id" = "users"."id" and "after_dm"."role" = 'dm'
         and "after"."billing_basis" = 'trial' and "after"."status" <> 'failed'
-        and "after"."started_at" > ("ended"."at" at time zone 'UTC')
+        and exists (
+          select 1 from "processing_runs" "work" where "work"."session_id" = "after"."id"
+            and ("work"."finished_at" > ("ended"."at" at time zone 'UTC')
+              or ("work"."id" = "after"."active_run_id" and "work"."billing_waiting_since" is null))
+        )
     )
   )`.mapWith((ended: { what: DmAccessEnded["what"]; at: number }) => ({
     what: ended.what,

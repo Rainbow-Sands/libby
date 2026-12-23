@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { eq, sql } from "drizzle-orm";
@@ -16,7 +17,14 @@ import { revokeAdmin } from "./admin-roles.ts";
 import { recordUserSignIn } from "./campaigns.ts";
 import { db } from "./client.ts";
 import { grantDmCredit, listDmSponsorships, revokeDmCredit, setDmFreeAccess } from "./dm-access.ts";
-import { campaignMembers, campaigns, dmAccessGrants, sessions, users } from "./schema.ts";
+import {
+  campaignMembers,
+  campaigns,
+  dmAccessGrants,
+  processingRuns,
+  sessions,
+  users,
+} from "./schema.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { listRecentDmGrants } from "./users.ts";
 
@@ -42,6 +50,21 @@ async function addSession(status: "recording" | "done" | "failed" | "transcribin
     // Libby ran AI on it.
     billingBasis: "access",
   });
+}
+
+// Every session's only run, finished then.
+async function finished(at: Date) {
+  const all = await db.select({ sessionId: sessions.id }).from(sessions);
+  await db.delete(processingRuns);
+  await db.insert(processingRuns).values(
+    all.map(({ sessionId }) => ({
+      id: randomUUID(),
+      sessionId,
+      kind: "recording" as const,
+      status: "done" as const,
+      finishedAt: at,
+    })),
+  );
 }
 
 function snapshot(overrides: Partial<SubscriptionSnapshot>): SubscriptionSnapshot {
@@ -354,8 +377,28 @@ describe("the reason sessions wait", () => {
     await setDmFreeAccess(DM, ADMIN, false);
     await db.update(dmAccessGrants).set({ createdAt: new Date(Date.now() - DAY) });
     expect(await refusalFor()).toMatchObject({ reason: "free_access_ended" });
-    await db.update(sessions).set({ billingBasis: "trial" });
+    // What Libby did with a session decides, not when it was played: these
+    // are older than the free access, and one on the trial was done before.
+    await db.update(sessions).set({ billingBasis: "trial", startedAt: day(30) });
+    await finished(day(20));
+    expect(await refusalFor()).toMatchObject({ reason: "free_access_ended" });
+    await finished(new Date());
     expect(await refusalFor()).toEqual({ reason: "trial_used", action: "subscribe" });
+  });
+
+  it("is the trial while Libby works on what they went on with, not while it waits", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    await setDmFreeAccess(DM, ADMIN, true);
+    await setDmFreeAccess(DM, ADMIN, false);
+    await addSession("transcribing");
+    const id = `billing-${sessionCount}`;
+    const runId = randomUUID();
+    const work = { id: runId, sessionId: id, kind: "recording", status: "transcribing" } as const;
+    await db.insert(processingRuns).values(work);
+    await db.update(sessions).set({ activeRunId: runId, billingBasis: "trial" });
+    expect(await refusalFor()).toMatchObject({ reason: "trial_used" });
+    await db.update(processingRuns).set({ billingWaitingSince: new Date() });
+    expect(await refusalFor()).toMatchObject({ reason: "free_access_ended" });
   });
 
   it("is whichever ended last of that, credit and a subscription", async () => {

@@ -104,7 +104,7 @@ export async function startSpeakerDetectionAgain(sessionId: string): Promise<str
     await enqueueJob(tx, JOB_QUEUES.detectSpeakers, { sessionId, runId }, runId);
     await tx
       .update(sessions)
-      .set({ activeRunId: runId, status: "detecting", speakersConfirmedAt: null })
+      .set({ activeRunId: runId, ...laterRunSession("detecting"), speakersConfirmedAt: null })
       .where(eq(sessions.id, sessionId));
     return runId;
   });

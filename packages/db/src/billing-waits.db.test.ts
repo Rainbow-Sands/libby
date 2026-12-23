@@ -62,6 +62,8 @@ import {
   transcribeClip,
   type RecordingFixture,
 } from "./testing/fixtures.ts";
+import { failSpeakerDetection, startSpeakerDetectionAgain } from "./speakers.ts";
+import { uploadRoom } from "./testing/room-fixtures.ts";
 import { startTranscriptRegeneration } from "./transcription.ts";
 import { campaign as worldCampaign, unstartedSession } from "./testing/world-fixtures.ts";
 
@@ -545,6 +547,47 @@ describe("a session Libby has finished", () => {
     expect(await claimInference(first.sessionId)).toBe(true);
     expect(await claimInference(first.sessionId)).toBe(true);
     expect(await trialUsed()).toBe(1);
+  });
+
+  it("takes a slot again, or waits, when its voices are looked for again", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    const room = await uploadRoom();
+    const dm = { campaignId: room.campaignId, userId: DM, role: "dm" as const };
+    await db.insert(campaignMembers).values(dm);
+    expect(await claimInference(room.sessionId)).toBe(true);
+    await failSpeakerDetection(room.sessionId, room.runId, "boom");
+    expect(await trialUsed()).toBe(0);
+    const other = await recording(room.campaignId);
+    expect(await claimInference(other.sessionId)).toBe(true);
+
+    const again = (await startSpeakerDetectionAgain(room.sessionId))!;
+    expect(await claimInference(room.sessionId)).toBe(false);
+    expect(await trialUsed()).toBe(1);
+    await parkRun(again, "detecting");
+    // What the page goes by to say when the transcript comes.
+    expect(await getSessionDetail(room.sessionId)).toMatchObject({
+      status: "detecting",
+      waitingFor: "billing",
+    });
+    expect(await releaseBillingWaits()).toBe(0);
+    await fail(other);
+    expect(await releaseBillingWaits()).toBe(1);
+    expect(await claimInference(room.sessionId)).toBe(true);
+    expect(await trialUsed()).toBe(1);
+  });
+
+  it("waits as one still to be transcribed when it failed before it had lines", async () => {
+    process.env.DM_TRIAL_SESSIONS = "1";
+    const first = await failedOnTrial();
+    await claimInference((await recording(first.campaignId)).sessionId);
+    const retry = await retranscribe(first.sessionId);
+    expect(await claimInference(first.sessionId)).toBe(false);
+    await parkRun(retry, "transcribing");
+    expect(await getSessionDetail(first.sessionId)).toMatchObject({
+      status: "transcribing",
+      waitingFor: "billing",
+      regeneration: null,
+    });
   });
 
   it("gives the last slot to one of two failed sessions retried at once", async () => {
