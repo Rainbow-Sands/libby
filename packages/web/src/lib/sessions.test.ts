@@ -14,6 +14,7 @@ import {
   recapEmptyText,
   regenerationBanner,
   WORLD_UPDATE_FAILED_TEXT,
+  deletionWarning,
   sessionProgressNote,
   sessionState,
   sessionTitle,
@@ -25,7 +26,7 @@ import {
 } from "./sessions.ts";
 
 // A session waiting for its DM's billing: a state of its own, never a failure
-// or a hold, and always clear that the audio is safe.
+// or a hold, and always clear that Libby has the recording.
 describe("a wait for billing", () => {
   const STEPS = ["detecting", "closing", "transcribing", "summarizing"] as const;
 
@@ -33,10 +34,10 @@ describe("a wait for billing", () => {
     for (const waitingFor of ["billing", "billing_queued"] as const) {
       const shown = sessionState({ status, waitingFor });
       expect(shown).toMatchObject({ phase: "waiting", label: "Waiting", holdNotice: null });
-      expect(shown.note).toMatch(/^The recording is safe\./);
+      expect(shown.note).toMatch(/^Libby has the recording/);
     }
     expect(sessionState({ status, waitingFor: "billing" }).note).toBe(
-      "The recording is safe. Libby will write the recap once a subscription is active for this campaign.",
+      "Libby has the recording and will write the recap once a subscription is active for this campaign.",
     );
   });
 
@@ -45,7 +46,7 @@ describe("a wait for billing", () => {
       phase: "recording",
       label: "Recording",
       holdNotice:
-        "Libby is recording and the audio is safe. The transcript and recap will wait until a subscription is active for this campaign.",
+        "Libby is recording as usual. The transcript and recap will wait until a subscription is active for this campaign.",
     });
   });
 
@@ -83,9 +84,16 @@ describe("a wait for billing", () => {
     expect(roomStepRow("detecting", false, undefined, true)).toEqual({
       stopped: false,
       marker: "○",
-      text: "Finding who is speaking",
+      text: "Find who is speaking",
       bar: null,
     });
+    expect(roomStepRow("transcribing", false, { transcribed: 0, turns: 12 }, true).text).toBe(
+      "Transcribe",
+    );
+    expect(roomStepRow("transcribing", false, { transcribed: 3, turns: 12 }, true).text).toBe(
+      "Transcribe · 3 of 12 turns",
+    );
+    expect(roomStepRow("summarizing", false, undefined, true).text).toBe("Write the recap");
   });
 });
 
@@ -257,6 +265,18 @@ describe("sessionProgressNote", () => {
   it("tells an uploaded table recording that its voices come first", () => {
     expect(sessionProgressNote("detecting")).toMatch(/who is speaking/);
     expect(sessionProgressNote("detecting")).toMatch(/name the voices/);
+  });
+});
+
+describe("deletionWarning", () => {
+  it("claims only what the session has, and that the recording goes for good", () => {
+    expect(deletionWarning({ transcribed: false })).toBe(
+      "Libby hasn't transcribed this session or written its recap yet. Deleting it removes the recording for good, so it will never get either. This can't be undone.",
+    );
+    expect(deletionWarning({ transcribed: true })).toBe(
+      "Libby hasn't finished writing up this session. Deleting it removes the recording, and anything written from it so far, for good, so it will never get a recap. This can't be undone.",
+    );
+    expect(deletionWarning(null)).toMatch(/recording, transcript and recap for good/);
   });
 });
 

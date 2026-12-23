@@ -9,7 +9,6 @@ vi.mock("../recording.ts", () => recording);
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
-  getCampaignDmState: vi.fn(),
   getSessionProgress: vi.fn(),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
@@ -45,7 +44,6 @@ beforeEach(() => {
   });
   db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: true, canAccess: true });
   db.getSessionProgress.mockResolvedValue({ status: "transcribing", waitingFor: null });
-  db.getCampaignDmState.mockResolvedValue({ dm: { username: "Morgan" }, canRun: true });
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-18T23:02:30Z"));
 });
@@ -98,24 +96,19 @@ describe("/stop", () => {
 
   it.each([
     [
-      "waits for the DM's subscription",
+      "waits for a subscription",
       () => {},
-      "The audio is safe with Libby. She'll post the recap here once Morgan's subscription is active. Morgan can renew at <https://libby.example/account>.",
+      "Libby will keep the recording and post the recap here once this campaign has an active subscription. See <https://libby.example/campaigns/campaign-1>.",
     ],
     [
       "can't read billing",
-      () => db.getCampaignDmState.mockRejectedValue(new Error("db down")),
+      () => db.getSessionProgress.mockRejectedValue(new Error("db down")),
       "The recap will be posted here when it's ready.",
     ],
   ])("says what happens to the recap when it %s", async (_case, arrange, words) => {
     vi.stubEnv("WEB_URL", "https://libby.example/");
     vi.spyOn(console, "error").mockImplementation(() => {});
     db.getSessionProgress.mockResolvedValue({ status: "transcribing", waitingFor: "billing" });
-    db.getCampaignDmState.mockResolvedValue({
-      dm: { username: "Morgan" },
-      canRun: false,
-      pausedFor: { reason: "subscription_ended", action: "renew" },
-    });
     arrange();
     recording.getActiveSession.mockReturnValue({
       sessionId: "1766088000000",

@@ -173,7 +173,7 @@ describe("where to end a wait for billing", () => {
   });
 
   it("is Renew for the DM and a sponsorship for a player", async () => {
-    expect(await linkFor(DM)).toEqual({ href: "/run-a-game", label: "Renew" });
+    expect(await linkFor(DM)).toEqual({ href: "/run-a-game", label: "Renew your subscription" });
     expect(await linkFor(PLAYER)).toEqual({
       href: `/campaigns/${CAMPAIGN}/sponsor`,
       label: "Sponsor Morgan's table",

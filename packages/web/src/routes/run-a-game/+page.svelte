@@ -92,8 +92,13 @@
         {/if}
       {/if}
       <p class="muted small">
-        Libby records every session either way and keeps it safe. The recaps, world and answers need a
-        subscription.
+        {#if data.trialRemaining > 0}
+          After your free sessions, Libby still records every session and keeps it safe. New recaps,
+          world pages and answers need a subscription.
+        {:else}
+          Libby records every session either way and keeps it safe. The recaps, world and answers need
+          a subscription.
+        {/if}
       </p>
       <p class="muted small">Cancel any time from your account page. Libby never deletes your campaigns.</p>
     </div>

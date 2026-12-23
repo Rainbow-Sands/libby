@@ -337,6 +337,18 @@ export function sessionProgressNote(status: SessionStatus): string {
 export const WORLD_UPDATE_FAILED_TEXT =
   "Libby couldn't add this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.";
 
+// What the delete dialog says goes: `unrecapped` is the deletion plan's, set
+// for a session waiting for billing with no recap, and says whether Libby has
+// transcribed any of it.
+export function deletionWarning(unrecapped: { transcribed: boolean } | null): string {
+  if (!unrecapped) {
+    return "Libby will remove this session's recording, transcript and recap for good. This can't be undone.";
+  }
+  return unrecapped.transcribed
+    ? "Libby hasn't finished writing up this session. Deleting it removes the recording, and anything written from it so far, for good, so it will never get a recap. This can't be undone."
+    : "Libby hasn't transcribed this session or written its recap yet. Deleting it removes the recording for good, so it will never get either. This can't be undone.";
+}
+
 export function recapEmptyText(status: SessionStatus, failureShown = false): string {
   switch (status) {
     case "failed":
@@ -390,18 +402,18 @@ export function sessionWaitNotice(reason: SessionWaitReason, status: SessionStat
     // these (billingWaitLink). Nothing here fails or runs out.
     case "billing":
       if (status === "recording") {
-        return "Libby is recording and the audio is safe. The transcript and recap will wait until a subscription is active for this campaign.";
+        return "Libby is recording as usual. The transcript and recap will wait until a subscription is active for this campaign.";
       }
       return status === "done"
         ? "Libby will add this session to the world once a subscription is active for this campaign."
-        : "The recording is safe. Libby will write the recap once a subscription is active for this campaign.";
+        : "Libby has the recording and will write the recap once a subscription is active for this campaign.";
     case "billing_queued":
       if (status === "recording") {
-        return "Libby is recording and the audio is safe. She'll start on the transcript in a moment.";
+        return "Libby is recording. She'll start on the transcript in a moment.";
       }
       return status === "done"
         ? "This session is in line, and Libby will add it to the world soon."
-        : "The recording is safe. Libby is catching up on this campaign, oldest session first, and this one is in line.";
+        : "Libby has the recording. She's catching up on this campaign, oldest session first, and this one is in line.";
     case "transcription_no_model":
       return `Libby can't transcribe this session yet: no transcription model is set up. ${resume} one is.`;
     case "transcription_unsupported":
@@ -559,11 +571,9 @@ export function sessionWaitSummary(reason: SessionWaitReason, status: SessionSta
       if (status === "recording") return "The recap will wait for an active subscription";
       return status === "done"
         ? "Libby will add this to the world once a subscription is active"
-        : "Recording saved. The recap waits for an active subscription";
+        : "Recorded. The recap waits for an active subscription";
     case "billing_queued":
-      return status === "done"
-        ? "In line to join the world"
-        : "Recording saved. In line for its recap";
+      return status === "done" ? "In line to join the world" : "Recorded. In line for its recap";
     case "transcription_no_model":
       return "Libby is waiting on a transcription model";
     case "transcription_unsupported":
@@ -614,6 +624,13 @@ export function findHint(input: { live: boolean; stalled: boolean; timeline: boo
     : "Searches the whole session.";
 }
 
+// A room recording's steps still to do while it waits for billing.
+export const WAITING_STEPS = {
+  detecting: "Find who is speaking",
+  transcribing: "Transcribe",
+  summarizing: "Write the recap",
+} as const;
+
 // The row of a room recording's steps panel for the step it is on. While
 // Libby works it is "now" (◐, and a bar for transcribing). Once the session
 // has stalled the step is stopped: no ◐ and no bar, since nothing is moving,
@@ -645,8 +662,11 @@ export function roomStepRow(
     return { stopped: true, marker: "■", text: stoppedText, bar: null };
   }
   if (waiting) {
-    // Nothing is moving yet, and nothing is wrong: a step still to do.
-    return { stopped: false, marker: "○", text: turns ? `${doing} · ${turns}` : doing, bar: null };
+    // Nothing is moving, and nothing is wrong: a step still to do, or to go on
+    // with when billing lapsed partway through it.
+    const toDo = WAITING_STEPS[step];
+    const text = counts.transcribed > 0 && turns ? `${toDo} · ${turns}` : toDo;
+    return { stopped: false, marker: "○", text, bar: null };
   }
   return {
     stopped: false,

@@ -119,7 +119,7 @@ export function billingWaitLink(
   if (!standing.pausedFor || !standing.billingEnabled) return null;
   if (standing.isDm) {
     const renew = standing.pausedFor.action === "renew";
-    return { href: "/run-a-game", label: renew ? "Renew" : "Subscribe" };
+    return { href: "/run-a-game", label: renew ? "Renew your subscription" : "Subscribe" };
   }
   if (!standing.canSponsor) return null;
   return {

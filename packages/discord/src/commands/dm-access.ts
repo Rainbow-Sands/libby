@@ -26,29 +26,24 @@ function startAgain({ reason, action }: CampaignRefusal): string {
   return `${what} at ${link("/account")}`;
 }
 
-// "Morgan can renew at <…/account>." These notes are public, so they say only
-// what the DM can do, never why (the DM's own business).
-function dmCan(state: CampaignDmState): string {
-  const renew = state.pausedFor?.action === "renew";
-  return `${dmName(state)} can ${renew ? "renew" : "subscribe"} at ${link(renew ? "/account" : "/run-a-game")}.`;
-}
-
-function dmName(state: CampaignDmState): string {
-  return state.dm?.username ?? "The DM";
+// The campaign page, where each person sees what they can do about it. These
+// notes are public, so they never name whose subscription ended.
+function seeCampaign(campaignId: string): string {
+  return `See ${link(`/campaigns/${campaignId}`)}.`;
 }
 
 // What the public "started recording" message adds about billing: that the
 // recap waits, while Libby records all the same, or where the trial stands.
-export function startNote(state: CampaignDmState): string | null {
+export function startNote(campaignId: string, state: CampaignDmState): string | null {
   if (state.canRun) return trialNote(state);
-  return `The audio is safe with Libby. The recap will wait until ${dmName(state)}'s subscription is active. ${dmCan(state)}`;
+  return `Libby will record this session as usual. The recap will wait until this campaign has an active subscription. ${seeCampaign(campaignId)}`;
 }
 
 export const RECAP_COMING = "The recap will be posted here when it's ready.";
 
 // The same once recording has stopped, for a session that waits.
-export function stoppedWaitNote(state: CampaignDmState): string {
-  return `The audio is safe with Libby. She'll post the recap here once ${dmName(state)}'s subscription is active. ${dmCan(state)}`;
+export function stoppedWaitNote(campaignId: string): string {
+  return `Libby will keep the recording and post the recap here once this campaign has an active subscription. ${seeCampaign(campaignId)}`;
 }
 
 // Added to the public "started recording" message while the DM is on the
@@ -59,7 +54,7 @@ function trialNote(state: CampaignDmState): string | null {
   if (left > 0) {
     return `Libby's free trial: ${sessions(left)} left after this one.`;
   }
-  return `This is the last session of Libby's free trial. Subscribe at ${link("/run-a-game")} to keep her at the table.`;
+  return `This is the last session of Libby's free trial. Subscribe at ${link("/run-a-game")} to keep the recaps coming.`;
 }
 
 // Matches the web home page's line (packages/web/src/routes/+page.svelte).
@@ -111,7 +106,7 @@ const BILLING_NOTE_TIMEOUT_MS = 3000;
 // Billing only ever adds words to a message. When it can't be read, or takes
 // too long, the message goes out without them: never rejects, and nothing
 // about recording may depend on the answer.
-async function billingWords(read: () => Promise<string | null>): Promise<string | null> {
+async function billingWords<T>(read: () => Promise<T>): Promise<T | null> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
@@ -128,19 +123,20 @@ async function billingWords(read: () => Promise<string | null>): Promise<string 
   }
 }
 
-export function readStartNote(campaignId: string): Promise<string | null> {
-  return billingWords(async () => startNote(await getCampaignDmState(campaignId)));
+// The start notice's line, and whether the session will wait for billing (so
+// it has no live transcript to link to).
+export async function readStartNote(
+  campaignId: string,
+): Promise<{ note: string | null; waits: boolean }> {
+  const state = await billingWords(() => getCampaignDmState(campaignId));
+  return state
+    ? { note: startNote(campaignId, state), waits: !state.canRun }
+    : { note: null, waits: false };
 }
 
-// What a stopped recording's message says about its recap.
+// What a stopped recording's message says about its recap. The session's own
+// state decides: one on the last trial slot goes ahead.
 export async function readStoppedNote(campaignId: string, sessionId: string): Promise<string> {
-  const waits = await billingWords(async () => {
-    const [progress, state] = await Promise.all([
-      getSessionProgress(sessionId),
-      getCampaignDmState(campaignId),
-    ]);
-    // The session's own state: one on the last trial slot goes ahead.
-    return progress?.waitingFor === "billing" ? stoppedWaitNote(state) : null;
-  });
-  return waits ?? RECAP_COMING;
+  const progress = await billingWords(() => getSessionProgress(sessionId));
+  return progress?.waitingFor === "billing" ? stoppedWaitNote(campaignId) : RECAP_COMING;
 }

@@ -10,6 +10,8 @@
     regenerationBanner,
     roomStepRow,
     sessionState,
+    WAITING_STEPS,
+    deletionWarning,
     sessionTitle,
     WORLD_STALLED_LABEL,
   } from "$lib/sessions";
@@ -233,9 +235,12 @@
       : "Its mentions on the world pages go with it; no page changes otherwise.";
   }
 
-  function openDeleteDialog() {
+  async function openDeleteDialog() {
     manageOpen = false;
     deleteError = null;
+    // The status streams in while a session is in progress, but the plan
+    // doesn't: read it again, so the dialog is true to where the session is.
+    if (inProgress) await invalidateAll();
     deleteDialog?.showModal();
   }
 
@@ -399,10 +404,7 @@
           <button type="button" class="btn" onclick={() => deleteDialog?.close()}>Close</button>
         </div>
       {:else}
-        <p>
-          Libby will remove this session's recording, transcript and recap for good. This can't be
-          undone.
-        </p>
+        <p>{deletionWarning(deletion?.unrecapped ?? null)}</p>
         {#if deletion?.rollback}
           <div class="rollback" role="note">
             <p>
@@ -517,9 +519,9 @@
         <div class={row.stopped ? "stopped" : waits ? "todo" : "now"}><span class="k" aria-hidden="true">{row.marker}</span>{row.text}</div>
       {:else}
         <div class="todo">
-          <span class="k">○</span>Recap and world updates{roomProgress.speakersConfirmed
+          <span class="k">○</span>{#if waits}{WAITING_STEPS.summarizing}{:else}Recap and world updates{roomProgress.speakersConfirmed
             ? ", after transcription"
-            : ", after Who's who"}
+            : ", after Who's who"}{/if}
         </div>
       {/if}
     </div>
@@ -595,7 +597,8 @@
     {/if}
     {#if progress.holdNotice}
       <p class="partial" class:waiting={isBillingWait(waitingFor)} role="status">
-        <strong>{isBillingWait(waitingFor) ? "Waiting" : "On hold"}.</strong>
+        <!-- A recording isn't waiting, only its recap. -->
+        {#if !isBillingWait(waitingFor)}<strong>On hold.</strong>{/if}
         {progress.holdNotice}
         {@render billingAction()}
       </p>

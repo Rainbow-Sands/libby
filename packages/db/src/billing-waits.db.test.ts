@@ -16,23 +16,26 @@ import { JOB_QUEUES } from "./jobs.ts";
 import { reconcilePendingJobs } from "./processing-runs.ts";
 import { getSessionDetail } from "./queries.ts";
 import { deleteSession, getSessionDeletionPlan } from "./session-deletion.ts";
-import { beginClosingSession, finishClosingSession } from "./recording.ts";
+import { beginClosingSession, finishClosingSession, markSegmentReady } from "./recording.ts";
 import {
   campaignBillingWaits,
   campaignMembers,
   processingRuns,
+  sessionArtifacts,
   sessionSegments,
   sessions,
   users,
 } from "./schema.ts";
 import { countOpenSessionProblems, listAiSettingsWaits, listSessionProblems } from "./index.ts";
 import {
+  artifactWrite,
   jobs,
   recordClip,
   run,
   segment,
   session,
   startRecording,
+  transcribeClip,
   type RecordingFixture,
 } from "./testing/fixtures.ts";
 
@@ -412,6 +415,9 @@ describe("a campaign's parked world chain", () => {
 const remains = async (made: RecordingFixture) =>
   (await db.select().from(sessions).where(eq(sessions.id, made.sessionId))).length;
 
+const unrecapped = async (made: RecordingFixture) =>
+  (await getSessionDeletionPlan(made.campaignId, made.sessionId)).unrecapped;
+
 describe("deleting a session that waits for billing", () => {
   async function parkedWithClip(): Promise<RecordingFixture> {
     const made = await recording();
@@ -463,6 +469,113 @@ describe("deleting a session that waits for billing", () => {
         );
       });
       expect(await remains(made)).toBe(1);
+    }
+  });
+
+  it("tells the dialog whether any of it is transcribed", async () => {
+    const made = await recording();
+    await recordClip(made, "clip-1");
+    await recordClip(made, "clip-2", 1);
+    await workClip(made, "clip-2");
+    await beginClosingSession(made.sessionId, made.runId);
+    await finishClosingSession(made.sessionId, made.runId);
+    expect(await unrecapped(made)).toEqual({ transcribed: false });
+    await transcribeClip(made.sessionId, "clip-1");
+    expect(await unrecapped(made)).toEqual({ transcribed: true });
+
+    const artifact = artifactWrite("transcript");
+    await db.insert(sessionArtifacts).values({
+      ...artifact,
+      sessionId: made.sessionId,
+      kind: "transcript",
+      isCurrent: true,
+    });
+    expect(await unrecapped(made)).toEqual({ transcribed: true });
+    await db.update(sessions).set({ recap: "They met." }).where(eq(sessions.id, made.sessionId));
+    expect(await unrecapped(made)).toBeNull();
+  });
+
+  it("is refused while the recording closes, or a clip is still being saved", async () => {
+    const made = await recording();
+    await recordClip(made, "clip-1");
+    await workClip(made, "clip-1");
+    await beginClosingSession(made.sessionId, made.runId);
+    await expect(deleteSession(made.campaignId, made.sessionId, DM, [])).rejects.toThrow("/stop");
+    await finishClosingSession(made.sessionId, made.runId);
+    await db.update(sessionSegments).set({ audioStatus: "recording" });
+    await expect(deleteSession(made.campaignId, made.sessionId, DM, [])).rejects.toThrow(
+      "still working",
+    );
+    expect(await remains(made)).toBe(1);
+  });
+
+  // Whichever comes first, a delete only ever takes a session whose recording
+  // had ended, and the end of the recording never fails.
+  it("racing the end of the recording, never takes a session still recording", async () => {
+    for (let round = 0; round < 10; round++) {
+      const made = await recording();
+      await recordClip(made, "clip-1");
+      await workClip(made, "clip-1");
+      const ended: string[] = [];
+      const end = (async () => {
+        await beginClosingSession(made.sessionId, made.runId);
+        await finishClosingSession(made.sessionId, made.runId);
+        ended.push("ended");
+      })();
+      const deletes = Array.from({ length: 4 }, async (_, index) => {
+        await new Promise((resolve) => setTimeout(resolve, index * 2));
+        return deleteSession(made.campaignId, made.sessionId, DM, []);
+      });
+      const results = await Promise.allSettled(deletes);
+      await expect(end).resolves.toBeUndefined();
+      for (const result of results) {
+        if (result.status === "rejected") {
+          expect(String(result.reason)).toMatch(/\/stop|busy with this session|can't find/);
+        }
+      }
+      const gone = results.filter((result) => result.status === "fulfilled").length;
+      expect(gone).toBeLessThanOrEqual(1);
+      expect(await remains(made)).toBe(1 - gone);
+    }
+  });
+
+  // The end of the recording holds the run and the session: a delete at that
+  // moment gives up, and one that read the session before it is refused.
+  it("at the moment the recording ends, gives up rather than wait", async () => {
+    const made = await recording();
+    await recordClip(made, "clip-1");
+    await workClip(made, "clip-1");
+    await beginClosingSession(made.sessionId, made.runId);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${made.runId} for update`);
+      await tx.execute(
+        sql`update sessions set status = 'transcribing' where id = ${made.sessionId}`,
+      );
+      await expect(deleteSession(made.campaignId, made.sessionId, DM, [])).rejects.toThrow(
+        "busy with this session",
+      );
+    });
+    expect(await remains(made)).toBe(1);
+  });
+
+  it("racing a late clip, either refuses the clip or keeps the session with it", async () => {
+    for (let round = 0; round < 10; round++) {
+      const made = await parkedWithClip();
+      await db
+        .update(sessionSegments)
+        .set({ audioStatus: "failed", transcriptionStatus: "failed" })
+        .where(eq(sessionSegments.sessionId, made.sessionId));
+      const [deleted, clip] = await Promise.allSettled([
+        deleteSession(made.campaignId, made.sessionId, DM, []),
+        markSegmentReady(made.sessionId, made.runId, "clip-1"),
+      ]);
+      expect(clip.status).toBe("fulfilled");
+      const saved = clip.status === "fulfilled" ? clip.value : null;
+      const gone = deleted.status === "fulfilled";
+      if (!gone) expect(String(deleted.reason)).toContain("busy with this session");
+      expect(await remains(made)).toBe(gone ? 0 : 1);
+      if (saved === "refused") expect(gone).toBe(true);
+      if (!gone) expect(saved).toBe("queued");
     }
   });
 

@@ -48,11 +48,13 @@ export interface RecordingNoticeInput {
   startedAt: Date;
   webUrl: string;
   // A line under the title: how many trial sessions the DM has left, or that
-  // the recap waits for their subscription.
+  // the recap waits for a subscription.
   note?: string | null;
+  // The session will wait for billing, so there is no live transcript.
+  waits?: boolean;
 }
 
-function buttons(sessionId: string, url: string, recording: boolean) {
+function buttons(sessionId: string, url: string, recording: boolean, waits = false) {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId(stopButtonId(sessionId))
@@ -61,7 +63,7 @@ function buttons(sessionId: string, url: string, recording: boolean) {
       .setDisabled(!recording),
     new ButtonBuilder()
       .setStyle(ButtonStyle.Link)
-      .setLabel(recording ? "Live transcript" : "Transcript")
+      .setLabel(recording ? (waits ? "Session page" : "Live transcript") : "Transcript")
       .setURL(url),
   );
 }
@@ -80,7 +82,7 @@ export function recordingNotice(input: RecordingNoticeInput) {
   const url = sessionPageUrl(input.webUrl, input.campaignId, input.sessionId);
   return {
     embeds: [embed.toJSON()],
-    components: [buttons(input.sessionId, url, true).toJSON()],
+    components: [buttons(input.sessionId, url, true, input.waits).toJSON()],
     // The notice names the person who started it without pinging them.
     allowedMentions: { parse: [] },
   };

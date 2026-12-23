@@ -37,6 +37,9 @@ export interface SessionDeletionFacts {
   // Its active run waits for the DM's billing with all its audio saved, which
   // may last for good, so nobody has to wait for it to finish.
   waitsForBilling: boolean;
+  // Whether any of the session is transcribed, and whether it has a recap.
+  transcribed: boolean;
+  hasRecap: boolean;
   // The campaign's world chain waits for billing too.
   worldWaitsForBilling: boolean;
   // The session's world update, if it has one.
@@ -66,6 +69,9 @@ export interface SessionDeletionFacts {
 export interface SessionDeletionPlan {
   // Why Libby can't delete the session right now, or null when it can.
   refusal: string | null;
+  // Set for a session waiting for billing that has no recap yet: whether
+  // any of it is transcribed, so the dialog says what deleting it really loses.
+  unrecapped: { transcribed: boolean } | null;
   // What deleting it takes out of the world, or null when it never reached it.
   rollback: {
     pagesCreated: number;
@@ -151,6 +157,8 @@ function deletionPlan(
   const refusal = sessionDeletionRefusal(facts, campaignId);
   return {
     refusal: refusal?.message ?? null,
+    unrecapped:
+      facts?.waitsForBilling && !facts.hasRecap ? { transcribed: facts.transcribed } : null,
     rollback:
       facts && inWorld(facts)
         ? {
@@ -178,6 +186,8 @@ async function readDeletionFacts(
     active_run_id: string | null;
     waits_for_billing: boolean;
     world_waits_for_billing: boolean;
+    transcribed: boolean;
+    has_recap: boolean;
     world_status: WorldUpdateStatus | null;
     pages_before: WorldPageBefore[] | null;
     revisions: number;
@@ -195,7 +205,8 @@ async function readDeletionFacts(
   }>(sql`
     with
       s as (
-        select id, campaign_id, status, active_run_id, started_at
+        select id, campaign_id, status, active_run_id, started_at,
+          (recap is not null or recap_sections is not null) as has_recap
         from sessions where id = ${sessionId}
         ${lock ? sql`for update` : sql``}
       ),
@@ -229,6 +240,14 @@ async function readDeletionFacts(
         select 1 from campaign_billing_waits wait
         where wait.campaign_id = s.campaign_id and wait.work = 'world'
       ) as world_waits_for_billing,
+      exists (
+        select 1 from session_artifacts a
+        where a.session_id = s.id and a.kind = 'transcript' and a.is_current
+      ) or exists (
+        select 1 from session_segments clip
+        where clip.session_id = s.id and clip.transcription_status = 'completed'
+      ) as transcribed,
+      s.has_recap,
       u.status as world_status,
       u.pages_before,
       (select count(*)::int from world_page_revisions r where r.session_id = s.id) as revisions,
@@ -291,6 +310,8 @@ async function readDeletionFacts(
     activeRunId: row.active_run_id,
     waitsForBilling: row.waits_for_billing,
     worldWaitsForBilling: row.world_waits_for_billing,
+    transcribed: row.transcribed,
+    hasRecap: row.has_recap,
     worldUpdate: row.world_status
       ? { status: row.world_status, pagesBefore: row.pages_before }
       : null,

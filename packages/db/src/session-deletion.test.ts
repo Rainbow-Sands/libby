@@ -10,6 +10,8 @@ function facts(overrides: Partial<SessionDeletionFacts> = {}): SessionDeletionFa
     activeRunId: null,
     waitsForBilling: false,
     worldWaitsForBilling: false,
+    transcribed: false,
+    hasRecap: false,
     worldUpdate: null,
     revisions: 0,
     pagesCreated: 0,

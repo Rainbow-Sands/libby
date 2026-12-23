@@ -65,7 +65,7 @@ records only, never Discord server permissions. Refusals are private.
 `/start` posts a public notice (`recording-notice.ts`): an embed naming the
 campaign, the voice channel and who started it when, with a Stop recording
 button (`customId` `stop-recording:<sessionId>`, routed in `discord.ts` to
-`commands/stop-button.ts`) and a Live transcript link. Its message id is saved on
+`commands/stop-button.ts`) and a Live transcript link ("Session page" when the session will wait for billing). Its message id is saved on
 the processing run, and `closeRecordingNotice` edits it to "Recording stopped
 after …" with the button disabled whenever recording stops: in `releaseVoice`
 for /stop, the button, an empty channel or a lost connection, and in recovery
@@ -131,10 +131,10 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
 - **Billing never refuses, stops or delays a recording.** `/start` reads it
   only once Libby is recording, time-limited and caught (`readStartNote` in
   `commands/dm-access.ts`), to add a line to the public notice: the recap
-  waits for the DM's subscription, with the link, or how many free sessions
+  waits for an active subscription, with the campaign page's link, or how many free sessions
   are left. The stopped notice and `/stop` say the same for a session that
-  waits (`readStoppedNote`). These messages are public, so they never say why
-  the DM's billing ended.
+  waits (`readStoppedNote`). These messages are public, so they never name
+  whose subscription is inactive, or say why.
 - Replies use `allowedMentions: { parse: [] }`, show typing while the model
   works, and are split under 2000 characters (at most four messages).
 

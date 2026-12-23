@@ -83,10 +83,9 @@ export async function handleAskMessage(message: Message): Promise<void> {
     // answers cost AI time the DM's subscription pays for.
     const dmState = await getCampaignDmState(campaign.id);
     if (!dmState.canRun) {
-      const dm = dmState.dm?.username ?? "its DM";
       await reply(
         message,
-        `My reference desk for **${campaign.name}** is closed until ${dm}'s subscription is active. I still record every session, and every page is on the shelf at ${WEB_URL}/campaigns/${campaign.id}.`,
+        `My reference desk for **${campaign.name}** is closed until this campaign has an active subscription. I still record every session, and every page is on the shelf at ${WEB_URL}/campaigns/${campaign.id}.`,
       );
       return;
     }

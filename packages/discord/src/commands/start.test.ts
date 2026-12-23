@@ -244,12 +244,12 @@ describe("/start", () => {
 
   // Billing never refuses a recording; it only adds a line about the recap.
   it.each([
-    ["subscription_ended", "renew", "Morgan can renew at <https://libby.example/account>."],
-    ["credit_ended", "renew", "Morgan can renew at <https://libby.example/account>."],
-    ["credit_ended", "subscribe", "Morgan can subscribe at <https://libby.example/run-a-game>."],
-    ["trial_used", "subscribe", "Morgan can subscribe at <https://libby.example/run-a-game>."],
-    ["not_subscribed", "subscribe", "Morgan can subscribe at <https://libby.example/run-a-game>."],
-  ])("records all the same with %s (%s), saying the recap waits", async (reason, action, how) => {
+    ["subscription_ended", "renew"],
+    ["credit_ended", "renew"],
+    ["credit_ended", "subscribe"],
+    ["trial_used", "subscribe"],
+    ["not_subscribed", "subscribe"],
+  ])("records all the same with %s (%s), saying the recap waits", async (reason, action) => {
     vi.stubEnv("WEB_URL", "https://libby.example/");
     db.getCampaignDmState.mockResolvedValue(
       dmState({
@@ -270,7 +270,13 @@ describe("/start", () => {
         embeds: [
           expect.objectContaining({
             title: "Libby is recording",
-            description: `The audio is safe with Libby. The recap will wait until Morgan's subscription is active. ${how}`,
+            description:
+              "Libby will record this session as usual. The recap will wait until this campaign has an active subscription. See <https://libby.example/campaigns/campaign-1>.",
+          }),
+        ],
+        components: [
+          expect.objectContaining({
+            components: [expect.anything(), expect.objectContaining({ label: "Session page" })],
           }),
         ],
       }),
@@ -336,7 +342,9 @@ describe("/start", () => {
       expect.objectContaining({
         embeds: [
           expect.objectContaining({
-            description: expect.stringMatching(/^This is the last session of Libby's free trial\./),
+            description: expect.stringMatching(
+              /^This is the last session of Libby's free trial\. Subscribe at .* to keep the recaps coming\.$/,
+            ),
           }),
         ],
       }),

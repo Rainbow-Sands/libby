@@ -151,7 +151,7 @@ export const start = {
 
     // Read only now that Libby is recording: billing never refuses or delays a
     // recording, it only adds a line about the recap.
-    const note = await readStartNote(campaignId);
+    const { note, waits } = await readStartNote(campaignId);
     const noticeId = await announce(
       interaction,
       recordingNotice({
@@ -163,6 +163,7 @@ export const start = {
         startedAt,
         webUrl: WEB_URL,
         note,
+        waits,
       }),
     );
     if (noticeId) {

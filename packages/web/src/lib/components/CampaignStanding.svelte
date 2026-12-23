@@ -7,7 +7,7 @@
 
 {#if standing.pausedFor}
   <section class="standing waiting" aria-label="Recaps waiting">
-    <h2>Libby is still recording; new recaps will wait</h2>
+    <h2>Libby still records, but new recaps will wait</h2>
     {#if standing.dmPausedFor}
       <p>
         {whyWaiting(standing.dmPausedFor, standing.trialLimit)}. Libby still records your sessions, takes

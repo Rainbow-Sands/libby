@@ -243,6 +243,8 @@ describe("with billing on", () => {
     expect(links).toContain("/campaigns/new");
     const offer = await runAGamePage();
     expect(offer.text).toContain("You have 2 free sessions left. Subscribe any time");
+    expect(offer.text).toContain("After your free sessions, Libby still records every session");
+    expect(offer.text).not.toContain("either way");
     expect(offer.buttons).toEqual(["Subscribe now"]);
     expect(text + offer.text).not.toMatch(/subscription has ended|Renew/);
     expect(await createCampaign()).toMatchObject({ kind: "redirect" });
@@ -279,6 +281,8 @@ describe("with billing on", () => {
     );
     expect(links).toEqual(["/account", "/campaigns/new"]);
     const offer = await runAGamePage("/run-a-game");
+    expect(offer.text).toContain("Libby records every session either way and keeps it safe.");
+    expect(offer.text).not.toContain("After your free sessions");
     expect(offer.text).toContain(
       "Your Libby credit has run out. Renew your subscription and Libby picks up right where you left off; everything she recorded is still on the shelf.",
     );
