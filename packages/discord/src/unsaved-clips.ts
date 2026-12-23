@@ -12,6 +12,7 @@ import {
   saveUnsavedClips,
   shuffled,
 } from "./clip-files.ts";
+import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { getActiveSessions, getUnfinishedShutdowns } from "./recording.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 
@@ -47,10 +48,12 @@ export function startUnsavedClipRetries({
   signal?.addEventListener("abort", () => clearTimeout(timer), { once: true });
 }
 
-// One pass over every closed session with files left on disk. Goes by the
+// One pass over every closed session with files left on disk, after deleting
+// those of deleted sessions. Goes by the
 // directories, not the servers the bot is in, so audio from a server it has
 // left is saved too. Never rejects.
 export async function retryUnsavedClips(root: string, signal?: AbortSignal): Promise<void> {
+  await clearDeletedSessions(root);
   await finishShutdowns();
   const pass = new RetryPass(signal);
   for (const { guildId, sessionId } of shuffled(await listSessionDirs(root))) {
@@ -103,7 +106,8 @@ async function retrySession(guildId: string, sessionId: string, pass: RetryPass)
 // Asks the database rather than going by this pass's clips, so a session
 // whose clips startup recovery saved, or whose start a restart cut short, is
 // started too. It waits until none of the session's clips is left on disk:
-// what remains of them is saved, or lost for good.
+// what remains of them is saved, or lost for good. One set aside in unusable/
+// can never be saved, so nothing waits for it.
 async function transcribeLateSessions(signal?: AbortSignal): Promise<void> {
   try {
     for (const { id, sessionDir } of await getSessionsMissingOnlyLateClips()) {

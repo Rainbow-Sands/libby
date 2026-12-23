@@ -9,6 +9,7 @@ import {
   FakeClipEncoder,
   FakeOpusDecoder,
   FakeVoiceConnection,
+  runUntilSettled,
   settle,
 } from "./testing/fake-voice.ts";
 
@@ -870,15 +871,13 @@ describe("a database that stays down after the stop", () => {
     await ending;
 
     // Still down at the next pass.
-    const pass = retryUnsavedClips(path.join(sessionDir, "none"));
-    await vi.advanceTimersByTimeAsync(15_000);
-    await pass;
+    await runUntilSettled(retryUnsavedClips(path.join(sessionDir, "none")));
     expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
     expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
 
     worker.beginSessionShutdown.mockResolvedValue(undefined);
     receiver.speak("alice", packet("still here"));
-    await retryUnsavedClips(path.join(sessionDir, "none"));
+    await runUntilSettled(retryUnsavedClips(path.join(sessionDir, "none")));
 
     expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith(SESSION, RUN);
     expect(getUnfinishedShutdown(GUILD)).toBeNull();

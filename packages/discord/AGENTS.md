@@ -298,4 +298,4 @@ the background saves or clears their clips (`saveUnsavedClips` with no run,
 which discards no clip, makes a clip left `recording` with no usable audio a
 gap, and deletes files too short to hold audio) and removes each directory once it is empty.
 It also deletes the directories of sessions listed as deleted
-(`getDeletedSessionIds`); one the database merely doesn't know is left alone.
+(`deleted-sessions.ts`), as does every pass of `unsaved-clips.ts`; one the database merely doesn't know is left alone.

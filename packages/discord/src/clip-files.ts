@@ -152,7 +152,10 @@ async function registerUnregisteredClips(
   const byRun = new Map<string, ClipSidecar[]>();
   for (const file of await listClips(sessionDir)) {
     const { name: segmentId, ext } = path.parse(file);
-    if (ext !== SIDECAR_EXTENSION || skip.has(segmentId)) continue;
+    if (ext !== SIDECAR_EXTENSION) continue;
+    // Also one that began since: its file is still too short, and would be
+    // taken for a clip without audio.
+    if (skip.has(segmentId) || busyClips.has(segmentId)) continue;
     // One clip's bad sidecar must not keep the others out. removeSavedClips
     // deals with it.
     const sidecar = await readSidecar(sessionDir, segmentId);

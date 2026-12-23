@@ -470,6 +470,22 @@ describe("clips the database never heard of", () => {
     expect(JSON.parse(readFileSync(sidecar, "utf8"))).toMatchObject({ userId: "user-1" });
   });
 
+  it("are left alone while this process still writes them, also those begun since", async () => {
+    const early = await writeUnregisteredClip("early", 10);
+    const later = await writeUnregisteredClip("later", 10);
+    busyClips.add("early");
+    // Begins once the pass is under way.
+    const pass = saveUnsavedClips("session-1", "run-1", sessionDir);
+    busyClips.add("later");
+    await pass;
+
+    for (const { clip, sidecar } of [early, later]) {
+      expect(existsSync(clip)).toBe(true);
+      expect(existsSync(sidecar)).toBe(true);
+    }
+    expect(worker.registerLateAudioSegments).not.toHaveBeenCalled();
+  });
+
   it("are registered one by one when Postgres rejects one of them, which is set aside", async () => {
     const good = await writeUnregisteredClip("good");
     const bad = await writeUnregisteredClip("bad");

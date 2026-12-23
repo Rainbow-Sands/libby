@@ -1,11 +1,10 @@
 import { getVoiceConnection } from "@discordjs/voice";
 import type { Client, Guild, VoiceBasedChannel } from "discord.js";
-import { readdir, rm } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   failProcessingRun,
   getClosedSessionDirs,
-  getDeletedSessionIds,
   getRecoverableSessionsForGuild,
   isDatabaseUnreachable,
   type RecoverableSession,
@@ -25,6 +24,7 @@ import { checkRecordingControl } from "./commands/recording-control.ts";
 import { beginRecovery, endRecovery, stopWasAsked } from "./pending-recovery.ts";
 import { postNotResumed } from "./recovery-notice.ts";
 import { busyClips, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
+import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 
@@ -322,24 +322,6 @@ async function listClosedSessionDirs(
   } catch (error) {
     console.error(`[recovery] could not list clips of closed sessions in ${guildId}:`, error);
     return [];
-  }
-}
-
-// Deletes what is left on disk of sessions someone deleted. Only a session
-// deleteSession listed counts: one merely missing from the database may mean
-// that this is the wrong or a new one. Goes by the directories, not the
-// servers the bot is in. Never rejects.
-async function clearDeletedSessions(root: string): Promise<void> {
-  for (const guildId of await readdir(root).catch(() => [])) {
-    try {
-      const names = await readdir(path.join(root, guildId)).catch(() => []);
-      for (const sessionId of await getDeletedSessionIds(names)) {
-        await rm(path.join(root, guildId, sessionId), { recursive: true, force: true });
-        console.log(`[recovery] removed the clips of deleted session ${sessionId}`);
-      }
-    } catch (error) {
-      console.error(`[recovery] could not clear deleted sessions of ${guildId}:`, error);
-    }
   }
 }
 
