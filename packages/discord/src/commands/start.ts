@@ -15,7 +15,8 @@ import {
   finishSessionShutdown,
   startRecordingSession,
 } from "@rainbot/worker";
-import { getActiveSession } from "../recording.ts";
+import { tryRecoveryNow } from "../pending-recovery.ts";
+import { getActiveSession, noteStartedHere } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
 import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, campaignAutocomplete } from "./autocomplete.ts";
 import { announce, privately } from "./replies.ts";
@@ -68,6 +69,9 @@ export const start = {
     // validation errors below stay private; success is announced publicly.
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
+    // A recording from before a restart may still be waiting to be resumed or
+    // closed: that comes first, and no later than now.
+    await tryRecoveryNow(guildId);
     if (getActiveSession(guildId) || (await hasOpenRecordingForGuild(guildId))) {
       await interaction.editReply(
         "A recording is already in progress. Use `/stop` to stop it first.",
@@ -118,6 +122,7 @@ export const start = {
     const sessionId = Date.now().toString();
     const sessionDir = path.join(recordingsDir(), guildId, sessionId);
 
+    noteStartedHere(sessionId);
     const startedAt = new Date();
     const runId = await startRecordingSession({
       id: sessionId,

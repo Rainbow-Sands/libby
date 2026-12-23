@@ -21,7 +21,8 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 }));
 
 const { stop } = await import("./stop.ts");
-const { beginRecovery, endRecovery, stopWasAsked } = await import("../pending-recovery.ts");
+const { beginRecovery, endRecovery, firstTryDone, keepTrying, noteClosed, stopWasAsked } =
+  await import("../pending-recovery.ts");
 
 type StopInteraction = Parameters<typeof stop.handler>[0];
 
@@ -389,17 +390,90 @@ describe("/stop", () => {
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
 
+  describe("when recovery gets to the earlier recording at once", () => {
+    // What its next try does, which /stop doesn't wait ten minutes for.
+    async function stopDuring(attempt: () => void) {
+      recording.getActiveSession.mockReturnValue(null);
+      beginRecovery(recoveringBot());
+      const recovered = keepTrying("guild-1", [600_000], async () => {
+        attempt();
+        return true;
+      });
+      firstTryDone("guild-1");
+      const interaction = fakeInteraction();
+      try {
+        await stop.handler(interaction as unknown as StopInteraction);
+        await recovered;
+      } finally {
+        endRecovery("guild-1");
+      }
+      return interaction;
+    }
+
+    it("says what became of it", async () => {
+      const interaction = await stopDuring(() =>
+        noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" }),
+      );
+      expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({
+        content:
+          "Libby has saved the previous recording. The recap will be posted here when it's ready.",
+      });
+    });
+
+    it("says only that they stopped when there were several", async () => {
+      const interaction = await stopDuring(() => {
+        noteClosed("guild-1", { sessionId: "session-8", outcome: "recap" });
+        noteClosed("guild-1", { sessionId: "session-9", outcome: "failed" });
+      });
+      expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({
+        content: "The previous recording has stopped.",
+      });
+    });
+
+    it("says so when there was none", async () => {
+      const interaction = await stopDuring(() => {});
+      expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
+        "No recording is currently in progress.",
+      );
+    });
+
+    it("refuses someone who may not stop it, once it is resumed", async () => {
+      const end = vi.fn(async () => "recap" as const);
+      db.getCampaignMeta.mockResolvedValue({
+        guildId: "guild-1",
+        name: "The Sunken Library",
+        dmId: "dm-1",
+        recordingControl: "dm",
+      });
+      const interaction = await stopDuring(() => activeSession(end));
+      expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
+        "Libby only lets the DM of **The Sunken Library** stop recording.",
+      );
+      expect(end).not.toHaveBeenCalled();
+    });
+
+    it("retries the shutdown when it was given up on", async () => {
+      const retry = vi.fn(async () => ({ outcome: "failed", sessionId: "session-9" }));
+      await stopDuring(() => recording.getUnfinishedShutdown.mockReturnValue(retry));
+      expect(retry).toHaveBeenCalledExactlyOnceWith(true);
+    });
+  });
+
   it("is remembered while recovery may still resume a recording", async () => {
     recording.getActiveSession.mockReturnValue(null);
     beginRecovery(recoveringBot());
+    const attempt = vi.fn(async () => false);
+    void keepTrying("guild-1", [600_000], attempt);
+    firstTryDone("guild-1");
     try {
       const interaction = fakeInteraction();
       await stop.handler(interaction as unknown as StopInteraction);
 
-      expect(interaction.reply).toHaveBeenCalledWith({
-        content: expect.stringMatching(/^Libby isn't recording right now\. She can't check yet/),
-        flags: MessageFlags.Ephemeral,
-      });
+      // At once, rather than in ten minutes.
+      expect(attempt).toHaveBeenCalledOnce();
+      expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^Libby isn't recording right now\. She can't check yet/),
+      );
       const mayStop = vi.fn(async () => true);
       await expect(stopWasAsked("guild-1", "s1", mayStop)).resolves.toBe(true);
       expect(mayStop).toHaveBeenCalledWith("player-1");

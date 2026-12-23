@@ -7,7 +7,7 @@ import {
   stoppedNotice,
 } from "../recording-notice.ts";
 import { readStopped } from "./dm-access.ts";
-import { requestStop } from "../pending-recovery.ts";
+import { requestStop, tryRecoveryNow } from "../pending-recovery.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 import { formatDuration, privately } from "./replies.ts";
 import { UNFINISHED_SHUTDOWN_REPLY, UNKNOWN_RECORDING_REPLY } from "./stop.ts";
@@ -25,7 +25,8 @@ export type StopButtonInteraction = Pick<
 // itself shows the table that the recording stopped.
 export async function stopButton(interaction: StopButtonInteraction): Promise<void> {
   const sessionId = parseStopButtonId(interaction.customId);
-  const session = interaction.guildId ? getActiveSession(interaction.guildId) : null;
+  let session = interaction.guildId ? getActiveSession(interaction.guildId) : null;
+  let deferred = false;
 
   // After a restart, recovery may still be about to resume this recording.
   if (
@@ -34,13 +35,20 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
     interaction.guildId &&
     requestStop(interaction.guildId, interaction.user.id, sessionId)
   ) {
-    await interaction.reply(privately(UNKNOWN_RECORDING_REPLY));
-    return;
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    deferred = true;
+    const tried = await tryRecoveryNow(interaction.guildId);
+    session = getActiveSession(interaction.guildId);
+    if (!session && tried && !tried.settled) {
+      await interaction.editReply(UNKNOWN_RECORDING_REPLY);
+      return;
+    }
   }
 
   // A second click, or a click on the notice of an earlier recording.
   if (!sessionId || !session || session.sessionId !== sessionId) {
-    await interaction.reply(privately(ALREADY_STOPPED_REPLY));
+    if (deferred) await interaction.editReply(ALREADY_STOPPED_REPLY);
+    else await interaction.reply(privately(ALREADY_STOPPED_REPLY));
     // While a shutdown is still finishing, it updates the notice itself.
     if (!interaction.guildId || !getUnfinishedShutdown(interaction.guildId)) {
       await repairNotice(interaction, sessionId);
@@ -49,7 +57,7 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   }
 
   // Ending finalizes clips, which can take longer than Discord's 3 seconds.
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  if (!deferred) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
   if (!control.allowed) {
     await interaction.editReply(control.reply);

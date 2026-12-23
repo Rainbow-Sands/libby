@@ -68,6 +68,7 @@ vi.mock("@rainbot/worker", () => ({
 vi.mock("@rainbot/db", () => ({
   SessionNotRecordingError: class extends Error {},
   isDataError: () => false,
+  isDatabaseUnreachable: (error: Error) => String(error.cause ?? error).includes("ECONNREFUSED"),
   getAudioSegmentsForRecovery: async () => {
     await reach();
     return [...database.rows.values()].map((row) => ({

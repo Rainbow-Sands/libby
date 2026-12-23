@@ -24,6 +24,8 @@ const worker = vi.hoisted(() => ({
   finishSessionShutdown: vi.fn(),
 }));
 const db = vi.hoisted(() => ({
+  failProcessingRun: vi.fn(),
+  isDatabaseUnreachable: (error: Error) => String(error.cause ?? error).includes("down"),
   getProcessingRun: vi.fn(),
   getStoppedSessionWait: vi.fn(async () => null),
   recordRecordingHeartbeat: vi.fn(),
@@ -1326,6 +1328,70 @@ describe("a database that stays down after the stop", () => {
     expect(voice.connections).toHaveLength(1);
     expect(connection.destroyCount).toBe(1);
     expect(worker.registerAudioSegment).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a session that can't be closed for an error of its own", () => {
+  // The passes of unsaved-clips.ts, five minutes apart.
+  async function passes(count: number) {
+    for (let pass = 0; pass < count; pass++) {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      await runUntilSettled(retryUnsavedClips(path.join(sessionDir, "none")));
+    }
+  }
+
+  async function failToEnd(error: Error) {
+    worker.finishSessionShutdown.mockRejectedValue(error);
+    const { session } = attach();
+    await expect(runUntilSettled(session.end())).rejects.toThrow("could not be closed");
+    return session;
+  }
+
+  it("is marked failed after three passes, so /start works again", async () => {
+    const session = await failToEnd(new Error("corrupt session"));
+    await passes(2);
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
+
+    await passes(1);
+
+    expect(db.failProcessingRun).toHaveBeenCalledExactlyOnceWith(
+      RUN,
+      "Session could not be closed: corrupt session",
+    );
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
+    // What /stop's own message follows.
+    await expect(session.closed).resolves.toBe("failed");
+    await expect(session.settled).resolves.toBeNull();
+    await vi.waitFor(() =>
+      expect(noticeNotes().at(-1)).toBe(
+        "Libby couldn't transcribe this session and is looking into it.",
+      ),
+    );
+  });
+
+  it("isn't for pressing /stop three times in a row", async () => {
+    await failToEnd(new Error("corrupt session"));
+    for (let i = 0; i < 3; i++) {
+      await expect(runUntilSettled(getUnfinishedShutdown(GUILD)!(true))).rejects.toThrow();
+    }
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  it("never is while the database can't be reached", async () => {
+    await failToEnd(new Error("database down"));
+    await passes(5);
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
+  });
+
+  it("stays to be closed when it can't be marked failed either", async () => {
+    await failToEnd(new Error("corrupt session"));
+    db.failProcessingRun.mockRejectedValueOnce(new Error("database down"));
+    await passes(3);
+    expect(getUnfinishedShutdown(GUILD)).not.toBeNull();
+    await passes(1);
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
   });
 });
 

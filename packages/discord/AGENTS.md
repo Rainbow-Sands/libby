@@ -263,17 +263,23 @@ closing so recovery finishes it instead of resuming it.
 On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. Recovery never throws: a session whose
-recovery fails is retried in the background with backoff (about 13 minutes),
-then its run is marked failed (`failProcessingRun`) so the next startup doesn't
+recovery fails is retried in the background every 30 seconds for about 13
+minutes, then its run is marked failed (`failProcessingRun`) so the next startup doesn't
 crash-loop on it; the other sessions and guilds recover meanwhile. A guild
 whose sessions can't be listed is listed again on the same schedule and then
 recovered as usual. When the database is still down after that, the session (or
-the guild's sessions from before the startup, never one this process records) is
+the guild's sessions from before the startup, never one `/start` began in this
+process: `noteStartedHere`) is
 registered with `addUnfinishedShutdown` and closed, not rejoined, once the
-database is back. Such a session is marked failed only after three passes failed
-on the session itself: an unreachable database (`isDatabaseUnreachable`) never
-counts. The registered function says what it did, and `/stop` words its reply by
+database is back. Such a session, and one whose own shutdown keeps
+failing, is marked failed only after three passes failed on the session itself
+(`shutdown-failures.ts`): an unreachable database (`isDatabaseUnreachable`)
+never counts. The registered function says what it did, and `/stop` words its reply by
 that.
+
+`/start`, `/stop` and the Stop button don't wait for the next try: they start it
+at once (`tryRecoveryNow`), wait up to 30 seconds for it, and answer by how it
+went. Such a try is an extra one and never brings giving up any nearer.
 
 Until a guild is recovered, `pending-recovery.ts` remembers, in memory, who
 asked Libby to stop (`/stop` or the Stop button) and whether someone removed her

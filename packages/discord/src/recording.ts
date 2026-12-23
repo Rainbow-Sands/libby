@@ -43,6 +43,17 @@ export function setActiveSession(guildId: string, session: RecordingSession | nu
   }
 }
 
+// The sessions /start began in this process, from before their row is written.
+const startedHere = new Set<string>();
+
+export function noteStartedHere(sessionId: string): void {
+  startedHere.add(sessionId);
+}
+
+export function wasStartedHere(sessionId: string): boolean {
+  return startedHere.has(sessionId);
+}
+
 // Sessions that left voice but are not closed in the database, by guild. Each
 // is called to save and close one, never to record: by /stop, and every few
 // minutes by unsaved-clips.ts. A session's own shutdown removes itself once it

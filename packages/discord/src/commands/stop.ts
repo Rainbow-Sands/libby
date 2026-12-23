@@ -5,7 +5,7 @@ import {
   type CommandInteraction,
 } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown, type ShutdownResult } from "../recording.ts";
-import { requestStop } from "../pending-recovery.ts";
+import { requestStop, tryRecoveryNow, type TriedRecovery } from "../pending-recovery.ts";
 import { announce, formatDuration, privately } from "./replies.ts";
 import {
   outcomeTold,
@@ -27,6 +27,22 @@ async function closedMessage(outcome: StopOutcome, sessionId: string): Promise<s
   return note
     ? `The previous recording has stopped. ${note}`
     : "The previous recording has stopped.";
+}
+
+// What /stop answers when recovery had the server's earlier recording in hand.
+async function tellRecovered(
+  interaction: CommandInteraction,
+  tried: TriedRecovery | null,
+): Promise<void> {
+  const [first, ...others] = tried?.closed ?? [];
+  if (tried && !tried.settled) await interaction.editReply(UNKNOWN_RECORDING_REPLY);
+  else if (!first) await interaction.editReply(NOTHING_RECORDING_REPLY);
+  // Several at once: no one of them stands for the others.
+  else
+    await announce(
+      interaction,
+      await closedMessage(others.length ? "unknown" : first.outcome, first.sessionId),
+    );
 }
 
 // A reply that can't be sent or edited (Discord is down, or the interaction's
@@ -56,20 +72,38 @@ export const stop = {
       return;
     }
 
-    const session = getActiveSession(interaction.guildId);
+    let session = getActiveSession(interaction.guildId);
+    // A session recovery still has to get to must not be resumed after this.
+    const recovering = !session && requestStop(interaction.guildId, interaction.user.id);
+    if (!session && !recovering && !getUnfinishedShutdown(interaction.guildId)) {
+      await interaction.reply(privately(NOTHING_RECORDING_REPLY));
+      return;
+    }
+
+    // Finalizing clips can take longer than Discord's 3-second window to reply.
+    // The deferred reply is private, so whatever is refused or fails stays
+    // private; what happened to the recording is told publicly.
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+    // With a shutdown to retry as well, that is what the answer is about.
+    if (recovering && getUnfinishedShutdown(interaction.guildId)) {
+      void tryRecoveryNow(interaction.guildId);
+    } else if (recovering) {
+      const tried = await tryRecoveryNow(interaction.guildId);
+      // Resumed all the same: the person asking may not stop it, which they
+      // are told below.
+      session = getActiveSession(interaction.guildId);
+      if (!session && !getUnfinishedShutdown(interaction.guildId)) {
+        await tryReply("say how recovery went", () => tellRecovered(interaction, tried));
+        return;
+      }
+    }
+
     if (!session) {
       // An earlier stop left voice but could not close the session; retry it.
       // Recording has already stopped, so this only saves what was recorded.
       const retry = getUnfinishedShutdown(interaction.guildId);
-      // A session recovery still has to get to must not be resumed after this.
-      const recovering = requestStop(interaction.guildId, interaction.user.id);
-      if (!retry) {
-        await interaction.reply(
-          privately(recovering ? UNKNOWN_RECORDING_REPLY : NOTHING_RECORDING_REPLY),
-        );
-        return;
-      }
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      if (!retry) return;
       const retrying = retry(true);
       // Handled below; the reply in between must not leave it unhandled.
       retrying.catch(() => undefined);
@@ -98,10 +132,6 @@ export const stop = {
       return;
     }
 
-    // Finalizing clips can take longer than Discord's 3-second window to reply.
-    // The deferred reply is private so a failure stays private; a successful
-    // stop is announced publicly.
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
     if (!control.allowed) {
       await interaction.editReply(control.reply);
