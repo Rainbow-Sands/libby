@@ -70,7 +70,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   was discarded or deleted gets nothing back. `takeOverClipsLeftBehind` frees
   runs that wait for clips of an earlier run, at worker startup and in
   `restartStuckRun`. `publishedGapSql` is the one rule for which clips are gaps
-  in the published transcript, for the session page and the failures page.
+  in the published transcript: the session page counts by it, and the failures
+  page lists a session by it. The numbers in a failures entry don't follow it:
+  `session-problems.ts` counts every lost or failed clip of the session
+  (`lost_clips`, `failed_clips`, `missing_seconds`), also of a voice that is
+  not part of the game.
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
   Who's who names, remembered voices, and re-aggregating with new names.
