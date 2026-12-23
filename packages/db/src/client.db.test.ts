@@ -1,7 +1,7 @@
 import net from "node:net";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { TimeLimitedDb } from "./client.ts";
+import { closeDb, db, limitQueries, TimeLimitedDb } from "./client.ts";
 import { isDatabaseUnreachable } from "./connection-errors.ts";
 
 // Stands between the client and Postgres, and can stop passing anything on
@@ -53,7 +53,7 @@ describe("TimeLimitedDb", () => {
     const proxy = await flakyProxy();
     process.env.DATABASE_URL = proxy.url;
     const limited = new TimeLimitedDb({ timeoutMs: 500, connections: 2 });
-    const ask = () => limited.run((db) => db.execute<{ one: number }>(sql`select 1 as one`));
+    const ask = () => limited.run((own) => own.execute<{ one: number }>(sql`select 1 as one`));
     try {
       expect([...(await ask())]).toEqual([{ one: 1 }]);
 
@@ -74,8 +74,8 @@ describe("TimeLimitedDb", () => {
       await expect.poll(proxy.open).toBeLessThanOrEqual(2);
 
       // Also in the middle of a transaction.
-      const transaction = limited.run((db) =>
-        db.transaction(async (tx) => {
+      const transaction = limited.run((own) =>
+        own.transaction(async (tx) => {
           await tx.execute(sql`select 1`);
           proxy.state.hanging = true;
           await tx.execute(sql`select 2`);
@@ -88,5 +88,90 @@ describe("TimeLimitedDb", () => {
       await limited.close();
       proxy.close();
     }
+  });
+});
+
+const one = () => db.execute<{ one: number }>(sql`select 1 as one`);
+
+describe("limitQueries", () => {
+  // The bot's limits, scaled down.
+  async function limited(act: (proxy: Awaited<ReturnType<typeof flakyProxy>>) => Promise<void>) {
+    await closeDb();
+    const proxy = await flakyProxy();
+    process.env.DATABASE_URL = proxy.url;
+    limitQueries({ querySeconds: 1, connectSeconds: 1, idleSeconds: 1 });
+    try {
+      await act(proxy);
+    } finally {
+      proxy.close();
+      await closeDb();
+    }
+  }
+
+  it("fails queries on connections gone silent as an outage, and works again after one limit", async () => {
+    await limited(async (proxy) => {
+      // Fills the pool, so many connections die at once.
+      await Promise.all(Array.from({ length: 10 }, () => db.execute(sql`select pg_sleep(0.2)`)));
+      expect(proxy.opened()).toBe(10);
+      proxy.state.hanging = true;
+
+      const transaction = db.transaction((tx) => tx.execute(sql`select 1`));
+      for (const answer of await Promise.allSettled([one(), transaction])) {
+        expect(answer.status === "rejected" && isDatabaseUnreachable(answer.reason)).toBe(true);
+      }
+
+      proxy.state.hanging = false;
+      const back = Date.now();
+      expect([...(await one())]).toEqual([{ one: 1 }]);
+      expect(Date.now() - back).toBeLessThan(500);
+    });
+  }, 15_000);
+
+  it("rolls back a transaction that waits too long for a lock, and leaves shorter waits alone", async () => {
+    await limited(async () => {
+      const lock = sql`select pg_advisory_xact_lock(42)`;
+      const holdLock = (seconds: number) => {
+        let locked!: () => void;
+        const held = new Promise<void>((resolve) => (locked = resolve));
+        const done = other.run((otherDb) =>
+          otherDb.transaction(async (tx) => {
+            await tx.execute(lock);
+            locked();
+            await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+          }),
+        );
+        return { held, done };
+      };
+      const other = new TimeLimitedDb({ timeoutMs: 10_000, connections: 1 });
+      const wait = () =>
+        db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(43)`);
+          await tx.execute(lock);
+        });
+      try {
+        const short = holdLock(0.5);
+        await short.held;
+        await wait();
+        await short.done;
+
+        const long = holdLock(2);
+        await long.held;
+        const error = await wait().catch((failure: unknown) => failure);
+        expect(isDatabaseUnreachable(error)).toBe(true);
+        // It let go of the lock it had.
+        const [free] = await db.execute<{ free: boolean }>(
+          sql`select pg_try_advisory_xact_lock(43) as free`,
+        );
+        expect(free!.free).toBe(true);
+        await long.done;
+      } finally {
+        await other.close();
+      }
+    });
+  }, 15_000);
+
+  it("refuses to be called once queries run, when it would limit nothing", async () => {
+    await one();
+    expect(() => limitQueries()).toThrow("before the first query");
   });
 });

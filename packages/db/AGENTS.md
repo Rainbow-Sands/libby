@@ -6,7 +6,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 ## Layout
 
 - `schema.ts` — table definitions; the single source of truth for the data model.
-- `client.ts` — the `db` instance.
+- `client.ts` — the `db` instance. `limitQueries` gives each query of the
+  process a time limit; only the bot calls it (see "Query limits").
 - `clock.ts` — `utcClockTimestamp`, the database's clock for timestamp columns.
 - `domain.ts` — shared literal values and types for persisted roles and states.
 - `campaigns.ts` — campaign/member mutations.
@@ -55,7 +56,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   one that is merely missing: the bot deletes audio on a refusal, so a wrong or
   new database must never look like one. Both run on a small pool of their own
   (`TimeLimitedDb` in `client.ts`), whose connections are closed when an
-  attempt takes over 10 seconds; the client has no such limit itself, so
+  attempt takes over 10 seconds; the bot's other queries may take 30, so
   hung clips would otherwise use up the connections heartbeats need.
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
@@ -482,6 +483,18 @@ This is deliberate: the web app imports `@rainbot/db` at build time, and reading
 the env var at module load would break `vite build` (where `DATABASE_URL` is
 absent). **Do not read `DATABASE_URL` at import time** or add top-level DB
 connections.
+
+## Query limits
+
+The bot calls `limitQueries()` before its first query: a query fails with
+`QUERY_TIMEOUT` after 30 seconds, waiting for a connection and for locks
+included, and `isDatabaseUnreachable` counts that as an outage, so recovery
+never marks a session failed for it. Everything the bot does with the database
+must therefore fit in 30 seconds per query and be safe to try again: a query
+that ran out of time may have committed. Unused connections are closed after
+30 seconds, since after a network failure each dead one would cost another
+query its limit. The worker, the web app and migrations have no limit, and
+pg-boss's own connections aren't covered.
 
 ## Session and run lock order
 

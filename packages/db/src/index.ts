@@ -233,7 +233,7 @@ export {
   type SessionRecap,
   type TableStats,
 } from "./session-notes.ts";
-export { isDataError } from "./client.ts";
+export { isDataError, limitQueries } from "./client.ts";
 export {
   beginClosingSession,
   createRecordingSession,

@@ -14,6 +14,8 @@ const UNREACHABLE_CODES = new Set([
   "ENOTFOUND",
   "EPIPE",
   "ETIMEDOUT",
+  // A query over the limit set by limitQueries.
+  "QUERY_TIMEOUT",
   "53300",
   "57P01",
   "57P02",

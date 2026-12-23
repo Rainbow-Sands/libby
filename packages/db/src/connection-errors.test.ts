@@ -5,10 +5,15 @@ import { isDatabaseUnreachable } from "./connection-errors.ts";
 const withCode = (code: string) => Object.assign(new Error(code), { code });
 
 describe("isDatabaseUnreachable", () => {
-  it.each(["CONNECTION_CLOSED", "ECONNRESET", "57P01", "08006"])("knows %s", (code) => {
-    expect(isDatabaseUnreachable(withCode(code))).toBe(true);
-    expect(isDatabaseUnreachable(new Error("Failed query", { cause: withCode(code) }))).toBe(true);
-  });
+  it.each(["CONNECTION_CLOSED", "ECONNRESET", "QUERY_TIMEOUT", "57P01", "08006"])(
+    "knows %s",
+    (code) => {
+      expect(isDatabaseUnreachable(withCode(code))).toBe(true);
+      expect(isDatabaseUnreachable(new Error("Failed query", { cause: withCode(code) }))).toBe(
+        true,
+      );
+    },
+  );
 
   it.each(["23503", "22P02", "40P01"])("leaves %s to the query", (code) => {
     expect(isDatabaseUnreachable(new Error("Failed query", { cause: withCode(code) }))).toBe(false);
