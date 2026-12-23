@@ -11,6 +11,7 @@ import {
   getDeletedSessionIds,
   getRecoverableSessionsForGuild,
   hasOpenRecordingForGuild,
+  isRecordingOpen,
   markSegmentAudioFailed,
   markSegmentDiscarded,
   markSegmentReady,
@@ -18,6 +19,7 @@ import {
   registerLateSegments,
   registerRecordingSegment,
   SessionNotRecordingError,
+  removeRecordedSegments,
 } from "./recording.ts";
 import {
   clipEnd,
@@ -29,8 +31,10 @@ import {
   session,
   startRecording,
   transcribeClip,
+  transcriptOf,
 } from "./testing/fixtures.ts";
 import {
+  completeSegmentTranscription,
   countFailedTranscriptions,
   failSegmentTranscription,
   getTranscriptGaps,
@@ -660,6 +664,18 @@ describe("closing a session", () => {
     ]);
   });
 
+  it("is open only while it records under that run, and asking leaves no sign of life", async () => {
+    const { sessionId, runId } = await startRecording();
+    const { runId: otherRunId } = await startRecording({ guildId: "guild-2" });
+    expect(await isRecordingOpen(sessionId, runId)).toBe(true);
+    expect((await session(sessionId)).lastHeartbeatAt).toBeNull();
+    expect(await isRecordingOpen(sessionId, otherRunId)).toBe(false);
+    expect(await isRecordingOpen("no-such-session", runId)).toBe(false);
+
+    await beginClosingSession(sessionId, runId);
+    expect(await isRecordingOpen(sessionId, runId)).toBe(false);
+  });
+
   it("only closes a session that is recording under that run", async () => {
     const recording = await startRecording();
     await beginClosingSession(recording.sessionId, crypto.randomUUID());
@@ -702,6 +718,78 @@ describe("recovery after a crash", () => {
   it("allows only one open recording per guild", async () => {
     await startRecording({ guildId: "guild-1" });
     await expect(startRecording({ guildId: "guild-1" })).rejects.toThrow();
+  });
+});
+
+describe("removing clips that should not have been recorded", () => {
+  it("discards them in every state, with their transcript and audio, and no others", async () => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    for (const id of ["kept", "queued", "heard"]) await recordClip(recording, id);
+    await transcribeClip(sessionId, "heard");
+    await registerRecordingSegment(sessionId, runId, clipRef("open"));
+
+    const keys = await removeRecordedSegments(sessionId, ["queued", "heard", "open"], "stranger");
+
+    expect(keys.toSorted()).toEqual(["audio/heard.ogg", "audio/open.ogg", "audio/queued.ogg"]);
+    for (const id of ["queued", "heard", "open"]) {
+      expect(await segment(sessionId, id)).toMatchObject({
+        audioStatus: "discarded",
+        transcriptionStatus: null,
+        transcriptionJobId: null,
+        transcript: null,
+        error: "stranger",
+      });
+    }
+    expect((await segment(sessionId, "kept"))!.audioStatus).toBe("ready");
+    expect((await orphans()).map(({ objectKey }) => objectKey).toSorted()).toEqual(keys.toSorted());
+    // An upload that was still running is refused.
+    expect(await markSegmentReady(sessionId, runId, "open")).toBe("refused");
+    // Tried again, it changes nothing.
+    await removeRecordedSegments(sessionId, ["queued", "heard", "open"], "stranger");
+    expect(await orphans()).toHaveLength(3);
+
+    await transcribeClip(sessionId, "kept");
+    await closeSession(sessionId, runId);
+    expect((await run(runId)).status).toBe("aggregating");
+  });
+
+  it("lets a transcript go on that waited for one", async () => {
+    const recording = await startRecording();
+    for (const id of ["kept", "stranger"]) await recordClip(recording, id);
+    await transcribeClip(recording.sessionId, "kept");
+    await closeSession(recording.sessionId, recording.runId);
+    expect((await run(recording.runId)).status).toBe("transcribing");
+    await removeRecordedSegments(recording.sessionId, ["stranger"], "stranger");
+    expect((await run(recording.runId)).status).toBe("aggregating");
+  });
+
+  it("wins against an upload or a transcription finishing at the same time", async () => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const recording = await startRecording();
+      const { sessionId, runId } = recording;
+      await recordClip(recording, "heard");
+      await recordClip(recording, "kept");
+      await transcribeClip(sessionId, "kept");
+      await registerRecordingSegment(sessionId, runId, clipRef("uploading"));
+      await closeSession(sessionId, runId);
+      const row = (await segment(sessionId, "heard"))!;
+      const results = await Promise.allSettled([
+        markSegmentReady(sessionId, runId, "uploading"),
+        completeSegmentTranscription(row.transcriptionJobId!, runId, sessionId, "heard", {
+          ...transcriptOf(clipRef("heard")),
+        }),
+        removeRecordedSegments(sessionId, ["heard", "uploading"], "stranger"),
+      ]);
+      expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
+      for (const id of ["heard", "uploading"]) {
+        expect(await segment(sessionId, id)).toMatchObject({
+          audioStatus: "discarded",
+          transcript: null,
+        });
+      }
+      expect((await run(runId)).status).toBe("aggregating");
+    }
   });
 });
 

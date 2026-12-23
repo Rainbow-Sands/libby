@@ -15,6 +15,7 @@ import {
   getRecordingStoppedAt,
   markSegmentDiscarded,
   markSegmentReady,
+  removeRecordedSegments,
   registerLateSegments,
 } from "./recording.ts";
 
@@ -938,6 +939,37 @@ describe("session and run lock order (Postgres)", () => {
     expect(outcomes(results)).toEqual(["ok", "ok"]);
     // The run failed first, so the clip is kept to transcribe later.
     expect(await late).toBe("saved");
+  });
+
+  it("removing several clips, a transcription completing and a clip being saved", async () => {
+    const { sessionId, runId } = await transcribing();
+    const go = gate();
+    const [clipLocked, runLocked] = [gate(), gate()];
+    // Completes clip-1: the clip, then the run.
+    const completing = db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select 1 from session_segments where session_id = ${sessionId} and segment_id = 'clip-1' for update`,
+      );
+      clipLocked.open();
+      await go.opened;
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for update`);
+    });
+    // Saves clip-0: the run, then the clip.
+    const saving = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for share`);
+      runLocked.open();
+      await go.opened;
+      await pause(300);
+      await tx.execute(
+        sql`select 1 from session_segments where session_id = ${sessionId} and segment_id = 'clip-0' for update`,
+      );
+    });
+    await Promise.all([clipLocked.opened, runLocked.opened]);
+    const removing = removeRecordedSegments(sessionId, ["clip-0", "clip-1"], "stranger");
+    await pause(300);
+    go.open();
+    const results = await Promise.allSettled([completing, saving, removing]);
+    expect(outcomes(results)).toEqual(["ok", "ok", "ok"]);
   });
 
   it("B: restartStuckRun and failRun", async () => {

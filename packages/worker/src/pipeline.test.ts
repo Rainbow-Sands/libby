@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   markSegmentReady: vi.fn(),
   markSegmentAudioFailed: vi.fn(),
   markSegmentDiscarded: vi.fn(),
+  removeRecordedSegments: vi.fn(),
   listOrphanedAudioObject: vi.fn(),
   retryWorldUpdate: vi.fn(),
 }));
@@ -27,7 +28,7 @@ vi.mock("@rainbot/storage", () => ({
   getAudioStorage: () => storage,
 }));
 
-const { CLIP_RETRY_DELAYS_MS, completeAudioSegment, requestWorldUpdateRetry } =
+const { CLIP_RETRY_DELAYS_MS, completeAudioSegment, removeAudioSegments, requestWorldUpdateRetry } =
   await import("./pipeline.ts");
 
 function failTimes(fn: ReturnType<typeof vi.fn>, times: number) {
@@ -168,6 +169,35 @@ describe("a clip still being recorded when an admin stopped its session", () => 
       "Nothing in this clip was said before its session was stopped",
     );
     expect(existsSync(clipPath)).toBe(false);
+  });
+});
+
+describe("a clip deleted while its upload is being retried", () => {
+  it("is not tried again, and is given up within about a second", async () => {
+    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+    const upload = completeAudioSegment("session-1", "run-1", clipPath, ref).catch(
+      () => "given up",
+    );
+    // Into the wait of 15 seconds.
+    await vi.advanceTimersByTimeAsync(16_000);
+    const tries = storage.uploadFile.mock.calls.length;
+    await rm(clipPath);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await Promise.race([upload, Promise.resolve("still trying")])).toBe("given up");
+    expect(storage.uploadFile).toHaveBeenCalledTimes(tries);
+  });
+});
+
+describe("removeAudioSegments", () => {
+  it("deletes the stored audio, or leaves it to the sweep", async () => {
+    db.removeRecordedSegments.mockResolvedValue(["audio/a.ogg"]);
+    await removeAudioSegments("session-1", ["a"], "a stranger");
+    expect(db.removeRecordedSegments).toHaveBeenCalledWith("session-1", ["a"], "a stranger");
+    expect(storage.deleteObjects).toHaveBeenCalledExactlyOnceWith(["audio/a.ogg"]);
+
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    storage.deleteObjects.mockRejectedValue(new Error("storage down"));
+    await expect(removeAudioSegments("session-1", ["a"], "a stranger")).resolves.toBeUndefined();
   });
 });
 
