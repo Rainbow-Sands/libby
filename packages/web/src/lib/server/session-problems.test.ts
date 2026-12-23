@@ -148,9 +148,15 @@ describe("toProblemView", () => {
     expect(names(2, false, null).reason).toBe(
       "Some voices were left out in Who's who after Libby wrote this recap, so it may still contain what those people said. She couldn't finish rewriting it.",
     );
-    // Only names changed, or it isn't known: the entry stays as it was.
-    expect(names(0, true, null)).not.toHaveProperty("label");
-    expect(names(0, true, null).reason).toMatch(/^The names in Who's who changed since/);
+    // Only names changed: the entry stays as it was. When it isn't known whether
+    // a voice was in the recap, the entry claims none, only what the world does.
+    expect(names(0, false, null)).not.toHaveProperty("label");
+    const old =
+      "The names in Who's who changed since Libby wrote this recap, and she couldn't finish rewriting it.";
+    expect(names(0, false, null).reason).toBe(old);
+    expect(names(0, true, null).reason).toBe(
+      `${old} Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.`,
+    );
   });
 
   it("says how long a stuck run has gone without progress and offers to restart it", () => {

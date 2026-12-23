@@ -271,6 +271,17 @@ describe("sessionProgressNote", () => {
     expect(sessionProgressNote("summarizing")).not.toMatch(/minutes/);
   });
 
+  it("promises no world changes once a later session is in the world", () => {
+    for (const status of ["closing", "transcribing", "summarizing"] as const) {
+      const note = "The session has ended. The recap appears here once Libby finishes it.";
+      expect(sessionProgressNote(status, true)).toBe(note);
+      expect(sessionState({ status, waitingFor: null, laterInWorld: true }).note).toBe(note);
+    }
+    for (const status of ["recording", "detecting", "done", "failed"] as const) {
+      expect(sessionProgressNote(status, true)).toBe(sessionProgressNote(status));
+    }
+  });
+
   it("tells an uploaded table recording that its voices come first", () => {
     expect(sessionProgressNote("detecting")).toMatch(/who is speaking/);
     expect(sessionProgressNote("detecting")).toMatch(/name the voices/);
@@ -720,6 +731,10 @@ describe("failedRegenerationNote", () => {
   it("says what Libby couldn't redo, that the old results stand, and how to regenerate", () => {
     expect(failedRegenerationNote("inference")).toBe(
       "Libby couldn't finish rewriting this session's recap and is looking into it. The recap, transcript and world changes here are the ones from before. You can regenerate it from the session menu.",
+    );
+    // The lines of a voice left out since are hidden from the transcript already.
+    expect(failedRegenerationNote("inference", true)).toBe(
+      "Libby couldn't finish rewriting this session's recap and is looking into it. The recap and world changes here are the ones from before. You can regenerate it from the session menu.",
     );
     expect(failedRegenerationNote("retranscription")).toMatch(
       /^Libby couldn't finish re-transcribing this session and is looking into it\./,

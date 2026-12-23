@@ -145,6 +145,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         recapLeftOut: 0,
         recordLeftOut: 0,
         recapRenamed: false,
+        notesWithheld: false,
+        laterInWorld: false,
       },
       world: null,
       recapLinks: [],

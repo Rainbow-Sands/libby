@@ -30,7 +30,7 @@ import {
 } from "./schema.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { transcriptSilentSql } from "./silent-transcript.ts";
-import { namesBehindSql, recapLeftOutSql } from "./speaker-naming.ts";
+import { namesBehindSql, notesHoldLeftOutSql, recapLeftOutSql } from "./speaker-naming.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
@@ -83,9 +83,9 @@ export interface SessionProblem {
   // The gaps in the published transcript, as the session page counts them
   // (publishedGapSql), and their seconds, for clips whose end is known.
   gaps: { lost: number; failed: number; seconds: number };
-  // For a "names" problem, how many voices were left out since the recap was
-  // written, and whether the world can still take the session once it is
-  // rewritten: it keeps out until then (notesHoldLeftOutSql).
+  // For a "names" problem, how many voices are known to have been left out
+  // since the recap was written, and whether the session is kept out of the
+  // world until it is rewritten (notesHoldLeftOutSql) and can still join then.
   leftOut: number;
   worldOpen: boolean;
   handledAt: Date | null;
@@ -228,7 +228,7 @@ function problemsQuery(options: { openOnly: boolean }) {
       clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
       -- With every voice left out a rewritten session has nothing for the world.
-      p.kind = 'names' and not ${laterSessionApplied} and not exists (
+      p.kind = 'names' and ${notesHoldLeftOutSql()} and not ${laterSessionApplied} and not exists (
         select 1 from ${worldUpdates}
         where ${worldUpdates.sessionId} = ${s.id} and ${worldUpdates.status} = 'done'
       ) and exists (

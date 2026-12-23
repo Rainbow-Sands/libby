@@ -129,6 +129,17 @@ function sinceLabel(at: Date, now: Date): string {
   return formatDuration((now.getTime() - at.getTime()) / 1000);
 }
 
+function namesReason(leftOut: number): string {
+  if (leftOut === 0) {
+    return "The names in Who's who changed since Libby wrote this recap, and she couldn't finish rewriting it.";
+  }
+  const [who, said] =
+    leftOut === 1
+      ? ["A voice was", "what that person said"]
+      : ["Some voices were", "what those people said"];
+  return `${who} left out in Who's who after Libby wrote this recap, so it may still contain ${said}. She couldn't finish rewriting it.`;
+}
+
 function problemReason(
   problem: SessionProblem,
   failure: SessionFailureReason | null,
@@ -163,21 +174,14 @@ function problemReason(
       }
       return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
     case "names":
-      if (problem.leftOut > 0) {
-        const [who, said] =
-          problem.leftOut === 1
-            ? ["A voice was", "what that person said"]
-            : ["Some voices were", "what those people said"];
-        return [
-          `${who} left out in Who's who after Libby wrote this recap, so it may still contain ${said}. She couldn't finish rewriting it.`,
-          failure?.reason,
-          problem.worldOpen &&
-            "Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.",
-        ]
-          .filter(Boolean)
-          .join(" ");
-      }
-      return `The names in Who's who changed since Libby wrote this recap, and she couldn't finish rewriting it.${failure ? ` ${failure.reason}` : ""}`;
+      return [
+        namesReason(problem.leftOut),
+        failure?.reason,
+        problem.worldOpen &&
+          "Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.",
+      ]
+        .filter(Boolean)
+        .join(" ");
   }
 }
 

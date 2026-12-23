@@ -107,6 +107,7 @@
       stalled,
       worldStalled,
       kept: data.kept,
+      laterInWorld: data.session.laterInWorld,
     }),
   );
   // Voices left out since the recap and the notes were written. With nothing
@@ -684,7 +685,7 @@
     {:else if data.failedRegeneration && sessionStatus === "done"}
       <p class="partial" role="status">
         <strong>Not regenerated.</strong>
-        {failedRegenerationNote(data.failedRegeneration.kind)}
+        {failedRegenerationNote(data.failedRegeneration.kind, data.session.notesWithheld)}
       </p>
     {:else if data.session.recapNamesBehind && !data.session.recapLeftOut && sessionStatus === "done"}
       <p class="partial" role="status">{RECAP_NAMES_BEHIND_NOTE}</p>

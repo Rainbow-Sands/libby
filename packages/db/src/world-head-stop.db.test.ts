@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { enqueueCampaignBackfill, enqueueWorldUpdate, startJobQueue } from "./jobs.ts";
+import { getSessionDetail } from "./queries.ts";
 import { listStuckWorldUpdates, markWorldHeadHandled } from "./session-problems.ts";
 import { restartStuckWorldUpdate } from "./stuck-runs.ts";
 import {
@@ -208,6 +209,7 @@ describe("a session finished after a later one is in the world", () => {
     const setStatus = (status: "failed" | "done") =>
       db.execute(sql`update sessions set status = ${status} where id = ${sessionId}`);
     expect(await getSessionWorldChanges(sessionId)).toMatchObject({ tooLate: false });
+    expect((await getSessionDetail(sessionId))!.laterInWorld).toBe(false);
     // It fails, the world goes on without it, and a retry then finishes it.
     await setStatus("failed");
     const { sessionId: later } = await unstartedSession(campaignId, 1);
@@ -221,5 +223,6 @@ describe("a session finished after a later one is in the world", () => {
       tooLate: true,
       hasNotes: ledger,
     });
+    expect((await getSessionDetail(sessionId))!.laterInWorld).toBe(true);
   });
 });

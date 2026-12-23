@@ -113,5 +113,5 @@ it("reads nothing a voice left out said, and says why the notes are missing", as
   // The line kept has the time it had, as citations count.
   expect(window).toContain("[0:00:05] x: The door opens.");
   expect(`${window}${found}${session}`).not.toMatch(/take the key|took the key/);
-  expect(session).toContain("written before a voice was left out");
+  expect(session).toContain("may hold what a voice said that is left out");
 });

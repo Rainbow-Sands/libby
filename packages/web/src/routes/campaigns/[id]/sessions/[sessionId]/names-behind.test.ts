@@ -111,8 +111,12 @@ describe("a voice left out since the recap was written", () => {
   });
 
   it("doesn't tell a site admin twice that the rewrite failed", () => {
-    const html = body({ recapLeftOut: 1 }, { failedRegeneration: { kind: "inference" } });
+    const html = body(
+      { recapLeftOut: 1, notesWithheld: true },
+      { failedRegeneration: { kind: "inference" } },
+    );
     expect(html).toContain(leftOutNote("recap", 1));
+    expect(html).toContain("The recap and world changes here are the ones from before.");
     expect(html).not.toContain("She couldn't finish rewriting it");
   });
 
@@ -122,4 +126,14 @@ describe("a voice left out since the recap was written", () => {
     expect(count(body({ recordLeftOut: 1 }, record), note)).toBe(1);
     expect(body({ recapLeftOut: 1 }, record)).not.toContain(note);
   });
+});
+
+it("promises only the recap of a session run again that the world has passed", () => {
+  const running = { status: "transcribing", recap: null, recapNamesBehind: false };
+  expect(body({ ...running, laterInWorld: true })).toContain(
+    "The recap appears here once Libby finishes it.",
+  );
+  expect(body({ ...running, laterInWorld: false })).toContain(
+    "The recap and world changes appear here once Libby finishes them.",
+  );
 });

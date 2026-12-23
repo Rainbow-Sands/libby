@@ -108,6 +108,20 @@ const leftOutSince = (session: SQL, naming: SQL) => sql<number>`(
     )
 )`;
 
+// Whether what was written with `naming` can't be told to be clean: the names
+// are others now, a voice is left out, and nobody kept which were then.
+const maybeLeftOutSince = (session: SQL, naming: SQL) => sql<boolean>`(
+  coalesce(${naming} <> ${sessionNamingSql(sql`${session}."id"`)}, false)
+  and exists (
+    select 1 from "session_speakers" "voice"
+    where "voice"."session_id" = ${session}."id" and "voice"."ignored"
+  )
+  and not exists (
+    select 1 from "session_namings" "then"
+    where "then"."session_id" = ${session}."id" and "then"."naming" = ${naming}
+  )
+)`;
+
 const SESSIONS = sql`"sessions"`;
 
 // The voices left out since the recap, or the notes, of the session in scope
@@ -137,10 +151,14 @@ export function recapRenamedSql(): SQL<boolean> {
 // Whether the recap or the notes of the session in scope as `alias` may hold
 // what a voice left out since said. Nothing but the session's own page reads
 // them then, until they are rewritten or the voice is brought back: not Ask
-// Libby, the world, nor the next session's recap.
+// Libby, the world, nor the next session's recap. Names from before
+// session_namings count when a voice is left out now; the page then says only
+// that the names are old (recapLeftOutSql counts nobody), since that is all
+// that is known.
 export function notesHoldLeftOutSql(alias = "sessions"): SQL<boolean> {
   const session = sql.identifier(alias);
   const scope = sql`${session}`;
-  return sql<boolean>`(${leftOutSince(scope, recapNaming(scope))} > 0
-    or ${leftOutSince(scope, ledgerNaming(scope))} > 0)`;
+  const holds = (naming: SQL) =>
+    sql`(${leftOutSince(scope, naming)} > 0 or ${maybeLeftOutSince(scope, naming)})`;
+  return sql<boolean>`(${holds(recapNaming(scope))} or ${holds(ledgerNaming(scope))})`;
 }

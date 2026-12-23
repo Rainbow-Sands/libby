@@ -113,7 +113,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   the next session's recap get none until they are rewritten or the voice is
   back, and the world passes over a session whose rewrite failed as it does
   over one without notes (`rejoinWorld` puts it back while no later session is
-  in). A naming from before the table counts as nobody left out. It never
+  in). For a naming from before the table the page claims nothing, but its
+  recap and notes are kept back too while any voice is left out. It never
   decides which lines are hidden: `getLeftOutClips` (`speakers.ts`) does, by
   each clip's own voice, and every reader of a transcript drops those lines
   with `withoutClips` (`transcript.ts`), whose `origin` keeps the times.

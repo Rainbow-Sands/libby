@@ -142,6 +142,8 @@ export function sessionState(input: {
   // What worldStallNotice may call safe; the campaign list, which shows its
   // own summary instead, leaves it out.
   kept?: KeptResults;
+  // A later session is in the world (SessionDetail.laterInWorld).
+  laterInWorld?: boolean;
 }): SessionState {
   const { status, waitingFor } = input;
   if (status === "failed") {
@@ -178,7 +180,12 @@ export function sessionState(input: {
       worldStallNotice: null,
     };
   }
-  if (step) return state("processing", step, null);
+  if (step) {
+    return {
+      ...state("processing", step, null),
+      note: sessionProgressNote(step, input.laterInWorld),
+    };
+  }
   if (status === "done" && input.worldStalled) {
     const kept = input.kept ?? { hasRecap: false, hasTranscript: false };
     return { ...state("done", status, null), worldStallNotice: worldStalledNote(kept) };
@@ -329,8 +336,13 @@ export function hasRecordedSession(sessions: readonly { status: SessionStatus }[
 
 // The line under a session's live banner: what happens next, true to where the
 // session really is. Only a recording session is still waiting for its end; an
-// uploaded or stopped session has ended and is being processed.
-export function sessionProgressNote(status: SessionStatus): string {
+// uploaded or stopped session has ended and is being processed. Once a later
+// session is in the world (`laterInWorld`), such as when a failed one is run
+// again, its world changes won't come, so the line promises only the recap.
+export function sessionProgressNote(status: SessionStatus, laterInWorld = false): string {
+  if (laterInWorld && ["closing", "transcribing", "summarizing"].includes(status)) {
+    return "The session has ended. The recap appears here once Libby finishes it.";
+  }
   switch (status) {
     case "recording":
       return "The recap and world changes appear here once the session ends.";
@@ -516,13 +528,14 @@ export function sessionWaitNotice(reason: SessionWaitReason, status: SessionStat
 
 // Shown to admins on a finished session whose newest regeneration failed. The
 // session keeps what it had, so the note says what still stands and that the
-// admin can regenerate it from the session menu.
-export function failedRegenerationNote(kind: ProcessingRunKind): string {
+// admin can regenerate it from the session menu. With a voice left out since
+// (`leftOut`), the transcript isn't as before: its lines are hidden.
+export function failedRegenerationNote(kind: ProcessingRunKind, leftOut = false): string {
   const what =
     kind === "retranscription"
       ? "Libby couldn't finish re-transcribing this session"
       : "Libby couldn't finish rewriting this session's recap";
-  return `${what} and is looking into it. The recap, transcript and world changes here are the ones from before. You can regenerate it from the session menu.`;
+  return `${what} and is looking into it. The ${leftOut ? "recap" : "recap, transcript"} and world changes here are the ones from before. You can regenerate it from the session menu.`;
 }
 
 // What a finished session says when the names in Who's who changed since its

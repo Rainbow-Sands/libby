@@ -132,6 +132,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     notesWithheld: false,
     nothingToRecap: false,
     transcriptHasLines: true,
+    laterInWorld: false,
     ...overrides,
   };
 }

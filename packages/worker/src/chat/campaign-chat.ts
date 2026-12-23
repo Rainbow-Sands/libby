@@ -278,7 +278,7 @@ export interface SessionViewMaterial {
 }
 
 const NOTES_WITHHELD =
-  "This session's recap and notes can't be used: they were written before a voice was left out in Who's who, and haven't been rewritten yet. Its transcript, without that voice, can be read.";
+  "This session's recap and notes can't be used: they may hold what a voice said that is left out in Who's who, and haven't been rewritten yet. Its transcript, without that voice, can be read.";
 
 export function buildViewSystem(
   view: string,

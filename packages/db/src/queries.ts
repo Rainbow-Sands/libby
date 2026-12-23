@@ -33,6 +33,7 @@ import {
   recapRenamedSql,
 } from "./speaker-naming.ts";
 import { stallSql, withStalls } from "./stuck-run-check.ts";
+import { laterSessionApplied } from "./world-chain-sql.ts";
 import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
 import type { TableMember } from "./transcript.ts";
 
@@ -379,6 +380,8 @@ export interface SessionDetail {
   nothingToRecap: boolean;
   // Its current transcript has lines, so a page may call it safe.
   transcriptHasLines: boolean;
+  // A later session is in the world, so one that isn't there yet can't join.
+  laterInWorld: boolean;
 }
 
 // A regeneration, re-transcription or failed-clip retry of a finished
@@ -542,6 +545,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         notesWithheld: notesHoldLeftOutSql(),
         nothingToRecap: nothingToRecapSql(),
         transcriptHasLines: transcriptHasLinesSql(),
+        laterInWorld: sql<boolean>`${laterSessionApplied}`,
         ...stallColumns(),
         ...worldStallColumns(),
         ...regenerationColumns,

@@ -133,10 +133,23 @@ describe("a recap and notes from before a voice was left out", () => {
     const { sessionId } = await finishedRoom();
     await failedRewrite(sessionId);
     await db.delete(sessionNamings);
-    expect(await leftOut(sessionId)).toEqual(NOBODY);
+    // Neither can Libby tell that they are clean, so nothing else reads them.
+    expect(await leftOut(sessionId)).toEqual({ ...NOBODY, notesWithheld: true });
     expect((await getSessionDetail(sessionId))!.recapNamesBehind).toBe(true);
     // The lines are hidden all the same.
     expect((await getLeftOutClips([sessionId])).get(sessionId)).toContain("turn-00002");
+  });
+
+  it("are used as before when the names aren't known but nobody is left out", async () => {
+    const { sessionId } = await finishedRoom();
+    await failedRewrite(sessionId, named("Mae"));
+    await db.delete(sessionNamings);
+    expect(await leftOut(sessionId)).toEqual(NOBODY);
+    expect((await getSessionDetail(sessionId))!.recapNamesBehind).toBe(true);
+    // Nor when they are the ones the recap has.
+    const same = await finishedRoom();
+    await db.delete(sessionNamings);
+    expect(await leftOut(same.sessionId)).toEqual(NOBODY);
   });
 
   it("are told apart when a run that went back publishes the recap it had", async () => {
@@ -316,10 +329,16 @@ describe("the failures page after such a rewrite failed", () => {
     expect((await listed())[0]).toEqual({ kind: "names", voices: 2, worldOpen: false });
   });
 
-  it("lists it as before when the names it had aren't known", async () => {
-    const { sessionId } = await finishedRoom();
+  it("claims no voice when the names it had aren't known, but what the world does", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
     await failedRewrite(sessionId);
     await db.delete(sessionNamings);
-    expect(await listed()).toMatchObject([{ kind: "names", voices: 0 }]);
+    expect(await listed()).toEqual([{ kind: "names", voices: 0, worldOpen: true }]);
+    expect(await nextWorldStep(campaignId)).toEqual({ kind: "skip", sessionId });
+    // With nobody left out the world takes it, old names and all.
+    await failedRewrite(sessionId, named("Mae"));
+    await db.delete(sessionNamings);
+    expect(await listed()).toEqual([{ kind: "names", voices: 0, worldOpen: false }]);
+    expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId });
   });
 });
