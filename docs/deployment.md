@@ -73,14 +73,59 @@ recordings for good. Libby removes a session's audio only when the session is
 deleted (and an uploaded per-player file once it is cut into clips, which hold
 all of its speech).
 
-Scratch files stay in each service's temporary directory and
-are deleted after upload, so no shared filesystem is needed. The web app and
-the bot need read access to the artifact bucket; the worker needs read and
-write.
+No filesystem is shared between services. The bot needs a lasting folder of its
+own (see [The recordings folder](#the-recordings-folder)); the worker only has
+scratch files in its temporary directory. The web app and the bot need read
+access to the artifact bucket; the worker needs read and write.
 
 A client sending a body slowly can hold a web connection open for up to
 `REQUEST_TIMEOUT`, on any route. Lower it if nobody uploads sessions, or put a
 reverse proxy with its own body timeouts in front of the web service.
+
+### The recordings folder
+
+The bot writes clips, and notes about its sessions, to `RECORDINGS_DIR`. **Keep
+that folder on a disk or volume that survives a restart, a deploy and a new
+container.** Losing it costs:
+
+- **Audio that isn't saved yet.** Until a clip is uploaded, its file there is
+  the only copy. That is every clip still being recorded and, while the
+  database or the storage is down, every clip since then.
+- **A stop.** When someone stops a recording while the database is down, only a
+  note in this folder says so. Without it, a bot that restarts before the
+  database is back can start recording that session again. Two rarer notes are
+  lost too: that a `/start` failed, so its session could be resumed after all,
+  and which clips of people who weren't in the session are still to be removed.
+
+`docker-compose.yml` keeps it in the `recordings` volume, which only the bot
+uses. The volume outlives `docker compose down`, but `docker compose down -v`
+deletes it, together with the database. Its full name starts with the Compose
+project's name, so under another project name the bot starts with an empty
+volume.
+
+With your own Compose file or without Docker, set `RECORDINGS_DIR` yourself.
+The default is in the temporary directory, which a new container starts without
+and many systems empty at a restart.
+
+To move the folder, use one of these two ways:
+
+- **Empty it first.** With the database and the storage up, end all recordings
+  and wait until no `clips` folder holds an `.ogg` file and there is no
+  `stopped.json`, then stop the bot and start it with the new folder. Files in
+  an `unusable` folder never go away, so don't wait for those.
+- **Copy it,** if clips can't be saved first. Stop the bot, copy the whole
+  folder, mount the copy at the same path as before, and leave `RECORDINGS_DIR`
+  as it was (unset if it was unset).
+
+**Never start the bot with a copy at another path.** The database knows each
+session's folder by its full path, so Libby takes the clips in the copy for
+lost: they stay unsaved without a word in the log, or are deleted once the copy
+is at the right path.
+
+If the old folder is inside a container, move it before an update, which removes
+that container. `docker cp` copies it out, also from a stopped container. Copy
+it into a folder that doesn't exist yet: otherwise everything ends up one level
+deeper, where the bot doesn't find it.
 
 ## Environment variables
 
@@ -139,7 +184,7 @@ All optional; blank uses the default.
 | Variable                           | Used by      | Default           | Description                                                                          |
 | ---------------------------------- | ------------ | ----------------- | ------------------------------------------------------------------------------------ |
 | `EMPTY_CHANNEL_GRACE_SECONDS`      | discord      | `120`             | Seconds the voice channel may stay empty before recording ends; `0` ends at once     |
-| `RECORDINGS_DIR`                   | discord      | `$TMPDIR/rainbot` | Where clips wait to be uploaded; Compose mounts the `recordings` volume here         |
+| `RECORDINGS_DIR`                   | discord      | `$TMPDIR/rainbot` | Where clips wait to be uploaded; must last (see [above](#the-recordings-folder))     |
 | `RECORDING_STALL_MINUTES`          | web          | `30`              | Minutes with no clip and no bot heartbeat before a recording shows as Stalled (≥ 15) |
 | `TRANSCRIPTION_CONCURRENCY`        | worker       | `4`               | Clips transcribed at once                                                            |
 | `PROCESSING_CONCURRENCY`           | worker       | `2`               | Sessions processed at once by one worker                                             |
