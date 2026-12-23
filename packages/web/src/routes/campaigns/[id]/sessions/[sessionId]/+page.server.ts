@@ -122,6 +122,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         stalled: false,
         worldStalled: false,
         regeneration: null,
+        recapNamesBehind: false,
       },
       world: null,
       recapLinks: [],

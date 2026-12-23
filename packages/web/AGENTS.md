@@ -232,6 +232,10 @@ for workspace-wide conventions.
   upload: each detected voice with its talk time, samples (served from the
   artifact bucket by `speakers/[segmentId]`, only for sample clips) and a
   quote; any member names it as a member, a guest, or not part of the game.
+  Only a changed name writes the session again. When that failed for good,
+  the session page says the recap may still use the earlier names
+  (`RECAP_NAMES_BEHIND_NOTE`), except to a site admin already told that a
+  regeneration failed.
   The session page shows a room upload's steps from `getRoomProgress`,
   streamed as the `progress` event of `transcript/events`.
 - `src/hooks.server.ts` — session cookie verification + theme injection.
@@ -374,6 +378,9 @@ turn). `sessionState` gives it the phase `waiting`, labelled "Waiting" and not
 "On hold": nothing is wrong, so it takes none of the amber. The words are in
 `sessionWaitNotice`, neutral about who reads them, and `billingWaitLink` adds
 the way to end the wait: subscribe or renew for the DM, sponsor for a player.
+The world says it too (`world-empty.ts`): an empty one names the session whose
+recap or world update waits, and one with pages gets a note above them
+(`worldHoldNote`, from `getWorldProgress`' `billingHold`), each with that link.
 
 ## World wiki
 

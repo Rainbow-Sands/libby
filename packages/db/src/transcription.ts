@@ -17,6 +17,7 @@ import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import type { AiWaitReason } from "./domain.ts";
 import {
+  LATE_CLIP_MESSAGE,
   evaluateTranscriptionBarrier,
   summarizeTranscriptGaps,
   waitingSegmentJobId,
@@ -36,6 +37,7 @@ import {
 } from "./schema.ts";
 import { applySpeakerAssignments, type SpeakerAssignment } from "./speaker-turns.ts";
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
+import type { SessionArtifactRef } from "./artifacts.ts";
 import type { AudioSegmentRef } from "./recording.ts";
 
 export interface SegmentForTranscription extends AudioSegmentRef {
@@ -230,9 +232,85 @@ export async function waitSegmentTranscription(
   });
 }
 
+// Kept on a run none of whose clips could be transcribed.
+const NO_CLIP_MESSAGE = "No clip could be transcribed";
+
+// Gives a run that only puts a transcript together again every saved clip of
+// its session. Nothing transcribes for it, so a clip without a transcription
+// is a gap, unless the published transcript has its line
+// (getPublishedLinesToKeep). A job left from an earlier run then matches
+// nothing. The caller holds the run.
+export async function takeOverClips(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  runId: string,
+): Promise<void> {
+  const completed = sql`${sessionSegments.transcriptionStatus} is not distinct from 'completed'`;
+  await tx
+    .update(sessionSegments)
+    .set({
+      transcriptionRunId: runId,
+      transcriptionStatus: sql`case when ${completed} then 'completed' else 'failed' end`,
+      transcriptionJobId: sql`case when ${completed} then ${sessionSegments.transcriptionJobId} end`,
+      error: sql`case when not ${completed} then coalesce(${sessionSegments.error}, ${NEVER_TRANSCRIBED_MESSAGE}) end`,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.audioStatus, "ready")));
+}
+
+const NEVER_TRANSCRIBED_MESSAGE = "An earlier transcription stopped before this clip";
+
+// Frees a run waiting for clips that nothing transcribes: clips of an earlier
+// run, which a run started for new names used to leave there. It takes them
+// over once none of its own is still on its way. Says whether it did: such a
+// run may go on with only published lines.
+export async function takeOverClipsLeftBehind(
+  tx: DatabaseTransaction,
+  runId: string,
+): Promise<boolean> {
+  await tx
+    .select({ id: processingRuns.id })
+    .from(processingRuns)
+    .where(eq(processingRuns.id, runId))
+    .for("update");
+  const [run] = await tx
+    .select({ sessionId: processingRuns.sessionId })
+    .from(processingRuns)
+    .innerJoin(sessions, eq(sessions.activeRunId, processingRuns.id))
+    .where(
+      and(
+        eq(processingRuns.id, runId),
+        eq(processingRuns.status, "transcribing"),
+        eq(processingRuns.kind, "retranscription"),
+        sql`exists (
+          select 1 from ${sessionArtifacts} where ${sessionArtifacts.sessionId} = ${sessions.id}
+            and ${sessionArtifacts.kind} = 'transcript' and ${sessionArtifacts.isCurrent}
+        )`,
+        sql`exists (
+          select 1 from ${sessionSegments} where ${sessionSegments.sessionId} = ${sessions.id}
+            and ${sessionSegments.audioStatus} = 'ready'
+            and ${sessionSegments.transcriptionRunId} is distinct from ${processingRuns.id}
+        )`,
+        sql`not exists (
+          select 1 from ${sessionSegments} where ${sessionSegments.sessionId} = ${sessions.id}
+            and (${sessionSegments.audioStatus} = 'recording'
+              or (${sessionSegments.audioStatus} = 'ready'
+                and ${sessionSegments.transcriptionRunId} = ${processingRuns.id}
+                and ${sessionSegments.transcriptionStatus} in ('pending', 'processing')))
+        )`,
+      ),
+    );
+  if (!run) return false;
+  await takeOverClips(tx, run.sessionId, runId);
+  return true;
+}
+
+// With `hasPublishedLines` a run without a single transcribed clip goes on
+// too: the published transcript still has lines to put together.
 export async function advanceTranscriptionBarrier(
   tx: DatabaseTransaction,
   runId: string,
+  { hasPublishedLines = false }: { hasPublishedLines?: boolean } = {},
 ): Promise<boolean> {
   const [run] = await tx
     .select({ sessionId: processingRuns.sessionId, status: processingRuns.status })
@@ -251,8 +329,8 @@ export async function advanceTranscriptionBarrier(
     .where(eq(sessionSegments.sessionId, run.sessionId));
 
   const barrier = evaluateTranscriptionBarrier(runId, segments);
-  if (barrier === "failed") {
-    await failRun(tx, runId, "No clip could be transcribed");
+  if (barrier === "failed" && !hasPublishedLines) {
+    await failRun(tx, runId, NO_CLIP_MESSAGE);
     return false;
   }
   if (barrier === "waiting") return false;
@@ -319,6 +397,73 @@ export async function getSpeakerAssignments(sessionId: string): Promise<SpeakerA
 export async function claimAggregationIfReady(runId: string): Promise<boolean> {
   await startJobQueue();
   return db.transaction((tx) => advanceTranscriptionBarrier(tx, runId));
+}
+
+export interface PublishedLinesToKeep {
+  artifact: SessionArtifactRef;
+  segmentIds: string[];
+}
+
+// The clips this run has no transcription of, and the published transcript,
+// which may still have their lines: a later re-transcription lost them. Null
+// when there are none, or nothing is published.
+export async function getPublishedLinesToKeep(runId: string): Promise<PublishedLinesToKeep | null> {
+  const rows = await db
+    .select({ segmentId: sessionSegments.segmentId, artifact: sessionArtifacts })
+    .from(sessionSegments)
+    .innerJoin(
+      sessionArtifacts,
+      and(
+        eq(sessionArtifacts.sessionId, sessionSegments.sessionId),
+        eq(sessionArtifacts.kind, "transcript"),
+        eq(sessionArtifacts.isCurrent, true),
+      ),
+    )
+    .where(
+      and(
+        eq(sessionSegments.transcriptionRunId, runId),
+        eq(sessionSegments.audioStatus, "ready"),
+        eq(sessionSegments.transcriptionStatus, "failed"),
+      ),
+    );
+  if (!rows[0]) return null;
+  const { id, kind, bucket, objectKey, contentType, formatVersion, byteSize, sha256 } =
+    rows[0].artifact;
+  return {
+    artifact: { id, kind, bucket, objectKey, contentType, formatVersion, byteSize, sha256 },
+    segmentIds: rows.map((row) => row.segmentId),
+  };
+}
+
+// Gives clips their published lines back as their transcription, under the
+// voice the clip has, so names go on as on any other. Only a clip the run
+// gave up on takes one: a transcription of its own wins, also one that heard
+// nothing.
+export async function keepPublishedLines(runId: string, lines: TranscriptSegment[]): Promise<void> {
+  for (let start = 0; start < lines.length; start += 500) {
+    const now = new Date();
+    await db
+      .update(sessionSegments)
+      .set({
+        transcript: sql`jsonb_strip_nulls(jsonb_build_object('username', ${sessionSegments.username}))
+          || (line.value - 'username') || jsonb_build_object('userId', ${sessionSegments.userId})`,
+        transcriptionStatus: "completed",
+        transcribedAt: now,
+        error: null,
+        updatedAt: now,
+      })
+      .from(
+        sql`jsonb_array_elements(${JSON.stringify(lines.slice(start, start + 500))}::text::jsonb) as line(value)`,
+      )
+      .where(
+        and(
+          eq(sessionSegments.transcriptionRunId, runId),
+          sql`${sessionSegments.segmentId} = line.value->>'segmentId'`,
+          eq(sessionSegments.audioStatus, "ready"),
+          eq(sessionSegments.transcriptionStatus, "failed"),
+        ),
+      );
+  }
 }
 
 // A run's transcribed clips in order, with a room recording's confirmed
@@ -397,32 +542,43 @@ export async function getTranscriptGaps(
   return speakers.length > 0 ? applySpeakerAssignments(gaps, speakers) : gaps;
 }
 
+// Whether the clip in scope is a gap in the published transcript in scope as
+// session_artifacts: its audio was lost, or it was given up on in the run that
+// made that transcript or before it was made. A later run that puts it
+// together again takes its gaps over, and may fail. Clips only a later
+// re-transcription lost still have their lines, and a voice that is not part
+// of the game leaves no gap.
+export function publishedGapSql(): SQL<boolean> {
+  const seg = sessionSegments;
+  const a = sessionArtifacts;
+  return sql<boolean>`((${seg.audioStatus} = 'failed'
+      or (${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'failed'
+        and ${a.id} is not null
+        and (${seg.transcriptionRunId} = ${a.generatedByRunId}
+          or ${seg.transcribedAt} <= ${a.createdAt}
+          or ${seg.error} = ${LATE_CLIP_MESSAGE})))
+    and not exists (
+      select 1 from ${sessionSpeakers}
+      where ${sessionSpeakers.sessionId} = ${seg.sessionId}
+        and ${sessionSpeakers.label} = ${seg.userId} and ${sessionSpeakers.ignored}
+    ))`;
+}
+
 // How much of a session's audio is missing from its transcript, for the
 // session page.
 export async function getTranscriptGapSummary(sessionId: string): Promise<TranscriptGapSummary> {
   const rows = await db
     .select({ recordedAt: sessionSegments.recordedAt, endedAt: sessionSegments.endedAt })
     .from(sessionSegments)
-    .where(
+    .leftJoin(
+      sessionArtifacts,
       and(
-        eq(sessionSegments.sessionId, sessionId),
-        or(
-          eq(sessionSegments.audioStatus, "failed"),
-          // Whisper failures of the run whose transcript is current, the
-          // same clips that transcript lists as gaps.
-          and(
-            eq(sessionSegments.audioStatus, "ready"),
-            eq(sessionSegments.transcriptionStatus, "failed"),
-            sql`${sessionSegments.transcriptionRunId} = (
-              select ${sessionArtifacts.generatedByRunId} from ${sessionArtifacts}
-              where ${sessionArtifacts.sessionId} = ${sessionId}
-                and ${sessionArtifacts.kind} = 'transcript'
-                and ${sessionArtifacts.isCurrent}
-            )`,
-          ),
-        ),
+        eq(sessionArtifacts.sessionId, sessionSegments.sessionId),
+        eq(sessionArtifacts.kind, "transcript"),
+        eq(sessionArtifacts.isCurrent, true),
       ),
-    );
+    )
+    .where(and(eq(sessionSegments.sessionId, sessionId), publishedGapSql()));
   return summarizeTranscriptGaps(rows);
 }
 
@@ -654,6 +810,63 @@ export async function canFinishWithGaps(sessionId: string): Promise<boolean> {
 // the new run so the transcription barrier and aggregation see the whole
 // session.
 export async function startFailedTranscriptionRetry(sessionId: string): Promise<string> {
+  const runId = await startClipRetry(sessionId, false);
+  if (!runId) throw new Error(`Session ${sessionId} has no failed transcriptions`);
+  return runId;
+}
+
+// How long after its last clip was saved late a session may still be started
+// by itself, so nothing starts long after the players moved on.
+const LATE_CLIPS_START_DAYS = 7;
+
+// Whether the session in scope as sessions failed only because its clips had
+// not reached storage, and they have now: its one run, the recording's, found
+// no clip to transcribe, and every clip with audio came in late. A clip whose
+// transcription failed needs an admin to look first. Any other run, whoever
+// started it and however it ended, rules the session out, so Libby starts at
+// most one by herself.
+function onlyMissedLateClips(): SQL {
+  const seg = sessionSegments;
+  const run = processingRuns;
+  return sql`(${sessions.status} = 'failed' and ${sessions.activeRunId} is null
+    and exists (
+      select 1 from ${run} where ${run.sessionId} = ${sessions.id}
+        and ${run.kind} = 'recording' and ${run.status} = 'failed'
+        and ${run.error} = ${NO_CLIP_MESSAGE}
+    )
+    and (select count(*) from ${run} where ${run.sessionId} = ${sessions.id}) = 1
+    and exists (
+      select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
+        and ${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE}
+        and ${seg.transcribedAt} > now() - make_interval(days => ${LATE_CLIPS_START_DAYS})
+    )
+    and not exists (
+      select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
+        and (${seg.audioStatus} = 'recording'
+          or (${seg.audioStatus} = 'ready' and ${seg.error} is distinct from ${LATE_CLIP_MESSAGE}))
+    ))`;
+}
+
+// Sessions startLateClipTranscription would start, with their clip
+// directories: the recorder checks first that no clip is left to save there.
+export async function getSessionsMissingOnlyLateClips(): Promise<
+  { id: string; sessionDir: string }[]
+> {
+  return db
+    .select({ id: sessions.id, sessionDir: sessions.sessionDir })
+    .from(sessions)
+    .where(onlyMissedLateClips());
+}
+
+// Starts the run "Transcribe N failed clips" starts, without an admin, for a
+// session onlyMissedLateClips holds for. Decided under the session's lock, so
+// it starts once whatever else starts a run at the same moment. Returns null
+// when the session no longer qualifies.
+export async function startLateClipTranscription(sessionId: string): Promise<string | null> {
+  return startClipRetry(sessionId, true);
+}
+
+async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promise<string | null> {
   await startJobQueue();
   const runId = randomUUID();
   return db.transaction(async (tx) => {
@@ -662,6 +875,14 @@ export async function startFailedTranscriptionRetry(sessionId: string): Promise<
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .for("update");
+    if (lateClipsOnly) {
+      // Read in a statement of its own, so it sees what the lock waited for.
+      const [eligible] = await tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(and(eq(sessions.id, sessionId), onlyMissedLateClips()));
+      if (!eligible) return null;
+    }
     if (!session) throw new Error(`Session ${sessionId} was not found`);
     if (session.activeRunId) throw new Error(`Session ${sessionId} is already being processed`);
 

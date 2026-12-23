@@ -7,10 +7,11 @@ import { rm } from "node:fs/promises";
 import path from "path";
 import { randomUUID } from "node:crypto";
 import {
+  addUnfinishedShutdown,
   getActiveSession,
-  getUnfinishedShutdown,
   setActiveSession,
-  setUnfinishedShutdown,
+  removeUnfinishedShutdown,
+  type ShutdownResult,
 } from "./recording.ts";
 import { createSessionEnder } from "./session-end.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
@@ -36,6 +37,7 @@ import { isRefusedByDiscord, postUntilSent } from "./post-retry.ts";
 import { trackUnseenClips } from "./unseen-clips.ts";
 import { trackSessionCompany } from "./session-company.ts";
 import {
+  busyClips,
   hasMeaningfulAudio,
   listSpeakers,
   removeClip,
@@ -324,9 +326,6 @@ export function attachRecordingSession(
   // Open receive streams of speakers whose clip failed, whose next packet
   // starts a new one.
   const awaitingPacket = new Map<string, AudioReceiveStream>();
-  // Segments whose clip is still being recorded, encoded or uploaded, and
-  // the uploads in progress.
-  const pendingSegments = new Set<string>();
   const uploads = new Set<Promise<unknown>>();
   const registrations = new Set<Promise<Registration>>();
   // Tells clips still waiting to be registered that recording has stopped.
@@ -384,8 +383,9 @@ export function attachRecordingSession(
       // The connection may already be gone (that is why some sessions end).
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
       setActiveSession(guildId, null);
-      // Until the session is closed, /stop joins (or retries) this shutdown.
-      setUnfinishedShutdown(guildId, { sessionId, retry: endSession });
+      // Until the session is closed, /stop and unsaved-clips.ts join (or retry)
+      // this shutdown.
+      addUnfinishedShutdown(guildId, finishEnding);
       // Recording has stopped, whatever happens to the rest of the shutdown.
       void closeRecordingNotice(client, runId, Date.now() - startedAt.getTime());
     },
@@ -393,7 +393,7 @@ export function attachRecordingSession(
       await Promise.allSettled([...uploads].map((upload) => upload.then(saved)));
     },
     saveLeftoverClips: async (limit) => {
-      const skip = new Set([...pendingSegments, ...removed]);
+      const skip = new Set([...busyClips, ...removed]);
       await saveUnsavedClips(sessionId, runId, sessionDir, { skip, limit });
     },
     finishShutdown: async () => {
@@ -406,7 +406,7 @@ export function attachRecordingSession(
   });
 
   let ended = false;
-  // A failed shutdown stays registered (see releaseVoice), so it can be retried.
+  // A failed shutdown stays registered (see releaseVoice), so it is retried.
   const endSession = async (): Promise<void> => {
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
@@ -420,8 +420,12 @@ export function attachRecordingSession(
     await ender.end();
     if (ended) return;
     ended = true;
-    if (getUnfinishedShutdown(guildId)?.retry === endSession) setUnfinishedShutdown(guildId, null);
+    removeUnfinishedShutdown(guildId, finishEnding);
     console.log(`[session] ended — ${guildId}:${sessionId}`);
+  };
+  const finishEnding = async (): Promise<ShutdownResult> => {
+    await endSession();
+    return { did: "closed", sessionId };
   };
 
   // For a process shutdown (a deploy or container restart): save the clips in
@@ -581,6 +585,10 @@ export function attachRecordingSession(
     encoder: ClipEncoder,
     stream: AudioReceiveStream,
   ) => {
+    // Every clip comes through here. In the same tick as its files appear, and
+    // before a clip it was split from can finish, so nothing ever takes it for
+    // one that was left behind.
+    busyClips.add(segmentId);
     const stoppedTalking = unseen.add(segmentId, userId);
     segmentCounter++;
     // Resolve a readable label for the transcript. Use the account username so it
@@ -637,7 +645,7 @@ export function attachRecordingSession(
           endedAt,
         }).finally(() => {
           uploads.delete(upload);
-          pendingSegments.delete(segmentId);
+          busyClips.delete(segmentId);
         });
         uploads.add(upload);
         await upload;
@@ -655,8 +663,7 @@ export function attachRecordingSession(
     );
     listening.set(userId, activation);
     activeActivations.add(activation);
-    pendingSegments.add(segmentId);
-    void activation.completed.finally(() => pendingSegments.delete(segmentId));
+    void activation.completed.finally(() => busyClips.delete(segmentId));
     // During a pause, leave it to their next "start", so the new clip is dated
     // by when they speak.
     let splitTimer: ReturnType<typeof setTimeout>;

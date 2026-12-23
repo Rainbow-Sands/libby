@@ -14,7 +14,7 @@ import {
 import { loginHref } from "$lib/login";
 import { getBotInviteUrl } from "$lib/server/discord";
 import { describeSessionFailure, failureNeedsRetryableClips } from "$lib/server/session-failure";
-import { emptyWorldNote } from "$lib/server/world-empty";
+import { emptyWorldNote, worldBillingLink } from "$lib/server/world-empty";
 import { hasRecordedSession } from "$lib/sessions";
 import { campaignStanding } from "$lib/server/campaign-standing";
 import type { PageServerLoad } from "./$types";
@@ -82,6 +82,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
   const recorded = hasRecordedSession(campaign.sessions);
 
+  const viewer = { userId: locals.user.id, isMember: access.isMember };
+  const standing = dmState && campaignStanding(dmState, viewer);
+
   // An empty world says why, as the world index does (emptyWorldNote).
   const empty =
     world.length === 0
@@ -94,6 +97,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
             progress,
             numbers: new Map(worldSessions.map((session) => [session.id, session.number])),
             isAdmin: access.isAdmin,
+            billingLink: await worldBillingLink(progress, campaign.id, viewer, standing),
           });
         })()
       : null;
@@ -102,8 +106,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     campaign,
     failures,
     canIngest: access.isMember,
-    standing:
-      dmState && campaignStanding(dmState, { userId: locals.user.id, isMember: access.isMember }),
+    standing,
     canManage,
     // The DM's get-started steps, until the campaign is linked and recorded.
     botInviteUrl: canManage && (!campaign.linked || !recorded) ? getBotInviteUrl() : null,

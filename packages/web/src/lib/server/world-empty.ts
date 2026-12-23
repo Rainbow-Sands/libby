@@ -1,4 +1,11 @@
-import type { SessionWaitReason, WorldHeadStop, WorldProgress } from "@rainbot/db";
+import {
+  getCampaignDmState,
+  type SessionWaitReason,
+  type WorldHeadStop,
+  type WorldProgress,
+} from "@rainbot/db";
+import { billingWaitLink, type BillingWaitLink, type CampaignStanding } from "$lib/billing";
+import { campaignStanding } from "$lib/server/campaign-standing";
 
 // A piece of the world index's empty-state text: words, a link to a session,
 // or a link to another page (the admin failures page).
@@ -12,6 +19,69 @@ export interface EmptyWorldNote {
   lines: EmptyWorldPart[][];
   // For site admins only: how to try a failed world update again.
   adminLine: EmptyWorldPart[] | null;
+}
+
+// Whether anything the world waits for needs a subscription, so its note ends
+// with where to get one.
+export function worldWaitsForBilling(progress: WorldProgress): boolean {
+  return (
+    progress.billingHold !== null ||
+    progress.unfinishedWaitsForBilling ||
+    progress.writing?.waitingFor === "billing" ||
+    progress.writing?.blockedBy?.waitsForBilling === true
+  );
+}
+
+// Where this viewer can end the wait, as on the session page. The page still
+// opens when billing can't be read: the note then has no link.
+export async function worldBillingLink(
+  progress: WorldProgress,
+  campaignId: string,
+  viewer: { userId: string; isMember: boolean },
+  standing?: CampaignStanding | null,
+): Promise<BillingWaitLink | null> {
+  if (!worldWaitsForBilling(progress)) return null;
+  if (standing) return billingWaitLink(standing, campaignId);
+  try {
+    const state = await getCampaignDmState(campaignId);
+    return billingWaitLink(campaignStanding(state, viewer), campaignId);
+  } catch (cause) {
+    console.error(`Could not read billing for campaign ${campaignId}:`, cause);
+    return null;
+  }
+}
+
+// Above the pages of a world that has some, while a session can't join it
+// until a subscription is active. Null when none waits for that.
+export function worldHoldNote(input: {
+  progress: WorldProgress;
+  numbers: ReadonlyMap<string, number>;
+  billingLink: BillingWaitLink | null;
+}): EmptyWorldNote | null {
+  const hold = input.progress.billingHold;
+  if (!hold) return null;
+  const session = {
+    sessionId: hold.sessionId,
+    label: `Session ${input.numbers.get(hold.sessionId) ?? "?"}`,
+  };
+  const inOrder = hold.laterSessions
+    ? " The sessions after it wait their turn, because she writes the world in order."
+    : "";
+  return {
+    lines: [
+      [
+        "Libby will add ",
+        session,
+        ` to the world once a subscription is active for this campaign.${inOrder}`,
+        ...linkParts(input.billingLink),
+      ],
+    ],
+    adminLine: null,
+  };
+}
+
+function linkParts(link: BillingWaitLink | null): EmptyWorldPart[] {
+  return link ? [" ", link] : [];
 }
 
 const FILLS_IN = "The world fills in as sessions are recapped.";
@@ -33,8 +103,11 @@ export function emptyWorldNote(input: {
   // Each session's number, by id (listWorldSessions).
   numbers: ReadonlyMap<string, number>;
   isAdmin: boolean;
+  // Ends each line about waiting for a subscription (worldBillingLink).
+  billingLink: BillingWaitLink | null;
 }): EmptyWorldNote {
   const { progress, numbers, isAdmin } = input;
+  const link = linkParts(input.billingLink);
   const session = (sessionId: string, tab?: "world"): EmptyWorldPart => ({
     sessionId,
     label: `Session ${numbers.get(sessionId) ?? "?"}`,
@@ -48,11 +121,17 @@ export function emptyWorldNote(input: {
       writing.stopped
         ? stoppedLine(session(writing.sessionId), writing.stopped)
         : writing.blockedBy
-          ? blockedLine(session(writing.sessionId), writing.sessionId, writing.blockedBy, session)
+          ? blockedLine(
+              session(writing.sessionId),
+              writing.sessionId,
+              writing.blockedBy,
+              session,
+              link,
+            )
           : writing.stalled
             ? stalledLine(session(writing.sessionId))
             : writing.waitingFor
-              ? heldLine(session(writing.sessionId), writing.waitingFor)
+              ? heldLine(session(writing.sessionId), writing.waitingFor, link)
               : ["Libby is writing the first pages from ", session(writing.sessionId), " now."],
     );
   }
@@ -76,7 +155,14 @@ export function emptyWorldNote(input: {
     const unfinished = progress.unfinishedSessionId;
     lines.push(
       unfinished
-        ? [`${FILLS_IN} Its first pages appear once `, session(unfinished), " is recapped."]
+        ? progress.unfinishedWaitsForBilling
+          ? [
+              `${FILLS_IN} Its first pages appear once `,
+              session(unfinished),
+              " is recapped, and that recap waits until a subscription is active for this campaign.",
+              ...link,
+            ]
+          : [`${FILLS_IN} Its first pages appear once `, session(unfinished), " is recapped."]
         : [
             `${FILLS_IN} Its first pages appear after the ${numbers.size ? "next" : "first"} session finishes.`,
           ],
@@ -121,10 +207,25 @@ function blockedLine(
   firstId: string,
   blockedBy: NonNullable<NonNullable<WorldProgress["writing"]>["blockedBy"]>,
   session: (sessionId: string) => EmptyWorldPart,
+  link: EmptyWorldPart[],
 ): EmptyWorldPart[] {
   const lead = ["Libby will write the first pages from ", first];
   if (blockedBy.sessionId !== firstId) {
-    return [...lead, " once ", session(blockedBy.sessionId), " is recapped."];
+    const once = [...lead, " once ", session(blockedBy.sessionId)];
+    return blockedBy.waitsForBilling
+      ? [
+          ...once,
+          " is recapped. That recap waits until a subscription is active for this campaign.",
+          ...link,
+        ]
+      : [...once, " is recapped."];
+  }
+  if (blockedBy.waitsForBilling) {
+    return [
+      ...lead,
+      " once she has rewritten its recap. That waits until a subscription is active for this campaign.",
+      ...link,
+    ];
   }
   return blockedBy.reason === "active-run"
     ? [...lead, " once she finishes its recap."]
@@ -171,7 +272,11 @@ function stoppedLine(session: EmptyWorldPart, stop: WorldHeadStop): EmptyWorldPa
 
 // The first session is held until the AI settings are fixed or its provider
 // answers; Libby carries on by herself either way (see sessionWaitNotice).
-function heldLine(session: EmptyWorldPart, reason: SessionWaitReason): EmptyWorldPart[] {
+function heldLine(
+  session: EmptyWorldPart,
+  reason: SessionWaitReason,
+  link: EmptyWorldPart[],
+): EmptyWorldPart[] {
   const lead = ["Libby can't write the first pages from ", session, " yet"];
   switch (reason) {
     case "billing":
@@ -179,6 +284,7 @@ function heldLine(session: EmptyWorldPart, reason: SessionWaitReason): EmptyWorl
         "Libby will write the first pages from ",
         session,
         " once a subscription is active for this campaign.",
+        ...link,
       ];
     case "billing_queued":
       return ["Libby will write the first pages from ", session, " soon. It's in line."];

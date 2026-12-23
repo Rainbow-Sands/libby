@@ -152,7 +152,10 @@ async function registerUnregisteredClips(
   const byRun = new Map<string, ClipSidecar[]>();
   for (const file of await listClips(sessionDir)) {
     const { name: segmentId, ext } = path.parse(file);
-    if (ext !== SIDECAR_EXTENSION || skip.has(segmentId)) continue;
+    if (ext !== SIDECAR_EXTENSION) continue;
+    // Also one that began since: its file is still too short, and would be
+    // taken for a clip without audio.
+    if (skip.has(segmentId) || busyClips.has(segmentId)) continue;
     // One clip's bad sidecar must not keep the others out. removeSavedClips
     // deals with it.
     const sidecar = await readSidecar(sessionDir, segmentId);
@@ -248,20 +251,64 @@ export async function removeClip(sessionDir: string, segmentId: string): Promise
 }
 
 export interface SaveClipsOptions {
-  // Clips another part of the recorder is still finalizing.
+  // Clips another part of the recorder is still finalizing (busyClips).
   skip?: ReadonlySet<string>;
   // How long to wait for the uploads, by default a limit of its own. After
   // that they carry on in the background, every clip still getting its try:
   // one left `recording` with nobody uploading it would hold the transcript
   // until the next restart.
   limit?: SaveLimit;
+  // The pass over closed sessions' clips this call is part of.
+  pass?: RetryPass;
+}
+
+// A pass that tries many clips once each and comes back later for the rest.
+// It is over once several tries in a row failed (storage or the database is
+// down, and every further try would fail too), or when the bot shuts down.
+export class RetryPass {
+  static readonly FAILURES_IN_A_ROW = 5;
+  #failures = 0;
+  readonly #stop: AbortSignal | undefined;
+
+  constructor(stop?: AbortSignal) {
+    this.#stop = stop;
+  }
+
+  get over(): boolean {
+    return this.#failures >= RetryPass.FAILURES_IN_A_ROW || this.#stop?.aborted === true;
+  }
+
+  succeeded(): void {
+    if (!this.over) this.#failures = 0;
+  }
+
+  failed(): void {
+    this.#failures++;
+  }
+
+  // Storage hangs: waiting for it again at every session would take hours.
+  giveUp(): void {
+    this.#failures = RetryPass.FAILURES_IN_A_ROW;
+  }
+}
+
+// In a new order each time, so a few clips that can never be saved don't end
+// every pass before the others had their turn.
+export function shuffled<T>(items: readonly T[]): T[] {
+  return items
+    .map((item) => ({ item, order: Math.random() }))
+    .toSorted((a, b) => a.order - b.order)
+    .map(({ item }) => item);
 }
 
 const UPLOADS_AT_ONCE = 4;
 
-// Clips saveUnsavedClips is uploading or is about to, including any it stopped
-// waiting for, so a second call never uploads the same clip.
-const uploading = new Set<string>();
+// Clips (by segment id) this process is recording, encoding or uploading, in
+// any session, including uploads nobody waits for any more. Callers of
+// saveUnsavedClips pass it as skip, so none is read half-written. The clips
+// saveUnsavedClips uploads or is about to join it, so a second call never
+// uploads the same clip.
+export const busyClips = new Set<string>();
 
 // Saves every clip of the run that is not stored yet: one interrupted by a
 // crash, one whose upload failed, or one left `recording` because the database
@@ -279,27 +326,28 @@ export async function saveUnsavedClips(
   sessionId: string,
   runId: string | null,
   sessionDir: string,
-  { skip, limit }: SaveClipsOptions = {},
+  { skip, limit, pass }: SaveClipsOptions = {},
 ): Promise<number> {
   // Taken before the database is read: a clip whose upload finishes meanwhile
   // would still be listed as `recording` with its file gone, and be discarded.
-  const busy = new Set([...(skip ?? []), ...uploading]);
+  const busy = new Set([...(skip ?? []), ...busyClips]);
   await registerUnregisteredClips(sessionId, runId, sessionDir, busy);
   const segments = await getAudioSegmentsForRecovery(sessionId);
-  const queue: { segment: (typeof segments)[number]; runId: string; audioFile: string }[] = [];
+  type QueuedClip = { segment: (typeof segments)[number]; runId: string; audioFile: string };
+  let queue: QueuedClip[] = [];
   // Clips without audio first: the session must not close before they are
   // settled, and that needs no storage.
   for (const segment of segments) {
     const segmentRunId = segment.runId;
     if (segmentRunId === null || (runId !== null && segmentRunId !== runId)) continue;
     if (segment.audioStatus === "ready") continue;
-    if (busy.has(segment.segmentId) || uploading.has(segment.segmentId)) continue;
+    if (busy.has(segment.segmentId) || busyClips.has(segment.segmentId)) continue;
 
     const extension = path.extname(segment.audioObjectKey) || ".ogg";
     const audioFile = `clips/${segment.segmentId}${extension}`;
     const audioPath = path.join(sessionDir, audioFile);
     if (hasMeaningfulAudio(audioPath)) {
-      uploading.add(segment.segmentId);
+      busyClips.add(segment.segmentId);
       queue.push({ segment, runId: segmentRunId, audioFile });
       continue;
     }
@@ -334,31 +382,48 @@ export async function saveUnsavedClips(
   // completeAudioSegment has its own retries, so once one clip still fails,
   // storage is down: the clips after it get a single attempt each, and keep
   // their files for the next try.
-  let storageDown = false;
+  let storageDown = pass !== undefined;
+  if (pass) {
+    // First the clips still `recording`: they hold up their session's transcript.
+    const { recording = [], rest = [] } = Object.groupBy(shuffled(queue), ({ segment }) =>
+      segment.audioStatus === "recording" ? "recording" : "rest",
+    );
+    queue = [...recording, ...rest];
+  }
   const waiting = limit ?? createSaveLimit();
   const uploadQueued = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const { segment, runId: segmentRunId, audioFile } = next;
+      if (pass?.over) {
+        busyClips.delete(segment.segmentId);
+        continue;
+      }
       try {
         await completeAudioSegment(
           sessionId,
           segmentRunId,
           path.join(sessionDir, audioFile),
           { ...segment, audioFile },
-          storageDown ? { retryDelaysMs: [] } : {},
+          {
+            ...(storageDown ? { retryDelaysMs: [] } : {}),
+            ...(segment.audioStatus === "failed" ? { alreadyFailed: true } : {}),
+          },
         );
         waiting.saved();
+        pass?.succeeded();
       } catch (error) {
         // Keep going: a clip that still can't be saved keeps its local file.
         storageDown = true;
+        pass?.failed();
         console.error(`[session] could not save segment ${segment.segmentId}:`, error);
       } finally {
-        uploading.delete(segment.segmentId);
+        busyClips.delete(segment.segmentId);
       }
     }
   };
   const uploads = Array.from({ length: Math.min(UPLOADS_AT_ONCE, queue.length) }, uploadQueued);
   await unlessAborted(Promise.all(uploads), waiting.signal);
+  if (waiting.signal.aborted) pass?.giveUp();
   if (!limit) waiting.stop();
   return segments.length;
 }

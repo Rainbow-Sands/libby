@@ -194,6 +194,16 @@ describe("the admin failures queries on a large install", () => {
         audio_object_key, recorded_at, audio_status, transcription_status)
       select 's' || i, 'clip', ${runId(sql`i`)}, 'u', 'u', 'audio/' || i, '2026-01-01T20:00:00.000Z', 'ready', 'completed'
       from generate_series(1, ${SESSIONS}) i`);
+    // One session in fifty is a room recording with named voices, whose
+    // names are compared with its recap's.
+    await db.execute(sql`update sessions set source = 'room' where id like '%13' or id like '%57'`);
+    await db.execute(sql`
+      insert into session_speakers (session_id, label, position, talk_seconds, turns, samples, guest_name)
+      select id, 'speaker:' || n, n, 60, '[]', '[]', 'Guest ' || n
+      from sessions cross join generate_series(1, 5) n where source = 'room'`);
+    await db.execute(sql`
+      update processing_runs set transcript_naming = 'earlier', recap_naming = 'earlier'
+      where session_id in (select id from sessions where source = 'room')`);
     await db.execute(sql`analyze`);
 
     process.env.PADDLE_PRICE_ID = "pri_test";
@@ -209,7 +219,7 @@ describe("the admin failures queries on a large install", () => {
         // Nothing reads a whole table once per waiting session. (Postgres may
         // scan the tables this seed leaves empty.)
         const seeded = ["sessions", "processing_runs", "session_segments", "users"];
-        seeded.push("campaign_members", "world_updates");
+        seeded.push("campaign_members", "world_updates", "session_speakers");
         const often = of("public")
           .filter(({ node, runs }) => node["Node Type"] === "Seq Scan" && runs > 5)
           .map(({ node }) => node["Relation Name"])

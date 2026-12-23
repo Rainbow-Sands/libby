@@ -1,4 +1,5 @@
-import { MessageFlags, type APIEmbed } from "discord.js";
+import { EventEmitter } from "node:events";
+import { MessageFlags, type APIEmbed, type Client } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const recording = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
 
 const { stopButton, ALREADY_STOPPED_REPLY } = await import("./stop-button.ts");
+const { beginRecovery, endRecovery, stopWasAsked } = await import("../pending-recovery.ts");
 const { recordingNotice, stopButtonId } = await import("../recording-notice.ts");
 
 type Interaction = Parameters<typeof stopButton>[0];
@@ -70,6 +72,11 @@ function click(userId: string, message = noticeMessage(), customId = stopButtonI
 }
 
 let control: "members" | "dm" = "members";
+
+function recoveringBot(): Client {
+  const guilds = { cache: new Map([["guild-1", { id: "guild-1" }]]) };
+  return Object.assign(new EventEmitter(), { guilds, user: null }) as unknown as Client;
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -215,6 +222,25 @@ describe("Stop recording button", () => {
       flags: MessageFlags.Ephemeral,
     });
     expect(again.message.edit).toHaveBeenCalledTimes(1);
+  });
+
+  it("is remembered while recovery may still resume the recording, leaving the notice live", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    beginRecovery(recoveringBot());
+    try {
+      const interaction = click("player-1");
+      await stopButton(interaction as unknown as Interaction);
+
+      expect(interaction.reply).toHaveBeenCalledWith({
+        content: expect.stringMatching(/^Libby isn't recording right now\. She can't check yet/),
+        flags: MessageFlags.Ephemeral,
+      });
+      expect(interaction.message.edit).not.toHaveBeenCalled();
+      await expect(stopWasAsked("guild-1", SESSION, async () => true)).resolves.toBe(true);
+      await expect(stopWasAsked("guild-1", "newer", async () => true)).resolves.toBe(false);
+    } finally {
+      endRecovery("guild-1");
+    }
   });
 
   it("leaves the notice to a shutdown still in progress", async () => {

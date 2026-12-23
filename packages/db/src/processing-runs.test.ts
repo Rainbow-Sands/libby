@@ -20,6 +20,7 @@ vi.mock("./client.ts", () => ({
   get db() {
     return fake.db;
   },
+  TimeLimitedDb: vi.fn(),
 }));
 vi.mock("./jobs.ts", () => ({
   JOB_QUEUES: {

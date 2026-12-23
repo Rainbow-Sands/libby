@@ -99,8 +99,9 @@ export const SESSION_SOURCES = ["discord", "tracks", "room"] as const;
 export type SessionSource = ValueOf<typeof SESSION_SOURCES>;
 
 // What the admin failures page lists: a failed session, a finished session
-// whose transcript has gaps, and a run that stopped making progress.
-export const SESSION_PROBLEM_KINDS = ["failed", "partial", "stuck"] as const;
+// whose transcript has gaps, a run that stopped making progress, and a
+// finished session that new names in Who's who never reached.
+export const SESSION_PROBLEM_KINDS = ["failed", "partial", "stuck", "names"] as const;
 export type SessionProblemKind = ValueOf<typeof SESSION_PROBLEM_KINDS>;
 
 export const NOTIFICATION_STATUSES = ["pending", "completed", "failed"] as const;

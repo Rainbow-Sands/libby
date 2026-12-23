@@ -11,6 +11,7 @@ root `AGENTS.md` for workspace-wide conventions.
 - `session.ts` — voice join, per-activation recording, workflow signalling.
 - `recording.ts` — in-memory `activeSessions` map (keyed by guildId).
 - `recovery.ts` — rejoin/resume running sessions after a restart.
+- `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
 - `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
   choice, conversation and message-splitting rules, unit tested) and
@@ -183,10 +184,12 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   old clip goes on and the split is tried again 30s later.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
   (about 15s). If they still fail, the bot leaves voice anyway and the
-  session's row stays `recording`/`closing` for startup recovery; `/start`
-  stays refused until that row is closed. A failed shutdown isn't cached:
-  `/stop` retries it (via `getUnfinishedShutdown`) and tells the user when it
-  still can't save.
+  session's row stays `recording`/`closing`; `/start` stays refused until that
+  row is closed. A failed shutdown isn't cached: `unsaved-clips.ts` retries
+  every one still registered (`addUnfinishedShutdown`) every 5 minutes, and so
+  does `/stop`, which tells the user when it still can't save. A retry only
+  saves, it never joins voice. Startup recovery finishes what a restart cut
+  short.
 - Shutdown and recovery wait for uploads only until no clip has been saved for
   90s, and 5 minutes in all (`save-limit.ts`), so storage that hangs can't hold
   the session `closing` or keep recovery out of voice. Every clip still gets
@@ -307,14 +310,43 @@ repairs clips interrupted by a crash, and either rejoins the voice channel or
 finishes shutdown. Recovery never throws: a session whose
 recovery fails is retried in the background with backoff (about 13 minutes),
 then its run is marked failed (`failProcessingRun`) so the next startup doesn't
-crash-loop on it; the other sessions and guilds recover meanwhile. A session
+crash-loop on it; the other sessions and guilds recover meanwhile. A guild
+whose sessions can't be listed is listed again on the same schedule and then
+recovered as usual. When the database is still down after that, the session (or
+the guild's sessions from before the startup, never one this process records) is
+registered with `addUnfinishedShutdown` and closed, not rejoined, once the
+database is back. Such a session is marked failed only after three passes failed
+on the session itself: an unreachable database (`isDatabaseUnreachable`) never
+counts. The registered function says what it did, and `/stop` words its reply by
+that.
+
+Until a guild is recovered, `pending-recovery.ts` remembers, in memory, who
+asked Libby to stop (`/stop` or the Stop button) and whether someone removed her
+from voice. When Discord still showed her in voice as a new gateway session
+began, a leave in that session's first minute is Discord clearing the old entry,
+not a removal; that minute is granted once per recovery. Right before rejoining,
+recovery reads the session's row again, and leaves it alone if it no longer
+records under the same run. It closes the session instead if she was removed,
+any of them may stop it (`checkRecordingControl`), or the guild has a newer
+recording. When she ends a recording because of the restart
+while people are still in its voice channel, `recovery-notice.ts` tells them in
+the channel `/start` was run in, unless someone asked for the stop.
+
+A session
 that can't be reattached to voice is ended instead of retried in voice. Segment IDs must remain globally unique so a restarted bot
 cannot overwrite clips from the previous process.
 
 A clip's local file is the only copy of its audio until its segment is `ready`.
 Uploads retry with backoff for about a minute; a clip that still fails keeps
 its file, and both shutdown and recovery retry such clips
-(`clip-files.ts: saveUnsavedClips`) before closing the session. Cleanup only
+(`clip-files.ts: saveUnsavedClips`) before closing the session. After that,
+`unsaved-clips.ts` tries the clips of closed sessions once every 5 minutes while
+the bot runs, in a new order each time, and ends the pass (`RetryPass`) after 5
+failures in a row, when storage hangs, or on SIGTERM. For a session that failed only because no clip had reached
+storage, it then starts the transcription itself, once, when no clip is left on
+disk (`startLateClipTranscription`); any other late clip waits for an admin's
+"Transcribe N failed clips". `busyClips` names every clip this process is recording, encoding
+or uploading, and nothing else touches those. Cleanup only
 deletes clips whose segment is `ready` or `discarded`, and keeps the session
 directory while any `recording` or `failed` clip, or one with a sidecar and no
 segment, remains. `saveUnsavedClips` first registers clips that still have a
@@ -341,4 +373,4 @@ the background saves or clears their clips (`saveUnsavedClips` with no run,
 which discards no clip, makes a clip left `recording` with no usable audio a
 gap, and deletes files too short to hold audio) and removes each directory once it is empty.
 It also deletes the directories of sessions listed as deleted
-(`getDeletedSessionIds`); one the database merely doesn't know is left alone.
+(`deleted-sessions.ts`), as does every pass of `unsaved-clips.ts`; one the database merely doesn't know is left alone.

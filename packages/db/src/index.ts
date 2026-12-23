@@ -273,12 +273,16 @@ export {
   countFailedTranscriptions,
   failSegmentTranscription,
   getAudioSegmentRefs,
+  getPublishedLinesToKeep,
+  getSessionsMissingOnlyLateClips,
   getTranscriptGapSummary,
+  keepPublishedLines,
   getTranscriptGaps,
   getSpeakerAssignments,
   getTranscriptSegments,
   listTranscribedSegments,
   startFailedTranscriptionRetry,
+  startLateClipTranscription,
   startTranscriptRegeneration,
   waitSegmentTranscription,
   type SegmentForTranscription,
@@ -319,6 +323,7 @@ export {
 export {
   completeProcessingRun,
   failProcessingRun,
+  type FailedRunOutcome,
   getProcessingRun,
   markNotificationComplete,
   markNotificationFailed,
@@ -625,7 +630,6 @@ export {
   getSpeakerDetectionTarget,
   isSpeakerSample,
   saveSpeakerAssignments,
-  startSpeakerReaggregation,
   useNewNames,
   type CreateRoomRecordingInput,
   type DetectedClip,
@@ -667,3 +671,4 @@ export {
   type PlannedClip,
   type SpeakerAssignment,
 } from "./speaker-turns.ts";
+export { isDatabaseUnreachable } from "./connection-errors.ts";

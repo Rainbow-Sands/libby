@@ -2,6 +2,7 @@ import net from "node:net";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { TimeLimitedDb } from "./client.ts";
+import { isDatabaseUnreachable } from "./connection-errors.ts";
 
 // Stands between the client and Postgres, and can stop passing anything on
 // without closing a connection, as a dead network does.
@@ -60,6 +61,11 @@ describe("TimeLimitedDb", () => {
       for (let round = 0; round < 3; round++) {
         const answers = await Promise.allSettled(Array.from({ length: 12 }, ask));
         expect(answers.every(({ status }) => status === "rejected")).toBe(true);
+        for (const answer of answers) {
+          if (answer.status === "rejected") {
+            expect(isDatabaseUnreachable(answer.reason)).toBe(true);
+          }
+        }
       }
       expect(proxy.opened()).toBeLessThanOrEqual(8);
 

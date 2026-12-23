@@ -7,9 +7,10 @@ import {
   stoppedNotice,
 } from "../recording-notice.ts";
 import { readStopped } from "./dm-access.ts";
+import { requestStop } from "../pending-recovery.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 import { answerIfPossible, deferPrivately, formatDuration, privately } from "./replies.ts";
-import { UNFINISHED_SHUTDOWN_REPLY } from "./stop.ts";
+import { UNFINISHED_SHUTDOWN_REPLY, UNKNOWN_RECORDING_REPLY } from "./stop.ts";
 
 export const ALREADY_STOPPED_REPLY = "This recording has already stopped.";
 
@@ -25,6 +26,17 @@ export type StopButtonInteraction = Pick<
 export async function stopButton(interaction: StopButtonInteraction): Promise<void> {
   const sessionId = parseStopButtonId(interaction.customId);
   const session = interaction.guildId ? getActiveSession(interaction.guildId) : null;
+
+  // After a restart, recovery may still be about to resume this recording.
+  if (
+    sessionId &&
+    !session &&
+    interaction.guildId &&
+    requestStop(interaction.guildId, interaction.user.id, sessionId)
+  ) {
+    await interaction.reply(privately(UNKNOWN_RECORDING_REPLY));
+    return;
+  }
 
   // A second click, or a click on the notice of an earlier recording.
   if (!sessionId || !session || session.sessionId !== sessionId) {

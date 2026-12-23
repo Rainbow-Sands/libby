@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { utcClockTimestamp } from "./clock.ts";
 import { db, TimeLimitedDb } from "./client.ts";
 import {
   RECOVERABLE_SESSION_STATUSES,
@@ -16,7 +17,10 @@ import {
 } from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
 import { listOrphanedAudioObject, listOrphanedAudioObjects } from "./orphaned-objects.ts";
+import { LATE_CLIP_MESSAGE } from "./processing-state.ts";
 import { advanceTranscriptionBarrier, claimAggregationIfReady } from "./transcription.ts";
+
+export { LATE_CLIP_MESSAGE };
 
 export interface AudioSegmentRef {
   segmentId: string;
@@ -345,12 +349,6 @@ export type SegmentReadyResult = "queued" | "saved" | "refused";
 // Kept on a clip whose audio was never saved (a gap).
 export const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
 
-// Kept on a clip whose audio came after its session's transcript was made.
-// DMs see it; "Transcribe N failed clips" (admins, on the session page)
-// picks the clip up.
-export const LATE_CLIP_MESSAGE =
-  "This clip reached Libby after the transcript was made. Libby saved its audio, so it isn't lost.";
-
 // Saves a finished clip's audio. A clip the recorder still holds after its
 // session closed (the bot came back after "Stop and process what was saved",
 // or an upload that failed is tried again later) is never lost: it joins the
@@ -481,7 +479,11 @@ export async function markSegmentAudioFailed(
         transcriptionStatus: "failed",
         transcribedAt: new Date(),
         error: message,
-        updatedAt: new Date(),
+        // The recorder tries a failed clip again every few minutes. Failing
+        // again is not progress of its run (runActivitySql), which would hide
+        // a stuck one.
+        updatedAt: sql`case when ${sessionSegments.audioStatus} = 'failed'
+          then ${sessionSegments.updatedAt} else ${utcClockTimestamp()} end`,
       })
       .where(
         and(

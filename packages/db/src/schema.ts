@@ -416,9 +416,15 @@ export const processingRuns = pgTable(
     // Unlike waiting_for no job wakes it and it never gives up: the run is
     // parked here until releaseBillingWaits queues its work again.
     billingWaitingSince: timestamp("billing_waiting_since"),
-    // For a room recording, the sessions.speakers_confirmed_at its transcript's
-    // names are from. Names confirmed since send the run back to put the
-    // transcript together again (useNewNames). Null until it has one.
+    // For a room recording, which names its transcript and its recap have
+    // (speaker-naming.ts). Another naming of the session sends the run back to
+    // put its transcript together again (useNewNames), and until it has
+    // written the recap again, that still has the earlier names. Null until
+    // it has them.
+    transcriptNaming: text("transcript_naming"),
+    recapNaming: text("recap_naming"),
+    // No longer read or written: the namings above replaced it. Kept so that
+    // processes from before them keep working while a deploy replaces them.
     speakersConfirmedAt: timestamp("speakers_confirmed_at", { withTimezone: true }),
     // The status a failed run was in when it failed: the step that failed.
     // Null for runs that have not failed and for failures from before it was kept.

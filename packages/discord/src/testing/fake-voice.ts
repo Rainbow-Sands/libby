@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import { writeFileSync } from "node:fs";
 import { Readable, Transform, Writable, type TransformCallback } from "node:stream";
 import { VoiceConnectionStatus } from "@discordjs/voice";
+import { vi } from "vitest";
 
 export interface FakeSubscription {
   stream: Readable;
@@ -169,4 +170,17 @@ export class FakeOpusDecoder extends Transform {
 // left real under the fake timers these tests use.
 export async function settle(rounds = 20): Promise<void> {
   for (let i = 0; i < rounds; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+// With fake timers: runs them, and the disk's real work in between, until work
+// settles.
+export async function runUntilSettled<T>(work: Promise<T>): Promise<T> {
+  const state = { done: false };
+  const finished = work.finally(() => (state.done = true));
+  finished.catch(() => undefined);
+  while (!state.done) {
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle(1);
+  }
+  return finished;
 }
