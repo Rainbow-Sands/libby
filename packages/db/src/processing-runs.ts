@@ -34,10 +34,15 @@ import { laterRunNotification, NOTICE_DELAY_SECONDS } from "./run-notification.t
 import { laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { namesChangedSql, sessionNamingSql } from "./speaker-naming.ts";
+import { nothingToRecapSql } from "./silent-transcript.ts";
 import { useNewNames } from "./speakers.ts";
 import { waitingTracks } from "./tracks.ts";
-import { advanceTranscriptionBarrier, takeOverClipsLeftBehind } from "./transcription.ts";
-import { lockWorld, requeueFailedWorldUpdate } from "./world-store.ts";
+import {
+  advanceTranscriptionBarrier,
+  hasTranscribedLines,
+  takeOverClipsLeftBehind,
+} from "./transcription.ts";
+import { lockWorld, requeueWorldUpdate } from "./world-store.ts";
 
 function toArtifactRef(
   artifact: typeof sessionArtifacts.$inferSelect | undefined,
@@ -291,11 +296,44 @@ export async function completeProcessingRun(runId: string): Promise<boolean> {
     const run = await lockRunToPublish(tx, runId);
     if (!run || !["aggregating", "summarizing", "titling"].includes(run.status)) return false;
     if (await useNewNames(runId, tx)) return false;
-    // A run that never reached titling found nobody speaking, so it has no
-    // recap; one it wrote before going back for names is out of date.
-    const silent = run.status !== "titling";
-    return publishRun(tx, silent ? { ...run, recap: null, recapSections: null, title: null } : run);
+    if (run.status === "titling") return publishRun(tx, run);
+    // A run that never reached titling has no lines, so no recap. One it wrote
+    // before going back for names is out of date, as are the notes it made
+    // then. The run keeps neither: transcriptSilentSql goes by its recap.
+    const nothing = { recap: null, recapSections: null, title: null };
+    await tx
+      .update(processingRuns)
+      .set({ ...nothing, recapNaming: null })
+      .where(eq(processingRuns.id, runId));
+    if (!(await publishRun(tx, { ...run, ...nothing }))) return false;
+    await retireNotes(tx, run);
+    return true;
   });
+}
+
+// The session's notes once a run without lines has published. A
+// re-transcription that found no speech keeps the ones there were. But when
+// there are no lines because voices are left out, or the notes were written
+// with other names than the session has now, they may hold what a voice left
+// out said, so nothing reads them any more. Notes the run made itself, before
+// it went back for names, always go.
+async function retireNotes(tx: DatabaseTransaction, run: RunToPublish): Promise<void> {
+  const leftOut = await hasTranscribedLines(run.id, tx);
+  const naming = sessionNamingSql(sql`${run.sessionId}`);
+  await tx.execute(sql`
+    update ${sessionArtifacts} "notes" set is_current = false
+    where "notes"."session_id" = ${run.sessionId} and "notes"."is_current"
+      and "notes"."kind" in ('session_ledger', 'detailed_record')
+      and (${leftOut} or "notes"."generated_by_run_id" = ${run.id} or (
+        exists (
+          select 1 from "session_speakers" "voice"
+          where "voice"."session_id" = ${run.sessionId} and "voice"."ignored"
+        )
+        and (
+          select "writer"."transcript_naming" from "processing_runs" "writer"
+          where "writer"."id" = "notes"."generated_by_run_id"
+        ) is distinct from ${naming}
+      ))`);
 }
 
 type RunToPublish = NonNullable<Awaited<ReturnType<typeof lockRunToPublish>>>;
@@ -310,8 +348,8 @@ async function lockRunToPublish(tx: DatabaseTransaction, runId: string) {
       recapSections: processingRuns.recapSections,
       title: processingRuns.title,
       notificationStatus: processingRuns.notificationStatus,
-      // The campaign of the session's world update while it is failed, or
-      // pending and so could still fail before this run commits.
+      // The campaign of the session's world update while it is failed or
+      // skipped, or pending and so could still be before this run commits.
       worldCampaignId: worldUpdates.campaignId,
     })
     .from(processingRuns)
@@ -319,7 +357,7 @@ async function lockRunToPublish(tx: DatabaseTransaction, runId: string) {
       worldUpdates,
       and(
         eq(worldUpdates.sessionId, processingRuns.sessionId),
-        inArray(worldUpdates.status, ["failed", "pending"]),
+        inArray(worldUpdates.status, ["failed", "skipped", "pending"]),
       ),
     )
     .where(eq(processingRuns.id, runId))
@@ -334,7 +372,7 @@ async function publishRun(
   run: RunToPublish,
   failure?: string,
 ): Promise<boolean> {
-  // A session whose world update failed gets it back once this run has
+  // A session whose world update failed or was skipped gets it back once this run has
   // published, read from the new ledger and recap. The world lock comes
   // before the session row, as in hand edits, so the two cannot deadlock.
   if (run.worldCampaignId) await lockWorld(tx, run.worldCampaignId);
@@ -406,10 +444,10 @@ async function publishRun(
     })
     .where(eq(processingRuns.id, run.id));
   // Only when this run wrote a new ledger (a re-transcription that found
-  // no speech keeps the old one), and only while no later session has been
-  // applied, as an admin's retry; otherwise it stays failed and listed.
+  // no speech has none), and only while no later session has been
+  // applied, as an admin's retry; otherwise it stays as it is.
   if (run.worldCampaignId && generatedArtifacts.some(({ kind }) => kind === "session_ledger")) {
-    await requeueFailedWorldUpdate(tx, run.sessionId, run.worldCampaignId);
+    await requeueWorldUpdate(tx, run.sessionId, run.worldCampaignId, ["failed", "skipped"]);
   }
   return true;
 }
@@ -562,12 +600,13 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
   const runId = randomUUID();
   await db.transaction(async (tx) => {
     const [session] = await tx
-      .select({ activeRunId: sessions.activeRunId })
+      .select({ activeRunId: sessions.activeRunId, nothingToRecap: nothingToRecapSql() })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .for("update");
     if (!session) throw new Error(`Session ${sessionId} was not found`);
     if (session.activeRunId) throw new Error(`Session ${sessionId} is already being processed`);
+    if (session.nothingToRecap) throw new Error(`Session ${sessionId} has no lines to recap`);
     const [transcriptArtifact] = await tx
       .select({
         id: sessionArtifacts.id,

@@ -1,0 +1,31 @@
+import { sql, type SQL } from "drizzle-orm";
+import { sessionNamingSql } from "./speaker-naming.ts";
+
+// Finished sessions with nothing to write a recap from: nobody spoke, or Who's
+// who leaves out everyone who did. A run whose transcript has lines never
+// finishes without a recap, and one without lines never keeps one
+// (completeProcessingRun), so the run that made the transcript tells.
+const silentTranscript = (when: SQL) => sql<boolean>`exists (
+  select 1 from "session_artifacts" "silent"
+  join "processing_runs" "maker" on "maker"."id" = "silent"."generated_by_run_id"
+  where "silent"."session_id" = "sessions"."id" and "silent"."is_current"
+    and "silent"."kind" = 'transcript'
+    and "maker"."status" = 'done' and "maker"."recap" is null and ${when}
+)`;
+
+// Whether the current transcript of the session in scope as sessions is known
+// to have no lines.
+export function transcriptSilentSql(): SQL<boolean> {
+  return silentTranscript(sql`true`);
+}
+
+// Whether writing its recap again can't give one either: it has no lines, and
+// the names it was made with are the ones the session has now. With other names
+// a voice may be back, and the run puts the transcript together again first
+// (useNewNames).
+export function nothingToRecapSql(): SQL<boolean> {
+  const naming = sessionNamingSql(sql`"sessions"."id"`);
+  return silentTranscript(
+    sql`(${naming} is null or "maker"."transcript_naming" is not distinct from ${naming})`,
+  );
+}

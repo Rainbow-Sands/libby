@@ -67,7 +67,7 @@ vi.mock("@rainbot/storage", () => ({
   artifactObjectKey: () => "key",
   getArtifactStorage: () => ({ uploadArtifact: async () => ({}) }),
   getAudioStorage: () => ({ downloadFile: async () => {} }),
-  loadTranscriptArtifact: async () => ({ version: 1, segments: [] }),
+  loadTranscriptArtifact: async () => ({ version: 1, segments: [{ segmentId: "clip-1" }] }),
   loadSessionLedgerArtifact: async () => ({}),
 }));
 vi.mock("./tasks.ts", () => tasks);

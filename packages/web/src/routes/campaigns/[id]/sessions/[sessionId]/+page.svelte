@@ -347,7 +347,7 @@
             ></summary
           >
           <div class="menu">
-            {#if data.canRegenerate && data.hasTranscript}
+            {#if data.canRegenerate && data.hasTranscript && !data.nothingToRecap}
               <form method="POST" action="?/regenerate" onsubmit={confirmRegeneration}>
                 <button type="submit" disabled={busy}>Regenerate recap and title</button>
               </form>

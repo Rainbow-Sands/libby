@@ -459,7 +459,16 @@ async function processCurrentStage(
       await aggregateRun(run);
       return;
     case "summarizing": {
-      const ledger = await summarize(await readTranscript(run), run.campaignId, run.sessionId);
+      const transcript = await readTranscript(run);
+      // Nothing to recap, so no model is asked: the run ends as aggregateRun
+      // ends one.
+      if (transcript.segments.length === 0) {
+        if (await completeProcessingRun(run.id)) {
+          await enqueueWorldUpdate({ campaignId: run.campaignId });
+        }
+        return;
+      }
+      const ledger = await summarize(transcript, run.campaignId, run.sessionId);
       const artifact = await uploadSessionArtifact(
         run.campaignId,
         run.sessionId,

@@ -15,6 +15,7 @@ import {
 import { db } from "./client.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
+import { transcriptSilentSql } from "./silent-transcript.ts";
 
 export type BackfillStep =
   | { kind: "waiting"; sessionId: string }
@@ -27,7 +28,7 @@ export type BackfillStep =
 // session in the campaign is processing, the backfill waits for it. A session
 // whose regeneration fails stays "done" with its old recap, so the next step
 // moves past any session whose newest run failed instead of retrying it
-// forever. Each recap also reads
+// forever, and past one whose transcript has no lines. Each recap also reads
 // the world as it stood before its session, so the backfill waits for the
 // world to apply every earlier session first.
 export async function nextBackfillStep(campaignId: string): Promise<BackfillStep> {
@@ -47,6 +48,7 @@ export async function nextBackfillStep(campaignId: string): Promise<BackfillStep
         eq(sessions.status, "done"),
         isNull(sessions.recapSections),
         not(newestRunFailed()),
+        not(transcriptSilentSql()),
         exists(
           db
             .select({ id: sessionArtifacts.id })

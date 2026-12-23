@@ -108,7 +108,18 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   that recap (`publishWrittenRecap`) rather than fail the run, keeping the
   error and `failed_step` on it. `recap_naming` still says which names it has.
   `startInferenceRegeneration` takes its naming from the run that made the
-  published transcript, so a retry goes back for names that one lacks.
+  published transcript, so a retry goes back for names that one lacks. A run
+  that ends without lines keeps no recap, and publishing it also retires the
+  session's notes (`retireNotes`) when voices are left out, so nothing reads
+  what they said; a re-transcription that found no speech keeps the old notes.
+- `silent-transcript.ts` — `transcriptSilentSql`, whether a finished session's
+  transcript has no lines (nobody spoke, or everyone who did is left out),
+  told by the run that made it having finished without a recap. The world
+  skips such a session instead of waiting for a recap, the backfill passes
+  over it, and `startInferenceRegeneration` refuses it (`nothingToRecapSql`)
+  unless names changed since. A run that gives it a ledger later, because a
+  voice was brought back, puts its skipped world update back in the chain
+  (`requeueWorldUpdate`) while no later session was applied.
 - `session-deletion.ts` — `deleteSession`, the one way a session is deleted
   (campaign DM or admin, from the session page). It lists the id in
   `deleted_sessions`, so the bot can delete clips it still holds. A session in the world can
@@ -221,7 +232,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   nothing while one attempt can take hours), plus marking them handled.
   A finished session whose transcript or recap lacks the names Who's who has,
   with no run going, is listed as `names`, by its newest run: every rewrite
-  for new names that failed for good. Its retry is the session's Regenerate.
+  for new names that failed for good. One without lines or a transcribed clip
+  isn't, since no name can give it a recap. Its retry is the session's Regenerate.
   `countOpenSessionProblems` also counts sessions held for the AI settings,
   once each and not when already failed or stuck, and each provider outage
   (`ai_outages`) once, however many sessions it holds, each busy provider
@@ -744,7 +756,8 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   hold no speech fails too while it has gaps (`failRunWithoutSpeech`): someone
   may have spoken in the missing clips. Lines of voices left out in Who's who
   count as speech there (`hasTranscribedLines`), and with every voice left out
-  no clip is missed at all: such a session ends without a recap. The transcript artifact lists
+  no clip is missed at all: such a session ends without a recap
+  (`silent-transcript.ts`). The transcript artifact lists
   its gaps (`Transcript.gaps`), `session_segments.ended_at` gives their
   length, and the session page says how much is missing. A failed-clip retry
   re-transcribes clips whose audio exists and leaves lost audio as gaps.

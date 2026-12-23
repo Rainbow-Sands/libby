@@ -358,7 +358,7 @@ function worldUpdateReason(update: FailedWorldUpdate): string {
       return `${gaveUp} A later session of this campaign has been added to the world since, so a retry can't fit this one in. Only rebuilding the world from this session can add it.`;
     case "session-unfinished":
       // A regeneration that publishes requeues the update itself
-      // (requeueFailedWorldUpdate in completeProcessingRun), under the same
+      // (requeueWorldUpdate in completeProcessingRun), under the same
       // rule as a retry.
       return `${gaveUp} The session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes puts the world update back in line by itself, unless a later session has been added to the world by then.`;
   }

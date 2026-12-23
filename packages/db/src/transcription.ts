@@ -514,8 +514,11 @@ export async function getTranscriptSegments(runId: string): Promise<TranscriptSe
 }
 
 // Whether any clip of a run has a line, also of a voice that was left out.
-export async function hasTranscribedLines(runId: string): Promise<boolean> {
-  const [row] = await db
+export async function hasTranscribedLines(
+  runId: string,
+  tx: DatabaseTransaction | typeof db = db,
+): Promise<boolean> {
+  const [row] = await tx
     .select({ segmentId: sessionSegments.segmentId })
     .from(sessionSegments)
     .where(
