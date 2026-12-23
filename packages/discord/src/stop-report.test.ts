@@ -281,6 +281,23 @@ describe("outcomeTold", () => {
     beforeEach(() => void vi.useFakeTimers());
     afterEach(() => void vi.useRealTimers());
 
+    it("tries less often the longer it stays away", async () => {
+      db.settleFailureNotice.mockReset().mockRejectedValue(new Error("down"));
+      await outcomeTold("s1", "failed");
+      const triesIn = async (minutes: number) => {
+        const before = db.settleFailureNotice.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(minutes * 60_000);
+        return db.settleFailureNotice.mock.calls.length - before;
+      };
+      expect(await triesIn(3)).toBeGreaterThanOrEqual(15);
+      await triesIn(12);
+      expect(await triesIn(10)).toBeLessThanOrEqual(2);
+      // Each try is a line in the log.
+      expect(await triesIn(23 * 60)).toBeLessThan(300);
+      db.settleFailureNotice.mockReset();
+      await triesIn(5);
+    });
+
     it("doesn't reject or wait, and tries again until it is told", async () => {
       db.settleFailureNotice.mockReset();
       for (let i = 0; i < 9; i++) db.settleFailureNotice.mockRejectedValueOnce(new Error("down"));
