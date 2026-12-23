@@ -1,6 +1,9 @@
+import postgres from "postgres";
+
 // Error codes that mean the database could not be asked, or was cut off
 // before it answered: postgres.js's own, the network's, and Postgres's while
-// it starts, stops or has no connection left.
+// it starts, stops, has no connection left, or ended a transaction it heard
+// nothing more of (25P03).
 const UNREACHABLE_CODES = new Set([
   "CONNECTION_CLOSED",
   "CONNECTION_DESTROYED",
@@ -14,14 +17,15 @@ const UNREACHABLE_CODES = new Set([
   "ENOTFOUND",
   "EPIPE",
   "ETIMEDOUT",
+  "25P03",
   "53300",
   "57P01",
   "57P02",
   "57P03",
 ]);
 
-// pg, the driver pg-boss uses, gives no code to its own errors, only these
-// messages.
+// What pg, which pg-boss uses, says of the same without a code. Its time limit
+// can't tell a slow answer from none, but the queue's queries are quick.
 const UNREACHABLE_MESSAGES = new Set([
   "Client has encountered a connection error and is not queryable",
   "Client was closed and is not queryable",
@@ -37,12 +41,16 @@ const UNREACHABLE_MESSAGES = new Set([
 // was asked of it. Drizzle wraps the driver's error as the cause.
 export function isDatabaseUnreachable(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
-  if (UNREACHABLE_MESSAGES.has(error.message)) return true;
   const code = (error as { code?: unknown }).code;
+  // A query over the limit set by limitQueries. Its cause is Postgres's own
+  // error when Postgres answered that it canceled it: slow, or waiting for a
+  // lock, but there.
+  if (code === "QUERY_TIMEOUT") return !(error.cause instanceof postgres.PostgresError);
   // Class 08 is Postgres's "connection exception".
   if (typeof code === "string" && (UNREACHABLE_CODES.has(code) || /^08...$/.test(code))) {
     return true;
   }
+  if (UNREACHABLE_MESSAGES.has(error.message)) return true;
   if (error instanceof AggregateError && error.errors.some(isDatabaseUnreachable)) return true;
   return isDatabaseUnreachable(error.cause);
 }

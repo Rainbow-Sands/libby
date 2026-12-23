@@ -1451,6 +1451,14 @@ describe("trying again sooner", () => {
   });
 });
 
+// A dead network closes no connection, but leaves each query without an answer
+// until its limit (limitQueries), 30 seconds.
+const silent = () =>
+  new Promise<never>((_, reject) => {
+    const cause = Object.assign(new Error("write QUERY_TIMEOUT"), { code: "QUERY_TIMEOUT" });
+    setTimeout(() => reject(new Error("Failed query", { cause })), 30_000);
+  });
+
 describe("a database that is away for long after a restart", () => {
   const MINUTE = 60_000;
   const beatAt = new Date("2026-06-01T20:00:00.000Z");
@@ -1546,6 +1554,37 @@ describe("a database that is away for long after a restart", () => {
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect(posted()).toEqual([NOT_RESUMED]);
+  });
+
+  it("goes on trying through connections gone silent, without holding up other servers", async () => {
+    const other = { ...session1, ...recoverable("s2", "recording"), lastHeartbeatAt: beatAt };
+    db.getSessionPeople.mockResolvedValue({ userIds: ["user-1"], lastClipAt: beatAt });
+    let back = false;
+    db.getRecoverableSessionsForGuild.mockImplementation(async (guildId: string) => {
+      if (guildId === "guild-2") return [other];
+      return back ? [session1] : silent();
+    });
+    const channels = [voiceChannel("channel-s1"), voiceChannel("channel-s2")];
+    const started = recoverSessions(fakeBot(["guild-1", "guild-2"], channels));
+
+    // The other server has its recording back before the first query gives up.
+    const startedAt = Date.now();
+    await vi.waitFor(() => expect(session.attachRecordingSession).toHaveBeenCalledOnce());
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
+    expect(session.attachRecordingSession.mock.calls[0]![4]).toBe("s2");
+    // Nor does the bot's start wait for more than that one.
+    await vi.advanceTimersByTimeAsync(30_000);
+    const { retries } = await started;
+
+    // Far more tries than an error of the session's own would get.
+    await vi.advanceTimersByTimeAsync(60 * MINUTE);
+    expect(getUnfinishedShutdowns()).toEqual([]);
+    back = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await retries;
+    expect(session.attachRecordingSession).toHaveBeenCalledTimes(2);
+    expect(session.attachRecordingSession.mock.calls[1]![4]).toBe("s1");
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
   });
 
   it("then gives errors of another kind their usual tries", async () => {

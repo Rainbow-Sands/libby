@@ -1,18 +1,27 @@
+import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
-import { TimeLimitedDb } from "./client.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { closeDb, db, limitQueries, TimeLimitedDb } from "./client.ts";
 import { isDatabaseUnreachable } from "./connection-errors.ts";
+import { enqueueJob, JOB_QUEUES, startJobQueue, stopJobQueue } from "./jobs.ts";
+import { createRecordingSession, hasOpenRecordingForGuild } from "./recording.ts";
+import { sessions } from "./schema.ts";
+import { createCampaign } from "./testing/fixtures.ts";
 
 // Stands between the client and Postgres, and can stop passing anything on
 // without closing a connection, as a dead network does.
 async function flakyProxy() {
   const target = new URL(process.env.DATABASE_URL!);
-  const state = { hanging: false };
+  // unnoticed: Postgres isn't told either when a client gives up.
+  const state = { hanging: false, unnoticed: false };
   const sockets = new Set<net.Socket>();
   let opened = 0;
+  // The first message of each connection, which holds its settings.
+  const greetings: string[] = [];
   const server = net.createServer((client) => {
     opened++;
+    client.once("data", (data) => greetings.push(data.toString("latin1")));
     const upstream = net.connect(Number(target.port || 5432), target.hostname);
     for (const [from, to] of [
       [client, upstream],
@@ -23,7 +32,7 @@ async function flakyProxy() {
       from.on("error", () => undefined);
       from.on("close", () => {
         sockets.delete(from);
-        to.destroy();
+        if (!state.unnoticed) to.destroy();
       });
     }
   });
@@ -35,6 +44,7 @@ async function flakyProxy() {
     url: url.href,
     state,
     opened: () => opened,
+    greetings,
     open: () => sockets.size / 2,
     close: () => {
       for (const socket of sockets) socket.destroy();
@@ -53,7 +63,7 @@ describe("TimeLimitedDb", () => {
     const proxy = await flakyProxy();
     process.env.DATABASE_URL = proxy.url;
     const limited = new TimeLimitedDb({ timeoutMs: 500, connections: 2 });
-    const ask = () => limited.run((db) => db.execute<{ one: number }>(sql`select 1 as one`));
+    const ask = () => limited.run((own) => own.execute<{ one: number }>(sql`select 1 as one`));
     try {
       expect([...(await ask())]).toEqual([{ one: 1 }]);
 
@@ -74,8 +84,8 @@ describe("TimeLimitedDb", () => {
       await expect.poll(proxy.open).toBeLessThanOrEqual(2);
 
       // Also in the middle of a transaction.
-      const transaction = limited.run((db) =>
-        db.transaction(async (tx) => {
+      const transaction = limited.run((own) =>
+        own.transaction(async (tx) => {
           await tx.execute(sql`select 1`);
           proxy.state.hanging = true;
           await tx.execute(sql`select 2`);
@@ -88,5 +98,242 @@ describe("TimeLimitedDb", () => {
       await limited.close();
       proxy.close();
     }
+  });
+});
+
+const one = () => db.execute<{ one: number }>(sql`select 1 as one`);
+
+const unreachable = async (work: Promise<unknown>) => {
+  const error = await work.then(
+    () => null,
+    (failure: unknown) => failure,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(isDatabaseUnreachable(error)).toBe(true);
+};
+
+const send = () =>
+  db.transaction(async (tx) => {
+    await tx.execute(sql`select 1`);
+    await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId: "run-1" }, randomUUID());
+  });
+
+describe("limitQueries", () => {
+  // The bot's limits, scaled down.
+  async function limited(act: (proxy: Awaited<ReturnType<typeof flakyProxy>>) => Promise<void>) {
+    await closeDb();
+    const proxy = await flakyProxy();
+    process.env.DATABASE_URL = proxy.url;
+    limitQueries({ querySeconds: 1, connectSeconds: 1, idleSeconds: 1 });
+    try {
+      await act(proxy);
+    } finally {
+      proxy.close();
+      await closeDb();
+    }
+  }
+
+  it("fails queries on connections gone silent as an outage, and works again after one limit", async () => {
+    await limited(async (proxy) => {
+      // Fills the pool, so many connections die at once.
+      await Promise.all(Array.from({ length: 10 }, () => db.execute(sql`select pg_sleep(0.2)`)));
+      expect(proxy.opened()).toBe(10);
+      proxy.state.hanging = true;
+
+      const transaction = db.transaction((tx) => tx.execute(sql`select 1`));
+      // More than there are connections, so some never get one.
+      const queries = Array.from({ length: 14 }, () =>
+        db.transaction((tx) => tx.execute(sql`select 1`)),
+      );
+      for (const answer of await Promise.allSettled([one(), transaction, ...queries])) {
+        expect(answer.status === "rejected" && isDatabaseUnreachable(answer.reason)).toBe(true);
+      }
+
+      proxy.state.hanging = false;
+      const back = Date.now();
+      // At most one connection limit, for connections begun in the silence.
+      await vi.waitFor(async () => expect([...(await one())]).toEqual([{ one: 1 }]), 5_000);
+      expect(Date.now() - back).toBeLessThan(2_000);
+    });
+  }, 15_000);
+
+  it("rolls back a transaction that waits too long for a lock, and leaves shorter waits alone", async () => {
+    await limited(async () => {
+      const lock = sql`select pg_advisory_xact_lock(42)`;
+      const holdLock = (seconds: number) => {
+        let locked!: () => void;
+        const held = new Promise<void>((resolve) => (locked = resolve));
+        const done = other.run((otherDb) =>
+          otherDb.transaction(async (tx) => {
+            await tx.execute(lock);
+            locked();
+            await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+          }),
+        );
+        return { held, done };
+      };
+      const other = new TimeLimitedDb({ timeoutMs: 10_000, connections: 1 });
+      const wait = () =>
+        db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(43)`);
+          await tx.execute(lock);
+        });
+      try {
+        const short = holdLock(0.5);
+        await short.held;
+        await wait();
+        await short.done;
+
+        const long = holdLock(2);
+        await long.held;
+        const error = await wait().catch((failure: unknown) => failure);
+        expect(error).toMatchObject({ cause: { code: "QUERY_TIMEOUT" } });
+        // Postgres answered, so this is no outage.
+        expect(isDatabaseUnreachable(error)).toBe(false);
+        // It let go of the lock it had.
+        const [free] = await db.execute<{ free: boolean }>(
+          sql`select pg_try_advisory_xact_lock(43) as free`,
+        );
+        expect(free!.free).toBe(true);
+        await long.done;
+      } finally {
+        await other.close();
+      }
+    });
+  }, 15_000);
+
+  it("covers the job queue's own connections, also in the middle of a transaction", async () => {
+    await stopJobQueue();
+    await closeDb();
+    const proxy = await flakyProxy();
+    try {
+      limitQueries({ querySeconds: 1, connectSeconds: 1, idleSeconds: 30 });
+      process.env.DATABASE_URL = proxy.url;
+      await startJobQueue();
+      // Only the queue's connections go silent.
+      process.env.DATABASE_URL = databaseUrl;
+      proxy.state.hanging = true;
+      await unreachable(send());
+      // On a new connection too, which isn't answered either.
+      await unreachable(send());
+      proxy.state.hanging = false;
+      await vi.waitFor(send, 5_000);
+
+      // Starting it, as the bot does first of all.
+      await stopJobQueue();
+      proxy.state.hanging = true;
+      process.env.DATABASE_URL = proxy.url;
+      await unreachable(startJobQueue());
+    } finally {
+      proxy.close();
+      await stopJobQueue();
+      await closeDb();
+    }
+  }, 20_000);
+
+  it("frees what a dead connection held, though Postgres never noticed", async () => {
+    const campaignId = await createCampaign();
+    const open = (id: string) =>
+      createRecordingSession({
+        id,
+        campaignId,
+        guildId: "g1",
+        channelId: "c1",
+        sessionDir: `/${id}`,
+      });
+    await closeDb();
+    const proxy = await flakyProxy();
+    process.env.DATABASE_URL = proxy.url;
+    limitQueries({
+      querySeconds: 1,
+      connectSeconds: 1,
+      idleSeconds: 30,
+      idleTransactionSeconds: 2,
+    });
+    const others = new TimeLimitedDb({ timeoutMs: 1_000, connections: 1 });
+    try {
+      proxy.state.unnoticed = true;
+      // A /start cut off before its commit, and a heartbeat's connection.
+      const cutOff = (own: typeof db) =>
+        own.transaction(async (tx) => {
+          await tx.insert(sessions).values({
+            id: own === db ? "dead-start" : "dead-other",
+            campaignId,
+            guildId: own === db ? "g1" : "g2",
+            channelId: "c1",
+            sessionDir: "/dead",
+            startedAt: new Date(),
+          });
+          proxy.state.hanging = true;
+          await tx.execute(sql`select 1`);
+        });
+      await unreachable(cutOff(db));
+      proxy.state.hanging = false;
+      await unreachable(others.run(cutOff as never));
+      proxy.state.hanging = false;
+
+      // Both held a place in sessions_open_guild_unique.
+      await vi.waitFor(async () => {
+        const [held] = await db.execute<{ count: number }>(
+          sql`select count(*)::int from pg_stat_activity
+            where datname = current_database() and state like 'idle in transaction%'`,
+        );
+        expect(held!.count).toBe(0);
+      }, 5_000);
+      await open("alive");
+      expect(await hasOpenRecordingForGuild("g1")).toBe(true);
+    } finally {
+      await others.close();
+      proxy.close();
+      await closeDb();
+    }
+  }, 20_000);
+
+  it("closes connections nobody uses, the job queue's too", async () => {
+    await stopJobQueue();
+    await limited(async (proxy) => {
+      await startJobQueue();
+      try {
+        await Promise.all(Array.from({ length: 5 }, () => db.execute(sql`select pg_sleep(0.2)`)));
+        await send();
+        expect(proxy.open()).toBeGreaterThan(0);
+        await expect.poll(proxy.open, { timeout: 5_000 }).toBe(0);
+      } finally {
+        await stopJobQueue();
+      }
+    });
+  }, 15_000);
+
+  it("has Postgres end a silent transaction after a minute, on every connection", async () => {
+    await stopJobQueue();
+    await closeDb();
+    const proxy = await flakyProxy();
+    process.env.DATABASE_URL = proxy.url;
+    const others = new TimeLimitedDb({ timeoutMs: 5_000, connections: 1 });
+    const setting = "idle_in_transaction_session_timeout\u000060000\u0000";
+    // The connections opened by this work all ask for it.
+    const asks = async (work: () => Promise<unknown>) => {
+      const before = proxy.greetings.length;
+      await work();
+      const opened = proxy.greetings.slice(before);
+      expect(opened.length).toBeGreaterThan(0);
+      for (const greeting of opened) expect(greeting).toContain(setting);
+    };
+    try {
+      limitQueries();
+      await asks(startJobQueue);
+      await asks(one);
+      await asks(() => others.run((own) => own.execute(sql`select 1`)));
+    } finally {
+      await others.close();
+      await stopJobQueue();
+      await closeDb();
+      proxy.close();
+    }
+  }, 15_000);
+
+  it("refuses to be called once queries run, when it would limit nothing", async () => {
+    await one();
+    expect(() => limitQueries()).toThrow("before the first query");
   });
 });

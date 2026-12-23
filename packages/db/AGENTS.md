@@ -6,7 +6,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 ## Layout
 
 - `schema.ts` — table definitions; the single source of truth for the data model.
-- `client.ts` — the `db` instance.
+- `client.ts` — the `db` instance. `limitQueries` gives each query of the
+  process a time limit; only the bot calls it (see "Query limits").
 - `clock.ts` — `utcClockTimestamp`, the database's clock for timestamp columns.
 - `domain.ts` — shared literal values and types for persisted roles and states.
 - `campaigns.ts` — campaign/member mutations.
@@ -57,7 +58,7 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   one that is merely missing: the bot deletes audio on a refusal, so a wrong or
   new database must never look like one. Both run on a small pool of their own
   (`TimeLimitedDb` in `client.ts`), whose connections are closed when an
-  attempt takes over 10 seconds; the client has no such limit itself, so
+  attempt takes over 10 seconds; the bot's other queries may take 30, so
   hung clips would otherwise use up the connections heartbeats need.
   `removeRecordedSegments` discards clips that should not have been recorded,
   whatever their state, and lists their audio in `orphaned_objects`.
@@ -543,6 +544,24 @@ This is deliberate: the web app imports `@rainbot/db` at build time, and reading
 the env var at module load would break `vite build` (where `DATABASE_URL` is
 absent). **Do not read `DATABASE_URL` at import time** or add top-level DB
 connections.
+
+## Query limits
+
+The bot calls `limitQueries()` before its first query: a query is canceled
+after 30 seconds, waiting for a connection and for locks included, and fails
+with `QUERY_TIMEOUT` at once, or 5 seconds later when the server doesn't
+answer. In a transaction each statement gets its own 30 seconds, and the wait for
+the transaction's connection comes on top. `isDatabaseUnreachable` counts only the second as an outage, for which
+recovery never marks a session failed. Everything the bot does with the
+database must therefore fit in 30 seconds per query and be safe to try again:
+a query that ran out of time may have committed. Unused connections are closed after
+30 seconds, since after a network failure each dead one would cost another
+query its limit. Postgres itself ends a transaction it hears nothing more of for
+60 seconds (`idle_in_transaction_session_timeout`): it may not notice a dead
+connection for hours, and an unfinished `/start` would hold its server's place
+in `sessions_open_guild_unique` all that time. pg-boss's own connections get the same limits in the bot: it
+reads its queues on them, also in the middle of a transaction that sends the
+first job of a queue. The worker, the web app and migrations have no limit.
 
 ## Session and run lock order
 

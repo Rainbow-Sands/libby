@@ -222,7 +222,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   are removed once the session is closed in the database, and `stop-asked.json`
   also when it is resumed.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
-  (about 15s). If they still fail, the
+  (about 15s, or 3 minutes when the database never answers). If they still fail, the
   session's row stays `recording`/`closing`; `/start` stays refused until that
   row is closed. A failed shutdown isn't cached: `unsaved-clips.ts` retries
   every one still registered (`addUnfinishedShutdown`) every 5 minutes, and so

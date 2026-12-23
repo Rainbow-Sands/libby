@@ -1,7 +1,11 @@
 // What the process does on its way up, without Discord or a database.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ startJobQueue: vi.fn(), isDatabaseUnreachable: vi.fn() }));
+const db = vi.hoisted(() => ({
+  limitQueries: vi.fn(),
+  startJobQueue: vi.fn(),
+  isDatabaseUnreachable: vi.fn(),
+}));
 const discord = vi.hoisted(() => ({ registerCommands: vi.fn(), startBot: vi.fn() }));
 const recovery = vi.hoisted(() => ({ recoverSessions: vi.fn() }));
 vi.mock("@rainbot/db", () => db);
@@ -38,6 +42,23 @@ afterEach(() => {
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+// Nothing else would show that it is missing, until a network goes silent.
+it("limits the bot's queries before anything can query", async () => {
+  db.startJobQueue.mockResolvedValue(undefined);
+  await import("./index.ts");
+  await settle();
+  expect(db.limitQueries).toHaveBeenCalledOnce();
+  const [limited] = db.limitQueries.mock.invocationCallOrder;
+  for (const other of [
+    db.startJobQueue,
+    discord.registerCommands,
+    discord.startBot,
+    recovery.recoverSessions,
+  ]) {
+    expect(other.mock.invocationCallOrder[0]).toBeGreaterThan(limited!);
+  }
+});
 
 describe("starting without a database", () => {
   it.each([

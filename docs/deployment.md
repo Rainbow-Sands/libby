@@ -32,6 +32,11 @@ To run without Docker, fill in `.env`, run
 `pnpm --filter @rainbot/db db:migrate`, and start each service the way its
 `packages/<service>/Dockerfile` does. The bot and worker need ffmpeg.
 
+The bot sets `idle_in_transaction_session_timeout` when it connects to
+Postgres, which PgBouncer refuses unless its `ignore_startup_parameters` names
+it. PgBouncer then drops the setting, and a transaction the bot lost its
+connection in can block `/start` in that Discord server until Postgres notices.
+
 Compose builds each service's `DATABASE_URL` from the `POSTGRES_*` values and
 passes `ORIGIN` to the bot and worker as `WEB_URL`.
 

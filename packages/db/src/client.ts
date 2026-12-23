@@ -14,6 +14,55 @@ const OPTIONS = { infer: true, backoff: (n: number) => Math.min(3 ** n / 100, 1)
 
 let instance: DB | null = null;
 let client: postgres.Sql | null = null;
+let limits: Required<QueryLimits> | null = null;
+
+export interface QueryLimits {
+  // How long a query may take, waiting for a connection and for locks included,
+  // before it is canceled. It fails once the server answers that, or 5 seconds
+  // later. (One sent behind another on the same connection gets the time anew
+  // when its turn comes.) In a transaction each statement gets this long, and
+  // the wait for the transaction's connection comes on top.
+  querySeconds?: number;
+  connectSeconds?: number;
+  // A connection unused this long is closed.
+  idleSeconds?: number;
+  // Postgres ends a transaction whose client says nothing for this long between
+  // two statements. Longer than a transaction ever waits for something else:
+  // its first job of a queue may take a connection and a query of pg-boss's.
+  idleTransactionSeconds?: number;
+}
+
+// Makes every query of this process's client fail once it took too long, for
+// the bot: a network that goes silent closes no connection, so a query would
+// wait many minutes for its answer, and hold up the clip or the session it is
+// for. When the server doesn't answer the cancel either, the connection is
+// closed. The connections
+// nobody was using are just as dead, and each would cost another query its
+// whole limit, so they are closed when idle. A query that failed this way may
+// have committed, as when a connection drops.
+//
+// Postgres may not notice for hours that a connection is dead, and keeps the
+// locks of its unfinished transaction. A /start cut off like that would refuse
+// every other in its server, so Postgres ends such a transaction itself.
+//
+// The job queue's own connections get the same limits (startJobQueue).
+//
+// Call it before the first query. Without it nothing is limited: migrations
+// and the worker's and web app's long queries may take their time.
+export function limitQueries({
+  querySeconds = 30,
+  connectSeconds = 10,
+  idleSeconds = 30,
+  idleTransactionSeconds = 60,
+}: QueryLimits = {}): void {
+  if (client) throw new Error("limitQueries must be called before the first query");
+  limits = { querySeconds, connectSeconds, idleSeconds, idleTransactionSeconds };
+}
+
+// What limitQueries set, null without limits.
+export function getQueryLimits(): Required<QueryLimits> | null {
+  return limits;
+}
 
 function databaseUrl(): string {
   const url = process.env.DATABASE_URL;
@@ -21,9 +70,22 @@ function databaseUrl(): string {
   return url;
 }
 
+// The settings of a connection to Postgres under these limits.
+const settings = ({ idleTransactionSeconds }: Required<QueryLimits>) => ({
+  idle_in_transaction_session_timeout: idleTransactionSeconds * 1000,
+});
+
 function getDb(): DB {
   if (!instance) {
-    client = postgres(databaseUrl(), OPTIONS);
+    client = postgres(databaseUrl(), {
+      ...OPTIONS,
+      ...(limits && {
+        query_timeout: limits.querySeconds,
+        connect_timeout: limits.connectSeconds,
+        idle_timeout: limits.idleSeconds,
+        connection: settings(limits),
+      }),
+    });
     instance = drizzle(client, { schema });
   }
   return instance;
@@ -36,8 +98,8 @@ export interface TimeLimitedDbOptions {
 
 // Runs work on a few connections of its own, and closes them when some work
 // takes too long, so queries on a connection that hangs can be tried again
-// without piling up. The client has no such limit itself, and its cancel()
-// asks the server, which a dead connection never reaches. Work sharing the
+// without piling up. This is a shorter limit than limitQueries sets, and one
+// for the whole of the work rather than each query. Work sharing the
 // closed connections fails too, so all of it must be safe to repeat: it may
 // have committed.
 export class TimeLimitedDb {
@@ -57,6 +119,7 @@ export class TimeLimitedDb {
         max: connections,
         connect_timeout: Math.ceil(timeoutMs / 1000),
         idle_timeout: 60,
+        ...(limits && { connection: settings(limits) }),
       });
       this.open = { client: newClient, db: drizzle(newClient, { schema }) };
     }
@@ -97,11 +160,12 @@ export function isDataError(error: unknown): boolean {
 }
 
 // Closes the clients' connections, for tests that drop their database. The
-// next query opens a new client.
+// next query opens a new client, without limits.
 export async function closeDb(): Promise<void> {
   const open = client;
   instance = null;
   client = null;
+  limits = null;
   await Promise.all([open?.end(), ...[...timeLimited].map((limited) => limited.close())]);
 }
 
