@@ -48,7 +48,8 @@ export class SessionShutdownIncompleteError extends Error {
   }
 }
 
-// About 15 seconds in all, well inside the 15 minutes a deferred /stop reply
+// About 15 seconds in all when the database refuses, and about 3 minutes when
+// it is silent and each attempt takes its limit (limitQueries), well inside the 15 minutes a deferred /stop reply
 // stays editable.
 export const SHUTDOWN_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 

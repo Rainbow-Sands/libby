@@ -486,12 +486,13 @@ connections.
 
 ## Query limits
 
-The bot calls `limitQueries()` before its first query: a query fails with
-`QUERY_TIMEOUT` after 30 seconds, waiting for a connection and for locks
-included, and `isDatabaseUnreachable` counts that as an outage, so recovery
-never marks a session failed for it. Everything the bot does with the database
-must therefore fit in 30 seconds per query and be safe to try again: a query
-that ran out of time may have committed. Unused connections are closed after
+The bot calls `limitQueries()` before its first query: a query is canceled
+after 30 seconds, waiting for a connection and for locks included, and fails
+with `QUERY_TIMEOUT` at once, or 5 seconds later when the server doesn't
+answer. `isDatabaseUnreachable` counts only the second as an outage, for which
+recovery never marks a session failed. Everything the bot does with the
+database must therefore fit in 30 seconds per query and be safe to try again:
+a query that ran out of time may have committed. Unused connections are closed after
 30 seconds, since after a network failure each dead one would cost another
 query its limit. The worker, the web app and migrations have no limit, and
 pg-boss's own connections aren't covered.

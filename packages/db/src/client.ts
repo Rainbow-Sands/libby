@@ -17,7 +17,10 @@ let client: postgres.Sql | null = null;
 let limits: postgres.Options<{}> = {};
 
 export interface QueryLimits {
-  // How long a query may take, waiting for a connection and for locks included.
+  // How long a query may take, waiting for a connection and for locks included,
+  // before it is canceled. It fails once the server answers that, or 5 seconds
+  // later. (One sent behind another on the same connection gets the time anew
+  // when its turn comes.)
   querySeconds?: number;
   connectSeconds?: number;
   // A connection unused this long is closed.
@@ -27,8 +30,8 @@ export interface QueryLimits {
 // Makes every query of this process's client fail once it took too long, for
 // the bot: a network that goes silent closes no connection, so a query would
 // wait many minutes for its answer, and hold up the clip or the session it is
-// for. A query that ran out of time is canceled, and its connection is closed
-// when the server doesn't answer that within 5 seconds either. The connections
+// for. When the server doesn't answer the cancel either, the connection is
+// closed. The connections
 // nobody was using are just as dead, and each would cost another query its
 // whole limit, so they are closed when idle. A query that failed this way may
 // have committed, as when a connection drops.

@@ -195,7 +195,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   lands in exactly one of them. The new encoder starts first; if it can't, the
   old clip goes on and the split is tried again 30s later.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
-  (about 15s). If they still fail, the bot leaves voice anyway and the
+  (about 15s, or 3 minutes when the database never answers). If they still fail, the bot leaves voice anyway and the
   session's row stays `recording`/`closing`; `/start` stays refused until that
   row is closed. A failed shutdown isn't cached: `unsaved-clips.ts` retries
   every one still registered (`addUnfinishedShutdown`) every 5 minutes, and so

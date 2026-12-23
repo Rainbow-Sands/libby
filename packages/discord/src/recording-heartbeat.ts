@@ -2,9 +2,9 @@
 // RECORDING_STALL_MINUTES (30 by default, 15 at least), so a missed beat or a
 // restart for a deploy never makes a live recording look stalled.
 export const RECORDING_HEARTBEAT_MS = 60_000;
-// How long one beat may take. Neither the beat nor the database client has a
-// timeout of its own, and a beat that never settled would hold off every
-// later one, so a live recording would read as stalled. A beat past this is
+// How long one beat may take. The database client's own limit (limitQueries)
+// is for each query and can end later than this, and a beat that is late
+// would hold off the next one, so a live recording would read as stalled. A beat past this is
 // given up (its result ignored) and the next one is sent on time.
 export const RECORDING_HEARTBEAT_TIMEOUT_MS = 30_000;
 

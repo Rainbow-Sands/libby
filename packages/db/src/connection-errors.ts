@@ -1,3 +1,5 @@
+import postgres from "postgres";
+
 // Error codes that mean the database could not be asked, or was cut off
 // before it answered: postgres.js's own, the network's, and Postgres's while
 // it starts, stops or has no connection left.
@@ -14,8 +16,6 @@ const UNREACHABLE_CODES = new Set([
   "ENOTFOUND",
   "EPIPE",
   "ETIMEDOUT",
-  // A query over the limit set by limitQueries.
-  "QUERY_TIMEOUT",
   "53300",
   "57P01",
   "57P02",
@@ -27,6 +27,10 @@ const UNREACHABLE_CODES = new Set([
 export function isDatabaseUnreachable(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const code = (error as { code?: unknown }).code;
+  // A query over the limit set by limitQueries. Its cause is Postgres's own
+  // error when Postgres answered that it canceled it: slow, or waiting for a
+  // lock, but there.
+  if (code === "QUERY_TIMEOUT") return !(error.cause instanceof postgres.PostgresError);
   // Class 08 is Postgres's "connection exception".
   if (typeof code === "string" && (UNREACHABLE_CODES.has(code) || /^08...$/.test(code))) {
     return true;

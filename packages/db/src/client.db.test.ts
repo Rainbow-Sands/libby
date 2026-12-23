@@ -1,6 +1,6 @@
 import net from "node:net";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeDb, db, limitQueries, TimeLimitedDb } from "./client.ts";
 import { isDatabaseUnreachable } from "./connection-errors.ts";
 
@@ -116,14 +116,19 @@ describe("limitQueries", () => {
       proxy.state.hanging = true;
 
       const transaction = db.transaction((tx) => tx.execute(sql`select 1`));
-      for (const answer of await Promise.allSettled([one(), transaction])) {
+      // More than there are connections, so some never get one.
+      const queries = Array.from({ length: 14 }, () =>
+        db.transaction((tx) => tx.execute(sql`select 1`)),
+      );
+      for (const answer of await Promise.allSettled([one(), transaction, ...queries])) {
         expect(answer.status === "rejected" && isDatabaseUnreachable(answer.reason)).toBe(true);
       }
 
       proxy.state.hanging = false;
       const back = Date.now();
-      expect([...(await one())]).toEqual([{ one: 1 }]);
-      expect(Date.now() - back).toBeLessThan(500);
+      // At most one connection limit, for connections begun in the silence.
+      await vi.waitFor(async () => expect([...(await one())]).toEqual([{ one: 1 }]), 5_000);
+      expect(Date.now() - back).toBeLessThan(2_000);
     });
   }, 15_000);
 
@@ -157,7 +162,9 @@ describe("limitQueries", () => {
         const long = holdLock(2);
         await long.held;
         const error = await wait().catch((failure: unknown) => failure);
-        expect(isDatabaseUnreachable(error)).toBe(true);
+        expect(error).toMatchObject({ cause: { code: "QUERY_TIMEOUT" } });
+        // Postgres answered, so this is no outage.
+        expect(isDatabaseUnreachable(error)).toBe(false);
         // It let go of the lock it had.
         const [free] = await db.execute<{ free: boolean }>(
           sql`select pg_try_advisory_xact_lock(43) as free`,
