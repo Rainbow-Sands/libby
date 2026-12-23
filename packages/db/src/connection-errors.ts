@@ -2,7 +2,8 @@ import postgres from "postgres";
 
 // Error codes that mean the database could not be asked, or was cut off
 // before it answered: postgres.js's own, the network's, and Postgres's while
-// it starts, stops or has no connection left.
+// it starts, stops, has no connection left, or ended a transaction it heard
+// nothing more of (25P03).
 const UNREACHABLE_CODES = new Set([
   "CONNECTION_CLOSED",
   "CONNECTION_DESTROYED",
@@ -16,6 +17,7 @@ const UNREACHABLE_CODES = new Set([
   "ENOTFOUND",
   "EPIPE",
   "ETIMEDOUT",
+  "25P03",
   "53300",
   "57P01",
   "57P02",

@@ -5,12 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeDb, db, limitQueries, TimeLimitedDb } from "./client.ts";
 import { isDatabaseUnreachable } from "./connection-errors.ts";
 import { enqueueJob, JOB_QUEUES, startJobQueue, stopJobQueue } from "./jobs.ts";
+import { createRecordingSession, hasOpenRecordingForGuild } from "./recording.ts";
+import { sessions } from "./schema.ts";
+import { createCampaign } from "./testing/fixtures.ts";
 
 // Stands between the client and Postgres, and can stop passing anything on
 // without closing a connection, as a dead network does.
 async function flakyProxy() {
   const target = new URL(process.env.DATABASE_URL!);
-  const state = { hanging: false };
+  // unnoticed: Postgres isn't told either when a client gives up.
+  const state = { hanging: false, unnoticed: false };
   const sockets = new Set<net.Socket>();
   let opened = 0;
   const server = net.createServer((client) => {
@@ -25,7 +29,7 @@ async function flakyProxy() {
       from.on("error", () => undefined);
       from.on("close", () => {
         sockets.delete(from);
-        to.destroy();
+        if (!state.unnoticed) to.destroy();
       });
     }
   });
@@ -219,6 +223,64 @@ describe("limitQueries", () => {
     } finally {
       proxy.close();
       await stopJobQueue();
+      await closeDb();
+    }
+  }, 20_000);
+
+  it("frees what a dead connection held, though Postgres never noticed", async () => {
+    const campaignId = await createCampaign();
+    const open = (id: string) =>
+      createRecordingSession({
+        id,
+        campaignId,
+        guildId: "g1",
+        channelId: "c1",
+        sessionDir: `/${id}`,
+      });
+    await closeDb();
+    const proxy = await flakyProxy();
+    process.env.DATABASE_URL = proxy.url;
+    limitQueries({
+      querySeconds: 1,
+      connectSeconds: 1,
+      idleSeconds: 30,
+      idleTransactionSeconds: 2,
+    });
+    const others = new TimeLimitedDb({ timeoutMs: 1_000, connections: 1 });
+    try {
+      proxy.state.unnoticed = true;
+      // A /start cut off before its commit, and a heartbeat's connection.
+      const cutOff = (own: typeof db) =>
+        own.transaction(async (tx) => {
+          await tx.insert(sessions).values({
+            id: own === db ? "dead-start" : "dead-other",
+            campaignId,
+            guildId: own === db ? "g1" : "g2",
+            channelId: "c1",
+            sessionDir: "/dead",
+            startedAt: new Date(),
+          });
+          proxy.state.hanging = true;
+          await tx.execute(sql`select 1`);
+        });
+      await unreachable(cutOff(db));
+      proxy.state.hanging = false;
+      await unreachable(others.run(cutOff as never));
+      proxy.state.hanging = false;
+
+      // Both held a place in sessions_open_guild_unique.
+      await vi.waitFor(async () => {
+        const [held] = await db.execute<{ count: number }>(
+          sql`select count(*)::int from pg_stat_activity
+            where datname = current_database() and state like 'idle in transaction%'`,
+        );
+        expect(held!.count).toBe(0);
+      }, 5_000);
+      await open("alive");
+      expect(await hasOpenRecordingForGuild("g1")).toBe(true);
+    } finally {
+      await others.close();
+      proxy.close();
       await closeDb();
     }
   }, 20_000);

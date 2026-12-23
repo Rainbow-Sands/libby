@@ -5,7 +5,7 @@ import { isDatabaseUnreachable } from "./connection-errors.ts";
 const withCode = (code: string) => Object.assign(new Error(code), { code });
 
 describe("isDatabaseUnreachable", () => {
-  it.each(["CONNECTION_CLOSED", "ECONNRESET", "QUERY_TIMEOUT", "57P01", "08006"])(
+  it.each(["CONNECTION_CLOSED", "ECONNRESET", "QUERY_TIMEOUT", "25P03", "57P01", "08006"])(
     "knows %s",
     (code) => {
       expect(isDatabaseUnreachable(withCode(code))).toBe(true);

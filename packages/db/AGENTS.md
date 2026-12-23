@@ -495,7 +495,10 @@ recovery never marks a session failed. Everything the bot does with the
 database must therefore fit in 30 seconds per query and be safe to try again:
 a query that ran out of time may have committed. Unused connections are closed after
 30 seconds, since after a network failure each dead one would cost another
-query its limit. pg-boss's own connections get the same limits in the bot: it
+query its limit. Postgres itself ends a transaction it hears nothing more of for
+60 seconds (`idle_in_transaction_session_timeout`): it may not notice a dead
+connection for hours, and an unfinished `/start` would hold its server's place
+in `sessions_open_guild_unique` all that time. pg-boss's own connections get the same limits in the bot: it
 reads its queues on them, also in the middle of a transaction that sends the
 first job of a queue. The worker, the web app and migrations have no limit.
 

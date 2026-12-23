@@ -272,6 +272,7 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
     query_timeout: limits.querySeconds * 1000,
     connectionTimeoutMillis: limits.connectSeconds * 1000,
     idleTimeoutMillis: limits.idleSeconds * 1000,
+    idle_in_transaction_session_timeout: limits.idleTransactionSeconds * 1000,
   };
   boss = new PgBoss({
     ...poolLimits,

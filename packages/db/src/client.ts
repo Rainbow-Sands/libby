@@ -26,6 +26,10 @@ export interface QueryLimits {
   connectSeconds?: number;
   // A connection unused this long is closed.
   idleSeconds?: number;
+  // Postgres ends a transaction whose client says nothing for this long between
+  // two statements. Longer than a transaction ever waits for something else:
+  // its first job of a queue may take a connection and a query of pg-boss's.
+  idleTransactionSeconds?: number;
 }
 
 // Makes every query of this process's client fail once it took too long, for
@@ -37,6 +41,10 @@ export interface QueryLimits {
 // whole limit, so they are closed when idle. A query that failed this way may
 // have committed, as when a connection drops.
 //
+// Postgres may not notice for hours that a connection is dead, and keeps the
+// locks of its unfinished transaction. A /start cut off like that would refuse
+// every other in its server, so Postgres ends such a transaction itself.
+//
 // The job queue's own connections get the same limits (startJobQueue).
 //
 // Call it before the first query. Without it nothing is limited: migrations
@@ -45,9 +53,10 @@ export function limitQueries({
   querySeconds = 30,
   connectSeconds = 10,
   idleSeconds = 30,
+  idleTransactionSeconds = 60,
 }: QueryLimits = {}): void {
   if (client) throw new Error("limitQueries must be called before the first query");
-  limits = { querySeconds, connectSeconds, idleSeconds };
+  limits = { querySeconds, connectSeconds, idleSeconds, idleTransactionSeconds };
 }
 
 // What limitQueries set, null without limits.
@@ -61,6 +70,11 @@ function databaseUrl(): string {
   return url;
 }
 
+// The settings of a connection to Postgres under these limits.
+const settings = ({ idleTransactionSeconds }: Required<QueryLimits>) => ({
+  idle_in_transaction_session_timeout: idleTransactionSeconds * 1000,
+});
+
 function getDb(): DB {
   if (!instance) {
     client = postgres(databaseUrl(), {
@@ -69,6 +83,7 @@ function getDb(): DB {
         query_timeout: limits.querySeconds,
         connect_timeout: limits.connectSeconds,
         idle_timeout: limits.idleSeconds,
+        connection: settings(limits),
       }),
     });
     instance = drizzle(client, { schema });
@@ -104,6 +119,7 @@ export class TimeLimitedDb {
         max: connections,
         connect_timeout: Math.ceil(timeoutMs / 1000),
         idle_timeout: 60,
+        ...(limits && { connection: settings(limits) }),
       });
       this.open = { client: newClient, db: drizzle(newClient, { schema }) };
     }
