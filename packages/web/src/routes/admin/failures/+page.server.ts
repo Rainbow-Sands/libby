@@ -30,6 +30,7 @@ import {
   toFailureViews,
   toOutageViews,
 } from "$lib/server/session-problems";
+import { WORLD_PASSED_MESSAGE } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
 
 const VIEWS = ["open", "handled", "all"] as const;
@@ -187,8 +188,7 @@ export const actions: Actions = {
         });
       case "later-sessions":
         return fail(409, {
-          message:
-            "A later session of this campaign has been added to the world since, so this one can't be fitted in. Only rebuilding the world from this session can add it.",
+          message: WORLD_PASSED_MESSAGE,
         });
       case "session-unfinished":
         return fail(409, {
@@ -250,13 +250,12 @@ export const actions: Actions = {
         };
       case "later-sessions":
         return fail(409, {
-          message:
-            "A later session of this campaign has been added to the world since, so this one can't be fitted in. Only rebuilding the world from this session can add it.",
+          message: WORLD_PASSED_MESSAGE,
         });
       case "session-unfinished":
         return fail(409, {
           message:
-            "This session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes puts the world update back in line by itself.",
+            "This session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes puts the world update back in line by itself, unless a later session has been added to the world by then.",
         });
       case "not-failed":
         return fail(409, {

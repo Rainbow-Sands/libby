@@ -1,7 +1,11 @@
 <script lang="ts">
   import type { SessionWorldChanges } from "@rainbot/db";
   import WorldAvatar from "./WorldAvatar.svelte";
-  import { WORLD_STALLED_NOTE, WORLD_UPDATE_FAILED_TEXT } from "$lib/sessions";
+  import {
+    WORLD_SKIPPED_TOO_LATE_TEXT,
+    WORLD_STALLED_NOTE,
+    WORLD_UPDATE_FAILED_TEXT,
+  } from "$lib/sessions";
   import { KIND_LABELS, avatarHref, transcriptHref, worldPageHref } from "$lib/world";
 
   let {
@@ -78,6 +82,8 @@
     {#if adminNote}
       <p class="muted">{adminNote}</p>
     {/if}
+  {:else if changes.status === "skipped" && changes.tooLate}
+    <p class="empty">{WORLD_SKIPPED_TOO_LATE_TEXT}</p>
   {:else if changes.status === "skipped"}
     <p class="empty">This session had no notes for Libby to update the world from.</p>
   {:else if changes.pages.length === 0 && duplicates.length === 0}

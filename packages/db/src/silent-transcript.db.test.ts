@@ -45,7 +45,12 @@ import {
   hasTranscribedLines,
   startTranscriptRegeneration,
 } from "./transcription.ts";
-import { getWorldProgress, markWorldUpdateSkipped, nextWorldStep } from "./world-store.ts";
+import {
+  getSessionWorldChanges,
+  getWorldProgress,
+  markWorldUpdateSkipped,
+  nextWorldStep,
+} from "./world-store.ts";
 
 // Finished sessions whose transcript has no lines: nobody spoke, or everyone
 // who did is left out in Who's who.
@@ -206,11 +211,16 @@ describe("a recap for a session without lines", () => {
     const { sessionId, campaignId } = await silentRoom(OUT);
     const later = await reachesNext(campaignId, sessionId);
     await record(campaignId, later, update([]), noRecap);
+    // Without notes it has nothing to be too late with.
+    expect(await getSessionWorldChanges(sessionId)).toMatchObject({ tooLate: false });
     const back = await rename(sessionId, NAMES);
     await aggregate(back);
     expect(await writeUp(back)).toBe(true);
     expect((await session(sessionId)).recap).toBe("recap");
-    expect(await worldStatus(sessionId)).toBe("skipped");
+    expect(await getSessionWorldChanges(sessionId)).toMatchObject({
+      status: "skipped",
+      tooLate: true,
+    });
     expect(await nextWorldStep(campaignId)).toEqual({ kind: "finished" });
   });
 

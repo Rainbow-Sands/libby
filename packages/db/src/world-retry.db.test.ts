@@ -7,6 +7,7 @@ import { sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
 import type { RecapSections } from "./session-notes.ts";
 import type { WorldUpdate } from "./world.ts";
 import {
+  getSessionWorldChanges,
   getWorldProgress,
   getWorldSummary,
   getWorldUpdateAfterRegeneration,
@@ -261,6 +262,19 @@ async function regenerateS2() {
   await db.update(sessions).set({ activeRunId: randomUUID() }).where(eq(sessions.id, "s2"));
 }
 
+describe("getSessionWorldChanges", () => {
+  it("says a failed update is too late once a later session is in, also while it is regenerated", async () => {
+    await failS2();
+    expect(await getSessionWorldChanges("s2")).toMatchObject({ status: "failed", tooLate: false });
+    expect(await record("s3", introduces("Ireena"))).toBe("recorded");
+    expect(await getSessionWorldChanges("s2")).toMatchObject({ status: "failed", tooLate: true });
+    await regenerateS2();
+    expect(await getSessionWorldChanges("s2")).toMatchObject({ tooLate: true });
+    // The ones the world has are never too late.
+    expect(await getSessionWorldChanges("s1")).toMatchObject({ status: "done", tooLate: false });
+  });
+});
+
 describe("getWorldUpdateAfterRegeneration", () => {
   it("says a regeneration will put the update back while nothing later is applied", async () => {
     await failS2();
@@ -271,7 +285,7 @@ describe("getWorldUpdateAfterRegeneration", () => {
     expect(await getWorldUpdateAfterRegeneration("s2")).toBe("available");
   });
 
-  it("says only a rebuild adds it once a later session has been applied", async () => {
+  it("says the world has moved on once a later session has been applied", async () => {
     await failS2();
     await recordWorldUpdate(
       campaignId,

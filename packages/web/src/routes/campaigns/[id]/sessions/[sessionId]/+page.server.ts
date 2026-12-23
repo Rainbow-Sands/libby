@@ -37,7 +37,12 @@ import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/
 import { requireCampaignManager } from "$lib/server/campaign-access";
 import { describeSessionFailure, UNSPLIT_TRACKS_REFUSAL } from "$lib/server/session-failure";
 import { toWorldLinkPages } from "$lib/server/world";
-import { failedWorldNote, worldRetryBlockedMessage } from "$lib/sessions";
+import {
+  failedWorldNote,
+  WORLD_PASSED_MESSAGE,
+  WORLD_TOO_LATE_TEXT,
+  worldRetryBlockedMessage,
+} from "$lib/sessions";
 import { deleteSessionAndObjects } from "$lib/server/session-deletion";
 import { billingWaitLink } from "$lib/billing";
 import { campaignStanding } from "$lib/server/campaign-standing";
@@ -223,6 +228,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       : null,
   ]);
 
+  // A later session may have got in between the two reads.
+  const worldTooLate = worldChanges?.tooLate || worldAfterRegeneration === "later-sessions";
+
   // Why a failed session failed, in plain words for everyone who can view
   // it; what to fix and the raw error only for admins.
   const failure = failed ? sessionFailure(runError, failedTranscriptions, canRegenerate) : null;
@@ -254,9 +262,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       canRegenerate && failure?.recoverable !== false ? failedTranscriptions : 0,
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
-    failedWorldNote: failedWorldNote(session.regeneration, worldAfterRegeneration),
+    failedWorldNote: worldTooLate
+      ? WORLD_TOO_LATE_TEXT
+      : failedWorldNote(session.regeneration, worldAfterRegeneration),
+    // The note above it already says a session the world passed can't be added.
     worldRetryNote:
-      access.isAdmin && session.regeneration && worldChanges?.status === "failed"
+      access.isAdmin && !worldTooLate && session.regeneration && worldChanges?.status === "failed"
         ? worldRetryBlockedMessage(session, worldAfterRegeneration)
         : null,
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
@@ -364,9 +375,7 @@ export const actions: Actions = {
     switch (result.kind) {
       case "later-sessions":
         return fail(409, {
-          message:
-            "Later sessions have already added to the world, so Libby can't fit this one in " +
-            "without rebuilding the world from here.",
+          message: WORLD_PASSED_MESSAGE,
         });
       case "session-unfinished":
         return fail(409, {

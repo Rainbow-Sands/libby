@@ -536,6 +536,8 @@ describe("sessions on hold for the AI settings", () => {
 });
 
 describe("failed world updates", () => {
+  const WORLD_PASSED =
+    "A later session has been added to the world since, and Libby adds sessions in order, so she can't add this one any more. Its recap and transcript are safe.";
   const update = {
     sessionId: "manual-1797647341029-4d155592",
     sessionTitle: null,
@@ -589,8 +591,9 @@ describe("failed world updates", () => {
     const later = byKey.get("world:s-later")!;
     expect(later.worldRetry).toBe(false);
     expect(later.fix).toBeNull();
-    expect(later.reason).toMatch(/later session .* has been added to the world/);
-    expect(later.reason).toMatch(/Only rebuilding the world from this session can add it\./);
+    expect(later.reason).toBe(
+      `Libby gave up adding this session to the world after 13 attempts. ${WORLD_PASSED} Mark this handled once you've seen it.`,
+    );
 
     const unfinished = byKey.get("world:s-unfinished")!;
     expect(unfinished.worldRetry).toBe(false);
@@ -643,6 +646,15 @@ describe("failed world updates", () => {
     ]);
   });
 
+  it("doesn't ask to mark one handled that already is", async () => {
+    db.listFailedWorldUpdates.mockResolvedValue([{ ...update, retry: "later-sessions" }]);
+    db.listHandledWorldUpdates.mockResolvedValue([
+      { sessionId: update.sessionId, handledAt: new Date(), handledBy: "Mira" },
+    ]);
+    const handled = (await load(event(ADMIN, {}, "?show=handled"))) as Data;
+    expect(handled.problems[0].reason).toMatch(/Its recap and transcript are safe\.$/);
+  });
+
   it("marks one handled and reopens it by session", async () => {
     const form = { kind: "world", sessionId: update.sessionId };
     expect(await actions.handle(event(ADMIN, form))).toEqual({
@@ -679,9 +691,9 @@ describe("failed world updates", () => {
     expect(worker.requestWorldUpdateRetry).toHaveBeenCalledWith(update.sessionId);
 
     const refusals = {
-      "later-sessions": /Only rebuilding the world from this session can add it\./,
+      "later-sessions": WORLD_PASSED,
       "session-unfinished":
-        /A regeneration that finishes puts the world update back in line by itself\./,
+        /puts the world update back in line by itself, unless a later session has been added to the world by then\./,
       "not-failed": /isn't failed any more/,
     };
     for (const [kind, message] of Object.entries(refusals)) {
@@ -927,7 +939,10 @@ describe("stuck world updates", () => {
       ["moved", /moved on since this page loaded/],
       ["waiting", /waiting on another session first/],
       ["live-job", /^Libby still has a world job queued or running/],
-      ["later-sessions", /later session of this campaign has been added/],
+      [
+        "later-sessions",
+        /^A later session has been added to the world since, .* Its recap and transcript are safe\.$/,
+      ],
       ["session-unfinished", /isn't finished/],
     ] as const) {
       db.restartStuckWorldUpdate.mockResolvedValue({ kind });

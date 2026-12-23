@@ -6,7 +6,12 @@ import type {
   StuckWorldUpdate,
 } from "@rainbot/db";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
-import { sessionTitle, sessionWaitNotice, type SessionName } from "$lib/sessions";
+import {
+  sessionTitle,
+  sessionWaitNotice,
+  WORLD_PASSED_MESSAGE,
+  type SessionName,
+} from "$lib/sessions";
 import {
   CLIP_TRANSCRIPTION_FIX,
   describeSessionFailure,
@@ -349,13 +354,13 @@ export function toHoldView(wait: AiSettingsWait, now: Date): ProblemView {
   };
 }
 
-function worldUpdateReason(update: FailedWorldUpdate): string {
+function worldUpdateReason(update: FailedWorldUpdate, handled: boolean): string {
   const gaveUp = `Libby gave up adding this session to the world after ${plural(update.attempts, "attempt", "attempts")}.`;
   switch (update.retry) {
     case "available":
       return `${gaveUp} ${describeSessionFailure(update.error).reason} Nothing later has been added to the world since, so running it again once that's fixed puts it back in line.`;
     case "later-sessions":
-      return `${gaveUp} A later session of this campaign has been added to the world since, so a retry can't fit this one in. Only rebuilding the world from this session can add it.`;
+      return `${gaveUp} ${WORLD_PASSED_MESSAGE}${handled ? "" : " Mark this handled once you've seen it."}`;
     case "session-unfinished":
       // A regeneration that publishes requeues the update itself
       // (requeueWorldUpdate in completeProcessingRun), under the same
@@ -384,7 +389,7 @@ export function toWorldUpdateView(
     sessionStartedAt: update.sessionStartedAt,
     at: update.failedAt,
     step: "Updating the world",
-    reason: worldUpdateReason(update),
+    reason: worldUpdateReason(update, handled !== undefined),
     error: update.error,
     retry: null,
     worldRetry: update.retry === "available",

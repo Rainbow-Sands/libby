@@ -268,6 +268,8 @@ describe("failed world update during a regeneration", () => {
   const WORLD_TAB = `${BASE}?tab=world`;
   const PLAIN =
     "Libby couldn't add this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.";
+  const TOO_LATE =
+    "Libby couldn't add this session to the world, and a later session has been added since, so she can't add it any more. This session's recap and transcript are safe.";
   const TRY_AGAIN =
     "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
 
@@ -284,6 +286,7 @@ describe("failed world update during a regeneration", () => {
       status: "failed",
       report: null,
       pages: [],
+      tooLate: false,
     });
   });
 
@@ -306,17 +309,22 @@ describe("failed world update during a regeneration", () => {
     });
   });
 
-  it("promises nothing once a later session is in the world", async () => {
+  it.each([
+    ["while it is regenerated", REGENERATION],
+    ["with nothing running", null],
+  ])("says once, to everyone, that a later session keeps it out, %s", async (_, regeneration) => {
     const db = await import("@rainbot/db");
-    vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue("later-sessions");
-    session.current = sessionRow({ status: "done", regeneration: REGENERATION });
-
-    expect(await notes(PLAYER)).toEqual({ failed: PLAIN, admin: null });
-    expect(await notes(ADMIN)).toEqual({
-      failed: PLAIN,
-      admin:
-        "A later session is already in the world, so adding this one needs a full world rebuild.",
+    vi.mocked(db.getSessionWorldChanges).mockResolvedValue({
+      status: "failed",
+      report: null,
+      pages: [],
+      tooLate: true,
     });
+    vi.mocked(db.getWorldUpdateAfterRegeneration).mockResolvedValue("later-sessions");
+    session.current = sessionRow({ status: "done", regeneration });
+
+    expect(await notes(PLAYER)).toEqual({ failed: TOO_LATE, admin: null });
+    expect(await notes(ADMIN)).toEqual({ failed: TOO_LATE, admin: null });
   });
 
   it("promises players nothing for a re-transcription, which may write no ledger", async () => {
@@ -440,7 +448,7 @@ describe("action retryWorldUpdate", () => {
     });
   });
 
-  it("says a regenerated session needs a rebuild once a later session is in the world", async () => {
+  it("says a regenerated session stays out once a later session is in the world", async () => {
     const db = await import("@rainbot/db");
     session.current = sessionRow({ status: "done", regeneration: REGENERATION });
     vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({
@@ -452,14 +460,21 @@ describe("action retryWorldUpdate", () => {
       status: 409,
       data: {
         message:
-          "A later session is already in the world, so adding this one needs a full world rebuild.",
+          "A later session is already in the world, and Libby adds sessions in order, so she can't add this one any more.",
       },
     });
   });
 
   it("explains when later sessions already built on the world", async () => {
     vi.mocked(worker.requestWorldUpdateRetry).mockResolvedValueOnce({ kind: "later-sessions" });
-    expect(await call(action, ADMIN)).toMatchObject({ kind: "fail", status: 409 });
+    expect(await call(action, ADMIN)).toMatchObject({
+      kind: "fail",
+      status: 409,
+      data: {
+        message:
+          "A later session has been added to the world since, and Libby adds sessions in order, so she can't add this one any more. Its recap and transcript are safe.",
+      },
+    });
   });
 
   it("is offered to site admins only", async () => {

@@ -283,7 +283,7 @@ function activeRunSessions(campaignId: string) {
 // Sessions update the world strictly oldest first, each reading the world the
 // previous one left. A session is eligible only after the newest session
 // already applied, so a session that finishes late (a failure retried much
-// later) never rewrites history; rebuilding the world handles that. A failed
+// later) never rewrites history and stays out of the world. A failed
 // update an admin retries (retryWorldUpdate) is eligible again only while no
 // later session has been applied.
 //
@@ -484,7 +484,7 @@ export async function getWorldUpdateRetry(sessionId: string): Promise<WorldUpdat
 // it publishes a new ledger (completeProcessingRun): "available" when the
 // run will put it back in the chain, as no later session's update is applied
 // or still pending; "later-sessions" when a later one has been applied, so
-// only rebuilding the world adds it; "later-pending" when a later one is
+// it stays out of the world; "later-pending" when a later one is
 // still pending and may be applied first, so neither is sure yet. Null when
 // the update has not failed. A run that writes no new ledger leaves it failed.
 export type WorldUpdateAfterRegeneration = "available" | "later-sessions" | "later-pending";
@@ -519,8 +519,8 @@ export type RetryWorldUpdateResult =
   | { kind: "not-failed" }
   | { kind: Exclude<WorldUpdateRetry, "available"> };
 
-// Puts a failed world update back in the chain with a fresh set of attempts,
-// short of rebuilding the world, and wakes the campaign's world chain in the
+// Puts a failed world update back in the chain with a fresh set of attempts
+// and wakes the campaign's world chain in the
 // same transaction. Only while the session is done and no later session has
 // been applied: the chain then picks it up next, in order, and
 // recordWorldUpdate holds back a later session already being written. A
@@ -1396,6 +1396,10 @@ export interface SessionWorldChanges {
   status: WorldUpdateStatus | null;
   report: WorldUpdateReport | null;
   pages: WorldPageChange[];
+  // The world doesn't have this session and never will: its update failed, or
+  // it was skipped before it had notes (a voice was brought back since), and a
+  // later session has been applied.
+  tooLate: boolean;
 }
 
 // How many pages a session's world update wrote, for the tab label.
@@ -1461,8 +1465,12 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
         status: worldUpdates.status,
         report: worldUpdates.report,
         changes: worldUpdates.changes,
+        tooLate: sql<boolean>`(${worldUpdates.status} = 'failed'
+          or (${worldUpdates.status} = 'skipped' and ${currentArtifact("session_ledger")}))
+          and ${laterSessionApplied}`,
       })
       .from(worldUpdates)
+      .innerJoin(sessions, eq(sessions.id, worldUpdates.sessionId))
       .where(eq(worldUpdates.sessionId, sessionId))
       .limit(1),
     db
@@ -1483,7 +1491,7 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
         ),
       ),
   ]);
-  if (!update) return { status: null, report: null, pages: [] };
+  if (!update) return { status: null, report: null, pages: [], tooLate: false };
 
   let changes = update.changes;
   if (!changes && update.status === "done") {
@@ -1502,6 +1510,7 @@ export async function getSessionWorldChanges(sessionId: string): Promise<Session
   return {
     status: update.status,
     report: update.report,
+    tooLate: update.tooLate,
     pages: pages.toSorted(
       (a, b) => Number(b.created) - Number(a.created) || a.name.localeCompare(b.name),
     ),

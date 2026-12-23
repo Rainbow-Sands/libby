@@ -337,6 +337,21 @@ export function sessionProgressNote(status: SessionStatus): string {
 export const WORLD_UPDATE_FAILED_TEXT =
   "Libby couldn't add this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.";
 
+// The same once a later session is in the world: Libby adds sessions in order,
+// so there is nothing left for her to look into.
+export const WORLD_TOO_LATE_TEXT =
+  "Libby couldn't add this session to the world, and a later session has been added since, so she can't add it any more. This session's recap and transcript are safe.";
+
+// The tab for a session the world skipped for having no notes, which got them
+// (a voice was brought back) only after a later session was in the world.
+export const WORLD_SKIPPED_TOO_LATE_TEXT =
+  "Libby had no notes for this session when a later one was added to the world, so she can't add it any more. This session's recap and transcript are safe.";
+
+// Told to an admin who runs a world update again, and by its entry on the
+// failures page, once a later session is in the world.
+export const WORLD_PASSED_MESSAGE =
+  "A later session has been added to the world since, and Libby adds sessions in order, so she can't add this one any more. Its recap and transcript are safe.";
+
 // What the delete dialog says goes: `unrecapped` is the deletion plan's, set
 // for a session waiting for billing with no recap, and says whether Libby has
 // transcribed any of it.
@@ -539,7 +554,7 @@ export function worldRetryBlockedMessage(
 ): string {
   if (session.regeneration) {
     if (after === "later-sessions") {
-      return "A later session is already in the world, so adding this one needs a full world rebuild.";
+      return "A later session is already in the world, and Libby adds sessions in order, so she can't add this one any more.";
     }
     if (after === "available") {
       return session.regeneration.kind === "retranscription"
@@ -557,7 +572,8 @@ export function worldRetryBlockedMessage(
 // The World changes tab's note for a failed world update, for everyone in
 // the campaign. Only a recap rewrite is sure to write a new ledger, so only
 // then, and only while no later session is in the world, does Libby promise
-// to try again (see worldRetryBlockedMessage).
+// to try again (see worldRetryBlockedMessage). Once one is, the page shows
+// WORLD_TOO_LATE_TEXT instead.
 export function failedWorldNote(
   regeneration: { kind: ProcessingRunKind } | null,
   after: WorldUpdateAfterRegeneration | null,

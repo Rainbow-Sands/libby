@@ -600,14 +600,14 @@ describe("worldRetryBlockedMessage", () => {
     );
   });
 
-  it("says a later session in the world means a rebuild, with no retry promised", () => {
+  it("says a later session in the world keeps this one out, with no retry promised", () => {
     for (const kind of ["inference", "retranscription"] as const) {
       const message = worldRetryBlockedMessage(
         { status: "done", regeneration: { kind } },
         "later-sessions",
       );
       expect(message).toBe(
-        "A later session is already in the world, so adding this one needs a full world rebuild.",
+        "A later session is already in the world, and Libby adds sessions in order, so she can't add this one any more.",
       );
       expect(message).not.toMatch(/retry|will add/i);
     }
