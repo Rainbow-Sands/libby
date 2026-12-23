@@ -360,7 +360,10 @@ export async function advanceTranscriptionBarrier(
 
 // Whether Who's who says that no voice of the session is part of the game.
 // Then no clip is missed, and the session ends without a recap.
-async function everyoneLeftOut(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
+export async function everyoneLeftOut(
+  tx: DatabaseTransaction,
+  sessionId: string,
+): Promise<boolean> {
   const [row] = await tx
     .select({ leftOut: sql<boolean>`bool_and(${sessionSpeakers.ignored})` })
     .from(sessionSpeakers)
@@ -511,6 +514,31 @@ export async function getTranscriptSegments(runId: string): Promise<TranscriptSe
     .toSorted((a, b) => a.timestamp.localeCompare(b.timestamp));
   const speakers = run ? await getSpeakerAssignments(run.sessionId) : [];
   return speakers.length > 0 ? applySpeakerAssignments(segments, speakers) : segments;
+}
+
+// Whether a run's transcript would have lines if it were put together now:
+// getTranscriptSegments finding any, for the transaction that ends the run.
+export async function hasLinesNow(tx: DatabaseTransaction, runId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .leftJoin(
+      sessionSpeakers,
+      and(
+        eq(sessionSpeakers.sessionId, sessionSegments.sessionId),
+        eq(sessionSpeakers.label, sessionSegments.userId),
+      ),
+    )
+    .where(
+      and(
+        eq(sessionSegments.transcriptionRunId, runId),
+        eq(sessionSegments.transcriptionStatus, "completed"),
+        isNotNull(sessionSegments.transcript),
+        sql`${sessionSpeakers.ignored} is not true`,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 // Whether any clip of a run has a line, also of a voice that was left out.

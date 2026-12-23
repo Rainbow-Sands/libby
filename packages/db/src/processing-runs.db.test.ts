@@ -52,6 +52,7 @@ import {
   runsOf,
   segment,
   session,
+  silenceClips,
   startRecording,
   steppedClock,
   transcribeClip,
@@ -1232,6 +1233,7 @@ describe("telling the /start channel about a later run", () => {
     const other = await aggregatingSession({ notificationChannelId: "notify-2" });
     await finishRun(other.runId, "other");
     const silent = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await silenceClips(silent.sessionId);
     await storeAggregatedTranscript(silent.runId, artifactWrite("empty-transcript"));
     expect(await completeProcessingRun(silent.runId)).toBe(true);
     await enqueueRecapLinkNotice(other.runId);
@@ -1374,6 +1376,7 @@ describe("a regeneration of a session whose world update failed", () => {
       await getAudioSegmentRefs(recording.sessionId),
     );
     await transcribeClip(recording.sessionId, "clip-1");
+    await silenceClips(recording.sessionId);
     // A re-transcription that heard nothing publishes only its transcript.
     await storeAggregatedTranscript(runId, artifactWrite("empty-transcript"));
     expect(await completeProcessingRun(runId)).toBe(true);

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
   completeProcessingRun,
@@ -14,6 +16,7 @@ import {
   registerRecordingSegment,
 } from "./recording.ts";
 import { clearProcessingRunWait, interruptProcessingRunWait } from "./run-waiting.ts";
+import { sessionSegments } from "./schema.ts";
 import {
   artifactWrite,
   clipRef,
@@ -23,6 +26,7 @@ import {
   runsOf,
   segment,
   session,
+  silenceClips,
   startRecording,
   steppedClock,
   transcribeClip,
@@ -502,6 +506,7 @@ describe("retrying failed clips", () => {
     await recordClip(recording, "clip-1");
     await transcribeClip(recording.sessionId, "clip-1");
     await closeSession(recording);
+    await silenceClips(recording.sessionId);
     await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
     await completeProcessingRun(recording.runId);
 
@@ -567,8 +572,16 @@ describe("re-transcribing a session", () => {
     await transcribeClip(recording.sessionId, "clip-1");
     await transcribeClip(recording.sessionId, "clip-2");
     await closeSession(recording);
+    const { transcript } = (await segment(recording.sessionId, "clip-1"))!;
+    expect(transcript).not.toBeNull();
+    // Without lines the run may end with no recap; then the lines are put back.
+    await silenceClips(recording.sessionId);
     await storeAggregatedTranscript(recording.runId, artifactWrite("transcript"));
     await completeProcessingRun(recording.runId);
+    await db
+      .update(sessionSegments)
+      .set({ transcript })
+      .where(eq(sessionSegments.sessionId, recording.sessionId));
 
     const runId = await startTranscriptRegeneration(
       recording.sessionId,

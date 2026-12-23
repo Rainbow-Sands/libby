@@ -127,6 +127,14 @@ export async function transcribeClip(sessionId: string, segmentId: string): Prom
   );
 }
 
+// As if Whisper had heard nothing in the session's clips.
+export async function silenceClips(sessionId: string): Promise<void> {
+  await db
+    .update(sessionSegments)
+    .set({ transcript: null })
+    .where(eq(sessionSegments.sessionId, sessionId));
+}
+
 export async function run(runId: string) {
   const [row] = await db.select().from(processingRuns).where(eq(processingRuns.id, runId));
   return row!;
