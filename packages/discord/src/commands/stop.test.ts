@@ -8,6 +8,11 @@ const recording = vi.hoisted(() => ({
   getUnfinishedShutdown: vi.fn(),
 }));
 vi.mock("../recording.ts", () => recording);
+const stopMark = vi.hoisted(() => ({
+  noteStopAsked: vi.fn(),
+  markEarlierSessionsStopped: vi.fn(),
+}));
+vi.mock("../stop-mark.ts", () => stopMark);
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
@@ -521,6 +526,11 @@ describe("/stop", () => {
       const mayStop = vi.fn(async () => true);
       await expect(stopWasAsked("guild-1", "s1", mayStop)).resolves.toBe(true);
       expect(mayStop).toHaveBeenCalledWith("player-1");
+      // For another process too, and before Discord takes its time to answer.
+      expect(stopMark.noteStopAsked).toHaveBeenCalledExactlyOnceWith("guild-1", "player-1");
+      expect(stopMark.noteStopAsked.mock.invocationCallOrder[0]!).toBeLessThan(
+        interaction.deferReply.mock.invocationCallOrder[0]!,
+      );
     } finally {
       endRecovery("guild-1");
     }

@@ -8,6 +8,7 @@ import {
 } from "../recording-notice.ts";
 import { readStopped } from "./dm-access.ts";
 import { requestStop, tryRecoveryNow } from "../pending-recovery.ts";
+import { noteStopAsked } from "../stop-mark.ts";
 import { checkRecordingControl } from "./recording-control.ts";
 import { answerIfPossible, deferPrivately, formatDuration, privately } from "./replies.ts";
 import { UNFINISHED_SHUTDOWN_REPLY, UNKNOWN_RECORDING_REPLY } from "./stop.ts";
@@ -29,7 +30,11 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   // Null until the reply is deferred, then whether Discord still takes one.
   let answerable: boolean | null = null;
 
-  // After a restart, recovery may still be about to resume this recording.
+  // After a restart, recovery may still be about to resume this recording, or
+  // another process after the next one.
+  if (sessionId && !session && interaction.guildId) {
+    noteStopAsked(interaction.guildId, interaction.user.id, sessionId);
+  }
   if (
     sessionId &&
     !session &&

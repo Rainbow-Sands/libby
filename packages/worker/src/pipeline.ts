@@ -262,8 +262,12 @@ export async function beginSessionShutdown(sessionId: string, runId: string): Pr
   await beginClosingSession(sessionId, runId);
 }
 
-export async function finishSessionShutdown(sessionId: string, runId: string): Promise<void> {
-  await finishClosingSession(sessionId, runId);
+export async function finishSessionShutdown(
+  sessionId: string,
+  runId: string,
+  endedAt?: Date,
+): Promise<void> {
+  await finishClosingSession(sessionId, runId, endedAt);
 }
 
 export async function requestInferenceRegeneration(sessionId: string): Promise<string> {

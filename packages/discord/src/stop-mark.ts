@@ -1,0 +1,157 @@
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { getActiveSessions, wasStartedHere } from "./recording.ts";
+import { readRemovedClips, writeNote } from "./removed-clips.ts";
+import { recordingsDir } from "./recordings-dir.ts";
+
+// Notes on the bot's disk, next to a session's clips, that keep a restart from
+// recording people who stopped Libby. The database may be down for the whole of
+// a stop, and the session's row then still says `recording`. They are written
+// synchronously, so they are there before anyone is told that the recording
+// ended, and removed once the session is closed in the database.
+
+// The recording has ended: {"stoppedAt": "<ISO time>" or null when that isn't
+// known, "unexplained": true if people should still be told why}. Every ending
+// writes it, except a shutdown of the bot itself.
+const STOPPED = "stopped.json";
+// Someone asked for that while nobody could check whether they may, as
+// {"userIds": [...]}. Recovery checks it before it joins voice again.
+const ASKED = "stop-asked.json";
+
+export interface StopMark {
+  stoppedAt: Date | null;
+  unexplained: boolean;
+}
+
+// Works without a session being recorded. The first mark stays: a recording
+// ends once. Never throws: a stop goes on without its mark.
+export function markStopped(
+  sessionDir: string,
+  stoppedAt: Date | null,
+  { unexplained = false } = {},
+): void {
+  try {
+    mkdirSync(sessionDir, { recursive: true });
+    const mark = {
+      stoppedAt: stoppedAt?.toISOString() ?? null,
+      ...(unexplained && { unexplained }),
+    };
+    writeFileSync(path.join(sessionDir, STOPPED), JSON.stringify(mark), { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+    console.error(`[session] could not mark the stop in ${sessionDir}:`, error);
+  }
+}
+
+// The one check before Libby joins voice again for a session: what a note on
+// disk says about its end, or null when it hasn't ended. A damaged mark still
+// counts, and so does the note about strangers' clips, which are only removed
+// once the recording has ended. Throws when the disk fails to say, which may
+// pass: don't join voice until it answers.
+export function recordingHadEnded(sessionDir: string): StopMark | null {
+  const mark = readStopMark(sessionDir);
+  if (mark) return mark;
+  return readRemovedClips(sessionDir) ? { stoppedAt: null, unexplained: false } : null;
+}
+
+export function readStopMark(sessionDir: string): StopMark | null {
+  const text = readNote(sessionDir, STOPPED);
+  if (text === null) return null;
+  try {
+    const mark = JSON.parse(text) as { stoppedAt?: unknown; unexplained?: unknown };
+    const time = typeof mark.stoppedAt === "string" ? new Date(mark.stoppedAt) : null;
+    return {
+      stoppedAt: time && !Number.isNaN(time.getTime()) ? time : null,
+      unexplained: mark.unexplained === true,
+    };
+  } catch (error) {
+    console.error(`[session] the mark of a stop in ${sessionDir} is damaged:`, error);
+    return { stoppedAt: null, unexplained: false };
+  }
+}
+
+function readNote(sessionDir: string, name: string): string | null {
+  try {
+    return readFileSync(path.join(sessionDir, name), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+// The server's sessions from before this process started that may still be
+// open. Which of them are, only the database knows.
+function earlierSessionDirs(guildId: string): string[] {
+  const root = path.join(recordingsDir(), guildId);
+  const live = new Set(getActiveSessions().map(({ sessionId }) => sessionId));
+  try {
+    return readdirSync(root, { withFileTypes: true })
+      .filter(
+        (entry) => entry.isDirectory() && !live.has(entry.name) && !wasStartedHere(entry.name),
+      )
+      .map((entry) => path.join(root, entry.name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.error(`[session] could not list the sessions of ${guildId}:`, error);
+    }
+    return [];
+  }
+}
+
+// Someone removed Libby from voice while recovery hadn't got to the server's
+// sessions yet.
+export function markEarlierSessionsStopped(guildId: string): void {
+  for (const sessionDir of earlierSessionDirs(guildId)) markStopped(sessionDir, null);
+}
+
+// Someone asked to stop one of those sessions (null for /stop, which names none).
+export function noteStopAsked(
+  guildId: string,
+  userId: string,
+  sessionId: string | null = null,
+): void {
+  for (const sessionDir of earlierSessionDirs(guildId)) {
+    if (sessionId !== null && path.basename(sessionDir) !== sessionId) continue;
+    try {
+      const userIds = [...new Set([...readStopAskers(sessionDir), userId])];
+      writeNote(sessionDir, ASKED, { userIds });
+    } catch (error) {
+      console.error(`[session] could not note who asked for a stop in ${sessionDir}:`, error);
+    }
+  }
+}
+
+// Throws when the disk fails to say, like recordingHadEnded.
+export function readStopAskers(sessionDir: string): string[] {
+  const text = readNote(sessionDir, ASKED);
+  if (text === null) return [];
+  try {
+    return (JSON.parse(text) as { userIds: string[] }).userIds;
+  } catch (error) {
+    console.error(`[session] the note of who asked for a stop in ${sessionDir} is damaged:`, error);
+    return [];
+  }
+}
+
+// Once the session is recorded again: whoever asked may not stop it, and must
+// not end it later because they were given a role since.
+export function forgetStopAskers(sessionDir: string): void {
+  remove(sessionDir, ASKED);
+  remove(sessionDir, `${ASKED}.tmp`);
+}
+
+// Once the session is closed in the database.
+export function removeStopNotes(sessionDir: string): void {
+  remove(sessionDir, STOPPED);
+  forgetStopAskers(sessionDir);
+}
+
+// One left behind in a closed session does no harm, and unsaved-clips.ts
+// removes it later.
+function remove(sessionDir: string, name: string): void {
+  try {
+    rmSync(path.join(sessionDir, name), { force: true });
+  } catch (error) {
+    console.error(`[session] could not remove ${name} in ${sessionDir}:`, error);
+  }
+}
