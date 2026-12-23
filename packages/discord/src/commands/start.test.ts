@@ -337,6 +337,9 @@ describe("/start", () => {
     ["credit_ended", "subscribe"],
     ["trial_used", "subscribe"],
     ["not_subscribed", "subscribe"],
+    ["free_access_ended", "subscribe"],
+    ["credit_revoked", "subscribe"],
+    [null, "subscribe"],
   ])("records all the same with %s (%s), saying the recap waits", async (reason, action) => {
     vi.stubEnv("WEB_URL", "https://libby.example/");
     db.getCampaignDmState.mockResolvedValue(

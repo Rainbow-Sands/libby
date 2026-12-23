@@ -18,8 +18,9 @@ needs one of:
 - a paid **subscription**, when billing is on;
 - a free **trial** of `DM_TRIAL_SESSIONS` sessions (off when unset or `0`),
   counted across every campaign the DM runs. A session counts when Libby first
-  processes it, not when it is recorded. A failed session doesn't count, and
-  deleting a processed session doesn't give its slot back.
+  processes it, not when it is recorded. A failed session doesn't count; when it
+  is run again it takes a slot like any other session, or waits. Deleting a
+  processed session doesn't give its slot back.
 
 Players join through a DM's invite and need none of these.
 
@@ -29,7 +30,8 @@ Without any of them, sessions are recorded and their audio saved as usual, and
 then they **wait**:
 
 - The session page and the campaign's session list say "Waiting", with the way
-  to subscribe, renew or sponsor. Libby's Discord message says so when the
+  to subscribe, renew or sponsor. Site admins also read why it waits, and that
+  credit or free access from the Members page ends the wait. Libby's Discord message says so when the
   recording starts and again when it stops.
 - Waiting is not a failure. It never expires, isn't listed on the failures page
   or its badge, and uses no trial session or credit.
@@ -41,8 +43,8 @@ then they **wait**:
 - If billing lapses while a session is being processed, the step in progress
   finishes and the next one waits, keeping what is done. A session on a trial
   slot goes on to its recap and its place in the world, even when the trial is
-  used up or the subscription ends meanwhile. If it failed on the way, it can
-  be retried.
+  used up or the subscription ends meanwhile. If it fails on the way, its slot
+  is free again, and a retry takes one like any other session, or waits.
 - Work on a session Libby has already finished, such as an admin's
   regeneration or new names for its voices, needs active billing, or a trial
   with sessions left (it uses none of them). Otherwise it waits as well, and

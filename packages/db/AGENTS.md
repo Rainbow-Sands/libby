@@ -769,12 +769,16 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   (`trialSessionsUsedSql`: sessions in campaigns they DM that Libby has
   processed, `sessions.billing_basis` not null, and that haven't
   failed, plus `dm_trial_sessions_deleted`, which `deleteSession` bumps so a
-  deleted session keeps its slot). `getCampaignDmState` (`billing.ts`) says whether Libby would process
+  deleted session keeps its slot). A run started for a failed session takes a
+  slot again or waits (`laterRunSession` clears its `billing_basis`), so a trial
+  never gives more sessions than it has. `getCampaignDmState` (`billing.ts`) says whether Libby would process
   a campaign's new session and, if not, why it would wait; only Ask Libby
   refuses on it. Recording, uploads and linking never do, nor does creating a
   campaign while billing is on. `campaignRefusal` is the one rule for why
   sessions wait (and, with billing off, for who may open a campaign), for the
-  web app's pages and the bot;
+  web app's pages and the bot. Free access or credit an admin took back is told
+  from the audit trail (`dmAccessEndedSql`), whichever ended last; the reason is
+  null for a former site admin, and then no text names one;
   `getCampaignCreation` answers it for any Discord user, signed in or not. The subscription columns only mirror the billing provider
   (written by `applySubscriptionSnapshot`, newest fetch wins); admin grants
   and sponsored months go through `dm-access.ts`, which writes the

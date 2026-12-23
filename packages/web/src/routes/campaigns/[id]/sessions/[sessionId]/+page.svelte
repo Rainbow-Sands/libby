@@ -321,6 +321,12 @@
   {#if waitingFor === "billing" && data.billingLink}
     <a href={data.billingLink.href}>{data.billingLink.label}</a>
   {/if}
+  {#if waitingFor === "billing" && data.billingAdmin}
+    <span class="billing-admin">
+      {data.billingAdmin.why}
+      Give {data.billingAdmin.why ? "them" : (data.billingAdmin.dmName ?? "the DM")} credit or free access on the <a href="/admin">Members page</a>, and Libby will get to this session when its turn comes.
+    </span>
+  {/if}
 {/snippet}
 
 <div class="panel">
@@ -1146,6 +1152,10 @@
   }
   .live-facts {
     color: var(--ink);
+  }
+  .billing-admin {
+    display: block;
+    margin-top: 0.4rem;
   }
   .live-note {
     margin-left: auto;

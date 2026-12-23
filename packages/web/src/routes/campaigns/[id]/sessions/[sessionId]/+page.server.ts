@@ -50,7 +50,7 @@ import {
   worldTooLateText,
 } from "$lib/sessions";
 import { deleteSessionAndObjects } from "$lib/server/session-deletion";
-import { billingWaitLink } from "$lib/billing";
+import { billingWaitLink, whyDmWaits } from "$lib/billing";
 import { campaignStanding } from "$lib/server/campaign-standing";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -166,6 +166,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       transcriptGaps: null,
       roomProgress: null,
       billingLink: null,
+      billingAdmin: null,
       preview,
     };
   }
@@ -198,7 +199,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     worldAfterRegeneration,
     deletionPlan,
     roomProgress,
-    billingLink,
+    billing,
   ] = await Promise.all([
     // Everyone who can view a failed session counts its retryable clips:
     // with none, its failure reason says the audio was lost.
@@ -230,11 +231,20 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // start to while the page is open.
     session.waitingFor || !finished || session.regeneration
       ? getCampaignDmState(params.id).then(
-          (state) =>
-            billingWaitLink(
+          (state) => ({
+            link: billingWaitLink(
               campaignStanding(state, { userId: user.id, isMember: access.isMember }),
               params.id,
             ),
+            // Site admins can end the wait themselves, so they read why.
+            admin:
+              access.isAdmin && state.pausedFor
+                ? {
+                    why: whyDmWaits(state.pausedFor, state.dm?.username ?? null),
+                    dmName: state.dm?.username ?? null,
+                  }
+                : null,
+          }),
           (cause: unknown) => {
             console.error(`Could not read billing for campaign ${params.id}:`, cause);
             return null;
@@ -290,7 +300,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
     roomProgress,
-    billingLink,
+    billingLink: billing?.link ?? null,
+    billingAdmin: billing?.admin ?? null,
     failure,
     preview,
   };

@@ -3,6 +3,9 @@
 
   let { standing, campaignId }: { standing: CampaignStanding; campaignId: string } = $props();
   const dmName = $derived(standing.dmName ?? "the DM");
+  const why = $derived(
+    standing.dmPausedFor && whyWaiting(standing.dmPausedFor, standing.trialLimit),
+  );
 </script>
 
 {#if standing.pausedFor}
@@ -10,7 +13,7 @@
     <h2>Libby still records, but new recaps will wait</h2>
     {#if standing.dmPausedFor}
       <p>
-        {whyWaiting(standing.dmPausedFor, standing.trialLimit)}. Libby still records your sessions, takes
+        {#if why}{why}.{/if} Libby still records your sessions, takes
         uploads and keeps the audio safe. New recaps, world pages and answers wait until you {untilYou(
           standing.dmPausedFor,
         )}. Then she writes up every session that's waiting, oldest first.

@@ -81,13 +81,17 @@ export function runYourOwnReply({
   if (allowed) {
     const create = `To run your own, create one at ${link("/campaigns/new")}, then run this again.`;
     if (refusal) {
-      const why = {
-        subscription_ended: "Your Libby subscription has ended, so",
-        credit_ended: "Your Libby credit has run out, so",
-        trial_used: `You've used your ${sessions(trial.limit)}, so`,
-        not_subscribed: "You don't have a Libby subscription yet, so",
-      }[refusal.reason];
-      return `${create} Libby will record every session and keep it safe. ${why} the recaps will wait. ${startAgain(refusal)} and she'll write them up.`;
+      const why =
+        refusal.reason &&
+        {
+          subscription_ended: "Your Libby subscription has ended, so",
+          credit_ended: "Your Libby credit has run out, so",
+          credit_revoked: "Your credit is no longer available, so",
+          free_access_ended: "Your free access has ended, so",
+          trial_used: `You've used your ${sessions(trial.limit)}, so`,
+          not_subscribed: "You don't have a Libby subscription yet, so",
+        }[refusal.reason];
+      return `${create} Libby will record every session and keep it safe. ${why ? `${why} the` : "The"} recaps will wait. ${startAgain(refusal)} and she'll write them up.`;
     }
     if (hasDmAccess) return create;
     if (trial.used > 0) {

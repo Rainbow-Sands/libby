@@ -31,7 +31,7 @@ import { recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { failRun } from "./run-failure.ts";
 import { laterRunNotification, NOTICE_DELAY_SECONDS } from "./run-notification.ts";
-import { laterRunSessionStatus } from "./run-session-status.ts";
+import { laterRunSession, laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { namesChangedSql, sessionNamingSql } from "./speaker-naming.ts";
 import { nothingToRecapSql } from "./silent-transcript.ts";
@@ -678,7 +678,7 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
     });
     await tx
       .update(sessions)
-      .set({ activeRunId: runId, status: laterRunSessionStatus("summarizing") })
+      .set({ activeRunId: runId, ...laterRunSession("summarizing") })
       .where(eq(sessions.id, sessionId));
     await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId }, runId);
   });

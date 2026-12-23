@@ -169,6 +169,24 @@ describe("/link-campaign with nothing to link", () => {
       CREATE_HINT,
     ],
     [
+      "billing on, free access ended",
+      creation(true, false, 3, 10, "free_access_ended"),
+      `${KEEPS} Your free access has ended, ${SUBSCRIBE}`,
+      CREATE_HINT,
+    ],
+    [
+      "billing on, credit taken back",
+      creation(true, false, 3, 10, "credit_revoked"),
+      `${KEEPS} Your credit is no longer available, ${SUBSCRIBE}`,
+      CREATE_HINT,
+    ],
+    [
+      "billing on, no longer a site admin",
+      creation(true, false, 3, 10, null),
+      `${KEEPS} ${SUBSCRIBE.replace("so the", "The")}`,
+      CREATE_HINT,
+    ],
+    [
       "billing off, subscription ended",
       creation(false, false, 0, 10, "subscription_ended"),
       `${FEW}.`,
