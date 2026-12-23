@@ -40,7 +40,7 @@ function text(
         recapLinks: [],
         canViewDetails: true,
         failedTranscriptions: 0,
-        keptTexts: 0,
+        keptTexts: null,
         failedRegeneration: null,
         transcriptGaps: null,
         roomProgress: null,

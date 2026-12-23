@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { parkSegment } from "./billing-waits.ts";
 import { db } from "./client.ts";
@@ -22,6 +22,7 @@ import {
   artifactWrite,
   clipRef,
   jobs,
+  loseTexts,
   recordClip,
   run,
   runsOf,
@@ -46,8 +47,10 @@ import {
   getAudioSegmentRefs,
   getTranscriptGaps,
   getTranscriptSegments,
+  listTranscribedSegments,
   startFailedTranscriptionRetry,
   startTranscriptRegeneration,
+  takeOverClips,
   waitSegmentTranscription,
 } from "./transcription.ts";
 
@@ -679,7 +682,7 @@ describe("the text a clip has while it is transcribed again", () => {
     expect((await run(runId)).status).toBe("aggregating");
     expect((await getTranscriptSegments(runId)).map(({ text }) => text)).toEqual(OLD);
     expect(await getTranscriptGaps(sessionId, runId)).toEqual([]);
-    expect(await countKeptTexts(sessionId)).toBe(3);
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 3, silent: 0 });
   });
 
   it("is mixed once with the new text when half the audio is gone", async () => {
@@ -695,7 +698,7 @@ describe("the text a clip has while it is transcribed again", () => {
       "new",
       OLD[2],
     ]);
-    expect(await countKeptTexts(sessionId)).toBe(2);
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 2, silent: 0 });
   });
 
   it("does not pass for a new transcription of a finished session", async () => {
@@ -772,7 +775,138 @@ describe("the text a clip has while it is transcribed again", () => {
     for (const id of CLIPS) await failClip(sessionId, id, "NoSuchKey");
     expect(await getTranscriptGaps(sessionId, last)).toEqual([]);
     // Nothing was heard in it, so no text was kept.
-    expect(await countKeptTexts(sessionId)).toBe(2);
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 2, silent: 0 });
+  });
+
+  // Bug: a provider that answers every clip with nothing wiped the transcript.
+  it("stays when the provider hears nothing in any clip", async () => {
+    const finished = await published();
+    const failed = await neverPublished();
+    for (const { sessionId } of [finished, failed]) {
+      const runId = await again(sessionId);
+      await complete(sessionId, "clip-1", null);
+      await complete(sessionId, "clip-2", null);
+      // Not decided yet: kept, and not shown as a line of this run.
+      expect(await texts(sessionId)).toEqual(OLD);
+      expect((await listTranscribedSegments(sessionId)).segments).toEqual([]);
+      const asked = new Date();
+      await complete(sessionId, "clip-3", null);
+      expect(await texts(sessionId)).toEqual(OLD);
+      expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 3 });
+      expect((await listTranscribedSegments(sessionId, asked)).segments).toHaveLength(3);
+      expect(await run(runId)).toMatchObject(
+        sessionId === finished.sessionId
+          ? { status: "failed", error: "No clip could be transcribed" }
+          : { status: "aggregating" },
+      );
+    }
+    expect(await session(finished.sessionId)).toMatchObject({ status: "done", activeRunId: null });
+    const [next] = await runsOf(failed.sessionId).then((runs) =>
+      runs.filter(({ status }) => status === "aggregating"),
+    );
+    expect((await getTranscriptSegments(next!.id)).map(({ text }) => text)).toEqual(OLD);
+
+    // Once the provider works, silence replaces the text it kept.
+    await again(finished.sessionId);
+    await complete(finished.sessionId, "clip-1", null);
+    await complete(finished.sessionId, "clip-2", "new");
+    await complete(finished.sessionId, "clip-3", null);
+    expect(await texts(finished.sessionId)).toEqual([undefined, "new", undefined]);
+    expect(await countKeptTexts(finished.sessionId)).toEqual({ failed: 0, silent: 0 });
+  });
+
+  it("stays when the provider hears nothing in some clips and refuses the others", async () => {
+    for (const refusedLast of [true, false]) {
+      const { sessionId } = await published();
+      const runId = await again(sessionId);
+      if (!refusedLast) await failClip(sessionId, "clip-3", "400");
+      await complete(sessionId, "clip-1", null);
+      await complete(sessionId, "clip-2", null);
+      if (refusedLast) await failClip(sessionId, "clip-3", "400");
+      expect((await run(runId)).status).toBe("failed");
+      expect(await texts(sessionId)).toEqual(OLD);
+      expect(await countKeptTexts(sessionId)).toEqual({ failed: 1, silent: 2 });
+    }
+  });
+
+  it("stays when a run that heard nothing so far is stopped, whatever the next one hears", async () => {
+    const { sessionId } = await published();
+    const stopped = await again(sessionId);
+    await complete(sessionId, "clip-1", null);
+    await failProcessingRun(stopped, "stopped");
+    expect(await texts(sessionId)).toEqual(OLD);
+
+    // The next run gets words, but says nothing about the clip it doesn't try.
+    const next = await startFailedTranscriptionRetry(sessionId);
+    await complete(sessionId, "clip-2", "new");
+    await complete(sessionId, "clip-3", null);
+    expect((await run(next)).status).toBe("aggregating");
+    expect(await texts(sessionId)).toEqual([OLD[0], "new", undefined]);
+  });
+
+  it("stays, and the run goes on, when a retry hears nothing after a stopped run had words", async () => {
+    const { sessionId } = await published();
+    const stopped = await again(sessionId);
+    await complete(sessionId, "clip-1", "new");
+    await failProcessingRun(stopped, "stopped");
+    const next = await startFailedTranscriptionRetry(sessionId);
+    await complete(sessionId, "clip-2", null);
+    await complete(sessionId, "clip-3", null);
+    expect((await run(next)).status).toBe("aggregating");
+    expect(await texts(sessionId)).toEqual(["new", OLD[1], OLD[2]]);
+  });
+
+  it("doesn't keep a retry of silent clips from finishing", async () => {
+    // One clip never had text; the others have it, new or kept.
+    for (const kept of [false, true]) {
+      const { sessionId } = await published();
+      if (kept) {
+        await again(sessionId);
+        for (const id of CLIPS) await failClip(sessionId, id, "NoSuchKey");
+      }
+      await db
+        .update(sessionSegments)
+        .set({ transcript: null, transcriptionStatus: "failed", error: "400" })
+        .where(
+          and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, "clip-1")),
+        );
+      const runId = await startFailedTranscriptionRetry(sessionId);
+      await complete(sessionId, "clip-1", null);
+      expect((await run(runId)).status).toBe("aggregating");
+      expect(await texts(sessionId)).toEqual([undefined, OLD[1], OLD[2]]);
+    }
+  });
+
+  it("is not needed for a session of silence, which still finishes", async () => {
+    const { sessionId } = await neverPublished();
+    await silenceClips(sessionId);
+    const runId = await again(sessionId);
+    for (const id of CLIPS) await complete(sessionId, id, null);
+    expect((await run(runId)).status).toBe("aggregating");
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 0 });
+  });
+
+  it("is only in the published transcript, which hearing nothing doesn't replace", async () => {
+    const { sessionId } = await published();
+    // The clips lost theirs to a re-transcription from before they kept it.
+    await db
+      .update(processingRuns)
+      .set({ recap: "They walked." })
+      .where(eq(processingRuns.sessionId, sessionId));
+    await loseTexts(sessionId);
+    const runId = await again(sessionId);
+    for (const id of CLIPS) await complete(sessionId, id, null);
+    expect((await run(runId)).status).toBe("failed");
+  });
+
+  it("isn't counted as kept for a clip that a stopped run never got to", async () => {
+    const { sessionId } = await neverPublished();
+    const stopped = await again(sessionId);
+    await failProcessingRun(stopped, "stopped");
+    const next = await startFailedTranscriptionRetry(sessionId);
+    await db.transaction((tx) => takeOverClips(tx, sessionId, next));
+    expect(await texts(sessionId)).toEqual(OLD);
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 0 });
   });
 
   it("is found again after a worker from before this gave the clip up", async () => {

@@ -170,7 +170,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       failedTranscriptions: 0,
       finishWithGaps: false,
       continueFromClips: false,
-      keptTexts: 0,
+      keptTexts: null,
       canRetryWorldUpdate: false,
       failedWorldNote: "",
       kept: { hasRecap: false, hasTranscript: false },
@@ -229,7 +229,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // Clips whose text is from before the last transcription.
     access.isAdmin && session.status === "done" && !session.regeneration
       ? countKeptTexts(session.id)
-      : 0,
+      : null,
     // A failed regeneration leaves the session done with its old results.
     access.isAdmin && session.status === "done" ? getFailedRegeneration(session.id) : null,
     failed ? getLatestRunError(session.id) : null,

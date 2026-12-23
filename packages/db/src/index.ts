@@ -300,6 +300,7 @@ export {
   waitsForMissingClips,
   startTranscriptRegeneration,
   waitSegmentTranscription,
+  type KeptTexts,
   type SegmentForTranscription,
   type TranscribedSegments,
 } from "./transcription.ts";

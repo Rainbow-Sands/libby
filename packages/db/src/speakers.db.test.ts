@@ -838,7 +838,7 @@ describe("new names for a transcript with a gap", () => {
     // Not while it is left out, nor counted for the admins' note.
     const shown = await getTranscriptSegments(again);
     expect(shown.map((line) => line.segmentId)).not.toContain("turn-00002");
-    expect(await countKeptTexts(room.sessionId)).toBe(shown.length - 1);
+    expect(await countKeptTexts(room.sessionId)).toEqual({ failed: shown.length - 1, silent: 0 });
     await aggregate(again);
     await writeUp(again);
 

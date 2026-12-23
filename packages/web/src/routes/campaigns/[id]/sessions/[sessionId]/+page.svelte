@@ -28,7 +28,7 @@
   import WorldChanges from "$lib/components/WorldChanges.svelte";
   import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
-  import { keptTextNote, partialTranscriptNote } from "$lib/transcript-gaps";
+  import { keptTextNotes, partialTranscriptNote } from "$lib/transcript-gaps";
   import LocalTime from "$lib/components/LocalTime.svelte";
   import { formatDate, sameDay } from "$lib/dates";
   import { readerTimeZone } from "$lib/reader-time.svelte";
@@ -729,13 +729,13 @@
       <p class="partial" role="note"><WorldKeepsVoice voices={data.session.worldLeftOut} /></p>
     {/if}
 
-    {#if data.keptTexts > 0}
-      <!-- Site admins only. -->
+    <!-- Site admins only. -->
+    {#each data.keptTexts ? keptTextNotes(data.keptTexts) : [] as note, index (note)}
       <p class="partial" role="note">
-        <strong>Earlier text kept.</strong>
-        {keptTextNote(data.keptTexts)}
+        {#if index === 0}<strong>Earlier text kept.</strong>{/if}
+        {note}
       </p>
-    {/if}
+    {/each}
 
     <nav class="tabs" aria-label="Session views">
       <a

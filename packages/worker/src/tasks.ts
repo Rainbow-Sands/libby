@@ -68,7 +68,8 @@ import {
 
 interface WhisperResponse {
   text: string;
-  segments: { no_speech_prob: number; avg_logprob?: number }[];
+  // Some servers send only the text.
+  segments?: { no_speech_prob: number; avg_logprob?: number }[] | null;
 }
 
 const NO_SPEECH_THRESHOLD = 0.6;
@@ -347,14 +348,19 @@ export async function transcribeSegment(
   // A long imported track contains intentionally silent intervals. Whisper
   // considers a sub-segment silent only when no-speech probability is high and
   // decoded-token confidence is low. no_speech_prob alone can be high for
-  // confidently decoded speech.
+  // confidently decoded speech. With no segments to judge by, the text counts.
+  const segments = result.segments ?? [];
+  const text = result.text.trim();
   const noSpeechProb =
-    result.segments.length > 0 ? Math.min(...result.segments.map((s) => s.no_speech_prob)) : 1;
-  const hasSpeech = result.segments.some(
-    (segment) =>
-      segment.no_speech_prob <= NO_SPEECH_THRESHOLD ||
-      (segment.avg_logprob !== undefined && segment.avg_logprob >= LOGPROB_THRESHOLD),
-  );
+    segments.length > 0 ? Math.min(...segments.map((s) => s.no_speech_prob)) : text ? 0 : 1;
+  const hasSpeech =
+    segments.length === 0
+      ? text !== ""
+      : segments.some(
+          (segment) =>
+            segment.no_speech_prob <= NO_SPEECH_THRESHOLD ||
+            (segment.avg_logprob !== undefined && segment.avg_logprob >= LOGPROB_THRESHOLD),
+        );
 
   if (!hasSpeech) {
     console.log(
@@ -363,7 +369,6 @@ export async function transcribeSegment(
     return null;
   }
 
-  const text = result.text.trim();
   if (!text) return null;
 
   const segment: TranscriptSegment = {

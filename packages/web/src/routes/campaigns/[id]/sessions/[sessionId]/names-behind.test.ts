@@ -41,7 +41,7 @@ function body(session: Record<string, unknown>, data: Record<string, unknown> = 
         recapLinks: [],
         canViewDetails: true,
         failedTranscriptions: 0,
-        keptTexts: 0,
+        keptTexts: null,
         failedRegeneration: null,
         transcriptGaps: null,
         roomProgress: null,
@@ -96,8 +96,14 @@ it("goes on from the transcribed clips when Run again needs no transcription", (
 });
 
 it("tells admins when clips kept their earlier text", () => {
-  expect(body({}, { keptTexts: 2 })).toContain("Libby couldn't transcribe 2 clips again");
+  expect(body({}, { keptTexts: { failed: 2, silent: 0 } })).toContain(
+    "Libby couldn't transcribe 2 clips again",
+  );
   expect(body({})).not.toContain("Earlier text kept");
+  const both = body({}, { keptTexts: { failed: 1, silent: 5 } });
+  expect(both).toContain("Libby couldn't transcribe 1 clip again");
+  expect(both).toContain("5 clips keep the text");
+  expect(both.split("Earlier text kept.")).toHaveLength(2);
 });
 
 it("offers no new recap for a transcript without lines", () => {
