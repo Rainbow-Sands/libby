@@ -263,6 +263,7 @@ export {
   LATE_CLIP_MESSAGE,
   LOST_CLIP_MESSAGE,
   getDeletedSessionIds,
+  getOverdueClips,
   getRecordingStoppedAt,
   registerLateSegments,
   type LateRegistration,

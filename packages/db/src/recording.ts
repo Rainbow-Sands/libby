@@ -41,6 +41,7 @@ export interface CreateRecordingSessionInput {
   channelId: string;
   notificationChannelId?: string;
   sessionDir: string;
+  recordingsDisk?: string | null;
   source?: SessionSource;
   startedAt?: Date;
 }
@@ -84,6 +85,7 @@ async function insertRecordingSession(
       guildId: input.guildId,
       channelId: input.channelId,
       sessionDir: input.sessionDir,
+      recordingsDisk: input.recordingsDisk,
       activeRunId: runId,
       status: "recording",
       source: input.source,
@@ -542,6 +544,41 @@ export async function markSegmentReady(
   });
 }
 
+// Clips the recorder still hasn't saved this long after their session closed,
+// which hold up its transcript.
+export async function getOverdueClips(afterMs: number): Promise<
+  {
+    sessionId: string;
+    sessionDir: string;
+    recordingsDisk: string | null;
+    runId: string;
+    segmentId: string;
+    timestamp: string;
+  }[]
+> {
+  return db
+    .select({
+      sessionId: sessions.id,
+      sessionDir: sessions.sessionDir,
+      recordingsDisk: sessions.recordingsDisk,
+      runId: processingRuns.id,
+      segmentId: sessionSegments.segmentId,
+      timestamp: sessionSegments.recordedAt,
+    })
+    .from(sessionSegments)
+    .innerJoin(sessions, eq(sessions.id, sessionSegments.sessionId))
+    .innerJoin(processingRuns, eq(processingRuns.id, sessionSegments.transcriptionRunId))
+    .where(
+      and(
+        // An uploaded track waits to be split, not to be saved.
+        eq(sessions.source, "discord"),
+        eq(sessionSegments.audioStatus, "recording"),
+        notInArray(sessions.status, [...RECOVERABLE_SESSION_STATUSES]),
+        sql`${sessions.endedAt} < now() - make_interval(secs => ${afterMs / 1000})`,
+      ),
+    );
+}
+
 export async function markSegmentAudioFailed(
   sessionId: string,
   runId: string,
@@ -632,17 +669,29 @@ export async function markSegmentDiscarded(
 // deadlock with a transaction holding several clips, nor with markSegmentReady
 // or a transcription completing (run, then clip). The barrier is looked at
 // after. Safe to repeat, which finishes one that was cut short.
+//
+// One the database doesn't know yet gets a discarded row, so that its file, on
+// a disk that is missing now, can't register it when it is back.
 export async function removeRecordedSegments(
   sessionId: string,
-  segmentIds: readonly string[],
+  segments: readonly Pick<AudioSegmentRef, "segmentId" | "audioObjectKey">[],
   reason: string,
 ): Promise<string[]> {
-  if (!segmentIds.length) return [];
+  if (!segments.length) return [];
   await startJobQueue();
   const objectKeys: string[] = [];
   const runIds = new Set<string>();
-  for (const segmentId of segmentIds) {
+  for (const { segmentId, audioObjectKey } of segments) {
     await db.transaction(async (tx) => {
+      await tx.execute(sql`
+        insert into ${sessionSegments} (
+          session_id, segment_id, audio_object_key, recorded_at, user_id, audio_status
+        )
+        select ${sessions.id}, ${segmentId}, ${audioObjectKey}, ${new Date().toISOString()},
+          '', 'discarded'
+        from ${sessions} where ${sessions.id} = ${sessionId}
+        on conflict do nothing
+      `);
       const [gone] = await tx
         .update(sessionSegments)
         .set({
@@ -750,13 +799,15 @@ export interface SessionPeople {
   userIds: string[];
   // When the newest clip was recorded, null without any.
   lastClipAt: Date | null;
+  // The disk the session was recorded on (nameRecordingsDisk in the bot).
+  recordingsDisk: string | null;
 }
 
 // Who belongs to a recording, for a bot that lost its memory in a restart:
 // everyone it heard, and the campaign's DM and players, who may have been there
 // without a word. Only clips that began before then count.
 export async function getSessionPeople(sessionId: string, before: Date): Promise<SessionPeople> {
-  const [speakers, members] = await Promise.all([
+  const [speakers, members, [session]] = await Promise.all([
     db
       .select({
         userId: sessionSegments.userId,
@@ -776,11 +827,16 @@ export async function getSessionPeople(sessionId: string, before: Date): Promise
       .from(campaignMembers)
       .innerJoin(sessions, eq(sessions.campaignId, campaignMembers.campaignId))
       .where(eq(sessions.id, sessionId)),
+    db
+      .select({ recordingsDisk: sessions.recordingsDisk })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId)),
   ]);
   const last = speakers.map((speaker) => Date.parse(speaker.lastClipAt));
   return {
     userIds: [...new Set([...speakers, ...members].map(({ userId }) => userId))],
     lastClipAt: last.length > 0 ? new Date(Math.max(...last)) : null,
+    recordingsDisk: session?.recordingsDisk ?? null,
   };
 }
 
@@ -835,6 +891,8 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
   (LateAudioSegmentRef & {
     audioStatus: AudioStatus;
     runId: string | null;
+    // The disk its session was recorded on (nameRecordingsDisk in the bot).
+    recordingsDisk: string | null;
   })[]
 > {
   const rows = await db
@@ -847,8 +905,10 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
       username: sessionSegments.username,
       audioStatus: sessionSegments.audioStatus,
       runId: sessionSegments.transcriptionRunId,
+      recordingsDisk: sessions.recordingsDisk,
     })
     .from(sessionSegments)
+    .innerJoin(sessions, eq(sessions.id, sessionSegments.sessionId))
     .where(
       and(
         eq(sessionSegments.sessionId, sessionId),
@@ -864,6 +924,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
     ...(row.username ? { username: row.username } : {}),
     audioStatus: row.audioStatus,
     runId: row.runId,
+    recordingsDisk: row.recordingsDisk,
   }));
 }
 
@@ -889,10 +950,14 @@ export async function getSegmentAudioStatuses(
 export async function getClosedSessionDirs(
   guildId: string,
   sessionIds: readonly string[],
-): Promise<{ id: string; sessionDir: string }[]> {
+): Promise<{ id: string; sessionDir: string; recordingsDisk: string | null }[]> {
   if (!sessionIds.length) return [];
   return db
-    .select({ id: sessions.id, sessionDir: sessions.sessionDir })
+    .select({
+      id: sessions.id,
+      sessionDir: sessions.sessionDir,
+      recordingsDisk: sessions.recordingsDisk,
+    })
     .from(sessions)
     .where(
       and(

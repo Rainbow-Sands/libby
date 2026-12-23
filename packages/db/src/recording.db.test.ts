@@ -12,6 +12,7 @@ import {
   getRecoverableSessionsForGuild,
   createRecordingSession,
   hasOpenRecordingForGuild,
+  getClosedSessionDirs,
   getSessionPeople,
   isRecordingOpen,
   RecordingAlreadyOpenError,
@@ -750,13 +751,30 @@ describe("closing a session", () => {
 });
 
 describe("recovery after a crash", () => {
+  it("finds a guild's closed sessions, with the disk they were recorded on", async () => {
+    const guildId = "guild-1";
+    const { sessionId, runId } = await startRecording({ guildId });
+    const disk = "0b8f1a52-6f0e-4d7c-9a3b-2f1c5d6e7a80";
+    await db.execute(sql`update sessions set recordings_disk = ${disk} where id = ${sessionId}`);
+    expect(await getClosedSessionDirs(guildId, [sessionId])).toEqual([]);
+    await beginClosingSession(sessionId, runId);
+    await finishClosingSession(sessionId, runId);
+    expect(await getClosedSessionDirs(guildId, [sessionId])).toEqual([
+      { id: sessionId, sessionDir: expect.any(String), recordingsDisk: disk },
+    ]);
+  });
+
   it("knows a session's people: everyone heard, and the campaign's members", async () => {
     const recording = await startRecording();
     const later = new Date(Date.parse(clipRef("late", 7).timestamp) + 1);
     expect(await getSessionPeople(recording.sessionId, later)).toEqual({
       userIds: [],
       lastClipAt: null,
+      recordingsDisk: null,
     });
+    const disk = "0b8f1a52-6f0e-4d7c-9a3b-2f1c5d6e7a80";
+    await db.execute(sql`update sessions set recordings_disk = ${disk}
+      where id = ${recording.sessionId}`);
 
     await db.insert(users).values([
       { id: "quiet-player", username: "quiet" },
@@ -774,6 +792,7 @@ describe("recovery after a crash", () => {
     const people = await getSessionPeople(sessionId, later);
     expect(people.userIds.toSorted()).toEqual(["guest", "quiet-player", "user-1"]);
     expect(people.lastClipAt).toEqual(new Date(clipRef("late", 7).timestamp));
+    expect(people.recordingsDisk).toBe(disk);
 
     // Someone first heard from then on isn't one of them yet.
     const earlier = await getSessionPeople(sessionId, new Date(clipRef("late", 7).timestamp));
@@ -809,6 +828,13 @@ describe("recovery after a crash", () => {
       ["open", "recording"],
       ["saved", "ready"],
     ]);
+    // Each says which disk it was recorded on.
+    expect(clips.map((clip) => clip.recordingsDisk)).toEqual([null, null]);
+    const disk = "0b8f1a52-6f0e-4d7c-9a3b-2f1c5d6e7a80";
+    await db.execute(sql`update sessions set recordings_disk = ${disk}
+      where id = ${recording.sessionId}`);
+    const again = await getAudioSegmentsForRecovery(recording.sessionId);
+    expect(again.map((clip) => clip.recordingsDisk)).toEqual([disk, disk]);
   });
 
   it("allows only one open recording per guild", async () => {
@@ -825,7 +851,11 @@ describe("removing clips that should not have been recorded", () => {
     await transcribeClip(sessionId, "heard");
     await registerRecordingSegment(sessionId, runId, clipRef("open"));
 
-    const keys = await removeRecordedSegments(sessionId, ["queued", "heard", "open"], "stranger");
+    const keys = await removeRecordedSegments(
+      sessionId,
+      [clipRef("queued"), clipRef("heard"), clipRef("open")],
+      "stranger",
+    );
 
     expect(keys.toSorted()).toEqual(["audio/heard.ogg", "audio/open.ogg", "audio/queued.ogg"]);
     for (const id of ["queued", "heard", "open"]) {
@@ -842,12 +872,37 @@ describe("removing clips that should not have been recorded", () => {
     // An upload that was still running is refused.
     expect(await markSegmentReady(sessionId, runId, "open")).toBe("refused");
     // Tried again, it changes nothing.
-    await removeRecordedSegments(sessionId, ["queued", "heard", "open"], "stranger");
+    await removeRecordedSegments(
+      sessionId,
+      [clipRef("queued"), clipRef("heard"), clipRef("open")],
+      "stranger",
+    );
     expect(await orphans()).toHaveLength(3);
 
     await transcribeClip(sessionId, "kept");
     await closeSession(sessionId, runId);
     expect((await run(runId)).status).toBe("aggregating");
+  });
+
+  it("refuses one the database hears of only later", async () => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    // Its row must not hold up anything, nor count as someone who was there.
+    await removeRecordedSegments(sessionId, [clipRef("unknown")], "stranger");
+    await closeSession(sessionId, runId);
+    expect((await run(runId)).status).not.toBe("transcribing");
+
+    // Its sidecar turns up with the disk.
+    await registerLateSegments(sessionId, runId, [clipRef("unknown")]);
+    expect(await segment(sessionId, "unknown")).toMatchObject({
+      audioStatus: "discarded",
+      transcriptionRunId: null,
+      error: "stranger",
+    });
+    expect(await getAudioSegmentsForRecovery(sessionId)).toEqual([]);
+    expect(await markSegmentReady(sessionId, runId, "unknown")).toBe("refused");
+    // Nor one of a session that is gone.
+    await removeRecordedSegments("no-session", [clipRef("unknown")], "stranger");
   });
 
   it("lets a transcript go on that waited for one", async () => {
@@ -856,7 +911,7 @@ describe("removing clips that should not have been recorded", () => {
     await transcribeClip(recording.sessionId, "kept");
     await closeSession(recording.sessionId, recording.runId);
     expect((await run(recording.runId)).status).toBe("transcribing");
-    await removeRecordedSegments(recording.sessionId, ["stranger"], "stranger");
+    await removeRecordedSegments(recording.sessionId, [clipRef("stranger")], "stranger");
     expect((await run(recording.runId)).status).toBe("aggregating");
   });
 
@@ -875,7 +930,7 @@ describe("removing clips that should not have been recorded", () => {
         completeSegmentTranscription(row.transcriptionJobId!, runId, sessionId, "heard", {
           ...transcriptOf(clipRef("heard")),
         }),
-        removeRecordedSegments(sessionId, ["heard", "uploading"], "stranger"),
+        removeRecordedSegments(sessionId, [clipRef("heard"), clipRef("uploading")], "stranger"),
       ]);
       expect(results.filter(({ status }) => status === "rejected")).toEqual([]);
       for (const id of ["heard", "uploading"]) {

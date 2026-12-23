@@ -76,6 +76,24 @@ describe("the entry on the failures page", () => {
     expect(await getUnusedClips(sessionId)).toBe(6);
   });
 
+  it("only grows while the session's own disk is missing", async () => {
+    const onAnotherDisk = (...segmentIds: string[]) =>
+      saveUnusedClips([{ sessionId, segmentIds, onAnotherDisk: true }]);
+    await save("a", "b", "c");
+    await onAnotherDisk();
+    expect((await entry())!.clips).toBe(3);
+    await onAnotherDisk("a", "d");
+    await onAnotherDisk("a", "d");
+    expect((await entry())!.clips).toBe(4);
+    expect(await getUnusedClips(sessionId)).toBe(4);
+    await markUnusedClipsHandled(sessionId, "admin");
+    await onAnotherDisk("d");
+    expect((await entry())!.handledAt).not.toBeNull();
+    // Its own disk is back.
+    await save("a");
+    expect((await entry())!.clips).toBe(1);
+  });
+
   it("counts no clip twice that was away, and stays handled when it is back", async () => {
     await save("a", "b", "c");
     await markUnusedClipsHandled(sessionId, "admin");

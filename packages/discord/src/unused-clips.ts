@@ -1,7 +1,8 @@
 import { access, readdir } from "node:fs/promises";
 import path from "node:path";
-import { getClosedSessionDirs, saveUnusedClips } from "@rainbot/db";
+import { getClosedSessionDirs, saveUnusedClips, type FoundUnusedClips } from "@rainbot/db";
 import { checkClipAudio } from "./clip-files.ts";
+import { findRecordingsDisk } from "./clip-folder.ts";
 import { getActiveSessions } from "./recording.ts";
 
 // Clips that can't be put in their session are kept in unusable/ in its
@@ -10,9 +11,10 @@ import { getActiveSessions } from "./recording.ts";
 // random ids, so that none is counted twice. Neither the audio nor whose it may
 // be leaves the bot.
 
-interface SessionDir {
+export interface ClosedSessionDir {
   id: string;
   sessionDir: string;
+  recordingsDisk: string | null;
 }
 
 // Every closed session with files left on disk. Never rejects.
@@ -29,13 +31,16 @@ export async function noteAllUnusedClips(root: string): Promise<void> {
 
 // To be called before anything removes the sessions' directories: once one is
 // gone, nothing says any more that its folder was empty. Never rejects.
-export async function noteUnusedClips(closed: readonly SessionDir[]): Promise<void> {
+export async function noteUnusedClips(closed: readonly ClosedSessionDir[]): Promise<void> {
   const live = new Set(getActiveSessions().map(({ sessionId }) => sessionId));
-  const found: { sessionId: string; segmentIds: string[] }[] = [];
-  for (const { id: sessionId, sessionDir } of closed) {
+  const found: FoundUnusedClips[] = [];
+  for (const { id: sessionId, sessionDir, recordingsDisk } of closed) {
     if (live.has(sessionId)) continue;
     const segmentIds = await listUnused(sessionDir);
-    if (segmentIds !== null) found.push({ sessionId, segmentIds });
+    if (segmentIds === null) continue;
+    const onAnotherDisk = isOnAnotherDisk(sessionDir, recordingsDisk);
+    if (onAnotherDisk && !segmentIds.length) continue;
+    found.push({ sessionId, segmentIds, ...(onAnotherDisk && { onAnotherDisk }) });
   }
   if (!found.length) return;
   try {
@@ -45,6 +50,17 @@ export async function noteUnusedClips(closed: readonly SessionDir[]): Promise<vo
       "[clips] could not save how many clips can't be used, trying again later:",
       error,
     );
+  }
+}
+
+// Whether the session was recorded on a disk that isn't there now. Libby makes its
+// directory again on the mount point, so what is missing in it may still exist.
+function isOnAnotherDisk(sessionDir: string, recordingsDisk: string | null): boolean {
+  try {
+    return findRecordingsDisk(sessionDir, recordingsDisk) === "missing";
+  } catch (error) {
+    console.error(`[clips] could not look for the disk of ${sessionDir}:`, error);
+    return true;
   }
 }
 

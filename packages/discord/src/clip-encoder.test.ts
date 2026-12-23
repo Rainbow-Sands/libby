@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { once } from "node:events";
@@ -72,6 +72,8 @@ describe.skipIf(!hasFfmpeg && !process.env.CI)("spawnClipEncoder", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "clip-encoder-"));
     try {
       const outputPath = path.join(dir, "clip.ogg");
+      // The recorder has made the file already.
+      writeFileSync(outputPath, "");
       const encoder = spawnClipEncoder(outputPath, "test");
       const closed = once(encoder, "close");
       expect(encoder.stderr.readableFlowing).toBe(true);

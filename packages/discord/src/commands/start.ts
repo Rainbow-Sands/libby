@@ -25,6 +25,7 @@ import { closeFailedStart, finishFailedStarts } from "../failed-start.ts";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { recordingsDir } from "../recordings-dir.ts";
+import { nameRecordingsDisk } from "../clip-folder.ts";
 
 const ALREADY_RECORDING_REPLY =
   "A recording has already started in this server. To record something else, use `/stop` first.";
@@ -133,6 +134,7 @@ export const start = {
         notificationChannelId: interaction.channelId,
         campaignId,
         sessionDir,
+        recordingsDisk: nameRecordingsDisk(recordingsDir()),
       });
       attachRecordingSession(
         interaction.client,

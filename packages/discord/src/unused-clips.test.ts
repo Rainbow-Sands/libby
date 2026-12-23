@@ -8,6 +8,7 @@ vi.mock("@rainbot/db", () => db);
 const recording = vi.hoisted(() => ({ getActiveSessions: vi.fn() }));
 vi.mock("./recording.ts", () => recording);
 
+const { nameRecordingsDisk } = await import("./clip-folder.ts");
 const { noteAllUnusedClips } = await import("./unused-clips.ts");
 
 let root: string;
@@ -77,6 +78,38 @@ describe("noteAllUnusedClips", () => {
     await noteAllUnusedClips(root);
     await rename(`${root}-away`, root);
     expect(db.saveUnusedClips).not.toHaveBeenCalled();
+  });
+
+  it("keeps the count while another disk is there than the session's, or none", async () => {
+    const disk = nameRecordingsDisk(root);
+    db.getClosedSessionDirs.mockImplementation(async (_guild: string, ids: string[]) =>
+      ids.map((id) => ({ id, sessionDir: dir(id), recordingsDisk: disk })),
+    );
+    await setAside("s1", "a.ogg");
+    await noteAllUnusedClips(root);
+    expect(saved()).toEqual({ s1: ["a"] });
+
+    // On the bare mount point, where Libby made the directory again.
+    await rename(root, `${root}-away`);
+    await setAside("s1");
+    db.saveUnusedClips.mockClear();
+    await noteAllUnusedClips(root);
+    nameRecordingsDisk(root);
+    await noteAllUnusedClips(root);
+    expect(db.saveUnusedClips).not.toHaveBeenCalled();
+    // New ones there are told all the same.
+    await setAside("s1", "b.ogg");
+    await noteAllUnusedClips(root);
+    expect(db.saveUnusedClips.mock.lastCall).toEqual([
+      [{ sessionId: "s1", segmentIds: ["b"], onAnotherDisk: true }],
+    ]);
+
+    // The disk is back, and an admin empties the folder.
+    await rm(root, { recursive: true });
+    await rename(`${root}-away`, root);
+    await rm(path.join(folder("s1"), "a.ogg"));
+    await noteAllUnusedClips(root);
+    expect(db.saveUnusedClips.mock.lastCall).toEqual([[{ sessionId: "s1", segmentIds: [] }]]);
   });
 
   it("never rejects, and goes on with the next server", async () => {

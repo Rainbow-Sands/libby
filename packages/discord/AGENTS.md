@@ -116,8 +116,9 @@ seconds, or recovery waits before it rejoins, its title says so (`showRecording`
 How long a session lasted (`ActiveSession.lastedMs`) ends at the last moment Libby
 recorded, so an outage at its end doesn't count. So does its end in Postgres, but
 that is never before the start of a clip that may exist, as a later one is refused and
-deleted: while a clip from before a restart can't be read, it is no earlier than when
-this process took over (`endsAt` in `session.ts`).
+deleted: after a restart it is no earlier than when this process took over, as a clip
+nobody knows of may be on a missing disk (`endsAt` in `session.ts`). `stopped.json` has
+both times when they differ, so recovery tells people how long she recorded.
 
 Every command sets `setContexts(InteractionContextType.Guild)` and none sets
 default member permissions: a DM usually doesn't manage the server, so the
@@ -514,7 +515,9 @@ without them. A clip nothing identifies
 Which clips are there is saved for the failures page and the session page
 (`unused-clips.ts`) when recovery clears closed sessions and in every pass of
 `unsaved-clips.ts`, before either removes a directory. A folder the disk can't
-read, or a missing session directory, leaves the last count as it is.
+read, or a missing session directory, leaves the last count as it is. So does an
+empty one while the session's disk is missing (`findRecordingsDisk`); clips found then
+are added to the count.
 A file that can't be read, moved or deleted is logged and never stops the
 other clips or the session, except while clips are being removed: if the disk
 can't read that list (`removed-clips.json`) nothing is saved or closed, and with
@@ -538,3 +541,35 @@ which discards no clip, makes a clip left `recording` with no usable audio a
 gap, and deletes files too short to hold audio) and removes each directory once it is empty.
 It also deletes the directories of sessions listed as deleted
 (`deleted-sessions.ts`), as does every pass of `unsaved-clips.ts`; one the database merely doesn't know is left alone.
+
+A clip without a file counts as gone only while its folder is there
+(`clip-folder.ts`). With `clips/` missing, the disk with the recordings may just
+not be mounted, so the clip stays `recording` or `failed` and its session closes
+around it; once the folder is back, the passes over closed sessions save it. A
+session that goes on without its folder, resumed or in the middle of a
+recording, gets a new one and a note (`folder-made-again.json`, written first), so
+that clips from before then still count as elsewhere.
+
+Every clip has a file from the moment it begins (`makeClipFile`). One that never
+got any audio has a file that is too short, and is discarded. One whose file is
+gone though the folder is there becomes a gap (failed, never discarded) and is
+still saved if its file turns up. It waits instead while its session's disk is
+missing (`isRecordingsDiskMissing`), as the folder may be one that was left on
+the mount point.
+
+Libby makes the folders of servers and sessions again whenever she needs one,
+also on an empty mount point, so they say nothing about the disk. Its own id
+does (`recordings-disk.json` in the root, made by the first `/start` there);
+a session keeps it in `sessions.recordings_disk`. An id that
+isn't a UUID counts as none, and the next `/start` makes a new one. After a day, clips whose
+session's folder is gone while that disk is there become gaps
+(`settleLostClips`). With another disk there, or none, they wait, as they do for
+a session that doesn't say which disk it was on. An admin can end the wait with
+"Restart this step" on the failures page.
+
+A stranger's clip that is taken out while the folder is missing may still have a
+sidecar there. `removeRecordedSegments` therefore also keeps a discarded row for a
+clip the database never had, which refuses it later.
+
+Without the folder, Libby can't read the notes of a stop either: she records
+on, and says so in the log at startup.

@@ -13,7 +13,8 @@ import { recordingsDir } from "./recordings-dir.ts";
 // ended, and removed once the session is closed in the database.
 
 // The recording has ended: {"stoppedAt": "<ISO time>" or null when that isn't
-// known, "unexplained": true if people should still be told why}. Every ending
+// known, "recordedUntil": "<ISO time>" if she last recorded at another time than
+// that, "unexplained": true if people should still be told why}. Every ending
 // writes it, except a shutdown of the bot itself.
 const STOPPED = "stopped.json";
 // Someone asked for that while nobody could check whether they may, as
@@ -21,7 +22,10 @@ const STOPPED = "stopped.json";
 const ASKED = "stop-asked.json";
 
 export interface StopMark {
+  // The session's end in the database, which may be later than the last recording.
   stoppedAt: Date | null;
+  // For how long it lasted, as people are told. Not set when it is the same.
+  recordedUntil?: Date;
   unexplained: boolean;
 }
 
@@ -38,11 +42,15 @@ export interface EndedRecording extends StopMark {
 export function markStopped(
   sessionDir: string,
   stoppedAt: Date | null,
-  { unexplained = false } = {},
+  { unexplained = false, recordedUntil }: { unexplained?: boolean; recordedUntil?: Date } = {},
 ): void {
   const file = path.join(sessionDir, STOPPED);
   const mark = JSON.stringify({
     stoppedAt: stoppedAt?.toISOString() ?? null,
+    ...(recordedUntil &&
+      recordedUntil.getTime() !== stoppedAt?.getTime() && {
+        recordedUntil: recordedUntil.toISOString(),
+      }),
     ...(unexplained && { unexplained }),
   });
   try {
@@ -104,15 +112,21 @@ export function readStopMark(sessionDir: string): StopMark | null {
 // Null when it is damaged.
 function parseMark(text: string): StopMark | null {
   try {
-    const mark = JSON.parse(text) as { stoppedAt?: unknown; unexplained?: unknown };
-    const time = typeof mark.stoppedAt === "string" ? new Date(mark.stoppedAt) : null;
+    const mark = JSON.parse(text) as Record<string, unknown>;
+    const recordedUntil = parseTime(mark.recordedUntil);
     return {
-      stoppedAt: time && !Number.isNaN(time.getTime()) ? time : null,
+      stoppedAt: parseTime(mark.stoppedAt),
+      ...(recordedUntil && { recordedUntil }),
       unexplained: mark.unexplained === true,
     };
   } catch {
     return null;
   }
+}
+
+function parseTime(value: unknown): Date | null {
+  const time = typeof value === "string" ? new Date(value) : null;
+  return time && !Number.isNaN(time.getTime()) ? time : null;
 }
 
 function readNote(sessionDir: string, name: string): string | null {

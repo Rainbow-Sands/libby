@@ -7,6 +7,7 @@ import {
   LATE_CLIP_MESSAGE,
   LOST_CLIP_MESSAGE,
   finishClosingSession,
+  getOverdueClips,
   getRecentlyStoppedRecordings,
   getRecordingNotice,
   setRecordingNoticeMessage,
@@ -91,9 +92,9 @@ describe("startLateClipTranscription", () => {
   it("leaves out a stranger's clip, removed before or after it was saved", async () => {
     const recording = await failedForStorage("own", "early", "late");
     const { sessionId, runId } = recording;
-    await removeRecordedSegments(sessionId, ["early"], "a stranger");
+    await removeRecordedSegments(sessionId, [clipRef("early")], "a stranger");
     for (const clip of ["own", "early", "late"]) await markSegmentReady(sessionId, runId, clip);
-    await removeRecordedSegments(sessionId, ["late"], "a stranger");
+    await removeRecordedSegments(sessionId, [clipRef("late")], "a stranger");
 
     const started = await startLateClipTranscription(sessionId);
 
@@ -421,5 +422,59 @@ describe("getRecentlyStoppedRecordings", () => {
 
     await db.execute(sql`update processing_runs set updated_at = now() - interval '2 days'`);
     expect(await getRecentlyStoppedRecordings()).toEqual([]);
+  });
+});
+
+const endedAgo = (sessionId: string, hours: number) =>
+  db.execute(
+    sql`update sessions set ended_at = now() - make_interval(hours => ${hours}) where id = ${sessionId}`,
+  );
+
+describe("getOverdueClips", () => {
+  const DAY = 24 * 60 * 60_000;
+  const overdue = async () => (await getOverdueClips(DAY)).map(({ segmentId }) => segmentId);
+
+  it("lists what a closed session still waits for a day later, until it is a gap", async () => {
+    const recording = await startRecording();
+    await recordClip(recording, "saved");
+    await missClip(recording, "failed", 1);
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("waiting", 2));
+    await endedAgo(recording.sessionId, 25);
+    // Still open.
+    expect(await overdue()).toEqual([]);
+
+    await close(recording);
+    await endedAgo(recording.sessionId, 23);
+    expect(await overdue()).toEqual([]);
+    await endedAgo(recording.sessionId, 25);
+    expect(await getOverdueClips(DAY)).toEqual([
+      {
+        sessionId: recording.sessionId,
+        sessionDir: `/media/${recording.sessionId}`,
+        recordingsDisk: null,
+        runId: recording.runId,
+        segmentId: "waiting",
+        timestamp: clipRef("waiting", 2).timestamp,
+      },
+    ]);
+
+    await markSegmentAudioFailed(
+      recording.sessionId,
+      recording.runId,
+      "waiting",
+      LOST_CLIP_MESSAGE,
+    );
+    expect(await overdue()).toEqual([]);
+  });
+
+  it("ends a session whose clips are all gone as failed, and still saves one that turns up", async () => {
+    const recording = await startRecording();
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("gone"));
+    await close(recording);
+    expect((await session(recording.sessionId)).status).toBe("transcribing");
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "gone", LOST_CLIP_MESSAGE);
+    expect((await session(recording.sessionId)).status).toBe("failed");
+    expect(await markSegmentReady(recording.sessionId, recording.runId, "gone")).toBe("saved");
+    expect(await listed()).toEqual([recording.sessionId]);
   });
 });

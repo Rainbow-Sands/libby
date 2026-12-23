@@ -11,6 +11,7 @@ import { getCampaignDetail, getSessionDetail, getSessionProgress } from "./queri
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
+import { clipRef } from "./testing/fixtures.ts";
 import { failTrackSplit } from "./tracks.ts";
 import {
   completeSegmentTranscription,
@@ -1049,7 +1050,11 @@ describe("session and run lock order (Postgres)", () => {
       );
     });
     await Promise.all([clipLocked.opened, runLocked.opened]);
-    const removing = removeRecordedSegments(sessionId, ["clip-0", "clip-1"], "stranger");
+    const removing = removeRecordedSegments(
+      sessionId,
+      [clipRef("clip-0"), clipRef("clip-1")],
+      "stranger",
+    );
     await pause(300);
     go.open();
     const results = await Promise.allSettled([completing, saving, removing]);

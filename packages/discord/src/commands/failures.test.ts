@@ -24,6 +24,7 @@ const db = vi.hoisted(() => ({
   skipCampaignRecapper: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));
+vi.mock("../clip-folder.ts", () => ({ nameRecordingsDisk: () => "disk-1" }));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 const failedStart = vi.hoisted(() => ({ closeFailedStart: vi.fn(), finishFailedStarts: vi.fn() }));
 

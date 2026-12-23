@@ -306,6 +306,10 @@ export const sessions = pgTable(
     title: text("title"),
     channelId: varchar("channel_id", { length: 20 }).notNull(),
     sessionDir: text("session_dir").notNull(),
+    // Which disk the bot recorded it on (clip-folder.ts), so that another one
+    // in its place, or an empty mount point, isn't taken for it. Null when that
+    // isn't known, as for sessions from before it was kept.
+    recordingsDisk: varchar("recordings_disk", { length: 36 }),
     activeRunId: uuid("active_run_id"),
     status: varchar("status", { length: 20 }).$type<SessionStatus>().notNull().default("recording"),
     // Markdown rendering of recapSections, or a free-form recap from before

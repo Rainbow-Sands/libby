@@ -123,10 +123,11 @@ To move the folder, use one of these two ways:
   folder, mount the copy at the same path as before, and leave `RECORDINGS_DIR`
   as it was (unset if it was unset).
 
-**Never start the bot with a copy at another path.** The database knows each
-session's folder by its full path, so Libby takes the clips in the copy for
-lost: they stay unsaved without a word in the log, or are deleted once the copy
-is at the right path.
+**Don't start the bot with a copy at another path.** The database knows each
+session's folder by its full path, so Libby doesn't find the clips in the copy.
+They wait, and hold up their session's transcript, until the copy is at the
+right path or an admin uses **Restart this step** on the failures page to go on
+without them. She says nothing about clips that hadn't reached the database yet.
 
 If the old folder is inside a container, move it before an update, which removes
 that container. `docker cp` copies it out, also from a stopped container. Copy

@@ -47,13 +47,14 @@ import {
   uploadsLeft,
 } from "./clip-files.ts";
 import { forgetFailedStart } from "./failed-start.ts";
+import { warnAboutMissingFolders } from "./clip-folder.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
 import { removeRestartNote } from "./restart-note.ts";
 import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 import { loadRecordingControl, recordingControlCheck } from "./commands/recording-control.ts";
-import { noteUnusedClips } from "./unused-clips.ts";
+import { noteUnusedClips, type ClosedSessionDir } from "./unused-clips.ts";
 import {
   forgetStopAskers,
   markStopped,
@@ -295,7 +296,8 @@ async function closeRecoveredSession(
   if (neverStarted) forgetFailedStart(sessionDir);
   // Nothing has recorded since the crash. When it stopped is known only if
   // someone stopped it before.
-  const durationMs = stoppedAt && stoppedAt.getTime() - session.startedAt.getTime();
+  const lastedUntil = ended?.recordedUntil ?? stoppedAt;
+  const durationMs = lastedUntil && lastedUntil.getTime() - session.startedAt.getTime();
   const left = uploadsLeft(sessionId);
   const heard = { restarted: true, doubtful: doubtful.delete(sessionId) };
   const outcome = await readStopOutcome(sessionId, sessionDir, heard);
@@ -725,10 +727,7 @@ async function retrySession(
 // before the guild's own sessions are recovered, so a session recovery closes
 // meanwhile is left to recovery. Only sessions whose row says they no longer
 // record are listed.
-async function listClosedSessionDirs(
-  guildId: string,
-  root: string,
-): Promise<{ id: string; sessionDir: string }[]> {
+async function listClosedSessionDirs(guildId: string, root: string): Promise<ClosedSessionDir[]> {
   try {
     const names = await readdir(path.join(root, guildId)).catch(() => []);
     return await getClosedSessionDirs(guildId, names);
@@ -741,9 +740,7 @@ async function listClosedSessionDirs(
 // Each leftover clip is saved if its session can still use it, and otherwise
 // deleted with its upload; the session's directory goes once it is empty.
 // Never rejects.
-async function clearClosedSessionClips(
-  sessions: readonly { id: string; sessionDir: string }[],
-): Promise<void> {
+async function clearClosedSessionClips(sessions: readonly ClosedSessionDir[]): Promise<void> {
   await noteUnusedClips(sessions);
   for (const session of sessions) {
     try {
@@ -767,6 +764,7 @@ async function recoverGuildSessions(
   retryDelaysMs: readonly number[],
 ): Promise<Promise<void>[]> {
   const retries: Promise<void>[] = [];
+  warnAboutMissingFolders(sessions.map(({ sessionDir }) => sessionDir));
   for (const session of sessions) {
     const state = newRecoveryState(guild.id);
     try {

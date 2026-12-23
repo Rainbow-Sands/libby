@@ -15,6 +15,11 @@ import {
   removeAudioSegments,
   type SegmentRef,
 } from "@rainbot/worker";
+import {
+  forgetFolderMadeAgain,
+  isClipFolderMissing,
+  isRecordingsDiskMissing,
+} from "./clip-folder.ts";
 import { forgetRemovedClips, readRemovedClips, readSessionPeople } from "./removed-clips.ts";
 import { removeRestartNote } from "./restart-note.ts";
 import { DOUBTFUL_CLIP_REASON, STRANGERS_CLIP_REASON } from "./stop-outcome.ts";
@@ -27,17 +32,31 @@ import { createSaveLimit, unlessAborted, type SaveLimit } from "./save-limit.ts"
 // file, which the transcription server then fails to do anything with.
 const MIN_CLIP_BYTES = 1024;
 
-// Unreadable: the disk failed to say, which may pass. Such a clip may be the
+// Unreadable: the disk failed to say, or is missing with the clip's folder,
+// which may pass. Such a clip may be the
 // only copy of its audio, so it is never counted as empty or missing: its file
 // and its segment stay as they are until someone looks again.
 export type ClipAudio = "usable" | "empty" | "missing" | "unreadable";
 
-export function checkClipAudio(filePath: string): ClipAudio {
+export function checkClipAudio(filePath: string, recordedAt = new Date()): ClipAudio {
   try {
     return statSync(filePath).size >= MIN_CLIP_BYTES ? "usable" : "empty";
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return missingClip(filePath, recordedAt);
     console.error(`[session] could not read clip ${filePath}, leaving it for later:`, error);
+    return "unreadable";
+  }
+}
+
+// Not missing by itself while its folder is.
+function missingClip(filePath: string, recordedAt: Date): ClipAudio {
+  try {
+    return isClipFolderMissing(path.dirname(path.dirname(filePath)), recordedAt)
+      ? "unreadable"
+      : "missing";
+  } catch (error) {
+    console.error(`[session] could not look for clip ${filePath}, leaving it for later:`, error);
     return "unreadable";
   }
 }
@@ -241,7 +260,8 @@ async function registerBatch(
 export interface SidecarSpeakers {
   userIds: Set<string>;
   lastClipAt: Date | null;
-  // False when a sidecar or their folder can't be read, so someone may be missing.
+  // False when a sidecar or their folder can't be read, or the folder is
+  // missing, so someone may be missing.
   complete: boolean;
 }
 
@@ -252,7 +272,7 @@ export async function listSidecarSpeakers(
 ): Promise<SidecarSpeakers> {
   const userIds = new Set<string>();
   let last = 0;
-  let complete = true;
+  let complete = !lacksEarlierClips(sessionDir);
   const files = await listClips(sessionDir).catch((error: unknown) => {
     console.error(`[session] could not list the clips in ${sessionDir}:`, error);
     complete = false;
@@ -270,6 +290,14 @@ export async function listSidecarSpeakers(
     } else if (sidecar !== "missing") complete = false;
   }
   return { userIds, lastClipAt: last ? new Date(last) : null, complete };
+}
+
+function lacksEarlierClips(sessionDir: string): boolean {
+  try {
+    return isClipFolderMissing(sessionDir);
+  } catch {
+    return true;
+  }
 }
 
 // The audio goes first: a clip without a sidecar is one nobody may delete.
@@ -455,9 +483,11 @@ export function uploadsLeft(sessionId: string): Promise<void> | null {
 
 // Saves every clip of the run that is not stored yet: one interrupted by a
 // crash, one whose upload failed, or one left `recording` because the database
-// was unreachable when it finished. A clip with no usable local file is
-// discarded unless its upload already failed, which keeps that failure on
-// record. runId null saves every run's clips, for a session that has closed
+// was unreachable when it finished. A clip whose file is too short to hold audio
+// is discarded unless its upload already failed, which keeps that failure on
+// record. One whose file is gone had one, and becomes a gap, or is left as it is
+// while the disk it was recorded on is missing. Should the file turn up, it is
+// still saved. runId null saves every run's clips, for a session that has closed
 // (markSegmentReady still saves a late clip, or refuses it for good and the
 // upload and file are deleted); it discards no clip, but a clip left
 // `recording` with no usable audio becomes a gap, and files too short to
@@ -497,7 +527,7 @@ export async function saveUnsavedClips(
     const extension = path.extname(segment.audioObjectKey) || ".ogg";
     const audioFile = `clips/${segment.segmentId}${extension}`;
     const audioPath = path.join(sessionDir, audioFile);
-    const audio = checkClipAudio(audioPath);
+    const audio = checkClipAudio(audioPath, new Date(segment.timestamp));
     if (audio === "unreadable") continue;
     if (audio === "usable") {
       busyClips.add(segment.segmentId);
@@ -505,7 +535,13 @@ export async function saveUnsavedClips(
       continue;
     }
     try {
-      if (segment.audioStatus === "recording" && runId !== null) {
+      // The folder may be one that was left where the disk belongs.
+      if (audio === "missing" && isRecordingsDiskMissing(sessionDir, segment.recordingsDisk)) {
+        continue;
+      }
+      if (segment.audioStatus === "recording" && audio === "missing") {
+        await markSegmentAudioFailed(sessionId, segmentRunId, segment.segmentId, LOST_CLIP_MESSAGE);
+      } else if (segment.audioStatus === "recording" && runId !== null) {
         await discardAudioSegment(
           sessionId,
           segmentRunId,
@@ -640,7 +676,15 @@ export async function removeSavedClips(sessionId: string, sessionDir: string): P
     console.error(`[session] keeping ${kept.size} unsaved clip(s) in ${clipsDir}`);
     return;
   }
+  // Without the folder, nobody could tell a clip that has no file from one
+  // whose disk is missing. saveUnsavedClips settles it first.
+  if ([...statuses.values()].includes("recording")) return;
   removeRestartNote(sessionDir);
+  try {
+    forgetFolderMadeAgain(sessionDir);
+  } catch (error) {
+    console.error(`[session] could not delete a note in ${sessionDir}:`, error);
+  }
   await rmdir(clipsDir).catch(() => undefined);
   try {
     // What a crash left of a note it cut short.

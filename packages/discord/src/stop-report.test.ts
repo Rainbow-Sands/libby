@@ -76,6 +76,13 @@ describe("readStopOutcome", () => {
     expect(await readStopOutcome("s1", dir)).toBe("recap-incomplete");
   });
 
+  it("says that audio is missing while its folder is, as nothing is on disk then", async () => {
+    segments("ready", "recording");
+    expect(await readStopOutcome("s1", dir)).toBe("recap-incomplete");
+    segments("recording");
+    expect(await readStopOutcome("s1", dir)).toBe("unsaved");
+  });
+
   it("counts a clip the database doesn't know as not saved", async () => {
     await clipsOnDisk("clip-0", "stranger");
     expect(await readStopOutcome("s1", dir)).toBe("recap-incomplete");
