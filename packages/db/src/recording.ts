@@ -32,6 +32,8 @@ export interface AudioSegmentRef {
 
 export interface CreateRecordingSessionInput {
   id: string;
+  // For a caller that has to know it even when the answer is lost.
+  runId?: string;
   campaignId: string;
   guildId?: string;
   channelId: string;
@@ -41,8 +43,38 @@ export interface CreateRecordingSessionInput {
   startedAt?: Date;
 }
 
+// The guild has an open recording already (sessions_open_guild_unique).
+export class RecordingAlreadyOpenError extends Error {
+  constructor(guildId: string | undefined, options?: ErrorOptions) {
+    super(`Guild ${guildId} already has an open recording`, options);
+    this.name = "RecordingAlreadyOpenError";
+  }
+}
+
+function breaksOpenGuildRule(error: unknown): boolean {
+  const { code, constraint_name: constraint } = ((error as Error | null)?.cause ?? {}) as {
+    code?: string;
+    constraint_name?: string;
+  };
+  return code === "23505" && constraint === "sessions_open_guild_unique";
+}
+
+// Throws RecordingAlreadyOpenError, having written nothing, when the guild is
+// being recorded. After any other error the session may exist all the same: the
+// connection can break after the commit was sent.
 export async function createRecordingSession(input: CreateRecordingSessionInput): Promise<string> {
-  const runId = randomUUID();
+  const runId = input.runId ?? randomUUID();
+  await insertRecordingSession(input, runId).catch((error: unknown) => {
+    if (!breaksOpenGuildRule(error)) throw error;
+    throw new RecordingAlreadyOpenError(input.guildId, { cause: error });
+  });
+  return runId;
+}
+
+async function insertRecordingSession(
+  input: CreateRecordingSessionInput,
+  runId: string,
+): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.insert(sessions).values({
       id: input.id,
@@ -64,7 +96,6 @@ export async function createRecordingSession(input: CreateRecordingSessionInput)
       notificationStatus: input.notificationChannelId ? "pending" : null,
     });
   });
-  return runId;
 }
 
 export interface RecoverableSession {

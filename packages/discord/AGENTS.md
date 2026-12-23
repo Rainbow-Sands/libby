@@ -11,6 +11,7 @@ root `AGENTS.md` for workspace-wide conventions.
 - `session.ts` — voice join, per-activation recording, workflow signalling.
 - `recording.ts` — in-memory `activeSessions` map (keyed by guildId).
 - `recovery.ts` — rejoin/resume running sessions after a restart.
+- `failed-start.ts` — closes the session of a `/start` that failed.
 - `stop-outcome.ts` / `stop-report.ts` — what became of a stopped recording, and
   saying so in its notice.
 - `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
@@ -206,6 +207,18 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   does `/stop`, which tells the user when it still can't save. A retry only
   saves, it never joins voice. Startup recovery finishes what a restart cut
   short.
+- When `/start` fails after it began to open the session, `closeFailedStart`
+  closes that session by the ids `/start` made itself, since the insert may
+  have been saved though its answer was lost. It registers with
+  `addUnfinishedShutdown` like a failed shutdown, and the next `/start` in the
+  server tries it first. A session that isn't in the database is looked for
+  again for 20 minutes, as a commit can arrive late. A note in the session's
+  directory (`failed-start.json`, naming the run) makes recovery end the
+  session instead of resuming it. Of two `/start`s at the same moment, the
+  database refuses one (`RecordingAlreadyOpenError`), which wrote nothing. Once
+  Libby records, `/start` must not throw: people would be told it failed. When
+  its answer can't be sent, the notice goes to the channel itself instead, so
+  that nobody is recorded without being told.
 - Shutdown and recovery wait for uploads only until no clip has been saved for
   90s, and 5 minutes in all (`save-limit.ts`), so storage that hangs can't hold
   the session `closing` or keep recovery out of voice. Every clip still gets

@@ -1,0 +1,387 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// A database with one table, that can be down, and can save a session without
+// its answer arriving.
+const database = vi.hoisted(() => ({
+  down: false,
+  loseAnswer: false,
+  rows: new Map<string, { sessionId: string; guildId: string; status: string }>(),
+  settled: [] as string[],
+}));
+const RecordingAlreadyOpenError = vi.hoisted(() => class extends Error {});
+const reach = vi.hoisted(() => () => {
+  if (database.down) throw new Error("database down");
+});
+const open = vi.hoisted(
+  () => (guildId: string) =>
+    [...database.rows.values()].some(
+      (row) => row.guildId === guildId && ["recording", "closing"].includes(row.status),
+    ),
+);
+
+vi.mock("@rainbot/db", () => ({
+  RecordingAlreadyOpenError,
+  getProcessingRun: async (runId: string) => {
+    reach();
+    return database.rows.get(runId) ?? null;
+  },
+  isDatabaseUnreachable: (error: Error) => /down|closed/.test(error.message),
+  failProcessingRun: async (runId: string) => {
+    reach();
+    database.rows.get(runId)!.status = "failed";
+  },
+  settleNoSpeechNotice: async (sessionId: string) => {
+    reach();
+    database.settled.push(sessionId);
+  },
+  hasOpenRecordingForGuild: async (guildId: string) => {
+    reach();
+    return open(guildId);
+  },
+  getCampaignsForGuild: async () => [{ id: "campaign-1" }],
+  setRecordingNoticeMessage: async () => {},
+}));
+const worker = vi.hoisted(() => {
+  const move = (from: string, to: string) => async (sessionId: string, runId: string) => {
+    reach();
+    const row = database.rows.get(runId);
+    if (row?.sessionId === sessionId && row.status === from) row.status = to;
+  };
+  return {
+    beginSessionShutdown: vi.fn(move("recording", "closing")),
+    finishSessionShutdown: vi.fn(move("closing", "transcribing")),
+    startRecordingSession: vi.fn(
+      async ({ id, runId, guildId }: { id: string; runId: string; guildId: string }) => {
+        reach();
+        if (open(guildId)) throw new RecordingAlreadyOpenError();
+        database.rows.set(runId, { sessionId: id, guildId, status: "recording" });
+        if (database.loseAnswer) throw new Error("connection closed");
+        return runId;
+      },
+    ),
+  };
+});
+vi.mock("@rainbot/worker", () => worker);
+const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
+vi.mock("./session.ts", () => session);
+const discordVoice = vi.hoisted(() => ({ getVoiceConnection: vi.fn() }));
+vi.mock("@discordjs/voice", () => discordVoice);
+vi.mock("./env.ts", () => ({ WEB_URL: "https://libby.example/" }));
+vi.mock("./commands/recording-control.ts", () => ({
+  checkRecordingControl: async () => ({ allowed: true, campaignName: "The Sunken Library" }),
+}));
+vi.mock("./commands/dm-access.ts", () => ({
+  readStartNote: async () => ({ note: null, waits: false }),
+  RECAP_ON_ITS_WAY: {},
+}));
+
+const { start } = await import("./commands/start.ts");
+const { stop } = await import("./commands/stop.ts");
+const { closeFailedStart, forgetFailedStart, forgetUnsavedStart, LATE_COMMIT_MS, startFailed } =
+  await import("./failed-start.ts");
+const {
+  addUnfinishedShutdown,
+  getUnfinishedShutdown,
+  getUnfinishedShutdowns,
+  removeUnfinishedShutdown,
+  setActiveSession,
+} = await import("./recording.ts");
+
+const GUILD = "guild-1";
+const NOTHING = "No recording is currently in progress.";
+const UNSURE =
+  "Libby isn't recording right now. She can't check yet whether an earlier recording is still open, but will keep trying. If she starts recording again, use `/stop` again.";
+const ALREADY = "A recording is already in progress. Use `/stop` to stop it first.";
+
+function interaction(commandName: string) {
+  return {
+    commandName,
+    guildId: GUILD,
+    channelId: "text-1",
+    client: {},
+    user: { id: "user-1" },
+    options: { getString: () => "campaign-1" },
+    guild: {
+      voiceStates: { cache: new Map([["user-1", { channelId: "voice-1" }]]) },
+      channels: { cache: new Map([["voice-1", { id: "voice-1" }]]) },
+    },
+    reply: vi.fn(async (_: unknown) => {}),
+    deferReply: vi.fn(async () => {}),
+    editReply: vi.fn(async (_: unknown) => {}),
+    followUp: vi.fn(async (_: unknown) => ({ id: "notice-1" })),
+    deleteReply: vi.fn(async () => {}),
+  };
+}
+async function runStart() {
+  const command = interaction("start");
+  await start.handler(command as never);
+  return command;
+}
+async function runStop(): Promise<unknown> {
+  const command = interaction("stop");
+  await stop.handler(command as never);
+  const [answer] = [...command.reply.mock.calls, ...command.editReply.mock.calls].at(-1)!;
+  return typeof answer === "string" ? answer : (answer as { content: string }).content;
+}
+const saving = async () => ({ outcome: "recap" as const, sessionId: "2" });
+const pass = () => Promise.all(getUnfinishedShutdowns().map((finish) => finish()));
+const statuses = () => [...database.rows.values()].map(({ status }) => status);
+const live = (sessionId: string, end = vi.fn(async () => "recap" as const)) => {
+  setActiveSession(GUILD, {
+    sessionId,
+    campaignId: "campaign-1",
+    segmentCount: 0,
+    startedAt: new Date(),
+    end,
+    leftVoice: Promise.resolve(),
+    closed: Promise.resolve("recap" as const),
+    settled: Promise.resolve(null),
+    suspend: async () => {},
+  });
+  return end;
+};
+
+// Nobody can say then whether the session was saved.
+const goDownWhileSaving = () =>
+  worker.startRecordingSession.mockImplementationOnce(async () => {
+    database.down = true;
+    throw new Error("connection closed");
+  });
+
+const finishAsUsual = worker.finishSessionShutdown.getMockImplementation()!;
+let root: string;
+beforeEach(async () => {
+  vi.clearAllMocks();
+  worker.finishSessionShutdown.mockReset().mockImplementation(finishAsUsual);
+  session.attachRecordingSession.mockReset();
+  discordVoice.getVoiceConnection.mockReturnValue(undefined);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+  database.down = false;
+  database.loseAnswer = false;
+  database.rows.clear();
+  database.settled.length = 0;
+  root = await mkdtemp(path.join(tmpdir(), "failed-start-test-"));
+  vi.stubEnv("RECORDINGS_DIR", root);
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  setActiveSession(GUILD, null);
+  for (const finish of getUnfinishedShutdowns()) removeUnfinishedShutdown(GUILD, finish);
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("a /start whose answer from the database is lost", () => {
+  it("leaves nothing recording, and the next /start works", async () => {
+    database.loseAnswer = true;
+    await expect(runStart()).rejects.toThrow("connection closed");
+    expect(await runStop()).toBe(NOTHING);
+    expect(statuses()).toEqual(["transcribing"]);
+    // The channel isn't told that nobody spoke.
+    expect(database.settled).toHaveLength(1);
+    expect(getUnfinishedShutdowns()).toEqual([]);
+
+    database.loseAnswer = false;
+    await runStart();
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(statuses()).toEqual(["transcribing", "recording"]);
+  });
+
+  it("is closed once the database is back, by the next /start at the latest", async () => {
+    database.loseAnswer = true;
+    worker.startRecordingSession.mockImplementationOnce(async ({ id, runId, guildId }) => {
+      database.rows.set(runId, { sessionId: id, guildId, status: "recording" });
+      database.down = true;
+      throw new Error("connection closed");
+    });
+    await expect(runStart()).rejects.toThrow("connection closed");
+    await pass();
+    expect(statuses()).toEqual(["recording"]);
+    expect(await runStop()).toBe(UNSURE);
+    await expect(runStart()).rejects.toThrow("could not be closed yet");
+    const [[runId, row]] = [...database.rows];
+    const dir = path.join(root, GUILD, row.sessionId);
+    // For a restart meanwhile.
+    expect(startFailed(dir, runId)).toBe(true);
+
+    database.down = false;
+    database.loseAnswer = false;
+    await runStart();
+    expect(statuses()).toEqual(["transcribing", "recording"]);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("is still closed when the database saves it late", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    goDownWhileSaving();
+    await expect(runStart()).rejects.toThrow("connection closed");
+    const { id, runId } = worker.startRecordingSession.mock.calls[0][0];
+    database.down = false;
+    await pass();
+    expect(await runStop()).toBe(NOTHING);
+
+    database.rows.set(runId, { sessionId: id, guildId: GUILD, status: "recording" });
+    await pass();
+    expect(statuses()).toEqual(["transcribing"]);
+    expect(getUnfinishedShutdowns()).toEqual([]);
+  });
+
+  it("is forgotten when it never turns up, but not while the database is down", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    goDownWhileSaving();
+    await expect(runStart()).rejects.toThrow("connection closed");
+    vi.setSystemTime(Date.now() + LATE_COMMIT_MS);
+    await pass();
+    expect(getUnfinishedShutdowns()).toHaveLength(1);
+    database.down = false;
+    await pass();
+    expect(getUnfinishedShutdowns()).toEqual([]);
+    expect(
+      existsSync(path.join(root, GUILD, worker.startRecordingSession.mock.calls[0][0].id)),
+    ).toBe(false);
+  });
+});
+
+describe("a /start that can't join voice", () => {
+  it("closes its session and leaves voice", async () => {
+    const connection = { destroy: vi.fn() };
+    discordVoice.getVoiceConnection.mockReturnValue(connection);
+    session.attachRecordingSession.mockImplementationOnce(() => {
+      throw new Error("could not join");
+    });
+    await expect(runStart()).rejects.toThrow("could not join");
+    expect(connection.destroy).toHaveBeenCalledOnce();
+    await pass();
+    expect(statuses()).toEqual(["transcribing"]);
+  });
+
+  it("ends a session that got as far as recording, even when that fails", async () => {
+    session.attachRecordingSession.mockImplementationOnce((...args: unknown[]) => {
+      const end = live(args[4] as string);
+      end.mockImplementation(async () => {
+        setActiveSession(GUILD, null);
+        // It would tell /stop that the recording still has to be saved.
+        addUnfinishedShutdown(
+          GUILD,
+          Object.assign(vi.fn().mockRejectedValue(new Error("no heartbeat to stop")), {
+            sessionId: args[4] as string,
+          }),
+        );
+        throw new Error("no heartbeat to stop");
+      });
+      throw new Error("could not start the heartbeat");
+    });
+    await expect(runStart()).rejects.toThrow("could not start the heartbeat");
+    await vi.waitFor(() => expect(statuses()).toEqual(["transcribing"]));
+    await vi.waitFor(() => expect(getUnfinishedShutdowns()).toEqual([]));
+  });
+});
+
+describe("two /starts at the same moment", () => {
+  it("records one, tells the other so, and keeps their sessions apart", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    session.attachRecordingSession.mockImplementation((...args: unknown[]) => {
+      live(args[4] as string);
+    });
+    const answers = await Promise.all([runStart(), runStart()]);
+
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(answers[1].editReply).toHaveBeenCalledExactlyOnceWith(ALREADY);
+    const [[first], [second]] = worker.startRecordingSession.mock.calls;
+    expect(first.id).not.toBe(second.id);
+    expect(getUnfinishedShutdowns()).toEqual([]);
+    expect(statuses()).toEqual(["recording"]);
+  });
+});
+
+describe("closing a failed start", () => {
+  const failed = (sessionId: string, runId: string) => ({
+    guildId: GUILD,
+    sessionId,
+    runId,
+    sessionDir: path.join(root, GUILD, sessionId),
+  });
+
+  it("leaves another recording of the server alone", async () => {
+    const connection = { destroy: vi.fn() };
+    discordVoice.getVoiceConnection.mockReturnValue(connection);
+    database.rows.set("run-2", { sessionId: "2", guildId: GUILD, status: "recording" });
+    const end = live("2");
+    closeFailedStart(failed("1", "run-1"));
+    await pass();
+    expect(end).not.toHaveBeenCalled();
+    expect(connection.destroy).not.toHaveBeenCalled();
+    expect(statuses()).toEqual(["recording"]);
+  });
+
+  it("marks it failed when it can't be closed though the database answers", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    database.rows.set("run-1", { sessionId: "1", guildId: GUILD, status: "recording" });
+    worker.finishSessionShutdown.mockRejectedValue(new Error("bad row"));
+    closeFailedStart(failed("1", "run-1"));
+    await pass();
+    vi.setSystemTime(Date.now() + 60_000);
+    await pass();
+    expect(statuses()).toEqual(["closing"]);
+    vi.setSystemTime(Date.now() + 60_000);
+    await pass();
+    expect(statuses()).toEqual(["failed"]);
+    expect(getUnfinishedShutdowns()).toEqual([]);
+  });
+
+  it("keeps whatever else is in the session's directory", async () => {
+    database.rows.set("run-1", { sessionId: "1", guildId: GUILD, status: "recording" });
+    const failure = failed("1", "run-1");
+    const clip = path.join(failure.sessionDir, "clips", "clip.ogg");
+    await mkdir(path.dirname(clip), { recursive: true });
+    await writeFile(clip, "audio");
+    closeFailedStart(failure);
+    await pass();
+    expect(existsSync(clip)).toBe(true);
+    expect(startFailed(failure.sessionDir, "run-1")).toBe(false);
+  });
+
+  it("comes after a recording that still has to be saved, for /stop", async () => {
+    closeFailedStart(failed("1", "run-1"));
+    addUnfinishedShutdown(GUILD, saving);
+    expect(getUnfinishedShutdown(GUILD)).toBe(saving);
+  });
+
+  it("notes only the run it is about", async () => {
+    database.down = true;
+    const failure = failed("1", "run-1");
+    closeFailedStart(failure);
+    expect(startFailed(failure.sessionDir, "run-1")).toBe(true);
+    expect(startFailed(failure.sessionDir, "run-2")).toBe(false);
+    // A crash may leave it damaged, and it must not keep the session open then.
+    await writeFile(path.join(failure.sessionDir, "failed-start.json"), "");
+    expect(startFailed(failure.sessionDir, "run-1")).toBe(true);
+    forgetFailedStart(failure.sessionDir);
+    expect(startFailed(failure.sessionDir, "run-1")).toBe(false);
+  });
+
+  it("is cleared from the disk after a restart, once its session can't turn up any more", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { sessionDir } = failed("1", "run-1");
+    const note = path.join(sessionDir, "failed-start.json");
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(note, JSON.stringify({ runId: "run-1" }));
+    await forgetUnsavedStart(sessionDir);
+    expect(existsSync(note)).toBe(true);
+
+    vi.setSystemTime(Date.now() + LATE_COMMIT_MS + 1_000);
+    database.rows.set("run-1", { sessionId: "1", guildId: GUILD, status: "recording" });
+    await forgetUnsavedStart(sessionDir);
+    expect(existsSync(note)).toBe(true);
+
+    database.rows.clear();
+    await forgetUnsavedStart(sessionDir);
+    expect(existsSync(sessionDir)).toBe(false);
+  });
+});

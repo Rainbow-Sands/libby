@@ -9,8 +9,10 @@ import {
   getAudioSegmentsForRecovery,
   getDeletedSessionIds,
   getRecoverableSessionsForGuild,
+  createRecordingSession,
   hasOpenRecordingForGuild,
   isRecordingOpen,
+  RecordingAlreadyOpenError,
   markSegmentAudioFailed,
   markSegmentDiscarded,
   markSegmentReady,
@@ -23,6 +25,7 @@ import {
 import {
   clipEnd,
   clipRef,
+  createCampaign,
   jobs,
   recordClip,
   run,
@@ -55,6 +58,42 @@ async function closeSession(sessionId: string, runId: string) {
   await beginClosingSession(sessionId, runId);
   await finishClosingSession(sessionId, runId);
 }
+
+const input = (id: string, campaignId: string, guildId = "guild-1") => ({
+  id,
+  campaignId,
+  guildId,
+  channelId: "channel-1",
+  sessionDir: `/media/${id}`,
+});
+
+describe("starting a recording", () => {
+  it("opens one of several started at once, and tells the others why not", async () => {
+    const campaignId = await createCampaign();
+    const starts = await Promise.allSettled(
+      ["a", "b", "c", "d"].map((id) => createRecordingSession(input(id, campaignId))),
+    );
+    const refused = starts.flatMap((start) => (start.status === "rejected" ? [start.reason] : []));
+    expect(refused).toHaveLength(3);
+    for (const reason of refused) expect(reason).toBeInstanceOf(RecordingAlreadyOpenError);
+    expect(await getRecoverableSessionsForGuild("guild-1")).toHaveLength(1);
+  });
+
+  it("doesn't take another conflict for an open recording", async () => {
+    const campaignId = await createCampaign();
+    await createRecordingSession(input("a", campaignId));
+    const again = createRecordingSession(input("a", campaignId, "guild-2"));
+    await expect(again).rejects.not.toBeInstanceOf(RecordingAlreadyOpenError);
+  });
+
+  it("closes only the session of the run it is asked to close", async () => {
+    const { sessionId, runId } = await startRecording({ guildId: "guild-1" });
+    const otherRun = "00000000-0000-4000-8000-000000000001";
+    await closeSession(sessionId, otherRun);
+    expect((await session(sessionId)).status).toBe("recording");
+    expect((await run(runId)).status).toBe("recording");
+  });
+});
 
 describe("recording a clip", () => {
   it("queues its transcription in the transaction that saves its audio", async () => {

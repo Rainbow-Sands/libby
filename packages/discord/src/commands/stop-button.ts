@@ -50,7 +50,9 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
     if (answerable === null) await interaction.reply(privately(ALREADY_STOPPED_REPLY));
     else await answerIfPossible(answerable, () => interaction.editReply(ALREADY_STOPPED_REPLY));
     // While a shutdown is still finishing, it updates the notice itself.
-    if (!interaction.guildId || !getUnfinishedShutdown(interaction.guildId)) {
+    const unfinished = interaction.guildId && getUnfinishedShutdown(interaction.guildId);
+    // A /start that failed has no notice.
+    if (!unfinished || unfinished.failedStart) {
       await repairNotice(interaction, sessionId);
     }
     return;

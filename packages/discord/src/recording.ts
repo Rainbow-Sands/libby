@@ -84,14 +84,22 @@ export interface FinishShutdown {
   (stopAsked?: boolean): Promise<ShutdownResult>;
   // Whether there is a session to close isn't known until it is called.
   unsure?: boolean;
+  // It closes a session whose /start failed, so nothing was recorded.
+  failedStart?: boolean;
+  // Of a session's own shutdown.
+  sessionId?: string;
 }
 const unfinishedShutdowns = new Map<string, Set<FinishShutdown>>();
 
+// The one /stop is about: a recording that has to be saved comes first.
 export function getUnfinishedShutdown(guildId: string): FinishShutdown | null {
-  return unfinishedShutdowns.get(guildId)?.values().next().value ?? null;
+  const shutdowns = getUnfinishedShutdowns(guildId);
+  return shutdowns.find((finish) => !finish.unsure) ?? shutdowns[0] ?? null;
 }
 
-export function getUnfinishedShutdowns(): FinishShutdown[] {
+// Of one guild, or of all.
+export function getUnfinishedShutdowns(guildId?: string): FinishShutdown[] {
+  if (guildId !== undefined) return [...(unfinishedShutdowns.get(guildId) ?? [])];
   return [...unfinishedShutdowns.values()].flatMap((shutdowns) => [...shutdowns]);
 }
 

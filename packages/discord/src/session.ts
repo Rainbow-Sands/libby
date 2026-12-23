@@ -16,7 +16,7 @@ import {
   getActiveSession,
   setActiveSession,
   removeUnfinishedShutdown,
-  type ShutdownResult,
+  type FinishShutdown,
   trackEnding,
 } from "./recording.ts";
 import { createSessionEnder, SessionShutdownIncompleteError } from "./session-end.ts";
@@ -487,7 +487,7 @@ export function attachRecordingSession(
   };
   // One of its own errors must not keep it open, and /start refused, for ever.
   const giveUp = createShutdownFailures();
-  const finishEnding = async (): Promise<ShutdownResult> => {
+  const finishEnding: FinishShutdown = async () => {
     try {
       return { outcome: await endSession(), sessionId };
     } catch (error) {
@@ -508,6 +508,8 @@ export function attachRecordingSession(
       return { outcome: "failed", sessionId };
     }
   };
+
+  finishEnding.sessionId = sessionId;
 
   // For a process shutdown (a deploy or container restart): save the clips in
   // progress but leave the session open, so startup recovery rejoins voice and

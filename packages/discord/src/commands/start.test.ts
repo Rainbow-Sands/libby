@@ -4,17 +4,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   hasOpenRecordingForGuild: vi.fn(),
+  RecordingAlreadyOpenError: class extends Error {},
   getCampaignsForGuild: vi.fn(),
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
   setRecordingNoticeMessage: vi.fn(async () => {}),
   getCampaignDmState: vi.fn(),
 }));
-const worker = vi.hoisted(() => ({
-  startRecordingSession: vi.fn(),
-  beginSessionShutdown: vi.fn(),
-  finishSessionShutdown: vi.fn(),
-}));
+const worker = vi.hoisted(() => ({ startRecordingSession: vi.fn() }));
+const failedStart = vi.hoisted(() => ({ closeFailedStart: vi.fn(), finishFailedStarts: vi.fn() }));
 const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 
 vi.mock("@rainbot/db", async (importOriginal) => ({
@@ -23,12 +21,13 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 }));
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("../session.ts", () => session);
+vi.mock("../failed-start.ts", () => failedStart);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
 const { start } = await import("./start.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying } =
   await import("../pending-recovery.ts");
-const { wasStartedHere } = await import("../recording.ts");
+const { setActiveSession, wasStartedHere } = await import("../recording.ts");
 
 // Records the order of every Discord response and database call.
 const calls: string[] = [];
@@ -166,7 +165,10 @@ describe("/start", () => {
       ],
       allowedMentions: { parse: [] },
     });
-    expect(db.setRecordingNoticeMessage).toHaveBeenCalledWith("run-1", "notice-1");
+    expect(db.setRecordingNoticeMessage).toHaveBeenCalledWith(
+      worker.startRecordingSession.mock.calls[0][0].runId,
+      "notice-1",
+    );
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
   });
@@ -252,24 +254,34 @@ describe("/start", () => {
     expect(interaction.deferReply).not.toHaveBeenCalled();
   });
 
-  it("closes the new session when joining the voice channel fails", async () => {
-    worker.beginSessionShutdown.mockImplementation(async () => {
-      calls.push("beginSessionShutdown");
-    });
-    worker.finishSessionShutdown.mockImplementation(async () => {
-      calls.push("finishSessionShutdown");
-    });
-    const failure = new Error("could not join");
-    session.attachRecordingSession.mockImplementation(() => {
-      throw failure;
-    });
+  // Libby records by then, so nothing may say that /start failed.
+  // But nobody may be recorded without being told.
+  it("tells the channel itself when only the answer can't be sent", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+    session.attachRecordingSession.mockImplementation((...args: unknown[]) =>
+      setActiveSession("guild-1", { sessionId: args[4] } as never),
+    );
     const interaction = fakeInteraction();
+    interaction.editReply.mockRejectedValue(new Error("Discord is down"));
+    const send = vi.fn(async (_: unknown) => ({ id: "notice-2" }));
+    const fetch = vi.fn(async (_: string) => ({ isSendable: () => true, send }));
+    interaction.client = { channels: { fetch } };
 
-    await expect(start.handler(interaction as unknown as StartInteraction)).rejects.toBe(failure);
+    try {
+      await start.handler(interaction as unknown as StartInteraction);
+      await vi.waitFor(() => expect(db.setRecordingNoticeMessage).toHaveBeenCalled());
+    } finally {
+      setActiveSession("guild-1", null);
+    }
 
-    expect(calls.slice(-2)).toEqual(["beginSessionShutdown", "finishSessionShutdown"]);
-    expect(worker.beginSessionShutdown).toHaveBeenCalledWith(expect.any(String), "run-1");
-    expect(interaction.editReply).not.toHaveBeenCalled();
+    expect(failedStart.closeFailedStart).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledWith("text-1");
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        embeds: [expect.objectContaining({ title: "Libby is recording" })],
+      }),
+    );
+    expect(db.setRecordingNoticeMessage).toHaveBeenCalledWith(expect.any(String), "notice-2");
   });
 
   // Billing never refuses a recording; it only adds a line about the recap.

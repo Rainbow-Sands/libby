@@ -7,6 +7,7 @@ import {
   getClosedSessionDirs,
   getRecoverableSessionsForGuild,
   isDatabaseUnreachable,
+  settleNoSpeechNotice,
   type RecoverableSession,
   type RecoverableSessionStatus,
 } from "@rainbot/db";
@@ -38,6 +39,7 @@ import {
   saveUnsavedClips,
   uploadsLeft,
 } from "./clip-files.ts";
+import { forgetFailedStart, startFailed } from "./failed-start.ts";
 import { readRemovedClips } from "./removed-clips.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
@@ -117,6 +119,9 @@ async function closeRecoveredSession(
 ): Promise<StopOutcome> {
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
   await finishRemovingClips(sessionId, sessionDir);
+  // Nobody was recorded, so "didn't hear anyone speak" would only confuse.
+  const neverStarted = startFailed(sessionDir, runId);
+  if (neverStarted) await settleNoSpeechNotice(sessionId);
   try {
     await finishSessionShutdown(sessionId, runId);
   } finally {
@@ -126,6 +131,7 @@ async function closeRecoveredSession(
       console.error(`[recovery] could not clear the clips of session ${sessionId}:`, error),
     );
   }
+  if (neverStarted) forgetFailedStart(sessionDir);
   // Nothing has recorded since the crash, and when it stopped isn't known.
   const left = uploadsLeft(sessionId);
   const outcome = await readStopOutcome(sessionId, sessionDir);
@@ -168,6 +174,13 @@ async function recoverSession(
     // It was ending when the last process died, on an empty channel or among
     // people who weren't in the session. Nobody is told that the restart did it.
     console.log(`[recovery] ending session ${session.id}, which was ending before the restart`);
+    state.stopAsked = true;
+    await close();
+    return;
+  }
+  if (startFailed(session.sessionDir, session.runId)) {
+    // People were told that /start didn't work, so there is nothing to resume.
+    console.log(`[recovery] ending session ${session.id}, whose /start failed`);
     state.stopAsked = true;
     await close();
     return;
@@ -269,6 +282,7 @@ function closeLater(
   const close = async (): Promise<ShutdownResult> => {
     let outcome: StopOutcome;
     try {
+      if (startFailed(sessionDir, runId)) state.stopAsked = true;
       await saveUnsavedClips(id, runId, sessionDir, { skip: busyClips });
       outcome = await closeRecoveredSession(bot, id, runId, "recording", sessionDir);
     } catch (error) {
@@ -427,6 +441,7 @@ async function clearClosedSessionClips(
       await finishRemovingClips(session.id, session.sessionDir);
       await saveUnsavedClips(session.id, null, session.sessionDir);
       await removeSavedClips(session.id, session.sessionDir);
+      forgetFailedStart(session.sessionDir);
     } catch (error) {
       console.error(`[recovery] could not clear clips of closed session ${session.id}:`, error);
     }
