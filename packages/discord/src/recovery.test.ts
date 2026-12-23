@@ -12,6 +12,7 @@ const db = vi.hoisted(() => ({
   getCampaignRoleHolders: vi.fn(),
   getCampaignMeta: vi.fn(),
   getClosedSessionDirs: vi.fn(),
+  saveUnusedClips: vi.fn(),
   getDeletedSessionIds: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(),
   getSessionPeople: vi.fn(),
@@ -2038,6 +2039,7 @@ describe("clips left for sessions that closed while the bot was away", () => {
       db.getClosedSessionDirs.mockResolvedValue([{ id: "stopped", sessionDir: stoppedDir }]);
       db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("live")]);
       const order: string[] = [];
+      db.saveUnusedClips.mockImplementation(async () => void order.push("noted unused"));
       clipFiles.saveUnsavedClips.mockImplementation(async (id: string, runId: string | null) => {
         order.push(`saved ${id} ${runId}`);
         return 0;
@@ -2062,6 +2064,11 @@ describe("clips left for sessions that closed while the bot was away", () => {
       expect(order).toContain("saved stopped null");
       expect(order.indexOf("removed stopped")).toBeGreaterThan(order.indexOf("saved stopped null"));
       expect(clipFiles.removeSavedClips).toHaveBeenCalledWith("stopped", stoppedDir);
+      // Of clips that can't be used, which only its directory tells.
+      expect(order.indexOf("removed stopped")).toBeGreaterThan(order.indexOf("noted unused"));
+      expect(db.saveUnusedClips).toHaveBeenCalledExactlyOnceWith([
+        { sessionId: "stopped", segmentIds: [] },
+      ]);
       expect(stopMarks.has(stoppedDir)).toBe(false);
       // The recording session is recovery's, under its own run.
       expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith("live", "run-live", "/media/live");

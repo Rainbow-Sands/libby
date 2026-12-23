@@ -16,12 +16,14 @@ const db = vi.hoisted(() => ({
   getDeletedSessionIds: vi.fn(),
   getProcessingRun: vi.fn(),
   getSessionsMissingOnlyLateClips: vi.fn(),
+  saveUnusedClips: vi.fn(),
   startLateClipTranscription: vi.fn(),
 }));
 vi.mock("@rainbot/db", () => db);
 vi.mock("./clip-files.ts", async (importOriginal) => {
-  const { RetryPass, shuffled } = await importOriginal<typeof import("./clip-files.ts")>();
-  return { ...clipFiles, RetryPass, shuffled };
+  const { checkClipAudio, RetryPass, shuffled } =
+    await importOriginal<typeof import("./clip-files.ts")>();
+  return { ...clipFiles, checkClipAudio, RetryPass, shuffled };
 });
 
 const { retryUnsavedClips, startUnsavedClipRetries } = await import("./unsaved-clips.ts");
@@ -101,6 +103,22 @@ describe("retryUnsavedClips", () => {
     expect(clipFiles.removeSavedClips).toHaveBeenCalledTimes(2);
   });
 
+  it("notes the clips that can't be used, before it removes any directory", async () => {
+    const sessionDir = path.join(root, "guild-1", "session-guild-1");
+    await mkdir(path.join(sessionDir, "unusable"));
+    await writeFile(path.join(sessionDir, "unusable", "a.ogg"), Buffer.alloc(1024));
+    await retryUnsavedClips(root);
+    expect(db.saveUnusedClips).toHaveBeenCalledWith([
+      { sessionId: "session-guild-1", segmentIds: ["a"] },
+    ]);
+    expect(db.saveUnusedClips).toHaveBeenCalledWith([
+      { sessionId: "session-guild-2", segmentIds: [] },
+    ]);
+    expect(db.saveUnusedClips.mock.invocationCallOrder[1]).toBeLessThan(
+      clipFiles.removeSavedClips.mock.invocationCallOrder[0]!,
+    );
+  });
+
   it("finishes removing strangers' clips before it saves any", async () => {
     clipFiles.finishRemovingClips.mockRejectedValueOnce(new Error("database down"));
     await retryUnsavedClips(root);
@@ -166,7 +184,8 @@ describe("retryUnsavedClips", () => {
 
     await retryUnsavedClips(root);
 
-    expect(db.getClosedSessionDirs).toHaveBeenCalledTimes(5);
+    // For five sessions, after asking for each server's (noteAllUnusedClips).
+    expect(db.getClosedSessionDirs).toHaveBeenCalledTimes(2 + 5);
   });
 
   it("starts no other session once the bot shuts down", async () => {

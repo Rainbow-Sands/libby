@@ -28,7 +28,7 @@
   import WorldChanges from "$lib/components/WorldChanges.svelte";
   import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
-  import { keptTextNotes, partialTranscriptNote } from "$lib/transcript-gaps";
+  import { keptTextNotes, missingAudioNote } from "$lib/transcript-gaps";
   import LocalTime from "$lib/components/LocalTime.svelte";
   import { formatDate, sameDay } from "$lib/dates";
   import { readerTimeZone } from "$lib/reader-time.svelte";
@@ -129,6 +129,11 @@
         ? { renamed: data.session.recapRenamed }
         : null,
     ),
+  );
+  // The public page has no notes about its transcript.
+  let hasLines = $derived("transcriptHasLines" in data.session && data.session.transcriptHasLines);
+  let missingAudio = $derived(
+    data.kept && missingAudioNote(data.transcriptGaps, data.unusedClips, data.kept),
   );
   let recordNote = $derived(leftOutNote("record", data.session.recordLeftOut));
   let regenerationNotice = $derived(regenerationBanner(regeneration, waitingFor, stalled));
@@ -718,10 +723,10 @@
       </div>
     {/if}
 
-    {#if data.transcriptGaps}
+    {#if missingAudio}
       <p class="partial" role="note">
-        <strong>Partial transcript.</strong>
-        {partialTranscriptNote(data.transcriptGaps)}
+        {#if hasLines}<strong>Partial transcript.</strong>{/if}
+        {missingAudio}
       </p>
     {/if}
 

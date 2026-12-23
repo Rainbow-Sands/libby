@@ -45,6 +45,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     countKeptTexts: vi.fn(async () => 0),
     getFailedRegeneration: vi.fn(async () => null),
     getTranscriptGapSummary: vi.fn(async () => null),
+    getUnusedClips: vi.fn(async () => null),
     getWorldUpdateRetry: vi.fn(async () => "available"),
     getWorldUpdateAfterRegeneration: vi.fn(async () => null),
     listSpellingFixes: vi.fn(async () => []),

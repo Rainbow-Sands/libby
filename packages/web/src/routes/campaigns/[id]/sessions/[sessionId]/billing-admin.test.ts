@@ -43,6 +43,7 @@ function text(
         keptTexts: null,
         failedRegeneration: null,
         transcriptGaps: null,
+        unusedClips: null,
         roomProgress: null,
         billingLink: null,
         billingAdmin,

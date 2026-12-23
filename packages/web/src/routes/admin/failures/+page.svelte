@@ -18,6 +18,7 @@
     "on-hold": "Waiting on AI settings",
     world: "World update failed",
     "world-stuck": "World update stuck",
+    unused: "Unused clips",
   } as const;
   // Each outage, busy or slow period is one job's: "Home GPU · Transcription".
   const JOB_TITLES = {
@@ -68,7 +69,7 @@
 <div class="panel">
   <h1>Failures</h1>
   <p class="muted">
-    Sessions in every campaign that Libby couldn't finish, finished with gaps in the transcript,
+    Sessions in every campaign that Libby couldn't finish, finished with gaps in the transcript, couldn't use every clip of,
     couldn't rewrite after a change in Who's who, couldn't add to the world, stopped making progress on (no change for 2 hours, or a recording that
     has sent no clip and no heartbeat for {data.recordingStallMinutes} minutes), or is holding until an AI setting is fixed or an AI service answers or has room again.
     Mark one handled once you've dealt with it; it comes back if a later attempt fails too. A hold
@@ -287,7 +288,9 @@
                   ? "Waiting since"
                   : problem.kind === "partial"
                     ? "Finished"
-                    : "Failed"}
+                    : problem.kind === "unused"
+                      ? "Found"
+                      : "Failed"}
               <LocalTime value={problem.at} format={ago} /></span
             >
           </div>
@@ -301,10 +304,13 @@
           <p class="reason">{problem.reason}</p>
           {#if problem.fix && !problem.handledAt}
             <p class="fix">
-              <strong>To fix:</strong>
+              <strong>{problem.kind === "unused" ? "What you can do:" : "To fix:"}</strong>
               {problem.fix.text}
               {#if problem.fix.href}<a href={problem.fix.href}>{problem.fix.label}</a>{/if}
             </p>
+          {/if}
+          {#if problem.folder && !problem.handledAt}
+            <p class="fix"><strong>Folder:</strong> <code class="url">{problem.folder}</code></p>
           {/if}
           {#if problem.error}
             <details class="raw">
@@ -416,6 +422,7 @@
     min-width: 0;
   }
   .problem.kind-names,
+  .problem.kind-unused,
   .problem.kind-partial {
     border-left-color: var(--warn);
   }
@@ -493,6 +500,7 @@
     background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
   .kind-names .kind,
+  .kind-unused .kind,
   .kind-partial .kind {
     color: var(--warn);
     background: var(--warn-soft);

@@ -324,6 +324,15 @@ export {
   type StuckWorldUpdate,
 } from "./session-problems.ts";
 export {
+  getUnusedClips,
+  listUnusedClips,
+  markUnusedClipsHandled,
+  reopenUnusedClips,
+  saveUnusedClips,
+  type FoundUnusedClips,
+  type UnusedClipsProblem,
+} from "./unused-clips.ts";
+export {
   restartStuckRun,
   restartStuckWorldUpdate,
   stopLostRecording,

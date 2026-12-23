@@ -44,6 +44,7 @@ function body(session: Record<string, unknown>, data: Record<string, unknown> = 
         keptTexts: null,
         failedRegeneration: null,
         transcriptGaps: null,
+        unusedClips: null,
         roomProgress: null,
         billingLink: null,
         worldChangeCount: null,

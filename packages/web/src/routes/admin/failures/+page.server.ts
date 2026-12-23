@@ -10,13 +10,16 @@ import {
   listHandledWorldUpdates,
   listSessionProblems,
   listStuckWorldUpdates,
+  listUnusedClips,
   markSessionProblemHandled,
   recordingStallMs,
   markWorldHeadHandled,
   markWorldUpdateHandled,
+  markUnusedClipsHandled,
   reopenSessionProblem,
   reopenWorldHead,
   reopenWorldUpdate,
+  reopenUnusedClips,
   restartStuckRun,
   restartStuckWorldUpdate,
   stopLostRecording,
@@ -52,6 +55,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     failedWorldUpdates,
     handledWorldUpdates,
     stuckWorldUpdates,
+    unusedClips,
   ] = await Promise.all([
     listSessionProblems(),
     listAiSettingsWaits(),
@@ -61,12 +65,14 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     listFailedWorldUpdates(),
     listHandledWorldUpdates(),
     listStuckWorldUpdates(),
+    listUnusedClips(),
   ]);
-  const problems = toFailureViews(sessionProblems, waits, now, {
+  const worldUpdates = {
     failed: failedWorldUpdates,
     handled: handledWorldUpdates,
     stuck: stuckWorldUpdates,
-  });
+  };
+  const problems = toFailureViews(sessionProblems, waits, now, worldUpdates, unusedClips);
   // Outages, busy providers and slow ones are listed apart from the
   // problems, each provider and job counted once, the way the header's badge counts them
   // (countOpenSessionProblems). They clear themselves, so they are never
@@ -108,12 +114,13 @@ const SESSION_ID = /^[\w-]{1,30}$/;
 type ProblemKey =
   | { kind: SessionProblemKind; runId: string }
   // A failed world update belongs to its session, not to a run, and so does a
-  // world chain stopped at a session from before session notes.
-  | { kind: "world" | "world-stuck"; sessionId: string };
+  // world chain stopped at a session from before session notes, and clips the
+  // bot couldn't use.
+  | { kind: "world" | "world-stuck" | "unused"; sessionId: string };
 
 function problemKey(formData: FormData): ProblemKey | null {
   const kind = formData.get("kind");
-  if (kind === "world" || kind === "world-stuck") {
+  if (kind === "world" || kind === "world-stuck" || kind === "unused") {
     const sessionId = String(formData.get("sessionId") ?? "");
     return SESSION_ID.test(sessionId) ? { kind, sessionId } : null;
   }
@@ -231,6 +238,7 @@ export const actions: Actions = {
     if (!key) return fail(400, { message: "That problem couldn't be found." });
     if (!("sessionId" in key)) await markSessionProblemHandled(key.runId, key.kind, userId);
     else if (key.kind === "world") await markWorldUpdateHandled(key.sessionId, userId);
+    else if (key.kind === "unused") await markUnusedClipsHandled(key.sessionId, userId);
     else await markWorldHeadHandled(key.sessionId, userId);
     return { handled: keyOf(key) };
   },
@@ -240,6 +248,7 @@ export const actions: Actions = {
     if (!key) return fail(400, { message: "That problem couldn't be found." });
     if (!("sessionId" in key)) await reopenSessionProblem(key.runId, key.kind);
     else if (key.kind === "world") await reopenWorldUpdate(key.sessionId);
+    else if (key.kind === "unused") await reopenUnusedClips(key.sessionId);
     else await reopenWorldHead(key.sessionId);
     return { reopened: keyOf(key) };
   },

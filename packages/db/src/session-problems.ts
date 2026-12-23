@@ -25,6 +25,7 @@ import {
   sessionSegments,
   sessionSpeakers,
   sessions,
+  unusedClips,
   users,
   worldUpdates,
 } from "./schema.ts";
@@ -347,6 +348,8 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 //   again. Only a stop at a session from before ledgers can be marked
 //   handled (it is fixed by rewriting old recaps, which a dormant campaign
 //   may not want); the others are fixed by restarting them.
+// - Sessions with clips the bot couldn't use (listUnusedClips) that no admin
+//   has marked handled, once per session, apart from any problem above.
 // Holds, outages and busy providers clear themselves, so they are never
 // marked handled.
 export async function countOpenSessionProblems(): Promise<number> {
@@ -397,6 +400,7 @@ export function openSessionProblemsCountQuery(): SQL {
           join ${s} on ${s.id} = ${w.sessionId}
           where ${w.status} = 'failed' and not ${worldUpdateHandled}
             and ${worldUpdateRetry} <> 'notes-withheld')
+      + (select count(*) from ${unusedClips} where ${unusedClips.clips} > 0 and ${unusedClips.handledAt} is null)
     )::int as count
   `;
 }

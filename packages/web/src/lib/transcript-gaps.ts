@@ -1,4 +1,4 @@
-import type { KeptTexts, TranscriptGapSummary } from "@rainbot/db";
+import type { KeptResults, KeptTexts, TranscriptGapSummary } from "@rainbot/db";
 
 // "3 clips (about 4 minutes)": how much of a partial transcript is missing.
 export function describeGaps(gaps: TranscriptGapSummary): string {
@@ -11,9 +11,26 @@ export function describeGaps(gaps: TranscriptGapSummary): string {
   return `${clips} (${minutes < 1 ? "under a minute" : `about ${length}`})`;
 }
 
-// The sentence after "Partial transcript." on a session with gaps.
-export function partialTranscriptNote(gaps: TranscriptGapSummary): string {
-  return `Libby couldn't transcribe ${describeGaps(gaps)}, so the transcript and recap may miss what was said then.`;
+// What a finished or failed session's page says is missing, in one note: gaps,
+// and clips the Discord bot couldn't put in the session. Everyone who can open
+// the session reads it, so of those it says neither why nor where they are.
+export function missingAudioNote(
+  gaps: TranscriptGapSummary | null,
+  unusedClips: number | null,
+  kept: KeptResults,
+): string | null {
+  if (!gaps && !unusedClips) return null;
+  const others = `${unusedClips} ${unusedClips === 1 ? "other" : "others"}`;
+  const clips = `${unusedClips} ${unusedClips === 1 ? "clip" : "clips"}`;
+  const missing = !gaps
+    ? `Libby couldn't use ${clips} from this session`
+    : `Libby couldn't transcribe ${describeGaps(gaps)}` +
+      (unusedClips ? ` and couldn't use ${others}` : "");
+  if (kept.hasTranscript) {
+    return `${missing}, so the transcript and recap may miss what was said then.`;
+  }
+  // Some old sessions have a recap though their transcript has no lines.
+  return kept.hasRecap ? `${missing}.` : `${missing}. There is no transcript or recap.`;
 }
 
 // Tells site admins that some clips have older text than the rest: the last
