@@ -26,7 +26,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `recordRecordingHeartbeat` is the bot's once-a-minute sign of life for a
   recording it holds (`sessions.last_heartbeat_at`); it answers false once
   the session no longer records under that run, and the bot then ends its
-  side. A beat (and `stopLostRecording`) also clears a "Mark handled" given
+  side. It also saves the voice channel and since when the bot is out of voice
+  (`voice_lost_at`). While the session records, `recordingDoubtSql` reads both as
+  `recordingDoubt`: `silent` after 3 minutes without a beat or a new clip, else `voice_lost`. A beat (and `stopLostRecording`) also clears a "Mark handled" given
   to an earlier stall of the run, so a later stall or stuck step shows again.
   `markSegmentReady` never loses a clip the recorder still holds after its
   session closed (the bot back after "Stop and process what was saved", or

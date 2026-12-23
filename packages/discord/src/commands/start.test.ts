@@ -298,7 +298,7 @@ describe("/start", () => {
         sessionId: args[4],
         closed: Promise.resolve("recap"),
         settled: Promise.resolve(null),
-        recordedMs: () => 0,
+        lastedMs: () => 0,
       } as never),
     );
     // While /start waits for billing.

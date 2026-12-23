@@ -220,6 +220,7 @@ export {
   type SessionArtifactRefs,
   type PreviousSessionNotes,
 } from "./queries.ts";
+export type { RecordingDoubt } from "./stuck-run-check.ts";
 export {
   ENTITY_KINDS,
   THREAD_STATUSES,

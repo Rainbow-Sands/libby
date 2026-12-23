@@ -111,6 +111,8 @@ export interface RecoverableSession {
   startedAt: Date;
   // The bot's last beat (recordRecordingHeartbeat), null before the first.
   lastHeartbeatAt: Date | null;
+  // Since when nothing was recorded at that beat, null if it was.
+  voiceLostAt: Date | null;
 }
 
 export async function getRecoverableSessionsForGuild(
@@ -127,6 +129,7 @@ export async function getRecoverableSessionsForGuild(
       status: sessions.status,
       startedAt: sessions.startedAt,
       lastHeartbeatAt: sessions.lastHeartbeatAt,
+      voiceLostAt: sessions.voiceLostAt,
     })
     .from(sessions)
     .innerJoin(campaigns, eq(campaigns.id, sessions.campaignId))
@@ -679,16 +682,19 @@ export async function removeRecordedSegments(
 // later stall, or a later stuck step of the same run, shows again.
 //
 // It also saves the voice channel the bot is in, which changes when someone
-// moves it, so recovery rejoins the right one after a restart.
+// moves it, so recovery rejoins the right one after a restart, and since when it
+// is out of voice (null: it isn't), so the pages don't say it is recording.
+// What isn't given stays as it was.
 export async function recordRecordingHeartbeat(
   sessionId: string,
   runId: string,
-  channelId?: string,
+  { channelId, voiceLostAt }: { channelId?: string; voiceLostAt?: Date | null } = {},
 ): Promise<boolean> {
   const [row] = await db.execute<{ recording: boolean }>(sql`
     with beat as (
       update ${sessions} set last_heartbeat_at = now(),
-        channel_id = coalesce(${channelId ?? null}, ${sessions.channelId})
+        channel_id = coalesce(${channelId ?? null}, ${sessions.channelId}),
+        voice_lost_at = ${voiceLostAt === undefined ? sql`${sessions.voiceLostAt}` : (voiceLostAt?.toISOString() ?? null)}
       where ${sessions.id} = ${sessionId} and ${sessions.activeRunId} = ${runId}
         and ${sessions.status} = 'recording'
       returning 1

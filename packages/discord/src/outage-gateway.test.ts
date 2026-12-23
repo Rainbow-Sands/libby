@@ -143,6 +143,7 @@ beforeEach(async () => {
     status: "recording",
     startedAt,
     lastHeartbeatAt: startedAt,
+    voiceLostAt: null,
   };
   const channel = client.guilds.cache.get(GUILD)!.channels.cache.get(VOICE) as VoiceBasedChannel;
   attachRecordingSession(
@@ -314,7 +315,7 @@ describe("a recording that ended while the database was down, and a restart befo
 
 describe("a /stop during a recording from someone Libby can't check", () => {
   const STOPPED = expect.stringMatching(
-    /^Recording stopped after \d+[sm]\. The recap will be posted here when it's ready\.$/,
+    /^Recording stopped\. The session lasted \d+[sm]\. The recap will be posted here when it's ready\.$/,
   );
   const isRecording = () => getActiveSession(GUILD)?.sessionId === SESSION;
 

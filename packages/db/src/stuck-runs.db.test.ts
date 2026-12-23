@@ -7,6 +7,7 @@ import { JOB_QUEUES, startJobQueue } from "./jobs.ts";
 import { waitProcessingRun } from "./processing-runs.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { saveSpeakerAssignments, waitSpeakerDetection } from "./speakers.ts";
+import { getCampaignDetail, getSessionDetail, getSessionProgress } from "./queries.ts";
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
@@ -29,7 +30,8 @@ import {
 // The stuck-run retries against a real Postgres (`pnpm test:db`), since they
 // hinge on row locks, timestamps and pg-boss's own job table.
 const campaignId = randomUUID();
-const hoursAgo = (hours: number) => sql`now() - make_interval(hours => ${hours})`;
+const minutes = (count: number) => count / 60;
+const hoursAgo = (hours: number) => sql`now() - make_interval(secs => ${hours * 3600})`;
 
 async function seedRun(options: {
   sessionStatus: string;
@@ -816,14 +818,70 @@ describe("stuck run retries (Postgres)", () => {
       startedHoursAgo: 3,
       updatedHoursAgo: 3,
     });
-    await recordRecordingHeartbeat(sessionId, runId, "moved-to");
+    await recordRecordingHeartbeat(sessionId, runId, { channelId: "moved-to" });
     expect(await channel(sessionId)).toEqual({ channel_id: "moved-to" });
     await recordRecordingHeartbeat(sessionId, runId);
     expect(await channel(sessionId)).toEqual({ channel_id: "moved-to" });
     expect(
-      await recordRecordingHeartbeat(sessionId, "00000000-0000-0000-0000-000000000000", "x"),
+      await recordRecordingHeartbeat(sessionId, "00000000-0000-0000-0000-000000000000", {
+        channelId: "x",
+      }),
     ).toBe(false);
     expect(await channel(sessionId)).toEqual({ channel_id: "moved-to" });
+  });
+
+  it("saves whether the bot is out of voice, which counts only while the session records", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 3,
+    });
+    const reads = async () => {
+      const detail = await getSessionDetail(sessionId);
+      const campaign = await getCampaignDetail(detail!.campaignId);
+      return [
+        detail!.recordingDoubt,
+        (await getSessionProgress(sessionId))!.recordingDoubt,
+        campaign!.sessions.find(({ id }) => id === sessionId)!.recordingDoubt,
+      ];
+    };
+    await recordRecordingHeartbeat(sessionId, runId, { voiceLostAt: null });
+    expect(await reads()).toEqual([null, null, null]);
+    await recordRecordingHeartbeat(sessionId, runId, { voiceLostAt: new Date() });
+    expect(await reads()).toEqual(["voice_lost", "voice_lost", "voice_lost"]);
+    // A beat about something else leaves it.
+    await recordRecordingHeartbeat(sessionId, runId, { channelId: "moved-to" });
+    expect(await reads()).toEqual(["voice_lost", "voice_lost", "voice_lost"]);
+    await db.execute(sql`update sessions set status = 'closing' where id = ${sessionId}`);
+    expect(await reads()).toEqual([null, null, null]);
+  });
+
+  it("doubts a recording nothing was heard from for 3 minutes, whatever the bot last said", async () => {
+    const doubt = async (heartbeat: number | undefined, clip?: number, voiceLost = false) => {
+      const { sessionId } = await seedRun({
+        sessionStatus: "recording",
+        runStatus: "recording",
+        startedHoursAgo: minutes(20),
+        updatedHoursAgo: minutes(20),
+        heartbeatHoursAgo: heartbeat === undefined ? undefined : minutes(heartbeat),
+        clips:
+          clip === undefined
+            ? []
+            : [{ audio: "ready", transcription: "completed", updatedHoursAgo: minutes(clip) }],
+      });
+      if (voiceLost) {
+        await db.execute(sql`update sessions set voice_lost_at = now() where id = ${sessionId}`);
+      }
+      return (await getSessionProgress(sessionId))!.recordingDoubt;
+    };
+    expect(await doubt(2.5)).toBeNull();
+    expect(await doubt(3.5)).toBe("silent");
+    expect(await doubt(undefined)).toBe("silent");
+    // A new clip reached the database, so the bot did too.
+    expect(await doubt(3.5, 1)).toBeNull();
+    expect(await doubt(2.5, undefined, true)).toBe("voice_lost");
+    expect(await doubt(3.5, undefined, true)).toBe("silent");
   });
 
   it("reads the evidence again after the lock, so a heartbeat in flight wins", async () => {

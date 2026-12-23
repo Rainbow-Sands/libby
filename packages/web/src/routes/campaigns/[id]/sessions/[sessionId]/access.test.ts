@@ -124,6 +124,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     waitingFor: null,
     stalled: false,
     worldStalled: false,
+    recordingDoubt: null,
     regeneration: null,
     recapNamesBehind: false,
     recapLeftOut: 0,

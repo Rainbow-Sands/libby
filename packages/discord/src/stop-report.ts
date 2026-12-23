@@ -42,7 +42,8 @@ export function postStopped(
   findChannelId: () => Promise<string | null>,
   { durationMs, outcome = null }: { durationMs?: number; outcome?: StopOutcome | null } = {},
 ): { tell: (outcome: StopOutcome) => void } {
-  const after = durationMs === undefined ? "" : ` after ${formatDuration(durationMs)}`;
+  const lasted =
+    durationMs === undefined ? "" : ` The session lasted ${formatDuration(durationMs)}.`;
   const nonce = randomBytes(12).toString("hex");
   let latest = outcome;
   let message: Message | null = null;
@@ -50,7 +51,7 @@ export function postStopped(
   const say = async () => {
     const saying = latest;
     const { note } = saying ? await readStopNote(saying, sessionId) : { note: SAVING_NOTE };
-    const content = `Recording stopped${after}.${note ? ` ${note}` : ""}`;
+    const content = `Recording stopped.${lasted}${note ? ` ${note}` : ""}`;
     const allowedMentions = { parse: [] };
     if (!message) {
       const channelId = await findChannelId();

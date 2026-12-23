@@ -15,6 +15,7 @@ import {
   getRecoverableSessionsForGuild,
   isDatabaseUnreachable,
   settleNoSpeechNotice,
+  recordRecordingHeartbeat,
   type RecoverableSession,
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
@@ -60,6 +61,7 @@ import {
   removeStopNotes,
 } from "./stop-mark.ts";
 import { readStopOutcome, type StopOutcome } from "./stop-outcome.ts";
+import { showRecording } from "./recording-notice.ts";
 import { outcomeAfterUploads, postStopped, reportOutcome } from "./stop-report.ts";
 import { isRefusedByDiscord, postToChannel, postUntilSent } from "./post-retry.ts";
 import { companyOf, humansIn } from "./session-company.ts";
@@ -225,6 +227,29 @@ async function explainEnd(
 // such a session may take more than one try, and only the first moves them.
 const doubtful = new Set<string>();
 
+// Ends the edits of a waiting session's notice (showWaiting), by session.
+// Resolves once none is under way.
+const waitingNotices = new Map<string, () => Promise<unknown>>();
+
+// The notice says that nothing is recorded while recovery can't rejoin yet, as
+// it does while a live session is out of voice.
+function showWaiting(bot: Client, { id, runId }: RecoverableSession): void {
+  let wanted = true;
+  let edit: Promise<unknown> = Promise.resolve();
+  waitingNotices.set(id, () => {
+    wanted = false;
+    return edit.catch(() => undefined);
+  });
+  void postUntilSent(
+    `that ${id} is not recording`,
+    () => (edit = showRecording(bot, runId, false, () => wanted)),
+    { wanted: () => wanted, hopeless: isRefusedByDiscord },
+  );
+}
+
+// Whoever edits the notice next waits for this, so that theirs is the last word.
+const noticeUpdated = async (sessionId: string) => waitingNotices.get(sessionId)?.();
+
 async function closeRecoveredSession(
   bot: Client,
   session: RecoverableSession,
@@ -260,6 +285,7 @@ async function closeRecoveredSession(
   const left = uploadsLeft(sessionId);
   const heard = { restarted: true, doubtful: doubtful.delete(sessionId) };
   const outcome = await readStopOutcome(sessionId, sessionDir, heard);
+  await noticeUpdated(sessionId);
   await reportOutcome(bot, { runId, sessionId }, outcome, { durationMs });
   state.outcome = outcome;
   void outcomeAfterUploads(left, sessionId, sessionDir, heard).then(async (final) => {
@@ -395,10 +421,11 @@ async function recoverSession(
       return null;
     }),
   ]);
-  // The last process's last sign of life: this one gives none until it is back
-  // in voice, so restarts meanwhile don't start the time again.
+  // When it last recorded. A beat from a bot that was away says since when, so
+  // that restarts on the way back don't start the time again.
+  const lastBeat = session.voiceLostAt ?? session.lastHeartbeatAt;
   const awaySince = new Date(
-    Math.max(session.startedAt.getTime(), session.lastHeartbeatAt?.getTime() ?? 0, lastClipAt),
+    Math.max(session.startedAt.getTime(), lastBeat?.getTime() ?? 0, lastClipAt),
   );
   if (Date.now() - awaySince.getTime() >= MAX_AWAY_MS) {
     console.log(`[recovery] ending session ${session.id}: it was away for too long`);
@@ -430,7 +457,11 @@ async function recoverSession(
   // period as in a session that was never interrupted, the first to come is
   // checked.
   if (companyOf(humansIn(voiceChannel), people) === "strangers") {
-    if (!complete) throw new UnsurePeopleError("can't tell yet who was in the session");
+    if (!complete) {
+      // For the pages: nothing is recorded, and Libby is still at it.
+      await recordRecordingHeartbeat(session.id, session.runId, { voiceLostAt: awaySince });
+      throw new UnsurePeopleError("can't tell yet who was in the session");
+    }
     console.log(`[recovery] ending session ${session.id}: only other people are there`);
     await close();
     void explainStrangers(bot, session);
@@ -455,7 +486,13 @@ async function recoverSession(
       session.runId,
       session.sessionDir,
       session.campaignId,
-      { people, peopleComplete: complete, awaySince, campaignName: session.campaignName },
+      {
+        people,
+        peopleComplete: complete,
+        awaySince,
+        campaignName: session.campaignName,
+        noticeUpdated: noticeUpdated(session.id),
+      },
       session.startedAt,
       control,
     );
@@ -500,6 +537,7 @@ function closeLater(
     } catch (error) {
       if (!giveUp(error)) throw error;
       await failUnrecovered(session, error);
+      await noticeUpdated(id);
       await reportOutcome(bot, { runId, sessionId: id }, "failed");
       state.outcome = outcome = "failed";
     }
@@ -615,6 +653,7 @@ async function retrySession(
     if (id === guild.id && channelId === session.channelId && unsure()) void tryRecoveryNow(id);
   };
   bot.on(Events.VoiceStateUpdate, onVoiceState);
+  if (session.status === "recording") showWaiting(bot, session);
   const attempt = async () => {
     try {
       await recoverSession(bot, guild, session, state);
@@ -655,10 +694,12 @@ async function retrySession(
   };
   await keepTrying(guild.id, retryDelaysMs, attempt, giveUp).finally(() => {
     waiting = false;
+    void noticeUpdated(session.id);
     bot.off(Events.VoiceStateUpdate, onVoiceState);
   });
   if (!failed) return;
   state.outcome = "failed";
+  await noticeUpdated(session.id);
   await reportOutcome(bot, { runId: session.runId, sessionId: session.id }, "failed");
   await explainEnd(bot, guild.id, session, state);
 }

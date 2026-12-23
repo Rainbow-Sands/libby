@@ -2,6 +2,7 @@ import type {
   KeptResults,
   ProcessingRunKind,
   SessionStatus,
+  RecordingDoubt,
   SessionWaitReason,
   WorldUpdateAfterRegeneration,
 } from "@rainbot/db";
@@ -56,6 +57,8 @@ const SESSION_STEPS: readonly SessionStatus[] = [
 // billing is active (or, already active, when its turn comes).
 export type SessionPhase =
   | "recording"
+  | "not_recording"
+  | "maybe_recording"
   | "processing"
   | "on_hold"
   | "waiting"
@@ -108,6 +111,22 @@ export function worldStalledNote(kept: KeptResults): string {
 export const WORLD_STALLED_SUMMARY =
   "Libby stopped adding this to the world and is looking into it";
 
+// While Libby is out of voice, or waits there for someone from the session: the
+// session goes on, but nothing is recorded. It says nothing about what was
+// recorded before.
+export const VOICE_LOST_LABEL = "Not recording";
+export const VOICE_LOST_SUMMARY = "Libby is waiting to go on recording";
+export const VOICE_LOST_NOTE =
+  "Nothing is being recorded right now. Libby will go on once she's in the voice channel with someone from this session.";
+
+// When the bot has not checked in for a few minutes. It may be down, or only
+// cut off from the database and still recording, so this never says that
+// nothing is recorded. The bot's last word on its voice connection no longer
+// counts either.
+export const SILENT_LABEL = "May not be recording";
+export const SILENT_SUMMARY = "Libby hasn't checked in for several minutes";
+export const SILENT_NOTE = `${SILENT_SUMMARY}, so she may not be recording right now.`;
+
 export interface SessionState {
   phase: SessionPhase;
   // The pill's words.
@@ -133,6 +152,9 @@ export interface SessionState {
 // own once the run moves or audio or a heartbeat arrives.
 // `worldStalled` is its `worldStalled`: Libby stopped partway through its
 // world update, which only a finished session has.
+// `recordingDoubt` is its `recordingDoubt`: while recording, the bot is out of
+// voice ("voice_lost") or has not checked in for a few minutes ("silent").
+// Once it has been silent for long enough the recording reads as stalled.
 export function sessionState(input: {
   status: SessionStatus;
   waitingFor: SessionWaitReason | null;
@@ -146,6 +168,7 @@ export function sessionState(input: {
   laterInWorld?: boolean;
   // Every voice is left out (SessionDetail.everyoneLeftOut), for transcriptNote.
   everyoneLeftOut?: boolean;
+  recordingDoubt?: RecordingDoubt | null;
 }): SessionState {
   const { status, waitingFor } = input;
   if (status === "failed") {
@@ -193,6 +216,16 @@ export function sessionState(input: {
     return { ...state("done", status, null), worldStallNotice: worldStalledNote(kept) };
   }
   const hold = waitingFor ? sessionWaitNotice(waitingFor, status) : null;
+  if (status === "recording" && input.recordingDoubt === "silent") {
+    return { ...state("maybe_recording", status, hold), label: SILENT_LABEL, note: SILENT_NOTE };
+  }
+  if (status === "recording" && input.recordingDoubt === "voice_lost") {
+    return {
+      ...state("not_recording", status, hold),
+      label: VOICE_LOST_LABEL,
+      note: VOICE_LOST_NOTE,
+    };
+  }
   if (status === "recording" && waitingFor === "billing") {
     // The hold says when the recap comes, so no line promising it at the
     // session's end.
@@ -271,7 +304,10 @@ export function transcriptNote(
       listening: false,
     };
   }
-  if (transcriptionHeld && (phase === "recording" || phase === "on_hold")) {
+  if (
+    transcriptionHeld &&
+    ["recording", "not_recording", "maybe_recording", "on_hold"].includes(phase)
+  ) {
     return {
       text: hasLines
         ? "Libby will add the rest of the transcript once transcription picks back up."
@@ -280,6 +316,22 @@ export function transcriptNote(
     };
   }
   const step = input.step ?? input.status;
+  if (phase === "not_recording") {
+    return {
+      text: hasLines
+        ? "New lines appear once Libby is recording again."
+        : "The transcript starts once Libby is recording again.",
+      listening: false,
+    };
+  }
+  if (phase === "maybe_recording") {
+    return {
+      text: hasLines
+        ? "New lines appear once Libby checks in again."
+        : "The transcript starts once Libby checks in again.",
+      listening: false,
+    };
+  }
   if (phase === "recording") {
     return {
       text: hasLines
@@ -729,11 +781,11 @@ export function sessionWaitSummary(reason: SessionWaitReason, status: SessionSta
 }
 
 // The transcript find bar's hint. While lines are still coming it searches
-// what is there so far, and new ones are highlighted as they arrive; a
-// stalled session's lines have stopped coming, so it promises none.
-export function findHint(input: { live: boolean; stalled: boolean; timeline: boolean }): string {
+// what is there so far, and new ones are highlighted as they arrive. While
+// Libby has stalled, or isn't or may not be recording, it promises none.
+export function findHint(input: { live: boolean; stopped: boolean; timeline: boolean }): string {
   if (input.live) {
-    return input.stalled
+    return input.stopped
       ? "Searches the whole session so far."
       : "Searches the whole session so far. New matches are highlighted as they arrive.";
   }

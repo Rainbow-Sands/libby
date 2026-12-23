@@ -88,8 +88,8 @@ recovery is about to.
 campaign, the voice channel and who started it when, with a Stop recording
 button (`customId` `stop-recording:<sessionId>`, routed in `discord.ts` to
 `commands/stop-button.ts`) and a Live transcript link ("Session page" when the session will wait for billing; once stopped, "Transcript", or "Session page" while it waits with nothing transcribed). Its message id is saved on
-the processing run, and `closeRecordingNotice` edits it to "Recording stopped
-after …" with the button disabled whenever recording stops: in `releaseVoice`
+the processing run, and `closeRecordingNotice` edits it to "Recording stopped"
+and how long the session lasted, with the button disabled whenever recording stops: in `releaseVoice`
 for /stop, the button, an empty channel or a lost connection, and in recovery
 (without a length) for a session a crash ended. The notice and `/stop`'s public
 message first say Libby is saving the audio. Once the session is closed,
@@ -108,7 +108,13 @@ worded by `readStopped`. At startup `finishStoppedNotices` finishes notices a
 restart left at an interim text or still live (`/stop`'s own message isn't stored, so it
 stays). A suspend for a deploy leaves the
 notice live. A click on a stale notice gets a private "already stopped" and disables
-the button if it was still live.
+the button if it was still live. While Libby is out of voice for more than a few
+seconds, or recovery waits before it rejoins, its title says so (`showRecording`), and the button still ends the session.
+How long a session lasted (`ActiveSession.lastedMs`) ends at the last moment Libby
+recorded, so an outage at its end doesn't count. So does its end in Postgres, but
+that is never before the start of a clip that may exist, as a later one is refused and
+deleted: while a clip from before a restart can't be read, it is no earlier than when
+this process took over (`endsAt` in `session.ts`).
 
 Every command sets `setContexts(InteractionContextType.Guild)` and none sets
 default member permissions: a DM usually doesn't manage the server, so the
@@ -379,11 +385,13 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   in `@rainbot/db`), which with the clips it registers tells a long session
   from a lost one (`stalledRecordingSql`). So a bot that can't get back into
   voice reads as stalled after that hour plus `RECORDING_STALL_MINUTES`, while
-  it keeps trying; its first beat back clears it. After a restart the first beat
-  waits until the bot is in voice, so that restarts on its way back don't start
-  recovery's six hours again. Every way of ending or suspending
-  stops it (`stopListening`). A failed beat is logged and retried next
-  minute; a beat answered false (the session was closed elsewhere, such as
+  it keeps trying; its first beat back clears it. Each beat also says since when
+  nothing is recorded, if so (`voice.awaySince()`), and one goes out at once when
+  that changes, so the pages say "Not recording". Recovery counts its six hours from there, so
+  that restarts on the way back don't start them again. Every way of ending or suspending
+  stops it (`stopListening`). A failed beat is logged and
+  sent again after a few seconds, and one that was given up on but lands late is
+  followed by another, so that the newest word on voice stays; a beat answered false (the session was closed elsewhere, such as
   "Stop and process what was saved" on `/admin/failures` while the bot was
   away) ends the bot's side through the normal shutdown.
 - The transcript speaker label is the **account username** resolved from the

@@ -73,14 +73,14 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
     return;
   }
 
-  const duration = formatDuration(Date.now() - session.startedAt.getTime());
+  const duration = formatDuration(session.lastedMs());
   const ending = session.end();
   // Handled below; the reply in between must not leave it unhandled.
   ending.catch(() => undefined);
   await Promise.race([session.leftVoice, ending.catch(() => undefined)]);
   // The notice says what becomes of the recording (see session.ts).
   await answerIfPossible(answerable, () =>
-    interaction.editReply(`Stopped. Libby recorded for ${duration}.`),
+    interaction.editReply(`Stopped. The session lasted ${duration}.`),
   );
   try {
     await ending;

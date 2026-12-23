@@ -225,6 +225,8 @@ export interface VoiceConnectionSupervisor {
   // Everyone in the channel now is part of the session: it records again.
   // `announced` is whether a message about it goes out.
   onResumed: (announced: boolean) => void;
+  // It will be a while before the bot records again (SupervisedVoice.awaySince).
+  onAway: () => void;
   // The bot is back from a restart: the same as a new gateway session after an
   // outage since `awaySince`.
   restart?: VoiceRestart;
@@ -255,6 +257,9 @@ export interface SupervisedVoice {
   // there ends the session. Ask before recording anyone, and when someone
   // comes or goes.
   mayRecord: () => boolean;
+  // Since when nothing is recorded, or null while the bot records. A drop that
+  // is mended within seconds doesn't count.
+  awaySince: () => Date | null;
   // Discord sent who is in voice afresh (GatewayWatch.onVoiceReplaced). If the
   // bot isn't among them, it has to rejoin, and whether someone removed it
   // isn't known.
@@ -356,6 +361,7 @@ export function superviseVoiceConnection(
     company,
     onUnconfirmed,
     onResumed,
+    onAway,
     restart,
     timings,
   }: VoiceConnectionSupervisor,
@@ -396,6 +402,14 @@ export function superviseVoiceConnection(
   // Rejoins made without the connection settling, for the backoff.
   let attempt = 0;
   let readyAt: number | null = null;
+  // Players and the pages are told that nothing is recorded.
+  let away = restart !== undefined;
+  let saidAway = false;
+  const nowAway = () => {
+    if (saidAway) return;
+    away = saidAway = true;
+    onAway();
+  };
   let warning: "none" | "posting" | "posted" | "failed" = "none";
 
   const reachesWithin = async (status: VoiceConnectionStatus, ms: number) => {
@@ -487,7 +501,10 @@ export function superviseVoiceConnection(
   // is up can't tell.
   const confirm = async () => {
     const waiting = () => !stopped && unconfirmed && isReady();
-    while (waiting() && !mayRecord()) await sleep(t.gatewayPollMs);
+    while (waiting() && !mayRecord()) {
+      nowAway();
+      await sleep(t.gatewayPollMs);
+    }
   };
 
   const resumed = () => {
@@ -509,6 +526,7 @@ export function superviseVoiceConnection(
     missed = false;
     outageSince = null;
     warning = "none";
+    away = saidAway = false;
     onResumed(!silent);
     void sayBack();
   };
@@ -574,6 +592,7 @@ export function superviseVoiceConnection(
     } else {
       // A drop the library mended by itself in seconds isn't worth a message.
       outageSince = null;
+      away = saidAway = false;
       onResumed(owed !== null);
       void sayBack();
     }
@@ -620,6 +639,7 @@ export function superviseVoiceConnection(
   const rejoinUntilReady = async () => {
     console.warn(`[session] voice connection disconnected, rejoining — ${label}`);
     if (warning === "none" || warning === "failed") void warn();
+    nowAway();
     let gatewayWasDown = false;
     const backoff = () => {
       const ms = Math.min(t.rejoinBackoffMs * 2 ** Math.min(attempt - 1, 20), t.maxRejoinBackoffMs);
@@ -841,5 +861,15 @@ export function superviseVoiceConnection(
 
   const unsureForGood = () => giveUp(restarting ? NOT_RESUMED_REASON : CLOSED_REASON);
 
-  return { stop, mayRecord, voiceReplaced, guildGone: onRemoved, unsureForGood };
+  const awaySince = () =>
+    away ? new Date(outageSince ?? newGatewaySessionAt ?? Date.now()) : null;
+
+  return {
+    stop,
+    mayRecord,
+    awaySince,
+    voiceReplaced,
+    guildGone: onRemoved,
+    unsureForGood,
+  };
 }

@@ -68,6 +68,8 @@ const voice = vi.hoisted(() => ({
     company: () => string;
     onUnconfirmed: () => void;
     onResumed: (announced: boolean) => void;
+    onAway: () => void;
+    awaySince: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
     mayRecord: ReturnType<typeof vi.fn>;
     voiceReplaced: ReturnType<typeof vi.fn>;
@@ -95,7 +97,6 @@ const voice = vi.hoisted(() => ({
   real: false,
   // The connection that code supervises.
   supervised: null as (EventEmitter & { state: { status: VoiceConnectionStatus } }) | null,
-  statusAtFirst: null as VoiceConnectionStatus | null,
 }));
 
 // Clip files are deleted synchronously, so a test sees the deletion as soon
@@ -119,7 +120,12 @@ vi.mock("./clip-files.ts", async (importOriginal) => {
     await importOriginal<typeof import("./clip-files.ts")>();
   return { ...clipFiles, RetryPass, shuffled, trackUpload, uploadsLeft };
 });
-const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn(async () => true) }));
+const notice = vi.hoisted(() => ({
+  closeRecordingNotice: vi.fn(async () => true),
+  showRecording: vi.fn(
+    async (_client: unknown, _run: string, _on: boolean, _wanted: () => boolean) => {},
+  ),
+}));
 vi.mock("./recording-notice.ts", () => notice);
 const stopOutcome = vi.hoisted(() => ({ readStopOutcome: vi.fn(), outcomeTold: vi.fn() }));
 vi.mock("./stop-outcome.ts", async (importOriginal) => ({
@@ -152,7 +158,6 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
     ...original,
     joinRecordingVoiceChannel: () => {
       const connection = new FakeVoiceConnection();
-      if (voice.statusAtFirst) connection.state = { status: voice.statusAtFirst };
       connection.onDestroy = () => events.push("left voice");
       voice.connections.push(connection);
       return connection;
@@ -162,7 +167,7 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
       label: string,
       handlers: Omit<
         (typeof voice.supervisors)[number],
-        "stop" | "mayRecord" | "voiceReplaced" | "guildGone" | "unsureForGood"
+        "stop" | "mayRecord" | "awaySince" | "voiceReplaced" | "guildGone" | "unsureForGood"
       >,
     ) => {
       if (voice.real) {
@@ -178,6 +183,7 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
       const supervised = {
         stop,
         mayRecord,
+        awaySince: vi.fn((): Date | null => null),
         voiceReplaced: vi.fn(),
         guildGone: vi.fn(),
         unsureForGood: vi.fn(),
@@ -294,12 +300,23 @@ function fakeClient() {
   };
 }
 
+const MINUTE = 60_000;
+
 const members = new Map([
   ["alice", { user: { bot: false, username: "alice_plays" } }],
   ["music-bot", { user: { bot: true, username: "Groovy" } }],
 ]);
 
-function attach(resumed = false, people = { people: ["alice"], peopleComplete: true }) {
+function attach(
+  resumed = false,
+  people: Pick<
+    import("./session.ts").ResumedSession,
+    "people" | "peopleComplete" | "noticeUpdated"
+  > = {
+    people: ["alice"],
+    peopleComplete: true,
+  },
+) {
   const { client, channel, guild } = fakeClient();
   const voiceChannel = {
     guild: { voiceAdapterCreator: {}, members: { cache: members } },
@@ -371,7 +388,6 @@ beforeEach(() => {
   voice.cannotSpawn = false;
   voice.emptyAtFirst = false;
   voice.real = false;
-  voice.statusAtFirst = null;
   FakeOpusDecoder.created = 0;
   sessionDir = mkdtempSync(path.join(tmpdir(), "libby-session-test-"));
 
@@ -1837,7 +1853,7 @@ describe("ending a session", () => {
       );
     }
     expect(notice.closeRecordingNotice).toHaveBeenCalledTimes(2);
-    expect(session.recordedMs()).toBe(60 * 60_000);
+    expect(session.lastedMs()).toBe(60 * 60_000);
   });
 });
 
@@ -2478,7 +2494,7 @@ describe("a stop holds while the database is down", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     await settle();
     expect(connection.destroyCount).toBe(1);
-    const stopped = "Recording stopped after 1h 00m.";
+    const stopped = "Recording stopped. The session lasted 1h 00m.";
     expect(sent).toEqual([`${stopped} Libby is saving the audio.`]);
 
     await vi.advanceTimersByTimeAsync(60_000);
@@ -2491,6 +2507,78 @@ describe("a stop holds while the database is down", () => {
     await runUntilSettled(getUnfinishedShutdown(GUILD)!());
     await settle();
     expect(sent).toEqual([`${stopped} The recap will be posted here when it's ready.`]);
+  });
+
+  it("says when it last recorded, but never before a clip began", async () => {
+    const { supervisor, session } = attach();
+    const awaySince = new Date(stoppedAt.getTime() + 60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    supervisor.awaySince.mockReturnValue(awaySince);
+    await runUntilSettled(session.end());
+    expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith(SESSION, RUN, awaySince);
+
+    const next = attach();
+    next.supervisor.awaySince.mockReturnValue(awaySince);
+    const spokeAt = Date.now();
+    next.receiver.speak("alice", packet("words"));
+    await runUntilSettled(next.session.end());
+    expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith(
+      SESSION,
+      RUN,
+      new Date(spokeAt + 1),
+    );
+  });
+
+  it("never ends before a clip from before the restart began, though it can't be read", async () => {
+    const unread = { userIds: new Set<string>(), lastClipAt: null, complete: false };
+    clipFiles.listSidecarSpeakers.mockResolvedValue(unread);
+    const attachedAt = Date.now();
+    const awaySince = new Date(attachedAt - MINUTE);
+    const resume = () => {
+      const attached = attach(true, { people: ["alice"], peopleComplete: false });
+      attached.supervisor.awaySince.mockReturnValue(awaySince);
+      return attached.session;
+    };
+    const first = resume();
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    const ending = first.end();
+    // A crash now leaves the end to recovery, which goes by the note.
+    expect(readStopMark(sessionDir)?.stoppedAt).toEqual(new Date(attachedAt));
+    await runUntilSettled(ending);
+    expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith(
+      SESSION,
+      RUN,
+      new Date(attachedAt),
+    );
+    // People are told how long she recorded.
+    expect(first.lastedMs()).toBe(59 * MINUTE + 1);
+  });
+
+  it("goes by when a clip from before the restart ended, once it can be read", async () => {
+    const attachedAt = Date.now();
+    const unread = { userIds: new Set<string>(), lastClipAt: null, complete: false };
+    clipFiles.listSidecarSpeakers.mockResolvedValue(unread);
+    const { supervisor, session } = attach(true, { people: ["alice"], peopleComplete: false });
+    supervisor.awaySince.mockReturnValue(new Date(attachedAt - MINUTE));
+    const lastClipAt = new Date(attachedAt - 20_000);
+    clipFiles.listSidecarSpeakers.mockResolvedValue({ ...unread, lastClipAt, complete: true });
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    await runUntilSettled(session.end());
+    expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith(
+      SESSION,
+      RUN,
+      new Date(lastClipAt.getTime() + 1),
+    );
+  });
+
+  it("ends when Libby stopped listening for a shutdown, however late a stop comes in it", async () => {
+    worker.beginSessionShutdown.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    const { session } = attach();
+    void session.suspend();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(session.end()).rejects.toThrow("ECONNREFUSED");
+    expect(readStopMark(sessionDir)).toEqual({ stoppedAt, unexplained: false });
+    expect(session.lastedMs()).toBe(60 * MINUTE);
   });
 
   it("isn't noted for a process shutdown, but for a stop during one", async () => {
@@ -2597,7 +2685,6 @@ describe("someone nobody knows, while a clip doesn't say yet whose it is", () =>
 });
 
 describe("the message after a restart", () => {
-  const MINUTE = 60_000;
   const back = restartedMessage("The Sunken Library");
 
   beforeEach(() => {
@@ -2789,27 +2876,15 @@ describe("suspending a session for a process shutdown", () => {
 });
 
 describe("the recording heartbeat", () => {
-  const MINUTE = 60_000;
-
   it("beats on attach and every minute while the bot is in voice", async () => {
     attach();
     await settle();
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(1);
-    expect(db.recordRecordingHeartbeat).toHaveBeenCalledWith(SESSION, RUN, "voice-1");
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledWith(SESSION, RUN, {
+      channelId: "voice-1",
+      voiceLostAt: null,
+    });
 
-    await vi.advanceTimersByTimeAsync(3 * MINUTE);
-    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(4);
-  });
-
-  it("beats after a restart only once the bot is in voice", async () => {
-    voice.statusAtFirst = VoiceConnectionStatus.Signalling;
-    const { connection } = attach(true);
-    await vi.advanceTimersByTimeAsync(5 * MINUTE);
-    expect(db.recordRecordingHeartbeat).not.toHaveBeenCalled();
-    connection.state = { status: VoiceConnectionStatus.Ready };
-    await vi.advanceTimersByTimeAsync(MINUTE);
-    expect(db.recordRecordingHeartbeat).toHaveBeenCalledOnce();
-    connection.state = { status: VoiceConnectionStatus.Signalling };
     await vi.advanceTimersByTimeAsync(3 * MINUTE);
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(4);
   });
@@ -2834,6 +2909,96 @@ describe("the recording heartbeat", () => {
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(91);
   });
 
+  it("says at once when nothing is recorded, and when it is again, also during a beat", async () => {
+    const beat = deferred<boolean>();
+    db.recordRecordingHeartbeat.mockReturnValueOnce(beat.promise);
+    const { supervisor } = attach();
+    await settle();
+    const lostAt = new Date("2026-12-18T20:30:00Z");
+    supervisor.awaySince.mockReturnValue(lostAt);
+    supervisor.onAway();
+    beat.resolve(true);
+    await settle();
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
+    expect(db.recordRecordingHeartbeat).toHaveBeenLastCalledWith(SESSION, RUN, {
+      channelId: "voice-1",
+      voiceLostAt: lostAt,
+    });
+    expect(notice.showRecording).toHaveBeenLastCalledWith(
+      expect.anything(),
+      RUN,
+      false,
+      expect.any(Function),
+    );
+    const stillAway = notice.showRecording.mock.lastCall![3];
+    expect(stillAway()).toBe(true);
+
+    supervisor.awaySince.mockReturnValue(null);
+    supervisor.onResumed(true);
+    await settle();
+    expect(stillAway()).toBe(false);
+    expect(db.recordRecordingHeartbeat).toHaveBeenLastCalledWith(SESSION, RUN, {
+      channelId: "voice-1",
+      voiceLostAt: null,
+    });
+    expect(notice.showRecording.mock.lastCall![2]).toBe(true);
+  });
+
+  it("counts the session only up to when it last recorded", async () => {
+    const { supervisor, session } = attach();
+    await settle();
+    expect(session.lastedMs()).toBe(60 * MINUTE);
+    supervisor.awaySince.mockReturnValue(new Date("2026-12-18T20:30:00Z"));
+    expect(session.lastedMs()).toBe(30 * MINUTE);
+    await session.end();
+    await vi.waitFor(() =>
+      expect(notice.closeRecordingNotice).toHaveBeenCalledWith(
+        expect.anything(),
+        RUN,
+        "Libby is saving the audio.",
+        { durationMs: 30 * MINUTE },
+      ),
+    );
+    await vi.waitFor(() => expect(stopOutcome.outcomeTold).toHaveBeenCalled());
+    expect(notice.closeRecordingNotice).toHaveBeenLastCalledWith(
+      expect.anything(),
+      RUN,
+      expect.anything(),
+      expect.objectContaining({ durationMs: 30 * MINUTE }),
+    );
+  });
+
+  it("edits the notice only after an edit of recovery's that is under way", async () => {
+    const edit = deferred<void>();
+    const { supervisor } = attach(true, {
+      people: ["alice"],
+      peopleComplete: true,
+      noticeUpdated: edit.promise,
+    });
+    supervisor.onResumed(true);
+    await settle();
+    expect(notice.showRecording).not.toHaveBeenCalled();
+    edit.resolve();
+    await settle();
+    expect(notice.showRecording.mock.lastCall![2]).toBe(true);
+  });
+
+  it("closes the notice only after an edit of its title that is under way", async () => {
+    const edit = deferred<void>();
+    notice.showRecording.mockReturnValueOnce(edit.promise);
+    const { supervisor, session } = attach();
+    await settle();
+    supervisor.awaySince.mockReturnValue(new Date("2026-12-18T20:30:00Z"));
+    supervisor.onAway();
+    await settle();
+    expect(notice.showRecording).toHaveBeenCalledOnce();
+    await session.end();
+    expect(notice.closeRecordingNotice).not.toHaveBeenCalled();
+    // Discord refused it, which doesn't hold up the closing edit.
+    edit.reject(new Error("Discord is down"));
+    await vi.waitFor(() => expect(notice.closeRecordingNotice).toHaveBeenCalled());
+  });
+
   it("stops beating once the session ends or is suspended", async () => {
     const first = attach();
     await settle();
@@ -2850,11 +3015,12 @@ describe("the recording heartbeat", () => {
     expect(db.recordRecordingHeartbeat).not.toHaveBeenCalled();
   });
 
-  it("keeps recording through a failed beat and tries again next minute", async () => {
+  it("keeps recording through a failed beat and tries again after a few seconds", async () => {
     db.recordRecordingHeartbeat.mockRejectedValueOnce(new Error("database down"));
     attach();
-    await settle();
-    await vi.advanceTimersByTimeAsync(MINUTE);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(50_000);
 
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
@@ -2867,13 +3033,26 @@ describe("the recording heartbeat", () => {
     await settle();
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(1);
 
-    // The hung beat is given up after 30 seconds; the next minute beats.
-    await vi.advanceTimersByTimeAsync(MINUTE);
+    // The hung beat is given up after 30 seconds and sent again 5 seconds later.
+    await vi.advanceTimersByTimeAsync(35_000);
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(2 * MINUTE);
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(4);
     expect(getActiveSession(GUILD)).not.toBeNull();
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+  });
+
+  it("beats once more when one it gave up on lands late, with what is no longer true", async () => {
+    const lost = deferred<boolean>();
+    db.recordRecordingHeartbeat.mockReturnValueOnce(lost.promise);
+    attach();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
+    lost.resolve(true);
+    await settle();
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(3);
+    await settle();
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(3);
   });
 
   it("ends its side when the session was stopped elsewhere, keeping the clip in progress", async () => {

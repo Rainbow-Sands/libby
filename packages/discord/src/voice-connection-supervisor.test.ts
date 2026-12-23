@@ -53,6 +53,7 @@ function supervise(
     company: (): Company => "known",
     onUnconfirmed: vi.fn(),
     onResumed: vi.fn(),
+    onAway: vi.fn(),
     timings,
     ...options,
   };
@@ -964,6 +965,55 @@ describe("superviseVoiceConnection", () => {
     connection.destroy();
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("whether anything is being recorded", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("says since when it is away, once, until it records again", async () => {
+    let answers = false;
+    const { connection } = connect({ readyOnJoin: () => answers });
+    const { awaySince, onAway } = supervise(connection, { timings: undefined });
+    expect(awaySince()).toBeNull();
+    const lostAt = new Date();
+    disconnect(connection);
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The library may still mend it.
+    expect(awaySince()).toBeNull();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(awaySince()).toEqual(lostAt);
+    expect(onAway).toHaveBeenCalledOnce();
+    answers = true;
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(awaySince()).toBeNull();
+    expect(onAway).toHaveBeenCalledOnce();
+  });
+
+  it("is not recording after a restart until someone from the session is there", async () => {
+    let who: Company = "empty";
+    const { connection } = connect();
+    const restart = restarted();
+    const { awaySince, onAway, mayRecord } = supervise(connection, {
+      company: () => who,
+      restart,
+      timings: undefined,
+    });
+    expect(awaySince()).toEqual(restart.awaySince);
+    setState(connection, { status: VoiceConnectionStatus.Signalling });
+    becomeReady(connection);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onAway).toHaveBeenCalledOnce();
+    who = "known";
+    expect(mayRecord()).toBe(true);
+    expect(awaySince()).toBeNull();
   });
 });
 

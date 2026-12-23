@@ -11,6 +11,8 @@ export interface RecordingSession {
   startedAt: Date;
   // Who may stop it, for when the database can't be asked.
   control: RememberedControl;
+  // How long the session has gone on, up to when it last recorded.
+  lastedMs: () => number;
   // Ends the session and says what became of it. Rejects when it could not be
   // closed in the database.
   end: () => Promise<StopOutcome>;
@@ -22,8 +24,6 @@ export interface RecordingSession {
   // Settles after closed, once uploads that were still going then have ended,
   // with what became of the session after all. Null when nothing was going.
   settled: Promise<StopOutcome | null>;
-  // How long it recorded, once it has left voice.
-  recordedMs: () => number;
   // Stops recording for a process shutdown without ending the session: the
   // active clips are finalized and uploaded, and the session stays open so
   // startup recovery resumes it.

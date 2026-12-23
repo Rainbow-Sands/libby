@@ -332,6 +332,10 @@ export const sessions = pgTable(
     // or one of their free trial sessions. Null until she first does, so a
     // session that is only recorded, waiting for billing, uses nothing up.
     billingBasis: varchar("billing_basis", { length: 10 }).$type<BillingBasis>(),
+    // Since when the bot holds the recording but hears nothing: it lost its
+    // voice connection and is trying to rejoin. Null while it records. Only
+    // means something while the session is recording.
+    voiceLostAt: timestamp("voice_lost_at", { withTimezone: true }),
   },
   (t) => [
     index("sessions_guild_status_idx").on(t.guildId, t.status),

@@ -141,6 +141,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
         waitingFor: null,
         stalled: false,
         worldStalled: false,
+        recordingDoubt: session.recordingDoubt,
         regeneration: null,
         recapNamesBehind: false,
         recapLeftOut: 0,

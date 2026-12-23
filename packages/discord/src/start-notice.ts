@@ -116,7 +116,7 @@ function posted(
   const save = () => setRecordingNoticeMessage(runId, messageId, channelId);
   void retryForADay(`save where the notice of ${sessionId} is`, save).then(async (saved) => {
     if (!saved || !session || isRecording(started)) return;
-    const options = { durationMs: session.recordedMs() };
+    const options = { durationMs: session.lastedMs() };
     // Unless the stop did find it, and says more already.
     await closeRecordingNotice(client, runId, SAVING_NOTE, { ...options, onlyIfSaying: [] });
     await reportOutcome(client, { runId, sessionId }, await session.closed, options);

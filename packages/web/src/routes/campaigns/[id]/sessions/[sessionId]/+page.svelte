@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { RecordingDoubt } from "@rainbot/db";
   import { renderMarkdown } from "$lib/markdown";
   import type { ActionData, PageData } from "./$types";
   import { page } from "$app/state";
@@ -57,6 +58,11 @@
   // the failures page lists it stuck. The live page streams changes.
   let streamedStalled = $state<boolean | null>(null);
   let stalled = $derived(streamedStalled ?? data.session.stalled);
+  // She is out of voice and records nothing until she is back.
+  let streamedDoubt = $state<RecordingDoubt | null | undefined>(undefined);
+  let recordingDoubt = $derived(
+    streamedDoubt === undefined ? data.session.recordingDoubt : streamedDoubt,
+  );
   // Libby stopped partway through its world update, by the same rule.
   let streamedWorldStalled = $state<boolean | null>(null);
   let worldStalled = $derived(streamedWorldStalled ?? data.session.worldStalled);
@@ -109,6 +115,7 @@
       worldStalled,
       kept: data.kept,
       laterInWorld: data.session.laterInWorld,
+      recordingDoubt,
     }),
   );
   // Voices left out since the recap and the notes were written. With nothing
@@ -633,9 +640,9 @@
     <div
       class="live-banner"
       class:recording={progress.phase === "recording"}
-      class:held={progress.phase === "on_hold" || progress.phase === "stalled"}
+      class:held={["on_hold", "stalled", "not_recording", "maybe_recording"].includes(progress.phase)}
       class:waiting={progress.phase === "waiting"}
-      role={["on_hold", "waiting", "stalled"].includes(progress.phase) ? "status" : undefined}
+      role={["on_hold", "waiting", "stalled", "not_recording", "maybe_recording"].includes(progress.phase) ? "status" : undefined}
     >
       <span class="live-state"
         ><span class="live-dot" aria-hidden="true"></span>{progress.label}</span
@@ -661,11 +668,13 @@
       status={sessionStatus}
       {waitingFor}
       {stalled}
+      {recordingDoubt}
       bind:voices
-      onstatus={(status, waiting, nowStalled) => {
+      onstatus={(status, waiting, nowStalled, nowDoubt) => {
         streamedStatus = status;
         streamedWaitingFor = { value: waiting };
         streamedStalled = nowStalled;
+        streamedDoubt = nowDoubt;
       }}
       onprogress={(progress) => (streamedProgress = progress)}
       oncomplete={onTranscriptComplete}
@@ -813,10 +822,11 @@
         failureShown={Boolean(data.failure)}
         everyoneLeftOut={data.session.everyoneLeftOut}
         {stalled}
-        onstatus={(status, waiting, nowStalled) => {
+        onstatus={(status, waiting, nowStalled, nowDoubt) => {
           streamedStatus = status;
           streamedWaitingFor = { value: waiting };
           streamedStalled = nowStalled;
+          streamedDoubt = nowDoubt;
         }}
         oncomplete={onTranscriptComplete}
       />

@@ -8,7 +8,7 @@ const db = vi.hoisted(() => ({
 vi.mock("@rainbot/db", () => db);
 vi.mock("./env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
-const { closeRecordingNotice, parseStopButtonId, recordingNotice, stopButtonId } =
+const { closeRecordingNotice, parseStopButtonId, recordingNotice, showRecording, stopButtonId } =
   await import("./recording-notice.ts");
 
 const RECAP = "The recap will be posted here when it's ready.";
@@ -55,8 +55,42 @@ describe("stop button id", () => {
   });
 });
 
+const always = () => true;
+
+describe("showRecording", () => {
+  it("changes the title while nothing is recorded, and back", async () => {
+    const { client, message } = fakeClient();
+    await showRecording(client, "run-1", false, always);
+    const [original] = started.embeds;
+    const away = { ...original, title: "Libby is not recording right now", color: 0x80848e };
+    // Without components, so the Stop recording button stays.
+    expect(message.edit).toHaveBeenCalledExactlyOnceWith({
+      embeds: [away],
+      allowedMentions: { parse: [] },
+    });
+    message.embeds = [{ toJSON: () => away as never }];
+    await showRecording(client, "run-1", true, always);
+    expect(message.edit).toHaveBeenLastCalledWith({
+      embeds: [original],
+      allowedMentions: { parse: [] },
+    });
+  });
+
+  it("leaves a notice that says so already, is closed, or is out of date by now", async () => {
+    const live = fakeClient();
+    await showRecording(live.client, "run-1", true, always);
+    await showRecording(live.client, "run-1", false, () => false);
+    expect(live.message.edit).not.toHaveBeenCalled();
+    const closed = fakeClient([
+      { components: [{ customId: stopButtonId("1766088000000"), disabled: true }] },
+    ]);
+    await showRecording(closed.client, "run-1", false, always);
+    expect(closed.message.edit).not.toHaveBeenCalled();
+  });
+});
+
 describe("closeRecordingNotice", () => {
-  it("disables the button and says how long it recorded", async () => {
+  it("disables the button and says how long the session lasted", async () => {
     const { client, channel, message } = fakeClient();
 
     await expect(
@@ -68,8 +102,8 @@ describe("closeRecordingNotice", () => {
       embeds: [
         {
           color: 0x80848e,
-          title: "Recording stopped after 3h 02m",
-          description: "The recap will be posted here when it's ready.",
+          title: "Recording stopped",
+          description: "The session lasted 3h 02m. The recap will be posted here when it's ready.",
           // The original details stay.
           fields: started.embeds[0]!.fields,
         },
@@ -127,26 +161,28 @@ describe("closeRecordingNotice", () => {
     );
   });
 
-  it("keeps the length a stopped notice already names, and updates the rest", async () => {
-    const { client, message } = fakeClient();
-    message.embeds = [
-      {
-        toJSON: () => ({
-          ...started.embeds[0]!,
-          title: "Recording stopped after 3h 02m",
-          description: "Libby is saving the audio.",
-        }),
-      },
-    ];
+  it.each([
+    [
+      { title: "Recording stopped", description: "The session lasted 3h 02m. Libby is saving." },
+      { title: "Recording stopped", description: `The session lasted 3h 02m. ${RECAP}` },
+    ],
+    // From before the length moved to the text.
+    [
+      { title: "Recording stopped after 3h 02m", description: "Libby is saving." },
+      { title: "Recording stopped after 3h 02m", description: RECAP },
+    ],
+  ])("keeps the length a stopped notice already names: %o", async (before, after) => {
+    const { client, message } = fakeClient([
+      { components: [{ customId: stopButtonId("1766088000000"), disabled: true }] },
+    ]);
+    message.embeds = [{ toJSON: () => ({ ...started.embeds[0]!, ...before }) }];
 
-    await closeRecordingNotice(client, "run-1", RECAP);
+    await expect(
+      closeRecordingNotice(client, "run-1", RECAP, { onlyIfSaying: ["Libby is saving."] }),
+    ).resolves.toBe(true);
 
     expect(message.edit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        embeds: [
-          expect.objectContaining({ title: "Recording stopped after 3h 02m", description: RECAP }),
-        ],
-      }),
+      expect.objectContaining({ embeds: [expect.objectContaining(after)] }),
     );
   });
 
@@ -154,9 +190,11 @@ describe("closeRecordingNotice", () => {
     const { client, message } = fakeClient();
 
     await closeRecordingNotice(client, "run-1", null, { durationMs: 60_000 });
+    await closeRecordingNotice(client, "run-1", null);
 
-    const [[edited]] = message.edit.mock.calls as unknown as [[{ embeds: object[] }]];
-    expect(edited.embeds[0]).not.toHaveProperty("description");
+    const [[timed], [untimed]] = message.edit.mock.calls as unknown as [{ embeds: object[] }][];
+    expect(timed!.embeds[0]).toHaveProperty("description", "The session lasted 1m.");
+    expect(untimed!.embeds[0]).not.toHaveProperty("description");
   });
 
   it("leaves a notice alone that says something else than expected", async () => {

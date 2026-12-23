@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import type { SessionWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
+  import type { RecordingDoubt, SessionWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
   import { findHint, transcriptNote, type SessionStep } from "$lib/sessions";
   import { speakerHue } from "$lib/speakers";
   import { formatDate } from "$lib/dates";
@@ -30,6 +30,7 @@
     waitingFor = null,
     step = null,
     stalled = false,
+    recordingDoubt = null,
     recap = null,
     failureShown = false,
     everyoneLeftOut = false,
@@ -50,6 +51,8 @@
     step?: SessionStep | null;
     // Libby stopped partway through the session's run (see sessionState).
     stalled?: boolean;
+    // She is out of voice and records nothing.
+    recordingDoubt?: RecordingDoubt | null;
     // The finished session's recap, for epic moments and timeline markers.
     recap?: SessionRecap | null;
     // The page's failure panel already says Libby couldn't finish.
@@ -59,11 +62,12 @@
     // How many people have spoken, for the live page's banner.
     voices?: number;
     // The status, why Libby is waiting for the AI settings, if it is, and
-    // whether she stopped partway through.
+    // whether she stopped partway through or is out of voice.
     onstatus: (
       status: SessionStatus | null,
       waitingFor: SessionWaitReason | null,
       stalled: boolean,
+      recordingDoubt: RecordingDoubt | null,
     ) => void;
     // A single-microphone upload's steps (see getRoomProgress).
     onprogress?: (progress: RoomProgress) => void;
@@ -137,10 +141,10 @@
   let timeline = $state<TranscriptTimelineBand[] | null>(null);
   let live = $state(false);
   // Under the lines while more may come, and in place of them when none have.
-  let liveNote = $derived(status ? transcriptNote({ status, waitingFor, step, stalled }, true) : null);
+  let liveNote = $derived(status ? transcriptNote({ status, waitingFor, step, stalled, recordingDoubt }, true) : null);
   let emptyNote = $derived(
     status
-      ? transcriptNote({ status, waitingFor, step, stalled, everyoneLeftOut }, false, failureShown)
+      ? transcriptNote({ status, waitingFor, step, stalled, everyoneLeftOut, recordingDoubt }, false, failureShown)
       : { text: "Not yet available.", listening: false },
   );
   let loaded = $state(false);
@@ -740,8 +744,14 @@
         status: SessionStatus | null;
         waitingFor?: SessionWaitReason | null;
         stalled?: boolean;
+        recordingDoubt?: RecordingDoubt | null;
       };
-      onstatus(update.status, update.waitingFor ?? null, update.stalled ?? false);
+      onstatus(
+        update.status,
+        update.waitingFor ?? null,
+        update.stalled ?? false,
+        update.recordingDoubt ?? null,
+      );
     });
     source.addEventListener("progress", (event) => {
       onprogress?.(JSON.parse((event as MessageEvent<string>).data) as RoomProgress);
@@ -1085,7 +1095,7 @@
             ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg></button
           >
         </div>
-        <span class="find-hint">{findHint({ live, stalled, timeline: showTimeline })}</span>
+        <span class="find-hint">{findHint({ live, stopped: stalled || recordingDoubt !== null, timeline: showTimeline })}</span>
       </div>
 
       {#if hasBefore}
