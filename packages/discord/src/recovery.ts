@@ -118,7 +118,7 @@ async function closeRecoveredSession(
   sessionDir: string,
 ): Promise<StopOutcome> {
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
-  await finishRemovingClips(sessionId, sessionDir);
+  const doubtful = await finishRemovingClips(sessionId, sessionDir);
   // Nobody was recorded, so "didn't hear anyone speak" would only confuse.
   const neverStarted = startFailed(sessionDir, runId);
   if (neverStarted) await settleNoSpeechNotice(sessionId);
@@ -134,9 +134,10 @@ async function closeRecoveredSession(
   if (neverStarted) forgetFailedStart(sessionDir);
   // Nothing has recorded since the crash, and when it stopped isn't known.
   const left = uploadsLeft(sessionId);
-  const outcome = await readStopOutcome(sessionId, sessionDir);
+  const heard = { restarted: true, doubtful };
+  const outcome = await readStopOutcome(sessionId, sessionDir, heard);
   await reportOutcome(bot, { runId, sessionId }, outcome);
-  void outcomeAfterUploads(left, sessionId, sessionDir).then(async (final) => {
+  void outcomeAfterUploads(left, sessionId, sessionDir, heard).then(async (final) => {
     if (final) await reportOutcome(bot, { runId, sessionId }, final);
   });
   return outcome;

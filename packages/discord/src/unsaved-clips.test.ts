@@ -105,7 +105,7 @@ describe("retryUnsavedClips", () => {
   it("transcribes no session that still has strangers' clips to remove", async () => {
     const sessionDir = path.join(root, "guild-1", "session-guild-1");
     db.getSessionsMissingOnlyLateClips.mockResolvedValue([{ id: "s", sessionDir }]);
-    noteRemovedClips(sessionDir, ["stranger"]);
+    noteRemovedClips(sessionDir, ["stranger"], ["alice"]);
     await retryUnsavedClips(root);
     expect(db.startLateClipTranscription).not.toHaveBeenCalled();
     forgetRemovedClips(sessionDir);

@@ -7,6 +7,7 @@ import { sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
 import type { RecapSections } from "./session-notes.ts";
 import type { WorldUpdate } from "./world.ts";
 import {
+  getSessionWorldChanges,
   getWorldProgress,
   getWorldSummary,
   getWorldUpdateAfterRegeneration,
@@ -141,6 +142,7 @@ describe("listFailedWorldUpdates", () => {
         attempts: 1,
         failedAt: expect.any(Date),
         retry: "available",
+        kept: { hasRecap: true, hasTranscript: false },
       },
     ]);
     expect(await getWorldUpdateRetry("s2")).toBe("available");
@@ -154,6 +156,20 @@ describe("listFailedWorldUpdates", () => {
       { sessionId: "s2", retry: "later-sessions" },
     ]);
     expect(await getWorldUpdateRetry("s2")).toBe("later-sessions");
+  });
+
+  it("says so too while the session is regenerated", async () => {
+    await failS2();
+    expect(await record("s3", introduces("Ireena"))).toBe("recorded");
+    await regenerateS2();
+
+    expect(await listFailedWorldUpdates()).toMatchObject([
+      { sessionId: "s2", retry: "later-sessions" },
+    ]);
+    expect(await retryWorldUpdate("s2")).toEqual({ kind: "later-sessions" });
+    expect((await getWorldProgress(campaignId)).failed).toMatchObject([
+      { sessionId: "s2", retry: "later-sessions" },
+    ]);
   });
 
   it("says when the session itself is no longer done", async () => {
@@ -261,6 +277,19 @@ async function regenerateS2() {
   await db.update(sessions).set({ activeRunId: randomUUID() }).where(eq(sessions.id, "s2"));
 }
 
+describe("getSessionWorldChanges", () => {
+  it("says a failed update is too late once a later session is in, also while it is regenerated", async () => {
+    await failS2();
+    expect(await getSessionWorldChanges("s2")).toMatchObject({ status: "failed", tooLate: false });
+    expect(await record("s3", introduces("Ireena"))).toBe("recorded");
+    expect(await getSessionWorldChanges("s2")).toMatchObject({ status: "failed", tooLate: true });
+    await regenerateS2();
+    expect(await getSessionWorldChanges("s2")).toMatchObject({ tooLate: true });
+    // The ones the world has are never too late.
+    expect(await getSessionWorldChanges("s1")).toMatchObject({ status: "done", tooLate: false });
+  });
+});
+
 describe("getWorldUpdateAfterRegeneration", () => {
   it("says a regeneration will put the update back while nothing later is applied", async () => {
     await failS2();
@@ -271,7 +300,7 @@ describe("getWorldUpdateAfterRegeneration", () => {
     expect(await getWorldUpdateAfterRegeneration("s2")).toBe("available");
   });
 
-  it("says only a rebuild adds it once a later session has been applied", async () => {
+  it("says the world has moved on once a later session has been applied", async () => {
     await failS2();
     await recordWorldUpdate(
       campaignId,
@@ -337,6 +366,7 @@ describe("getWorldProgress", () => {
         stalled: false,
         blockedBy: null,
         stopped: null,
+        kept: { hasRecap: true, hasTranscript: false },
       },
       failed: [],
       unfinishedSessionId: null,
@@ -354,6 +384,7 @@ describe("getWorldProgress", () => {
       stalled: false,
       blockedBy: null,
       stopped: null,
+      kept: { hasRecap: true, hasTranscript: false },
     });
   });
 
@@ -367,8 +398,11 @@ describe("getWorldProgress", () => {
         stalled: false,
         blockedBy: null,
         stopped: null,
+        kept: { hasRecap: true, hasTranscript: false },
       },
-      failed: [{ sessionId: "s2", retry: "available" }],
+      failed: [
+        { sessionId: "s2", retry: "available", kept: { hasRecap: true, hasTranscript: false } },
+      ],
       unfinishedSessionId: null,
       unfinishedWaitsForBilling: false,
       billingHold: null,
@@ -410,6 +444,7 @@ describe("getWorldProgress", () => {
         stalled: false,
         blockedBy: { sessionId: "s4", reason: "active-run", waitsForBilling: false },
         stopped: null,
+        kept: { hasRecap: true, hasTranscript: false },
       },
       failed: [],
       unfinishedSessionId: "s4",
@@ -439,6 +474,7 @@ describe("getWorldProgress", () => {
       stalled: false,
       blockedBy: { sessionId: "s2", reason: "needs-recap", waitsForBilling: false },
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
   });
 });

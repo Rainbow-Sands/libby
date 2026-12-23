@@ -72,3 +72,20 @@ it("offers no new recap for a transcript without lines", () => {
   expect(body({}, { ...admin, nothingToRecap: false })).toContain(button);
   expect(body({}, { ...admin, nothingToRecap: true })).not.toContain(button);
 });
+
+it("says of a stalled world update only what the session has is safe", () => {
+  const stalled = (kept: { hasRecap: boolean; hasTranscript: boolean }) =>
+    body({ worldStalled: true }, { kept });
+  expect(stalled({ hasRecap: true, hasTranscript: true })).toContain(
+    "looking into it. This session's recap and transcript are safe.",
+  );
+  expect(stalled({ hasRecap: false, hasTranscript: false })).not.toMatch(/ safe\./);
+});
+
+it("says a finished session without notes had none, once the world went past it", () => {
+  const worldChanges = { status: null, report: null, pages: [], tooLate: true, hasNotes: false };
+  const kept = { hasRecap: false, hasTranscript: false };
+  expect(body({ recap: null }, { worldChanges, kept })).toContain(
+    "This session had no notes for Libby to update the world from.",
+  );
+});

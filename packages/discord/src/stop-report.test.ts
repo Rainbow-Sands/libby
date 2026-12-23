@@ -18,7 +18,14 @@ vi.mock("@rainbot/db", () => db);
 const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
 vi.mock("./recording-notice.ts", () => notice);
 
-const { outcomeTold, readStopNote, readStopOutcome, stopNote } = await import("./stop-outcome.ts");
+const {
+  DOUBTFUL_CLIP_REASON,
+  outcomeTold,
+  readStopNote,
+  readStopOutcome,
+  stopNote,
+  STRANGERS_CLIP_REASON,
+} = await import("./stop-outcome.ts");
 const { noteRemovedClips } = await import("./removed-clips.ts");
 const { finishStoppedNotices } = await import("./stop-report.ts");
 
@@ -75,7 +82,7 @@ describe("readStopOutcome", () => {
 
   it("doesn't count a stranger's clip that the disk won't delete", async () => {
     await clipsOnDisk("clip-0", "stranger");
-    noteRemovedClips(dir, ["stranger"]);
+    noteRemovedClips(dir, ["stranger"], ["alice"]);
     expect(await readStopOutcome("s1", dir)).toBe("recap");
   });
 
@@ -105,6 +112,70 @@ describe("readStopOutcome", () => {
     segments();
     await clipsOnDisk("stranger");
     expect(await readStopOutcome("s1", dir, heardAll)).toBe("unknown");
+  });
+
+  it("knows a session in which only a stranger spoke, and has the worker say nothing", async () => {
+    const heard = { heardAll: true, strangersHeard: true };
+    const rows = (...errors: string[]) =>
+      db.getSegmentAudioStatuses.mockResolvedValue(
+        errors.map((error, i) => ({ segmentId: `clip-${i}`, audioStatus: "discarded", error })),
+      );
+    rows(EMPTY, STRANGERS_CLIP_REASON);
+    expect(await readStopOutcome("s1", dir, heard)).toBe("strangers");
+    // Its clip may never have reached the database.
+    rows();
+    expect(await readStopOutcome("s1", dir, heard)).toBe("strangers");
+    expect(stopNote("strangers")).toBeNull();
+    await outcomeTold("s1", "strangers");
+    expect(db.settleNoSpeechNotice).toHaveBeenCalledExactlyOnceWith("s1");
+
+    // Something else was lost, or someone from the session spoke.
+    rows(STRANGERS_CLIP_REASON, "ffmpeg was killed by SIGKILL");
+    expect(await readStopOutcome("s1", dir, heard)).toBe("unknown");
+    rows(STRANGERS_CLIP_REASON);
+    expect(await readStopOutcome("s1", dir, { ...heard, heardAll: false })).toBe("unknown");
+    // Taken out by someone else, so this process can't tell what it was.
+    expect(await readStopOutcome("s1", dir, { heardAll: true })).toBe("unknown");
+    segments("ready");
+    expect(await readStopOutcome("s1", dir, heard)).toBe("recap");
+  });
+
+  it("has the worker say nothing when nothing tells whose the clips are", async () => {
+    await mkdir(path.join(dir, "unusable"));
+    segments();
+    expect(await readStopOutcome("s1", dir)).toBe("unknown");
+    await writeFile(path.join(dir, "unusable", "clip.ogg"), "audio");
+    expect(await readStopOutcome("s1", dir, { restarted: true })).toBe("unplaced");
+    expect(stopNote("unplaced")).toBe(
+      "After a restart, Libby couldn't tell whose voices she had recorded. She won't use that audio, so there won't be a recap.",
+    );
+    await outcomeTold("s1", "unplaced");
+    expect(db.settleNoSpeechNotice).toHaveBeenCalledExactlyOnceWith("s1");
+    // Not while a clip of the session may still be used.
+    await clipsOnDisk("other");
+    expect(await readStopOutcome("s1", dir, { restarted: true })).toBe("unknown");
+    await rm(path.join(dir, "clips"), { recursive: true });
+    // Nor when that isn't why it was set aside.
+    expect(await readStopOutcome("s1", dir)).toBe("set-aside");
+    await writeFile(path.join(dir, "unusable", "clip.json"), "{}");
+    expect(await readStopOutcome("s1", dir, { restarted: true })).toBe("set-aside");
+    expect(stopNote("set-aside")).toBeNull();
+    await outcomeTold("s1", "set-aside");
+    expect(db.settleNoSpeechNotice).toHaveBeenCalledTimes(2);
+    expect(await readStopOutcome("s1", dir, { doubtful: true })).toBe("unplaced");
+    // The rest of the session is written up, or it failed, which is told.
+    segments("ready");
+    expect(await readStopOutcome("s1", dir)).toBe("recap");
+    segments();
+    status("failed");
+    expect(await readStopOutcome("s1", dir)).toBe("unknown");
+
+    await rm(path.join(dir, "unusable"), { recursive: true });
+    status("processing");
+    db.getSegmentAudioStatuses.mockResolvedValue([
+      { segmentId: "clip-0", audioStatus: "discarded", error: DOUBTFUL_CLIP_REASON },
+    ]);
+    expect(await readStopOutcome("s1", dir)).toBe("unplaced");
   });
 
   it("doesn't say nobody spoke when it can't be sure", async () => {
