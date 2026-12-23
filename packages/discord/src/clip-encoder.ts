@@ -10,9 +10,11 @@ export type ClipEncoder = ChildProcessByStdio<Writable, null, Readable>;
 // always drained: a pipe nobody reads fills up on a long clip, and ffmpeg then
 // blocks writing to it, stops reading stdin and never exits.
 //
-// Each Ogg page (about a second of audio) is written to disk as it is made.
-// ffmpeg otherwise holds 256 KB, over half a minute of speech, so a crash left
-// most clips in progress with an empty file for recovery to save.
+// Each Ogg page is written to disk as it is made, and holds 0.2s of audio, so
+// a crash loses about the last 0.4s of a clip. By default ffmpeg holds back
+// 256 KB, over half a minute of speech, and a page is a second long.
+// -probesize 32 (the least allowed) keeps newer versions from first reading
+// seconds of input to work out its format: ffmpeg 8 wrote nothing until then.
 export function spawnClipEncoder(outputPath: string, label: string): ClipEncoder {
   const ffmpegProcess = spawn(
     "ffmpeg",
@@ -21,6 +23,8 @@ export function spawnClipEncoder(outputPath: string, label: string): ClipEncoder
       "-nostats",
       "-loglevel",
       "error",
+      "-probesize",
+      "32",
       "-f",
       "s16le",
       "-ar",
@@ -33,6 +37,8 @@ export function spawnClipEncoder(outputPath: string, label: string): ClipEncoder
       "libopus",
       "-b:a",
       "64k",
+      "-page_duration",
+      "200000", // microseconds
       "-flush_packets",
       "1",
       outputPath,

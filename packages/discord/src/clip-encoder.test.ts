@@ -10,6 +10,7 @@ import { CHANNELS, SAMPLE_RATE, spawnClipEncoder } from "./clip-encoder.ts";
 const hasFfmpeg = (() => {
   try {
     execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+    execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -26,7 +27,8 @@ function playableSeconds(file: string): number {
   }
 }
 
-describe.skipIf(!hasFfmpeg)("spawnClipEncoder", () => {
+// CI installs ffmpeg, so there a missing one fails these tests.
+describe.skipIf(!hasFfmpeg && !process.env.CI)("spawnClipEncoder", () => {
   // An undrained stderr used to fill after about 9 minutes of continuous
   // audio, freezing ffmpeg so it never exited. ffmpeg prints its progress
   // stats on a wall-clock timer, so encoding faster than real time can't
@@ -48,6 +50,7 @@ describe.skipIf(!hasFfmpeg)("spawnClipEncoder", () => {
       const [code] = await closed;
       expect(code).toBe(0);
       expect(statSync(outputPath).size).toBeGreaterThan(1024);
+      expect(playableSeconds(outputPath)).toBeCloseTo(60, 1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -60,18 +63,16 @@ describe.skipIf(!hasFfmpeg)("spawnClipEncoder", () => {
       const encoder = spawnClipEncoder(outputPath, "test");
       const closed = once(encoder, "close");
       // Noise, since silence would encode to almost nothing.
-      const second = randomBytes(SAMPLE_RATE * CHANNELS * 2);
-      for (let i = 0; i < 10; i++) {
-        if (!encoder.stdin.write(second)) await once(encoder.stdin, "drain");
-      }
+      // 1.2s of it: with ffmpeg's default pages of a second, still only a header.
+      encoder.stdin.write(randomBytes(SAMPLE_RATE * CHANNELS * 2 * 1.2));
       // The clip is still open: its input has not ended.
-      await vi.waitFor(() => expect(playableSeconds(outputPath)).toBeGreaterThanOrEqual(8), {
+      await vi.waitFor(() => expect(playableSeconds(outputPath)).toBeGreaterThan(0.5), {
         timeout: 10_000,
         interval: 100,
       });
       encoder.kill("SIGKILL");
       await closed;
-      expect(playableSeconds(outputPath)).toBeGreaterThanOrEqual(8);
+      expect(playableSeconds(outputPath)).toBeGreaterThan(0.5);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
