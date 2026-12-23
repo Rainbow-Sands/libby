@@ -78,6 +78,14 @@ async function until(check: () => boolean): Promise<void> {
   expect(check()).toBe(true);
 }
 
+// Waits for uploads with the bot's clock standing still, so that a gateway that
+// is down doesn't come back meanwhile.
+async function stored(clips: number): Promise<void> {
+  const deadline = performance.now() + 8_000;
+  while (database.queued.length < clips && performance.now() < deadline) await sleep(5);
+  expect(database.queued).toHaveLength(clips);
+}
+
 async function finish<T>(work: Promise<T>): Promise<T> {
   let done = false;
   void work.then(
@@ -358,12 +366,14 @@ describe("the gateway and the database gone together, voice back first", () => {
 
   it("removes a stranger's clip that was stored already, though the process died before", async () => {
     await say(ALICE);
+    await stored(1);
     gateway.drop(false);
     gateway.voice.clear();
     gateway.voice.set(MALLORY, { channelId: VOICE, sessionId: "m" });
     setVoice(VoiceConnectionStatus.Signalling);
     setVoice(VoiceConnectionStatus.Ready);
     await say(MALLORY);
+    await stored(2);
     expect(spoken("ready")).toEqual([ALICE, MALLORY]);
     database.down = true;
     await until(() => getUnfinishedShutdowns().length > 0);
