@@ -15,6 +15,8 @@ export type ClipEncoder = ChildProcessByStdio<Writable, null, Readable>;
 // 256 KB, over half a minute of speech, and a page is a second long.
 // -probesize 32 (the least allowed) keeps newer versions from first reading
 // seconds of input to work out its format: ffmpeg 8 wrote nothing until then.
+//
+// Throws when ffmpeg can't be started, such as with no file handles left.
 export function spawnClipEncoder(outputPath: string, label: string): ClipEncoder {
   const ffmpegProcess = spawn(
     "ffmpeg",
@@ -45,6 +47,11 @@ export function spawnClipEncoder(outputPath: string, label: string): ClipEncoder
     ],
     { stdio: ["pipe", "ignore", "pipe"] },
   );
+  // First: Node also reports a failed start as an "error" event a moment later,
+  // which crashes the bot if nobody listens.
+  ffmpegProcess.on("error", (err) => console.error(`ffmpeg error (${label}):`, err));
+  // Without file handles there are no pipes either, whatever the types say.
+  if (ffmpegProcess.pid === undefined) throw new Error("ffmpeg could not be started");
   ffmpegProcess.stderr.setEncoding("utf8");
   ffmpegProcess.stderr.on("data", (chunk: string) => {
     console.error(`ffmpeg (${label}): ${chunk.trimEnd()}`);
