@@ -264,11 +264,13 @@ Until a guild is recovered, `pending-recovery.ts` remembers, in memory, who
 asked Libby to stop (`/stop` or the Stop button) and whether someone removed her
 from voice. When Discord still showed her in voice as a new gateway session
 began, a leave in that session's first minute is Discord clearing the old entry,
-not a removal. Right before rejoining,
-recovery closes the session instead if she was removed or any of them may stop
-it (`checkRecordingControl`). When she ends a recording because of the restart
+not a removal; that minute is granted once per recovery. Right before rejoining,
+recovery reads the session's row again, and leaves it alone if it no longer
+records under the same run. It closes the session instead if she was removed,
+any of them may stop it (`checkRecordingControl`), or the guild has a newer
+recording. When she ends a recording because of the restart
 while people are still in its voice channel, `recovery-notice.ts` tells them in
-the channel `/start` was run in.
+the channel `/start` was run in, unless someone asked for the stop.
 
 A session
 that can't be reattached to voice is ended instead of retried in voice. Segment IDs must remain globally unique so a restarted bot

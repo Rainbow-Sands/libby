@@ -42,7 +42,8 @@ export function setActiveSession(guildId: string, session: RecordingSession | nu
 export type ShutdownResult =
   | { did: "closed" | "failed"; sessionId: string }
   | { did: "nothing-open" | "unknown" };
-export type FinishShutdown = () => Promise<ShutdownResult>;
+// stopAsked: someone is asking for it, rather than Libby trying again herself.
+export type FinishShutdown = (stopAsked?: boolean) => Promise<ShutdownResult>;
 const unfinishedShutdowns = new Map<string, Set<FinishShutdown>>();
 
 export function getUnfinishedShutdown(guildId: string): FinishShutdown | null {

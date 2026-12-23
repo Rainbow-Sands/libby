@@ -112,6 +112,17 @@ const dropped = () =>
     cause: Object.assign(new Error("write CONNECTION_CLOSED"), { code: "CONNECTION_CLOSED" }),
   });
 
+function recordHere(sessionId: string) {
+  setActiveSession("guild-1", {
+    sessionId,
+    campaignId: "campaign-1",
+    segmentCount: 0,
+    startedAt: new Date(),
+    end: async () => {},
+    suspend: async () => {},
+  });
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   setActiveSession("guild-1", null);
@@ -610,6 +621,13 @@ describe("a guild whose sessions can't be listed at startup", () => {
       await expect(recoverAfter(client, steps)).resolves.toBe("resumed");
     });
 
+    it("grants the minute only once, however often the gateway reconnects", async () => {
+      const client = bot();
+      showInVoice(client);
+      const steps = { 50: () => emit(client, "shardReady", 0), 70: () => leave(client) };
+      await expect(recoverAfter(client, steps)).resolves.toBe("closed");
+    });
+
     it("counts the minute from the start of the session, not of recovery", async () => {
       const client = bot();
       showInVoice(client);
@@ -641,25 +659,119 @@ describe("a guild whose sessions can't be listed at startup", () => {
     expect(getUnfinishedShutdowns()).toEqual([]);
   });
 
+  describe("closed after the last try, when someone asked for the stop", () => {
+    // What people do while the database is down; then it comes back.
+    async function closeAfter(meanwhile: (client: Client) => void) {
+      db.getRecoverableSessionsForGuild.mockReset().mockRejectedValue(new Error("database down"));
+      const client = bot();
+      const { retries } = await recoverSessions(client, { retryDelaysMs: DELAYS });
+      meanwhile(client);
+      await vi.advanceTimersByTimeAsync(35_000);
+      await retries;
+      db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+      return getUnfinishedShutdown("guild-1")!;
+    }
+
+    it.each([
+      ["/stop", () => requestStop("guild-1", "dm-1")],
+      ["the Stop button", () => requestStop("guild-1", "dm-1", "s1")],
+      ["a removal from voice", (client: Client) => leave(client)],
+    ])("explains nothing after %s", async (_way, ask) => {
+      const pass = await closeAfter(ask);
+      await expect(pass()).resolves.toMatchObject({ did: "closed" });
+      expect(posted()).toEqual([]);
+    });
+
+    it("explains nothing when /stop itself closes it", async () => {
+      const finish = await closeAfter(() => {});
+      await expect(finish(true)).resolves.toMatchObject({ did: "closed" });
+      expect(posted()).toEqual([]);
+    });
+
+    it("still explains it when the person who asked may not stop it", async () => {
+      const pass = await closeAfter(() => requestStop("guild-1", "player-1"));
+      await pass();
+      expect(posted()).toEqual([NOT_RESUMED]);
+    });
+  });
+
   it("finds nothing open, and never closes a session it records itself", async () => {
     db.getRecoverableSessionsForGuild.mockReset().mockRejectedValue(new Error("database down"));
     await recoverSessions(bot(), { retryDelaysMs: [] });
     // The database's clock runs behind the bot's.
     db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("live", "recording")]);
-    setActiveSession("guild-1", {
-      sessionId: "live",
-      campaignId: "campaign-1",
-      segmentCount: 0,
-      startedAt: new Date(),
-      end: async () => {},
-      suspend: async () => {},
-    });
+    recordHere("live");
 
     await expect(getUnfinishedShutdown("guild-1")!()).resolves.toMatchObject({
       did: "nothing-open",
     });
 
     expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    expect(getUnfinishedShutdowns()).toEqual([]);
+  });
+});
+
+describe("a session whose recovery is tried again", () => {
+  // Its first try fails; meanwhile runs before the second.
+  async function retryAfter(meanwhile: () => void) {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    session.attachRecordingSession.mockClear();
+    db.getRecoverableSessionsForGuild
+      .mockResolvedValueOnce([recoverable("s1", "recording")])
+      .mockRejectedValueOnce(dropped());
+    const { retries } = await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]), {
+      retryDelaysMs: [0],
+    });
+    meanwhile();
+    await retries;
+  }
+
+  it("is resumed while its row still says it records", async () => {
+    await retryAfter(() => {});
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["closed", []],
+    ["recorded under another run", [{ ...recoverable("s1", "recording"), runId: "run-2" }]],
+  ])("is left alone once it was %s meanwhile", async (_how, rows) => {
+    await retryAfter(() => db.getRecoverableSessionsForGuild.mockResolvedValue(rows));
+
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(posted()).toEqual([]);
+  });
+
+  it("is closed once it was marked closing meanwhile", async () => {
+    await retryAfter(() =>
+      db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "closing")]),
+    );
+
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1");
+  });
+
+  it("never takes over a newer recording", async () => {
+    await retryAfter(() => recordHere("newer"));
+
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1");
+    expect(posted()).toEqual([]);
+  });
+});
+
+describe("a session closed in spite of trouble with its files", () => {
+  it("is never marked failed for them", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1")]);
+    clipFiles.removeSavedClips.mockRejectedValue(new Error("EIO"));
+
+    await (
+      await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [0] })
+    ).retries;
+
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
     expect(getUnfinishedShutdowns()).toEqual([]);
   });
 });

@@ -211,7 +211,7 @@ describe("/stop", () => {
     vi.unstubAllEnvs();
 
     expect(db.getStoppedSessionWait).toHaveBeenCalledWith("session-9");
-    expect(retry).toHaveBeenCalledOnce();
+    expect(retry).toHaveBeenCalledExactlyOnceWith(true);
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(interaction.followUp).toHaveBeenCalledWith({
       content: `Libby has saved the previous recording. ${words}`,

@@ -48,7 +48,7 @@ export const stop = {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       let result: ShutdownResult;
       try {
-        result = await retry();
+        result = await retry(true);
       } catch (error) {
         console.error(`[stop] could not finish shutdown in ${interaction.guildId}:`, error);
         await interaction.editReply(UNFINISHED_SHUTDOWN_REPLY);

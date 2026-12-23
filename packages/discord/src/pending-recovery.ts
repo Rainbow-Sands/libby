@@ -14,13 +14,15 @@ export interface StopRequest {
 interface PendingRecovery {
   stopRequests: StopRequest[];
   removedFromVoice: boolean;
-  // Until when a leave is Discord's own doing (see OLD_ENTRY_MS).
+  // Until when a leave is Discord's own doing (see OLD_ENTRY_MS); 0 while no
+  // gateway session has shown her in voice.
   oldEntryUntil: number;
 }
 
 // Discord may go on showing Libby in voice from before a crash, and drops that
 // entry soon after she is back on a new gateway session. That looks exactly
-// like a removal, but nobody asked her to stop.
+// like a removal, but nobody asked her to stop. Granted once per recovery: a
+// gateway that keeps reconnecting must not hide a removal for ever.
 const OLD_ENTRY_MS = 60_000;
 
 const pending = new Map<string, PendingRecovery>();
@@ -44,7 +46,7 @@ export function beginRecovery(client: Client): void {
   const onNewSession = (shardId: number) => {
     for (const guild of client.guilds.cache.values()) {
       const recovery = pending.get(guild.id);
-      if (!recovery || guild.shardId !== shardId) continue;
+      if (!recovery || recovery.oldEntryUntil || guild.shardId !== shardId) continue;
       recovery.oldEntryUntil = oldEntryUntil(client, guild, Date.now());
     }
   };
@@ -83,18 +85,29 @@ export function requestStop(
 // from voice, or someone asked her to stop whom mayStop lets. Asks about each
 // request, including those that come in meanwhile, so nothing is missed when
 // the caller rejoins right after a false.
-export async function stopWasAsked(
+export function stopWasAsked(
   guildId: string,
   sessionId: string,
-  mayStop: (userId: string) => Promise<boolean>,
+  mayStop: MayStop,
 ): Promise<boolean> {
+  return rememberStops(guildId)(sessionId, mayStop);
+}
+
+type MayStop = (userId: string) => Promise<boolean>;
+
+// The same question, which can still be asked once recovery has ended.
+export function rememberStops(
+  guildId: string,
+): (sessionId: string, mayStop: MayStop) => Promise<boolean> {
   const recovery = pending.get(guildId);
-  if (!recovery) return false;
-  for (let next = 0; !recovery.removedFromVoice; next++) {
-    const request = recovery.stopRequests[next];
-    if (!request) return false;
-    if (request.sessionId !== null && request.sessionId !== sessionId) continue;
-    if (await mayStop(request.userId)) return true;
-  }
-  return true;
+  return async (sessionId, mayStop) => {
+    if (!recovery) return false;
+    for (let next = 0; !recovery.removedFromVoice; next++) {
+      const request = recovery.stopRequests[next];
+      if (!request) return false;
+      if (request.sessionId !== null && request.sessionId !== sessionId) continue;
+      if (await mayStop(request.userId)) return true;
+    }
+    return true;
+  };
 }
