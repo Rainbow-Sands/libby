@@ -75,6 +75,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `session-problems.ts` counts every lost or failed clip of the session
   (`lost_clips`, `failed_clips`, `missing_seconds`), also of a voice that is
   not part of the game.
+  `startLateClipTranscription` starts one failed-clip retry without an admin,
+  only for a session that failed because no clip had reached storage and
+  whose clips have come in since (`onlyMissedLateClips`).
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
   Who's who names, remembered voices, and re-aggregating with new names.

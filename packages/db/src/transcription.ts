@@ -232,6 +232,9 @@ export async function waitSegmentTranscription(
   });
 }
 
+// Kept on a run none of whose clips could be transcribed.
+const NO_CLIP_MESSAGE = "No clip could be transcribed";
+
 // Gives a run that only puts a transcript together again every saved clip of
 // its session. Nothing transcribes for it, so a clip without a transcription
 // is a gap, unless the published transcript has its line
@@ -327,7 +330,7 @@ export async function advanceTranscriptionBarrier(
 
   const barrier = evaluateTranscriptionBarrier(runId, segments);
   if (barrier === "failed" && !hasPublishedLines) {
-    await failRun(tx, runId, "No clip could be transcribed");
+    await failRun(tx, runId, NO_CLIP_MESSAGE);
     return false;
   }
   if (barrier === "waiting") return false;
@@ -807,6 +810,63 @@ export async function canFinishWithGaps(sessionId: string): Promise<boolean> {
 // the new run so the transcription barrier and aggregation see the whole
 // session.
 export async function startFailedTranscriptionRetry(sessionId: string): Promise<string> {
+  const runId = await startClipRetry(sessionId, false);
+  if (!runId) throw new Error(`Session ${sessionId} has no failed transcriptions`);
+  return runId;
+}
+
+// How long after its last clip was saved late a session may still be started
+// by itself, so nothing starts long after the players moved on.
+const LATE_CLIPS_START_DAYS = 7;
+
+// Whether the session in scope as sessions failed only because its clips had
+// not reached storage, and they have now: its one run, the recording's, found
+// no clip to transcribe, and every clip with audio came in late. A clip whose
+// transcription failed needs an admin to look first. Any other run, whoever
+// started it and however it ended, rules the session out, so Libby starts at
+// most one by herself.
+function onlyMissedLateClips(): SQL {
+  const seg = sessionSegments;
+  const run = processingRuns;
+  return sql`(${sessions.status} = 'failed' and ${sessions.activeRunId} is null
+    and exists (
+      select 1 from ${run} where ${run.sessionId} = ${sessions.id}
+        and ${run.kind} = 'recording' and ${run.status} = 'failed'
+        and ${run.error} = ${NO_CLIP_MESSAGE}
+    )
+    and (select count(*) from ${run} where ${run.sessionId} = ${sessions.id}) = 1
+    and exists (
+      select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
+        and ${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE}
+        and ${seg.transcribedAt} > now() - make_interval(days => ${LATE_CLIPS_START_DAYS})
+    )
+    and not exists (
+      select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
+        and (${seg.audioStatus} = 'recording'
+          or (${seg.audioStatus} = 'ready' and ${seg.error} is distinct from ${LATE_CLIP_MESSAGE}))
+    ))`;
+}
+
+// Sessions startLateClipTranscription would start, with their clip
+// directories: the recorder checks first that no clip is left to save there.
+export async function getSessionsMissingOnlyLateClips(): Promise<
+  { id: string; sessionDir: string }[]
+> {
+  return db
+    .select({ id: sessions.id, sessionDir: sessions.sessionDir })
+    .from(sessions)
+    .where(onlyMissedLateClips());
+}
+
+// Starts the run "Transcribe N failed clips" starts, without an admin, for a
+// session onlyMissedLateClips holds for. Decided under the session's lock, so
+// it starts once whatever else starts a run at the same moment. Returns null
+// when the session no longer qualifies.
+export async function startLateClipTranscription(sessionId: string): Promise<string | null> {
+  return startClipRetry(sessionId, true);
+}
+
+async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promise<string | null> {
   await startJobQueue();
   const runId = randomUUID();
   return db.transaction(async (tx) => {
@@ -815,6 +875,14 @@ export async function startFailedTranscriptionRetry(sessionId: string): Promise<
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .for("update");
+    if (lateClipsOnly) {
+      // Read in a statement of its own, so it sees what the lock waited for.
+      const [eligible] = await tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(and(eq(sessions.id, sessionId), onlyMissedLateClips()));
+      if (!eligible) return null;
+    }
     if (!session) throw new Error(`Session ${sessionId} was not found`);
     if (session.activeRunId) throw new Error(`Session ${sessionId} is already being processed`);
 
