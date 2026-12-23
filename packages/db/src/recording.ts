@@ -372,9 +372,8 @@ export async function markSegmentReady(
     // and never blocks the plain or no key update session writes of
     // transactions that hold the run first (failRun,
     // storeAggregatedTranscript, completeProcessingRun, stopLostRecording).
-    // Run before clip is safe against markSegmentAudioFailed and transcription
-    // completions, which lock a clip and then the run: they never work on a
-    // clip this is saving.
+    // Run before clip is safe against markSegmentAudioFailed, which locks a
+    // clip and then the run: it never works on a clip this is saving.
     const [owner] = await tx
       .select({ activeRunId: sessions.activeRunId })
       .from(sessions)

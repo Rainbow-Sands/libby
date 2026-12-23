@@ -53,6 +53,16 @@ export interface SegmentForTranscription extends AudioSegmentRef {
   runWaitingSince: Date | null;
 }
 
+// Before a transaction changes a clip and then its run: the run first, the
+// order deleting the session takes them in (AGENTS.md).
+export async function lockRun(tx: DatabaseTransaction, runId: string): Promise<void> {
+  await tx
+    .select({ id: processingRuns.id })
+    .from(processingRuns)
+    .where(eq(processingRuns.id, runId))
+    .for("update");
+}
+
 export async function claimSegmentForTranscription(
   jobId: string,
   runId: string,
@@ -123,6 +133,7 @@ export async function completeSegmentTranscription(
 ): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
+    await lockRun(tx, runId);
     const completed = await tx
       .update(sessionSegments)
       .set({
@@ -155,6 +166,7 @@ export async function failSegmentTranscription(
 ): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
+    await lockRun(tx, runId);
     const failed = await tx
       .update(sessionSegments)
       .set({
@@ -198,6 +210,7 @@ export async function waitSegmentTranscription(
   await startJobQueue();
   const nextJobId = waitingSegmentJobId(jobId);
   return db.transaction(async (tx) => {
+    await lockRun(tx, runId);
     const moved = await tx
       .update(sessionSegments)
       .set({
@@ -268,11 +281,7 @@ export async function takeOverClipsLeftBehind(
   tx: DatabaseTransaction,
   runId: string,
 ): Promise<boolean> {
-  await tx
-    .select({ id: processingRuns.id })
-    .from(processingRuns)
-    .where(eq(processingRuns.id, runId))
-    .for("update");
+  await lockRun(tx, runId);
   const [run] = await tx
     .select({ sessionId: processingRuns.sessionId })
     .from(processingRuns)

@@ -516,15 +516,21 @@ and run lock order", pins each pairing that once did):
   the active run waits for billing: then it first takes the run, the session
   and its clips `NOWAIT` (`lockWaitingSession`), so it never waits for a
   transaction that waits for it, and refuses as busy instead.
+- **A clip and its run:** the run first (`lockRun`), also when the run is only
+  touched after the clip: `completeSegmentTranscription`,
+  `failSegmentTranscription`, `waitSegmentTranscription` and
+  `failTrackSplit`. Deleting a session removes its runs before its clips, and
+  a clip of a failed run may still be finishing then. (`parkSegment` takes the
+  clip first, but never touches the run of a session that can be deleted
+  without `lockWaitingSession`.)
 - **A late clip** (`markSegmentReady`, `registerLateSegments`): the session
   `FOR KEY SHARE`, then the active run (`registerLateSegments`: the clip's own
   run) `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
   waits for a run starting, so that run is seen, and never blocks the
   session writes of transactions holding a run. The run's share lock waits
   for the barrier (`FOR UPDATE`), so a run still transcribing counts the
-  clip. Run before clip is safe against `markSegmentAudioFailed` and
-  transcription completions (clip, then run), since they never work on a
-  clip this is saving.
+  clip. Run before clip is safe against `markSegmentAudioFailed` (clip, then
+  run), since it never works on a clip this is saving.
 
 ## Count round trips
 
