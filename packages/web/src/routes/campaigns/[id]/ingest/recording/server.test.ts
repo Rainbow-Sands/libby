@@ -104,7 +104,7 @@ describe("POST ingest/recording", () => {
     vi.mocked(db.getCampaignDmState).mockResolvedValueOnce({
       ...state,
       canRun: false,
-      pausedFor: "lapsed",
+      pausedFor: { reason: "subscription_ended", action: "renew" },
     });
     expect(await upload(PLAYER)).toMatchObject({ kind: "error", status: 403 });
     expect(storage.uploadStream).not.toHaveBeenCalled();

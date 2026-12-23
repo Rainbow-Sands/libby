@@ -96,6 +96,7 @@ describe("DM-only commands run by a player", () => {
     // What each person is told about running their own is in link-campaign.test.ts.
     db.getCampaignCreation.mockResolvedValue({
       allowed: false,
+      refusal: { reason: "not_subscribed", action: "subscribe" },
       hasDmAccess: false,
       billingEnabled: false,
       trial: { limit: 0, used: 0, remaining: 0 },

@@ -67,20 +67,45 @@ export async function getDmAccount(userId: string): Promise<DmAccount | null> {
   return { ...account, hasDmAccess: hasDmAccess(row), trial: trialState(trialUsed) };
 }
 
-// Creating a campaign takes DM access or trial sessions left. The one rule,
-// for the web app's pages and the bot's /link-campaign.
-export function mayCreateCampaigns(account: Pick<DmAccount, "hasDmAccess" | "trial">): boolean {
-  return account.hasDmAccess || account.trial.remaining > 0;
+// Why someone may not run games: create a campaign, or start sessions in one
+// they DM. A subscription or credit that ended comes before the trial: sessions
+// run on either count towards it, so that DM has usually "used" the trial too,
+// but that isn't what stopped them. Of the two, it is whichever ended last.
+export interface CampaignRefusal {
+  reason: "subscription_ended" | "credit_ended" | "trial_used" | "not_subscribed";
+  // What gets them going again: "renew" for anyone who once subscribed, even
+  // when credit is what ran out.
+  action: "renew" | "subscribe";
 }
 
-export async function canCreateCampaigns(userId: string): Promise<boolean> {
-  const account = await getDmAccount(userId);
-  return account !== null && mayCreateCampaigns(account);
+// Null for someone who may, which takes DM access (a subscription
+// that is past due, or cancelled but paid up, still gives it) or trial sessions
+// left. The one rule, for the web app's pages and the bot.
+// While billing is off the refusal stands, but callers don't give the reason.
+export function campaignRefusal(
+  account: Pick<
+    DmAccount,
+    "hasDmAccess" | "trial" | "subscriptionStatus" | "subscriptionRenewsAt" | "dmCreditUntil"
+  >,
+): CampaignRefusal | null {
+  if (account.hasDmAccess || account.trial.remaining > 0) return null;
+  // Without access, any credit they had is in the past.
+  const { dmCreditUntil: creditEnd, subscriptionRenewsAt: subscriptionEnd } = account;
+  if (account.subscriptionStatus === "canceled") {
+    // A canceled subscription's renewal date is the day it ended. When that is
+    // missing or the same moment, the subscription: renewing it is the way back.
+    const creditLast = creditEnd && subscriptionEnd && creditEnd > subscriptionEnd;
+    return { reason: creditLast ? "credit_ended" : "subscription_ended", action: "renew" };
+  }
+  if (creditEnd) return { reason: "credit_ended", action: "subscribe" };
+  return { reason: account.trial.limit > 0 ? "trial_used" : "not_subscribed", action: "subscribe" };
 }
 
 // What the web app would let a Discord user do about running a game.
 export interface CampaignCreation {
   allowed: boolean;
+  // Null when allowed.
+  refusal: CampaignRefusal | null;
   hasDmAccess: boolean;
   billingEnabled: boolean;
   trial: TrialState;
@@ -100,9 +125,16 @@ export async function getCampaignCreation(
     hasDmAccess: (account?.hasDmAccess ?? false) || adminAtSignIn,
     trial: account?.trial ?? trialState(0),
   };
+  const refusal = campaignRefusal({
+    ...standing,
+    subscriptionStatus: account?.subscriptionStatus ?? "none",
+    subscriptionRenewsAt: account?.subscriptionRenewsAt ?? null,
+    dmCreditUntil: account?.dmCreditUntil ?? null,
+  });
   return {
     ...standing,
-    allowed: mayCreateCampaigns(standing),
+    allowed: refusal === null,
+    refusal,
     billingEnabled: dmBillingEnabled(),
   };
 }
@@ -209,9 +241,8 @@ export interface CampaignDmState {
   // True while sessions run on the trial rather than on access.
   onTrial: boolean;
   canRun: boolean;
-  // Why a campaign that can't run is paused: its DM used the trial without
-  // ever paying, or their subscription or credit ran out.
-  pausedFor: "trial_used" | "lapsed" | null;
+  // Why a campaign that can't run is paused (campaignRefusal); null while it can.
+  pausedFor: CampaignRefusal | null;
 }
 
 export async function getCampaignDmState(campaignId: string): Promise<CampaignDmState> {
@@ -241,12 +272,11 @@ export async function getCampaignDmState(campaignId: string): Promise<CampaignDm
   const trial = trialState(trialUsed);
   // With billing off a campaign never pauses (see dmBillingEnabled).
   const canRun = access || trial.remaining > 0 || !dmBillingEnabled();
-  const neverPaid = dm.subscriptionStatus === "none" && !dm.dmCreditUntil;
   return {
     dm: { ...dm, hasDmAccess: access },
     trial,
     onTrial: !access && trial.remaining > 0,
     canRun,
-    pausedFor: canRun ? null : neverPaid && trial.limit > 0 ? "trial_used" : "lapsed",
+    pausedFor: canRun ? null : campaignRefusal({ ...dm, hasDmAccess: access, trial }),
   };
 }

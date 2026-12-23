@@ -1,6 +1,6 @@
 // Display helpers for DM subscriptions, credit and the trial. Safe for the
 // browser: only types come from @rainbot/db.
-import type { SubscriptionStatus } from "@rainbot/db";
+import type { CampaignRefusal, SubscriptionStatus } from "@rainbot/db";
 
 export interface PriceDisplay {
   amount: number | null;
@@ -54,8 +54,20 @@ export const SUBSCRIPTION_LABELS: Record<SubscriptionStatus, string> = {
   canceled: "Ended",
 };
 
-// Why someone can't start a campaign while billing is on.
-export const NO_ACCESS = "you have no subscription, credit or free sessions.";
+// Why someone can't start a campaign while billing is on: the end of a
+// sentence.
+export function noAccess(refusal: CampaignRefusal): string {
+  if (refusal.reason === "subscription_ended") return "your subscription has ended.";
+  if (refusal.reason === "credit_ended") return "your credit has run out.";
+  return "you have no subscription, credit or free sessions.";
+}
+
+// "Renew", "Renew your subscription" or "Subscribe", to start a sentence.
+// Someone told their credit ran out is told what to renew.
+export function startAgain({ reason, action }: CampaignRefusal): string {
+  if (action === "subscribe") return "Subscribe";
+  return reason === "subscription_ended" ? "Renew" : "Renew your subscription";
+}
 
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -78,9 +90,10 @@ export interface CampaignStanding {
   onTrial: boolean;
   trialRemaining: number;
   trialLimit: number;
-  // Why a paused campaign is paused: the DM used up the trial without ever
-  // subscribing, or their subscription or credit ran out.
-  pausedFor: "trial_used" | "lapsed" | null;
+  // Why a paused campaign is paused; null while it isn't. The reason is the
+  // DM's own business: anyone else gets only whether the DM renews or subscribes.
+  pausedFor: Pick<CampaignRefusal, "action"> | null;
+  dmPausedFor: CampaignRefusal | null;
   billingEnabled: boolean;
   canSponsor: boolean;
 }

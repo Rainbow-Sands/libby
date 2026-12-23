@@ -1,5 +1,5 @@
 import { error, redirect } from "@sveltejs/kit";
-import { getDmAccount, listDmSponsorships } from "@rainbot/db";
+import { campaignRefusal, getDmAccount, listDmSponsorships } from "@rainbot/db";
 import { billing } from "$lib/server/billing";
 import { completeSubscriptionCheckout } from "$lib/server/billing/service";
 import { loginHref } from "$lib/login";
@@ -33,6 +33,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   if (!account) throw error(404, "Libby can't find your library card. Log out and in again.");
   return {
     account,
+    refusal: campaignRefusal(account),
     sponsorships,
     billingEnabled: !!billing,
     price: prices?.subscription ?? null,

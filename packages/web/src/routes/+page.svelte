@@ -2,7 +2,7 @@
   import type { PageData } from "./$types";
   import { page } from "$app/state";
   import { discordLoginHref } from "$lib/login";
-  import { firstSessions, plural } from "$lib/billing";
+  import { firstSessions, plural, startAgain } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import LocalTime from "$lib/components/LocalTime.svelte";
 
@@ -41,12 +41,21 @@
       {:else}
         <p class="muted">
           Want to run a game?
-          {#if data.trial && data.trial.limit > 0}
+          {#if data.refusal?.reason === "subscription_ended"}
+            Your Libby subscription has ended.
+          {:else if data.refusal?.reason === "credit_ended"}
+            Your Libby credit has run out.
+          {:else if data.trial && data.trial.limit > 0}
             You've used your {plural(data.trial.limit, "free session")}.
           {/if}
-          Subscribe and Libby will keep the record while you keep the table.
+          {data.refusal ? startAgain(data.refusal) : "Subscribe"} and Libby will keep the record while
+          you keep the table.
         </p>
-        <p><a class="btn" href="/run-a-game">Run a game</a></p>
+        {#if data.refusal?.action === "renew"}
+          <p><a class="btn" href="/account">Renew</a></p>
+        {:else}
+          <p><a class="btn" href="/run-a-game">Run a game</a></p>
+        {/if}
       {/if}
     {:else}
       <p class="muted">

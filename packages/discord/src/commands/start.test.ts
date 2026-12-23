@@ -242,21 +242,70 @@ describe("/start", () => {
     expect(interaction.editReply).not.toHaveBeenCalled();
   });
 
-  it("refuses privately while the campaign is paused, naming the DM", async () => {
+  it.each([
+    ["subscription_ended", "renew", "renews"],
+    ["credit_ended", "renew", "renews"],
+    ["credit_ended", "subscribe", "subscribes"],
+    ["trial_used", "subscribe", "subscribes"],
+    ["not_subscribed", "subscribe", "subscribes"],
+  ])("refuses privately while paused for %s (%s), naming the DM", async (reason, action, until) => {
     db.getCampaignDmState.mockResolvedValue(
-      dmState({ canRun: false, pausedFor: "lapsed", trial: { limit: 3, used: 5, remaining: 0 } }),
+      dmState({
+        canRun: false,
+        pausedFor: { reason, action },
+        trial: { limit: 3, used: 5, remaining: 0 },
+      }),
     );
     const interaction = fakeInteraction();
 
     await start.handler(interaction as unknown as StartInteraction);
 
     expect(interaction.editReply).toHaveBeenCalledWith(
-      expect.stringMatching(
-        /^Libby has paused recording for \*\*Mirrorways\*\* until Morgan renews\./,
+      expect.stringContaining(
+        `Libby has paused recording for **Mirrorways** until Morgan ${until}. `,
       ),
     );
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
     expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "subscription_ended",
+      "renew",
+      "Your Libby subscription has ended, so recording is paused for **Mirrorways**. Nothing has been deleted. Renew at <https://libby.example/account> and she'll pick up right where you left off.",
+    ],
+    [
+      "credit_ended",
+      "renew",
+      "Your Libby credit has run out, so recording is paused for **Mirrorways**. Nothing has been deleted. Renew your subscription at <https://libby.example/account> and she'll pick up right where you left off.",
+    ],
+    [
+      "credit_ended",
+      "subscribe",
+      "Your Libby credit has run out, so recording is paused for **Mirrorways**. Nothing has been deleted. Subscribe at <https://libby.example/run-a-game> and she'll pick up right where you left off.",
+    ],
+    [
+      "not_subscribed",
+      "subscribe",
+      "You don't have a Libby subscription, so recording is paused for **Mirrorways**. Nothing has been deleted. Subscribe at <https://libby.example/run-a-game> and she'll pick up right where you left off.",
+    ],
+  ])("tells the DM why when paused for %s (%s)", async (reason, action, words) => {
+    vi.stubEnv("WEB_URL", "https://libby.example/");
+    db.getCampaignDmState.mockResolvedValue(
+      dmState({
+        dm: { id: "user-1", username: "Morgan" },
+        canRun: false,
+        pausedFor: { reason, action },
+      }),
+    );
+    const interaction = fakeInteraction();
+
+    await start.handler(interaction as unknown as StartInteraction);
+    vi.unstubAllEnvs();
+
+    expect(interaction.editReply).toHaveBeenCalledWith(words);
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
   });
 
   it("tells the DM their trial is used up", async () => {
@@ -264,7 +313,7 @@ describe("/start", () => {
       dmState({
         dm: { id: "user-1", username: "Morgan" },
         canRun: false,
-        pausedFor: "trial_used",
+        pausedFor: { reason: "trial_used", action: "subscribe" },
         trial: { limit: 3, used: 3, remaining: 0 },
       }),
     );

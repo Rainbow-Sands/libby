@@ -1,0 +1,124 @@
+import { render } from "svelte/server";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { DmAccount } from "@rainbot/db";
+import { DM } from "../../test/campaign-access.ts";
+import { routeEvent } from "../../test/route.ts";
+
+// What the account page says to a DM without access: that recording is paused
+// only when it is, and what ended.
+
+const state = vi.hoisted(() => ({ account: {} as Partial<DmAccount> }));
+
+vi.mock("$lib/server/billing", () => ({
+  billing: { getPrices: async () => ({ subscription: null, sponsorMonth: null }) },
+}));
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@rainbot/db")>()),
+  getDmAccount: vi.fn(async () => state.account),
+  listDmSponsorships: vi.fn(async () => []),
+}));
+
+const accountPage = await import("./+page.server.ts");
+const { default: AccountPage } = await import("./+page.svelte");
+
+const PAST = new Date("2026-01-15T12:00:00Z");
+const LEFT = { limit: 3, used: 1, remaining: 2 };
+const LAST = { limit: 3, used: 2, remaining: 1 };
+const USED = { limit: 3, used: 10, remaining: 0 };
+const NONE = { limit: 0, used: 10, remaining: 0 };
+const ENDED = { subscriptionStatus: "canceled", subscriptionRenewsAt: PAST } as const;
+const CREDIT_OUT = { dmCreditUntil: PAST };
+const EARLIER = new Date("2025-11-15T12:00:00Z");
+
+beforeEach(() => {
+  state.account = {
+    userId: DM,
+    isAdmin: false,
+    dmFreeAccessSince: null,
+    dmCreditUntil: null,
+    subscriptionStatus: "none",
+    subscriptionRenewsAt: null,
+    subscriptionCancelsAtPeriodEnd: false,
+    billingCustomerId: null,
+    billingSubscriptionId: null,
+    hasDmAccess: false,
+    dmCampaignCount: 1,
+    lastSeenAt: PAST,
+  };
+});
+
+async function page(account: Partial<DmAccount>) {
+  Object.assign(state.account, account);
+  const data = await accountPage.load(
+    routeEvent(accountPage.load, { user: DM, url: "http://localhost/account" }) as never,
+  );
+  const { body } = render(AccountPage, { props: { data: data as never } });
+  const summary = /<p class="summary[^>]*>(.*?)<\/p>/s.exec(body)![1]!;
+  return {
+    summary: summary
+      .replace(/<!--.*?-->/g, "")
+      .replace(/\s+/g, " ")
+      .trim(),
+    button: /<button[^>]*>([^<]*)</.exec(body)?.[1]?.trim(),
+  };
+}
+
+const PAUSED =
+  "Your subscription ended on January 15, 2026. Your campaigns are all still on the shelf; Libby has paused recording until you subscribe again.";
+const CREDIT =
+  "Your credit ran out on January 15, 2026. Your campaigns are all still on the shelf; Libby has paused recording until you subscribe.";
+
+it.each([
+  ["subscription ended, trial used up", { ...ENDED, trial: USED }, PAUSED, "Renew"],
+  ["subscription ended, no trial", { ...ENDED, trial: NONE }, PAUSED, "Renew"],
+  [
+    "subscription ended, trial sessions left",
+    { ...ENDED, trial: LEFT },
+    "Your subscription ended on January 15, 2026. You still have 2 free sessions left, so Libby can still record. Renew any time and she won't miss a beat.",
+    "Renew",
+  ],
+  [
+    "subscription ended, one trial session left",
+    { ...ENDED, trial: LAST },
+    "Your subscription ended on January 15, 2026. You still have 1 free session left, so Libby can still record. Renew any time and she won't miss a beat.",
+    "Renew",
+  ],
+  ["credit ran out, trial used up", { ...CREDIT_OUT, trial: USED }, CREDIT, "Subscribe"],
+  ["credit ran out, no trial", { ...CREDIT_OUT, trial: NONE }, CREDIT, "Subscribe"],
+  [
+    "credit ran out, trial sessions left",
+    { ...CREDIT_OUT, trial: LEFT },
+    "You're on Libby's trial: 2 free sessions left of 3.",
+    "Subscribe",
+  ],
+  ["both ended at once", { ...ENDED, ...CREDIT_OUT, trial: USED }, PAUSED, "Renew"],
+  [
+    "subscription outlasted credit",
+    { ...ENDED, dmCreditUntil: EARLIER, trial: USED },
+    PAUSED,
+    "Renew",
+  ],
+  [
+    "credit outlasted the subscription",
+    { ...ENDED, subscriptionRenewsAt: EARLIER, ...CREDIT_OUT, trial: USED },
+    "Your credit ran out on January 15, 2026. Your campaigns are all still on the shelf; Libby has paused recording until you subscribe again.",
+    "Renew",
+  ],
+  [
+    "trial used up",
+    { trial: USED },
+    "You've used your 3 free sessions. Subscribe and Libby picks up where you left off.",
+    "Subscribe",
+  ],
+])("%s", async (_case, account, summary, button) => {
+  expect(await page(account)).toEqual({ summary, button });
+});
+
+it("says nothing is paused while a past-due subscription still gives access", async () => {
+  const { summary } = await page({
+    subscriptionStatus: "past_due",
+    hasDmAccess: true,
+    trial: USED,
+  });
+  expect(summary).toMatch(/^Libby couldn't take your last payment\./);
+});

@@ -150,16 +150,16 @@ export {
 } from "./dm-access.ts";
 export {
   applySubscriptionSnapshot,
-  canCreateCampaigns,
+  campaignRefusal,
   claimBillingEvent,
   getCampaignCreation,
   getCampaignDmState,
   getDmAccount,
   markBillingEventProcessed,
-  mayCreateCampaigns,
   setBillingCustomer,
   type CampaignCreation,
   type CampaignDmState,
+  type CampaignRefusal,
   type DmAccount,
   type SubscriptionSnapshot,
   type TrialState,
