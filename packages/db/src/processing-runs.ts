@@ -34,7 +34,7 @@ import { laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { namesChangedSql, useNewNames } from "./speakers.ts";
 import { waitingTracks } from "./tracks.ts";
-import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { advanceTranscriptionBarrier, takeOverClipsLeftBehind } from "./transcription.ts";
 import { lockWorld, requeueFailedWorldUpdate } from "./world-store.ts";
 
 function toArtifactRef(
@@ -596,7 +596,10 @@ export async function reconcilePendingJobs(): Promise<void> {
       .select({ id: processingRuns.id })
       .from(processingRuns)
       .where(eq(processingRuns.status, "transcribing"));
-    for (const run of transcribingRuns) await advanceTranscriptionBarrier(tx, run.id);
+    for (const run of transcribingRuns) {
+      const hasPublishedLines = await takeOverClipsLeftBehind(tx, run.id);
+      await advanceTranscriptionBarrier(tx, run.id, { hasPublishedLines });
+    }
   });
 }
 export async function markNotificationComplete(runId: string): Promise<void> {
