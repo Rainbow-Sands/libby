@@ -26,7 +26,7 @@ import {
 } from "./voice-connection.ts";
 import { describeDuration, watchVoiceChannel } from "./voice-channel-watch.ts";
 import { EMPTY_CHANNEL_GRACE_MS } from "./env.ts";
-import { hasMeaningfulAudio, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
+import { busyClips, hasMeaningfulAudio, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
 import {
   beginSessionShutdown,
   completeAudioSegment,
@@ -232,9 +232,6 @@ export function attachRecordingSession(
   // not finished uploading yet.
   const listening = new Map<string, ActiveActivation>();
   const activeActivations = new Set<ActiveActivation>();
-  // Segments whose clip is still being recorded, encoded or uploaded, and
-  // the uploads in progress.
-  const pendingSegments = new Set<string>();
   const uploads = new Set<Promise<unknown>>();
   const registrations = new Set<Promise<boolean>>();
 
@@ -267,7 +264,7 @@ export function attachRecordingSession(
       await Promise.allSettled([...uploads].map((upload) => upload.then(saved)));
     },
     saveLeftoverClips: async (limit) => {
-      await saveUnsavedClips(sessionId, runId, sessionDir, { skip: pendingSegments, limit });
+      await saveUnsavedClips(sessionId, runId, sessionDir, { skip: busyClips, limit });
     },
     finishShutdown: () => finishSessionShutdown(sessionId, runId),
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),
@@ -399,7 +396,7 @@ export function attachRecordingSession(
           endedAt,
         }).finally(() => {
           uploads.delete(upload);
-          pendingSegments.delete(segmentId);
+          busyClips.delete(segmentId);
         });
         uploads.add(upload);
         await upload;
@@ -411,8 +408,8 @@ export function attachRecordingSession(
     );
     listening.set(userId, activation);
     activeActivations.add(activation);
-    pendingSegments.add(segmentId);
-    void activation.completed.finally(() => pendingSegments.delete(segmentId));
+    busyClips.add(segmentId);
+    void activation.completed.finally(() => busyClips.delete(segmentId));
     void activation.listening.finally(() => {
       if (listening.get(userId) === activation) listening.delete(userId);
     });

@@ -24,6 +24,7 @@ const worker = vi.hoisted(() => ({
 }));
 const db = vi.hoisted(() => ({ getProcessingRun: vi.fn(), recordRecordingHeartbeat: vi.fn() }));
 const clipFiles = vi.hoisted(() => ({
+  busyClips: new Set<string>(),
   hasMeaningfulAudio: vi.fn(),
   saveUnsavedClips: vi.fn(),
   removeSavedClips: vi.fn(),
@@ -204,6 +205,7 @@ beforeEach(() => {
   events.length = 0;
   sent.length = 0;
   voice.connections.length = 0;
+  clipFiles.busyClips.clear();
   voice.supervisors.length = 0;
   voice.watches.length = 0;
   voice.encoders.length = 0;
@@ -544,12 +546,10 @@ describe("ending a session", () => {
 
   it("keeps a clip that is still finalizing out of the leftover-clip sweep", async () => {
     const skipped: string[][] = [];
-    clipFiles.saveUnsavedClips.mockImplementation(
-      async (_s, _r, _dir, options: { skip: Set<string> }) => {
-        skipped.push([...options.skip]);
-        return 0;
-      },
-    );
+    clipFiles.saveUnsavedClips.mockImplementation(async () => {
+      skipped.push([...clipFiles.busyClips]);
+      return 0;
+    });
     const { receiver, session } = attach();
     receiver.speak("alice", packet("words"));
     receiver.speak("bob", packet("more words"));

@@ -1,5 +1,6 @@
 import { registerCommands, startBot } from "./discord.ts";
 import { recoverSessions } from "./recovery.ts";
+import { startUnsavedClipRetries } from "./unsaved-clips.ts";
 import { startReminderScheduler } from "./reminders.ts";
 import { startJobQueue } from "@rainbot/db";
 import { getActiveSessions } from "./recording.ts";
@@ -35,4 +36,5 @@ await registerCommands();
 await recoverSessions(bot).catch((error: unknown) => {
   console.error("[recovery] session recovery failed:", error);
 });
+startUnsavedClipRetries();
 startReminderScheduler(bot);

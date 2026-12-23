@@ -18,7 +18,7 @@ const worker = vi.hoisted(() => ({
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
 
-const { removeSavedClips, saveUnsavedClips } = await import("./clip-files.ts");
+const { busyClips, removeSavedClips, saveUnsavedClips } = await import("./clip-files.ts");
 const { createSaveLimit } = await import("./save-limit.ts");
 
 let sessionDir: string;
@@ -42,6 +42,7 @@ function segment(segmentId: string, audioStatus: string, runId = "run-1") {
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  busyClips.clear();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   sessionDir = await mkdtemp(path.join(tmpdir(), "clip-files-test-"));
   await mkdir(path.join(sessionDir, "clips"));
@@ -167,12 +168,27 @@ describe("saveUnsavedClips", () => {
 
   it("leaves clips that are still being finalized alone", async () => {
     await writeClip("in-flight");
+    busyClips.add("in-flight");
     db.getAudioSegmentsForRecovery.mockResolvedValue([segment("in-flight", "recording")]);
 
-    await saveUnsavedClips("session-1", "run-1", sessionDir, { skip: new Set(["in-flight"]) });
+    await saveUnsavedClips("session-1", "run-1", sessionDir, { skip: busyClips });
 
     expect(worker.completeAudioSegment).not.toHaveBeenCalled();
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("tries every clip only once when the caller comes back later", async () => {
+    await writeClip("a");
+    await writeClip("b");
+    db.getAudioSegmentsForRecovery.mockResolvedValue([
+      segment("a", "failed"),
+      segment("b", "failed"),
+    ]);
+
+    await saveUnsavedClips("session-1", null, sessionDir, { singleAttempt: true });
+
+    const options = worker.completeAudioSegment.mock.calls.map((call) => call[4]);
+    expect(options).toEqual([{ retryDelaysMs: [] }, { retryDelaysMs: [] }]);
   });
 
   it("keeps going after a clip still fails, trying the ones after it once each", async () => {

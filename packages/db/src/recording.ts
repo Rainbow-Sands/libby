@@ -325,7 +325,11 @@ export async function markSegmentAudioFailed(
         transcriptionStatus: "failed",
         transcribedAt: new Date(),
         error: message,
-        updatedAt: new Date(),
+        // The recorder tries a failed clip again every few minutes. Failing
+        // again is not progress of its run (runActivitySql), which would hide
+        // a stuck one.
+        updatedAt: sql`case when ${sessionSegments.audioStatus} = 'failed'
+          then ${sessionSegments.updatedAt} else now() end`,
       })
       .where(
         and(

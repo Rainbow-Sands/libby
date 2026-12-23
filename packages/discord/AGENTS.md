@@ -11,6 +11,7 @@ root `AGENTS.md` for workspace-wide conventions.
 - `session.ts` — voice join, per-activation recording, workflow signalling.
 - `recording.ts` — in-memory `activeSessions` map (keyed by guildId).
 - `recovery.ts` — rejoin/resume running sessions after a restart.
+- `unsaved-clips.ts` — retries clips that missed storage while the bot runs.
 - `reminders.ts` — polls for upcoming sessions and posts reminders.
 - `ask/` — answering questions in channels: `rules.ts` (pure trigger, campaign
   choice, conversation and message-splitting rules, unit tested) and
@@ -236,7 +237,13 @@ cannot overwrite clips from the previous process.
 A clip's local file is the only copy of its audio until its segment is `ready`.
 Uploads retry with backoff for about a minute; a clip that still fails keeps
 its file, and both shutdown and recovery retry such clips
-(`clip-files.ts: saveUnsavedClips`) before closing the session. Cleanup only
+(`clip-files.ts: saveUnsavedClips`) before closing the session. After that,
+`unsaved-clips.ts` tries the clips of closed sessions once every 5 minutes while
+the bot runs. For a session that failed only because no clip had reached
+storage, it then starts the transcription itself, once, when no clip is left on
+disk (`startLateClipTranscription`); any other late clip waits for an admin's
+"Transcribe N failed clips". `busyClips` names every clip this process is recording, encoding
+or uploading, and nothing else touches those. Cleanup only
 deletes clips whose segment is `ready` or `discarded`, and keeps the session
 directory while any `recording` or `failed` clip remains. A clip that finishes after its
 session closed (stopped from `/admin/failures` while the bot was away, or an
