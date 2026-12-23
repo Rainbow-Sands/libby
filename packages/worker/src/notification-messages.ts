@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
 // "recovered" is a recap link posted after an earlier run's failure notice.
-export type SessionOutcome = "ready" | "recovered" | "failed";
+// "no-speech" is a finished session without a recap, since nobody spoke.
+export type SessionOutcome = "ready" | "recovered" | "no-speech" | "failed";
 
 export function sessionUrl(webUrl: string, campaignId: string, sessionId: string): string {
   return `${webUrl.replace(/\/$/, "")}/campaigns/${encodeURIComponent(campaignId)}/sessions/${encodeURIComponent(sessionId)}`;
@@ -17,6 +18,8 @@ export function sessionMessage(
       return `The session recap is ready: ${url}`;
     case "recovered":
       return `Libby finished the recap for ${title ? `“${title}”` : "this session"} after all: ${url}`;
+    case "no-speech":
+      return `Libby didn't find any speech in this recording, so there won't be a recap: ${url}`;
     case "failed":
       return `Libby couldn't finish transcribing or writing up this session and is looking into it.\nSession page: ${url}`;
   }

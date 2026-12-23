@@ -50,7 +50,7 @@ then they **wait**:
   are always saved at once, and a recap still to be written uses them.
 - What waits for a finished session never holds up another session that may go
   on. The world is still written in order, so a session it doesn't have yet
-  does hold up the ones after it.
+  does hold up the ones after it. The world page says which session that is.
 - If the worker can't check billing, the work waits and is checked again
   within a minute.
 - A session still waiting two hours after billing became active and its turn

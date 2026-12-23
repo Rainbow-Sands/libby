@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { SessionArtifactRef, SessionArtifactWrite } from "./artifacts.ts";
-import { db } from "./client.ts";
+import { db, type DatabaseTransaction } from "./client.ts";
 import type {
   AiWaitReason,
   NotificationStatus,
@@ -22,6 +22,7 @@ import {
   enqueueMissingRunJobs,
   enqueueMissingSpeakerDetectionJobs,
   enqueueMissingTrackSplitJobs,
+  enqueueWorldUpdate,
   startJobQueue,
   type AdvanceProcessingRunJob,
   type TranscribeSegmentJob,
@@ -29,10 +30,11 @@ import {
 import { recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { failRun } from "./run-failure.ts";
-import { laterRunNotification } from "./run-notification.ts";
+import { laterRunNotification, NOTICE_DELAY_SECONDS } from "./run-notification.ts";
 import { laterRunSessionStatus } from "./run-session-status.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
-import { namesChangedSql, useNewNames } from "./speakers.ts";
+import { namesChangedSql, sessionNamingSql } from "./speaker-naming.ts";
+import { useNewNames } from "./speakers.ts";
 import { waitingTracks } from "./tracks.ts";
 import { advanceTranscriptionBarrier, takeOverClipsLeftBehind } from "./transcription.ts";
 import { lockWorld, requeueFailedWorldUpdate } from "./world-store.ts";
@@ -72,9 +74,9 @@ export interface ProcessingRunData {
   // Set while the run is paused for the AI settings or an outage.
   waitingFor: AiWaitReason | null;
   waitingSince: Date | null;
-  // When the session's voices were last named, and whether that was after the
-  // run read the names for its transcript (useNewNames).
-  speakersConfirmedAt: Date | null;
+  // Which names the session's voices have now (speaker-naming.ts), and
+  // whether the run's transcript has others (useNewNames).
+  naming: string | null;
   namesChanged: boolean;
   startedAt: Date;
 }
@@ -101,8 +103,8 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
       )`,
       waitingFor: processingRuns.waitingFor,
       waitingSince: processingRuns.waitingSince,
-      speakersConfirmedAt: sessions.speakersConfirmedAt,
-      namesChanged: namesChangedSql,
+      naming: sessionNamingSql(sql`${processingRuns.sessionId}`),
+      namesChanged: namesChangedSql(),
       startedAt: sessions.startedAt,
     })
     .from(processingRuns)
@@ -145,7 +147,7 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
     failureNoticePosted: run.failureNoticePosted,
     waitingFor: run.waitingFor ?? null,
     waitingSince: run.waitingSince ?? null,
-    speakersConfirmedAt: run.speakersConfirmedAt,
+    naming: run.naming,
     namesChanged: run.namesChanged,
     startedAt: run.startedAt,
   };
@@ -160,8 +162,8 @@ export async function getProcessingRun(runId: string): Promise<ProcessingRunData
 export async function storeAggregatedTranscript(
   runId: string,
   artifact: SessionArtifactWrite,
-  // sessions.speakers_confirmed_at from before the names were read.
-  speakersConfirmedAt: Date | null = null,
+  // ProcessingRunData's naming, read before the names in the transcript were.
+  transcriptNaming: string | null = null,
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     const publishedTranscript = tx
@@ -203,7 +205,7 @@ export async function storeAggregatedTranscript(
       .update(processingRuns)
       .set({
         status: "summarizing",
-        speakersConfirmedAt,
+        transcriptNaming,
         updatedAt: new Date(),
       })
       .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "aggregating")))
@@ -261,7 +263,13 @@ export async function storeRunRecap(
 ): Promise<boolean> {
   const rows = await db
     .update(processingRuns)
-    .set({ recap, recapSections, status: "titling", updatedAt: new Date() })
+    .set({
+      recap,
+      recapSections,
+      recapNaming: sql`${processingRuns.transcriptNaming}`,
+      status: "titling",
+      updatedAt: new Date(),
+    })
     .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "recapping")))
     .returning({ id: processingRuns.id });
   return rows.length > 0;
@@ -276,109 +284,193 @@ export async function storeRunTitle(runId: string, title: string): Promise<boole
   return rows.length > 0;
 }
 
-// False when the run is not at its end, or when voices were named since its
+// False when the run is not at its end, or when voices were renamed since its
 // transcript was made: then it is back at aggregating, and its job goes on.
 export async function completeProcessingRun(runId: string): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const [run] = await tx
-      .select({
-        sessionId: processingRuns.sessionId,
-        status: processingRuns.status,
-        recap: processingRuns.recap,
-        recapSections: processingRuns.recapSections,
-        title: processingRuns.title,
-        // The campaign of the session's world update while it is failed, or
-        // pending and so could still fail before this run commits.
-        worldCampaignId: worldUpdates.campaignId,
-      })
-      .from(processingRuns)
-      .leftJoin(
-        worldUpdates,
-        and(
-          eq(worldUpdates.sessionId, processingRuns.sessionId),
-          inArray(worldUpdates.status, ["failed", "pending"]),
-        ),
-      )
-      .where(eq(processingRuns.id, runId))
-      .for("update", { of: processingRuns });
+    const run = await lockRunToPublish(tx, runId);
     if (!run || !["aggregating", "summarizing", "titling"].includes(run.status)) return false;
-
     if (await useNewNames(runId, tx)) return false;
-
-    // A session whose world update failed gets it back once this run has
-    // published, read from the new ledger and recap. The world lock comes
-    // before the session row, as in hand edits, so the two cannot deadlock.
-    if (run.worldCampaignId) await lockWorld(tx, run.worldCampaignId);
-
-    const generatedArtifacts = await tx
-      .select({ kind: sessionArtifacts.kind })
-      .from(sessionArtifacts)
-      .where(
-        and(
-          eq(sessionArtifacts.generatedByRunId, runId),
-          eq(sessionArtifacts.sessionId, run.sessionId),
-        ),
-      );
-
-    const updated = await tx
-      .update(sessions)
-      .set({
-        recap: run.recap,
-        recapSections: run.recapSections,
-        title: run.title,
-        status: "done",
-        activeRunId: null,
-      })
-      .where(and(eq(sessions.id, run.sessionId), eq(sessions.activeRunId, runId)))
-      .returning({ id: sessions.id });
-    if (!updated[0]) return false;
-
-    if (generatedArtifacts.length > 0) {
-      await tx
-        .update(sessionArtifacts)
-        .set({ isCurrent: false })
-        .where(
-          and(
-            eq(sessionArtifacts.sessionId, run.sessionId),
-            inArray(
-              sessionArtifacts.kind,
-              generatedArtifacts.map(({ kind }) => kind),
-            ),
-          ),
-        );
-      await tx
-        .update(sessionArtifacts)
-        .set({ isCurrent: true })
-        .where(
-          and(
-            eq(sessionArtifacts.generatedByRunId, runId),
-            eq(sessionArtifacts.sessionId, run.sessionId),
-          ),
-        );
-    }
-
-    await tx
-      .update(processingRuns)
-      .set({
-        status: "done",
-        error: null,
-        updatedAt: new Date(),
-        finishedAt: new Date(),
-      })
-      .where(eq(processingRuns.id, runId));
-    // Only when this run wrote a new ledger (a re-transcription that found
-    // no speech keeps the old one), and only while no later session has been
-    // applied, as an admin's retry; otherwise it stays failed and listed.
-    if (run.worldCampaignId && generatedArtifacts.some(({ kind }) => kind === "session_ledger")) {
-      await requeueFailedWorldUpdate(tx, run.sessionId, run.worldCampaignId);
-    }
-    return true;
+    // A run that never reached titling found nobody speaking, so it has no
+    // recap; one it wrote before going back for names is out of date.
+    const silent = run.status !== "titling";
+    return publishRun(tx, silent ? { ...run, recap: null, recapSections: null, title: null } : run);
   });
 }
 
-export async function failProcessingRun(runId: string, message: string): Promise<void> {
+type RunToPublish = NonNullable<Awaited<ReturnType<typeof lockRunToPublish>>>;
+
+async function lockRunToPublish(tx: DatabaseTransaction, runId: string) {
+  const [run] = await tx
+    .select({
+      id: processingRuns.id,
+      sessionId: processingRuns.sessionId,
+      status: processingRuns.status,
+      recap: processingRuns.recap,
+      recapSections: processingRuns.recapSections,
+      title: processingRuns.title,
+      notificationStatus: processingRuns.notificationStatus,
+      // The campaign of the session's world update while it is failed, or
+      // pending and so could still fail before this run commits.
+      worldCampaignId: worldUpdates.campaignId,
+    })
+    .from(processingRuns)
+    .leftJoin(
+      worldUpdates,
+      and(
+        eq(worldUpdates.sessionId, processingRuns.sessionId),
+        inArray(worldUpdates.status, ["failed", "pending"]),
+      ),
+    )
+    .where(eq(processingRuns.id, runId))
+    .for("update", { of: processingRuns });
+  return run;
+}
+
+// Makes a run's results the session's. `failure` is set when the run could
+// not write its recap again (publishWrittenRecap), and stays on it.
+async function publishRun(
+  tx: DatabaseTransaction,
+  run: RunToPublish,
+  failure?: string,
+): Promise<boolean> {
+  // A session whose world update failed gets it back once this run has
+  // published, read from the new ledger and recap. The world lock comes
+  // before the session row, as in hand edits, so the two cannot deadlock.
+  if (run.worldCampaignId) await lockWorld(tx, run.worldCampaignId);
+
+  const generatedArtifacts = await tx
+    .select({ kind: sessionArtifacts.kind })
+    .from(sessionArtifacts)
+    .where(
+      and(
+        eq(sessionArtifacts.generatedByRunId, run.id),
+        eq(sessionArtifacts.sessionId, run.sessionId),
+      ),
+    );
+
+  const updated = await tx
+    .update(sessions)
+    .set({
+      recap: run.recap,
+      recapSections: run.recapSections,
+      // A run that went back before it chose a title keeps the session's.
+      title: failure !== undefined && run.title === null ? sql`${sessions.title}` : run.title,
+      status: "done",
+      activeRunId: null,
+    })
+    .where(and(eq(sessions.id, run.sessionId), eq(sessions.activeRunId, run.id)))
+    .returning({ id: sessions.id });
+  if (!updated[0]) return false;
+
+  if (generatedArtifacts.length > 0) {
+    await tx
+      .update(sessionArtifacts)
+      .set({ isCurrent: false })
+      .where(
+        and(
+          eq(sessionArtifacts.sessionId, run.sessionId),
+          inArray(
+            sessionArtifacts.kind,
+            generatedArtifacts.map(({ kind }) => kind),
+          ),
+        ),
+      );
+    await tx
+      .update(sessionArtifacts)
+      .set({ isCurrent: true })
+      .where(
+        and(
+          eq(sessionArtifacts.generatedByRunId, run.id),
+          eq(sessionArtifacts.sessionId, run.sessionId),
+        ),
+      );
+  }
+
+  await tx
+    .update(processingRuns)
+    .set({
+      status: "done",
+      error: failure ?? null,
+      ...(failure === undefined
+        ? {}
+        : {
+            failedStep: run.status,
+            waitingFor: null,
+            waitingSince: null,
+            waitingReasonSince: null,
+            billingWaitingSince: null,
+          }),
+      updatedAt: new Date(),
+      finishedAt: new Date(),
+    })
+    .where(eq(processingRuns.id, run.id));
+  // Only when this run wrote a new ledger (a re-transcription that found
+  // no speech keeps the old one), and only while no later session has been
+  // applied, as an admin's retry; otherwise it stays failed and listed.
+  if (run.worldCampaignId && generatedArtifacts.some(({ kind }) => kind === "session_ledger")) {
+    await requeueFailedWorldUpdate(tx, run.sessionId, run.worldCampaignId);
+  }
+  return true;
+}
+
+// What became of a run that failed for good: "failed", "published" (it had
+// gone back for new names, so the recap it wrote before was published), or
+// null when it had already finished.
+export type FailedRunOutcome = "failed" | "published" | null;
+
+export async function failProcessingRun(runId: string, message: string): Promise<FailedRunOutcome> {
   await startJobQueue();
-  await db.transaction((tx) => failRun(tx, runId, message));
+  return db.transaction(async (tx) => {
+    if (await publishWrittenRecap(tx, runId, message)) return "published";
+    return (await failRun(tx, runId, message)) ? "failed" : null;
+  });
+}
+
+// A run that went back for new names already has a recap, with the names from
+// before. When a step it repeats fails for good, that recap is published
+// rather than lost. The run keeps its error and the step that failed, and its
+// recap_naming says the recap lacks the new names, so the session page says
+// so and the failures page lists it (speaker-naming.ts). The world and the
+// recap link then go on as after any run that finished.
+async function publishWrittenRecap(
+  tx: DatabaseTransaction,
+  runId: string,
+  message: string,
+): Promise<boolean> {
+  const [written] = await tx
+    .select({
+      status: processingRuns.status,
+      recap: processingRuns.recap,
+      title: processingRuns.title,
+    })
+    .from(processingRuns)
+    .where(eq(processingRuns.id, runId))
+    .for("update");
+  if (!written?.recap) return false;
+  // Only going back leaves a recap on a run before titling, or a title on one
+  // still choosing it. (One that has just chosen its title is finished too.)
+  const wentBack =
+    ["aggregating", "summarizing", "recapping"].includes(written.status) ||
+    (written.status === "titling" && written.title !== null);
+  if (!wentBack) return false;
+  const run = await lockRunToPublish(tx, runId);
+  if (!run || !(await publishRun(tx, run, message))) return false;
+
+  const [session] = await tx
+    .select({ campaignId: sessions.campaignId })
+    .from(sessions)
+    .where(eq(sessions.id, run.sessionId));
+  if (session) await enqueueWorldUpdate({ campaignId: session.campaignId }, 0, tx);
+  if (run.notificationStatus === "pending") {
+    await enqueueJob(
+      tx,
+      JOB_QUEUES.advanceProcessingRun,
+      { runId, notice: "ready" },
+      recapLinkJobId(runId),
+    );
+  }
+  return true;
 }
 
 // Keeps the latest retryable error on a run that is still going, so a run that
@@ -420,13 +512,20 @@ export async function waitProcessingRun(
 
 // Queues the job that posts a finished run's recap link to the /start
 // channel. It has its own retries, so an outage that used up most of a run's
-// attempts does not leave the link a few short ones.
+// attempts does not leave the link a few short ones. A recording in which
+// nobody spoke has no recap; its notice waits for the bot to say so itself
+// (settleNoSpeechNotice).
 export async function enqueueRecapLinkNotice(runId: string): Promise<void> {
   const boss = await startJobQueue();
+  const [run] = await db
+    .select({ kind: processingRuns.kind, recap: processingRuns.recap })
+    .from(processingRuns)
+    .where(eq(processingRuns.id, runId));
+  const noSpeech = run?.kind === "recording" && !run.recap;
   await boss.send(
     JOB_QUEUES.advanceProcessingRun,
     { runId, notice: "ready" },
-    { id: recapLinkJobId(runId) },
+    { id: recapLinkJobId(runId), ...(noSpeech ? { startAfter: NOTICE_DELAY_SECONDS } : {}) },
   );
 }
 
@@ -437,7 +536,7 @@ export async function enqueueRecapLinkNotice(runId: string): Promise<void> {
 export async function exhaustProcessingRun(
   job: AdvanceProcessingRunJob,
   message: string,
-): Promise<void> {
+): Promise<FailedRunOutcome> {
   const [run] = await db
     .select({
       status: processingRuns.status,
@@ -447,15 +546,15 @@ export async function exhaustProcessingRun(
     .from(processingRuns)
     .where(eq(processingRuns.id, job.runId));
   if (run?.status === "done") {
-    if (run.notificationStatus !== "pending") return;
+    if (run.notificationStatus !== "pending") return null;
     if (job.notice === "ready") {
       await markNotificationFailed(job.runId, "Posting the recap link exhausted its retry limit");
     } else {
       await enqueueRecapLinkNotice(job.runId);
     }
-    return;
+    return null;
   }
-  await failProcessingRun(job.runId, run?.error ? `${message}: ${run.error}` : message);
+  return failProcessingRun(job.runId, run?.error ? `${message}: ${run.error}` : message);
 }
 
 export async function startInferenceRegeneration(sessionId: string): Promise<string> {
@@ -463,17 +562,23 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
   const runId = randomUUID();
   await db.transaction(async (tx) => {
     const [session] = await tx
-      .select({
-        activeRunId: sessions.activeRunId,
-        speakersConfirmedAt: sessions.speakersConfirmedAt,
-      })
+      .select({ activeRunId: sessions.activeRunId })
       .from(sessions)
       .where(eq(sessions.id, sessionId))
       .for("update");
     if (!session) throw new Error(`Session ${sessionId} was not found`);
     if (session.activeRunId) throw new Error(`Session ${sessionId} is already being processed`);
     const [transcriptArtifact] = await tx
-      .select({ id: sessionArtifacts.id })
+      .select({
+        id: sessionArtifacts.id,
+        // The names in it, from the run that made it. When the session's have
+        // changed since (a rewrite for them failed), this run goes back for
+        // them (useNewNames).
+        naming: sql<string | null>`(
+          select "maker"."transcript_naming" from "processing_runs" "maker"
+          where "maker"."id" = "session_artifacts"."generated_by_run_id"
+        )`,
+      })
       .from(sessionArtifacts)
       .where(
         and(
@@ -491,8 +596,8 @@ export async function startInferenceRegeneration(sessionId: string): Promise<str
       kind: "inference",
       status: "summarizing",
       sourceTranscriptArtifactId: transcriptArtifact.id,
-      speakersConfirmedAt: session.speakersConfirmedAt,
-      ...laterRunNotification(sessionId),
+      transcriptNaming: transcriptArtifact.naming,
+      ...(await laterRunNotification(tx, sessionId)),
     });
     await tx
       .update(sessions)

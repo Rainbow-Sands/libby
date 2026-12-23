@@ -11,6 +11,8 @@ vi.mock("./env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 const { closeRecordingNotice, parseStopButtonId, recordingNotice, stopButtonId } =
   await import("./recording-notice.ts");
 
+const RECAP = "The recap will be posted here when it's ready.";
+
 const started = recordingNotice({
   campaignId: "campaign-1",
   campaignName: "The Sunken Library",
@@ -57,7 +59,9 @@ describe("closeRecordingNotice", () => {
   it("disables the button and says how long it recorded", async () => {
     const { client, channel, message } = fakeClient();
 
-    await closeRecordingNotice(client, "run-1", (3 * 60 + 2) * 60_000);
+    await expect(
+      closeRecordingNotice(client, "run-1", RECAP, { durationMs: (3 * 60 + 2) * 60_000 }),
+    ).resolves.toBe(true);
 
     expect(channel.messages.fetch).toHaveBeenCalledWith("notice-1");
     expect(message.edit).toHaveBeenCalledWith({
@@ -98,20 +102,10 @@ describe("closeRecordingNotice", () => {
     [false, "Session page"],
     [true, "Transcript"],
   ])("with billing inactive and transcribed %s, links to its %s", async (transcribed, label) => {
-    db.getStoppedSessionWait.mockResolvedValue({
-      campaignId: "campaign-1",
-      waits: true,
-      transcribed,
-    });
     const { client, message } = fakeClient();
-    await closeRecordingNotice(client, "run-1", 60_000);
+    await closeRecordingNotice(client, "run-1", RECAP, { noTranscript: !transcribed });
     expect(message.edit).toHaveBeenCalledWith(
       expect.objectContaining({
-        embeds: [
-          expect.objectContaining({
-            description: expect.stringContaining("once this campaign has an active subscription"),
-          }),
-        ],
         components: [
           expect.objectContaining({
             components: [expect.anything(), expect.objectContaining({ label })],
@@ -124,7 +118,7 @@ describe("closeRecordingNotice", () => {
   it("closes a live notice after a crash without guessing the length", async () => {
     const { client, message } = fakeClient();
 
-    await closeRecordingNotice(client, "run-1");
+    await closeRecordingNotice(client, "run-1", RECAP);
 
     expect(message.edit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -133,21 +127,79 @@ describe("closeRecordingNotice", () => {
     );
   });
 
-  it("keeps a notice that already says how long it recorded", async () => {
+  it("keeps the length a stopped notice already names, and updates the rest", async () => {
+    const { client, message } = fakeClient();
+    message.embeds = [
+      {
+        toJSON: () => ({
+          ...started.embeds[0]!,
+          title: "Recording stopped after 3h 02m",
+          description: "Libby is saving the audio.",
+        }),
+      },
+    ];
+
+    await closeRecordingNotice(client, "run-1", RECAP);
+
+    expect(message.edit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        embeds: [
+          expect.objectContaining({ title: "Recording stopped after 3h 02m", description: RECAP }),
+        ],
+      }),
+    );
+  });
+
+  it("says nothing more when what became of the recording isn't known", async () => {
+    const { client, message } = fakeClient();
+
+    await closeRecordingNotice(client, "run-1", null, { durationMs: 60_000 });
+
+    const [[edited]] = message.edit.mock.calls as unknown as [[{ embeds: object[] }]];
+    expect(edited.embeds[0]).not.toHaveProperty("description");
+  });
+
+  it("leaves a notice alone that says something else than expected", async () => {
     const { client, message } = fakeClient([
       { components: [{ customId: stopButtonId("1766088000000"), disabled: true }] },
     ]);
 
-    await closeRecordingNotice(client, "run-1");
+    await expect(
+      closeRecordingNotice(client, "run-1", RECAP, {
+        onlyIfSaying: ["Libby is saving the audio."],
+      }),
+    ).resolves.toBe(false);
 
     expect(message.edit).not.toHaveBeenCalled();
+  });
+
+  it("closes a notice a restart left live, whatever it says", async () => {
+    const { client, message } = fakeClient();
+
+    await expect(
+      closeRecordingNotice(client, "run-1", RECAP, {
+        onlyIfSaying: ["Libby is saving the audio."],
+      }),
+    ).resolves.toBe(true);
+
+    expect(message.edit).toHaveBeenCalledOnce();
+  });
+
+  it("keeps linking to the session page while it isn't told of a transcript", async () => {
+    const { client, message } = fakeClient([
+      { components: [{ label: "Session page", url: "https://libby.example/x" } as never] },
+    ]);
+
+    await closeRecordingNotice(client, "run-1", "Libby is saving the audio.");
+
+    expect(JSON.stringify(message.edit.mock.calls)).toContain('"label":"Session page"');
   });
 
   it("does nothing for a session without a notice", async () => {
     db.getRecordingNotice.mockResolvedValue(null);
     const { client } = fakeClient();
 
-    await closeRecordingNotice(client, "run-1", 1000);
+    await expect(closeRecordingNotice(client, "run-1", RECAP)).resolves.toBe(false);
 
     expect(client.channels.fetch).not.toHaveBeenCalled();
   });
@@ -157,6 +209,6 @@ describe("closeRecordingNotice", () => {
     const { client, message } = fakeClient();
     message.edit.mockRejectedValue(new Error("Missing Access"));
 
-    await expect(closeRecordingNotice(client, "run-1", 1000)).resolves.toBeUndefined();
+    await expect(closeRecordingNotice(client, "run-1", RECAP)).resolves.toBe(false);
   });
 });

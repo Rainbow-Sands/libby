@@ -242,6 +242,7 @@ export {
   getClosedSessionDirs,
   getSegmentAudioStatuses,
   getRecoverableSessionsForGuild,
+  getRecentlyStoppedRecordings,
   getRecordingNotice,
   setRecordingNoticeMessage,
   hasOpenRecordingForGuild,
@@ -281,6 +282,8 @@ export {
   listTranscribedSegments,
   startFailedTranscriptionRetry,
   startLateClipTranscription,
+  failRunWithoutSpeech,
+  waitsForMissingClips,
   startTranscriptRegeneration,
   waitSegmentTranscription,
   type SegmentForTranscription,
@@ -321,6 +324,7 @@ export {
 export {
   completeProcessingRun,
   failProcessingRun,
+  type FailedRunOutcome,
   getProcessingRun,
   markNotificationComplete,
   markNotificationFailed,
@@ -627,7 +631,6 @@ export {
   getSpeakerDetectionTarget,
   isSpeakerSample,
   saveSpeakerAssignments,
-  startSpeakerReaggregation,
   useNewNames,
   type CreateRoomRecordingInput,
   type DetectedClip,
@@ -670,3 +673,4 @@ export {
   type SpeakerAssignment,
 } from "./speaker-turns.ts";
 export { isDatabaseUnreachable } from "./connection-errors.ts";
+export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";

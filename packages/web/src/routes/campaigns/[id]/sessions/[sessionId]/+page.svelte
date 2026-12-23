@@ -5,6 +5,7 @@
   import { discordLoginHref } from "$lib/login";
   import {
     failedRegenerationNote,
+    RECAP_NAMES_BEHIND_NOTE,
     isBillingWait,
     recapEmptyText,
     regenerationBanner,
@@ -661,6 +662,8 @@
         <strong>Not regenerated.</strong>
         {failedRegenerationNote(data.failedRegeneration.kind)}
       </p>
+    {:else if data.session.recapNamesBehind && sessionStatus === "done"}
+      <p class="partial" role="status">{RECAP_NAMES_BEHIND_NOTE}</p>
     {/if}
 
     {#if !regeneration && (progress.phase === "on_hold" || progress.holdNotice)}

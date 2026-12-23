@@ -5,6 +5,7 @@ import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
   completeProcessingRun,
+  enqueueRecapLinkNotice,
   exhaustProcessingRun,
   failProcessingRun,
   getProcessingRun,
@@ -19,6 +20,7 @@ import {
   storeRunTitle,
   waitProcessingRun,
 } from "./processing-runs.ts";
+import { settleNoSpeechNotice } from "./run-failure.ts";
 import { failureNoticeJobId, recapLinkJobId, waitingRunJobId } from "./processing-state.ts";
 import {
   clearProcessingRunWait,
@@ -84,6 +86,13 @@ const recapSections = {
 } as unknown as SessionRecap;
 
 // A closed session whose only clip is transcribed, so its run is aggregating.
+async function startsLater(runId: string): Promise<boolean | undefined> {
+  const [job] = await db.execute<{ later: boolean }>(sql`
+    select start_after > now() + interval '30 seconds' as later
+    from pgboss.job where id = ${recapLinkJobId(runId)}`);
+  return job?.later;
+}
+
 async function aggregatingSession(
   options: { notificationChannelId?: string } = {},
 ): Promise<RecordingFixture> {
@@ -1079,8 +1088,8 @@ describe("races", () => {
       const recording = await aggregatingSession();
       await storeAggregatedTranscript(recording.runId, artifactWrite(`t-${attempt}`));
       await storeRunLedger(recording.runId, artifactWrite(`l-${attempt}`));
+      // With no title: a run that has one publishes its recap when it fails.
       await storeRunRecap(recording.runId, "recap", recapSections);
-      await storeRunTitle(recording.runId, "title");
 
       const [completed] = await Promise.all([
         completeProcessingRun(recording.runId),
@@ -1205,17 +1214,35 @@ describe("telling the /start channel about a later run", () => {
     });
   });
 
-  it("keeps a regeneration quiet while the failure notice is still queued", async () => {
+  it("lets a regeneration speak instead of a failure notice still queued", async () => {
     const recording = await aggregatingSession({ notificationChannelId: "notify-1" });
     await storeAggregatedTranscript(recording.runId, artifactWrite("first-transcript"));
     await failProcessingRun(recording.runId, "The ledger model timed out");
 
     const runId = await startInferenceRegeneration(recording.sessionId);
 
+    expect((await run(recording.runId)).notificationStatus).toBeNull();
     expect(await run(runId)).toMatchObject({
-      notificationChannelId: null,
-      notificationStatus: null,
+      notificationChannelId: "notify-1",
+      notificationStatus: "pending",
     });
+  });
+
+  it("gives the bot time to say that nobody spoke, and then says nothing more", async () => {
+    const other = await aggregatingSession({ notificationChannelId: "notify-2" });
+    await finishRun(other.runId, "other");
+    const silent = await aggregatingSession({ notificationChannelId: "notify-1" });
+    await storeAggregatedTranscript(silent.runId, artifactWrite("empty-transcript"));
+    expect(await completeProcessingRun(silent.runId)).toBe(true);
+    await enqueueRecapLinkNotice(other.runId);
+    await enqueueRecapLinkNotice(silent.runId);
+    expect(await startsLater(silent.runId)).toBe(true);
+    expect(await startsLater(other.runId)).toBe(false);
+
+    await settleNoSpeechNotice(silent.sessionId);
+
+    expect((await run(silent.runId)).notificationStatus).toBe("completed");
+    expect((await run(other.runId)).notificationStatus).toBe("pending");
   });
 
   it("keeps a done session's regeneration quiet even when its recap link was refused", async () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { utcClockTimestamp } from "./clock.ts";
 import { db, TimeLimitedDb } from "./client.ts";
 import {
@@ -120,6 +120,29 @@ export async function setRecordingNoticeMessage(runId: string, messageId: string
     .update(processingRuns)
     .set({ recordingNoticeMessageId: messageId, updatedAt: new Date() })
     .where(eq(processingRuns.id, runId));
+}
+
+// Recordings that stopped within the last day and have a notice, for a bot
+// that restarted before it could say in the notice what became of them.
+export async function getRecentlyStoppedRecordings(): Promise<
+  { runId: string; sessionId: string; sessionDir: string }[]
+> {
+  return db
+    .select({
+      runId: processingRuns.id,
+      sessionId: sessions.id,
+      sessionDir: sessions.sessionDir,
+    })
+    .from(processingRuns)
+    .innerJoin(sessions, eq(processingRuns.sessionId, sessions.id))
+    .where(
+      and(
+        eq(processingRuns.kind, "recording"),
+        isNotNull(processingRuns.recordingNoticeMessageId),
+        sql`${processingRuns.updatedAt} > now() - interval '1 day'`,
+        notInArray(sessions.status, [...RECOVERABLE_SESSION_STATUSES]),
+      ),
+    );
 }
 
 export async function getRecordingNotice(runId: string): Promise<RecordingNotice | null> {
@@ -654,12 +677,16 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
 }
 
 // Every clip's audio status, so the recorder can tell which local clip files
-// are safe to delete.
+// are safe to delete, and the reason a clip was discarded or failed.
 export async function getSegmentAudioStatuses(
   sessionId: string,
-): Promise<{ segmentId: string; audioStatus: AudioStatus }[]> {
+): Promise<{ segmentId: string; audioStatus: AudioStatus; error: string | null }[]> {
   return db
-    .select({ segmentId: sessionSegments.segmentId, audioStatus: sessionSegments.audioStatus })
+    .select({
+      segmentId: sessionSegments.segmentId,
+      audioStatus: sessionSegments.audioStatus,
+      error: sessionSegments.error,
+    })
     .from(sessionSegments)
     .where(eq(sessionSegments.sessionId, sessionId));
 }

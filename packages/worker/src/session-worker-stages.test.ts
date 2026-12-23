@@ -158,7 +158,7 @@ function baseRun(overrides: Partial<ProcessingRunData> = {}): ProcessingRunData 
     failureNoticePosted: false,
     waitingFor: null,
     waitingSince: null,
-    speakersConfirmedAt: null,
+    naming: null,
     namesChanged: false,
     startedAt: new Date(0),
     ...overrides,
@@ -602,6 +602,7 @@ describe("processRun stage loop", () => {
     it("posts the recap link once from the run's link job", async () => {
       state.run = baseRun({
         status: "done",
+        recap: "They found the vault.",
         notificationChannelId: "channel-1",
         notificationStatus: "pending",
       });
@@ -616,10 +617,30 @@ describe("processRun stage loop", () => {
       expect(db.enqueueRecapLinkNotice).not.toHaveBeenCalled();
     });
 
+    it.each([false, true])(
+      "says nobody spoke when there is no recap, with a failure notice before it: %s",
+      async (failureNoticePosted) => {
+        state.run = baseRun({
+          status: "done",
+          notificationChannelId: "channel-1",
+          notificationStatus: "pending",
+          failureNoticePosted,
+        });
+
+        await processRun("job-1", { runId: "run-1", notice: "ready" });
+
+        expect(notify.postSessionLink).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ sessionId: "session-1" }),
+          "no-speech",
+        );
+      },
+    );
+
     it("says Libby finished after all when an earlier run posted a failure notice", async () => {
       state.run = baseRun({
         kind: "retranscription",
         status: "done",
+        recap: "They found the vault.",
         title: "The Sunken Vault",
         notificationChannelId: "channel-1",
         notificationStatus: "pending",
@@ -642,6 +663,7 @@ describe("processRun stage loop", () => {
     it("records why Discord refused the recap link", async () => {
       state.run = baseRun({
         status: "done",
+        recap: "They found the vault.",
         notificationChannelId: "channel-1",
         notificationStatus: "pending",
       });
@@ -1238,10 +1260,10 @@ describe("work waiting for billing", () => {
 
   it("puts the transcript together again, before asking billing, when names changed", async () => {
     db.useNewNames.mockResolvedValue(true);
-    const named = new Date("2026-12-20T10:00:00Z");
+    const named = "the new names";
     db.getProcessingRun
       .mockResolvedValueOnce(baseRun({ status: "summarizing", namesChanged: true }))
-      .mockResolvedValueOnce(baseRun({ status: "aggregating", speakersConfirmedAt: named }))
+      .mockResolvedValueOnce(baseRun({ status: "aggregating", naming: named }))
       .mockResolvedValue(baseRun({ status: "summarizing" }));
     db.claimInference.mockResolvedValue(false);
     await processRun("job-1", { runId: "run-1" });

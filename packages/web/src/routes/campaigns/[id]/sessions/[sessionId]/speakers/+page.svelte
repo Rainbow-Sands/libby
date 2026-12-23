@@ -112,7 +112,9 @@
       Libby heard {data.speakers.length}
       {data.speakers.length === 1 ? "voice" : "voices"}. Play a sample and pick who it is. {data.confirmed
         ? data.waits
-          ? "If you change a name, Libby will write the transcript and recap again once a subscription is active for this campaign."
+          ? data.status === "done"
+            ? "If you change a name, Libby will write the transcript and recap again once a subscription is active for this campaign."
+            : "If you change a name, Libby will use it when she writes the recap, once a subscription is active for this campaign."
           : "Changing a name writes the transcript and recap again."
         : data.waits
           ? "Confirm the names now, and Libby will write the recap once a subscription is active for this campaign."

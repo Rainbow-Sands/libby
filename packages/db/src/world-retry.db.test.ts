@@ -340,6 +340,8 @@ describe("getWorldProgress", () => {
       },
       failed: [],
       unfinishedSessionId: null,
+      unfinishedWaitsForBilling: false,
+      billingHold: null,
     });
   });
 
@@ -368,6 +370,8 @@ describe("getWorldProgress", () => {
       },
       failed: [{ sessionId: "s2", retry: "available" }],
       unfinishedSessionId: null,
+      unfinishedWaitsForBilling: false,
+      billingHold: null,
     });
   });
 
@@ -385,6 +389,8 @@ describe("getWorldProgress", () => {
       writing: null,
       failed: [],
       unfinishedSessionId: "s4",
+      unfinishedWaitsForBilling: false,
+      billingHold: null,
     });
   });
 
@@ -402,11 +408,13 @@ describe("getWorldProgress", () => {
         sessionId: "s2",
         waitingFor: null,
         stalled: false,
-        blockedBy: { sessionId: "s4", reason: "active-run" },
+        blockedBy: { sessionId: "s4", reason: "active-run", waitsForBilling: false },
         stopped: null,
       },
       failed: [],
       unfinishedSessionId: "s4",
+      unfinishedWaitsForBilling: false,
+      billingHold: null,
     });
   });
 
@@ -429,7 +437,7 @@ describe("getWorldProgress", () => {
       sessionId: "s2",
       waitingFor: null,
       stalled: false,
-      blockedBy: { sessionId: "s2", reason: "needs-recap" },
+      blockedBy: { sessionId: "s2", reason: "needs-recap", waitsForBilling: false },
       stopped: null,
     });
   });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applySubscriptionSnapshot, getDmAccount, setBillingCustomer } from "./billing.ts";
 import {
@@ -23,7 +23,13 @@ import {
 } from "./processing-runs.ts";
 import { getSessionDetail } from "./queries.ts";
 import { deleteSession, getSessionDeletionPlan } from "./session-deletion.ts";
-import { beginClosingSession, finishClosingSession, markSegmentReady } from "./recording.ts";
+import {
+  beginClosingSession,
+  finishClosingSession,
+  markSegmentAudioFailed,
+  markSegmentReady,
+  registerRecordingSegment,
+} from "./recording.ts";
 import {
   campaignBillingWaits,
   campaignMembers,
@@ -46,6 +52,7 @@ import {
 } from "./index.ts";
 import {
   artifactWrite,
+  clipRef,
   jobs,
   recordClip,
   run,
@@ -518,6 +525,19 @@ describe("a session Libby has finished", () => {
 });
 
 describe("getStoppedSessionWait", () => {
+  it("counts a session that failed for want of its clips, but no other failure", async () => {
+    const { sessionId, runId } = await recording();
+    await registerRecordingSegment(sessionId, runId, clipRef("late"));
+    await markSegmentAudioFailed(sessionId, runId, "late", "S3 down");
+    await beginClosingSession(sessionId, runId);
+    await finishClosingSession(sessionId, runId);
+    expect((await session(sessionId)).status).toBe("failed");
+    expect((await getStoppedSessionWait(sessionId))?.waits).toBe(true);
+
+    await db.update(processingRuns).set({ error: "The recap model is missing" });
+    expect((await getStoppedSessionWait(sessionId))?.waits).toBe(false);
+  });
+
   it("says whether any of a waiting session is transcribed", async () => {
     const made = await recording();
     await subscribe();
@@ -563,6 +583,9 @@ async function parkRewrite(sessionId: string): Promise<string> {
   await parkRun(runId, "summarizing");
   return runId;
 }
+
+const ledgerOf = (sessionId: string) =>
+  and(eq(sessionArtifacts.sessionId, sessionId), eq(sessionArtifacts.kind, "session_ledger"));
 
 describe("a finished session's parked rewrite", () => {
   // A is finished on the trial, and with it, its rewrite waits for good; B is
@@ -620,6 +643,109 @@ describe("a finished session's parked rewrite", () => {
     expect(await releaseBillingWaits()).toBe(0);
     expect((await getSessionDetail(a))?.waitingFor).toBe("billing");
     expect(await listStuckWorldUpdates()).toEqual([]);
+  });
+
+  it("is named as what the first pages wait for, until its turn comes", async () => {
+    const { campaignId, a, b } = await twoFinished();
+    await db.delete(sessionArtifacts).where(ledgerOf(a));
+    await parkRewrite(a);
+    // A's own rewrite holds it up, and B behind it.
+    const progress = await getWorldProgress(campaignId);
+    expect(progress.writing).toMatchObject({
+      sessionId: a,
+      blockedBy: { sessionId: a, reason: "active-run", waitsForBilling: true },
+    });
+    expect(progress.billingHold).toEqual({ sessionId: a, laterSessions: true });
+
+    // Never finished, nor let through, it holds up B, the first session that is.
+    await db
+      .update(sessions)
+      .set({ status: "summarizing", billingBasis: null })
+      .where(eq(sessions.id, a));
+    process.env.DM_TRIAL_SESSIONS = "1";
+    const first = await getWorldProgress(campaignId);
+    expect(first.writing).toMatchObject({
+      sessionId: b,
+      blockedBy: { sessionId: a, waitsForBilling: true },
+    });
+    expect(first).toMatchObject({
+      unfinishedSessionId: a,
+      unfinishedWaitsForBilling: true,
+      billingHold: { sessionId: a, laterSessions: true },
+    });
+
+    process.env.DM_TRIAL_SESSIONS = "9";
+    expect(await getWorldProgress(campaignId)).toMatchObject({
+      writing: { blockedBy: { sessionId: a, waitsForBilling: false } },
+      unfinishedWaitsForBilling: false,
+      billingHold: null,
+    });
+  });
+
+  it("is told apart from a recap backfill that waits, and a world update that does", async () => {
+    const { campaignId, a, b } = await twoFinished();
+    await db.update(sessions).set({ recapSections: null }).where(eq(sessions.id, a));
+    await db.delete(sessionArtifacts).where(ledgerOf(a));
+    expect((await getWorldProgress(campaignId)).writing?.blockedBy).toEqual({
+      sessionId: a,
+      reason: "needs-recap",
+      waitsForBilling: false,
+    });
+    await parkCampaignWork(campaignId, "backfill", a);
+    expect(await getWorldProgress(campaignId)).toMatchObject({
+      writing: { blockedBy: { sessionId: a, reason: "needs-recap", waitsForBilling: true } },
+      billingHold: { sessionId: a, laterSessions: true },
+    });
+
+    await settle(campaignId, a, "done");
+    expect((await getWorldProgress(campaignId)).billingHold).toBeNull();
+    process.env.DM_TRIAL_SESSIONS = "0";
+    await db.update(sessions).set({ billingBasis: "access" }).where(eq(sessions.id, b));
+    await parkCampaignWork(campaignId, "world", b);
+    expect((await getWorldProgress(campaignId)).billingHold).toEqual({
+      sessionId: b,
+      laterSessions: false,
+    });
+    await subscribe();
+    expect((await getWorldProgress(campaignId)).billingHold).toBeNull();
+  });
+
+  it("isn't named while the world has gone on without what it writes", async () => {
+    const { campaignId, a, b } = await twoFinished();
+    await settle(campaignId, a, "done");
+    await settle(campaignId, b, "done");
+    await parkRewrite(b);
+    expect((await getWorldProgress(campaignId)).billingHold).toBeNull();
+  });
+
+  it("makes no session wait its turn that will never be added", async () => {
+    const { campaignId, a, b } = await twoFinished();
+    await db.delete(sessionArtifacts).where(ledgerOf(a));
+    await parkRewrite(a);
+    await db.update(sessions).set({ status: "failed" }).where(eq(sessions.id, b));
+    // A failed session gives its trial slot back.
+    process.env.DM_TRIAL_SESSIONS = "0";
+    expect((await getWorldProgress(campaignId)).billingHold).toEqual({
+      sessionId: a,
+      laterSessions: false,
+    });
+  });
+
+  it("promises no pages from an unfinished session the world has gone past", async () => {
+    const { campaignId, a, b } = await twoFinished();
+    await parkRewrite(a);
+    await db
+      .update(sessions)
+      .set({ status: "summarizing", billingBasis: null })
+      .where(eq(sessions.id, a));
+    process.env.DM_TRIAL_SESSIONS = "1";
+    expect((await getWorldProgress(campaignId)).unfinishedSessionId).toBe(a);
+    await settle(campaignId, b, "done");
+    expect(await getWorldProgress(campaignId)).toMatchObject({
+      unfinishedSessionId: null,
+      unfinishedWaitsForBilling: false,
+      billingHold: null,
+    });
   });
 
   it("holds nothing up once the world has gone past the session", async () => {

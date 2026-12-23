@@ -15,6 +15,13 @@ import {
 } from "./recording.ts";
 import { createSessionEnder } from "./session-end.ts";
 import { closeRecordingNotice } from "./recording-notice.ts";
+import {
+  EMPTY_CLIP_REASON,
+  readStopOutcome,
+  SAVING_NOTE,
+  type StopOutcome,
+} from "./stop-outcome.ts";
+import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
 import { startRecordingHeartbeat } from "./recording-heartbeat.ts";
 import { ClipRestarts } from "./clip-restarts.ts";
 import { createStreamErrorLog } from "./stream-error-log.ts";
@@ -35,6 +42,8 @@ import {
   removeSavedClips,
   saveUnsavedClips,
   sidecarPath,
+  trackUpload,
+  uploadsLeft,
   writeSidecar,
 } from "./clip-files.ts";
 import { registerClip, type Registration } from "./clip-registration.ts";
@@ -286,7 +295,7 @@ function startActivation(
       } else {
         await onDiscard(
           code === 0
-            ? "Audio clip did not contain meaningful data"
+            ? EMPTY_CLIP_REASON
             : signal
               ? `ffmpeg was killed by ${signal}`
               : `ffmpeg exited with ${code}`,
@@ -321,6 +330,7 @@ export function attachRecordingSession(
   campaignId: string,
   initialSegmentCount = 0,
   startedAt = new Date(),
+  resumed = false,
 ): void {
   mkdirSync(path.join(sessionDir, "clips"), { recursive: true });
 
@@ -335,6 +345,8 @@ export function attachRecordingSession(
   );
 
   let segmentCounter = initialSegmentCount;
+  // Before a restart, clips may have been lost that nobody knows of.
+  let heardAll = !resumed;
   // Activations still receiving audio, by user, and every activation that has
   // not finished uploading yet.
   const listening = new Map<string, ActiveActivation>();
@@ -362,6 +374,19 @@ export function attachRecordingSession(
     // to close the session. What was already said is kept.
     for (const activation of activeActivations) void activation.finish();
   };
+  let markLeftVoice!: () => void;
+  const leftVoice = new Promise<void>((resolve) => (markLeftVoice = resolve));
+  // The notice is edited when recording stops and again when it is known what
+  // became of the session, one edit at a time so the last word stays.
+  let recordedMs = 0;
+  let noticeUpdates: Promise<void> = Promise.resolve();
+  const updateNotice = (update: () => Promise<unknown>) => {
+    noticeUpdates = noticeUpdates.then(update).then(() => undefined);
+  };
+  const reportStop = (outcome: StopOutcome) =>
+    updateNotice(() =>
+      reportOutcome(client, { runId, sessionId }, outcome, { durationMs: recordedMs }),
+    );
   const ender = createSessionEnder({
     stopListening,
     waitForRegistrations: async () => {
@@ -377,7 +402,11 @@ export function attachRecordingSession(
       // this shutdown.
       addUnfinishedShutdown(guildId, finishEnding);
       // Recording has stopped, whatever happens to the rest of the shutdown.
-      void closeRecordingNotice(client, runId, Date.now() - startedAt.getTime());
+      recordedMs = Date.now() - startedAt.getTime();
+      updateNotice(() =>
+        closeRecordingNotice(client, runId, SAVING_NOTE, { durationMs: recordedMs }),
+      );
+      markLeftVoice();
     },
     waitForUploads: async (saved) => {
       await Promise.allSettled([...uploads].map((upload) => upload.then(saved)));
@@ -389,9 +418,13 @@ export function attachRecordingSession(
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),
   });
 
-  let ended = false;
+  let ended: Promise<StopOutcome> | null = null;
+  let markClosed!: (outcome: StopOutcome) => void;
+  let markSettled!: (outcome: Promise<StopOutcome | null>) => void;
+  const settled = new Promise<StopOutcome | null>((resolve) => (markSettled = resolve));
+  const closed = new Promise<StopOutcome>((resolve) => (markClosed = resolve));
   // A failed shutdown stays registered (see releaseVoice), so it is retried.
-  const endSession = async (): Promise<void> => {
+  const endSession = async (): Promise<StopOutcome> => {
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
       // session closing so recovery finishes it after the restart instead of
@@ -399,17 +432,33 @@ export function attachRecordingSession(
       await Promise.allSettled(registrations);
       await beginSessionShutdown(sessionId, runId);
       await suspending;
-      return;
+      return "unknown";
     }
-    await ender.end();
-    if (ended) return;
-    ended = true;
-    removeUnfinishedShutdown(guildId, finishEnding);
-    console.log(`[session] ended — ${guildId}:${sessionId}`);
+    try {
+      await ender.end();
+    } catch (error) {
+      reportStop("unclosed");
+      throw error;
+    }
+    ended ??= (async () => {
+      removeUnfinishedShutdown(guildId, finishEnding);
+      console.log(`[session] ended — ${guildId}:${sessionId}`);
+      // Listed before reading, so an upload that ends meanwhile is read again.
+      const left = uploadsLeft(sessionId);
+      const outcome = await readStopOutcome(sessionId, sessionDir, { heardAll });
+      reportStop(outcome);
+      markClosed(outcome);
+      const later = outcomeAfterUploads(left, sessionId, sessionDir, { heardAll });
+      markSettled(later);
+      void later.then((final) => {
+        if (final) reportStop(final);
+      });
+      return outcome;
+    })();
+    return ended;
   };
   const finishEnding = async (): Promise<ShutdownResult> => {
-    await endSession();
-    return { did: "closed", sessionId };
+    return { outcome: await endSession(), sessionId };
   };
 
   // For a process shutdown (a deploy or container restart): save the clips in
@@ -419,7 +468,7 @@ export function attachRecordingSession(
   let suspending: Promise<void> | null = null;
   const suspendSession = (): Promise<void> => {
     // Already ending: let that finish (recovery completes it if cut short).
-    if (stopping && !suspending) return endSession();
+    if (stopping && !suspending) return endSession().then(() => undefined);
     suspending ??= (async () => {
       stopListening();
       await Promise.allSettled(registrations);
@@ -430,6 +479,7 @@ export function attachRecordingSession(
         { abortGraceMs: 0 },
       );
       if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+      markLeftVoice();
       await Promise.allSettled(uploads);
       console.log(`[session] suspended for shutdown — ${guildId}:${sessionId}`);
     })();
@@ -464,6 +514,9 @@ export function attachRecordingSession(
     segmentCount: initialSegmentCount,
     startedAt,
     end: endSession,
+    leftVoice,
+    closed,
+    settled,
     suspend: suspendSession,
   });
 
@@ -544,6 +597,7 @@ export function attachRecordingSession(
     const encoder = startEncoder(userId, segmentId);
     const awaiting = awaitingPacket.get(userId);
     if (!encoder) {
+      heardAll = false;
       restarts.failed(userId, 0);
       // Closing the stream resumes them.
       if (awaiting) awaiting.destroy();
@@ -607,10 +661,16 @@ export function attachRecordingSession(
       encoder,
       stream,
       () => subscribe(connection, userId),
-      (error) => logStreamError(userId, error),
+      (error) => {
+        // The clip goes on, but without the packet that couldn't be read.
+        heardAll = false;
+        logStreamError(userId, error);
+      },
       async (endedAt) => {
         const registration = await registered;
         if (registration !== "registered") {
+          // Its row will say that someone spoke, unless it is set aside.
+          heardAll = false;
           writeSidecar(clipPath, runId, { ...ref, endedAt });
           return;
         }
@@ -622,16 +682,18 @@ export function attachRecordingSession(
           busyClips.delete(segmentId);
         });
         uploads.add(upload);
+        trackUpload(sessionId, upload);
         await upload;
       },
       async (reason) => {
         if ((await registered) === "registered") {
           await discardAudioSegment(sessionId, runId, segmentId, reason);
-        }
+        } else if (reason !== EMPTY_CLIP_REASON) heardAll = false;
       },
       (outcome) => {
         if (outcome === "encoded") return restarts.succeeded(userId);
         cutShort = true;
+        heardAll = false;
         if (outcome === "encoder failed") restarts.failed(userId, Date.now() - startedAtMs);
       },
     );

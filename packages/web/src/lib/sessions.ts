@@ -463,6 +463,12 @@ export function failedRegenerationNote(kind: ProcessingRunKind): string {
   return `${what} and is looking into it. The recap, transcript and world changes here are the ones from before. You can regenerate it from the session menu.`;
 }
 
+// What a finished session says when the names in Who's who changed since its
+// recap was written and nothing is rewriting it (recapNamesBehind). A site
+// admin who sees failedRegenerationNote doesn't get this one as well.
+export const RECAP_NAMES_BEHIND_NOTE =
+  "The names in Who's who have changed since Libby wrote this recap, so it may still use the earlier ones. Libby couldn't finish rewriting it and is looking into it.";
+
 // The banner over a finished session while Libby regenerates it: a recap
 // rewrite, a re-transcription or a failed-clip retry. The session stays done
 // and keeps its recap and transcript until the run publishes, so the banner

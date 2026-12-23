@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { createReadStream } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -119,6 +121,32 @@ describe("storage timeouts", () => {
     expect(failures).toMatchObject(
       Array.from({ length: 3 }, () => ({ status: "rejected", reason: { name: "TimeoutError" } })),
     );
+  }, 15_000);
+
+  it("doesn't count a slow reader's pauses against storage", async () => {
+    const size = 32 * 1024 * 1024;
+    const storage = await storageAgainst((request, response) => {
+      request.resume();
+      response.writeHead(200, { "content-length": String(size) });
+      response.end(Buffer.alloc(size));
+    }, 6_000); // As above, only the download's own timer is left from 6s up.
+
+    // A pipe nobody reads for a while stands in for a disk that is slow.
+    const pipe = path.join(tmpdir(), `libby-slow-disk-${process.pid}`);
+    execFileSync("mkfifo", [pipe]);
+    let read = 0;
+    try {
+      const download = storage.downloadFile("k", pipe);
+      download.catch(() => undefined);
+      for await (const chunk of createReadStream(pipe)) {
+        if (read === 0) await new Promise((resolve) => setTimeout(resolve, 8_000));
+        read += (chunk as Buffer).length;
+      }
+      await download;
+    } finally {
+      await rm(pipe, { force: true });
+    }
+    expect(read).toBe(size);
   }, 15_000);
 
   it("lets a download take longer than the idle limit while bytes keep coming", async () => {

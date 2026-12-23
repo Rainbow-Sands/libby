@@ -28,6 +28,8 @@ import {
   exhaustTrackSplit,
   TRACK_SPLIT_EXHAUSTED,
   failProcessingRun,
+  type FailedRunOutcome,
+  failRunWithoutSpeech,
   recordProcessingRunError,
   failSpeakerDetection,
   failTrackSplit,
@@ -401,6 +403,10 @@ async function aggregateRun(run: ProcessingRunData): Promise<void> {
     getTranscriptSegments(run.id),
     getTranscriptGaps(run.sessionId, run.id),
   ]);
+  if (segments.length === 0 && gaps.length > 0) {
+    await failRunWithoutSpeech(run.id);
+    return;
+  }
   // Clips that failed are recorded as gaps, which marks the transcript partial.
   const transcript: Transcript = {
     version: 1,
@@ -415,7 +421,7 @@ async function aggregateRun(run: ProcessingRunData): Promise<void> {
     JSON.stringify(transcript),
     "application/json",
   );
-  if (!(await storeAggregatedTranscript(run.id, artifact, run.speakersConfirmedAt))) return;
+  if (!(await storeAggregatedTranscript(run.id, artifact, run.naming))) return;
   if (transcript.segments.length === 0 && (await completeProcessingRun(run.id))) {
     await enqueueWorldUpdate({ campaignId: run.campaignId });
   }
@@ -493,10 +499,18 @@ async function processCurrentStage(
 // Tells the /start channel how processing ended. A failure notice is tried
 // once. A recap link Discord could not take throws so pg-boss retries its job;
 // when the retries run out, the dead-letter handler marks it failed. A recap
-// link after an earlier run's failure notice says Libby got there after all.
+// link after an earlier run's failure notice says Libby got there after all. A
+// session in which nobody spoke finishes without a recap, and says that.
 async function notifyChannel(run: ProcessingRunData, result: "ready" | "failed"): Promise<void> {
   if (run.notificationStatus !== "pending" || !run.notificationChannelId) return;
-  const outcome = result === "ready" && run.failureNoticePosted ? "recovered" : result;
+  const outcome =
+    result === "failed"
+      ? "failed"
+      : !run.recap
+        ? "no-speech"
+        : run.failureNoticePosted
+          ? "recovered"
+          : "ready";
   const notification = {
     channelId: run.notificationChannelId,
     campaignId: run.campaignId,
@@ -534,6 +548,13 @@ async function notifyChannel(run: ProcessingRunData, result: "ready" | "failed")
   await markNotificationComplete(run.id);
 }
 
+function logPublishedRecap(runId: string, outcome: FailedRunOutcome): void {
+  if (outcome !== "published") return;
+  console.warn(
+    `[worker] run ${runId} could not write its recap again with new names, so its earlier recap was published`,
+  );
+}
+
 export async function processRun(
   jobId: string,
   payload: AdvanceProcessingRunJob,
@@ -547,6 +568,7 @@ export async function processRun(
   // A retry after an ordinary failure starts again from zero too
   // (slowHoldsInARow).
   let slowHoldsSoFar = slowHoldsInARow(payload.slowHolds, retryCount);
+  let worked = false;
   try {
     while (true) {
       const run = await getProcessingRun(payload.runId);
@@ -556,8 +578,10 @@ export async function processRun(
       waitingSince = run.waitingSince;
       if (run.status === "failed") {
         // failRun queues one job to post this; any other job that sees the
-        // run failed would post the same nonce, which Discord drops.
-        await notifyChannel(run, "failed");
+        // run failed would post the same nonce, which Discord drops. This job
+        // leaves it to that one when it failed the run itself: the notice may
+        // have to wait (NOTICE_DELAY_SECONDS).
+        if (!worked) await notifyChannel(run, "failed");
         return;
       }
       if (run.status === "transcribing") {
@@ -576,6 +600,7 @@ export async function processRun(
         return;
       }
       await processCurrentStage(run, payload);
+      worked = true;
       slowHoldsSoFar = 0;
       // The stage got past what the run was waiting for (or was held for
       // until an ordinary failure, which keeps the hold's time).
@@ -585,7 +610,10 @@ export async function processRun(
   } catch (error) {
     const { failure, slowHolds } = slowHold(asError(error), slowHoldsSoFar);
     if (failure instanceof UnrecoverableTaskError || failure instanceof ArtifactIntegrityError) {
-      await failProcessingRun(payload.runId, errorMessage(failure));
+      logPublishedRecap(
+        payload.runId,
+        await failProcessingRun(payload.runId, errorMessage(failure)),
+      );
       return;
     }
     if (failure instanceof AiServiceUnavailableError) {
@@ -593,7 +621,10 @@ export async function processRun(
       // job's retries; after the upper bound it fails like any other run.
       const hold = await holdForOutage(failure);
       if (heldTooLong(waitingSince, hold.outageSince)) {
-        await failProcessingRun(payload.runId, outageGaveUpMessage(failure));
+        logPublishedRecap(
+          payload.runId,
+          await failProcessingRun(payload.runId, outageGaveUpMessage(failure)),
+        );
         return;
       }
       await waitProcessingRun(
@@ -1189,8 +1220,11 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   });
   await boss.work<AdvanceProcessingRunJob>(JOB_QUEUES.advanceProcessingRunDead, async ([job]) => {
     if (!job) return;
-    await active.run(JOB_QUEUES.advanceProcessingRunDead, job, () =>
-      exhaustProcessingRun(job.data, "Processing exhausted its retry limit"),
+    await active.run(JOB_QUEUES.advanceProcessingRunDead, job, async () =>
+      logPublishedRecap(
+        job.data.runId,
+        await exhaustProcessingRun(job.data, "Processing exhausted its retry limit"),
+      ),
     );
   });
 
