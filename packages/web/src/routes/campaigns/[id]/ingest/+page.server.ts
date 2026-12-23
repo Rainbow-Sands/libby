@@ -15,6 +15,7 @@ import {
   storedExtension,
   streamToAudioBucket,
 } from "$lib/server/audio-upload";
+import { CHOOSE_ANOTHER_SPEAKER, describeGoneSpeaker } from "$lib/upload-result";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ params, locals }) => {
@@ -62,6 +63,7 @@ export const actions: Actions = {
     let speakerId: string | null = null;
     // The files Libby can't use, each with the reason. They don't cost the others.
     const unused: ((advise: boolean) => string)[] = [];
+    let speakerGone = false;
     try {
       for await (const part of multipartParts(request)) {
         if (part.kind === "field") {
@@ -84,7 +86,8 @@ export const actions: Actions = {
         if (!part.filename) continue;
         const speaker = campaign.members.find((campaignMember) => campaignMember.id === userId);
         if (!speaker) {
-          unused.push(() => `${part.filename}'s speaker isn't in this campaign.`);
+          speakerGone = true;
+          unused.push(() => describeGoneSpeaker(part.filename));
           continue;
         }
         const segmentId = `track-${String(tracks.length + 1).padStart(2, "0")}`;
@@ -118,10 +121,10 @@ export const actions: Actions = {
     if (!startedAt)
       return fail(400, { message: "Choose when the session was played.", playedAt: undefined });
     if (tracks.length === 0) {
+      const reasons = unused.map((why) => why(true));
+      if (speakerGone) reasons.push(CHOOSE_ANOTHER_SPEAKER);
       return fail(400, {
-        message:
-          unused.map((why) => why(true)).join(" ") ||
-          "Add an audio file and speaker for every recording.",
+        message: reasons.join(" ") || "Add an audio file and speaker for every recording.",
         playedAt: startedAt.toISOString(),
       });
     }

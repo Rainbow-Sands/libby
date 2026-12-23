@@ -46,6 +46,7 @@ vi.mock("@rainbot/storage", () => ({
 }));
 
 const route = await import("./+page.server.ts");
+const speakers = await import("./speakers/+server.ts");
 
 type Track = { userId: string; name: string; audio: string };
 
@@ -304,7 +305,7 @@ describe("ingest action (a file per player)", () => {
     [
       "a speaker from outside the campaign",
       { userId: OUTSIDER, name: "4.ogg", audio: sound("audio") },
-      "4.ogg's speaker isn't in this campaign.",
+      "The speaker chosen for 4.ogg is no longer in this campaign.",
     ],
   ])("keeps the other recordings beside %s, and says what it left out", async (_what, bad, why) => {
     const result = await upload(DM, [TRACKS[0]!, bad, TRACKS[1]!]);
@@ -353,6 +354,21 @@ describe("ingest action (a file per player)", () => {
     expect(db.createTrackUploadSession).not.toHaveBeenCalled();
   });
 
+  it("asks for other speakers when nobody chosen is in the campaign any more", async () => {
+    const gone = { userId: REMOVED, name: "1.ogg", audio: sound("audio") };
+    expect(await upload(DM, [gone, { ...gone, name: "2.ogg" }])).toMatchObject({
+      kind: "fail",
+      status: 400,
+      data: {
+        message:
+          "The speaker chosen for 1.ogg is no longer in this campaign. " +
+          "The speaker chosen for 2.ogg is no longer in this campaign. " +
+          "Choose another speaker and try again.",
+      },
+    });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+  });
+
   it("hands back the date played with a refusal, so the form keeps it", async () => {
     const refused = await upload(DM, [{ userId: "stranger", name: "3.flac", audio: "x" }]);
     expect(refused).toMatchObject({ kind: "fail", status: 400, data: { playedAt: PLAYED_AT } });
@@ -370,5 +386,28 @@ describe("ingest action (a file per player)", () => {
   it("asks a signed-out visitor to log in", async () => {
     const result = await upload(null, TRACKS);
     expect(result).toMatchObject({ kind: "error", status: 401 });
+  });
+});
+
+describe("who can be chosen as a speaker now", () => {
+  const ask = (user: string | null) =>
+    outcome(() =>
+      speakers.GET(routeEvent(speakers.GET, { user, params: { id: CAMPAIGN } }) as never),
+    );
+
+  it("lists the campaign's members to one of them", async () => {
+    const result = await ask(PLAYER);
+    const { members } = await ((result as { value: Response }).value.json() as Promise<{
+      members: { id: string }[];
+    }>);
+    expect(members.map(({ id }) => id)).toEqual([DM, PLAYER]);
+  });
+
+  it.each([
+    [OUTSIDER, 403],
+    [REMOVED, 403],
+    [null, 401],
+  ])("refuses %s", async (user, status) => {
+    expect(await ask(user)).toMatchObject({ kind: "error", status });
   });
 });

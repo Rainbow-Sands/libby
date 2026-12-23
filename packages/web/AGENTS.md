@@ -273,7 +273,8 @@ for workspace-wide conventions.
   (`$lib/audio-file`) looks at its first bytes and refuses only what surely
   holds no sound, since the worker's ffmpeg reads far more than a list of
   endings would hold. The page asks it before sending anything, the server
-  again before storing. A track the server refuses never costs the others:
+  again before storing. The page also asks `ingest/speakers` first who is in the
+  campaign now, since a track whose speaker left is refused. A track the server refuses never costs the others:
   they become the session, and the answer (`saved`) says what was left out.
 - `campaigns/[id]/sessions/[sessionId]/speakers` — Who's who for a room
   upload: each detected voice with its talk time, samples (served from the

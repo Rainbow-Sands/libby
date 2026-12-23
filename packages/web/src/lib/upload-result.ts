@@ -15,6 +15,12 @@ export type UploadOutcome =
   | { kind: "saved"; saved: SavedUpload }
   | { kind: "error"; message: string };
 
+export function describeGoneSpeaker(file: string): string {
+  return `The speaker chosen for ${file} is no longer in this campaign.`;
+}
+// Follows those when nothing was saved.
+export const CHOOSE_ANOTHER_SPEAKER = "Choose another speaker and try again.";
+
 export const UPLOAD_TOO_LARGE =
   "These recordings are more than Libby can take in one upload. Try fewer or smaller files.";
 export const UPLOAD_FAILED = "The upload failed. Try again.";

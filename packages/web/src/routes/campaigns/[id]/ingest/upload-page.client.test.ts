@@ -24,15 +24,21 @@ class FakeRequest extends EventTarget {
 }
 
 let page: object | undefined;
+const MAE = { id: "u1", username: "Mae", characterName: null };
+const TOBIN = { id: "u2", username: "Tobin", characterName: null };
+// What the server says about who is in the campaign now.
+let answerSpeakers: () => Promise<Response>;
 
 beforeEach(() => {
   FakeRequest.sent = [];
+  answerSpeakers = async () => Response.json({ members: [MAE, TOBIN] });
+  vi.stubGlobal("fetch", () => answerSpeakers());
   vi.stubGlobal("XMLHttpRequest", FakeRequest);
   const data = {
     campaign: {
       id: "c1",
       name: "The Drowned Index",
-      members: [{ id: "u1", username: "Mae", characterName: null }],
+      members: [MAE, TOBIN],
     },
     waits: false,
     trialRemaining: null,
@@ -116,4 +122,49 @@ it("announces the files a saved session is missing, also two of one name", async
   );
   expect(document.querySelector('[role="alert"] a')!.getAttribute("href")).toBe(url);
   expect(document.querySelector("form")).toBeNull();
+});
+
+it("asks for another speaker before sending when the one chosen left", async () => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  answerSpeakers = async () => Response.json({ members: [TOBIN] });
+  submit();
+  await vi.waitFor(() =>
+    expect(alertText()).toBe(
+      "The speaker chosen for 1.ogg is no longer in this campaign. Choose another speaker and try again.",
+    ),
+  );
+  expect(FakeRequest.sent).toHaveLength(0);
+  // Nobody else is put in their place, and the file is still chosen.
+  const select = document.querySelector("select")!;
+  expect([...select.options].map((option) => option.value)).toEqual(["u2"]);
+  expect(select.value).toBe("");
+  expect(document.querySelector<HTMLInputElement>('input[type="file"]')!.files![0]!.name).toBe(
+    "1.ogg",
+  );
+});
+
+it.each(["room", "tracks"])(
+  "sends nothing for someone who may not upload here any more (%s)",
+  async (mode) => {
+    if (mode === "tracks") openTracks();
+    choose("1.ogg", "OggS\0sound");
+    const message = "You are not a member of this campaign.";
+    answerSpeakers = async () => Response.json({ message }, { status: 403 });
+    submit();
+    await vi.waitFor(() => expect(alertText()).toBe(message));
+    expect(FakeRequest.sent).toHaveLength(0);
+  },
+);
+
+it.each([
+  ["doesn't answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ["fails", async () => Response.json({ message: "Internal Error" }, { status: 500 })],
+])("sends the recordings when the server %s about the speakers", async (_how, answer) => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  answerSpeakers = answer;
+  submit();
+  await vi.waitFor(() => expect(FakeRequest.sent).toHaveLength(1));
+  expect((FakeRequest.sent[0]!.body as FormData).get("userId")).toBe("u1");
 });
