@@ -40,6 +40,19 @@ describe("isMediaFailure", () => {
     expect(isMediaFailure(exited(255, `original.flac: some output\n${stderr}`))).toBe(false);
   });
 
+  it.each(["", "original.flac: invalid sync code"])(
+    "is not when ffmpeg was stopped and says nothing of it: %j",
+    (stderr) => {
+      // "Exiting normally" is logged only at the level "info".
+      expect(isMediaFailure(exited(255, stderr))).toBe(false);
+    },
+  );
+
+  it.each([126, 127])("is not when ffmpeg could not be started: exit %i", (code) => {
+    const stderr = "ffmpeg: error while loading shared libraries: libavdevice.so.59";
+    expect(isMediaFailure(exited(code, stderr))).toBe(false);
+  });
+
   it.each([
     "audio.wav: No space left on device",
     "Error writing trailer of audio.wav: Disk quota exceeded",

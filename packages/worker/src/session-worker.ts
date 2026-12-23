@@ -27,6 +27,7 @@ import {
   completeSegmentTranscription,
   exhaustProcessingRun,
   exhaustTrackSplit,
+  TRACK_RECORDING_GONE,
   TRACK_SPLIT_EXHAUSTED,
   failProcessingRun,
   type FailedRunOutcome,
@@ -63,7 +64,6 @@ import {
   endStorageHold,
   getKeptAnswer,
   getStorageHold,
-  hasUnsplitTracks,
   keepAnswer,
   STORAGE_WAIT_REASON,
   waitTrackSplit,
@@ -101,6 +101,7 @@ import {
   AiConfigurationError,
   AiServiceUnavailableError,
   ContextOverflowError,
+  TrackGoneError,
   TranscriptionServerError,
   UnrecoverableTaskError,
 } from "./errors.ts";
@@ -374,14 +375,9 @@ async function transcribeClip(
       if (!hold?.recording && storageHeldTooLong(hold?.since)) {
         const message = storageGaveUpMessage(failure);
         // With all of the storage away, or other files failing too, leaving this
-        // clip out would soon leave out the others. A player's track that was
-        // never cut into clips leaves nothing to run again.
+        // clip out would soon leave out the others.
         if (failure.outage || !(await onlyClipHeldForStorage(segment.runId, segment.segmentId))) {
-          const uncut = await hasUnsplitTracks(segment.sessionId);
-          await failRunHeldTooLong(
-            segment.runId,
-            uncut ? `${message} (${TRACK_SPLIT_EXHAUSTED})` : message,
-          );
+          await failRunHeldTooLong(segment.runId, message);
         } else {
           await failSegmentTranscription(
             jobId,
@@ -1204,12 +1200,12 @@ export const TRACK_SPLIT_UNREADABLE =
   "Libby couldn't read this recording, so it is missing from the transcript.";
 
 // Cuts a per-player track into speech clips. A track ffmpeg read to the end
-// and refused is a gap at once: no retry reads it. Anything else (a decode
-// that was killed or ran out of disk, finding the silences, cutting a clip,
-// or the database) goes back to pg-boss to retry with its backoff,
-// and a track that never splits fails the run from the dead letter queue
-// (exhaustTrackSplit), so the session shows as failed rather than missing a
-// player. Storage that can't be reached holds it instead (storage-outage.ts).
+// and refused, or that is gone, is a gap at once: no retry reads it. Anything
+// else (a decode that was killed or ran out of disk, finding the silences,
+// cutting a clip, or the database) goes back to pg-boss to retry with its
+// backoff, and a track that never splits fails the run from the dead letter
+// queue (exhaustTrackSplit), so the session shows as failed rather than missing
+// a player, and an admin can run it again. Storage that can't be reached holds it instead (storage-outage.ts).
 export async function splitTrackOne(
   jobId: string,
   job: SplitTrackJob,
@@ -1223,7 +1219,7 @@ export async function splitTrackOne(
       const hold = await getStorageHold(job.runId);
       if (storageHeldTooLong(hold?.since)) {
         const message = storageGaveUpMessage(failure);
-        if (await exhaustTrackSplit(job, `${message} (${TRACK_SPLIT_EXHAUSTED})`)) {
+        if (await exhaustTrackSplit(job, message)) {
           console.error(`[tracks] session ${job.sessionId} track ${job.segmentId}: ${message}`);
         }
         return;
@@ -1243,7 +1239,10 @@ export async function splitTrackOne(
     // ffmpeg may have died with it. The job goes back to the queue.
     if (failure instanceof UnrecoverableTaskError && !signal?.aborted) {
       console.error(`[tracks] session ${job.sessionId} track ${job.segmentId} failed:`, failure);
-      await failTrackSplit(job, TRACK_SPLIT_UNREADABLE);
+      await failTrackSplit(
+        job,
+        failure instanceof TrackGoneError ? TRACK_RECORDING_GONE : TRACK_SPLIT_UNREADABLE,
+      );
       return;
     }
     if (!signal?.aborted) {

@@ -5,6 +5,7 @@ import {
   maxHoldText,
   recordStorageAnswer,
   recordStorageOutage,
+  STORAGE_GAVE_UP_PREFIX,
   type StorageOperation,
 } from "@rainbot/db";
 import {
@@ -169,7 +170,7 @@ export function storageHeldTooLong(since: Date | undefined): boolean {
 
 // The web app's session-failure.ts knows these words, and shows them.
 export function storageGaveUpMessage(failure: StorageUnavailableError): string {
-  return `Libby couldn't get to her stored recordings and transcripts for ${maxHoldText()}, so she stopped trying. ${failure.message}`;
+  return `${STORAGE_GAVE_UP_PREFIX}${maxHoldText()}, so she stopped trying. ${failure.message}`;
 }
 
 let checking = false;

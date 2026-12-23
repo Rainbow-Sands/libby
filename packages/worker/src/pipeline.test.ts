@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   getAudioSegmentRefs: vi.fn(),
   startSpeakerDetectionAgain: vi.fn(),
+  countUnsplitTracks: vi.fn(async () => 0),
+  startFailedTranscriptionRetry: vi.fn(),
   startTranscriptRegeneration: vi.fn(),
   getRecordingStoppedAt: vi.fn(),
   LOST_CLIP_MESSAGE: "lost",
@@ -462,6 +464,15 @@ describe("requestTranscriptRegeneration", () => {
     await expect(requestTranscriptRegeneration("s1")).resolves.toBe("transcribing-run");
     expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", [ref]);
     expect(db.startSpeakerDetectionAgain).not.toHaveBeenCalled();
+  });
+
+  it("cuts the tracks that were never cut, and keeps the clips there are", async () => {
+    db.countUnsplitTracks.mockResolvedValueOnce(1);
+    db.startFailedTranscriptionRetry.mockResolvedValue("splitting-run");
+    db.startTranscriptRegeneration.mockClear();
+    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("splitting-run");
+    expect(db.startFailedTranscriptionRetry).toHaveBeenCalledWith("s1");
+    expect(db.startTranscriptRegeneration).not.toHaveBeenCalled();
   });
 
   it("finds the voices again when there are none", async () => {

@@ -1,8 +1,10 @@
 // What a test's mocks of @rainbot/db and @rainbot/storage need for the holds
 // of storage-outage.ts, with the storage in reach.
+const { STORAGE_GAVE_UP_PREFIX, STORAGE_WAIT_REASON } = await import("../../../db/src/domain.ts");
 export const storageDbMock = {
   ...(await import("../../../db/src/hold-limit.ts")),
-  STORAGE_WAIT_REASON: "storage_unreachable",
+  STORAGE_GAVE_UP_PREFIX,
+  STORAGE_WAIT_REASON,
   getStorageOutage: async () => null,
   recordStorageOutage: async () => "began",
   listStorageOutagesToCheck: async () => [],
@@ -10,7 +12,6 @@ export const storageDbMock = {
   onlyClipHeldForStorage: async () => true,
   getStorageHold: async () => null,
   endStorageHold: async () => undefined,
-  hasUnsplitTracks: async () => false,
   getKeptAnswer: async () => null,
   keepAnswer: async () => undefined,
 };

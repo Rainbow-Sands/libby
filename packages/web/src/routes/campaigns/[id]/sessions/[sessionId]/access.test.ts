@@ -31,7 +31,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
       session.current?.id === id ? session.current : null,
     ),
     getCampaignCast: vi.fn(async () => []),
-    hasUnsplitTracks: vi.fn(async () => false),
+    countUnsplitTracks: vi.fn(async () => 0),
     listWorldSessions: vi.fn(async () => [
       { id: SESSION, number: 1, title: "Into the stacks", startedAt: new Date(0) },
     ]),
@@ -40,6 +40,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
     getSessionWorldChanges: vi.fn(async () => []),
     countSessionWorldChanges: vi.fn(async () => 0),
     countFailedTranscriptions: vi.fn(async () => 0),
+    getClipFailures: vi.fn(async () => undefined),
     canFinishWithGaps: vi.fn(async () => false),
     canContinueFromClips: vi.fn(async () => false),
     countKeptTexts: vi.fn(async () => 0),

@@ -32,14 +32,15 @@ conventions.
   a dice roll's "10." is that short. Two at a time. A track ffmpeg read to
   the end and refused (`FfmpegError.mediaFailure`, `isMediaFailure`: a
   non-zero exit, no signal, caught or not, no disk or I/O error) is a gap
-  at once (`TRACK_SPLIT_UNREADABLE`), unless the job was stopped by a
+  at once (`TRACK_SPLIT_UNREADABLE`), and so is one that storage answers it
+  doesn't have (`isMissing`, `TRACK_RECORDING_GONE`), unless the job was stopped by a
   shutdown; any other failure, a killed or out-of-disk
   decode, `silencedetect` or a cut (`FfmpegStepError`) or the
   database, is retried with the queue's backoff, 3 retries, and then the
   dead letter fails the run (`exhaustTrackSplit`, `TRACK_SPLIT_EXHAUSTED`),
-  so the session page and `/admin/failures` show it as failed with no Run
-  again, and the session page refuses to transcribe it again while a track
-  never became clips (`hasUnsplitTracks`). The error itself goes to the log
+  so the session page and `/admin/failures` show it as failed, with a Run
+  again that cuts the tracks that never became clips and transcribes only
+  what is missing (`requestTranscriptRegeneration`). The error itself goes to the log
   only. `clip-audio.ts` holds the ffmpeg steps it shares with
   speaker detection. ffmpeg exits 0 when the disk fails while it reads, with
   whatever it had until then, so `ffmpeg()` also rejects when its log says that

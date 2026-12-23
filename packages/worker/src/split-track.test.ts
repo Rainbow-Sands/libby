@@ -26,6 +26,7 @@ const storage = vi.hoisted(() => ({
   }),
   uploadFile: vi.fn(async () => undefined),
   deleteObjects: vi.fn(async () => []),
+  isMissing: vi.fn(async (error: Error) => error.name === "NoSuchKey"),
 }));
 vi.mock("@rainbot/storage", async () => ({
   ...(await import("./testing/storage-mocks.ts")).storageMock,
@@ -54,7 +55,7 @@ vi.mock("./clip-audio.ts", async (importOriginal) => ({
 }));
 
 const { splitTrack } = await import("./split-track.ts");
-const { FfmpegStepError, UnrecoverableTaskError } = await import("./errors.ts");
+const { FfmpegStepError, TrackGoneError, UnrecoverableTaskError } = await import("./errors.ts");
 const { FfmpegError } = await import("./clip-audio.ts");
 
 const JOB: SplitTrackJob = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
@@ -102,6 +103,18 @@ describe("splitTrack", () => {
     expect(storage.uploadFile).toHaveBeenCalledTimes(2);
     // Its clips hold all of its speech, so the whole track is removed.
     expect(storage.deleteObjects).toHaveBeenCalledWith(["audio/manual-1/track-02.flac"]);
+  });
+
+  it("says that a track is gone only when storage answers so", async () => {
+    storage.downloadFile.mockRejectedValueOnce(
+      Object.assign(new Error("not there"), { name: "NoSuchKey" }),
+    );
+    await expect(splitTrack(JOB)).rejects.toThrow(TrackGoneError);
+
+    const refused = Object.assign(new Error("Access Denied"), { name: "AccessDenied" });
+    storage.downloadFile.mockRejectedValueOnce(refused);
+    await expect(splitTrack(JOB)).rejects.toBe(refused);
+    expect(db.completeTrackSplit).not.toHaveBeenCalled();
   });
 
   it("keeps a word as short as a dice roll", async () => {

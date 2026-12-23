@@ -10,13 +10,14 @@ import {
   isNull,
   ne,
   notInArray,
+  not,
   or,
   sql,
   type SQL,
 } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
-import type { HoldReason } from "./domain.ts";
+import { STORAGE_GAVE_UP_PREFIX, type HoldReason } from "./domain.ts";
 import {
   LATE_CLIP_MESSAGE,
   evaluateTranscriptionBarrier,
@@ -40,6 +41,7 @@ import { applySpeakerAssignments, type SpeakerAssignment } from "./speaker-turns
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
 import type { SessionArtifactRef } from "./artifacts.ts";
 import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
+import { goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
 import { rejoinWorldAfter } from "./world-requeue.ts";
 import { transcriptHasLinesSql } from "./silent-transcript.ts";
 
@@ -806,11 +808,25 @@ export function publishedGapSql(): SQL<boolean> {
     ))`;
 }
 
+export interface SessionGapSummary extends TranscriptGapSummary {
+  // The players whose whole track is gone from storage, which the clips and
+  // seconds leave out.
+  goneTracks: GoneTracks;
+}
+
+// Their names, null for one whose name isn't known.
+export type GoneTracks = (string | null)[];
+
 // How much of a session's audio is missing from its transcript, for the
 // session page.
-export async function getTranscriptGapSummary(sessionId: string): Promise<TranscriptGapSummary> {
+export async function getTranscriptGapSummary(sessionId: string): Promise<SessionGapSummary> {
   const rows = await db
-    .select({ recordedAt: sessionSegments.recordedAt, endedAt: sessionSegments.endedAt })
+    .select({
+      recordedAt: sessionSegments.recordedAt,
+      endedAt: sessionSegments.endedAt,
+      username: sessionSegments.username,
+      gone: sql<boolean>`${goneTrackSql()}`,
+    })
     .from(sessionSegments)
     .leftJoin(
       sessionArtifacts,
@@ -820,8 +836,52 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Transc
         eq(sessionArtifacts.isCurrent, true),
       ),
     )
-    .where(and(eq(sessionSegments.sessionId, sessionId), publishedGapSql()));
-  return summarizeTranscriptGaps(rows);
+    .where(and(eq(sessionSegments.sessionId, sessionId), publishedGapSql()))
+    .orderBy(sessionSegments.segmentId);
+  return {
+    ...summarizeTranscriptGaps(rows.filter(({ gone }) => !gone)),
+    goneTracks: rows.filter(({ gone }) => gone).map(({ username }) => username),
+  };
+}
+
+export interface ClipFailures {
+  // Clips with saved audio that a retry would transcribe again.
+  retryableClips: number;
+  // Those among them left out because the storage kept failing on their files.
+  storageClips: number;
+  // How long Libby waited for those, as in "7 days".
+  storageHeldFor: string | null;
+  // Clips and tracks that can't be had any more, apart from goneTracks.
+  lostClips: number;
+  goneTracks: GoneTracks;
+}
+
+// ClipFailures as one JSON value, over a session's segments.
+export function clipFailuresSql(): SQL<ClipFailures> {
+  const seg = sessionSegments;
+  const storage = sql`${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} = 'failed'
+    and starts_with(${seg.error}, ${STORAGE_GAVE_UP_PREFIX})`;
+  return sql<ClipFailures>`jsonb_build_object(
+    'retryableClips', count(*) filter (where ${seg.audioStatus} = 'ready'
+      and ${seg.transcriptionStatus} is distinct from 'completed'),
+    'storageClips', count(*) filter (where ${storage}),
+    'storageHeldFor', max(split_part(
+      substr(${seg.error}, ${STORAGE_GAVE_UP_PREFIX.length + 1}::int), ',', 1
+    )) filter (where ${storage}),
+    'lostClips', count(*) filter (where ${seg.audioStatus} = 'failed'
+      and not ${goneTrackSql()} and not ${unsplitTrackSql()}),
+    'goneTracks', coalesce(jsonb_agg(${seg.username} order by ${seg.segmentId})
+      filter (where ${goneTrackSql()}), '[]')
+  )`;
+}
+
+// What became of a session's clips, for why it failed.
+export async function getClipFailures(sessionId: string): Promise<ClipFailures> {
+  const [row] = await db
+    .select({ failures: clipFailuresSql() })
+    .from(sessionSegments)
+    .where(eq(sessionSegments.sessionId, sessionId));
+  return row!.failures;
 }
 
 export interface KeptTexts {
@@ -1090,6 +1150,13 @@ function hasLostAudio(sessionId: string) {
   )`;
 }
 
+function hasUnsplitTrack(sessionId: string) {
+  return sql`exists (
+    select 1 from ${sessionSegments}
+    where ${sessionSegments.sessionId} = ${sessionId} and ${unsplitTrackSql()}
+  )`;
+}
+
 // A session that failed only because some clips' audio was never saved, from
 // before lost audio became a gap. A retry finishes it with those clips as gaps.
 export async function canFinishWithGaps(sessionId: string): Promise<boolean> {
@@ -1103,6 +1170,8 @@ export async function canFinishWithGaps(sessionId: string): Promise<boolean> {
         isNull(sessions.activeRunId),
         hasLostAudio(sessionId),
         hasCompletedSegment(sessionId),
+        // Their recordings aren't lost.
+        not(hasUnsplitTrack(sessionId)),
       ),
     );
   return Boolean(row);
@@ -1336,11 +1405,23 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
         segmentId: sessionSegments.segmentId,
         jobId: sessionSegments.transcriptionJobId,
       });
+    // Tracks that never became clips are cut again. Those that did keep theirs,
+    // so nothing already transcribed is done twice.
+    const uncut = await tx
+      .update(sessionSegments)
+      .set({
+        transcriptionRunId: runId,
+        audioStatus: "recording",
+        error: null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(sessionSegments.sessionId, sessionId), unsplitTrackSql()))
+      .returning({ segmentId: sessionSegments.segmentId });
     // A failed session whose only failures are lost audio, or whose transcript
     // was never put together, has nothing to re-transcribe: the run goes
     // straight on, with lost clips as gaps.
     let nothingToTranscribe = false;
-    if (failed.length === 0 && session.status === "failed") {
+    if (failed.length === 0 && uncut.length === 0 && session.status === "failed") {
       const [row] = await tx
         .select({
           lost: sql<boolean>`${hasLostAudio(sessionId)}`,
@@ -1351,7 +1432,7 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
       nothingToTranscribe = Boolean((row?.lost || row?.unwritten) && row.completed);
     }
     // Throwing rolls back the run inserted above.
-    if (failed.length === 0 && !nothingToTranscribe) {
+    if (failed.length === 0 && uncut.length === 0 && !nothingToTranscribe) {
       throw new Error(`Session ${sessionId} has no failed transcriptions`);
     }
     await enqueueJobs(
@@ -1360,6 +1441,14 @@ async function startClipRetry(sessionId: string, lateClipsOnly: boolean): Promis
       failed.map(({ segmentId, jobId }) => ({
         id: jobId!,
         data: { jobId: jobId!, sessionId, runId, segmentId },
+      })),
+    );
+    await enqueueJobs(
+      tx,
+      JOB_QUEUES.splitTrack,
+      uncut.map(({ segmentId }) => ({
+        id: randomUUID(),
+        data: { sessionId, runId, segmentId },
       })),
     );
 

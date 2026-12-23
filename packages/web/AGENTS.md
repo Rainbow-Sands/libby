@@ -131,6 +131,12 @@ for workspace-wide conventions.
   (`fix` from `describeSessionFailure`, linking to AI providers where that
   is the place) and one "Run again" for after the fix. Sessions whose only
   problem is lost audio get "Finish without lost clips" instead.
+  A per-player session with tracks that were never cut (`countUnsplitTracks`)
+  has only the failure's "Run again", which cuts them and transcribes what is
+  missing. A player whose track is gone is named in the note about gaps
+  (`goneTracksNote`, which claims
+  nothing missing from a transcript or recap the session doesn't have), and clips the storage kept failing on get advice about
+  the storage, not the provider (`clipFailureFix`).
 - A failed session shows a plain reason from `describeSessionFailure`
   (`$lib/server/session-failure.ts`) and what happens next, the same panel
   for the DM and players. User-facing text speaks as Libby, the librarian

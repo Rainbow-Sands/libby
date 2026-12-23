@@ -1,8 +1,8 @@
 import { error, redirect } from "@sveltejs/kit";
 import {
-  countFailedTranscriptions,
   getCampaignAccess,
   getCampaignDetail,
+  getClipFailures,
   getLatestRunErrors,
   getWorldProgress,
   getCampaignDmState,
@@ -13,7 +13,7 @@ import {
 } from "@rainbot/db";
 import { loginHref } from "$lib/login";
 import { getBotInviteUrl } from "$lib/server/discord";
-import { describeSessionFailure, failureNeedsRetryableClips } from "$lib/server/session-failure";
+import { describeSessionFailure, failureNeedsClips } from "$lib/server/session-failure";
 import { emptyWorldNote, worldBillingLink } from "$lib/server/world-empty";
 import { hasRecordedSession } from "$lib/sessions";
 import { campaignStanding } from "$lib/server/campaign-standing";
@@ -45,10 +45,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     await Promise.all(
       failedIds.map(async (id) => {
         const runError = runErrors.get(id) ?? null;
-        const retryableClips = failureNeedsRetryableClips(runError)
-          ? await countFailedTranscriptions(id)
-          : undefined;
-        return [id, describeSessionFailure(runError, { retryableClips }).summary] as const;
+        const clips = failureNeedsClips(runError) ? await getClipFailures(id) : undefined;
+        return [id, describeSessionFailure(runError, clips).summary] as const;
       }),
     ),
   );

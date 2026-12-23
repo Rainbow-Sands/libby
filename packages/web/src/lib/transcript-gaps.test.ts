@@ -1,5 +1,13 @@
 import { describe, expect, test, it } from "vitest";
-import { describeGaps, keptTextNotes, missingAudioNote } from "./transcript-gaps.ts";
+import {
+  describeGaps,
+  goneTracksNote,
+  keptTextNotes,
+  missingAudioNote,
+  willMissTracksNote,
+} from "./transcript-gaps.ts";
+
+const both = { hasTranscript: true, hasRecap: true };
 
 describe("partial transcript notice", () => {
   test("describes the gap length when it is known, partly known or unknown", () => {
@@ -10,6 +18,57 @@ describe("partial transcript notice", () => {
       "2 clips (at least 1 minute)",
     );
     expect(describeGaps({ clips: 2, seconds: 0, unknownLength: 2 })).toBe("2 clips");
+  });
+
+  test("names the players whose whole recording is gone, and what misses them", () => {
+    const morgan =
+      "Libby no longer has Morgan's recording, so what Morgan said is missing from the transcript and recap.";
+    expect(goneTracksNote(["Morgan"], both)).toBe(morgan);
+    expect(goneTracksNote(["Morgan", "Morgan"], both)).toBe(morgan);
+    expect(goneTracksNote([null], both)).toBe(
+      "Libby no longer has one player's recording, so what they said is missing from the transcript and recap.",
+    );
+    expect(goneTracksNote(["Morgan", "Pip"], both)).toBe(
+      "Libby no longer has the recordings of Morgan and Pip, so what they said is missing from the transcript and recap.",
+    );
+    expect(goneTracksNote(["Morgan", "Pip", "Quill"], both)).toContain("Morgan, Pip and Quill, so");
+    expect(goneTracksNote([], both)).toBeNull();
+
+    const transcript = { hasTranscript: true, hasRecap: false };
+    expect(goneTracksNote(["Morgan"], transcript)).toBe(
+      "Libby no longer has Morgan's recording, so what Morgan said is missing from the transcript.",
+    );
+    const neither = { hasTranscript: false, hasRecap: false };
+    expect(goneTracksNote(["Morgan"], neither)).toBe("Libby no longer has Morgan's recording.");
+    expect(goneTracksNote(["Morgan", "Pip", null], neither)).toBe(
+      "Libby no longer has the recordings of Morgan and Pip. Libby no longer has one player's recording.",
+    );
+  });
+
+  test("says before writing a recap whom it will miss", () => {
+    expect(willMissTracksNote(["Morgan"])).toBe(
+      "Libby no longer has Morgan's recording, so what Morgan said will be missing from the transcript and recap.",
+    );
+    expect(willMissTracksNote(["Morgan", "Pip"])).toBe(
+      "Libby no longer has the recordings of Morgan and Pip, so what they said will be missing from the transcript and recap.",
+    );
+    expect(willMissTracksNote([])).toBeNull();
+  });
+
+  test("tells a gone recording apart from clips that couldn't be transcribed", () => {
+    const none = { clips: 0, seconds: 0, unknownLength: 0 };
+    const neither = { hasTranscript: false, hasRecap: false };
+    expect(missingAudioNote({ ...none, goneTracks: [] }, null, both)).toBeNull();
+    for (const kept of [both, neither]) {
+      expect(missingAudioNote({ ...none, goneTracks: ["Pip"] }, null, kept)).toBe(
+        goneTracksNote(["Pip"], kept),
+      );
+    }
+    expect(
+      missingAudioNote({ ...none, clips: 2, unknownLength: 2, goneTracks: ["Pip"] }, null, both),
+    ).toBe(
+      `Libby couldn't transcribe 2 clips, so the transcript and recap may miss what was said then. ${goneTracksNote(["Pip"], both)}`,
+    );
   });
 });
 
@@ -35,12 +94,12 @@ it("says when the service answered but heard nothing", () => {
 });
 
 describe("the note on what is missing", () => {
-  const gaps = { clips: 3, seconds: 250, unknownLength: 0 };
+  const gaps = { clips: 3, seconds: 250, unknownLength: 0, goneTracks: [] };
 
   const LINES = { hasTranscript: true, hasRecap: true };
   const NOTHING = { hasTranscript: false, hasRecap: false };
   const RECAP_ONLY = { hasTranscript: false, hasRecap: true };
-  const one = { clips: 1, seconds: 50, unknownLength: 0 };
+  const one = { clips: 1, seconds: 50, unknownLength: 0, goneTracks: [] };
   const MISS = ", so the transcript and recap may miss what was said then.";
   const NONE = ". There is no transcript or recap.";
 

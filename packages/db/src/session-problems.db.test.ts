@@ -136,6 +136,7 @@ describe("session problems and the failures badge", () => {
     expect((await listSessionProblems()).map((p) => [p.kind, p.runId, p.sessionStatus])).toEqual([
       ["stuck", runId, "done"],
     ]);
+    expect((await listSessionProblems())[0]).toMatchObject({ hasTranscript: true, hasRecap: true });
     expect(await countOpenSessionProblems()).toBe(1);
   });
 

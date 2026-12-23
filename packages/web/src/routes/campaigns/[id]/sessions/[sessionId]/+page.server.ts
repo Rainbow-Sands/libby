@@ -8,6 +8,7 @@ import {
   correctSpellings,
   countFailedTranscriptions,
   countKeptTexts,
+  countUnsplitTracks,
   countSessionWorldChanges,
   getCampaignAccess,
   getCampaignDmState,
@@ -19,12 +20,12 @@ import {
   getSessionDetail,
   getSessionRecapLinks,
   getSessionWorldChanges,
+  getClipFailures,
   getTranscriptGapSummary,
   getUnusedClips,
   getWorldSummary,
   getWorldUpdateAfterRegeneration,
   getWorldUpdateRetry,
-  hasUnsplitTracks,
   isAdmin,
   listSpellingFixes,
   openProposedRenames,
@@ -43,8 +44,9 @@ import { requireCampaignManager } from "$lib/server/campaign-access";
 import {
   describeSessionFailure,
   roomRecordingRefusal,
-  UNSPLIT_TRACKS_REFUSAL,
+  type SessionFailureContext,
 } from "$lib/server/session-failure";
+import { willMissTracksNote } from "$lib/transcript-gaps";
 import { toWorldLinkPages } from "$lib/server/world";
 import {
   failedWorldNote,
@@ -169,6 +171,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       canDelete: false,
       deletionPlan: null,
       failedTranscriptions: 0,
+      lostNote: "",
+      unsplitTracks: false,
       finishWithGaps: false,
       continueFromClips: false,
       keptTexts: null,
@@ -204,10 +208,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     canManageCampaign(meta, { id: user.id, isAdmin: access.isAdmin });
   const [
     failedTranscriptions,
+    clipFailures,
     worldUpdateRetry,
     finishWithGaps,
     continueFromClips,
     keptTexts,
+    unsplitTracks,
     failedRegeneration,
     runError,
     transcriptGaps,
@@ -222,6 +228,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // Everyone who can view a failed session counts its retryable clips:
     // with none, its failure reason says the audio was lost.
     (canRegenerate && finished) || failed ? countFailedTranscriptions(session.id) : 0,
+    failed ? getClipFailures(session.id) : undefined,
     // A failed world update can go back in the chain while nothing later
     // has been applied.
     access.isAdmin && session.status === "done" ? getWorldUpdateRetry(session.id) : null,
@@ -233,6 +240,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     access.isAdmin && session.status === "done" && !session.regeneration
       ? countKeptTexts(session.id)
       : null,
+    // Players' tracks that never became clips: Run again cuts them.
+    canRegenerate && failed ? countUnsplitTracks(session.id) : 0,
     // A failed regeneration leaves the session done with its old results.
     access.isAdmin && session.status === "done" ? getFailedRegeneration(session.id) : null,
     failed ? getLatestRunError(session.id) : null,
@@ -284,7 +293,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
   // Why a failed session failed, in plain words for everyone who can view
   // it; what to fix and the raw error only for admins.
-  const failure = failed ? sessionFailure(runError, failedTranscriptions, canRegenerate) : null;
+  const failure = failed
+    ? sessionFailure(runError, { ...clipFailures, ...kept }, canRegenerate)
+    : null;
 
   return {
     session,
@@ -303,9 +314,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     canViewDetails: true,
     canRegenerate,
     nothingToRecap: session.nothingToRecap,
-    // A failure running again can't fix (a player's track that never became
-    // clips) offers no re-transcription: it would leave that player out.
-    canRegenerateTranscript: canRegenerate && failure?.recoverable !== false,
+    // A failure running again can't fix offers no re-transcription. With a
+    // player's track still uncut, there is only the failure's Run again.
+    canRegenerateTranscript: canRegenerate && failure?.recoverable !== false && unsplitTracks === 0,
     canDelete,
     deletionPlan,
     // A failure running again can't fix offers no clip retry either.
@@ -314,6 +325,16 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     finishWithGaps,
     continueFromClips,
     keptTexts,
+    // What is lost for good, for the question before finishing without it.
+    lostNote: clipFailures
+      ? [
+          clipFailures.lostClips > 0 && "Some clips' audio was never saved.",
+          willMissTracksNote(clipFailures.goneTracks),
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "",
+    unsplitTracks: unsplitTracks > 0,
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: worldTooLate
       ? worldTooLateText(kept)
@@ -327,7 +348,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
           ? worldNotesWithheldMessage(kept)
           : null,
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
-    transcriptGaps: transcriptGaps && transcriptGaps.clips > 0 ? transcriptGaps : null,
+    transcriptGaps:
+      transcriptGaps && (transcriptGaps.clips > 0 || transcriptGaps.goneTracks.length > 0)
+        ? transcriptGaps
+        : null,
     unusedClips,
     roomProgress,
     billingLink: billing?.link ?? null,
@@ -337,8 +361,12 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
   };
 };
 
-function sessionFailure(runError: string | null, retryableClips: number, admin: boolean) {
-  const { fix, ...failure } = describeSessionFailure(runError, { retryableClips });
+function sessionFailure(
+  runError: string | null,
+  context: SessionFailureContext | undefined,
+  admin: boolean,
+) {
+  const { fix, ...failure } = describeSessionFailure(runError, context);
   return { ...failure, fix: admin ? fix : null, detail: admin ? runError : null };
 }
 
@@ -397,11 +425,6 @@ export const actions: Actions = {
       ["recording", "detecting", "closing", "transcribing", "summarizing"].includes(session.status)
     ) {
       return fail(409, { message: "This session is already being processed." });
-    }
-    // Both work from clips alone, so a player's track that never became clips
-    // would be dropped without a word.
-    if (await hasUnsplitTracks(session.id)) {
-      return fail(409, { message: UNSPLIT_TRACKS_REFUSAL });
     }
     const refusal =
       session.status === "failed"
@@ -475,12 +498,6 @@ export const actions: Actions = {
     }
     if (session.regeneration || (session.status !== "failed" && session.status !== "done")) {
       return fail(409, { message: "This session is still being processed." });
-    }
-
-    // Both work from clips alone, so a player's track that never became clips
-    // would be dropped without a word.
-    if (await hasUnsplitTracks(session.id)) {
-      return fail(409, { message: UNSPLIT_TRACKS_REFUSAL });
     }
 
     try {

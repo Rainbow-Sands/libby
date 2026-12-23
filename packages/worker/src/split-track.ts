@@ -18,6 +18,7 @@ import {
   paddedSpan,
   toWav,
 } from "./clip-audio.ts";
+import { TrackGoneError } from "./errors.ts";
 import { useStorage } from "./storage-outage.ts";
 import { parseSilences, silenceDetectFilter, speechSpans } from "./silence.ts";
 
@@ -47,7 +48,9 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     const storage = getAudioStorage();
     await useStorage(storage, "read", target.audioObjectKey, () =>
       storage.downloadFile(target.audioObjectKey, original),
-    );
+    ).catch(async (error: unknown) => {
+      throw (await storage.isMissing(error)) ? new TrackGoneError(error) : error;
+    });
     const wav = path.join(directory, "audio.wav");
     await ffmpegStep("decode", () => toWav(original, wav));
     await rm(original);

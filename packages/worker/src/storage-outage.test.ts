@@ -36,7 +36,6 @@ const db = vi.hoisted(() => ({
   clearProcessingRunWait: vi.fn(),
   interruptProcessingRunWait: vi.fn(async () => undefined),
   endStorageHold: vi.fn(async () => undefined),
-  hasUnsplitTracks: vi.fn(async () => false),
   storeRunLedger: vi.fn(),
   keepAnswer: vi.fn(async (_runId: string, answer: unknown) => {
     state.kept = answer;
@@ -275,16 +274,6 @@ describe("a clip", () => {
       expect.stringContaining(GAVE_UP),
     );
     expect(db.failSegmentTranscription).not.toHaveBeenCalled();
-  });
-
-  it("says that a player's track was never cut, which leaves nothing to run again", async () => {
-    state.hold = { since: longAgo(), recording: false };
-    db.hasUnsplitTracks.mockResolvedValueOnce(true);
-    await transcribeOne("job-1", clip);
-    expect(db.failProcessingRun).toHaveBeenCalledExactlyOnceWith(
-      "run-1",
-      expect.stringMatching(/stopped trying\..*\(Libby couldn't split a track\)$/),
-    );
   });
 
   it("never ends a recording under way, however long it takes", async () => {
