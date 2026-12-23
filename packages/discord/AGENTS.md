@@ -320,7 +320,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   an outage; at any other time it is a removal.
   For 2 minutes after a new gateway session a voice drop still starts the check,
   so until then being in the channel makes someone part of the session only
-  together with someone who already is (`company.doubt`).
+  together with someone who already is (`company.doubt`). Whoever is there when
+  they are over is admitted then.
   @discordjs/voice asks to join again whenever a voice connection closes; the
   adapter lets it do so once in 30s, so that a voice server refusing
   connections can't use up what the shard may send.
@@ -374,7 +375,15 @@ being ended is waited for as well (`getEndings`).
 
 On startup, `recoverSessions()` queries Postgres for recording/closing sessions,
 repairs clips interrupted by a crash, and either rejoins the voice channel or
-finishes shutdown. Recovery never throws: a session whose
+finishes shutdown. It rejoins the channel the bot was last in (a move is saved
+with a heartbeat; one Discord still shows her in goes before it), also when it is
+empty: the normal grace period then applies, and the channel is only told of it
+once somebody has been there again.
+A session whose last heartbeat and last clip are both six hours old is ended
+instead. A guild that is unavailable at startup, or listed only later, has its turn on
+`GuildAvailable`/`GuildCreate`; every guild has one turn per process. A `/stop`
+in an unavailable guild is remembered until then.
+Recovery never throws: a session whose
 recovery fails is retried in the background every 30 seconds for about 13
 minutes, then its run is marked failed (`failProcessingRun`) so the next startup doesn't
 crash-loop on it; the other sessions and guilds recover meanwhile. A guild

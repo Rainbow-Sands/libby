@@ -807,6 +807,25 @@ describe("stuck run retries (Postgres)", () => {
     ).toEqual({ status: "recording" });
   });
 
+  it("saves the voice channel the bot was moved to, only while the session records", async () => {
+    const channel = (id: string) =>
+      row<{ channel_id: string }>(sql`select channel_id from sessions where id = ${id}`);
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 3,
+    });
+    await recordRecordingHeartbeat(sessionId, runId, "moved-to");
+    expect(await channel(sessionId)).toEqual({ channel_id: "moved-to" });
+    await recordRecordingHeartbeat(sessionId, runId);
+    expect(await channel(sessionId)).toEqual({ channel_id: "moved-to" });
+    expect(
+      await recordRecordingHeartbeat(sessionId, "00000000-0000-0000-0000-000000000000", "x"),
+    ).toBe(false);
+    expect(await channel(sessionId)).toEqual({ channel_id: "moved-to" });
+  });
+
   it("reads the evidence again after the lock, so a heartbeat in flight wins", async () => {
     const { sessionId, runId } = await seedRun({
       sessionStatus: "recording",

@@ -246,6 +246,7 @@ export {
   getRecordingNotice,
   setRecordingNoticeMessage,
   hasOpenRecordingForGuild,
+  getSessionPeople,
   isRecordingOpen,
   recordRecordingHeartbeat,
   markSegmentDiscarded,

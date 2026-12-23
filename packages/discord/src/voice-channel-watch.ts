@@ -43,6 +43,8 @@ export interface VoiceChannelWatchOptions {
   onGraceStart?: (graceMs: number) => void;
   // Called when a human comes back during the grace period.
   onGraceCancel?: () => void;
+  // Called when the bot was moved to another voice channel.
+  onMoved?: (channelId: string) => void;
   graceMs?: number;
 }
 
@@ -77,6 +79,7 @@ export function watchVoiceChannel(
     onEmpty,
     onGraceStart,
     onGraceCancel,
+    onMoved,
     graceMs = DEFAULT_EMPTY_CHANNEL_GRACE_MS,
   }: VoiceChannelWatchOptions,
 ): VoiceChannelWatch {
@@ -89,6 +92,13 @@ export function watchVoiceChannel(
     const channel = guild.channels.cache.get(watched);
     if (!channel?.isVoiceBased()) return null;
     return ![...channel.members.values()].some((m) => !m.user.bot);
+  };
+
+  const follow = (movedTo: string) => {
+    if (movedTo === watched) return;
+    console.log(`[session] moved to voice channel ${movedTo} — ${guildId}`);
+    watched = movedTo;
+    onMoved?.(movedTo);
   };
 
   const clearGrace = () => {
@@ -144,8 +154,7 @@ export function watchVoiceChannel(
     if (newState.guild.id !== guildId) return;
     if (newState.id === client.user?.id) {
       if (newState.channelId && newState.channelId !== watched) {
-        console.log(`[session] moved to voice channel ${newState.channelId} — ${guildId}`);
-        watched = newState.channelId;
+        follow(newState.channelId);
         check(newState.guild);
       }
       return;
@@ -165,7 +174,7 @@ export function watchVoiceChannel(
   const onGuildAvailable = (guild: Guild) => {
     if (stopped || guild.id !== guildId) return;
     const botChannelId = client.user && guild.voiceStates.cache.get(client.user.id)?.channelId;
-    if (botChannelId) watched = botChannelId;
+    if (botChannelId) follow(botChannelId);
     check(guild);
   };
 

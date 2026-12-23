@@ -584,11 +584,17 @@ export function attachRecordingSession(
     return suspending;
   };
 
+  let attaching = true;
+  // Nobody has been in the channel since the restart.
+  let emptySinceRestart = false;
   // Stopped (and its grace timer cleared) by stopListening, whichever way the
   // session ends, so it never ends a session that already ended.
   const channelWatch = watchVoiceChannel(client, guildId, channelId, {
     graceMs: EMPTY_CHANNEL_GRACE_MS,
     onGraceStart: (graceMs) => {
+      // Everyone may have left hours before the restart.
+      if (attaching && resumed) emptySinceRestart = true;
+      if (emptySinceRestart) return;
       postToSessionChannel(
         `Everyone left the voice channel, so Libby will stop recording in ${describeDuration(graceMs)} unless someone rejoins.`,
       ).catch((err: unknown) =>
@@ -596,11 +602,19 @@ export function attachRecordingSession(
       );
     },
     onGraceCancel: () => {
+      emptySinceRestart = false;
       // Away from voice, or not sure yet that this is someone from the
       // session: another message says so once Libby records again.
       if (connection.state.status !== VoiceConnectionStatus.Ready || !voice.mayRecord()) return;
       postToSessionChannel("Someone's back, so Libby is still recording.").catch((err: unknown) =>
         console.error("[session] could not post rejoin notice:", err),
+      );
+    },
+    // Recovery rejoins the channel the bot was in last. If this fails, the next
+    // heartbeat saves it.
+    onMoved: (movedTo) => {
+      recordRecordingHeartbeat(sessionId, runId, movedTo).catch((err: unknown) =>
+        console.error("[session] could not save the new voice channel:", err),
       );
     },
     onEmpty: () => {
@@ -922,7 +936,7 @@ export function attachRecordingSession(
     inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
     beat: () => {
       void meetEarlierSpeakers();
-      return recordRecordingHeartbeat(sessionId, runId);
+      return recordRecordingHeartbeat(sessionId, runId, channelWatch.channelId);
     },
     onSessionGone: endClosedSession,
   });
@@ -990,6 +1004,7 @@ export function attachRecordingSession(
   // After everything it may call is set up. A resumed session whose channel is
   // already empty starts its grace period here.
   channelWatch.checkNow();
+  attaching = false;
 
   console.log(`[session] attached — ${guildId}:${sessionId}`);
 }
