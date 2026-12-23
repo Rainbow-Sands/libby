@@ -401,7 +401,8 @@ export async function markSegmentReady(
     // and never blocks the plain or no key update session writes of
     // transactions that hold the run first (failRun,
     // storeAggregatedTranscript, completeProcessingRun, stopLostRecording).
-    // Everything else that takes both takes the run before the clip too.
+    // Everything else that takes both takes the run before the clip too, except
+    // parkSegment and reconcilePendingJobs (see AGENTS.md).
     const [owner] = await tx
       .select({ activeRunId: sessions.activeRunId })
       .from(sessions)

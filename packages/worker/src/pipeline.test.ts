@@ -77,6 +77,7 @@ async function complete(): Promise<unknown> {
 }
 
 describe("a clip still being recorded when an admin stopped its session", () => {
+  const unusable = () => path.join(dir, "..", "unusable");
   const stop = (time: string) => db.getRecordingStoppedAt.mockResolvedValue(new Date(time));
 
   it("is cut at the stop before anything is uploaded", async () => {
@@ -86,7 +87,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
       return "cut";
     });
     expect(await complete()).toBeUndefined();
-    expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 5);
+    expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 5, unusable());
     expect(storage.uploadFile).toHaveBeenCalledOnce();
     const endedAt = "2026-01-01T00:00:05.000Z";
     expect(db.markSegmentReady).toHaveBeenCalledWith("session-1", "run-1", "seg-1", endedAt);
@@ -109,7 +110,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
   it("is cut when its row says it ended at the stop, which is no sign that it was cut", async () => {
     stop(ref.endedAt);
     expect(await complete()).toBeUndefined();
-    expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 12);
+    expect(audio.truncateClip).toHaveBeenCalledExactlyOnceWith(clipPath, 12, unusable());
   });
 
   it("is deleted when nothing before the stop can be read, so nothing said after the stop is kept", async () => {
@@ -150,7 +151,7 @@ describe("a clip still being recorded when an admin stopped its session", () => 
 
     audio.truncateClip.mockResolvedValue("cut");
     await pass();
-    expect(audio.truncateClip).toHaveBeenLastCalledWith(clipPath, 5);
+    expect(audio.truncateClip).toHaveBeenLastCalledWith(clipPath, 5, unusable());
     const endedAt = "2026-01-01T00:00:05.000Z";
     expect(db.markSegmentReady).toHaveBeenCalledWith("session-1", "run-1", "seg-1", endedAt);
     expect(existsSync(clipPath)).toBe(false);
@@ -169,6 +170,22 @@ describe("a clip still being recorded when an admin stopped its session", () => 
       "Nothing in this clip was said before its session was stopped",
     );
     expect(existsSync(clipPath)).toBe(false);
+  });
+});
+
+describe("a clip deleted while its cut is being retried", () => {
+  it("is not tried again", async () => {
+    db.getRecordingStoppedAt.mockResolvedValue(new Date("2026-01-01T00:00:05.000Z"));
+    audio.truncateClip.mockRejectedValue(new Error("ENOSPC"));
+    const saving = completeAudioSegment("session-1", "run-1", clipPath, ref).catch(
+      () => "given up",
+    );
+    await vi.advanceTimersByTimeAsync(16_000);
+    const tries = audio.truncateClip.mock.calls.length;
+    await rm(clipPath);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await Promise.race([saving, Promise.resolve("still trying")])).toBe("given up");
+    expect(audio.truncateClip).toHaveBeenCalledTimes(tries);
   });
 });
 

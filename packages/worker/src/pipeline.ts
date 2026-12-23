@@ -144,7 +144,9 @@ async function cutAtStop(
     return { endedAt: ref.endedAt };
   }
   const seconds = (stoppedAt.getTime() - Date.parse(ref.timestamp)) / 1000;
-  const left = await truncateClip(localPath, seconds);
+  // Beside the session's clips/, where the recorder puts a clip it can't use.
+  const leftOutDir = path.join(path.dirname(localPath), "..", "unusable");
+  const left = await truncateClip(localPath, seconds, leftOutDir);
   if (left === "unreadable") {
     console.error(
       `[pipeline] nothing before its session was stopped can be read in segment ${ref.segmentId}; deleting it`,

@@ -388,7 +388,8 @@ what came later, since the bot may have recorded on until it next reached the
 database; a clip that can't be cut (a full disk) is not uploaded, and tried again later. The
 cut (`clip-cut.ts` in `@rainbot/worker`) works on the file's Ogg pages, so all
 that can be read of a damaged clip is kept, each page at its own time, also
-when its header pages are damaged. One with no readable page of audio before the stop is deleted and becomes a gap; one with nothing before the stop is deleted and discarded. A clip that finishes after its
+when its header pages are damaged. Pages of another recording in it are
+set aside in `unusable/`, cut at the same time. One with no readable page of audio before the stop is deleted and becomes a gap; one with nothing before the stop is deleted and discarded. A clip that finishes after its
 session closed (stopped from `/admin/failures` while the bot was away, or an
 upload retried later) still goes through `completeAudioSegment`, which saves
 it late (`markSegmentReady`) or, when refused for good, deletes its upload and

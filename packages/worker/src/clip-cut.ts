@@ -1,4 +1,4 @@
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { OPUS_RATE, oggCrc, oggPages, opusPreSkip } from "./clip-length.ts";
 
@@ -31,38 +31,55 @@ const SERIAL_AT = 14;
 // kept, at the time it says, behind new header pages, since a clip can't be
 // opened when either of its own is damaged. The file is replaced only by a whole new one that
 // is on the disk; when that fails, this throws and the clip is as it was.
+//
+// Pages of another recording may be in the file, and no rule can always tell
+// which are the clip's own. What isn't taken for them is written to
+// `leftOutDir`, one file per recording and cut at the same time, before the
+// clip is touched. So nothing readable from before the cut is ever lost, and
+// nothing from after it is kept anywhere. When that can't be written, this
+// throws too.
 export async function truncateClip(
   file: string,
   seconds: number,
+  leftOutDir: string,
 ): Promise<"cut" | "nothing" | "unreadable"> {
   const end = Math.floor((seconds - CUT_MARGIN_SECONDS) * OPUS_RATE);
   if (end < PACKET_SAMPLES) return "nothing";
   const clip = await readFile(file);
   const preSkip = opusPreSkip(clip);
-  // Not the headers (0), nor a page with only a piece of a packet (-1), which
-  // says no time and which the recorder never makes.
-  const audio = [...oggPages(clip)].filter((page) => granuleOf(page) > 0);
-  const serial = serialOf(audio, preSkip === null ? null : clip.readUInt32LE(SERIAL_AT));
-  if (serial === null) return "unreadable";
 
-  const kept: Buffer[] = [];
-  for (const page of audio) {
-    if (page.readUInt32LE(SERIAL_AT) !== serial) continue;
+  // Each stream's pages of audio from before the cut.
+  const streams = new Map<number, Buffer[]>();
+  for (const page of oggPages(clip)) {
+    // Not the headers (0), nor a page with only a piece of a packet (-1), which
+    // says no time and which the recorder never makes.
+    if (granuleOf(page) <= 0) continue;
     const over = Math.max(
       0,
       Math.ceil((granuleOf(page) - (preSkip ?? PRE_SKIP) - end) / PACKET_SAMPLES),
     );
     const left = over ? withoutLastPackets(page, over) : page;
-    if (left) kept.push(left);
+    if (!left) continue;
+    const serial = page.readUInt32LE(SERIAL_AT);
+    const pages = streams.get(serial);
+    if (pages) pages.push(left);
+    else streams.set(serial, [left]);
   }
-  const last = kept.pop();
-  if (!last) return "unreadable";
+  const own = serialOf(streams, preSkip === null ? null : clip.readUInt32LE(SERIAL_AT));
+  if (own === null) return "unreadable";
 
-  const cut = Buffer.concat([
-    ...headerPages(serial, preSkip ?? PRE_SKIP),
-    ...kept,
-    finalPage(last),
-  ]);
+  for (const [serial, pages] of streams) {
+    if (serial === own) continue;
+    await mkdir(leftOutDir, { recursive: true });
+    const { name, ext } = path.parse(file);
+    const leftOut = path.join(leftOutDir, `${name}-${serial}${ext}`);
+    await writeFile(leftOut, clipOf(serial, pages, preSkip ?? PRE_SKIP), { flush: true });
+    console.error(
+      `[clips] ${file} holds audio of two recordings; kept what may not be the clip's own in ${leftOut}`,
+    );
+  }
+
+  const cut = clipOf(own, streams.get(own)!, preSkip ?? PRE_SKIP);
   if (cut.length <= MIN_CLIP_BYTES) return "nothing";
   const temporary = path.format({ ...path.parse(file), base: "", ext: ".cut" });
   try {
@@ -75,24 +92,29 @@ export async function truncateClip(
   return "cut";
 }
 
+// A whole Ogg Opus file of one stream's pages of audio.
+function clipOf(serial: number, pages: Buffer[], preSkip: number): Buffer {
+  return Buffer.concat([
+    ...headerPages(serial, preSkip),
+    ...pages.slice(0, -1),
+    finalPage(pages.at(-1)!),
+  ]);
+}
+
 function granuleOf(page: Buffer): number {
   return Number(page.readBigInt64LE(6));
 }
 
-// Which stream is this clip's: a damaged disk can leave pages of another
-// recording in it. It is the one the first page names. Only when that page can't
-// be read, or must be a stray itself because another stream has far more of the
-// audio, is it the one with the most.
-function serialOf(audio: Buffer[], first: number | null): number | null {
-  const pages = new Map<number, number>();
-  for (const page of audio) {
-    const serial = page.readUInt32LE(SERIAL_AT);
-    pages.set(serial, (pages.get(serial) ?? 0) + 1);
-  }
-  const [most] = [...pages].toSorted(([, a], [, b]) => b - a);
+// Which stream is this clip's, going by the audio from before the cut: a
+// damaged disk can leave pages of another recording in it. It is the one the
+// first page names. Only when that page can't be read, or its stream has no
+// audio there, or must be a stray itself because another has far more, is it
+// the one with the most.
+function serialOf(streams: Map<number, Buffer[]>, first: number | null): number | null {
+  const [most] = [...streams].toSorted(([, a], [, b]) => b.length - a.length);
   if (!most) return null;
-  const named = first === null ? 0 : (pages.get(first) ?? 0);
-  return named * STRAY_RATIO >= most[1] ? first : most[0];
+  const named = first === null ? 0 : (streams.get(first)?.length ?? 0);
+  return named * STRAY_RATIO >= most[1].length ? first : most[0];
 }
 
 // The two header pages of a stream, as the recorder's encoder writes them.

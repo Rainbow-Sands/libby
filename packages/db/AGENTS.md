@@ -554,7 +554,8 @@ and run lock order", pins each pairing that once did):
   for the barrier (`FOR UPDATE`), so a run still transcribing counts the
   clip. Everything else that takes both (`markSegmentAudioFailed`,
   `markSegmentDiscarded`, transcription completions) takes the run before
-  the clip too.
+  the clip too, except `parkSegment` (above) and `reconcilePendingJobs`, which
+  at the worker's startup updates clips without a job and then locks runs.
 - **Several clips** (`removeRecordedSegments`): one transaction per clip, which
   locks only that clip, and the barrier in a later one. Holding a clip while
   waiting for another can deadlock with a late clip or a transcription
