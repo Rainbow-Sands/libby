@@ -146,6 +146,24 @@ describe("a clip still being recorded when an admin stopped its session", () => 
     expect(existsSync(clipPath)).toBe(true);
   });
 
+  it("is cut and saved by a later pass, once ffmpeg works again", async () => {
+    stop("2026-01-01T00:00:05.000Z");
+    const again = { retryDelaysMs: [], alreadyFailed: true };
+    const pass = () => completeAudioSegment("session-1", "run-1", clipPath, ref, again);
+    audio.truncateClip.mockRejectedValueOnce(new Error("spawn ENOENT"));
+    audio.provesDamaged.mockReturnValue(false);
+    await expect(pass()).rejects.toThrow("spawn ENOENT");
+    expect(existsSync(clipPath)).toBe(true);
+    expect(storage.uploadFile).not.toHaveBeenCalled();
+
+    audio.truncateClip.mockResolvedValue(true);
+    await pass();
+    expect(audio.truncateClip).toHaveBeenLastCalledWith(clipPath, 5);
+    const endedAt = "2026-01-01T00:00:05.000Z";
+    expect(db.markSegmentReady).toHaveBeenCalledWith("session-1", "run-1", "seg-1", endedAt);
+    expect(existsSync(clipPath)).toBe(false);
+  });
+
   it("is discarded when nothing came before the stop", async () => {
     stop("2026-01-01T00:00:00.100Z");
     audio.truncateClip.mockResolvedValue(false);

@@ -717,6 +717,8 @@ describe("a speaker whose packets can't all be read", () => {
       receiver.fail("alice");
       await settle(3);
       await vi.advanceTimersByTimeAsync(40);
+      // So the pass over unsaved clips leaves it alone all along.
+      expect(clipFiles.busyClips.size).toBe(1);
     }
     receiver.speak("alice", packet("end"));
     receiver.fallSilent("alice");
@@ -725,6 +727,7 @@ describe("a speaker whose packets can't all be read", () => {
     const all = Array.from({ length: 50 }, (_, i) => `${i} `).join("");
     expect(voice.encoders.map(clipAudio)).toEqual([`${all}end`]);
     expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(clipFiles.busyClips.size).toBe(0);
     expect(vi.mocked(console.error)).toHaveBeenCalledOnce();
     // Node warns once a stream collects more than 10 listeners.
     expect(warned).not.toHaveBeenCalled();
