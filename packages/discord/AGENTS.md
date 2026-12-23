@@ -185,14 +185,18 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   shutdown starts (`stopListening`), before any database call. A clip still
   finalizing 30s after shutdown starts is aborted (ffmpeg is killed and what
   it wrote is saved), so one stuck clip can't keep the session open.
-- A clip whose encoder or receive stream fails is saved with whatever it has,
+- A clip whose encoder fails is saved with whatever it has,
   and only discarded when it holds no usable audio. If its speaker is still
   talking, their next packet starts a new clip (`resumeSpeaker`), since
   Discord sends no "start" until they pause. The clip is never opened before
   that packet: its timestamp would be wrong, and it would stay open if they
   had finished. Repeated encoder failures, a failed start included, wait up to
   5s between clips (`clip-restarts.ts`), so a full disk doesn't start an ffmpeg
-  per packet. A stream fails on one bad packet, so that waits at most 0.5s.
+  per packet.
+- The receiver destroys a speaker's stream over one packet it can't decrypt.
+  The clip subscribes again and goes on, and only ends once no packet could be
+  read for 2s. These errors are logged at most every 5s per speaker
+  (`stream-error-log.ts`).
 - Someone who keeps talking gets a new clip at their first pause (over 100ms)
   after 5 minutes, or after 10 minutes without one. The old clip hands its
   receive stream to the new one synchronously (`handOver`), so every packet
@@ -396,7 +400,11 @@ A file that can't be read, moved or deleted is logged and never stops the
 other clips or the session. Before any clip is uploaded, `completeAudioSegment`
 asks when an admin stopped the session (`getRecordingStoppedAt`) and cuts off
 what came later, since the bot may have recorded on until it next reached the
-database; a clip that can't be cut is not uploaded, and tried again later. A clip that finishes after its
+database; a clip that can't be cut (a full disk) is not uploaded, and tried again later. The
+cut (`clip-cut.ts` in `@rainbot/worker`) works on the file's Ogg pages, so all
+that can be read of a damaged clip is kept, each page at its own time, also
+when its header pages are damaged. Pages of another recording in it are
+set aside in `unusable/`, cut at the same time. One with no readable page of audio before the stop is deleted and becomes a gap; one with nothing before the stop is deleted and discarded. A clip that finishes after its
 session closed (stopped from `/admin/failures` while the bot was away, or an
 upload retried later) still goes through `completeAudioSegment`, which saves
 it late (`markSegmentReady`) or, when refused for good, deletes its upload and

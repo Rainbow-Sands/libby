@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { nextBackfillStep } from "./backfill.ts";
@@ -8,12 +9,16 @@ import {
   completeProcessingRun,
   failProcessingRun,
   startInferenceRegeneration,
+  storeRunLedger,
+  storeRunRecap,
 } from "./processing-runs.ts";
 import { getSessionDetail } from "./queries.ts";
 import { processingRuns, sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
 import { listSessionProblems, listStuckWorldUpdates } from "./session-problems.ts";
-import { saveSpeakerAssignments, type SpeakerChoice } from "./speakers.ts";
+import type { SessionRecap } from "./session-notes.ts";
+import { saveSpeakerAssignments, useNewNames, type SpeakerChoice } from "./speakers.ts";
 import {
+  artifactWrite,
   artifactsOf,
   jobs,
   run,
@@ -291,5 +296,115 @@ describe("the notes of a session that lost its lines", () => {
 
     await leaveOut(sessionId);
     expect(await currentKinds(sessionId)).toEqual(["transcript"]);
+  });
+});
+
+describe("old sessions without lines whose transcript's run doesn't say so", () => {
+  // As the backfill's jobs do: start a run, which ends without a recap.
+  async function backfillOnce(campaignId: string, sessionId: string) {
+    expect(await nextWorldStep(campaignId)).toEqual({ kind: "needs-recap", sessionId });
+    expect(await nextBackfillStep(campaignId)).toEqual({ kind: "next", sessionId });
+    expect(await completeProcessingRun(await startInferenceRegeneration(sessionId))).toBe(true);
+    expect(await nextBackfillStep(campaignId)).toEqual({ kind: "finished" });
+    await expect(startInferenceRegeneration(sessionId)).rejects.toThrow("has no lines to recap");
+    await reachesNext(campaignId, sessionId);
+  }
+
+  it("backfills one whose run failed after its transcript only once", async () => {
+    const { sessionId, campaignId, runId } = await silentRoom(OUT);
+    // Its session finished with a later run, which recapped the empty transcript.
+    await db
+      .update(processingRuns)
+      .set({ status: "failed", createdAt: new Date(Date.now() - 60_000) })
+      .where(eq(processingRuns.id, runId));
+    const [made] = await db.select().from(processingRuns).where(eq(processingRuns.id, runId));
+    await db.insert(processingRuns).values({
+      ...made!,
+      id: randomUUID(),
+      status: "done",
+      recap: "An old recap.",
+      createdAt: new Date(Date.now() - 30_000),
+    });
+    await backfillOnce(campaignId, sessionId);
+  });
+
+  it("backfills one whose run kept a recap only once", async () => {
+    const { sessionId, campaignId, runId } = await silentRoom(OUT);
+    await db
+      .update(processingRuns)
+      .set({ recap: "From before it went back." })
+      .where(eq(processingRuns.id, runId));
+    await backfillOnce(campaignId, sessionId);
+  });
+});
+
+describe("two jobs on one run", () => {
+  it("doesn't end it without lines once a voice brought back gave it some", async () => {
+    const { sessionId, runId } = await namedRoom();
+    await writeUp(runId);
+    const rerun = await rename(sessionId, OUT);
+    // The first job reads no lines and puts the empty transcript in.
+    await aggregate(rerun);
+    // Meanwhile a voice is brought back, and a second job puts its lines in.
+    await saveSpeakerAssignments(sessionId, ONLY_MAE, true);
+    expect(await useNewNames(rerun)).toBe(true);
+    await aggregate(rerun);
+    // The first job ends the run.
+    expect(await completeProcessingRun(rerun)).toBe(false);
+    expect((await run(rerun)).status).toBe("aggregating");
+    expect((await session(sessionId)).activeRunId).toBe(rerun);
+    await aggregate(rerun);
+    expect(await writeUp(rerun, "Mae's recap")).toBe(true);
+    expect((await getSessionDetail(sessionId))!.nothingToRecap).toBe(false);
+  });
+
+  it("nor while the second job is still putting them in", async () => {
+    const { sessionId, runId } = await namedRoom();
+    await writeUp(runId);
+    const rerun = await rename(sessionId, OUT);
+    await aggregate(rerun);
+    await saveSpeakerAssignments(sessionId, ONLY_MAE, true);
+    expect(await useNewNames(rerun)).toBe(true);
+    expect(await completeProcessingRun(rerun)).toBe(false);
+    expect((await session(sessionId)).activeRunId).toBe(rerun);
+  });
+});
+
+describe("leaving everyone out when that rewrite fails for good", () => {
+  it("retires the notes, and a voice brought back gives new ones", async () => {
+    const { sessionId, campaignId, runId } = await namedRoom();
+    await writeUp(runId);
+    await setRecap(sessionId, "recap");
+    await failProcessingRun(await rename(sessionId, OUT), "storage is down");
+    expect(await currentKinds(sessionId)).toEqual(["transcript"]);
+    expect((await getSessionDetail(sessionId))!.ledgerArtifact).toBeNull();
+    expect((await listSessionProblems()).map(({ kind }) => kind)).toEqual(["names"]);
+    await reachesNext(campaignId, sessionId);
+
+    // Back to the very names the transcript and recap still have.
+    const back = await rename(sessionId, NAMES);
+    expect(back).toBeTruthy();
+    await aggregate(back);
+    expect(await writeUp(back)).toBe(true);
+    await setRecap(sessionId, "recap");
+    expect(await currentKinds(sessionId)).toEqual(["session_ledger", "transcript"]);
+    expect(await nextWorldStep(campaignId)).toMatchObject({ kind: "next", sessionId });
+  });
+
+  it("retires those of a run that publishes the recap it had", async () => {
+    const { sessionId, runId } = await namedRoom();
+    await storeRunLedger(runId, artifactWrite("ledger"));
+    await storeRunRecap(runId, "recap", {} as SessionRecap);
+    await saveSpeakerAssignments(sessionId, OUT, true);
+    expect(await useNewNames(runId)).toBe(true);
+    expect(await failProcessingRun(runId, "storage is down")).toBe("published");
+    expect(await currentKinds(sessionId)).toEqual(["transcript"]);
+  });
+
+  it("keeps the notes while someone is still in the game", async () => {
+    const { sessionId, runId } = await namedRoom();
+    await writeUp(runId);
+    await failProcessingRun(await rename(sessionId, ONLY_MAE), "storage is down");
+    expect(await currentKinds(sessionId)).toEqual(["session_ledger", "transcript"]);
   });
 });

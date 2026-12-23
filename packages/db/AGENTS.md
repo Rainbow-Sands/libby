@@ -49,7 +49,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `recording_stopped_at` when an admin stopped a lost recording, whose
   `ended_at` is only the end of its last registered clip, and `ended_at`
   otherwise. A clip that began before it but ran past it is cut there before
-  its upload (`completeAudioSegment` in `@rainbot/worker`). Such a clip is awaited while its run still records or
+  its upload (`completeAudioSegment` in `@rainbot/worker`), and its `ended_at`
+  is the stop from the start. So a clip whose end equals the stop may still be
+  uncut: only one that ended before it is saved as it is. Such a clip is awaited while its run still records or
   transcribes, and otherwise starts as a gap. It refuses every clip of a
   session listed in `deleted_sessions` (`getDeletedSessionIds`), and throws for
   one that is merely missing: the bot deletes audio on a refusal, so a wrong or
@@ -62,6 +64,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
+  `listTranscribedSegments` is the live transcript people see, so it leaves out
+  the clips of voices left out in Who's who; the worker reads clips with
+  `getTranscriptSegments`.
   A run that only puts a transcript together again (new names) takes over
   every saved clip (`takeOverClips`) and waits for none: one without a
   transcription becomes `failed` in that run. Before any run aggregates, the
@@ -85,6 +90,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   changed starts a rewrite, in the same transaction, and only when the
   transcript or recap shown lacks it. Saving the same names again never does,
   whatever became of an earlier rewrite: only site admins retry those.
+  `getSessionSpeakers` gives a left out voice's samples without their text:
+  Who's who plays them, so the voice can be recognised and brought back, but
+  quotes nothing it said.
   `speaker-turns.ts` holds the pure parts (clip planning, samples, voice
   matching, putting names on clips).
 - `speaker-naming.ts` — which names a room recording's transcript and recap
@@ -114,9 +122,13 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   that ends without lines keeps no recap, and publishing it also retires the
   session's notes (`retireNotes`) when voices are left out, so nothing reads
   what they said; a re-transcription that found no speech keeps the old notes.
+  With everyone left out, `failProcessingRun` retires them too. Ending without
+  lines checks for them in its own transaction (`hasLinesNow`), since another
+  job may have put some in since this one read none.
 - `silent-transcript.ts` — `transcriptSilentSql`, whether a finished session's
   transcript has no lines (nobody spoke, or everyone who did is left out),
-  told by the run that made it having finished without a recap. The world
+  told by the run that made it, or the session's newest finished run, having
+  finished without a recap. The world
   skips such a session instead of waiting for a recap, the backfill passes
   over it, and `startInferenceRegeneration` refuses it (`nothingToRecapSql`)
   unless names changed since. A run that gives it a ledger later, because a
@@ -511,7 +523,8 @@ and run lock order", pins each pairing that once did):
   (a plain `UPDATE` that leaves the key alone is that). Anything that
   reaches `failRun` or the transcription barrier without taking a session
   lock first complies, since both lock the run before the session; for
-  example `markSegmentAudioFailed`, `completeSegmentTranscription`,
+  example `markSegmentAudioFailed`, `markSegmentDiscarded` (both the run first,
+  since `markSegmentReady` may be saving the same clip), `completeSegmentTranscription`,
   `failSegmentTranscription`, `failSpeakerDetection`,
   `claimAggregationIfReady`, `failProcessingRun`,
   `storeAggregatedTranscript`, `completeProcessingRun`,
@@ -552,8 +565,10 @@ and run lock order", pins each pairing that once did):
   waits for a run starting, so that run is seen, and never blocks the
   session writes of transactions holding a run. The run's share lock waits
   for the barrier (`FOR UPDATE`), so a run still transcribing counts the
-  clip. Run before clip is safe against `markSegmentAudioFailed` (clip, then
-  run), since it never works on a clip this is saving.
+  clip. Everything else that takes both (`markSegmentAudioFailed`,
+  `markSegmentDiscarded`, transcription completions) takes the run before
+  the clip too, except `parkSegment` (above) and `reconcilePendingJobs`, which
+  at the worker's startup updates clips without a job and then locks runs.
 - **Several clips** (`removeRecordedSegments`): one transaction per clip, which
   locks only that clip, and the barrier in a later one. Holding a clip while
   waiting for another can deadlock with a late clip or a transcription

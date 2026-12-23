@@ -360,7 +360,10 @@ export async function advanceTranscriptionBarrier(
 
 // Whether Who's who says that no voice of the session is part of the game.
 // Then no clip is missed, and the session ends without a recap.
-async function everyoneLeftOut(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
+export async function everyoneLeftOut(
+  tx: DatabaseTransaction,
+  sessionId: string,
+): Promise<boolean> {
   const [row] = await tx
     .select({ leftOut: sql<boolean>`bool_and(${sessionSpeakers.ignored})` })
     .from(sessionSpeakers)
@@ -513,6 +516,31 @@ export async function getTranscriptSegments(runId: string): Promise<TranscriptSe
   return speakers.length > 0 ? applySpeakerAssignments(segments, speakers) : segments;
 }
 
+// Whether a run's transcript would have lines if it were put together now:
+// getTranscriptSegments finding any, for the transaction that ends the run.
+export async function hasLinesNow(tx: DatabaseTransaction, runId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .leftJoin(
+      sessionSpeakers,
+      and(
+        eq(sessionSpeakers.sessionId, sessionSegments.sessionId),
+        eq(sessionSpeakers.label, sessionSegments.userId),
+      ),
+    )
+    .where(
+      and(
+        eq(sessionSegments.transcriptionRunId, runId),
+        eq(sessionSegments.transcriptionStatus, "completed"),
+        isNotNull(sessionSegments.transcript),
+        sql`${sessionSpeakers.ignored} is not true`,
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 // Whether any clip of a run has a line, also of a voice that was left out.
 export async function hasTranscribedLines(
   runId: string,
@@ -630,7 +658,9 @@ export interface TranscribedSegments {
 
 // Completed clips for a session, transcribed at or after `since`, for the live
 // transcript. Only the Whisper fields that order and filter utterances are
-// read, not the full raw response, to keep the transfer small.
+// read, not the full raw response, to keep the transfer small. It is what
+// people see, so clips of voices left out in Who's who are not among them;
+// the clips themselves stay, for a voice that is brought back.
 export async function listTranscribedSegments(
   sessionId: string,
   since?: Date,
@@ -640,6 +670,11 @@ export async function listTranscribedSegments(
     eq(sessionSegments.transcriptionStatus, "completed"),
     isNotNull(sessionSegments.transcript),
     isNotNull(sessionSegments.transcribedAt),
+    sql`not exists (
+      select 1 from ${sessionSpeakers}
+      where ${sessionSpeakers.sessionId} = ${sessionSegments.sessionId}
+        and ${sessionSpeakers.label} = ${sessionSegments.userId} and ${sessionSpeakers.ignored}
+    )`,
   ];
   if (since) predicates.push(gte(sessionSegments.transcribedAt, since));
 

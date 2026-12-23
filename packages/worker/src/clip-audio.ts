@@ -1,6 +1,4 @@
 import { execFile } from "node:child_process";
-import { rename, stat } from "node:fs/promises";
-import path from "node:path";
 import { promisify } from "node:util";
 import { UnrecoverableTaskError } from "./errors.ts";
 
@@ -102,25 +100,6 @@ export async function cutClip(
     "32k",
     file,
   ]);
-}
-
-// A recorded clip runs up to this much behind the real clock (the recorder
-// only fills pauses once it lags by 200ms, OpusGapFiller), so audio this
-// close to a cut may have been said after it.
-const CUT_MARGIN_SECONDS = 0.25;
-// As in the recorder: an Ogg Opus file smaller than this holds no audio.
-const MIN_CLIP_BYTES = 1024;
-
-// Drops everything said later than `seconds` into a recorded clip, without
-// encoding it again. The file is replaced only by a whole new one. Returns
-// false when nothing is left. A shorter clip keeps all its audio.
-export async function truncateClip(file: string, seconds: number): Promise<boolean> {
-  const length = seconds - CUT_MARGIN_SECONDS;
-  if (length <= 0) return false;
-  const temporary = path.format({ ...path.parse(file), base: "", ext: ".cut" });
-  await ffmpeg(["-i", file, "-t", length.toFixed(3), "-c", "copy", "-f", "ogg", temporary]);
-  await rename(temporary, file);
-  return (await stat(file)).size > MIN_CLIP_BYTES;
 }
 
 // Starts no more once one fails, and throws that failure only when those
