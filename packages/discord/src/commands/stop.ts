@@ -112,6 +112,7 @@ export const stop = {
     // private; what happened to the recording is told publicly. A /stop that
     // can't be answered any more still stops: the notice then says that the
     // recording ended.
+    const checking = session && checkStopControl(interaction.user.id, session);
     const answerable = await deferPrivately(interaction);
     const sayChecking = () =>
       answerIfPossible(answerable, () => interaction.editReply(CHECKING_REPLY));
@@ -169,7 +170,7 @@ export const stop = {
       return;
     }
 
-    const control = await checkStopControl(interaction.user.id, session);
+    const control = await (checking ?? checkStopControl(interaction.user.id, session));
     if (!control.allowed) {
       const reply = recovering ? `${STILL_OPEN_NOTE} ${control.reply}` : control.reply;
       await answerIfPossible(answerable, () => interaction.editReply(reply));

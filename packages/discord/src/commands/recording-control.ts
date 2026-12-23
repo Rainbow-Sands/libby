@@ -126,13 +126,19 @@ export function recordingControlCheck(
 // The check behind /stop and the notice's Stop recording button. Stopping must work while the database is down
 // or slow: whoever the last record allows may still stop. Anyone else is
 // remembered, and the recording stops once the database says that they may.
+// To be called before anything is waited for: the request is on disk from here
+// until it is refused, so that the next process knows of it when this one ends
+// first.
 export async function checkStopControl(
   userId: string,
   session: { control: RememberedControl },
 ): Promise<{ allowed: true } | { allowed: false; reply: string }> {
+  const refused = session.control.hold(userId);
   try {
     const check = session.control.check(userId);
-    return await within(check, CONTROL_WAIT_MS, "checking who may stop");
+    const answer = await within(check, CONTROL_WAIT_MS, "checking who may stop");
+    if (!answer.allowed) refused();
+    return answer;
   } catch (error) {
     console.error("[control] could not check who may stop, going by the last answer:", error);
   }
@@ -163,6 +169,9 @@ export interface RememberedControl {
   record: () => RecordingControlRecord | null;
   // Asks the database whether they may stop it, however long that takes.
   check: (userId: string) => Promise<RecordingControlCheck>;
+  // Notes on disk that someone wants the recording stopped, while it is checked
+  // whether they may. Returns what takes that back.
+  hold: (userId: string) => () => void;
   // Someone wants the recording stopped, whom the database can't say anything
   // about now: checked as soon as it does. Returns whether a restart before that
   // would still know of it.
@@ -200,6 +209,9 @@ export function rememberRecordingControl(
   // By how many reads had begun when they asked. A read that began earlier may
   // have missed a role they just got, so its "no" doesn't count.
   const askers = new Map<string, number>();
+  // Each /stop that is being checked, by who sent it.
+  const held = new Map<symbol, string>();
+  const keepOnDisk = () => asked.keep([...new Set([...askers.keys(), ...held.values()])]);
   const schedule = () => {
     clearTimeout(timer);
     if (stopped) return;
@@ -237,7 +249,7 @@ export function rememberRecordingControl(
     }
     const waiting = askers.size;
     for (const [userId, before] of askers) if (nth > before) askers.delete(userId);
-    if (askers.size < waiting) asked.keep([...askers.keys()]);
+    if (askers.size < waiting) keepOnDisk();
   };
   schedule();
   return {
@@ -250,8 +262,18 @@ export function rememberRecordingControl(
         if (check.allowed || nth > before) return check;
       }
     },
+    hold: (userId) => {
+      const request = Symbol(userId);
+      held.set(request, userId);
+      asked.note(userId);
+      return () => {
+        held.delete(request);
+        keepOnDisk();
+      };
+    },
     ask: (userId) => {
       if (!askers.has(userId)) askers.set(userId, begun);
+      for (const [request, by] of held) if (by === userId) held.delete(request);
       // A read under way schedules the next one itself.
       if (!reading) schedule();
       return asked.note(userId);

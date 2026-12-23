@@ -77,8 +77,9 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
 
   // Ending finalizes clips, which can take longer than Discord's 3 seconds.
   // A click that can't be answered any more still stops the recording.
+  const checking = checkStopControl(interaction.user.id, session);
   answerable ??= await deferPrivately(interaction);
-  const control = await checkStopControl(interaction.user.id, session);
+  const control = await checking;
   if (!control.allowed) {
     const reply = recovering ? `${STILL_OPEN_NOTE} ${control.reply}` : control.reply;
     await answerIfPossible(answerable, () => interaction.editReply(reply));

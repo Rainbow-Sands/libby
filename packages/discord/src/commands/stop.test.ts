@@ -88,6 +88,7 @@ const KNOWN = {
 const CONTROL = {
   record: () => KNOWN,
   check: (userId: string) => checkRecordingControl(userId, "campaign-1", "stop"),
+  hold: () => () => {},
   ask: () => true,
   stop: () => {},
 };

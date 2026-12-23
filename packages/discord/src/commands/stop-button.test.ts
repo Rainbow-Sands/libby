@@ -118,6 +118,7 @@ function activeSession(end = vi.fn(async () => {})) {
         adminIds: new Set(["admin-1"]),
       }),
       check: (userId: string) => checkRecordingControl(userId, "campaign-1", "stop"),
+      hold: () => () => {},
       ask: () => true,
       stop: () => {},
     },
@@ -141,6 +142,25 @@ describe("Stop recording button", () => {
     expect(interaction.deferReply).toHaveBeenCalledWith({ flags: MessageFlags.Ephemeral });
     expect(session.end).toHaveBeenCalledOnce();
     expect(interaction.editReply).toHaveBeenCalledWith("Stopped. The session lasted 3h 02m.");
+  });
+
+  it("notes the request before Discord has answered, as the process may end at any moment", async () => {
+    const session = activeSession();
+    const hold = vi.spyOn(session.control, "hold");
+    const interaction = click("player-1");
+    const deferred = Promise.withResolvers<void>();
+    interaction.deferReply.mockReturnValue(deferred.promise);
+
+    const stopping = stopButton(interaction as unknown as Interaction);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(interaction.deferReply).toHaveBeenCalledOnce();
+    expect(hold).toHaveBeenCalledWith("player-1");
+    expect(session.end).not.toHaveBeenCalled();
+
+    deferred.resolve();
+    await stopping;
+    expect(session.end).toHaveBeenCalledOnce();
   });
 
   it("stops when Discord no longer takes an answer, as for a click during an outage", async () => {

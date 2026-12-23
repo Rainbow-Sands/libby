@@ -48,6 +48,7 @@ const { endRecovery } = await import("./pending-recovery.ts");
 const { loadRecordingControl } = await import("./commands/recording-control.ts");
 const { attachRecordingSession } = await import("./session.ts");
 const { busyClips } = await import("./clip-files.ts");
+const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
 const { restartedMessage, STRANGERS_REASON, voiceLostNotice } =
@@ -406,6 +407,56 @@ describe("a /stop during a recording from someone Libby can't check", () => {
     expect(isRecording()).toBe(true);
     expect(await readdir(sessionDir)).not.toContain("stop-asked.json");
     expect(gateway.posts).toEqual([]);
+  });
+});
+
+describe("a /stop that is still being checked when the process ends", () => {
+  const isRecording = () => getActiveSession(GUILD)?.sessionId === SESSION;
+
+  // The database is silent, and less than 3 seconds pass.
+  async function askJustBefore(userId: string) {
+    await say(ALICE);
+    await stored(1);
+    database.slowMs = 60 * 60_000;
+    const received = new Promise<void>((resolve) => {
+      client.once("interactionCreate", (interaction) => {
+        if (interaction.isChatInputCommand()) void stop.handler(interaction).catch(() => {});
+        resolve();
+      });
+    });
+    gateway.command("stop", userId);
+    await received;
+  }
+
+  it("isn't forgotten by a deploy, nor by a crash", async () => {
+    database.members = [ALICE, CAROL];
+    await askJustBefore(CAROL);
+    // All that a crash now would leave.
+    expect(readStopAskers(sessionDir)).toEqual([CAROL]);
+    await finish(getActiveSession(GUILD)!.suspend());
+    expect(readStopAskers(sessionDir)).toEqual([CAROL]);
+    expect(readStopMark(sessionDir)).toBeNull();
+
+    restartProcess();
+    gateway.joins.length = 0;
+    database.slowMs = 0;
+    await finish((await finish(recoverSessions(client, { recordingsDir: root }))).retries);
+    expect(isRecording()).toBe(false);
+    expect(gateway.joins).not.toContain(VOICE);
+    expect(database.status).toBe("transcribing");
+  });
+
+  it("doesn't keep her out of voice when they may not stop it", async () => {
+    await askJustBefore(MALLORY);
+    expect(readStopAskers(sessionDir)).toEqual([MALLORY]);
+    await finish(getActiveSession(GUILD)!.suspend());
+    restartProcess();
+    gateway.joins.length = 0;
+    database.slowMs = 0;
+    await finish((await finish(recoverSessions(client, { recordingsDir: root }))).retries);
+    expect(isRecording()).toBe(true);
+    expect(gateway.joins).toContain(VOICE);
+    expect(readStopAskers(sessionDir)).toEqual([]);
   });
 });
 
