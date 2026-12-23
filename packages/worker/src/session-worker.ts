@@ -48,6 +48,7 @@ import {
   reconcilePendingJobs,
   releaseActiveJobs,
   startJobQueue,
+  workQueue,
   stopJobQueue,
   storeAggregatedTranscript,
   storeRunLedger,
@@ -1324,17 +1325,18 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   // them to one that can (watchStorage).
   const transcriptionWork = {
     batchSize: TRANSCRIPTION_CONCURRENCY,
-    burstWhenBatchFull: true,
     perJobResults: true,
     // For each job's own retry limit, in its retry log line.
     includeMetadata: true,
   } as const;
-  const storageQueues: [name: string, start: () => Promise<string>][] = [
+  const storageQueues: [name: string, start: () => Promise<void>][] = [
     [
       JOB_QUEUES.transcribeSegment,
       () =>
-        boss.work<TranscribeSegmentJob, unknown, typeof transcriptionWork>(
+        workQueue<TranscribeSegmentJob, typeof transcriptionWork>(
+          boss,
           JOB_QUEUES.transcribeSegment,
+          1,
           transcriptionWork,
           async (jobs) => {
             return Promise.all(
@@ -1363,9 +1365,11 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     [
       JOB_QUEUES.advanceProcessingRun,
       () =>
-        boss.work<AdvanceProcessingRunJob>(
+        workQueue<AdvanceProcessingRunJob>(
+          boss,
           JOB_QUEUES.advanceProcessingRun,
-          { localConcurrency: PROCESSING_CONCURRENCY },
+          PROCESSING_CONCURRENCY,
+          {},
           async ([job]) => {
             if (job)
               await active.run(JOB_QUEUES.advanceProcessingRun, job, () =>
@@ -1379,24 +1383,22 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     [
       JOB_QUEUES.detectSpeakers,
       () =>
-        boss.work<DetectSpeakersJob>(
-          JOB_QUEUES.detectSpeakers,
-          { localConcurrency: 1 },
-          async ([job]) => {
-            if (!job) return;
-            await active.run(JOB_QUEUES.detectSpeakers, job, () =>
-              detectSpeakersOne(job.id, job.data, job.signal, job.retryCount),
-            );
-          },
-        ),
+        workQueue<DetectSpeakersJob>(boss, JOB_QUEUES.detectSpeakers, 1, {}, async ([job]) => {
+          if (!job) return;
+          await active.run(JOB_QUEUES.detectSpeakers, job, () =>
+            detectSpeakersOne(job.id, job.data, job.signal, job.retryCount),
+          );
+        }),
     ],
     // ffmpeg reads a whole track at a time.
     [
       JOB_QUEUES.splitTrack,
       () =>
-        boss.work<SplitTrackJob>(
+        workQueue<SplitTrackJob>(
+          boss,
           JOB_QUEUES.splitTrack,
-          { localConcurrency: TRACK_SPLIT_CONCURRENCY },
+          TRACK_SPLIT_CONCURRENCY,
+          {},
           async ([job]) => {
             if (!job) return;
             await active.run(JOB_QUEUES.splitTrack, job, () =>
@@ -1407,21 +1409,18 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     ],
     [
       JOB_QUEUES.updateCampaignWorld,
-      () =>
-        boss.work<UpdateCampaignWorldJob>(JOB_QUEUES.updateCampaignWorld, async ([job]) => {
+      async () => {
+        await boss.work<UpdateCampaignWorldJob>(JOB_QUEUES.updateCampaignWorld, async ([job]) => {
           if (job)
             await active.run(JOB_QUEUES.updateCampaignWorld, job, () =>
               updateCampaignWorldStep(job.data, job.retryCount),
             );
-        }),
+        });
+      },
     ],
   ];
   const storageGates = storageQueues.map(
-    ([name, start]) =>
-      new QueueGate(
-        async () => void (await start()),
-        () => boss.offWork(name, { wait: true }),
-      ),
+    ([name, start]) => new QueueGate(start, () => boss.offWork(name, { wait: true })),
   );
   for (const [, start] of storageQueues) await start();
   await boss.work<BackfillCampaignRecapsJob>(JOB_QUEUES.backfillCampaignRecaps, async ([job]) => {

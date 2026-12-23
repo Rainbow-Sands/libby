@@ -31,6 +31,7 @@ export {
   type LinkCampaignRecapsJob,
   type UpdateCampaignWorldJob,
 } from "./jobs.ts";
+export { workQueue } from "./work-queue.ts";
 export {
   SESSION_ARTIFACT_KINDS,
   type SessionArtifactKind,

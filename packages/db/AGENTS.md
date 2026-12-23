@@ -488,6 +488,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`findWorldJobs`, `liveWorldJobSql`), since it always queues the world job.
   `stuck-runs.db.test.ts` runs them against a real Postgres (`pnpm test:db`).
 - `jobs.ts` — lazy pg-boss lifecycle, queue definitions, and transactional sends.
+- `work-queue.ts` — `workQueue`, how the worker reads its `notify` queues: each
+  loop looks for the next job as soon as it finishes one. With `boss.work`
+  alone, jobs already waiting are picked up only every 30 seconds per loop.
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the
   sectioned recap, shared by the worker (structured output) and readers.
