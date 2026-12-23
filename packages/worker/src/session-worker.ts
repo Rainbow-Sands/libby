@@ -35,7 +35,9 @@ import {
   waitSpeakerDetection,
   failSegmentTranscription,
   getProcessingRun,
+  getPublishedLinesToKeep,
   getTranscriptGaps,
+  keepPublishedLines,
   getTranscriptSegments,
   markNotificationComplete,
   markNotificationFailed,
@@ -382,7 +384,19 @@ async function transcribeClip(
   }
 }
 
+// A clip this run couldn't transcribe keeps the line the published transcript
+// has of it, so putting a transcript together again never loses one.
+async function keepLines(runId: string): Promise<void> {
+  const kept = await getPublishedLinesToKeep(runId);
+  if (!kept) return;
+  const missing = new Set(kept.segmentIds);
+  const published = await loadTranscriptArtifact(kept.artifact);
+  const lines = published.segments.filter((line) => missing.has(line.segmentId));
+  if (lines.length > 0) await keepPublishedLines(runId, lines);
+}
+
 async function aggregateRun(run: ProcessingRunData): Promise<void> {
+  await keepLines(run.id);
   const [segments, gaps] = await Promise.all([
     getTranscriptSegments(run.id),
     getTranscriptGaps(run.sessionId, run.id),

@@ -16,7 +16,10 @@ import {
 } from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
 import { listOrphanedAudioObject } from "./orphaned-objects.ts";
+import { LATE_CLIP_MESSAGE } from "./processing-state.ts";
 import { advanceTranscriptionBarrier } from "./transcription.ts";
+
+export { LATE_CLIP_MESSAGE };
 
 export interface AudioSegmentRef {
   segmentId: string;
@@ -344,12 +347,6 @@ export type SegmentReadyResult = "queued" | "saved" | "refused";
 
 // Kept on a clip whose audio was never saved (a gap).
 export const LOST_CLIP_MESSAGE = "Libby lost this clip's audio before it was saved";
-
-// Kept on a clip whose audio came after its session's transcript was made.
-// DMs see it; "Transcribe N failed clips" (admins, on the session page)
-// picks the clip up.
-export const LATE_CLIP_MESSAGE =
-  "This clip reached Libby after the transcript was made. Libby saved its audio, so it isn't lost.";
 
 // Saves a finished clip's audio. A clip the recorder still holds after its
 // session closed (the bot came back after "Stop and process what was saved",

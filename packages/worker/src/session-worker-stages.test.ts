@@ -45,6 +45,8 @@ const db = vi.hoisted(() => ({
   claimAggregationIfReady: vi.fn(),
   getTranscriptSegments: vi.fn(),
   getTranscriptGaps: vi.fn(),
+  getPublishedLinesToKeep: vi.fn(),
+  keepPublishedLines: vi.fn(),
   storeAggregatedTranscript: vi.fn(),
   storeRunLedger: vi.fn(),
   storeRunRecap: vi.fn(),
@@ -198,6 +200,7 @@ beforeEach(() => {
   db.claimAggregationIfReady.mockResolvedValue(false);
   db.getTranscriptSegments.mockResolvedValue(TRANSCRIPT.segments);
   db.getTranscriptGaps.mockResolvedValue([]);
+  db.getPublishedLinesToKeep.mockResolvedValue(null);
   db.storeAggregatedTranscript.mockImplementation(async () =>
     advance("aggregating", {
       status: "summarizing",
@@ -268,6 +271,23 @@ describe("processRun stage loop", () => {
     expect(notify.postSessionLink).not.toHaveBeenCalled();
     expect(db.failProcessingRun).not.toHaveBeenCalled();
     expect(db.clearProcessingRunWait).not.toHaveBeenCalled();
+  });
+
+  it("keeps the published lines of clips it couldn't transcribe, before reading its lines", async () => {
+    state.run = baseRun();
+    const artifact = artifactRef("transcript");
+    const [lost, other] = [{ segmentId: "clip-1" }, { segmentId: "clip-2" }];
+    db.getPublishedLinesToKeep.mockResolvedValue({ artifact, segmentIds: ["clip-1", "clip-3"] });
+    storage.loadTranscriptArtifact.mockResolvedValueOnce({ version: 1, segments: [lost, other] });
+
+    await processRun("job-1", { runId: "run-1" });
+
+    expect(storage.loadTranscriptArtifact).toHaveBeenNthCalledWith(1, artifact);
+    expect(db.keepPublishedLines).toHaveBeenCalledExactlyOnceWith("run-1", [lost]);
+    expect(db.keepPublishedLines.mock.invocationCallOrder[0]).toBeLessThan(
+      db.getTranscriptSegments.mock.invocationCallOrder[0]!,
+    );
+    expect(state.run.status).toBe("done");
   });
 
   it("resumes a redelivered run at its stage without redoing earlier ones", async () => {

@@ -60,6 +60,17 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
+  A run that only puts a transcript together again (new names) takes over
+  every saved clip (`takeOverClips`) and waits for none: one without a
+  transcription becomes `failed` in that run. Before any run aggregates, the
+  worker gives such clips the line the published transcript has of them
+  (`getPublishedLinesToKeep`, `keepPublishedLines`), matched by clip id and put
+  back under the clip's own voice, so names apply as usual; the rest are gaps.
+  A clip's own transcription always wins, also an empty one, and a clip that
+  was discarded or deleted gets nothing back. `takeOverClipsLeftBehind` frees
+  runs that wait for clips of an earlier run, at worker startup and in
+  `restartStuckRun`. `publishedGapSql` is the one rule for which clips are gaps
+  in the published transcript, for the session page and the failures page.
 - `speakers.ts` — single-microphone ("room") uploads: the session and its
   speaker-detection job, recording what detection found as ordinary clips,
   Who's who names, remembered voices, and re-aggregating with new names.

@@ -39,7 +39,7 @@ import {
 import { runActivitySql, stalledRecordingSql } from "./stuck-run-check.ts";
 import { waitingTracks } from "./tracks.ts";
 import { LOST_CLIP_MESSAGE } from "./recording.ts";
-import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { advanceTranscriptionBarrier, takeOverClipsLeftBehind } from "./transcription.ts";
 import { lostWorldJobs } from "./world-stall-check.ts";
 import { lockWorld, worldUpdateRetry, type WorldUpdateRetry } from "./world-store.ts";
 
@@ -226,7 +226,11 @@ export async function restartStuckRun(
       // The barrier queues the run's advance job under the run's own id. If
       // pg-boss still keeps an old job with that id, the send is skipped, so
       // queue one under a fresh id too.
-      if ((await advanceTranscriptionBarrier(tx, runId)) && jobs.ids.has(runId)) {
+      const hasPublishedLines = await takeOverClipsLeftBehind(tx, runId);
+      if (
+        (await advanceTranscriptionBarrier(tx, runId, { hasPublishedLines })) &&
+        jobs.ids.has(runId)
+      ) {
         await enqueueJob(
           tx,
           JOB_QUEUES.advanceProcessingRun,

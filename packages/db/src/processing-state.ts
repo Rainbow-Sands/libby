@@ -128,3 +128,9 @@ export function stuckRunRetryJobId(runId: string, lastProgressMs: number): strin
 export function stuckSpeakerDetectionRetryJobId(runId: string, lastProgressMs: number): string {
   return derivedJobId(`speaker-detection-stuck-retry:${runId}:${Math.floor(lastProgressMs)}`);
 }
+
+// Kept on a clip whose audio came after its session's transcript was made.
+// DMs see it; "Transcribe N failed clips" (admins, on the session page)
+// picks the clip up.
+export const LATE_CLIP_MESSAGE =
+  "This clip reached Libby after the transcript was made. Libby saved its audio, so it isn't lost.";
