@@ -82,14 +82,15 @@ ports) first; otherwise `dev:setup` stops and tells you to.
 
 Stacks from before per-checkout projects belong to the shared project
 `libby-dev`. Once no checkout uses it, stop it with
-`docker compose -p libby-dev -f docker-compose.dev.yml down`.
+`docker compose -p libby-dev -f docker-compose.dev.yml down`; add `--volumes`
+to delete its data too.
 
 Vite takes the next free port when 5173 is busy. `ORIGIN` and `WEB_URL` still
 say 5173, which only matters for Discord login and the links the worker posts
 to Discord.
 
 Stacks created before SeaweedFS preallocation was turned off hold about 7 GB
-per bucket even when empty. To get that space back, delete the stack with
+per bucket even when nearly empty. To get that space back, delete the stack with
 `pnpm dev:down --volumes` and run `pnpm dev:setup` again.
 
 ## Dev sign-in

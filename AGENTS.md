@@ -88,7 +88,8 @@ pnpm test:db:up && pnpm test:db       # Postgres-backed tests (see below)
 
 If you start a dev or test environment, tear it down with its data before you
 finish: `pnpm dev:down --volumes` for `pnpm dev:setup`, `pnpm test:db:down`
-for `pnpm test:db:up`, and `docker rm -fv` for containers you started by hand.
+for `pnpm test:db:up`, and `docker rm -fv` for containers you started by hand (plus `docker volume rm`
+for any named volumes they used).
 If you need data that lasts, reuse one of the few long-lived environments
 (work in the checkout that owns it) instead of leaving a new one behind.
 
