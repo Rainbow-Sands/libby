@@ -12,7 +12,8 @@ export interface StopRequest {
   userId: string;
   // The session of the notice whose button was clicked; null for /stop.
   sessionId: string | null;
-  at: number;
+  // Its place among all requests (requestsMade). The clock may be set back.
+  nth: number;
 }
 
 interface PendingRecovery {
@@ -27,6 +28,8 @@ interface PendingRecovery {
   tasks: Set<PendingTask>;
   // What recovery closed here since the restart, instead of resuming it.
   closed: ClosedSession[];
+  // How many sessions it is closing now, which it no longer resumes.
+  closing: number;
   // How many /stop commands wait for the try under way, to tell everyone how it
   // went.
   waitingStops: number;
@@ -73,6 +76,7 @@ export function beginRecovery(
       // Recovery's first try, which ends with firstTryDone or endRecovery.
       tasks: new Set([newTask()]),
       closed: [],
+      closing: 0,
       waitingStops: 0,
     });
   }
@@ -203,6 +207,16 @@ async function wokenBefore(task: PendingTask, due: number): Promise<boolean> {
   return woken;
 }
 
+// Call it once recovery has decided to close a session instead of resuming it.
+// Returns what to call when that is over, whether it went well or not.
+export function noteClosing(guildId: string): () => void {
+  const recovery = pending.get(guildId);
+  if (recovery) recovery.closing++;
+  return () => {
+    if (recovery) recovery.closing--;
+  };
+}
+
 // Returns whether a /stop is waiting to tell everyone.
 export function noteClosed(guildId: string, closed: ClosedSession): boolean {
   const recovery = pending.get(guildId);
@@ -214,6 +228,8 @@ export interface TriedRecovery {
   // Whether nothing is left to try. It may still have been handed to
   // getUnfinishedShutdown, or have been resumed.
   settled: boolean;
+  // Whether it found a recording and is still busy ending it.
+  closing: boolean;
   closed: readonly ClosedSession[];
 }
 
@@ -263,8 +279,16 @@ export async function tryRecoveryNow(
   await Promise.race([Promise.all(tries), tooLong]);
   clearTimeout(timer);
   if (tellsAll) recovery.waitingStops--;
-  return { settled: recovery.tasks.size === 0, closed: recovery.closed };
+  return {
+    settled: recovery.tasks.size === 0,
+    closing: recovery.closing > 0,
+    closed: recovery.closed,
+  };
 }
+
+let requests = 0;
+// How many requests to stop were made so far, in all servers.
+export const requestsMade = () => requests;
 
 // Returns false when the server has nothing left to recover.
 export function requestStop(
@@ -273,7 +297,7 @@ export function requestStop(
   sessionId: string | null = null,
 ): boolean {
   const recovery = pending.get(guildId);
-  recovery?.stopRequests.push({ userId, sessionId, at: Date.now() });
+  recovery?.stopRequests.push({ userId, sessionId, nth: requests++ });
   return recovery !== undefined;
 }
 
@@ -289,8 +313,7 @@ export function stopWasAsked(
   return rememberStops(guildId)(sessionId, mayStop);
 }
 
-// `askedAt` is in ms since 1970.
-type MayStop = (userId: string, askedAt: number) => Promise<boolean>;
+type MayStop = (userId: string, nth: number) => Promise<boolean>;
 
 // The same question, which can still be asked once recovery has ended.
 export function rememberStops(
@@ -303,7 +326,7 @@ export function rememberStops(
       const request = recovery.stopRequests[next];
       if (!request) return false;
       if (request.sessionId !== null && request.sessionId !== sessionId) continue;
-      if (await mayStop(request.userId, request.at)) return true;
+      if (await mayStop(request.userId, request.nth)) return true;
     }
     return true;
   };

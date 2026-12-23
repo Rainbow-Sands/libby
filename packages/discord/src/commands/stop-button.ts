@@ -14,6 +14,7 @@ import { answerIfPossible, deferPrivately, formatDuration, privately } from "./r
 import {
   CHECKING_REPLY,
   STILL_OPEN_NOTE,
+  STILL_SAVING_REPLY,
   UNFINISHED_SHUTDOWN_REPLY,
   unknownRecordingReply,
 } from "./stop.ts";
@@ -56,8 +57,14 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
       answerIfPossible(answerable === true, () => interaction.editReply(CHECKING_REPLY)),
     );
     session = getActiveSession(interaction.guildId);
-    if (!session && tried && !tried.settled) {
-      await answerIfPossible(answerable, () => interaction.editReply(unknownRecordingReply(noted)));
+    if (
+      !session &&
+      tried &&
+      !tried.settled &&
+      !tried.closed.some((closed) => closed.sessionId === sessionId)
+    ) {
+      const reply = tried.closing ? STILL_SAVING_REPLY : unknownRecordingReply(noted);
+      await answerIfPossible(answerable, () => interaction.editReply(reply));
       return;
     }
   }

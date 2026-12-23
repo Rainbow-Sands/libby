@@ -28,8 +28,15 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 
 const { checkRecordingControl } = await import("./recording-control.ts");
 const { CHECKING_REPLY, stop, unknownRecordingReply } = await import("./stop.ts");
-const { beginRecovery, endRecovery, firstTryDone, keepTrying, noteClosed, stopWasAsked } =
-  await import("../pending-recovery.ts");
+const {
+  beginRecovery,
+  endRecovery,
+  firstTryDone,
+  keepTrying,
+  noteClosed,
+  noteClosing,
+  stopWasAsked,
+} = await import("../pending-recovery.ts");
 
 type StopInteraction = Parameters<typeof stop.handler>[0];
 
@@ -646,6 +653,86 @@ describe("/stop", () => {
         "Libby isn't recording right now. She can't check yet whether an earlier recording is still open, but will keep trying. She'll remember that you asked. If there is one and you're allowed to stop it, she'll end it as soon as she can check.",
       ],
     ]);
+  });
+
+  describe("with recovery at an earlier recording", () => {
+    const RECAP =
+      "Libby has saved the previous recording. The recap will be posted here when it's ready.";
+
+    async function stopAll(interactions: ReturnType<typeof fakeInteraction>[], waitMs = 0) {
+      recording.getActiveSession.mockReturnValue(null);
+      const handled = interactions.map((interaction) =>
+        stop.handler(interaction as unknown as StopInteraction),
+      );
+      await vi.advanceTimersByTimeAsync(waitMs);
+      await Promise.all(handled);
+    }
+
+    it("says after half a minute that she found it and is still saving it", async () => {
+      beginRecovery(recoveringBot());
+      const closed = noteClosing("guild-1");
+      const interaction = fakeInteraction();
+      try {
+        await stopAll([interaction], 30_000);
+      } finally {
+        closed();
+        endRecovery("guild-1");
+      }
+      expect(interaction.editReply.mock.calls).toEqual([
+        [CHECKING_REPLY],
+        ["Recording has already stopped. Libby is still saving it."],
+      ]);
+      expect(interaction.followUp).not.toHaveBeenCalled();
+    });
+
+    it("tells everyone what became of it when only what follows takes longer", async () => {
+      beginRecovery(recoveringBot());
+      noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" });
+      const interaction = fakeInteraction();
+      try {
+        await stopAll([interaction], 30_000);
+      } finally {
+        endRecovery("guild-1");
+      }
+      expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({ content: RECAP });
+    });
+
+    it.each(["recovery", "a shutdown to retry"])(
+      "tells everyone once, and whoever else asked privately: %s",
+      async (what) => {
+        const interactions = [fakeInteraction(), fakeInteraction(), fakeInteraction()];
+        if (what === "recovery") {
+          beginRecovery(recoveringBot());
+          noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" });
+        } else {
+          const result = { outcome: "recap", sessionId: "session-9" };
+          recording.getUnfinishedShutdown.mockReturnValue(vi.fn(async () => result));
+        }
+        try {
+          await stopAll(interactions, 30_000);
+        } finally {
+          endRecovery("guild-1");
+        }
+        expect(interactions.flatMap(({ followUp }) => followUp.mock.calls)).toEqual([
+          [{ content: RECAP }],
+        ]);
+        for (const { editReply } of interactions) expect(editReply).toHaveBeenLastCalledWith(RECAP);
+      },
+    );
+
+    it("lets the next one tell everyone when Discord refuses the first", async () => {
+      beginRecovery(recoveringBot());
+      noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" });
+      const [first, second] = [fakeInteraction(), fakeInteraction()];
+      first.followUp.mockRejectedValue(new Error("Missing Access"));
+      try {
+        await stopAll([first], 30_000);
+        await stopAll([second], 30_000);
+      } finally {
+        endRecovery("guild-1");
+      }
+      expect(second.followUp).toHaveBeenCalledExactlyOnceWith({ content: RECAP });
+    });
   });
 
   it("says the same while it looks for sessions it couldn't list", async () => {

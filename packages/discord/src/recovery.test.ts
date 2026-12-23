@@ -1354,8 +1354,9 @@ describe("a guild whose sessions can't be listed at startup", () => {
     await recoverWhile(() => requestStop("guild-1", "player-1"));
 
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
-    // Once for whoever asked, and once for the session to go by.
-    expect(reads).toBe(2);
+    // Once for whoever asked, once for those it came too early for, and once for
+    // the session to go by.
+    expect(reads).toBe(3);
   });
 
   it("has the session ask again about someone who asked after the last read began", async () => {
@@ -1374,6 +1375,60 @@ describe("a guild whose sessions can't be listed at startup", () => {
       setActiveSession("guild-1", null);
     }
     expect([...new Set(asked)]).toEqual(["new-player"]);
+  });
+
+  it.each([
+    ["", 0],
+    [", also when the clock is set back meanwhile", 3_600_000],
+  ])("reads again for someone who got a role and asked while it read%s", async (_case, back) => {
+    let memberIds = ["dm-1"];
+    db.getCampaignRoleHolders.mockImplementation(async () => {
+      const asRead = { memberIds, adminIds: [] };
+      if (memberIds.length === 1) {
+        memberIds = ["dm-1", "new-player"];
+        vi.setSystemTime(Date.now() - back);
+        requestStop("guild-1", "new-player");
+      }
+      return asRead;
+    });
+    db.getCampaignMeta.mockImplementation(async () => ({
+      guildId: "guild-1",
+      name: "The Sunken Library",
+      dmId: "dm-1",
+      recordingControl: "members",
+    }));
+    await recoverWhile(() => void requestStop("guild-1", "outsider"));
+
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+  });
+
+  it("has the session ask about nobody whom a later try could check in time", async () => {
+    const asked: string[] = [];
+    session.attachRecordingSession.mockImplementationOnce(() => {
+      recordHere("s1");
+      getActiveSession("guild-1")!.control.ask = (userId) => asked.push(userId) > 0;
+    });
+    let reads = 0;
+    db.getCampaignRoleHolders.mockImplementation(async () => {
+      if (++reads === 3) {
+        // The first try ends here: the disk fails to say whether it had ended.
+        vi.mocked(stopMark.recordingHadEnded).mockImplementationOnce(EIO);
+      }
+      if (reads <= 3) requestStop("guild-1", "outsider");
+      return { memberIds: ["dm-1"], adminIds: [] };
+    });
+    try {
+      const { retries } = await recoverSessions(bot(), { retryDelaysMs: DELAYS });
+      requestStop("guild-1", "outsider");
+      await vi.advanceTimersByTimeAsync(60_000);
+      await retries;
+    } finally {
+      setActiveSession("guild-1", null);
+    }
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(reads).toBeGreaterThan(3);
+    expect(asked).toEqual([]);
   });
 
   it("hears a /stop that comes in while it looks up the session's people", async () => {
@@ -1758,6 +1813,7 @@ describe("trying again sooner", () => {
     const { retries } = await recoverSessions(bot());
     await expect(tryRecoveryNow("guild-1")).resolves.toEqual({
       settled: true,
+      closing: false,
       closed: [{ sessionId: "s1", outcome: "unsaved" }],
     });
 
@@ -1770,7 +1826,11 @@ describe("trying again sooner", () => {
     db.getRecoverableSessionsForGuild.mockRejectedValue(new Error("bad query"));
     const { retries } = await recoverSessions(bot(), { retryDelaysMs: [5_000, 30_000] });
     for (let i = 0; i < 10; i++) {
-      await expect(tryRecoveryNow("guild-1")).resolves.toEqual({ settled: false, closed: [] });
+      await expect(tryRecoveryNow("guild-1")).resolves.toEqual({
+        settled: false,
+        closing: false,
+        closed: [],
+      });
     }
     expect(tries()).toBe(11);
     await vi.advanceTimersByTimeAsync(34_000);
@@ -1797,6 +1857,7 @@ describe("trying again sooner", () => {
     marked();
     await expect(joined).resolves.toEqual({
       settled: true,
+      closing: false,
       closed: [{ sessionId: "s1", outcome: "failed" }],
     });
     await retries;
@@ -1812,13 +1873,33 @@ describe("trying again sooner", () => {
     await vi.advanceTimersByTimeAsync(0);
     const early = tryRecoveryNow("guild-1");
     await vi.advanceTimersByTimeAsync(30_000);
-    await expect(early).resolves.toEqual({ settled: false, closed: [] });
+    await expect(early).resolves.toEqual({ settled: false, closing: false, closed: [] });
 
     const late = tryRecoveryNow("guild-1");
     answer([]);
-    await expect(late).resolves.toEqual({ settled: true, closed: [] });
+    await expect(late).resolves.toEqual({ settled: true, closing: false, closed: [] });
     await recovering;
     expect(tries()).toBe(1);
+  });
+
+  it("tells whoever waits half a minute that she found a recording and is ending it", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1")]);
+    const saved = Promise.withResolvers<void>();
+    worker.finishSessionShutdown.mockReturnValueOnce(saved.promise);
+    const recovering = recoverSessions(bot());
+    await vi.waitFor(() => expect(worker.finishSessionShutdown).toHaveBeenCalled());
+    const tried = tryRecoveryNow("guild-1");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(tried).resolves.toEqual({ settled: false, closing: true, closed: [] });
+
+    const again = tryRecoveryNow("guild-1");
+    saved.reject(dropped());
+    await recovering;
+    await expect(again).resolves.toMatchObject({ settled: false, closing: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await (
+      await recovering
+    ).retries;
   });
 });
 

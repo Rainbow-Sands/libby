@@ -36,7 +36,9 @@ import {
   keepTrying,
   lastShownIn,
   noteClosed,
+  noteClosing,
   rememberStops,
+  requestsMade,
   tryRecoveryNow,
 } from "./pending-recovery.ts";
 import { postNotResumed, unsureMessage } from "./recovery-notice.ts";
@@ -150,22 +152,26 @@ function newRecoveryState(guildId: string): RecoveryState {
 
 async function checkStopAsked(session: RecoverableSession, state: RecoveryState): Promise<void> {
   if (state.askedFor) return;
-  // One read for everyone: with a slow database, someone who asks again and
-  // again would otherwise keep her out of voice. Whoever it came too early for
-  // is handed to the session if that goes on.
-  state.askedLate.clear();
-  let readAt = Infinity;
-  const check = recordingControlCheck(session.campaignId, "stop");
-  const mayStop = async (userId: string, askedAt = 0) => {
-    readAt = Math.min(readAt, Date.now());
-    const { allowed } = await check(userId);
-    if (allowed) state.askedFor = state.stopAsked = true;
-    else if (askedAt >= readAt) state.askedLate.add(userId);
-    return allowed;
-  };
-  for (const userId of state.askers.get(session.id) ?? []) if (await mayStop(userId)) return;
-  // Last, as it also hears of those who ask meanwhile.
-  if (await state.stopWasAsked(session.id, mayStop)) state.stopAsked = true;
+  // One read for everyone, and one more if it came too early for someone: with a
+  // slow database, someone who asks again and again would otherwise keep her out
+  // of voice. Whoever the second came too early for as well is handed to the
+  // session if that goes on.
+  for (let reads = 0; reads < 2; reads++) {
+    state.askedLate.clear();
+    let before: number | null = null;
+    const check = recordingControlCheck(session.campaignId, "stop");
+    const mayStop = async (userId: string, nth = -1) => {
+      before ??= requestsMade();
+      const { allowed } = await check(userId);
+      if (allowed) state.askedFor = state.stopAsked = true;
+      else if (nth >= before) state.askedLate.add(userId);
+      return allowed;
+    };
+    for (const userId of state.askers.get(session.id) ?? []) if (await mayStop(userId)) return;
+    // Last, as it also hears of those who ask meanwhile.
+    if (await state.stopWasAsked(session.id, mayStop)) state.stopAsked = true;
+    if (state.stopAsked || state.askedLate.size === 0) return;
+  }
 }
 
 // Another restart must not resume a session recovery has decided to end. When
@@ -370,10 +376,15 @@ async function recoverSession(
   // On a retry she may have been moved since the session was listed.
   session.channelId = lastShownIn(guild.id) ?? session.channelId;
   const close = async () => {
-    ifReadable(state, () => rememberAskers(session, state));
-    markEnded(session, state);
-    const outcome = await closeRecoveredSession(bot, session, state);
-    if (noteClosed(guild.id, { sessionId: session.id, outcome })) state.told.stop = true;
+    const closed = noteClosing(guild.id);
+    try {
+      ifReadable(state, () => rememberAskers(session, state));
+      markEnded(session, state);
+      const outcome = await closeRecoveredSession(bot, session, state);
+      if (noteClosed(guild.id, { sessionId: session.id, outcome })) state.told.stop = true;
+    } finally {
+      closed();
+    }
   };
 
   if (session.status === "closing") {

@@ -26,9 +26,16 @@ vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
 
 const { checkRecordingControl } = await import("./recording-control.ts");
 const { stopButton, ALREADY_STOPPED_REPLY } = await import("./stop-button.ts");
-const { CHECKING_REPLY, unknownRecordingReply } = await import("./stop.ts");
-const { beginRecovery, endRecovery, firstTryDone, keepTrying, stopWasAsked } =
-  await import("../pending-recovery.ts");
+const { CHECKING_REPLY, STILL_SAVING_REPLY, unknownRecordingReply } = await import("./stop.ts");
+const {
+  beginRecovery,
+  endRecovery,
+  firstTryDone,
+  keepTrying,
+  noteClosed,
+  noteClosing,
+  stopWasAsked,
+} = await import("../pending-recovery.ts");
 const { recordingNotice, stopButtonId } = await import("../recording-notice.ts");
 
 type Interaction = Parameters<typeof stopButton>[0];
@@ -348,6 +355,27 @@ describe("Stop recording button", () => {
       [CHECKING_REPLY],
       [unknownRecordingReply(true)],
     ]);
+  });
+
+  it.each([
+    ["while she is still ending it", true, STILL_SAVING_REPLY],
+    ["once she has ended it", false, ALREADY_STOPPED_REPLY],
+  ])("says that it has stopped after half a minute %s", async (_when, busy, reply) => {
+    vi.useFakeTimers();
+    recording.getActiveSession.mockReturnValue(null);
+    beginRecovery(recoveringBot());
+    if (busy) noteClosing("guild-1");
+    else noteClosed("guild-1", { sessionId: SESSION, outcome: "recap" });
+    const interaction = click("player-1");
+    try {
+      const handled = stopButton(interaction as unknown as Interaction);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await handled;
+    } finally {
+      endRecovery("guild-1");
+      vi.useFakeTimers({ toFake: ["Date"] });
+    }
+    expect(interaction.editReply.mock.calls).toEqual([[CHECKING_REPLY], [reply]]);
   });
 
   it("follows the usual rule when recovery resumes the recording", async () => {

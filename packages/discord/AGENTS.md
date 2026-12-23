@@ -488,7 +488,7 @@ that.
 
 `/start`, `/stop` and the Stop button don't wait for the next try: they start it
 at once (`tryRecoveryNow`), wait up to 30 seconds for it, and answer by how it
-went. Such a try is an extra one and never brings giving up any nearer. After 3
+went. Of several `/stop`s that waited for the same recording, one tells everyone. Such a try is an extra one and never brings giving up any nearer. After 3
 seconds they say that Libby is checking (`sayWhileWaiting`), and the result
 replaces that. When recovery resumed the recording because the person may not
 stop it, the refusal first says that it is still open.
