@@ -473,6 +473,17 @@ describe("whether nobody spoke", () => {
     expect(heardAll()).toEqual({ heardAll: false });
   });
 
+  it("is not when an encoder failed in the middle of a clip", async () => {
+    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("hello"));
+    await settle();
+    voice.encoders[0].crash();
+    await settle();
+    await session.end();
+    expect(heardAll()).toEqual({ heardAll: false });
+  });
+
   it("is not when a clip could not be registered while it was recorded", async () => {
     const { receiver, session } = attach();
     worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
@@ -728,9 +739,16 @@ describe("an activation", () => {
     await settle();
     receiver.fail("alice");
     await settle();
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    // Nothing more comes, so the clip ends as after any silence.
+    receiver.pause("alice");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await settle();
 
-    expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("partial");
+    expect(clipAudio(voice.encoders[0])).toBe("partial");
     expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(worker.completeAudioSegment.mock.calls[0][3].endedAt).toBe("2026-12-18T21:00:00.000Z");
+    expect(receiver.subscriptions.size).toBe(0);
   });
 });
 
@@ -752,19 +770,19 @@ describe("a speaker whose clip fails while they talk", () => {
     expect(session.segmentCount).toBe(2);
   });
 
-  it("gets a new clip at once when the receive stream fails", async () => {
+  it("stays in the same clip when the receive stream fails", async () => {
     const { receiver } = attach();
     receiver.speak("alice", packet("first half"));
     await settle();
 
     receiver.fail("alice");
     await settle();
-    receiver.speak("alice", packet("second half"));
+    receiver.speak("alice", packet(", second half"));
     receiver.fallSilent("alice");
     await settle();
 
-    expect(voice.encoders.map(clipAudio)).toEqual(["first half", "second half"]);
-    expect(worker.completeAudioSegment).toHaveBeenCalledTimes(2);
+    expect(voice.encoders.map(clipAudio)).toEqual(["first half, second half"]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
   });
 
   it("waits longer and longer while clips keep failing, though they pause and start again", async () => {
@@ -872,17 +890,65 @@ describe("a speaker whose clip fails as they finish talking", () => {
   });
 });
 
-it("keeps recording someone with a bad packet every few seconds", async () => {
-  const { receiver } = attach();
-  for (let i = 0; i < 20; i++) {
-    receiver.speak("alice", packet(`${i} `));
-    await settle(3);
-    await vi.advanceTimersByTimeAsync(2_000);
-    receiver.fail("alice");
-    await settle(3);
-  }
+describe("a speaker whose packets can't all be read", () => {
+  it("is recorded in one clip, with every packet that can", async () => {
+    const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    const { receiver } = attach();
+    for (let i = 0; i < 50; i++) {
+      receiver.speak("alice", packet(`${i} `));
+      await settle(3);
+      receiver.fail("alice");
+      await settle(3);
+      await vi.advanceTimersByTimeAsync(40);
+      // So the pass over unsaved clips leaves it alone all along.
+      expect(clipFiles.busyClips.size).toBe(1);
+    }
+    receiver.speak("alice", packet("end"));
+    receiver.fallSilent("alice");
+    await settle();
 
-  expect(voice.encoders.map(clipAudio)).toEqual(Array.from({ length: 20 }, (_, i) => `${i} `));
+    const all = Array.from({ length: 50 }, (_, i) => `${i} `).join("");
+    expect(voice.encoders.map(clipAudio)).toEqual([`${all}end`]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(clipFiles.busyClips.size).toBe(0);
+    expect(vi.mocked(console.error)).toHaveBeenCalledOnce();
+    // Node warns once a stream collects more than 10 listeners.
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it("gets a new clip when one can be read again after 2 s, though they never paused", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("before"));
+    await settle();
+    for (let ms = 0; ms < 10_000; ms += 100) {
+      receiver.fail("alice");
+      await settle(2);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(voice.encoders).toHaveLength(1);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+
+    receiver.speak("alice", packet("after"));
+    receiver.fallSilent("alice");
+    await settle();
+    expect(voice.encoders.map(clipAudio)).toEqual(["before", "after"]);
+    expect(worker.registerAudioSegment.mock.calls[1][2].timestamp).toBe("2026-12-18T21:00:10.000Z");
+    // The first, and one about every 5 seconds.
+    expect(vi.mocked(console.error).mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it("is not recorded again once the session ends", async () => {
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+    receiver.fail("alice");
+    await session.end();
+    await settle();
+    receiver.speak("alice", packet("too late"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(voice.encoders.map(clipAudio)).toEqual(["words"]);
+    expect(receiver.subscriptions.size).toBe(0);
+  });
 });
 
 describe("an encoder that can't be started", () => {
@@ -1901,6 +1967,37 @@ describe("while the check of who is there has not passed", () => {
       expect(clipAudio(voice.encoders.at(-1)!)).toBe("back");
     },
   );
+
+  it.each(["before", "after"])(
+    "ends an open clip for good when a bad packet comes just %s it",
+    async (when) => {
+      const { receiver, supervisor } = attach();
+      receiver.speak("alice", packet("said"));
+      await settle();
+      if (when === "before") receiver.fail("alice");
+      supervisor.mayRecord.mockReturnValue(false);
+      supervisor.onUnconfirmed();
+      if (when === "after") receiver.fail("alice");
+      await settle();
+      expect(receiver.subscriptions.size).toBe(0);
+      receiver.speak("alice", packet("a stranger"));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(voice.encoders.map(clipAudio)).toEqual(["said"]);
+      expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("doesn't listen again after a bad packet, though the clip wasn't told yet", async () => {
+    const { receiver, supervisor } = attach();
+    receiver.speak("alice", packet("said"));
+    await settle();
+    supervisor.mayRecord.mockReturnValue(false);
+    receiver.fail("alice");
+    await settle();
+    expect(receiver.subscriptions.size).toBe(0);
+    expect(voice.encoders.map(clipAudio)).toEqual(["said"]);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
 });
 
 describe("a session that can't be closed for an error of its own", () => {
