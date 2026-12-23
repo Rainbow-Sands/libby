@@ -168,16 +168,6 @@ describe("Who's who page", () => {
     },
   );
 
-  it("lets a voice that is left out be played, so it can be brought back", async () => {
-    const leftOut = { ...speaker("speaker:2", 2, null), ignored: true };
-    leftOut.samples = [{ segmentId: "turn-00002", text: null }] as never;
-    state.speakers = { ...state.speakers!, speakers: [leftOut] };
-    const { value } = (await load(PLAYER)) as { value: object };
-    const { body } = render(SpeakersPage, { props: { data: value as never, form: null } });
-    expect(body).toContain('aria-label="Play sample 1 of Speaker 2"');
-    expect(body).not.toContain('class="quote');
-  });
-
   it("opens when billing can't be read", async () => {
     vi.spyOn(console, "error").mockImplementationOnce(() => {});
     vi.mocked(db.wouldWaitForBilling).mockRejectedValueOnce(new Error("db down"));

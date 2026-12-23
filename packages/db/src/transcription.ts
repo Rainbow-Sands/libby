@@ -658,7 +658,9 @@ export interface TranscribedSegments {
 
 // Completed clips for a session, transcribed at or after `since`, for the live
 // transcript. Only the Whisper fields that order and filter utterances are
-// read, not the full raw response, to keep the transfer small.
+// read, not the full raw response, to keep the transfer small. It is what
+// people see, so clips of voices left out in Who's who are not among them;
+// the clips themselves stay, for a voice that is brought back.
 export async function listTranscribedSegments(
   sessionId: string,
   since?: Date,
@@ -668,6 +670,11 @@ export async function listTranscribedSegments(
     eq(sessionSegments.transcriptionStatus, "completed"),
     isNotNull(sessionSegments.transcript),
     isNotNull(sessionSegments.transcribedAt),
+    sql`not exists (
+      select 1 from ${sessionSpeakers}
+      where ${sessionSpeakers.sessionId} = ${sessionSegments.sessionId}
+        and ${sessionSpeakers.label} = ${sessionSegments.userId} and ${sessionSpeakers.ignored}
+    )`,
   ];
   if (since) predicates.push(gte(sessionSegments.transcribedAt, since));
 
