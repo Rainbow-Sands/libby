@@ -9,7 +9,12 @@ import { listSessionProblems } from "./session-problems.ts";
 import { saveSpeakerAssignments, waitSpeakerDetection } from "./speakers.ts";
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
-import { finishClosingSession, markSegmentReady } from "./recording.ts";
+import {
+  finishClosingSession,
+  getRecordingStoppedAt,
+  markSegmentReady,
+  registerLateSegments,
+} from "./recording.ts";
 
 // The stuck-run retries against a real Postgres (`pnpm test:db`), since they
 // hinge on row locks, timestamps and pg-boss's own job table.
@@ -155,6 +160,15 @@ async function loseJobs(runId: string) {
   await db.execute(
     sql`update pgboss.job set state = 'failed', completed_on = now() where data->>'runId' = ${runId}`,
   );
+}
+
+function unregisteredClip(segmentId: string, minutesFromNow: number) {
+  return {
+    segmentId,
+    audioObjectKey: `audio/${segmentId}.ogg`,
+    timestamp: new Date(Date.now() + minutesFromNow * 60_000).toISOString(),
+    userId: "user-1",
+  };
 }
 
 describe("stuck run retries (Postgres)", () => {
@@ -580,6 +594,30 @@ describe("stuck run retries (Postgres)", () => {
       sql`select count(*)::int as count from orphaned_objects`,
     );
     expect(orphans.count).toBe(0);
+  });
+
+  it("keeps clips recorded after the last registered one, up to the moment it was stopped", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 1,
+      clips: [{ audio: "ready", transcription: "completed", updatedHoursAgo: 1 }],
+    });
+    // The session's end is long before this clip, which the bot couldn't
+    // register before an admin stopped the session.
+    const during = unregisteredClip("during-outage", -50);
+    const justAfter = unregisteredClip("after-stop", 0.05);
+    expect(await getRecordingStoppedAt(sessionId)).toBeNull();
+    expect(await stopLostRecording(runId)).toEqual({ kind: "stopped" });
+    const stoppedAt = await getRecordingStoppedAt(sessionId);
+    expect(Math.abs(stoppedAt!.getTime() - Date.now())).toBeLessThan(5_000);
+
+    expect(await registerLateSegments(sessionId, runId, [during, justAfter])).toEqual({
+      refused: ["after-stop"],
+      unusable: [],
+    });
+    expect(await markSegmentReady(sessionId, runId, "during-outage")).toBe("saved");
   });
 
   it("transcribes a clip the bot sends after it was stopped while others still are", async () => {

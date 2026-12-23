@@ -149,17 +149,22 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   handler, which runs on the user's first packet before that packet reaches
   subscribers, so subscribe synchronously there: any `await` before
   `receiver.subscribe` loses the start of what was said. The clip is registered
-  in Postgres alongside the recording, and a clip whose registration fails is
-  deleted instead of uploaded.
+  in Postgres alongside the recording (`clip-registration.ts`), retrying with
+  backoff for as long as the session records, so a database blip costs no
+  audio. Until it is registered, a sidecar (`clips/<id>.json`, `clip-files.ts`)
+  says whose clip it is. The database's answer that the session no longer
+  records (`SessionNotRecordingError`) ends the session here at once; the clip
+  keeps its file and sidecar for `saveUnsavedClips` to decide on.
 - Marking an upload ready enqueues its pg-boss transcription job in the same
   transaction, so the worker can transcribe while the session is still active.
 - Session shutdown first stops new activations, then finalizes all active
   receiver/decoder/ffmpeg pipelines before closing the durable session. The
   close transition and transcription barrier then enqueue post-session work
   when every activation is terminal. Keep this ordering so speech in progress
-  during `/stop` or auto-end is retained. A clip still finalizing 30s after
-  shutdown starts is aborted (ffmpeg is killed and the clip discarded), so one
-  stuck clip can't keep the bot in voice.
+  during `/stop` or auto-end is retained. Clips stop taking audio the moment
+  shutdown starts (`stopListening`), before any database call. A clip still
+  finalizing 30s after shutdown starts is aborted (ffmpeg is killed and the
+  clip discarded), so one stuck clip can't keep the bot in voice.
 - Shutdown (`session-end.ts`) retries its database transitions with backoff
   (about 15s). If they still fail, the bot leaves voice anyway and the
   session's row stays `recording`/`closing` for startup recovery; `/start`
@@ -238,7 +243,21 @@ Uploads retry with backoff for about a minute; a clip that still fails keeps
 its file, and both shutdown and recovery retry such clips
 (`clip-files.ts: saveUnsavedClips`) before closing the session. Cleanup only
 deletes clips whose segment is `ready` or `discarded`, and keeps the session
-directory while any `recording` or `failed` clip remains. A clip that finishes after its
+directory while any `recording` or `failed` clip, or one with a sidecar and no
+segment, remains. `saveUnsavedClips` first registers clips that still have a
+sidecar (`registerLateSegments`, one statement for all of them, or one each
+when Postgres rejects one's details), then saves them like the rest. One
+refused because its session was deleted, or stopped before the clip began, is
+deleted. When they can't be registered it rejects, and shutdown and recovery
+leave the session open and try again: closing it would make the transcript
+without them. Recovery rejoins voice all the same. A clip nothing identifies
+(no segment and no readable sidecar), or that Postgres rejects, moves to
+`unusable/` in the session directory: its audio is kept, and holds nothing up.
+A file that can't be read, moved or deleted is logged and never stops the
+other clips or the session. Before any clip is uploaded, `completeAudioSegment`
+asks when an admin stopped the session (`getRecordingStoppedAt`) and cuts off
+what came later, since the bot may have recorded on until it next reached the
+database; a clip that can't be cut is not uploaded, and tried again later. A clip that finishes after its
 session closed (stopped from `/admin/failures` while the bot was away, or an
 upload retried later) still goes through `completeAudioSegment`, which saves
 it late (`markSegmentReady`) or, when refused for good, deletes its upload and
@@ -248,3 +267,5 @@ local file. At startup recovery also lists the session directories under
 the background saves or clears their clips (`saveUnsavedClips` with no run,
 which discards no clip, makes a clip left `recording` with no usable audio a
 gap, and deletes files too short to hold audio) and removes each directory once it is empty.
+It also deletes the directories of sessions listed as deleted
+(`getDeletedSessionIds`); one the database merely doesn't know is left alone.

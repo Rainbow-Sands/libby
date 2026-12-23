@@ -1,5 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { isMediaFailure } from "./clip-audio.ts";
+import { execFileSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { isMediaFailure, truncateClip } from "./clip-audio.ts";
 
 // What execFile rejects with when ffmpeg fails, and whether that means the
 // file itself can't be read (a gap) or only this attempt failed (a retry).
@@ -57,5 +69,74 @@ describe("isMediaFailure", () => {
     );
     expect(isMediaFailure(new Error("spawn failed"))).toBe(false);
     expect(isMediaFailure(null)).toBe(false);
+  });
+});
+
+const hasFfmpeg = (() => {
+  try {
+    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+    execFileSync("ffprobe", ["-version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+function seconds(file: string): number {
+  const args = ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file];
+  return Number(execFileSync("ffprobe", args));
+}
+
+// CI installs ffmpeg, so there a missing one fails this test.
+describe.skipIf(!hasFfmpeg && !process.env.CI)("truncateClip", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "truncate-clip-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  // A low tone, then a high one for what was said after a stop at 2.25s: a clip
+  // may run 0.2s behind the clock, so that can start at 2.05s.
+  function record(): string {
+    const file = path.join(dir, "clip.ogg");
+    const tones = "sine=f=300:d=2.05[a];sine=f=3000:d=8[b];[a][b]concat=v=0:a=1,aresample=48000";
+    const encode = ["-v", "error", "-filter_complex", tones, "-c:a", "libopus", "-b:a", "64k"];
+    execFileSync("ffmpeg", encode.concat(file));
+    return file;
+  }
+  it("keeps only what was said before the cut", async () => {
+    const file = record();
+    expect(await truncateClip(file, 2.25)).toBe(true);
+    expect(seconds(file)).toBeGreaterThan(1.9);
+    expect(seconds(file)).toBeLessThanOrEqual(2.03);
+    // Nothing of the high tone is left: the low one alone reads -58 dB here.
+    const levels = execFileSync(
+      "sh",
+      [
+        "-c",
+        `ffmpeg -hide_banner -i "$1" -af highpass=f=2500,volumedetect -f null - 2>&1`,
+        "sh",
+        file,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(Number(/mean_volume: (-?[\d.]+) dB/.exec(levels)?.[1])).toBeLessThan(-50);
+    expect(readdirSync(dir)).toEqual(["clip.ogg"]);
+  });
+
+  it("leaves a shorter clip its audio, also one a crash cut off", async () => {
+    const file = record();
+    truncateSync(file, Math.floor(statSync(file).size * 0.7));
+    const before = seconds(file);
+    expect(await truncateClip(file, 60)).toBe(true);
+    expect(seconds(file)).toBeCloseTo(before, 1);
+  });
+
+  it("says when nothing is left, and keeps the clip when it can't be cut", async () => {
+    expect(await truncateClip(record(), 0.1)).toBe(false);
+    const broken = path.join(dir, "broken.ogg");
+    writeFileSync(broken, "not audio");
+    await expect(truncateClip(broken, 5)).rejects.toThrow("ffmpeg failed");
+    expect(readFileSync(broken, "utf8")).toBe("not audio");
   });
 });

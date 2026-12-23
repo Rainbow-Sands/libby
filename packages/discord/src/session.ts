@@ -26,7 +26,14 @@ import {
 } from "./voice-connection.ts";
 import { describeDuration, watchVoiceChannel } from "./voice-channel-watch.ts";
 import { EMPTY_CHANNEL_GRACE_MS } from "./env.ts";
-import { hasMeaningfulAudio, removeSavedClips, saveUnsavedClips } from "./clip-files.ts";
+import {
+  hasMeaningfulAudio,
+  removeSavedClips,
+  saveUnsavedClips,
+  sidecarPath,
+  writeSidecar,
+} from "./clip-files.ts";
+import { registerClip, type Registration } from "./clip-registration.ts";
 import {
   beginSessionShutdown,
   completeAudioSegment,
@@ -236,16 +243,22 @@ export function attachRecordingSession(
   // the uploads in progress.
   const pendingSegments = new Set<string>();
   const uploads = new Set<Promise<unknown>>();
-  const registrations = new Set<Promise<boolean>>();
+  const registrations = new Set<Promise<Registration>>();
+  // Tells clips still waiting to be registered that recording has stopped.
+  const recordingStopped = new AbortController();
 
   // Set once shutdown starts: no new activations from then on.
   let stopping = false;
   const stopListening = () => {
     stopping = true;
+    recordingStopped.abort();
     channelWatch.stop();
     stopSupervising();
     stopHeartbeat();
     connection.receiver.speaking.off("start", speakingStartHandler);
+    // Nothing said from now on is recorded, however long the database takes
+    // to close the session. What was already said is kept.
+    for (const activation of activeActivations) void activation.finish();
   };
   const ender = createSessionEnder({
     stopListening,
@@ -274,7 +287,7 @@ export function attachRecordingSession(
   });
 
   let ended = false;
-  // A failed shutdown stays registered (see releaseVoice), so /stop can retry it.
+  // A failed shutdown stays registered (see releaseVoice), so it can be retried.
   const endSession = async (): Promise<void> => {
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
@@ -373,25 +386,33 @@ export function attachRecordingSession(
       username,
     };
     const clipPath = path.join(sessionDir, ref.audioFile);
-    const registered = registerAudioSegment(sessionId, runId, ref).then(
-      () => true,
-      (error: unknown) => {
-        console.error(`[session] could not register segment ${segmentId}:`, error);
-        return false;
-      },
+    // Until Postgres knows about the clip, this is what says whose it is.
+    writeSidecar(clipPath, runId, ref);
+    const registered = registerClip(
+      () => registerAudioSegment(sessionId, runId, ref),
+      recordingStopped.signal,
+      segmentId,
     );
     registrations.add(registered);
     void registered.finally(() => registrations.delete(registered));
 
-    // A clip that was never registered is unknown to the session, so its
-    // file is dropped instead of uploaded.
+    void registered.then(async (registration) => {
+      if (registration !== "registered") return;
+      await rm(sidecarPath(clipPath), { force: true }).catch((error: unknown) =>
+        console.error(`[session] could not remove the sidecar of ${segmentId}:`, error),
+      );
+    });
+    // A clip Postgres didn't register waits on disk with its sidecar.
+    // saveUnsavedClips tries again when the session ends, and drops it only if
+    // the session was deleted, or stopped before the clip began.
     const activation = startActivation(
       sessionDir,
       ref,
       connection,
       async (endedAt) => {
-        if (!(await registered)) {
-          await rm(clipPath, { force: true });
+        const registration = await registered;
+        if (registration !== "registered") {
+          writeSidecar(clipPath, runId, { ...ref, endedAt });
           return;
         }
         const upload = completeAudioSegment(sessionId, runId, clipPath, {
@@ -405,8 +426,9 @@ export function attachRecordingSession(
         await upload;
       },
       async (reason) => {
-        if (await registered) await discardAudioSegment(sessionId, runId, segmentId, reason);
-        else await rm(clipPath, { force: true });
+        if ((await registered) === "registered") {
+          await discardAudioSegment(sessionId, runId, segmentId, reason);
+        }
       },
     );
     listening.set(userId, activation);
@@ -417,9 +439,14 @@ export function attachRecordingSession(
       if (listening.get(userId) === activation) listening.delete(userId);
     });
     void activation.completed.finally(() => activeActivations.delete(activation));
-    // A session that stopped accepting audio records no more of this clip.
-    void registered.then((accepted) => {
-      if (!accepted) void activation.finish();
+    // The session was stopped elsewhere (the failures page, or deleted), so
+    // recording stops at once rather than at the next heartbeat.
+    void registered.then((registration) => {
+      if (registration !== "refused" || stopping) return;
+      console.log(`[session] ${guildId}:${sessionId} no longer records in Postgres, ending it`);
+      endSession().catch((err: unknown) =>
+        console.error("[session] closed-session end error:", err),
+      );
     });
   };
 

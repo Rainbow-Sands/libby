@@ -1,10 +1,11 @@
 import { getVoiceConnection } from "@discordjs/voice";
 import type { Client, Guild, VoiceBasedChannel } from "discord.js";
-import { readdir } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   failProcessingRun,
   getClosedSessionDirs,
+  getDeletedSessionIds,
   getRecoverableSessionsForGuild,
   type RecoverableSession,
   type RecoverableSessionStatus,
@@ -63,11 +64,20 @@ async function recoverSession(
   session: RecoverableSession,
   state: RecoveryState,
 ): Promise<void> {
-  // saveUnsavedClips handles each clip's own errors; a clip that still can't
-  // be saved keeps its file and doesn't stop the session's recovery.
-  const segmentCount = await saveUnsavedClips(session.id, session.runId, session.sessionDir);
-  const close = () =>
-    closeRecoveredSession(bot, session.id, session.runId, session.status, session.sessionDir);
+  // Trouble with the clips must not keep Libby out of voice: they are tried
+  // again when the session ends. It must not close without them, though.
+  let clipsError: unknown;
+  const segmentCount = await saveUnsavedClips(session.id, session.runId, session.sessionDir).catch(
+    (error: unknown) => {
+      console.error(`[recovery] could not save the clips of session ${session.id}:`, error);
+      clipsError = error;
+      return 0;
+    },
+  );
+  const close = async () => {
+    if (clipsError) throw clipsError;
+    await closeRecoveredSession(bot, session.id, session.runId, session.status, session.sessionDir);
+  };
 
   if (session.status === "closing") {
     console.log(`[recovery] completing shutdown for session ${session.id}`);
@@ -192,6 +202,24 @@ async function listClosedSessionDirs(
   }
 }
 
+// Deletes what is left on disk of sessions someone deleted. Only a session
+// deleteSession listed counts: one merely missing from the database may mean
+// that this is the wrong or a new one. Goes by the directories, not the
+// servers the bot is in. Never rejects.
+async function clearDeletedSessions(root: string): Promise<void> {
+  for (const guildId of await readdir(root).catch(() => [])) {
+    try {
+      const names = await readdir(path.join(root, guildId)).catch(() => []);
+      for (const sessionId of await getDeletedSessionIds(names)) {
+        await rm(path.join(root, guildId, sessionId), { recursive: true, force: true });
+        console.log(`[recovery] removed the clips of deleted session ${sessionId}`);
+      }
+    } catch (error) {
+      console.error(`[recovery] could not clear deleted sessions of ${guildId}:`, error);
+    }
+  }
+}
+
 // Each leftover clip is saved if its session can still use it, and otherwise
 // deleted with its upload; the session's directory goes once it is empty.
 // Never rejects.
@@ -219,7 +247,7 @@ export async function recoverSessions(
   }: RecoverSessionsOptions = {},
 ): Promise<RecoveryResult> {
   console.log("Recovering active sessions from Postgres.");
-  const retries: Promise<void>[] = [];
+  const retries: Promise<void>[] = [clearDeletedSessions(root)];
 
   for (const [guildId, guild] of bot.guilds.cache) {
     const closed = await listClosedSessionDirs(guildId, root);

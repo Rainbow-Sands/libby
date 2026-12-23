@@ -41,6 +41,22 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`listOrphanedAudioObject`; for a row that is gone, by the worker when
   storage won't delete the upload) and the recorder deletes its copies. A clip already `ready` is `saved`, never
   refused, so a retried call never deletes accepted audio.
+  `registerRecordingSegment` throws `SessionNotRecordingError` when the
+  session no longer records, so the bot can tell a refusal from a failed query,
+  and is safe to repeat. `registerLateSegments` registers clips recorded while
+  the database was down, once it is back: also for a session that is closing or
+  closed, if the clip began before the session was stopped. That moment is
+  `recording_stopped_at` when an admin stopped a lost recording, whose
+  `ended_at` is only the end of its last registered clip, and `ended_at`
+  otherwise. A clip that began before it but ran past it is cut there before
+  its upload (`completeAudioSegment` in `@rainbot/worker`). Such a clip is awaited while its run still records or
+  transcribes, and otherwise starts as a gap. It refuses every clip of a
+  session listed in `deleted_sessions` (`getDeletedSessionIds`), and throws for
+  one that is merely missing: the bot deletes audio on a refusal, so a wrong or
+  new database must never look like one. Both run on a small pool of their own
+  (`TimeLimitedDb` in `client.ts`), whose connections are closed when an
+  attempt takes over 10 seconds; the client has no such limit itself, so
+  hung clips would otherwise use up the connections heartbeats need.
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
@@ -62,7 +78,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   rather than writing it off.
 - `processing-runs.ts` — inference state, publication, and queue reconciliation.
 - `session-deletion.ts` — `deleteSession`, the one way a session is deleted
-  (campaign DM or admin, from the session page). A session in the world can
+  (campaign DM or admin, from the session page). It lists the id in
+  `deleted_sessions`, so the bot can delete clips it still holds. A session in the world can
   go only while no later session builds on it: in one transaction under the
   world lock it undoes every Ask Libby change applied after its world update
   (newest first, from their snapshots; the session's own recap and recaps
@@ -463,8 +480,9 @@ and run lock order", pins each pairing that once did):
   the active run waits for billing: then it first takes the run, the session
   and its clips `NOWAIT` (`lockWaitingSession`), so it never waits for a
   transaction that waits for it, and refuses as busy instead.
-- **A late clip** (`markSegmentReady`): the session `FOR KEY SHARE`, then
-  the active run `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
+- **A late clip** (`markSegmentReady`, `registerLateSegments`): the session
+  `FOR KEY SHARE`, then the active run (`registerLateSegments`: the clip's own
+  run) `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
   waits for a run starting, so that run is seen, and never blocks the
   session writes of transactions holding a run. The run's share lock waits
   for the barrier (`FOR UPDATE`), so a run still transcribing counts the
@@ -480,7 +498,7 @@ and COMMIT). Never query inside a loop: write many rows with one multi-row
 statement (`excluded.<column>` in `onConflictDoUpdate`, `returning` for
 generated ids) and enqueue many jobs with `enqueueJobs`. Run independent reads
 with `Promise.all`, and bound a read by a subquery (`throughSession`) rather
-than reading the bound first. Recording only starts once
+than reading the bound first. A clip is uploaded only once
 `registerRecordingSegment` returns, so it stays a single statement.
 
 ## Migrations

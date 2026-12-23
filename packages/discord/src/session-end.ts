@@ -16,6 +16,7 @@ export interface SessionEndSteps {
   // ender stops waiting carry on.
   waitForUploads: (saved: () => void) => Promise<void>;
   // Must return soon after the limit's signal aborts.
+  // Rejects when the database can't be told about every clip.
   saveLeftoverClips: (limit: SaveLimit) => Promise<void>;
   // DB: closing -> transcribing.
   finishShutdown: () => Promise<void>;
@@ -127,14 +128,19 @@ export function createSessionEnder(
     try {
       await unlessAborted(steps.waitForUploads(limit.saved), limit.signal);
       // Give clips whose upload failed during the session another chance
-      // before the session closes on them.
-      await steps
-        .saveLeftoverClips(limit)
-        .catch((error: unknown) =>
-          console.error("[session] could not save leftover clips:", error),
-        );
-      limit.stop();
-      await withRetry("finishing shutdown", steps.finishShutdown, retryDelaysMs, sleep).catch(
+      // before the session closes on them. The session must not close while
+      // the database hasn't heard of one of its clips: the transcript would be
+      // made without it.
+      let clipsSaved = false;
+      const finish = async () => {
+        if (!clipsSaved) {
+          await steps.saveLeftoverClips(limit);
+          clipsSaved = true;
+          limit.stop();
+        }
+        await steps.finishShutdown();
+      };
+      await withRetry("finishing shutdown", finish, retryDelaysMs, sleep).catch(
         (error: unknown) => {
           throw new SessionShutdownIncompleteError(error);
         },

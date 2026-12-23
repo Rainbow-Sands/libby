@@ -22,11 +22,17 @@ const worker = vi.hoisted(() => ({
   beginSessionShutdown: vi.fn(),
   finishSessionShutdown: vi.fn(),
 }));
-const db = vi.hoisted(() => ({ getProcessingRun: vi.fn(), recordRecordingHeartbeat: vi.fn() }));
+const db = vi.hoisted(() => ({
+  getProcessingRun: vi.fn(),
+  recordRecordingHeartbeat: vi.fn(),
+  SessionNotRecordingError: class SessionNotRecordingError extends Error {},
+}));
 const clipFiles = vi.hoisted(() => ({
   hasMeaningfulAudio: vi.fn(),
   saveUnsavedClips: vi.fn(),
   removeSavedClips: vi.fn(),
+  writeSidecar: vi.fn(),
+  sidecarPath: (clipPath: string) => clipPath.replace(/\.ogg$/, ".json"),
 }));
 const voice = vi.hoisted(() => ({
   connections: [] as FakeVoiceConnection[],
@@ -182,6 +188,10 @@ function attach(initialSegmentCount = 0) {
     session: getActiveSession(GUILD)!,
     channel,
   };
+}
+
+function clipAudioOf(encoder: FakeClipEncoder): string {
+  return Buffer.concat(encoder.input).toString();
 }
 
 function deferred<T = void>() {
@@ -383,19 +393,68 @@ describe("an activation", () => {
     });
   });
 
-  it("deletes the clip instead of uploading it when registering it failed", async () => {
-    worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
+  it("ends the session when the database answers that it no longer records, keeping the clip", async () => {
+    worker.registerAudioSegment.mockRejectedValue(new db.SessionNotRecordingError());
     const { receiver } = attach();
 
-    receiver.speak("alice", packet("lost words"));
+    receiver.speak("alice", packet("said before anyone knew"));
+    await settle();
+    receiver.speak("alice", packet("too late"));
     await settle();
 
-    // The session can't accept the clip, so it stops recording it at once.
     const [encoder] = voice.encoders;
-    expect(encoder.inputEnded).toBe(true);
-    expect(existsSync(encoder.outputPath)).toBe(false);
+    expect(clipAudioOf(encoder)).toBe("said before anyone knew");
+    expect(events).toContain("left voice");
+    // Whether it began before the session was stopped is for
+    // registerLateSegments to say, through saveUnsavedClips.
+    expect(existsSync(encoder.outputPath)).toBe(true);
+    expect(clipFiles.writeSidecar).toHaveBeenLastCalledWith(
+      encoder.outputPath,
+      RUN,
+      expect.objectContaining({ userId: "alice", endedAt: expect.any(String) }),
+    );
+    expect(events.indexOf("saved leftover clips")).toBeGreaterThan(events.indexOf("left voice"));
     expect(worker.completeAudioSegment).not.toHaveBeenCalled();
     expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+  });
+
+  it("keeps recording while the database is down, and saves the clip once it is back", async () => {
+    worker.registerAudioSegment.mockRejectedValue(new Error("connection refused"));
+    const { receiver } = attach();
+
+    receiver.speak("alice", packet("said in the outage"));
+    await settle();
+    await vi.advanceTimersByTimeAsync(20_000);
+    receiver.speak("alice", packet(" and still talking"));
+    await settle();
+    expect(voice.encoders[0].inputEnded).toBe(false);
+    worker.registerAudioSegment.mockResolvedValue(undefined);
+    receiver.fallSilent("alice");
+    await settle();
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await settle();
+
+    expect(voice.encoders).toHaveLength(1);
+    // With the pause between them filled with silence.
+    const recorded = Buffer.concat(voice.encoders[0].input).toString();
+    expect(recorded).toMatch(/^said in the outage.* and still talking$/s);
+    const refs = worker.registerAudioSegment.mock.calls.map(([, , ref]) => ref);
+    expect(refs.length).toBeGreaterThan(2);
+    expect(new Set(refs.map((ref) => ref.segmentId)).size).toBe(1);
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(true);
+  });
+
+  it("writes a sidecar before the clip is registered, saying whose it is", async () => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("hello"));
+    expect(clipFiles.writeSidecar).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/\.ogg$/),
+      RUN,
+      expect.objectContaining({ userId: "alice", timestamp: "2026-12-18T21:00:00.000Z" }),
+    );
   });
 
   it("discards a clip without meaningful audio", async () => {
@@ -431,18 +490,6 @@ describe("an activation", () => {
       expect.any(String),
       "ffmpeg exited with 1",
     );
-  });
-
-  it("deletes a failed clip that was never registered", async () => {
-    worker.registerAudioSegment.mockRejectedValue(new Error("database down"));
-    const { receiver } = attach();
-
-    receiver.speak("alice", packet("hello"));
-    voice.encoders[0].outcome = "fail";
-    await settle();
-
-    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
-    expect(existsSync(voice.encoders[0].outputPath)).toBe(false);
   });
 
   it("replaces a corrupt packet with silence and keeps recording", async () => {
@@ -594,6 +641,67 @@ describe("ending a session", () => {
     expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
   });
 
+  it("leaves clips the database never heard of on disk for the leftover-clip sweep", async () => {
+    worker.registerAudioSegment.mockRejectedValue(new Error("connection refused"));
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("said in the outage"));
+    await settle();
+
+    vi.setSystemTime(new Date("2026-12-18T21:00:07Z"));
+    await session.end();
+
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(true);
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    expect(worker.discardAudioSegment).not.toHaveBeenCalled();
+    // The sidecar now says when the clip ended too, and the sweep may have it.
+    expect(clipFiles.writeSidecar).toHaveBeenLastCalledWith(
+      voice.encoders[0].outputPath,
+      RUN,
+      expect.objectContaining({ userId: "alice", endedAt: "2026-12-18T21:00:07.000Z" }),
+    );
+    expect(clipFiles.saveUnsavedClips).toHaveBeenCalledOnce();
+    expect(clipFiles.saveUnsavedClips.mock.calls[0]![3].skip.size).toBe(0);
+  });
+
+  it("leaves voice though the database never answers a clip's registration", async () => {
+    worker.registerAudioSegment.mockImplementation(() => new Promise(() => {}));
+    const { receiver, session, connection } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+
+    const ending = session.end();
+    await settle();
+    // Nothing more is recorded meanwhile.
+    receiver.speak("alice", packet(" after stop"));
+    await settle();
+    expect(connection.destroyCount).toBe(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    await ending;
+
+    expect(connection.destroyCount).toBe(1);
+    expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("words");
+    expect(existsSync(voice.encoders[0].outputPath)).toBe(true);
+  });
+
+  it("stops recording a speaker at once, though the database is slow to close the session", async () => {
+    const begin = deferred();
+    worker.beginSessionShutdown.mockImplementation(() => begin.promise);
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("before stop"));
+    await settle();
+
+    const ending = session.end();
+    await settle();
+    receiver.speak("alice", packet(" after stop"));
+    await settle();
+    begin.resolve();
+    await ending;
+
+    expect(Buffer.concat(voice.encoders[0].input).toString()).toBe("before stop");
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
   it("records nobody new once shutdown has begun", async () => {
     const begin = deferred();
     worker.beginSessionShutdown.mockImplementation(() => begin.promise);
@@ -665,6 +773,21 @@ describe("ending a session", () => {
     await unfinished!.retry();
     expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect(connection.destroyCount).toBe(1);
+    expect(getUnfinishedShutdown(GUILD)).toBeNull();
+  });
+
+  it("keeps the shutdown to retry while a clip can't be registered, and then closes the session", async () => {
+    clipFiles.saveUnsavedClips.mockRejectedValue(new Error("connection refused"));
+    const { session } = attach();
+    const ending = session.end().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await ending).toBeInstanceOf(SessionShutdownIncompleteError);
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
+
+    clipFiles.saveUnsavedClips.mockResolvedValue(1);
+    await getUnfinishedShutdown(GUILD)!.retry();
+
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     expect(getUnfinishedShutdown(GUILD)).toBeNull();
   });
 

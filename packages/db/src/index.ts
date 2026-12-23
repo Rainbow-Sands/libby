@@ -233,6 +233,7 @@ export {
   type SessionRecap,
   type TableStats,
 } from "./session-notes.ts";
+export { isDataError } from "./client.ts";
 export {
   beginClosingSession,
   createRecordingSession,
@@ -250,7 +251,12 @@ export {
   markSegmentReady,
   LATE_CLIP_MESSAGE,
   LOST_CLIP_MESSAGE,
+  getDeletedSessionIds,
+  getRecordingStoppedAt,
+  registerLateSegments,
+  type LateRegistration,
   registerRecordingSegment,
+  SessionNotRecordingError,
   type AudioSegmentRef,
   type SegmentReadyResult,
   type CreateRecordingSessionInput,
