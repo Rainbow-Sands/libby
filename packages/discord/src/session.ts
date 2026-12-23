@@ -460,13 +460,18 @@ export function attachRecordingSession(
   // When the last clip known of began, or for one from before a restart, when
   // it ended if that is known.
   let lastClipAt = resumed?.awaySince.getTime() ?? 0;
-  // Until when the session went on, for people: the last time it recorded, if
-  // that isn't now. `endsAt` is its end in Postgres and in the note on disk
-  // (stop-mark.ts), which is never before one of its clips began. After a restart
-  // there may be one from before that nobody here knows of, for example on a disk
-  // that is missing now. It may have begun at any time until this process took over.
+  // Until when the session went on, for people: the last time it recorded, or
+  // when everyone left, if that isn't now. `endsAt` is its end in Postgres and in
+  // the note on disk (stop-mark.ts), which is never before one of its clips began.
+  // After a restart there may be one from before that nobody here knows of, for
+  // example on a disk that is missing now. It may have begun at any time until this
+  // process took over.
   const wentOnUntil = () => {
-    const lastRecorded = Math.min(Date.now(), voice.awaySince()?.getTime() ?? Infinity);
+    const lastRecorded = Math.min(
+      Date.now(),
+      voice.awaySince()?.getTime() ?? Infinity,
+      channelWatch.emptySince ?? Infinity,
+    );
     const until = Math.max(lastRecorded, lastClipAt + 1);
     return {
       until,

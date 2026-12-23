@@ -4,7 +4,7 @@ import { isGatewayUp } from "./gateway.ts";
 // How long the recorded channel may stay empty of humans before the session
 // ends. Everyone dropping at once (a Discord hiccup, a channel hop, a break)
 // shouldn't end the session or split it in two.
-export const DEFAULT_EMPTY_CHANNEL_GRACE_MS = 2 * 60_000;
+export const DEFAULT_EMPTY_CHANNEL_GRACE_MS = 15 * 60_000;
 
 // setTimeout fires at once for a longer delay.
 const MAX_GRACE_SECONDS = Math.floor(2 ** 31 / 1000) - 1;
@@ -51,6 +51,9 @@ export interface VoiceChannelWatchOptions {
 export interface VoiceChannelWatch {
   // The voice channel the bot is recording in right now.
   readonly channelId: string;
+  // When the last human left, in ms since 1970; null while someone is there.
+  // Kept once the watch has stopped.
+  readonly emptySince: number | null;
   // Checks the channel now rather than on the next voice update. A session
   // resumed after a restart may come back to a channel everyone already left,
   // and no voice update would ever arrive to end it.
@@ -85,6 +88,7 @@ export function watchVoiceChannel(
 ): VoiceChannelWatch {
   let watched = channelId;
   let stopped = false;
+  let emptySince: number | null = null;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
   // null when the channel isn't in the cache, so its state is unknown.
@@ -133,6 +137,8 @@ export function watchVoiceChannel(
   const check = (guild: Guild) => {
     const empty = isEmpty(guild);
     if (empty === null) return;
+    // A new grace period doesn't change when they left.
+    emptySince = empty ? (emptySince ?? Date.now()) : null;
     if (!empty) {
       if (clearGrace()) {
         console.log(`[session] someone rejoined, not ending — ${guildId}`);
@@ -184,6 +190,9 @@ export function watchVoiceChannel(
     checkNow,
     get channelId() {
       return watched;
+    },
+    get emptySince() {
+      return emptySince;
     },
     stop: () => {
       stopped = true;

@@ -441,11 +441,15 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   is being recorded. It is still repeated
   after a warning or a new gateway session since that restart.
   The empty-channel auto-end (`voice-channel-watch.ts`) follows the bot when it
-  is moved to another channel. It waits a grace period (2 minutes,
+  is moved to another channel. It waits a grace period (15 minutes,
   `EMPTY_CHANNEL_GRACE_SECONDS`) after the last human leaves, posting a notice
   to the session's notification channel, and a human rejoining cancels it.
   A grace period that runs out while the gateway is down ends nothing; once the
-  gateway is back an empty channel gets a new one.
+  gateway is back an empty channel gets a new one. A session that ends while the
+  channel is empty, `/stop` included, ended when it emptied (`emptySince`): that is
+  the length people are told and `sessions.ended_at`, and what
+  `stopped.json` says. It is never before the start of a clip, since clips that begin after the
+  end are refused.
   Every way of ending stops the watch, which clears the timer. The channel is
   also checked once on attach, so a session resumed into an empty channel
   still ends.

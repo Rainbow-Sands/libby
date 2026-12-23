@@ -85,6 +85,7 @@ const voice = vi.hoisted(() => ({
       onGraceCancel?: () => void;
       graceMs?: number;
     };
+    emptySince: number | null;
     stop: ReturnType<typeof vi.fn>;
     checkNow: ReturnType<typeof vi.fn>;
   }[],
@@ -205,6 +206,7 @@ vi.mock("./voice-channel-watch.ts", async (importOriginal) => ({
     const watch = {
       options,
       channelId,
+      emptySince: null as number | null,
       stop: vi.fn(() => events.push("stopped watching")),
       checkNow: vi.fn(() => {
         if (voice.emptyAtFirst) options.onGraceStart!(120_000);
@@ -1814,6 +1816,49 @@ describe("ending a session", () => {
     watch.options.onGraceStart!(120_000);
     await settle();
     expect(sent).toEqual([expect.stringMatching("^Everyone left the voice channel")]);
+  });
+
+  describe("that ends while the channel is empty", () => {
+    const ended = () => worker.finishSessionShutdown.mock.calls.at(-1)![2] as Date;
+
+    it.each(["the time runs out", "/stop"])("ended when everyone left: %s", async (how) => {
+      const { watch, session } = attach();
+      await vi.advanceTimersByTimeAsync(5 * MINUTE);
+      const leftAt = Date.now();
+      watch.emptySince = leftAt;
+      watch.options.onGraceStart!(15 * MINUTE);
+      await vi.advanceTimersByTimeAsync(10 * MINUTE);
+      expect(session.lastedMs()).toBe(65 * MINUTE);
+      if (how === "/stop") await session.end();
+      else watch.options.onEmpty();
+      await settle();
+      expect(ended()).toEqual(new Date(leftAt));
+      expect(notice.closeRecordingNotice).toHaveBeenCalledWith(expect.anything(), RUN, SAVING, {
+        durationMs: 65 * MINUTE,
+      });
+    });
+
+    it("never ended before a clip began, which would be refused", async () => {
+      const { receiver, watch, session } = attach();
+      watch.emptySince = Date.now();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      // Someone came whom the gateway didn't tell of.
+      const spokeAt = Date.now();
+      receiver.speak("alice", packet("hello"));
+      await settle();
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      await session.end();
+      expect(ended().getTime()).toBeGreaterThan(spokeAt);
+      expect(ended().getTime()).toBeLessThan(Date.now() - 50_000);
+    });
+
+    it("counts again once someone is back", async () => {
+      const { watch, session } = attach();
+      watch.emptySince = Date.now();
+      await vi.advanceTimersByTimeAsync(10 * MINUTE);
+      watch.emptySince = null;
+      expect(session.lastedMs()).toBe(70 * MINUTE);
+    });
   });
 
   it("saves the channel it is moved to at once", async () => {

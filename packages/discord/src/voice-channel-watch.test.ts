@@ -325,6 +325,26 @@ describe("watchVoiceChannel while the gateway is down", () => {
     expect(onEmpty).not.toHaveBeenCalled();
   });
 
+  it("remembers when everyone left, through a new grace period and the end", () => {
+    const leftAt = Date.now();
+    const { guild, watch, onEmpty, onGraceStart } = emptied();
+    guild.shard.status = Status.Ready;
+    vi.advanceTimersByTime(1_000);
+    expect(onGraceStart).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(onEmpty).toHaveBeenCalledTimes(1);
+    watch.stop();
+    expect(watch.emptySince).toBe(leftAt);
+  });
+
+  it("forgets it once someone is back", () => {
+    const { guild, watch } = emptied();
+    guild.channels.cache.get("channel-1")!.members.set("alice", { user: { bot: false } });
+    guild.shard.status = Status.Ready;
+    vi.advanceTimersByTime(1_000);
+    expect(watch.emptySince).toBeNull();
+  });
+
   it("stops waiting once stopped", () => {
     const { guild, watch, onEmpty, onGraceStart } = emptied();
     watch.stop();
@@ -364,10 +384,10 @@ describe("watchVoiceChannel while the gateway is down", () => {
 });
 
 describe("emptyChannelGraceMs", () => {
-  it("defaults to two minutes", () => {
-    expect(DEFAULT_EMPTY_CHANNEL_GRACE_MS).toBe(120_000);
-    expect(emptyChannelGraceMs(undefined)).toBe(120_000);
-    expect(emptyChannelGraceMs("")).toBe(120_000);
+  it("defaults to 15 minutes", () => {
+    expect(DEFAULT_EMPTY_CHANNEL_GRACE_MS).toBe(900_000);
+    expect(emptyChannelGraceMs(undefined)).toBe(900_000);
+    expect(emptyChannelGraceMs("")).toBe(900_000);
   });
 
   it("reads seconds from the override", () => {
