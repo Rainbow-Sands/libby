@@ -95,9 +95,11 @@ const GONE_HINTS: Partial<Record<number, string>> = {
     "An intent was switched off in the developer portal (Bot › Privileged Gateway Intents).",
 };
 
-// How long Discord may be silent while the bot waits for its session to resume.
-export const RESUME_LIMIT_MS = 2 * 60_000;
+// Discord may be silent for 3 minutes while the bot waits for its session to
+// resume: discord.js itself may need almost 2 to notice a dead connection. Counted
+// in polls, not by the clock, which goes on while the process is paused.
 const RESUME_POLL_MS = 5_000;
+const RESUME_LIMIT_POLLS = 36;
 
 export interface GatewayGoneOptions {
   // Hears why, before anything else does: discord.js destroys the voice
@@ -125,21 +127,21 @@ export function watchGatewayGone(client: Client, { onGone, signal }: GatewayGone
       `Discord closed the connection for good (code ${code}, ${name}).${hint ? ` ${hint}` : ""}`,
     );
   };
-  // By shard, since when it waits without hearing anything. What was missed is
-  // sent before the answer, so any event starts the time again; the answers to
-  // heartbeats aren't events.
-  const waitingSince = new Map<number, number>();
-  const onEvent = (_packet: unknown, shardId: number) => void waitingSince.delete(shardId);
-  const onReconnecting = (shardId: number) => void waitingSince.delete(shardId);
+  // By shard, for how many polls it has waited without hearing anything. What was
+  // missed is sent before the answer, so any event starts the count again, and so
+  // does a new connection; the answers to heartbeats aren't events.
+  const silentPolls = new Map<number, number>();
+  const onEvent = (_packet: unknown, shardId: number) => void silentPolls.delete(shardId);
+  const onReconnecting = (shardId: number) => void silentPolls.delete(shardId);
   const timer = setInterval(() => {
     for (const [shardId, { status }] of client.ws.shards) {
       if (status !== Status.Resuming) {
-        waitingSince.delete(shardId);
+        silentPolls.delete(shardId);
         continue;
       }
-      const since = waitingSince.get(shardId) ?? Date.now();
-      waitingSince.set(shardId, since);
-      if (Date.now() - since < RESUME_LIMIT_MS) continue;
+      const polls = (silentPolls.get(shardId) ?? 0) + 1;
+      silentPolls.set(shardId, polls);
+      if (polls < RESUME_LIMIT_POLLS) continue;
       gone("Discord never answered the request to resume the connection.");
       return;
     }

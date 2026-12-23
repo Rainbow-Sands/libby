@@ -681,11 +681,14 @@ async function pass(ms: number) {
 
 describe("a connection that Discord closes", () => {
   const exit = vi.fn();
+  // At once, while the exit waits for the clips.
+  const gone = vi.fn();
   let stopping: AbortController;
 
   // As index.ts does.
   beforeEach(() => {
     exit.mockReset();
+    gone.mockReset();
     stopping = new AbortController();
     const shutdown = createProcessShutdown({
       sessions: getActiveSessions,
@@ -694,7 +697,10 @@ describe("a connection that Discord closes", () => {
       exit,
     });
     watchGatewayGone(client, {
-      onGone: (failure) => void shutdown({ failure }),
+      onGone: (failure) => {
+        gone(failure);
+        void shutdown({ failure });
+      },
       signal: stopping.signal,
     });
   });
@@ -754,7 +760,7 @@ describe("a connection that Discord closes", () => {
       });
       gateway.refuse(code);
       await finish(ready);
-      expect(exit).not.toHaveBeenCalled();
+      expect(gone).not.toHaveBeenCalled();
       expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
     },
   );
@@ -768,12 +774,12 @@ describe("a connection that Discord closes", () => {
       await pass(5_000);
     }
 
-    it("exits after two minutes, and the next process logs in anew and goes on", async () => {
+    it("exits after three minutes, and the next process logs in anew and goes on", async () => {
       await say(ALICE);
       await stored(1);
       await getStuck();
-      await pass(115_000);
-      expect(exit).not.toHaveBeenCalled();
+      await pass(170_000);
+      expect(gone).not.toHaveBeenCalled();
       expect(getActiveSession(GUILD)?.sessionId).toBe(SESSION);
       await pass(5_000);
       await until(() => exit.mock.calls.length > 0);
@@ -789,33 +795,55 @@ describe("a connection that Discord closes", () => {
       expect(gateway.joins).toContain(VOICE);
     });
 
+    it("doesn't exit when the process wakes from a pause, or the clock is set", async () => {
+      await getStuck();
+      vi.setSystemTime(Date.now() + 60 * 60_000);
+      await pass(10_000);
+      expect(gone).not.toHaveBeenCalled();
+    });
+
+    it("counts anew for a new connection", async () => {
+      await getStuck();
+      await pass(150_000);
+      // Too short for a poll to find it away.
+      gateway.drop();
+      const deadline = performance.now() + 8_000;
+      while (gateway.resumes < 2 && performance.now() < deadline) await sleep(5);
+      expect(gateway.resumes).toBe(2);
+      await sleep(50);
+      await pass(150_000);
+      expect(gone).not.toHaveBeenCalled();
+      await pass(30_000);
+      await until(() => exit.mock.calls.length > 0);
+    });
+
     it("counts from the last missed event, and not once it is resumed", async () => {
       await getStuck();
       for (let i = 0; i < 4; i++) {
-        await pass(100_000);
+        await pass(150_000);
         const heard = new Promise((resolve) => client.once("raw", resolve));
         gateway.dispatch("TYPING_START", {});
         await heard;
       }
-      expect(exit).not.toHaveBeenCalled();
+      expect(gone).not.toHaveBeenCalled();
       const resumed = new Promise((resolve) => client.once("shardResume", resolve));
       gateway.dispatch("RESUMED", {});
       await resumed;
       await pass(300_000);
-      expect(exit).not.toHaveBeenCalled();
+      expect(gone).not.toHaveBeenCalled();
     });
 
     it("isn't watched for while there is no connection, nor in a shutdown", async () => {
       gateway.down = true;
       gateway.drop();
       await pass(600_000);
-      expect(exit).not.toHaveBeenCalled();
+      expect(gone).not.toHaveBeenCalled();
       gateway.down = false;
       gateway.answerResumes = false;
       await until(() => gateway.resumes === 1);
       stopping.abort();
       await pass(600_000);
-      expect(exit).not.toHaveBeenCalled();
+      expect(gone).not.toHaveBeenCalled();
     });
   });
 });
