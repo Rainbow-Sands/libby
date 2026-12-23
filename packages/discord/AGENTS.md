@@ -67,7 +67,9 @@ admin, the same rule as the web app's campaign pages. When no
 campaign matches, autocomplete offers one hint choice (`NO_CAMPAIGN_VALUE`)
 pointing at `/link-campaign`; Discord still runs the command if it's picked, so
 handlers answer that value (and any typed text that isn't a UUID) without a
-database lookup. `/remove-player` suggests the picked campaign's players.
+database lookup. `/start` also takes a campaign's typed name, and none at all when
+only one is linked (`commands/pick-campaign.ts`); otherwise it lists the choices
+and never guesses. `/remove-player` suggests the picked campaign's players.
 
 Who may start and stop recording is a campaign setting (`campaigns.recording_control`:
 any campaign member, the default, or only the DM; whoever `canManageCampaign`

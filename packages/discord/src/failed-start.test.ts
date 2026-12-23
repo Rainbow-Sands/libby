@@ -46,7 +46,7 @@ vi.mock("@rainbot/db", () => ({
       .filter(([, row]) => row.guildId === guildId && /recording|closing/.test(row.status))
       .map(([runId, row]) => ({ id: row.sessionId, runId, status: row.status }));
   },
-  getCampaignsForGuild: async () => [{ id: "campaign-1" }],
+  getCampaignsForGuild: async () => [{ id: "campaign-1", name: "The Sunken Library" }],
   setRecordingNoticeMessage: async () => {},
 }));
 const worker = vi.hoisted(() => {

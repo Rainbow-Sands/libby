@@ -109,7 +109,7 @@ beforeEach(() => {
   db.getCampaignAccess.mockResolvedValue({ isMember: true });
   db.getCampaignRoleHolders.mockResolvedValue({ memberIds: ["dm-1"], adminIds: [] });
   db.getUnlinkedCampaignsForDm.mockResolvedValue([{ id: CAMPAIGN, name: "Curse of Strahd" }]);
-  db.getCampaignsForGuild.mockResolvedValue([{ id: CAMPAIGN }]);
+  db.getCampaignsForGuild.mockResolvedValue([{ id: CAMPAIGN, name: "The Sunken Library" }]);
   // The DM is paid up; pauses and the trial are covered in start.test.ts.
   db.getCampaignDmState.mockResolvedValue({ canRun: true, onTrial: false });
   worker.startRecordingSession.mockResolvedValue("run-1");

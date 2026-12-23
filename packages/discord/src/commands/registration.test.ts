@@ -33,4 +33,10 @@ describe("command registration", () => {
       expect(command.data.toJSON().default_member_permissions).toBeUndefined();
     },
   );
+
+  it("lets /start be run without naming the campaign", () => {
+    expect(start.data.toJSON().options).toEqual([
+      expect.objectContaining({ name: "campaign", required: false, autocomplete: true }),
+    ]);
+  });
 });
