@@ -31,6 +31,7 @@ type Send = () => Promise<{ id: string }>;
 let sends: Record<string, Send>;
 const sent: string[] = [];
 const replies: unknown[] = [];
+let editFails: (content: unknown) => boolean;
 const takes =
   (id: string): Send =>
   async () => ({ id });
@@ -79,7 +80,7 @@ function start({
       client: client as never,
       editReply: async (content) => {
         replies.push(content);
-        if (!answers) throw new Error("Unknown interaction");
+        if (!answers || editFails(content)) throw new Error("Unknown interaction");
       },
       followUp,
       deleteReply: async () => {},
@@ -99,6 +100,7 @@ beforeEach(() => {
   }
   sent.length = 0;
   replies.length = 0;
+  editFails = () => false;
   sends = {};
   record();
 });
@@ -175,6 +177,22 @@ describe("postStartNotice", () => {
     expect(end).not.toHaveBeenCalled();
     expect(console.warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringContaining("only the person"),
+    );
+  });
+
+  it("records on when asking them to tell the players fails", async () => {
+    sends = { "text-1": refuses(), "voice-1": refuses() };
+    // The answer went out; Discord then refuses to change it.
+    editFails = (content) => content !== REPLY;
+    await start({ answers: true });
+    // Without a catch this is an unhandled rejection, which fails the run here
+    // and ends the bot, and every recording with it, in production.
+    await wait(60_000);
+    expect(replies).toHaveLength(2);
+    expect(end).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("could not ask to tell the players of s1"),
+      expect.any(Error),
     );
   });
 
