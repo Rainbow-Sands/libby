@@ -191,6 +191,7 @@ export {
   getCampaignAccess,
   isAdmin,
   getCampaignMeta,
+  getCampaignRoleHolders,
   getCampaignCast,
   getCampaignTable,
   getCampaignDetail,

@@ -74,7 +74,10 @@ const discordVoice = vi.hoisted(() => ({ getVoiceConnection: vi.fn() }));
 vi.mock("@discordjs/voice", () => discordVoice);
 vi.mock("./env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 vi.mock("./commands/recording-control.ts", () => ({
-  checkRecordingControl: async () => ({ allowed: true, campaignName: "The Sunken Library" }),
+  checkRecordingControl: async () => ({
+    allowed: true,
+    record: { campaignName: "The Sunken Library" },
+  }),
 }));
 vi.mock("./commands/dm-access.ts", () => ({
   readStartNote: async () => ({ note: null, waits: false }),
@@ -140,6 +143,7 @@ const live = (sessionId: string, end = vi.fn(async () => "recap" as const)) => {
     campaignId: "campaign-1",
     segmentCount: 0,
     startedAt: new Date(),
+    control: { record: () => null, check: vi.fn(), ask: () => true, stop: () => {} },
     end,
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),

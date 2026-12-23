@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EndBehaviorType, VoiceConnectionStatus } from "@discordjs/voice";
@@ -26,8 +26,12 @@ const worker = vi.hoisted(() => ({
   finishSessionShutdown: vi.fn(),
 }));
 const db = vi.hoisted(() => ({
+  canManageCampaign: (campaign: { dmId: string }, user: { id: string }) =>
+    campaign.dmId === user.id,
   failProcessingRun: vi.fn(),
   isDatabaseUnreachable: (error: Error) => String(error.cause ?? error).includes("down"),
+  getCampaignMeta: vi.fn(async () => null),
+  getCampaignRoleHolders: vi.fn(async () => ({ memberIds: [], adminIds: [] })),
   getProcessingRun: vi.fn(),
   getSessionPeople: vi.fn(async (_id: string, _before: Date) => ({
     userIds: ["alice"],
@@ -103,6 +107,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     rm: vi.fn(async (target: string, options?: { force?: boolean; recursive?: boolean }) => {
       fs.rmSync(target, options);
     }),
+    // The same for the note of a stop.
+    mkdir: vi.fn(async (target: string) => void fs.mkdirSync(target, { recursive: true })),
+    writeFile: vi.fn(async (target: string, data: string) => fs.writeFileSync(target, data)),
   };
 });
 vi.mock("@rainbot/worker", () => worker);
@@ -247,8 +254,16 @@ function fakeClient() {
   const channel = {
     isSendable: () => true,
     send: vi.fn(async ({ content }: { content: string }) => {
-      sent.push(content);
-      return { delete: vi.fn(async () => void sent.splice(sent.indexOf(content), 1)) };
+      const at = sent.push(content) - 1;
+      const message = {
+        content,
+        edit: async (next: { content: string }) => {
+          sent[at] = next.content;
+          return Object.assign(message, next);
+        },
+        delete: vi.fn(async () => void sent.splice(sent.indexOf(content), 1)),
+      };
+      return message;
     }),
   };
   const guild = {
@@ -2359,6 +2374,8 @@ describe("a session that can't be closed for an error of its own", () => {
   });
 });
 
+const never = () => new Promise<never>(() => {});
+
 describe("a stop holds while the database is down", () => {
   const waysToStop = {
     "/stop or the button": ({ session }: ReturnType<typeof attach>) => session.end(),
@@ -2412,6 +2429,68 @@ describe("a stop holds while the database is down", () => {
     await runUntilSettled(getUnfinishedShutdown(GUILD)!());
     expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith(SESSION, RUN, stoppedAt);
     expect(readStopMark(sessionDir)).toBeNull();
+    // Nor does another call leave a new one.
+    await session.end();
+    expect(readStopMark(sessionDir)).toBeNull();
+  });
+
+  it("is noted on a later try when the disk refused it at first", async () => {
+    worker.beginSessionShutdown.mockRejectedValue(new Error("connect ECONNREFUSED: down"));
+    // Neither written nor read.
+    mkdirSync(path.join(sessionDir, "stopped.json"));
+    const { session, connection } = attach();
+    await expect(runUntilSettled(session.end())).rejects.toThrow("could not be closed");
+    expect(connection.destroyCount).toBe(1);
+
+    rmSync(path.join(sessionDir, "stopped.json"), { recursive: true });
+    await expect(runUntilSettled(getUnfinishedShutdown(GUILD)!())).rejects.toThrow("closed");
+    // With the time of the stop, not of the try.
+    expect(readStopMark(sessionDir)).toEqual({ stoppedAt, unexplained: false });
+  });
+
+  it("gives a hanging database up instead of never answering", async () => {
+    worker.beginSessionShutdown.mockImplementation(never);
+    const { session } = attach();
+    const ending = expect(session.end()).rejects.toBeInstanceOf(SessionShutdownIncompleteError);
+    await vi.advanceTimersByTimeAsync(45_000);
+    await ending;
+  });
+
+  it("no longer asks who may stop it once it has ended", async () => {
+    const { session } = attach();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(db.getCampaignRoleHolders).toHaveBeenCalledOnce();
+    await runUntilSettled(session.end());
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(db.getCampaignRoleHolders).toHaveBeenCalledOnce();
+  });
+
+  it("tells everyone at once when it comes from an earlier request, and what becomes of it", async () => {
+    worker.beginSessionShutdown.mockRejectedValue(new Error("connect ECONNREFUSED: down"));
+    db.getCampaignMeta.mockResolvedValueOnce({
+      name: "The Sunken Library",
+      dmId: "mia",
+      recordingControl: "dm",
+    } as never);
+    db.getCampaignRoleHolders.mockResolvedValue({ memberIds: [], adminIds: [] });
+    const { session, connection } = attach();
+    session.control.ask("mia");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(connection.destroyCount).toBe(1);
+    const stopped = "Recording stopped after 1h 00m.";
+    expect(sent).toEqual([`${stopped} Libby is saving the audio.`]);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    expect(sent).toEqual([
+      `${stopped} Libby couldn't save the session yet and is looking into it.`,
+    ]);
+
+    worker.beginSessionShutdown.mockResolvedValue(undefined);
+    await runUntilSettled(getUnfinishedShutdown(GUILD)!());
+    await settle();
+    expect(sent).toEqual([`${stopped} The recap will be posted here when it's ready.`]);
   });
 
   it("isn't noted for a process shutdown, but for a stop during one", async () => {
@@ -2488,12 +2567,12 @@ describe("someone nobody knows, while a clip doesn't say yet whose it is", () =>
   it("isn't told once Libby records, however late Discord takes it", async () => {
     const { supervisor, channel } = waiting();
     const removed = vi.fn(async () => undefined);
-    const taken = Promise.withResolvers<{ delete: typeof removed }>();
+    const taken = Promise.withResolvers<Awaited<ReturnType<typeof channel.send>>>();
     channel.send.mockReturnValueOnce(taken.promise);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(channel.send).toHaveBeenCalledOnce();
     supervisor.onResumed(true);
-    taken.resolve({ delete: removed });
+    taken.resolve({ content: UNSURE, edit: vi.fn(), delete: removed });
     await settle();
     expect(removed).toHaveBeenCalledOnce();
   });

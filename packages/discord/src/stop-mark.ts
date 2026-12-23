@@ -1,7 +1,8 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import { startFailed } from "./failed-start.ts";
-import { getActiveSessions, wasStartedHere } from "./recording.ts";
+import { closedSessions, getActiveSessions, wasStartedHere } from "./recording.ts";
 import { readRemovedClips, writeNote } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
 
@@ -30,22 +31,46 @@ export interface EndedRecording extends StopMark {
 }
 
 // Works without a session being recorded. The first mark stays: a recording
-// ends once. Never throws: a stop goes on without its mark.
+// ends once. Never throws: a stop goes on without its mark, and calls this again
+// each time it is tried again, for a disk that refused it. The mark survives a
+// crash of the bot at once, and a power cut as soon as the disk has it, which
+// nothing waits for: a slow disk must not hold up leaving voice.
 export function markStopped(
   sessionDir: string,
   stoppedAt: Date | null,
   { unexplained = false } = {},
 ): void {
+  const file = path.join(sessionDir, STOPPED);
+  const mark = JSON.stringify({
+    stoppedAt: stoppedAt?.toISOString() ?? null,
+    ...(unexplained && { unexplained }),
+  });
   try {
     mkdirSync(sessionDir, { recursive: true });
-    const mark = {
-      stoppedAt: stoppedAt?.toISOString() ?? null,
-      ...(unexplained && { unexplained }),
-    };
-    writeFileSync(path.join(sessionDir, STOPPED), JSON.stringify(mark), { flag: "wx" });
+    try {
+      writeFileSync(file, mark, { flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      // What a full disk left of an earlier try.
+      if (parseMark(readFileSync(file, "utf8")) === null) writeFileSync(file, mark);
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
     console.error(`[session] could not mark the stop in ${sessionDir}:`, error);
+    return;
+  }
+  void flush(file, sessionDir);
+}
+
+async function flush(...paths: string[]): Promise<void> {
+  try {
+    for (const name of paths) {
+      const handle = await open(name, "r");
+      await handle.sync().finally(() => handle.close());
+    }
+  } catch (error) {
+    // The session was closed already, and the mark removed.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    console.error(`[session] could not flush ${paths[0]}:`, error);
   }
 }
 
@@ -70,6 +95,14 @@ export function recordingHadEnded(sessionDir: string, runId: string): EndedRecor
 export function readStopMark(sessionDir: string): StopMark | null {
   const text = readNote(sessionDir, STOPPED);
   if (text === null) return null;
+  const mark = parseMark(text);
+  if (mark) return mark;
+  console.error(`[session] the mark of a stop in ${sessionDir} is damaged`);
+  return { stoppedAt: null, unexplained: false };
+}
+
+// Null when it is damaged.
+function parseMark(text: string): StopMark | null {
   try {
     const mark = JSON.parse(text) as { stoppedAt?: unknown; unexplained?: unknown };
     const time = typeof mark.stoppedAt === "string" ? new Date(mark.stoppedAt) : null;
@@ -77,9 +110,8 @@ export function readStopMark(sessionDir: string): StopMark | null {
       stoppedAt: time && !Number.isNaN(time.getTime()) ? time : null,
       unexplained: mark.unexplained === true,
     };
-  } catch (error) {
-    console.error(`[session] the mark of a stop in ${sessionDir} is damaged:`, error);
-    return { stoppedAt: null, unexplained: false };
+  } catch {
+    return null;
   }
 }
 
@@ -100,7 +132,11 @@ function earlierSessionDirs(guildId: string): string[] {
   try {
     return readdirSync(root, { withFileTypes: true })
       .filter(
-        (entry) => entry.isDirectory() && !live.has(entry.name) && !wasStartedHere(entry.name),
+        (entry) =>
+          entry.isDirectory() &&
+          !live.has(entry.name) &&
+          !wasStartedHere(entry.name) &&
+          !closedSessions.has(entry.name),
       )
       .map((entry) => path.join(root, entry.name));
   } catch (error) {
@@ -125,12 +161,22 @@ export function noteStopAsked(
 ): void {
   for (const sessionDir of earlierSessionDirs(guildId)) {
     if (sessionId !== null && path.basename(sessionDir) !== sessionId) continue;
-    try {
-      const userIds = [...new Set([...readStopAskers(sessionDir), userId])];
-      writeNote(sessionDir, ASKED, { userIds });
-    } catch (error) {
-      console.error(`[session] could not note who asked for a stop in ${sessionDir}:`, error);
+    noteAsker(sessionDir, userId);
+  }
+}
+
+// Someone asked to stop this session. Returns whether that is on the disk, so
+// that a restart knows of it too. Never throws.
+export function noteAsker(sessionDir: string, userId: string): boolean {
+  try {
+    const userIds = readStopAskers(sessionDir);
+    if (!userIds.includes(userId)) {
+      writeNote(sessionDir, ASKED, { userIds: [...userIds, userId] });
     }
+    return true;
+  } catch (error) {
+    console.error(`[session] could not note who asked for a stop in ${sessionDir}:`, error);
+    return false;
   }
 }
 
@@ -146,8 +192,8 @@ export function readStopAskers(sessionDir: string): string[] {
   }
 }
 
-// Once the session is recorded again: whoever asked may not stop it, and must
-// not end it later because they were given a role since.
+// Once whoever asked turned out not to be allowed to: they must not end the
+// session later because they were given a role since.
 export function forgetStopAskers(sessionDir: string): void {
   remove(sessionDir, ASKED);
   remove(sessionDir, `${ASKED}.tmp`);
@@ -155,6 +201,7 @@ export function forgetStopAskers(sessionDir: string): void {
 
 // Once the session is closed in the database.
 export function removeStopNotes(sessionDir: string): void {
+  closedSessions.add(path.basename(sessionDir));
   remove(sessionDir, STOPPED);
   forgetStopAskers(sessionDir);
 }

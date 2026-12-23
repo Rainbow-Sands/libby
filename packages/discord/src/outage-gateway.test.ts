@@ -12,20 +12,20 @@ import { getVoiceConnection, VoiceConnectionStatus } from "@discordjs/voice";
 import type { Client, VoiceBasedChannel } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { database, fakeDb, fakeWorker, resetDatabase } from "./testing/fake-database.ts";
-import { ALICE, BOT, FakeGateway, GUILD, MALLORY, VOICE } from "./testing/fake-gateway.ts";
+import { ALICE, BOT, CAROL, FakeGateway, GUILD, MALLORY, VOICE } from "./testing/fake-gateway.ts";
 import { settle } from "./testing/fake-voice.ts";
 
 const SESSION = "session-1";
 const RUN = "run-1";
 
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 20_000 });
-vi.mock("@rainbot/db", () => fakeDb);
+vi.mock("@rainbot/db", async (importOriginal) => ({
+  ...fakeDb,
+  canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+}));
 vi.mock("@rainbot/worker", () => fakeWorker);
 vi.mock("./env.ts", () => ({ EMPTY_CHANNEL_GRACE_MS: 120_000 }));
 vi.mock("./recording-notice.ts", () => ({ closeRecordingNotice: async () => true }));
-vi.mock("./commands/recording-control.ts", () => ({
-  checkRecordingControl: async () => ({ allowed: true }),
-}));
 vi.mock("prism-media", async () => {
   const { FakeOpusDecoder } = await import("./testing/fake-voice.ts");
   return { default: { opus: { Decoder: FakeOpusDecoder } } };
@@ -43,6 +43,7 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
 
 const { stop } = await import("./commands/stop.ts");
 const { endRecovery } = await import("./pending-recovery.ts");
+const { loadRecordingControl } = await import("./commands/recording-control.ts");
 const { attachRecordingSession } = await import("./session.ts");
 const { busyClips } = await import("./clip-files.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
@@ -50,8 +51,13 @@ const { recoverSessions } = await import("./recovery.ts");
 const { restartedMessage, STRANGERS_REASON, voiceLostNotice } =
   await import("./voice-connection.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
-const { getActiveSession, getUnfinishedShutdowns, removeUnfinishedShutdown, setActiveSession } =
-  await import("./recording.ts");
+const {
+  closedSessions,
+  getActiveSession,
+  getUnfinishedShutdowns,
+  removeUnfinishedShutdown,
+  setActiveSession,
+} = await import("./recording.ts");
 
 let gateway: FakeGateway;
 let client: Client<true>;
@@ -69,10 +75,10 @@ function setVoice(status: VoiceConnectionStatus.Ready | VoiceConnectionStatus.Si
 
 // The bot's clock runs ten times as fast as the sockets and the disk, which are
 // real, as is the client's wait before it reconnects.
-async function until(check: () => boolean): Promise<void> {
+async function until(check: () => boolean, stepMs = 50): Promise<void> {
   const deadline = performance.now() + 8_000;
   while (!check() && performance.now() < deadline) {
-    await vi.advanceTimersByTimeAsync(50);
+    await vi.advanceTimersByTimeAsync(stepMs);
     await sleep(5);
   }
   expect(check()).toBe(true);
@@ -86,13 +92,13 @@ async function stored(clips: number): Promise<void> {
   expect(database.queued).toHaveLength(clips);
 }
 
-async function finish<T>(work: Promise<T>): Promise<T> {
+async function finish<T>(work: Promise<T>, stepMs?: number): Promise<T> {
   let done = false;
   void work.then(
     () => (done = true),
     () => (done = true),
   );
-  await until(() => done);
+  await until(() => done, stepMs);
   return work;
 }
 
@@ -126,6 +132,7 @@ beforeEach(async () => {
     toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
   });
   const startedAt = new Date();
+  database.members = [ALICE];
   database.session = {
     id: SESSION,
     campaignId: "campaign-1",
@@ -138,7 +145,19 @@ beforeEach(async () => {
     lastHeartbeatAt: startedAt,
   };
   const channel = client.guilds.cache.get(GUILD)!.channels.cache.get(VOICE) as VoiceBasedChannel;
-  attachRecordingSession(client, channel, GUILD, VOICE, SESSION, RUN, sessionDir, "campaign-1");
+  attachRecordingSession(
+    client,
+    channel,
+    GUILD,
+    VOICE,
+    SESSION,
+    RUN,
+    sessionDir,
+    "campaign-1",
+    null,
+    startedAt,
+    await loadRecordingControl("campaign-1"),
+  );
   await until(() => client.guilds.cache.get(GUILD)!.members.me?.voice.channelId === VOICE);
   setVoice(VoiceConnectionStatus.Ready);
   gateway.joins.length = 0;
@@ -146,6 +165,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   database.down = false;
+  database.slowMs = 0;
   const session = getActiveSession(GUILD);
   if (session) await finish(session.end());
   restartProcess();
@@ -162,6 +182,7 @@ function restartProcess() {
   for (const shutdown of getUnfinishedShutdowns()) removeUnfinishedShutdown(GUILD, shutdown);
   setActiveSession(GUILD, null);
   busyClips.clear();
+  closedSessions.clear();
 }
 
 // Voice is back before the gateway, so whoever is there gets recorded.
@@ -174,6 +195,25 @@ async function cutTheNetwork(meanwhile: () => void) {
   setVoice(VoiceConnectionStatus.Signalling);
   setVoice(VoiceConnectionStatus.Ready);
   meanwhile();
+}
+
+// Fails to answer, as it isn't a real Discord.
+async function runStop(userId = ALICE, stepMs?: number) {
+  const handled = new Promise<void>((resolve, reject) => {
+    client.once("interactionCreate", (interaction) => {
+      if (interaction.isChatInputCommand()) stop.handler(interaction).then(resolve, reject);
+    });
+  });
+  gateway.command("stop", userId);
+  await finish(handled, stepMs);
+}
+
+// Long enough for every retry of a post.
+async function wait() {
+  for (let i = 0; i < 40; i++) {
+    await vi.advanceTimersByTimeAsync(5_000);
+    await sleep(2);
+  }
 }
 
 const clearedAway = async () => (await readdir(path.join(root, GUILD))).length === 0;
@@ -193,17 +233,6 @@ describe("a recording that ended while the database was down, and a restart befo
     await finish(retries);
   }
 
-  // Fails to answer, as it isn't a real Discord.
-  async function runStop() {
-    const handled = new Promise<void>((resolve, reject) => {
-      client.once("interactionCreate", (interaction) => {
-        if (interaction.isChatInputCommand()) stop.handler(interaction).then(resolve, reject);
-      });
-    });
-    gateway.command("stop", ALICE);
-    await finish(handled);
-  }
-
   async function staysClosed() {
     expect(getActiveSession(GUILD)).toBeNull();
     expect(gateway.joins).not.toContain(VOICE);
@@ -215,11 +244,7 @@ describe("a recording that ended while the database was down, and a restart befo
     await say(ALICE);
     await until(() => database.queued.length === 1);
     database.down = true;
-    await finish(
-      getActiveSession(GUILD)!
-        .end()
-        .catch(() => undefined),
-    );
+    await runStop();
     expect(isInVoice(ALICE)).toBe(true);
 
     await restartInOutage();
@@ -284,6 +309,159 @@ describe("a recording that ended while the database was down, and a restart befo
     await restartInOutage();
     await staysClosed();
     expect(database.queued).toEqual([]);
+  });
+});
+
+describe("a /stop during a recording from someone Libby can't check", () => {
+  const STOPPED = expect.stringMatching(
+    /^Recording stopped after \d+[sm]\. The recap will be posted here when it's ready\.$/,
+  );
+  const isRecording = () => getActiveSession(GUILD)?.sessionId === SESSION;
+
+  // Carol joined the campaign after Libby last asked.
+  async function askInOutage() {
+    await say(ALICE);
+    await until(() => database.queued.length === 1);
+    database.down = true;
+    await runStop(CAROL);
+    expect(isRecording()).toBe(true);
+  }
+
+  async function restart() {
+    await finish(getActiveSession(GUILD)!.suspend());
+    restartProcess();
+    endRecovery(GUILD);
+    gateway.joins.length = 0;
+  }
+  const recover = async (retryDelaysMs = [1_000, 1_000]) =>
+    finish(recoverSessions(client, { recordingsDir: root, retryDelaysMs }));
+
+  it.each([
+    ["at once", () => {}],
+    ["on the third try", () => (gateway.failPosts = 2)],
+    ["at once, but its answer is lost", () => (gateway.loseAnswers = 1)],
+  ])(
+    "stops it once the database is back, and says so once: Discord takes it %s",
+    async (_, set) => {
+      await askInOutage();
+      await say(ALICE);
+      database.members = [ALICE, CAROL];
+      set();
+      database.down = false;
+      await until(() => !isRecording());
+      await until(() => database.status === "transcribing");
+      await wait();
+      expect(gateway.posts).toEqual([STOPPED]);
+      expect(database.queued).toEqual([ALICE, ALICE]);
+      expect(await clearedAway()).toBe(true);
+    },
+  );
+
+  it("records on when they may not, whatever they become later", async () => {
+    await askInOutage();
+    expect(await readdir(sessionDir)).toContain("stop-asked.json");
+    database.down = false;
+    await wait();
+    expect(await readdir(sessionDir)).not.toContain("stop-asked.json");
+    database.members = [ALICE, CAROL];
+    await wait();
+    expect(isRecording()).toBe(true);
+    expect(gateway.posts).toEqual([]);
+  });
+
+  it.each([
+    ["before", false],
+    ["after", true],
+  ])("doesn't resume it when the database is back only %s a restart", async (_order, after) => {
+    await askInOutage();
+    await restart();
+    database.members = [ALICE, CAROL];
+    if (!after) database.down = false;
+    const { retries } = await recover();
+    expect(isRecording()).toBe(false);
+    database.down = false;
+    await finish(retries);
+    await wait();
+    expect(isRecording()).toBe(false);
+    expect(gateway.joins).not.toContain(VOICE);
+    expect(database.status).toBe("transcribing");
+    expect(gateway.posts).toEqual([
+      "Recording stopped. The recap will be posted here when it's ready.",
+    ]);
+    expect(await clearedAway()).toBe(true);
+  });
+
+  it("resumes it after a restart when they may not stop it", async () => {
+    await askInOutage();
+    await restart();
+    database.down = false;
+    await finish((await recover()).retries);
+    expect(isRecording()).toBe(true);
+    expect(await readdir(sessionDir)).not.toContain("stop-asked.json");
+    expect(gateway.posts).toEqual([]);
+  });
+});
+
+// Every query gets its answer, only later than someone waits for it.
+describe.each([4_000, 6_000, 10_000])("a database that takes %i ms to answer", (ms) => {
+  // Many answers in a row take their time.
+  const STEP = 500;
+  const isRecording = () => getActiveSession(GUILD)?.sessionId === SESSION;
+
+  // Records on for minutes, with nobody asking for anything.
+  async function longer() {
+    for (let i = 0; i < 3; i++) await wait();
+  }
+
+  async function restartSlowly() {
+    await say(ALICE);
+    await until(() => database.queued.length === 1);
+    await finish(getActiveSession(GUILD)!.suspend());
+    restartProcess();
+    endRecovery(GUILD);
+    gateway.joins.length = 0;
+    database.slowMs = ms;
+  }
+
+  it("stops for a player it hadn't read yet after a restart", async () => {
+    await restartSlowly();
+    const { retries } = await finish(recoverSessions(client, { recordingsDir: root }), STEP);
+    await finish(retries, STEP);
+    expect(isRecording()).toBe(true);
+    await runStop(ALICE, STEP);
+    await until(() => !isRecording(), STEP);
+    await until(() => database.status === "transcribing", STEP);
+    await longer();
+    expect(getUnfinishedShutdowns()).toEqual([]);
+    expect(await clearedAway()).toBe(true);
+  });
+
+  it("stops for a player who joined after the last answer", async () => {
+    database.members = [ALICE, CAROL];
+    database.slowMs = ms;
+    await runStop(CAROL, STEP);
+    await until(() => !isRecording(), STEP);
+    await until(() => database.status === "transcribing", STEP);
+  });
+
+  it("goes back to recording though an outsider used /stop meanwhile", async () => {
+    await restartSlowly();
+    database.down = true;
+    const { retries } = await finish(
+      recoverSessions(client, { recordingsDir: root, retryDelaysMs: [5_000, 30_000, 30_000] }),
+      STEP,
+    );
+    await runStop(MALLORY, STEP);
+    database.down = false;
+    await finish(retries, STEP);
+    expect(isRecording()).toBe(true);
+    setVoice(VoiceConnectionStatus.Ready);
+    await longer();
+    expect(isRecording()).toBe(true);
+    expect(database.status).toBe("recording");
+    expect(gateway.posts).toEqual([
+      expect.stringMatching(/is back and recording \*\*The Sunken Library\*\* again/),
+    ]);
   });
 });
 

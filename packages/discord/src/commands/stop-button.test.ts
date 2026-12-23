@@ -14,7 +14,7 @@ const stopMark = vi.hoisted(() => ({
 vi.mock("../stop-mark.ts", () => stopMark);
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
-  getCampaignAccess: vi.fn(),
+  getCampaignRoleHolders: vi.fn(),
   getRecordingNotice: vi.fn(),
   getStoppedSessionWait: vi.fn(),
 }));
@@ -24,6 +24,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 }));
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
 
+const { checkRecordingControl } = await import("./recording-control.ts");
 const { stopButton, ALREADY_STOPPED_REPLY } = await import("./stop-button.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying, stopWasAsked } =
   await import("../pending-recovery.ts");
@@ -96,10 +97,9 @@ beforeEach(() => {
     dmId: "dm-1",
     recordingControl: control,
   }));
-  db.getCampaignAccess.mockImplementation(async (_c: string, userId: string) => {
-    const isAdmin = userId === "admin-1";
-    const isMember = userId === "dm-1" || userId === "player-1";
-    return { isAdmin, isMember, canAccess: isAdmin || isMember };
+  db.getCampaignRoleHolders.mockResolvedValue({
+    memberIds: ["dm-1", "player-1"],
+    adminIds: ["admin-1"],
   });
 });
 
@@ -107,6 +107,19 @@ function activeSession(end = vi.fn(async () => {})) {
   const session = {
     sessionId: SESSION,
     campaignId: "campaign-1",
+    // Who may stop, as last read before the database went down.
+    control: {
+      record: () => ({
+        campaignName: "The Sunken Library",
+        control: "dm",
+        dmId: "dm-1",
+        memberIds: new Set(["dm-1", "player-1"]),
+        adminIds: new Set(["admin-1"]),
+      }),
+      check: (userId: string) => checkRecordingControl(userId, "campaign-1", "stop"),
+      ask: () => true,
+      stop: () => {},
+    },
     startedAt: new Date("2026-12-18T20:00:00Z"),
     end,
     leftVoice: Promise.resolve(),
@@ -165,6 +178,22 @@ describe("Stop recording button", () => {
 
     await stopButton(click(user) as unknown as Interaction);
 
+    expect(session.end).toHaveBeenCalledOnce();
+  });
+
+  it("goes by who could stop before the database went down", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.getCampaignRoleHolders.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    const session = activeSession();
+
+    const refused = click("player-1");
+    await stopButton(refused as unknown as Interaction);
+    expect(session.end).not.toHaveBeenCalled();
+    expect(refused.editReply).toHaveBeenCalledExactlyOnceWith(
+      "Libby can't check right now whether you're allowed to stop this recording. She'll remember that you asked, and stop once she can check that you are. The DM of **The Sunken Library** can still stop it right away. Disconnecting Libby from the voice channel also ends the recording.",
+    );
+
+    await stopButton(click("dm-1") as unknown as Interaction);
     expect(session.end).toHaveBeenCalledOnce();
   });
 
@@ -308,6 +337,27 @@ describe("Stop recording button", () => {
     await stopButton(interaction as unknown as Interaction);
 
     expect(interaction.message.edit).toHaveBeenCalledOnce();
+  });
+
+  it("stops a recording recovery resumes, though Discord takes no answer any more", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    recording.getActiveSession.mockReturnValue(null);
+    beginRecovery(recoveringBot());
+    const end = vi.fn(async () => {});
+    void keepTrying("guild-1", [600_000], async () => {
+      activeSession(end);
+      return true;
+    });
+    firstTryDone("guild-1");
+    const interaction = click("player-1");
+    interaction.deferReply.mockRejectedValue(new Error("Unknown interaction"));
+    try {
+      await stopButton(interaction as unknown as Interaction);
+    } finally {
+      endRecovery("guild-1");
+    }
+    expect(end).toHaveBeenCalledOnce();
+    expect(interaction.editReply).not.toHaveBeenCalled();
   });
 
   it("leaves the notice to a shutdown still in progress", async () => {

@@ -1,4 +1,5 @@
 import { createSaveLimit, unlessAborted, type SaveLimit, type SaveLimits } from "./save-limit.ts";
+import { within } from "./within.ts";
 
 // The steps of ending a recording session, in order. session.ts supplies the
 // real ones; tests supply fakes.
@@ -30,6 +31,10 @@ export interface SessionEndOptions {
   sleep?: (ms: number) => Promise<void>;
   // How long to wait for uploads and leftover clips together.
   saveLimits?: SaveLimits;
+  // How long to wait for each attempt at a database step. One given up on may
+  // still go through, which counts; every step is safe to repeat.
+  beginTimeoutMs?: number;
+  finishTimeoutMs?: number;
 }
 
 export interface SessionEnder {
@@ -78,15 +83,44 @@ async function withRetry(
   }
 }
 
+// A step that is given up on after `ms`, so that a database that hangs is asked
+// again. A slow one may still do it afterwards: then the step is done, and no
+// later try has to be faster.
+function untilDone(step: () => Promise<void>, ms: number, what: string): () => Promise<void> {
+  let done = false;
+  const attempt = async () => {
+    await step();
+    done = true;
+  };
+  return async () => {
+    if (!done) await within(attempt(), ms, what);
+  };
+}
+
+// Rejects when saving goes on for more than graceMs after the limit: it waits
+// for a database that hangs, not for storage.
+async function withinLimit(
+  saving: Promise<void>,
+  signal: AbortSignal,
+  graceMs: number,
+): Promise<void> {
+  await unlessAborted(saving, signal);
+  await within(saving, graceMs, "saving leftover clips");
+}
+
 export function createSessionEnder(
   steps: SessionEndSteps,
   {
     retryDelaysMs = SHUTDOWN_RETRY_DELAYS_MS,
     sleep = defaultSleep,
     saveLimits,
+    beginTimeoutMs = 5_000,
+    finishTimeoutMs = 15_000,
   }: SessionEndOptions = {},
 ): SessionEnder {
   let stopped = false;
+  const begin = untilDone(steps.beginShutdown, beginTimeoutMs, "beginning shutdown");
+  const close = untilDone(steps.finishShutdown, finishTimeoutMs, "finishing shutdown");
   let begun = false;
   let finishing: Promise<void> | null = null;
   let done = false;
@@ -114,8 +148,12 @@ export function createSessionEnder(
     }
     if (!begun) {
       try {
-        await steps.waitForRegistrations();
-        await withRetry("beginning shutdown", steps.beginShutdown, retryDelaysMs, sleep);
+        // A clip still being registered may be refused once the session is
+        // closing, but a database that hangs must not hold that up.
+        await within(steps.waitForRegistrations(), beginTimeoutMs, "registering clips").catch(
+          (error: unknown) => console.error("[session] closing without waiting:", error),
+        );
+        await withRetry("beginning shutdown", begin, retryDelaysMs, sleep);
         begun = true;
       } catch (error) {
         // The clips are finalized anyway: their segments are registered, so
@@ -139,11 +177,11 @@ export function createSessionEnder(
       let clipsSaved = false;
       const finish = async () => {
         if (!clipsSaved) {
-          await steps.saveLeftoverClips(limit);
+          await withinLimit(steps.saveLeftoverClips(limit), limit.signal, finishTimeoutMs);
           clipsSaved = true;
           limit.stop();
         }
-        await steps.finishShutdown();
+        await close();
       };
       await withRetry("finishing shutdown", finish, retryDelaysMs, sleep).catch(
         (error: unknown) => {
@@ -153,9 +191,9 @@ export function createSessionEnder(
     } finally {
       limit.stop();
       // A clean-up failure must not hide why the shutdown failed.
-      await steps
-        .removeSavedClips()
-        .catch((error: unknown) => console.error("[session] could not remove saved clips:", error));
+      await within(steps.removeSavedClips(), finishTimeoutMs, "removing saved clips").catch(
+        (error: unknown) => console.error("[session] could not remove saved clips:", error),
+      );
     }
     done = true;
   };

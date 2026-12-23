@@ -24,10 +24,14 @@ export class FakeGateway {
   voice = new Map<string, { channelId: string; sessionId: string }>();
   // Every voice channel the bot asked for, null to leave.
   joins: (string | null)[] = [];
-  // Messages posted to a channel.
+  // Messages posted to a channel, as they read after any edits.
   posts: string[] = [];
   // How many of the next messages Discord fails to take.
   failPosts = 0;
+  // How many of the next messages it takes without the bot hearing of it.
+  loseAnswers = 0;
+  // Which message each nonce belongs to.
+  #nonces = new Map<string, number>();
   identified = 0;
   // Whether Discord answers a request to join voice.
   answerJoins = true;
@@ -230,7 +234,17 @@ export class FakeGateway {
       this.failPosts--;
       return { status: 500, json: {} };
     }
-    return { status: 200, json: this.#ok(method, url, body) };
+    const json = this.#ok(method, url, body);
+    if (method === "POST" && url.endsWith("/messages") && this.loseAnswers > 0) {
+      this.loseAnswers--;
+      return { status: 500, json: {} };
+    }
+    return { status: 200, json };
+  }
+
+  #message(id: number) {
+    const author = this.#member(BOT).user;
+    return { id: String(id), channel_id: TEXT, content: this.posts[id - 1], author };
   }
 
   #ok(method: string, url: string, body: string): unknown {
@@ -242,14 +256,18 @@ export class FakeGateway {
       };
     }
     if (method === "POST" && url.endsWith("/messages")) {
-      const content = JSON.parse(body).content as string;
-      this.posts.push(content);
-      return {
-        id: String(this.posts.length),
-        channel_id: TEXT,
-        content,
-        author: this.#member(BOT).user,
-      };
+      const { content, nonce, enforce_nonce: once } = JSON.parse(body);
+      // One it has already is answered as it was, and not posted again.
+      const known = once ? this.#nonces.get(nonce) : undefined;
+      const id = known ?? this.posts.push(content);
+      this.#nonces.set(nonce, id);
+      return this.#message(id);
+    }
+    const edited = method === "PATCH" && /\/messages\/(\d+)$/.exec(url);
+    if (edited) {
+      const id = Number(edited[1]);
+      this.posts[id - 1] = JSON.parse(body).content;
+      return this.#message(id);
     }
     return {};
   }

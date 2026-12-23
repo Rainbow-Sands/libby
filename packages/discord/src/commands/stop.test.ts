@@ -15,7 +15,7 @@ const stopMark = vi.hoisted(() => ({
 vi.mock("../stop-mark.ts", () => stopMark);
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
-  getCampaignAccess: vi.fn(),
+  getCampaignRoleHolders: vi.fn(),
   getStoppedSessionWait: vi.fn(),
   settleFailureNotice: vi.fn(async () => {}),
   settleNoSpeechNotice: vi.fn(async () => {}),
@@ -25,6 +25,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
 }));
 
+const { checkRecordingControl } = await import("./recording-control.ts");
 const { stop } = await import("./stop.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying, noteClosed, stopWasAsked } =
   await import("../pending-recovery.ts");
@@ -63,6 +64,7 @@ function activeSession(
   recording.getActiveSession.mockReturnValue({
     sessionId: "1766088000000",
     campaignId: "campaign-1",
+    control: CONTROL,
     segmentCount: 412,
     startedAt: new Date("2026-12-18T20:00:00Z"),
     end,
@@ -72,6 +74,20 @@ function activeSession(
   });
 }
 
+// Who may stop, as last read before the database went down.
+const KNOWN = {
+  campaignName: "The Sunken Library",
+  control: "members",
+  dmId: "dm-1",
+  memberIds: new Set(["dm-1", "player-1"]),
+  adminIds: new Set(),
+};
+const CONTROL = {
+  record: () => KNOWN,
+  check: (userId: string) => checkRecordingControl(userId, "campaign-1", "stop"),
+  ask: () => true,
+  stop: () => {},
+};
 const SAVING = "Recording stopped after 3h 02m. Libby is saving the audio.";
 const UNFINISHED =
   "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.";
@@ -85,7 +101,7 @@ beforeEach(() => {
     dmId: "dm-1",
     recordingControl: "members",
   });
-  db.getCampaignAccess.mockResolvedValue({ isAdmin: false, isMember: true, canAccess: true });
+  db.getCampaignRoleHolders.mockResolvedValue({ memberIds: ["player-1"], adminIds: [] });
   db.getStoppedSessionWait.mockResolvedValue({
     campaignId: "campaign-1",
     waits: false,
@@ -312,6 +328,26 @@ describe("/stop", () => {
     },
   );
 
+  it.each([
+    ["refuses connections", () => Promise.reject(new Error("connect ECONNREFUSED"))],
+    ["hangs", () => new Promise<never>(() => {})],
+  ])("stops within seconds while the database %s", async (_how, answer) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    db.getCampaignMeta.mockImplementation(answer);
+    db.getCampaignRoleHolders.mockImplementation(answer);
+    const end = vi.fn(async () => {
+      throw new Error("could not be closed");
+    });
+    activeSession(end);
+    const interaction = fakeInteraction();
+
+    const handled = stop.handler(interaction as unknown as StopInteraction);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(end).toHaveBeenCalledOnce();
+    await handled;
+    expect(interaction.followUp).toHaveBeenNthCalledWith(1, { content: SAVING });
+  });
+
   it("refuses privately, and keeps recording, when only the DM may stop", async () => {
     db.getCampaignMeta.mockResolvedValue({
       guildId: "guild-1",
@@ -323,6 +359,7 @@ describe("/stop", () => {
     recording.getActiveSession.mockReturnValue({
       sessionId: "1766088000000",
       campaignId: "campaign-1",
+      control: CONTROL,
       startedAt: new Date("2026-12-18T20:00:00Z"),
       end,
     });
@@ -345,6 +382,7 @@ describe("/stop", () => {
     recording.getActiveSession.mockReturnValue({
       sessionId: "1766088000000",
       campaignId: "campaign-1",
+      control: CONTROL,
       startedAt: new Date("2026-12-18T20:00:00Z"),
       end,
     });
@@ -416,7 +454,7 @@ describe("/stop", () => {
 
   describe("when recovery gets to the earlier recording at once", () => {
     // What its next try does, which /stop doesn't wait ten minutes for.
-    async function stopDuring(attempt: () => void) {
+    async function stopDuring(attempt: () => void, interaction = fakeInteraction()) {
       recording.getActiveSession.mockReturnValue(null);
       beginRecovery(recoveringBot());
       const recovered = keepTrying("guild-1", [600_000], async () => {
@@ -424,7 +462,6 @@ describe("/stop", () => {
         return true;
       });
       firstTryDone("guild-1");
-      const interaction = fakeInteraction();
       try {
         await stop.handler(interaction as unknown as StopInteraction);
         await recovered;
@@ -435,9 +472,12 @@ describe("/stop", () => {
     }
 
     it("says what became of it", async () => {
-      const interaction = await stopDuring(() =>
-        noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" }),
-      );
+      let toldByStop = false;
+      const interaction = await stopDuring(() => {
+        toldByStop = noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" });
+      });
+      // So recovery doesn't say it as well.
+      expect(toldByStop).toBe(true);
       expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({
         content:
           "Libby has saved the previous recording. The recap will be posted here when it's ready.",
@@ -459,6 +499,32 @@ describe("/stop", () => {
       expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
         "No recording is currently in progress.",
       );
+    });
+
+    it("says it too when recovery is over before the reply is deferred", async () => {
+      const interaction = fakeInteraction();
+      interaction.deferReply.mockImplementation(async () => {
+        await vi.advanceTimersByTimeAsync(600_000);
+        endRecovery("guild-1");
+      });
+      await stopDuring(
+        () => noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" }),
+        interaction,
+      );
+      expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith({
+        content:
+          "Libby has saved the previous recording. The recap will be posted here when it's ready.",
+      });
+    });
+
+    it("stops it once it is resumed, though Discord takes no answer any more", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const end = vi.fn(async () => "recap" as const);
+      const interaction = fakeInteraction();
+      interaction.deferReply.mockRejectedValue(new Error("Unknown interaction"));
+      interaction.editReply.mockRejectedValue(new Error("Unknown interaction"));
+      await stopDuring(() => activeSession(end), interaction);
+      expect(end).toHaveBeenCalledOnce();
     });
 
     it("refuses someone who may not stop it, once it is resumed", async () => {

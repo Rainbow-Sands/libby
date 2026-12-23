@@ -2,7 +2,11 @@ import { escapeMarkdown, type Client } from "discord.js";
 import { getCampaignMeta, getProcessingRun, type RecoverableSession } from "@rainbot/db";
 import { getActiveSession } from "./recording.ts";
 
-export function notResumedMessage(campaignName: string | null): string {
+export function notResumedMessage(campaignName: string | null, unsure = false): string {
+  if (unsure) {
+    const recording = campaignName ? `recording **${campaignName}**` : "recording";
+    return `⚠️ Libby restarted and isn't ${recording} any more. Nothing has been recorded since the restart. Use \`/start\` to record again.`;
+  }
   const what = campaignName
     ? `couldn't get back to recording **${campaignName}**, so that recording has ended`
     : "couldn't get back to this recording, so it has ended";
@@ -16,11 +20,13 @@ export function unsureMessage(campaignName: string): string {
 }
 
 // Tells people who are still playing that a restart ended their recording, in
-// the channel /start was run in. Never rejects.
+// the channel /start was run in. `unsure`: someone may have stopped it before
+// that. Never rejects.
 export async function postNotResumed(
   bot: Client,
   guildId: string,
   session: RecoverableSession,
+  unsure: boolean,
 ): Promise<void> {
   // One that was closing had been stopped before the restart.
   if (session.status !== "recording" || getActiveSession(guildId)) return;
@@ -36,7 +42,7 @@ export async function postNotResumed(
     const channel = await bot.channels.fetch(run.notificationChannelId);
     if (!channel?.isSendable()) return;
     await channel.send({
-      content: notResumedMessage(campaign?.name ?? null),
+      content: notResumedMessage(campaign?.name ?? null, unsure),
       allowedMentions: { parse: [] },
     });
   } catch (error) {

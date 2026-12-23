@@ -12,6 +12,7 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   isAdmin: vi.fn(async (_userId: string) => false),
   getCampaignAccess: vi.fn(),
+  getCampaignRoleHolders: vi.fn(),
   getCampaignRemindersForChannel: vi.fn(),
   getCampaignsForGuild: vi.fn(),
   getCampaignDmState: vi.fn(),
@@ -98,6 +99,7 @@ beforeEach(() => {
     dmId: "dm-1",
   });
   db.getCampaignAccess.mockResolvedValue({ isMember: true });
+  db.getCampaignRoleHolders.mockResolvedValue({ memberIds: ["dm-1"], adminIds: [] });
   db.getUnlinkedCampaignsForDm.mockResolvedValue([{ id: CAMPAIGN, name: "Curse of Strahd" }]);
   db.hasOpenRecordingForGuild.mockResolvedValue(false);
   db.getCampaignsForGuild.mockResolvedValue([{ id: CAMPAIGN }]);

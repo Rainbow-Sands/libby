@@ -1,5 +1,9 @@
-import type { Client } from "discord.js";
+import type { Client, Message } from "discord.js";
+import { randomBytes } from "node:crypto";
 import { getRecentlyStoppedRecordings, isDatabaseUnreachable } from "@rainbot/db";
+import { formatDuration } from "./commands/replies.ts";
+import { isRefusedByDiscord, postUntilSent } from "./post-retry.ts";
+import { getActiveSession } from "./recording.ts";
 import { closeRecordingNotice, type CloseNoticeOptions } from "./recording-notice.ts";
 import {
   outcomeTold,
@@ -22,6 +26,57 @@ export async function reportOutcome(
   if (await closeRecordingNotice(client, runId, note, { ...options, noTranscript })) {
     await outcomeTold(sessionId, outcome);
   }
+}
+
+// Tells everyone, in the channel that knows of the recording, that it stopped
+// because of someone's earlier request, which only that person was answered.
+// Says at once that it stopped, like /stop, and what becomes of it once `tell`
+// is called, which may be again. Without an outcome yet, it is being saved.
+//
+// Tried until Discord takes it, and posted once: with a nonce, Discord doesn't
+// post again what it took from a try whose answer got lost.
+export function postStopped(
+  client: Client,
+  guildId: string,
+  sessionId: string,
+  findChannelId: () => Promise<string | null>,
+  { durationMs, outcome = null }: { durationMs?: number; outcome?: StopOutcome | null } = {},
+): { tell: (outcome: StopOutcome) => void } {
+  const after = durationMs === undefined ? "" : ` after ${formatDuration(durationMs)}`;
+  const nonce = randomBytes(12).toString("hex");
+  let latest = outcome;
+  let message: Message | null = null;
+
+  const say = async () => {
+    const saying = latest;
+    const { note } = saying ? await readStopNote(saying, sessionId) : { note: SAVING_NOTE };
+    const content = `Recording stopped${after}.${note ? ` ${note}` : ""}`;
+    const allowedMentions = { parse: [] };
+    if (!message) {
+      const channelId = await findChannelId();
+      const channel = channelId === null ? null : await client.channels.fetch(channelId);
+      if (!channel?.isSendable()) return;
+      message = await channel.send({ content, allowedMentions, nonce, enforceNonce: true });
+    }
+    // Also when Discord answers with what it took from an earlier try.
+    if (message.content !== content) message = await message.edit({ content, allowedMentions });
+    if (saying) await outcomeTold(sessionId, saying);
+  };
+  const sayUntilSent = () =>
+    postUntilSent(`the stop of ${sessionId}`, say, {
+      // Not anew about an old recording once another began.
+      wanted: () => message !== null || !getActiveSession(guildId),
+      hopeless: isRefusedByDiscord,
+    });
+  // One at a time, so the last word stays.
+  let work = sayUntilSent();
+  return {
+    tell: (next) => {
+      latest = next;
+      // One that was never posted isn't posted later.
+      work = work.then(() => (message ? sayUntilSent() : undefined));
+    },
+  };
 }
 
 // What became of a session that closed while some of its uploads were still

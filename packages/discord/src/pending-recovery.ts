@@ -26,6 +26,9 @@ interface PendingRecovery {
   tasks: Set<PendingTask>;
   // What recovery closed here since the restart, instead of resuming it.
   closed: ClosedSession[];
+  // How many /stop commands wait for the try under way, to tell everyone how it
+  // went.
+  waitingStops: number;
 }
 
 interface PendingTask {
@@ -69,6 +72,7 @@ export function beginRecovery(
       // Recovery's first try, which ends with firstTryDone or endRecovery.
       tasks: new Set([newTask()]),
       closed: [],
+      waitingStops: 0,
     });
   }
   stopWatching ??= watchVoice(client);
@@ -152,11 +156,14 @@ export function firstTryDone(guildId: string): void {
 // Tries after each delay until attempt says it is done, and whenever
 // tryRecoveryNow is called: such a try is an extra one, so the last comes no
 // sooner. One that says "not-counted" is tried again, however often: the last
-// delay repeats. attempt must not reject. Resolves to whether it got done.
+// delay repeats. After the last that counts, giveUp runs as part of it, so
+// whoever waits for that try hears what became of the matter. Neither may
+// reject. Resolves to whether it got done.
 export async function keepTrying(
   guildId: string,
   delaysMs: readonly number[],
   attempt: () => Promise<boolean | "not-counted">,
+  giveUp: () => Promise<void> | void = () => {},
 ): Promise<boolean> {
   const task = newTask();
   const recovery = pending.get(guildId);
@@ -170,10 +177,12 @@ export async function keepTrying(
         early = await wokenBefore(task, due);
         result = await attempt();
         if (result === true) return true;
-        nextTry(task);
+        const last = !early && result === false && counted === delaysMs.length - 1;
+        if (!last) nextTry(task);
       }
       if (result === false) counted++;
     }
+    await giveUp();
     return false;
   } finally {
     recovery?.tasks.delete(task);
@@ -193,8 +202,11 @@ async function wokenBefore(task: PendingTask, due: number): Promise<boolean> {
   return woken;
 }
 
-export function noteClosed(guildId: string, closed: ClosedSession): void {
-  pending.get(guildId)?.closed.push(closed);
+// Returns whether a /stop is waiting to tell everyone.
+export function noteClosed(guildId: string, closed: ClosedSession): boolean {
+  const recovery = pending.get(guildId);
+  recovery?.closed.push(closed);
+  return Boolean(recovery?.waitingStops);
 }
 
 export interface TriedRecovery {
@@ -208,10 +220,15 @@ export interface TriedRecovery {
 const TRY_WAIT_MS = 30_000;
 
 // Tries what is left to recover in the server at once, because someone is
-// waiting for it. Null when nothing is. Never rejects.
-export async function tryRecoveryNow(guildId: string): Promise<TriedRecovery | null> {
+// waiting for it. Null when nothing is. `tellsAll`: the caller will say
+// publicly what became of the recording. Never rejects.
+export async function tryRecoveryNow(
+  guildId: string,
+  { tellsAll = false } = {},
+): Promise<TriedRecovery | null> {
   const recovery = pending.get(guildId);
   if (!recovery) return null;
+  if (tellsAll) recovery.waitingStops++;
   const tries = [...recovery.tasks].map((task) => {
     task.wake();
     return task.tried;
@@ -220,6 +237,7 @@ export async function tryRecoveryNow(guildId: string): Promise<TriedRecovery | n
   const tooLong = new Promise<void>((resolve) => (timer = setTimeout(resolve, TRY_WAIT_MS)));
   await Promise.race([Promise.all(tries), tooLong]);
   clearTimeout(timer);
+  if (tellsAll) recovery.waitingStops--;
   return { settled: recovery.tasks.size === 0, closed: recovery.closed };
 }
 

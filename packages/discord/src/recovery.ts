@@ -28,7 +28,6 @@ import {
   type ShutdownResult,
   wasStartedHere,
 } from "./recording.ts";
-import { checkRecordingControl } from "./commands/recording-control.ts";
 import {
   beginRecovery,
   endRecovery,
@@ -52,16 +51,16 @@ import { createShutdownFailures } from "./shutdown-failures.ts";
 import { removeRestartNote } from "./restart-note.ts";
 import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
 import { recordingsDir } from "./recordings-dir.ts";
+import { checkRecordingControl, loadRecordingControl } from "./commands/recording-control.ts";
 import {
   forgetStopAskers,
   markStopped,
   readStopAskers,
   recordingHadEnded,
   removeStopNotes,
-  type StopMark,
 } from "./stop-mark.ts";
 import { readStopOutcome, type StopOutcome } from "./stop-outcome.ts";
-import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
+import { outcomeAfterUploads, postStopped, reportOutcome } from "./stop-report.ts";
 import { isRefusedByDiscord, postToChannel, postUntilSent } from "./post-retry.ts";
 import { companyOf, humansIn } from "./session-company.ts";
 import {
@@ -107,66 +106,119 @@ interface RecoveryState {
   // Set once someone who may stop the session asked for that, or removed Libby
   // from voice, since the restart.
   stopAsked: boolean;
+  // Set once someone who may stop the session turned out to have asked for it.
+  // Only they were answered, if at all, so everyone else is still to be told.
+  askedFor: boolean;
+  // Set while a /stop is about to tell everyone, or once people have been told.
+  // Shared by the sessions of closeGuildLater, which one /stop answers for.
+  told: { stop: boolean };
+  // What became of the session once it was closed, and who else is told when
+  // that changes (postStopped).
+  outcome: StopOutcome | null;
+  tell: (outcome: StopOutcome) => void;
+  // Whether a note of a stop couldn't be read in the last attempt: it may have
+  // been stopped before the restart.
+  unsure: boolean;
   // Who asked an earlier process for that, by session.
   askers: Map<string, string[]>;
-  // Asks whether that happened, also about what came in since the last time.
-  checkStopAsked: (session: RecoverableSession) => Promise<boolean>;
+  // The same about this process, also what came in since the last time.
+  stopWasAsked: ReturnType<typeof rememberStops>;
 }
 
 function newRecoveryState(guildId: string): RecoveryState {
-  const stopWasAsked = rememberStops(guildId);
-  const askers: RecoveryState["askers"] = new Map();
   return {
     endInsteadOfResume: false,
     stopAsked: false,
-    askers,
-    checkStopAsked: async (session) => {
-      const mayStop = async (userId: string) =>
-        (await checkRecordingControl(userId, session.campaignId, "stop")).allowed;
-      for (const userId of askers.get(session.id) ?? []) if (await mayStop(userId)) return true;
-      // Last, as it also hears of those who ask meanwhile.
-      return stopWasAsked(session.id, mayStop);
-    },
+    askedFor: false,
+    told: { stop: false },
+    outcome: null,
+    tell: () => {},
+    unsure: false,
+    askers: new Map(),
+    stopWasAsked: rememberStops(guildId),
   };
 }
 
-// Another restart must not resume a session recovery has decided to end. When
-// it stopped recording isn't known.
-function markEnded(session: RecoverableSession, state: RecoveryState): void {
-  if (session.status === "closing") return;
-  markStopped(session.sessionDir, null, { unexplained: !state.stopAsked });
+async function checkStopAsked(session: RecoverableSession, state: RecoveryState): Promise<void> {
+  if (state.askedFor) return;
+  const mayStop = async (userId: string) => {
+    const { allowed } = await checkRecordingControl(userId, session.campaignId, "stop");
+    if (allowed) state.askedFor = state.stopAsked = true;
+    return allowed;
+  };
+  for (const userId of state.askers.get(session.id) ?? []) if (await mayStop(userId)) return;
+  // Last, as it also hears of those who ask meanwhile.
+  if (await state.stopWasAsked(session.id, mayStop)) state.stopAsked = true;
 }
 
-// Read before the session is closed, which deletes the note of them. Throws when
-// the disk fails to say, which may pass: Libby must not join voice until then.
-function rememberAskers({ id, sessionDir }: RecoverableSession, state: RecoveryState): void {
-  if (!state.askers.has(id)) state.askers.set(id, readStopAskers(sessionDir));
+// Another restart must not resume a session recovery has decided to end. When
+// it stopped recording isn't known. Those who asked an earlier process may turn
+// out to be why, which everyone else is still to be told.
+function markEnded(session: RecoverableSession, state: RecoveryState): void {
+  if (session.status === "closing") return;
+  const askers = state.askers.get(session.id) ?? [];
+  const unexplained = !state.stopAsked || state.askedFor || askers.length > 0;
+  markStopped(session.sessionDir, null, { unexplained });
+}
+
+// A note on disk that says whether the recording had ended can't be read now.
+class UnreadableNoteError extends Error {}
+
+// Reads a note of a stop. Throws when the disk fails to say, which may pass:
+// Libby must not join voice until then.
+function readStrictly<T>(state: RecoveryState, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    state.unsure = true;
+    throw new UnreadableNoteError("can't read a note of a stop", { cause: error });
+  }
 }
 
 // Closing a session doesn't wait for what a note on disk says.
-function ifReadable<T>(read: () => T): T | null {
+function ifReadable<T>(state: RecoveryState, read: () => T): T | null {
   try {
-    return read();
+    return readStrictly(state, read);
   } catch (error) {
     console.error("[recovery] could not read a note of a stop:", error);
     return null;
   }
 }
 
-// Says that the restart ended the recording, unless someone asked for that.
-// Never rejects.
+// Whether the recording had ended before, and if people know why.
+function readEnd({ sessionDir, runId }: RecoverableSession, state: RecoveryState): boolean {
+  const ended = recordingHadEnded(sessionDir, runId);
+  if (ended && !ended.unexplained) state.stopAsked = state.told.stop = true;
+  return ended !== null;
+}
+
+// Read before the session is closed, which deletes the note of them.
+function rememberAskers({ id, sessionDir }: RecoverableSession, state: RecoveryState): void {
+  if (!state.askers.has(id)) state.askers.set(id, readStopAskers(sessionDir));
+}
+
+// Says that the recording stopped when someone asked for that, and otherwise
+// that the restart ended it. Never rejects.
 async function explainEnd(
   bot: Client,
   guildId: string,
   session: RecoverableSession,
   state: RecoveryState,
 ): Promise<void> {
+  if (state.told.stop && state.stopAsked) return;
   try {
-    state.stopAsked ||= await state.checkStopAsked(session);
+    await checkStopAsked(session, state);
   } catch (error) {
     console.error(`[recovery] could not check who stopped session ${session.id}:`, error);
   }
-  if (!state.stopAsked) await postNotResumed(bot, guildId, session);
+  if (state.askedFor && !state.told.stop) {
+    // Discord may take a while, which recovery doesn't wait for.
+    const findChannelId = async () =>
+      (await getProcessingRun(session.runId))?.notificationChannelId ?? null;
+    const { outcome } = state;
+    state.tell = postStopped(bot, guildId, session.id, findChannelId, { outcome }).tell;
+  }
+  if (!state.stopAsked) await postNotResumed(bot, guildId, session, state.unsure);
 }
 
 // Sessions whose clips were set aside because they may be a stranger's. Closing
@@ -176,9 +228,10 @@ const doubtful = new Set<string>();
 async function closeRecoveredSession(
   bot: Client,
   session: RecoverableSession,
+  state: RecoveryState,
 ): Promise<StopOutcome> {
   const { id: sessionId, runId, status, sessionDir } = session;
-  const ended = ifReadable(() => recordingHadEnded(sessionDir, runId));
+  const ended = ifReadable(state, () => recordingHadEnded(sessionDir, runId));
   const stoppedAt = ended?.stoppedAt ?? undefined;
   // First, so another restart while the clips upload doesn't resume it.
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
@@ -208,8 +261,12 @@ async function closeRecoveredSession(
   const heard = { restarted: true, doubtful: doubtful.delete(sessionId) };
   const outcome = await readStopOutcome(sessionId, sessionDir, heard);
   await reportOutcome(bot, { runId, sessionId }, outcome, { durationMs });
+  state.outcome = outcome;
   void outcomeAfterUploads(left, sessionId, sessionDir, heard).then(async (final) => {
-    if (final) await reportOutcome(bot, { runId, sessionId }, final, { durationMs });
+    if (!final) return;
+    state.outcome = final;
+    state.tell(final);
+    await reportOutcome(bot, { runId, sessionId }, final, { durationMs });
   });
   return outcome;
 }
@@ -217,9 +274,6 @@ async function closeRecoveredSession(
 // Only people nobody knows are in the channel, but a clip on disk doesn't say
 // yet whose it is, so they may be the session's.
 class UnsurePeopleError extends Error {}
-
-// A note on disk that says whether the recording had ended can't be read now.
-class UnreadableNoteError extends Error {}
 
 // Neither is the session's own trouble, so such a try doesn't count: MAX_AWAY_MS
 // ends the session if it goes on.
@@ -267,13 +321,14 @@ async function recoverSession(
   session: RecoverableSession,
   state: RecoveryState,
 ): Promise<void> {
+  state.unsure = false;
   // On a retry she may have been moved since the session was listed.
   session.channelId = lastShownIn(guild.id) ?? session.channelId;
   const close = async () => {
-    ifReadable(() => rememberAskers(session, state));
+    ifReadable(state, () => rememberAskers(session, state));
     markEnded(session, state);
-    const outcome = await closeRecoveredSession(bot, session);
-    noteClosed(guild.id, { sessionId: session.id, outcome });
+    const outcome = await closeRecoveredSession(bot, session, state);
+    if (noteClosed(guild.id, { sessionId: session.id, outcome })) state.told.stop = true;
   };
 
   if (session.status === "closing") {
@@ -288,26 +343,24 @@ async function recoverSession(
     return;
   }
   // Never recorded again, whatever its row says.
-  const closeEnded = async (ended: StopMark) => {
-    state.stopAsked ||= !ended.unexplained;
+  const hadEnded = () => readStrictly(state, () => readEnd(session, state));
+  const closeEnded = async () => {
     console.log(`[recovery] the recording of session ${session.id} had ended, closing it`);
     await close();
     await explainEnd(bot, guild.id, session, state);
   };
   // While the disk can't say, she doesn't join, but the session may still end
   // for another reason below, six hours without a recording among them.
-  let unreadable: UnreadableNoteError | null = null;
-  let ended: StopMark | null = null;
+  let unreadable: unknown = null;
+  let ended = false;
   try {
-    ended = recordingHadEnded(session.sessionDir, session.runId);
-    if (!ended) rememberAskers(session, state);
+    ended = hadEnded();
+    if (!ended) readStrictly(state, () => rememberAskers(session, state));
   } catch (error) {
-    unreadable = new UnreadableNoteError("can't read whether the recording had ended", {
-      cause: error,
-    });
+    unreadable = error;
   }
   if (ended) {
-    await closeEnded(ended);
+    await closeEnded();
     return;
   }
 
@@ -335,7 +388,13 @@ async function recoverSession(
     return;
   }
 
-  const { people, complete, lastClipAt } = await listEarlierPeople(session.id, session.sessionDir);
+  const [{ people, complete, lastClipAt }, control] = await Promise.all([
+    listEarlierPeople(session.id, session.sessionDir),
+    loadRecordingControl(session.campaignId).catch((error: unknown) => {
+      console.error(`[recovery] could not read who may stop session ${session.id}:`, error);
+      return null;
+    }),
+  ]);
   // The last process's last sign of life: this one gives none until it is back
   // in voice, so restarts meanwhile don't start the time again.
   const awaySince = new Date(
@@ -349,10 +408,11 @@ async function recoverSession(
   }
 
   // The last things before rejoining: nothing may come between.
-  state.stopAsked ||= await state.checkStopAsked(session);
+  if (!state.stopAsked) await checkStopAsked(session, state);
   if (state.stopAsked) {
-    console.log(`[recovery] ending session ${session.id}, stopped since the restart`);
+    console.log(`[recovery] ending session ${session.id}, as someone asked for that`);
     await close();
+    await explainEnd(bot, guild.id, session, state);
     return;
   }
 
@@ -378,9 +438,8 @@ async function recoverSession(
   }
 
   // Once more, as a lot can happen while the database answers.
-  ended = recordingHadEnded(session.sessionDir, session.runId);
-  if (ended) {
-    await closeEnded(ended);
+  if (hadEnded()) {
+    await closeEnded();
     return;
   }
 
@@ -398,6 +457,7 @@ async function recoverSession(
       session.campaignId,
       { people, peopleComplete: complete, awaySince, campaignName: session.campaignName },
       session.startedAt,
+      control,
     );
     forgetStopAskers(session.sessionDir);
   } catch (error) {
@@ -406,7 +466,9 @@ async function recoverSession(
     // A session that got as far as registering itself owns its shutdown.
     const attached = getActiveSession(guild.id);
     if (attached) {
-      noteClosed(guild.id, { sessionId: session.id, outcome: await attached.end() });
+      const outcome = await attached.end();
+      state.outcome = outcome;
+      if (noteClosed(guild.id, { sessionId: session.id, outcome })) state.told.stop = true;
     } else {
       getVoiceConnection(guild.id)?.destroy();
       await close();
@@ -425,21 +487,21 @@ function closeLater(
   session: RecoverableSession,
   state: RecoveryState,
 ): FinishShutdown {
-  const { id, runId, sessionDir } = session;
+  const { id, runId } = session;
   const giveUp = createShutdownFailures();
   const close = async (): Promise<ShutdownResult> => {
     let outcome: StopOutcome;
+    state.unsure = false;
     try {
-      ifReadable(() => rememberAskers(session, state));
-      state.stopAsked ||=
-        ifReadable(() => recordingHadEnded(sessionDir, runId))?.unexplained === false;
+      ifReadable(state, () => rememberAskers(session, state));
+      ifReadable(state, () => readEnd(session, state));
       markEnded(session, state);
-      outcome = await closeRecoveredSession(bot, { ...session, status: "recording" });
+      outcome = await closeRecoveredSession(bot, { ...session, status: "recording" }, state);
     } catch (error) {
       if (!giveUp(error)) throw error;
       await failUnrecovered(session, error);
       await reportOutcome(bot, { runId, sessionId: id }, "failed");
-      outcome = "failed";
+      state.outcome = outcome = "failed";
     }
     await explainEnd(bot, guildId, session, state);
     return { outcome, sessionId: id };
@@ -479,12 +541,20 @@ function registerUnfinished(
 ): FinishShutdown {
   let closing: Promise<ShutdownResult> | null = null;
   const finish: FinishShutdown = (stopAsked = false) => {
-    if (stopAsked) state.stopAsked = true;
+    // Whoever asks tells everyone if it goes well.
+    if (stopAsked) state.stopAsked = state.told.stop = true;
     return (closing ??= close()
-      .then((result) => {
-        if (result.outcome !== "unlisted") removeUnfinishedShutdown(guildId, finish);
-        return result;
-      })
+      .then(
+        (result) => {
+          if (result.outcome === "unlisted") state.told.stop = false;
+          else removeUnfinishedShutdown(guildId, finish);
+          return result;
+        },
+        (error: unknown) => {
+          state.told.stop = false;
+          throw error;
+        },
+      )
       .finally(() => (closing = null)));
   };
   addUnfinishedShutdown(guildId, finish);
@@ -535,6 +605,7 @@ async function retrySession(
   retryDelaysMs: readonly number[],
 ): Promise<void> {
   let lastError = firstError;
+  let failed = false;
   let waiting = true;
   let toldUnsure = false;
   const unsureSince = Date.now();
@@ -544,7 +615,7 @@ async function retrySession(
     if (id === guild.id && channelId === session.channelId && unsure()) void tryRecoveryNow(id);
   };
   bot.on(Events.VoiceStateUpdate, onVoiceState);
-  const recovered = await keepTrying(guild.id, retryDelaysMs, async () => {
+  const attempt = async () => {
     try {
       await recoverSession(bot, guild, session, state);
       console.log(`[recovery] recovered session ${session.id} on another try`);
@@ -558,32 +629,37 @@ async function retrySession(
       }
       return mayPass(error) ? "not-counted" : false;
     }
-  }).finally(() => {
+  };
+  const giveUp = async () => {
+    try {
+      if (lastError instanceof UnsurePeopleError) {
+        // Nothing else is wrong with it, so it is closed with what it has.
+        state.endInsteadOfResume = true;
+        await recoverSession(bot, guild, session, state);
+        return;
+      }
+      // Nothing is wrong with the session itself while the database is away.
+      if (isDatabaseUnreachable(lastError)) throw lastError;
+      await failUnrecovered(session, lastError);
+      failed = true;
+      if (noteClosed(guild.id, { sessionId: session.id, outcome: "failed" })) {
+        state.told.stop = true;
+      }
+    } catch (error) {
+      console.error(
+        `[recovery] could not recover session ${session.id} (run ${session.runId}), closing it later:`,
+        error,
+      );
+      closeLater(bot, guild.id, session, state);
+    }
+  };
+  await keepTrying(guild.id, retryDelaysMs, attempt, giveUp).finally(() => {
     waiting = false;
     bot.off(Events.VoiceStateUpdate, onVoiceState);
   });
-  if (recovered) return;
-
-  try {
-    if (lastError instanceof UnsurePeopleError) {
-      // Nothing else is wrong with it, so it is closed with what it has.
-      state.endInsteadOfResume = true;
-      await recoverSession(bot, guild, session, state);
-      return;
-    }
-    // Nothing is wrong with the session itself while the database is away.
-    if (isDatabaseUnreachable(lastError)) throw lastError;
-    await failUnrecovered(session, lastError);
-    await reportOutcome(bot, { runId: session.runId, sessionId: session.id }, "failed");
-    noteClosed(guild.id, { sessionId: session.id, outcome: "failed" });
-  } catch (error) {
-    console.error(
-      `[recovery] could not recover session ${session.id} (run ${session.runId}), closing it later:`,
-      error,
-    );
-    closeLater(bot, guild.id, session, state);
-    return;
-  }
+  if (!failed) return;
+  state.outcome = "failed";
+  await reportOutcome(bot, { runId: session.runId, sessionId: session.id }, "failed");
   await explainEnd(bot, guild.id, session, state);
 }
 
@@ -653,7 +729,7 @@ async function retryGuild(
   retryDelaysMs: readonly number[],
 ): Promise<void> {
   let retries: Promise<void>[] = [];
-  const listed = await keepTrying(guild.id, retryDelaysMs, async () => {
+  const attempt = async () => {
     try {
       const sessions = await listLeftSessions(guild.id);
       retries = await recoverGuildSessions(bot, guild, sessions, retryDelaysMs);
@@ -662,9 +738,9 @@ async function retryGuild(
       console.error(`[recovery] could not load sessions for guild ${guild.id}:`, error);
       return isDatabaseUnreachable(error) ? "not-counted" : false;
     }
-  });
-  if (listed) await Promise.all(retries);
-  else closeGuildLater(bot, guild.id);
+  };
+  await keepTrying(guild.id, retryDelaysMs, attempt, () => closeGuildLater(bot, guild.id));
+  await Promise.all(retries);
 }
 
 // Never rejects, so one bad session or guild can't stop the bot from starting.

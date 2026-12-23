@@ -75,7 +75,13 @@ vi.mock("./clip-files.ts", () => ({
 }));
 
 vi.mock("./commands/recording-control.ts", () => ({
-  checkRecordingControl: vi.fn(async () => ({ allowed: true })),
+  checkStopControl: vi.fn(async () => ({ allowed: true })),
+  rememberRecordingControl: () => ({
+    record: () => null,
+    check: vi.fn(),
+    ask: () => true,
+    stop: () => {},
+  }),
 }));
 
 const { stop } = await import("./commands/stop.ts");
