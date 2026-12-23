@@ -385,17 +385,18 @@ export function worldTooLateText(kept: KeptResults): string {
 
 // While its notes may hold what a voice left out in Who's who said, the world
 // can't have a session: told to an admin who runs its world update again.
-export const WORLD_NOTES_WITHHELD_TEXT =
-  "Libby won't add this session to the world until its recap is rewritten.";
+export function worldNotesWithheldMessage({ hasRecap }: Pick<KeptResults, "hasRecap">): string {
+  return `Libby won't add this session to the world until its recap is ${hasRecap ? "rewritten" : "written"}.`;
+}
 
 // The tab for a session the world passed over for that, while it can still
 // join. Without a number of voices (names saved before Libby kept them) it
 // isn't known whether one was left out since.
-export function worldNotesWithheldText(voices: number): string {
-  if (voices === 0) return WORLD_NOTES_WITHHELD_TEXT;
+export function worldNotesWithheldText(voices: number, kept: KeptResults): string {
+  if (voices === 0) return worldNotesWithheldMessage(kept);
   const [left, them] =
     voices === 1 ? ["A voice was left out", "it"] : ["Some voices were left out", "them"];
-  return `Libby hasn't added this session to the world. ${left} in Who's who, and she couldn't finish rewriting the recap without ${them}.`;
+  return `Libby hasn't added this session to the world. ${left} in Who's who, and she couldn't finish a recap that leaves ${them} out.`;
 }
 
 // The tab for a session without notes: nobody spoke, or everyone who did is

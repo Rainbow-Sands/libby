@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { firstTimeSql, mayRunAiSql } from "./billing-wait-sql.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
+import { notesHoldLeftOutSql } from "./speaker-naming.ts";
 import { listSpellingFixes } from "./spelling-fixes.ts";
 import { correctSpellings } from "./spelling.ts";
 import {
@@ -410,7 +411,8 @@ export async function getSessionRecapLinks(sessionId: string): Promise<RecapLink
 
 // The newest session whose recap mentions each page, by page id; with a
 // session, only sessions before it. Only mentions "Mentioned in" lists count,
-// so a quest carried forward untouched as "Still open" has not come up.
+// so a quest carried forward untouched as "Still open" has not come up, nor
+// has one in a recap that a voice was left out of since.
 export async function lastMentioned(
   campaignId: string,
   beforeSessionId?: string,
@@ -428,6 +430,7 @@ export async function lastMentioned(
         eq(sessions.campaignId, campaignId),
         isNotNull(worldRecapLinks.sentence),
         eq(worldRecapLinkRuns.recapHash, currentHash),
+        sql`not ${notesHoldLeftOutSql()}`,
         beforeSessionId
           ? sql`${sessions.startedAt} < (select bound.started_at from ${sessions} bound where bound.id = ${beforeSessionId})`
           : undefined,

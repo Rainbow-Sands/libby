@@ -30,7 +30,12 @@ import {
 } from "./schema.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { transcriptSilentSql, withoutLinesSql } from "./silent-transcript.ts";
-import { namesBehindSql, notesHoldLeftOutSql, recapLeftOutSql } from "./speaker-naming.ts";
+import {
+  namesBehindSql,
+  notesHoldLeftOutSql,
+  notesLostSql,
+  recapLeftOutSql,
+} from "./speaker-naming.ts";
 import { laterSessionApplied, worldUpdateRetry } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
@@ -84,10 +89,15 @@ export interface SessionProblem {
   // (publishedGapSql), and their seconds, for clips whose end is known.
   gaps: { lost: number; failed: number; seconds: number };
   // For a "names" problem, how many voices are known to have been left out
-  // since the recap was written, and whether the session is kept out of the
-  // world until it is rewritten (notesHoldLeftOutSql) and can still join then.
+  // since the recap was written, whether its recap has the right names but its
+  // notes were lost (notesLostSql), and whether the session is kept out of the
+  // world for either (notesHoldLeftOutSql) and can still join once rewritten.
   leftOut: number;
+  notesLost: boolean;
   worldOpen: boolean;
+  // For a "names" problem, whether there is no recap: the last finished run had
+  // no lines, and the one for the names that give it lines failed.
+  noRecap: boolean;
   handledAt: Date | null;
   handledBy: string | null;
 }
@@ -114,7 +124,9 @@ interface ProblemRow extends Record<string, unknown> {
   gaps_failed: number;
   gaps_seconds: number;
   left_out: number;
+  notes_lost: boolean;
   world_open: boolean;
+  no_recap: boolean;
   handled_ms: number | null;
   handled_by: string | null;
 }
@@ -140,7 +152,9 @@ function epochMs(column: unknown) {
 //   doesn't have the names Who's who has now (namesBehindSql). A changed name
 //   starts a rewrite and a run picks up later changes itself, so this is one
 //   that failed for good, or one that published the recap it had because it
-//   couldn't write it again; its newest run says why. A session without lines
+//   couldn't write it again; its newest run says why. Also when the names are
+//   right but the notes are gone (lostNotes): everyone was left out, that
+//   rewrite failed, and so did the one after a voice came back. A session without lines
 //   isn't listed when no clip of it was transcribed: no name can give it a
 //   recap, its missing clips are listed as gaps, and its old notes are put away
 //   whatever becomes of the run (putAwayNotesWithoutLines). "Mark handled" is per run, so a retry that fails again is a new problem.
@@ -202,12 +216,12 @@ function problemsQuery(options: { openOnly: boolean }) {
       from ${s}
       cross join lateral (
         select ${r.id} as id, coalesce(${r.finishedAt}, ${r.updatedAt}) as at,
-          ${r.failedStep} as failed_step
+          ${r.failedStep} as failed_step, ${r.status} as status
         from ${r} where ${r.sessionId} = ${s.id}
         order by ${r.createdAt} desc limit 1
       ) latest
       where ${s.source} = 'room' and ${s.status} = 'done' and ${s.activeRunId} is null
-        and ${namesBehindSql()}
+        and (${namesBehindSql()} or (latest.status = 'failed' and ${notesLostSql()}))
         and not ${withoutLinesSql()}
     )
     select p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
@@ -225,8 +239,14 @@ function problemsQuery(options: { openOnly: boolean }) {
       clips.lost_clips, clips.failed_clips, clips.transcribed_clips,
       clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
+      names.notes_lost, names.no_recap,
       -- With every voice left out a rewritten session has nothing for the world.
-      p.kind = 'names' and ${notesHoldLeftOutSql()} and not ${laterSessionApplied} and not exists (
+      p.kind = 'names' and (names.notes_lost or ${notesHoldLeftOutSql()}
+          or (names.no_recap and not exists (
+            select 1 from ${a} where ${a.sessionId} = ${s.id} and ${a.isCurrent}
+              and ${a.kind} = 'session_ledger'
+          )))
+        and not ${laterSessionApplied} and not exists (
         select 1 from ${worldUpdates}
         where ${worldUpdates.sessionId} = ${s.id} and ${worldUpdates.status} = 'done'
       ) and exists (
@@ -255,6 +275,10 @@ function problemsQuery(options: { openOnly: boolean }) {
       cross join lateral (select ${publishedGapSql()} as counts) gap
       where ${seg.sessionId} = p.session_id
     ) clips
+    cross join lateral (
+      select p.kind = 'names' and not ${namesBehindSql()} as notes_lost,
+        p.kind = 'names' and ${s.recap} is null as no_recap
+    ) names
     left join ${handledSessionProblems}
       on ${handledSessionProblems.runId} = p.run_id and ${handledSessionProblems.kind} = p.kind
     left join ${users} on ${users.id} = ${handledSessionProblems.handledByUserId}
@@ -291,7 +315,9 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     transcribedClips: row.transcribed_clips,
     gaps: { lost: row.gaps_lost, failed: row.gaps_failed, seconds: row.gaps_seconds },
     leftOut: row.left_out,
+    notesLost: row.notes_lost,
     worldOpen: row.world_open,
+    noRecap: row.no_recap,
     handledAt: row.handled_ms === null ? null : new Date(row.handled_ms),
     handledBy: row.handled_by,
   }));

@@ -44,14 +44,17 @@ describe("World changes of a session the world doesn't have", () => {
 
   it("says when its notes may hold what a voice left out said", () => {
     expect(text("skipped", false, withheld(1))).toBe(
-      "Libby hasn't added this session to the world. A voice was left out in Who's who, and she couldn't finish rewriting the recap without it.",
+      "Libby hasn't added this session to the world. A voice was left out in Who's who, and she couldn't finish a recap that leaves it out.",
     );
     expect(text("skipped", false, withheld(2))).toBe(
-      "Libby hasn't added this session to the world. Some voices were left out in Who's who, and she couldn't finish rewriting the recap without them.",
+      "Libby hasn't added this session to the world. Some voices were left out in Who's who, and she couldn't finish a recap that leaves them out.",
     );
     // Not known whether one was left out since.
     expect(text("skipped", false, withheld(0))).toBe(
       "Libby won't add this session to the world until its recap is rewritten.",
+    );
+    expect(text("skipped", false, { ...withheld(0), kept: NEITHER })).toBe(
+      "Libby won't add this session to the world until its recap is written.",
     );
     expect(text("skipped", false, withheld(1, true))).toBe(
       "The world has not been updated from this session yet.",

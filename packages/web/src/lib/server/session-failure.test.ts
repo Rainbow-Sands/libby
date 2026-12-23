@@ -317,7 +317,7 @@ describe("describeSessionFailure", () => {
       "connect ECONNREFUSED 127.0.0.1:8080",
       "read ECONNRESET",
     ]) {
-      expect(describeSessionFailure(error).reason).toBe("Libby couldn't reach its AI service.");
+      expect(describeSessionFailure(error).reason).toBe("Libby couldn't reach her AI service.");
     }
   });
 

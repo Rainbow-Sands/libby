@@ -169,7 +169,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
   },
   {
     pattern: /\b(401|403)\b|unauthori[sz]ed|invalid api key|incorrect api key|authentication/i,
-    reason: () => "Libby's AI service turned down its request.",
+    reason: () => "Libby's AI service turned down her request.",
     summary: () => "Libby can't sign in to its AI service",
     fix: () => inAiProviders("Check the provider's API key, or switch to another provider."),
   },
@@ -255,7 +255,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     // (retried, not held) until the run's retries ran out.
     pattern:
       /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|fetch failed|other side closed|Cannot connect|Couldn't reach|timed? ?out/i,
-    reason: () => "Libby couldn't reach its AI service.",
+    reason: () => "Libby couldn't reach her AI service.",
     summary: () => "Libby couldn't reach its AI service",
     fix: () =>
       inAiProviders("Make sure the provider is running and reachable, or switch to another."),

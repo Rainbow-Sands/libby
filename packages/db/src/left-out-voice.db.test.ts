@@ -12,7 +12,7 @@ import {
   storeRunRecap,
 } from "./processing-runs.ts";
 import { getPreviousSessionNotes, getSessionArtifactRefs, getSessionDetail } from "./queries.ts";
-import { nextRecapLinkStep, recordRecapLinks } from "./recap-link-store.ts";
+import { lastMentioned, nextRecapLinkStep, recordRecapLinks } from "./recap-link-store.ts";
 import { sessionArtifacts, sessionNamings, sessions, worldUpdates } from "./schema.ts";
 import { countOpenSessionProblems, listSessionProblems } from "./session-problems.ts";
 import type { SessionRecap } from "./session-notes.ts";
@@ -517,9 +517,11 @@ describe("the world and a voice left out since the notes were written", () => {
     };
     await link(() => failedRewrite(sessionId));
     expect(await quoted()).toEqual([]);
+    expect([...(await lastMentioned(campaignId)).values()]).toEqual([]);
     expect((await nextRecapLinkStep(campaignId)).kind).toBe("finished");
     await save(sessionId, NAMES);
     expect(await quoted()).toEqual([sessionId]);
+    expect([...(await lastMentioned(campaignId)).values()]).toEqual([sessionId]);
   });
 
   it("can't take it in while the voice is being left out", async () => {
@@ -807,6 +809,21 @@ describe("the failures page after such a rewrite failed", () => {
     const other = await finishedRoom();
     await failedRewrite(other.sessionId, EVERYONE_OUT);
     expect((await listed())[0]).toEqual({ kind: "names", voices: 2, worldOpen: false });
+  });
+
+  it("says there is no recap when speech was heard again but nothing written of it", async () => {
+    const { sessionId } = await roomWithEveryoneIn();
+    await finishWithoutSpeech(sessionId);
+    const heard = await retranscribe(sessionId);
+    for (const { segmentId } of CLIPS) await transcribeClip(sessionId, segmentId);
+    await aggregate(heard);
+    await failProcessingRun(heard, "model broke");
+    // Only a name changes: its old notes are still good for the world.
+    await failedRewrite(sessionId, named("May"));
+    const entry = { kind: "names", noRecap: true, leftOut: 0 };
+    expect(await listSessionProblems()).toMatchObject([{ ...entry, worldOpen: false }]);
+    await failedRewrite(sessionId, OUT_AGAIN);
+    expect(await listSessionProblems()).toMatchObject([{ ...entry, worldOpen: true }]);
   });
 
   it("claims no voice when the names it had aren't known, but what the world does", async () => {
