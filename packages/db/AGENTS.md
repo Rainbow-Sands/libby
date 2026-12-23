@@ -156,7 +156,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   Only a recording run posts one, a minute later, so the bot can take it back
   (`settleFailureNotice`) after saying it in the message about the stop. A later
   run that fails stays quiet, unless the channel was only told that the recap
-  waits for the audio: then the first one to fail posts the notice.
+  waits for the audio: then the first one to fail posts the notice. A run that
+  heard no speech while clips are missing (`failRunWithoutSpeech`) drops its
+  notice only when a message really said that audio isn't saved
+  (`unsaved_audio_told_at`, set by `noteUnsavedAudioTold`).
   The session becomes `failed` only if no run of it ever finished: a failed
   regeneration leaves a finished session `done` with its old results, and
   `getFailedRegeneration` tells admins about it on the session page.

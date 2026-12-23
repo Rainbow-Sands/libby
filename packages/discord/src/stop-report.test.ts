@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   getSegmentAudioStatuses: vi.fn(),
   getSessionProgress: vi.fn(),
   getStoppedSessionWait: vi.fn(),
+  noteUnsavedAudioTold: vi.fn(),
   settleFailureNotice: vi.fn(),
   settleNoSpeechNotice: vi.fn(),
   waitsForMissingClips: vi.fn(),
@@ -174,6 +175,17 @@ describe("the note while no audio is saved", () => {
 });
 
 describe("outcomeTold", () => {
+  it("records that the channel knows some audio isn't saved, only when it was told that", async () => {
+    for (const outcome of ["recap", "failed", "silent", "finished", "unknown"] as const) {
+      await outcomeTold("s1", outcome);
+    }
+    expect(db.noteUnsavedAudioTold).not.toHaveBeenCalled();
+    await outcomeTold("s1", "recap-incomplete");
+    expect(db.noteUnsavedAudioTold).toHaveBeenCalledExactlyOnceWith("s1");
+    await outcomeTold("s2", "unsaved");
+    expect(db.noteUnsavedAudioTold).toHaveBeenLastCalledWith("s2");
+  });
+
   it("never rejects", async () => {
     db.settleFailureNotice.mockRejectedValue(new Error("down"));
     await expect(outcomeTold("s1", "failed")).resolves.toBeUndefined();

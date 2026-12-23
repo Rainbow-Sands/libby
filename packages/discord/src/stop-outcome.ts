@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   getSegmentAudioStatuses,
   getSessionProgress,
+  noteUnsavedAudioTold,
   settleFailureNotice,
   settleNoSpeechNotice,
   waitsForMissingClips,
@@ -151,6 +152,9 @@ export async function outcomeTold(sessionId: string, outcome: StopOutcome): Prom
     if (outcome === "silent") await settleNoSpeechNotice(sessionId);
     if (outcome === "failed") await settleFailureNotice(sessionId, "told");
     if (outcome === "unsaved") await settleFailureNotice(sessionId, "waiting");
+    if (outcome === "unsaved" || outcome === "recap-incomplete") {
+      await noteUnsavedAudioTold(sessionId);
+    }
   } catch (error) {
     console.error(`[session] could not take back the notice of ${sessionId}:`, error);
   }
