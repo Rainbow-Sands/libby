@@ -45,6 +45,8 @@ describe("isMediaFailure", () => {
     "Error writing trailer of audio.wav: Disk quota exceeded",
     "original.flac: Input/output error",
     "Cannot allocate memory",
+    "original.flac: Stale file handle",
+    "original.flac: Structure needs cleaning",
     "audio.wav: Read-only file system",
   ])("is not for a system error: %s", (stderr) => {
     expect(isMediaFailure(exited(1, stderr))).toBe(false);

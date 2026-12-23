@@ -68,14 +68,17 @@ function contextOverflowSizes({
   return "the request did not fit the model's context";
 }
 
-// ffmpeg failing on a per-player track for a reason other than the file being
-// unreadable: finding the silences or cutting a clip, or a decode that was
-// killed or ran out of disk. This is about the attempt, not the file, and
-// pg-boss retries it.
-export class TrackSplitStepError extends Error {
-  constructor(step: "decode" | "silencedetect" | "cut", cause: Error) {
+// ffmpeg failing on an upload for a reason other than the file being
+// unreadable: finding the silences, joining a voice's turns or cutting a clip,
+// or a decode that was killed or that the disk failed. This is about the
+// attempt, not the file, and pg-boss retries it.
+export class FfmpegStepError extends Error {
+  readonly step: "decode" | "silencedetect" | "voice" | "cut";
+
+  constructor(step: FfmpegStepError["step"], cause: Error) {
     super(`${step}: ${cause.message}`, { cause });
-    this.name = "TrackSplitStepError";
+    this.name = "FfmpegStepError";
+    this.step = step;
   }
 }
 

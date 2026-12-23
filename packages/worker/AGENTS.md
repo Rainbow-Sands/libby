@@ -34,14 +34,19 @@ conventions.
   non-zero exit, no signal, caught or not, no disk or I/O error) is a gap
   at once (`TRACK_SPLIT_UNREADABLE`), unless the job was stopped by a
   shutdown; any other failure, a killed or out-of-disk
-  decode, `silencedetect` or a cut (`TrackSplitStepError`), storage or the
+  decode, `silencedetect` or a cut (`FfmpegStepError`), storage or the
   database, is retried with the queue's backoff, 3 retries, and then the
   dead letter fails the run (`exhaustTrackSplit`, `TRACK_SPLIT_EXHAUSTED`),
   so the session page and `/admin/failures` show it as failed with no Run
   again, and the session page refuses to transcribe it again while a track
   never became clips (`hasUnsplitTracks`). The error itself goes to the log
   only. `clip-audio.ts` holds the ffmpeg steps it shares with
-  speaker detection.
+  speaker detection. ffmpeg exits 0 when the disk fails while it reads, with
+  whatever it had until then, so `ffmpeg()` also rejects when its log says that
+  it stopped early (`stoppedEarly`; the words differ between the image's 5.1
+  and 7, so try a change in the image), and `toWav` settles whether the disk or the file was at fault by
+  reading the whole file and converting it once more. Don't use `-xerror` for
+  uploads: it refuses damaged files that convert today.
 - `diarization.ts` — posts the WAV to each route `diarizationEndpoints`
   lists until one exists (404/405 moves on): audio.cpp's
   `<base URL>/batches/transcriptions`, the same through llama-swap's
