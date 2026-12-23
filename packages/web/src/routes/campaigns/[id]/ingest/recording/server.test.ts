@@ -44,12 +44,13 @@ const PLAYED_AT = "2026-11-28T23:30:00.000Z";
 function upload(
   user: string | null,
   query: Record<string, string> = { name: "table.m4a", playedAt: PLAYED_AT, speakers: "4" },
+  body = new Uint8Array([1, 2, 3, 4]),
 ) {
   const url = `http://localhost/campaigns/${CAMPAIGN}/ingest/recording?${new URLSearchParams(query)}`;
   const request = new Request(url, {
     method: "POST",
     headers: { "content-type": "audio/mp4" },
-    body: new Uint8Array([1, 2, 3, 4]),
+    body,
   });
   return outcome(async () => {
     const response = (await route.POST(
@@ -74,7 +75,7 @@ describe("POST ingest/recording", () => {
       value: { status: 200, body: { url: expect.stringMatching(/\/sessions\/room-/) } },
     });
     expect(storage.uploadStream).toHaveBeenCalledWith(
-      expect.stringMatching(/^rooms\/room-.*\/table\.m4a$/),
+      expect.stringMatching(/^rooms\/room-.*\/recording\.m4a$/),
       expect.anything(),
       "audio/mp4",
     );
@@ -112,12 +113,27 @@ describe("POST ingest/recording", () => {
   });
 
   it.each([
-    ["a file that isn't audio", { name: "notes.pdf", playedAt: PLAYED_AT }],
     ["no session date", { name: "table.m4a", playedAt: "" }],
     ["an impossible number of voices", { name: "table.m4a", playedAt: PLAYED_AT, speakers: "0" }],
   ])("refuses %s before saving anything", async (_case, query) => {
     expect(await upload(PLAYER, query)).toMatchObject({ kind: "error", status: 400 });
     expect(storage.uploadStream).not.toHaveBeenCalled();
     expect(db.createRoomRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["%PDF-1.4", "table.m4a isn't a recording Libby can read. Try exporting it as MP3 or WAV."],
+    ["", "table.m4a is empty."],
+  ])("refuses a file by what it holds (%j), whatever its name", async (text, message) => {
+    const result = await upload(PLAYER, undefined, new TextEncoder().encode(text));
+    expect(result).toMatchObject({ kind: "error", status: 400, message });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+    expect(db.createRoomRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("takes a file whose name says nothing", async () => {
+    expect(await upload(PLAYER, { name: "memo", playedAt: PLAYED_AT })).toMatchObject({
+      kind: "ok",
+    });
   });
 });

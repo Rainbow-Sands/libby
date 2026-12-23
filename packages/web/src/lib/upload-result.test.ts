@@ -8,6 +8,14 @@ describe("uploadOutcome", () => {
     ).toEqual({ kind: "redirect", location: "/campaigns/c1" });
   });
 
+  it("hands on a session saved without some of the files", () => {
+    const saved = { url: "/campaigns/c1/sessions/s1", unused: ["2.ogg is empty."] };
+    expect(uploadOutcome(200, { type: "success", status: 200, data: { saved } })).toEqual({
+      kind: "saved",
+      saved,
+    });
+  });
+
   it("shows the message the action failed with", () => {
     expect(
       uploadOutcome(400, {

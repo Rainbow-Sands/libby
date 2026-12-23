@@ -2,50 +2,70 @@
 // by both "Upload a session" modes. Nothing here holds a whole file: the
 // bucket client sends it on in parts as it arrives.
 import { getAudioStorage } from "@rainbot/storage";
+import { FILE_HEAD_BYTES, fileProblem, type FileProblem } from "$lib/audio-file";
 import busboy from "busboy";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { finished as streamFinished } from "node:stream/promises";
 
-const AUDIO_EXTENSIONS = new Set([
-  ".aac",
-  ".flac",
-  ".m4a",
-  ".mp3",
-  ".mp4",
-  ".oga",
-  ".ogg",
-  ".opus",
-  ".wav",
-  ".webm",
-]);
-
-// The file's lower-cased extension when it is an audio format Libby reads.
-export function audioExtension(filename: string): string | null {
+// The file's ending as an object key keeps it. ffmpeg goes by content, so one
+// that is missing or odd costs nothing.
+export function storedExtension(filename: string): string {
   const extension = path.extname(filename).toLowerCase();
-  return AUDIO_EXTENSIONS.has(extension) ? extension : null;
+  return /^\.[a-z0-9]{1,8}$/.test(extension) ? extension : ".audio";
 }
 
 type WebStream = Parameters<typeof Readable.fromWeb>[0];
 
-// Streams a body into the audio bucket and says how many bytes it held.
+// Streams a body into the audio bucket, unless its first bytes show that it is
+// no recording (fileProblem): then it stores nothing and says why.
 export async function streamToAudioBucket(
   objectKey: string,
   body: ReadableStream<Uint8Array> | Readable,
   contentType: string,
-): Promise<number> {
+): Promise<FileProblem | null> {
   const source = body instanceof Readable ? body : Readable.fromWeb(body as WebStream);
-  let bytes = 0;
-  const counted = new Transform({
+  let head: Buffer | null = Buffer.alloc(0);
+  let checked!: (problem: FileProblem | null) => void;
+  let failed!: (error: unknown) => void;
+  const check = new Promise<FileProblem | null>((resolve, reject) => {
+    checked = resolve;
+    failed = reject;
+  });
+  // Holds the start back until there is enough of it to look at.
+  const file = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
-      bytes += chunk.length;
-      callback(null, chunk);
+      if (!head) return callback(null, chunk);
+      head = Buffer.concat([head, chunk]);
+      if (head.length < FILE_HEAD_BYTES) return callback();
+      const start = head;
+      head = null;
+      checked(fileProblem(start.subarray(0, FILE_HEAD_BYTES)));
+      callback(null, start);
+    },
+    flush(callback) {
+      if (head) {
+        checked(fileProblem(head));
+        if (head.length > 0) this.push(head);
+      }
+      callback();
     },
   });
-  source.on("error", (error) => counted.destroy(error));
-  source.pipe(counted);
-  await getAudioStorage().uploadStream(objectKey, counted, contentType);
-  return bytes;
+  // Whoever streams it hears of an error too; before that, only this does.
+  file.on("error", failed);
+  source.on("error", (error) => file.destroy(error));
+  source.pipe(file);
+
+  const problem = await check;
+  if (problem) {
+    source.unpipe(file);
+    file.destroy();
+    // Read past it, so that what comes after it, or the answer, gets through.
+    source.resume();
+    return problem;
+  }
+  await getAudioStorage().uploadStream(objectKey, file, contentType);
+  return null;
 }
 
 export type MultipartPart =

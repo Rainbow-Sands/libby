@@ -7,12 +7,12 @@ import {
   type UploadedTrack,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
-import { audioMimeType } from "@rainbot/worker";
 import { randomUUID } from "node:crypto";
+import { describeFileProblem } from "$lib/audio-file";
 import {
-  audioExtension,
   MultipartFormError,
   multipartParts,
+  storedExtension,
   streamToAudioBucket,
 } from "$lib/server/audio-upload";
 import type { Actions, PageServerLoad } from "./$types";
@@ -60,7 +60,8 @@ export const actions: Actions = {
     const tracks: UploadedTrack[] = [];
     const uploadedKeys: string[] = [];
     let speakerId: string | null = null;
-    let problem: string | null = null;
+    // The files Libby can't use, each with the reason. They don't cost the others.
+    const unused: ((advise: boolean) => string)[] = [];
     try {
       for await (const part of multipartParts(request)) {
         if (part.kind === "field") {
@@ -75,37 +76,33 @@ export const actions: Actions = {
 
         const userId = speakerId;
         speakerId = null;
-        const extension = audioExtension(part.filename);
+        // The date belongs to all of them, so nothing is stored without it. The
+        // rest of the body is still read past, unparsed, so the browser gets
+        // the message rather than a dropped connection.
+        if (!startedAt) break;
+        // A row where no file was chosen.
+        if (!part.filename) continue;
         const speaker = campaign.members.find((campaignMember) => campaignMember.id === userId);
-        if (!startedAt) {
-          problem = "Choose when the session was played.";
-        } else if (!part.filename || userId === null) {
-          problem = "Every recording must include a non-empty audio file and speaker.";
-        } else if (!extension) {
-          problem = `${part.filename} is not a supported audio format.`;
-        } else if (!speaker) {
-          problem = "Each recording's speaker must belong to this campaign.";
-        } else {
-          const segmentId = `track-${String(tracks.length + 1).padStart(2, "0")}`;
-          const audioFile = `${segmentId}${extension}`;
-          const objectKey = audioObjectKey(sessionId, segmentId, audioFile);
-          uploadedKeys.push(objectKey);
-          const bytes = await streamToAudioBucket(objectKey, part.stream, audioMimeType(audioFile));
-          if (bytes === 0) {
-            problem = "Every recording must include a non-empty audio file and speaker.";
-          } else {
-            tracks.push({
-              segmentId,
-              audioObjectKey: objectKey,
-              userId,
-              username: speaker.username,
-            });
-          }
+        if (!speaker) {
+          unused.push(() => `${part.filename}'s speaker isn't in this campaign.`);
+          continue;
         }
-        // Libby stops parsing and storing at the first problem. The rest of
-        // the body is still read past, unparsed, so the browser gets the
-        // message rather than a dropped connection.
-        if (problem) break;
+        const segmentId = `track-${String(tracks.length + 1).padStart(2, "0")}`;
+        const audioFile = `${segmentId}${storedExtension(part.filename)}`;
+        const objectKey = audioObjectKey(sessionId, segmentId, audioFile);
+        uploadedKeys.push(objectKey);
+        const problem = await streamToAudioBucket(objectKey, part.stream, part.mimeType);
+        if (problem) {
+          uploadedKeys.pop();
+          unused.push((advise) => describeFileProblem(part.filename, problem, advise));
+          continue;
+        }
+        tracks.push({
+          segmentId,
+          audioObjectKey: objectKey,
+          userId: speaker.id,
+          username: speaker.username,
+        });
       }
     } catch (err) {
       await removeUploads(uploadedKeys);
@@ -118,11 +115,14 @@ export const actions: Actions = {
 
     // A file is only kept once the date played has arrived, so a session
     // with recordings always has its date.
-    if (problem || tracks.length === 0 || !startedAt) {
-      await removeUploads(uploadedKeys);
+    if (!startedAt)
+      return fail(400, { message: "Choose when the session was played.", playedAt: undefined });
+    if (tracks.length === 0) {
       return fail(400, {
-        message: problem ?? "Add an audio file and speaker for every recording.",
-        playedAt: startedAt?.toISOString(),
+        message:
+          unused.map((why) => why(true)).join(" ") ||
+          "Add an audio file and speaker for every recording.",
+        playedAt: startedAt.toISOString(),
       });
     }
 
@@ -142,6 +142,10 @@ export const actions: Actions = {
       throw err;
     }
 
+    if (unused.length > 0) {
+      const url = `/campaigns/${params.id}/sessions/${sessionId}`;
+      return { saved: { url, unused: unused.map((why) => why(false)) } };
+    }
     throw redirect(303, `/campaigns/${params.id}`);
   },
 };

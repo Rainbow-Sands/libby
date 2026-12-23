@@ -1,11 +1,18 @@
 import type { ActionResult } from "@sveltejs/kit";
 
+// A session saved without some of the files, each with the reason.
+export interface SavedUpload {
+  url: string;
+  unused: string[];
+}
+
 // What an upload sent with XMLHttpRequest (for its progress bar) to a form
 // action came to. The action answers in SvelteKit's action JSON, because the
 // request says `x-sveltekit-action`; `result` is that answer deserialized, or
 // null when the server answered with something else, such as a proxy's page.
 export type UploadOutcome =
   | { kind: "redirect"; location: string }
+  | { kind: "saved"; saved: SavedUpload }
   | { kind: "error"; message: string };
 
 export const UPLOAD_TOO_LARGE =
@@ -17,6 +24,8 @@ export const UPLOAD_INTERRUPTED =
 export function uploadOutcome(status: number, result: ActionResult | null): UploadOutcome {
   if (status === 413) return { kind: "error", message: UPLOAD_TOO_LARGE };
   if (result?.type === "redirect") return { kind: "redirect", location: result.location };
+  const saved = result?.type === "success" ? (result.data?.saved as SavedUpload | undefined) : null;
+  if (saved) return { kind: "saved", saved };
   if (result?.type === "failure") {
     const message = (result.data as { message?: unknown } | undefined)?.message;
     return { kind: "error", message: typeof message === "string" ? message : UPLOAD_FAILED };
