@@ -72,6 +72,7 @@ vi.mock("./stop-mark.ts", async () => {
     }),
     markEarlierSessionsStopped: vi.fn(),
     readStopAskers: vi.fn((dir: string) => stopAskers.get(dir) ?? []),
+    readStopTime: (dir: string) => stopMarks.get(dir)?.stoppedAt ?? null,
     forgetStopAskers: (dir: string) => stopAskers.delete(dir),
     removeStopNotes: (dir: string) => {
       stopMarks.delete(dir);
@@ -844,6 +845,24 @@ describe("recoverSessions", () => {
         db.getCampaignMeta.mockRejectedValue(new Error("database down"));
         await waitSixHours();
         expect(posted()).toEqual([NOT_RECORDING.replace(" **The Sunken Library**", "")]);
+      });
+
+      it("closes a session that was closing already without waiting, at the time it stopped", async () => {
+        const stoppedAt = new Date("2026-01-01T03:02:00.000Z");
+        stopMarks.set("/media/s1", { stoppedAt, unexplained: false });
+        const works = vi.mocked(stopMark[read]).getMockImplementation()!;
+        vi.mocked(stopMark[read]).mockImplementation(EIO);
+        try {
+          db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "closing")]);
+          await recoverSessions(fakeBot(["guild-1"]), { retryDelaysMs: [] });
+        } finally {
+          vi.mocked(stopMark[read]).mockImplementation(works as never);
+        }
+        expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith(
+          "s1",
+          "run-s1",
+          stoppedAt,
+        );
       });
 
       it("blames the restart when a later try could read them", async () => {
@@ -2280,6 +2299,15 @@ describe("a session whose /start reported a problem before the restart", () => {
     expect(db.settleNoSpeechNotice).toHaveBeenCalledWith("s1");
     expect(posted()).toEqual([]);
     expect(existsSync(sessionDir)).toBe(false);
+  });
+
+  it("ends when it was stopped, not when it was recovered", async () => {
+    await note("run-s1");
+    const stoppedAt = new Date("2026-01-01T03:02:00.000Z");
+    stopMarks.set(sessionDir, { stoppedAt, unexplained: false });
+    await recover();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", stoppedAt);
+    expect(posted()).toEqual([]);
   });
 
   it("is closed without a word when its server couldn't be loaded for long", async () => {

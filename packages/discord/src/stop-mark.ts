@@ -109,6 +109,17 @@ export function readStopMark(sessionDir: string): StopMark | null {
   return { stoppedAt: null, unexplained: false };
 }
 
+// When the recording was stopped, or null when nothing says so. For closing a
+// session, which waits for no note, so a disk that fails to say is only logged.
+export function readStopTime(sessionDir: string): Date | null {
+  try {
+    return readStopMark(sessionDir)?.stoppedAt ?? null;
+  } catch (error) {
+    console.error(`[session] could not read when ${sessionDir} was stopped:`, error);
+    return null;
+  }
+}
+
 // Null when it is damaged.
 function parseMark(text: string): StopMark | null {
   try {
