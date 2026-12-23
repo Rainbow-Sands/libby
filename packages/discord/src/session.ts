@@ -22,6 +22,7 @@ import { OpusGapFiller } from "./gap-filler.ts";
 import {
   DENIED_REASON,
   joinRecordingVoiceChannel,
+  NEW_GATEWAY_SESSION_LEAD_MS,
   REMOVED_REASON,
   STRANGERS_REASON,
   superviseVoiceConnection,
@@ -468,7 +469,9 @@ export function attachRecordingSession(
     },
     onEmpty: () => {
       console.log("[session] voice channel empty, auto-ending");
-      startRemoving();
+      // Only if it still had to be checked who was there. Otherwise Libby went on
+      // recording whoever came, and their clips are the session's.
+      if (!voice.mayRecord()) startRemoving();
       endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
     },
   });
@@ -814,6 +817,8 @@ export function attachRecordingSession(
     onVoiceReplaced: (inChannel, lostAt) => {
       unseen.gatewayLost(lostAt ?? undefined);
       unseen.gatewayBack();
+      // A voice drop noticed this late still starts a check.
+      company.doubt(NEW_GATEWAY_SESSION_LEAD_MS);
       voice.voiceReplaced(inChannel, lostAt);
     },
   });

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ALICE,
   BOT,
+  CAROL,
   FakeGateway,
   GUILD,
   MALLORY,
@@ -100,6 +101,8 @@ function voiceDown() {
     status: VoiceConnectionStatus.Signalling,
   } as typeof current.state;
 }
+
+const speakIfThere = (id: string) => connection()?.receiver.speaking.emit("start", id);
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -225,6 +228,108 @@ describe("a gateway drop that starts a new session", () => {
       gateway.voice.set(MALLORY, { channelId: VOICE, sessionId: "m" });
     });
     await ended();
+  });
+
+  describe("with a stranger there, and Libby still listed in voice", () => {
+    const speak = (id: string) => connection()!.receiver.speaking.emit("start", id);
+    const clipsOf = (id: string) =>
+      worker.registerAudioSegment.mock.calls.filter(([, , ref]) => ref.userId === id);
+    const alone = () => {
+      gateway.voice.delete(ALICE);
+      gateway.voice.set(MALLORY, { channelId: VOICE, sessionId: "m" });
+    };
+    // The bot has handled everything sent so far.
+    const heard = async (id: string) =>
+      until(() =>
+        expect(client.guilds.cache.get(GUILD)!.voiceStates.cache.get(id)?.channelId).toBe(VOICE),
+      );
+    const renewed = () =>
+      new Promise<void>((resolve) => {
+        client.on("voiceStateUpdate", (_old, state) => {
+          if (state.id === BOT) resolve();
+        });
+      });
+
+    it.each([
+      [
+        "a drop noticed after the answer to its request to join again",
+        async () => {
+          const answered = renewed();
+          await newSession(alone);
+          await answered;
+          voiceDown();
+        },
+      ],
+      [
+        "that answer making voice reconnect",
+        async () => {
+          const answered = renewed().then(voiceDown);
+          await newSession(alone);
+          await answered;
+          await until(() =>
+            expect(connection()?.state.status).not.toBe(VoiceConnectionStatus.Ready),
+          );
+        },
+      ],
+      [
+        "a drop noticed after someone else came, with no answer",
+        async () => {
+          gateway.answerJoins = false;
+          await newSession(alone);
+          await heard(MALLORY);
+          gateway.move(CAROL, VOICE);
+          await heard(CAROL);
+          voiceDown();
+        },
+      ],
+      [
+        "a drop noticed before any of that",
+        async () => {
+          gateway.answerJoins = false;
+          await newSession(alone);
+          await heard(MALLORY);
+          voiceDown();
+        },
+      ],
+    ])("records nobody after %s", async (_case, drop) => {
+      await drop();
+      if (connection()) voiceUp();
+      speakIfThere(MALLORY);
+      await ended();
+      expect(clipsOf(MALLORY)).toEqual([]);
+      expect(gateway.posts).not.toContain(voiceRejoinedMessage(true));
+    });
+
+    it("keeps their clips if the session ends normally before there was a check", async () => {
+      const answered = renewed();
+      await newSession(alone);
+      await answered;
+      speak(MALLORY);
+      await getActiveSession(GUILD)!.end();
+      expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+      expect(worker.removeAudioSegments).not.toHaveBeenCalled();
+    });
+
+    it("records and keeps a new player who joins the group", async () => {
+      const answered = renewed();
+      await newSession(() => {});
+      await answered;
+      gateway.move(CAROL, VOICE);
+      await heard(CAROL);
+      speak(CAROL);
+      gateway.move(ALICE, null);
+      await until(() =>
+        expect(client.guilds.cache.get(GUILD)!.voiceStates.cache.get(ALICE)?.channelId).toBeFalsy(),
+      );
+      voiceDown();
+      voiceUp();
+      await until(() => expect(gateway.posts).toContain(voiceRejoinedMessage(true)));
+      speak(CAROL);
+      await until(() => expect(clipsOf(CAROL)).toHaveLength(2));
+      await getActiveSession(GUILD)!.end();
+      expect(worker.completeAudioSegment).toHaveBeenCalledTimes(2);
+      expect(worker.removeAudioSegments).not.toHaveBeenCalled();
+    });
   });
 
   describe("while someone talks without a pause", () => {

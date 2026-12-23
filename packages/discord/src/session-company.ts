@@ -12,6 +12,11 @@ export interface SessionCompany {
   meet: (userIds: Iterable<string>) => void;
   // Counts everyone in the channel now as part of the session.
   admit: () => void;
+  // Discord began a new gateway session, and nobody saw who came meanwhile. For
+  // this long, being in the channel makes someone part of the session only if
+  // somebody from it is there too, as the bot may yet have to check who is.
+  // Admitting everyone ends it.
+  doubt: (ms: number) => void;
   stop: () => void;
 }
 
@@ -36,6 +41,7 @@ export function trackSessionCompany(
   { channelId, recording, onChange }: SessionCompanyOptions,
 ): SessionCompany {
   const known = new Set<string>();
+  let doubtUntil = 0;
 
   const present = (): string[] => {
     const channel = client.guilds.cache.get(guildId)?.channels.cache.get(channelId());
@@ -43,29 +49,41 @@ export function trackSessionCompany(
     return [...channel.members].filter(([, member]) => !member.user.bot).map(([id]) => id);
   };
   const admit = () => {
+    doubtUntil = 0;
     for (const id of present()) known.add(id);
+  };
+  const who = (): Company => {
+    const ids = present();
+    if (ids.length === 0) return "empty";
+    return ids.some((id) => known.has(id)) ? "known" : "strangers";
+  };
+  // Admits a newcomer along with those there.
+  const meet = () => {
+    if (!recording()) return;
+    if (Date.now() >= doubtUntil) admit();
+    else if (who() === "known") for (const id of present()) known.add(id);
   };
 
   const onVoiceState = (_old: VoiceState, state: VoiceState) => {
     if (state.guild.id !== guildId) return;
     // Also when the bot itself was moved, to people it hasn't met.
-    if (recording()) admit();
+    meet();
     onChange();
   };
 
   client.on(Events.VoiceStateUpdate, onVoiceState);
   admit();
   return {
-    who: () => {
-      const ids = present();
-      if (ids.length === 0) return "empty";
-      return ids.some((id) => known.has(id)) ? "known" : "strangers";
-    },
+    who,
     knows: (userId) => known.has(userId),
     meet: (userIds) => {
       for (const id of userIds) known.add(id);
     },
     admit,
+    doubt: (ms) => {
+      doubtUntil = Date.now() + ms;
+      meet();
+    },
     stop: () => {
       client.off(Events.VoiceStateUpdate, onVoiceState);
     },

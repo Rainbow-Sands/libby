@@ -1371,15 +1371,25 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
     const removedClips = () => worker.removeAudioSegments.mock.calls.flatMap(([, ids]) => ids);
 
     it("go if only strangers were heard", async () => {
-      const { watch } = await gap(["mallory"]);
+      const { watch, supervisor } = await gap(["mallory"]);
+      supervisor.mayRecord.mockReturnValue(false);
       watch.options.onEmpty();
       await settle();
       expect(new Set(removedClips())).toEqual(new Set([refs()[0]!.segmentId]));
       expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
     });
 
+    it("stay if nobody had to be checked", async () => {
+      const { watch } = await gap(["mallory"]);
+      watch.options.onEmpty();
+      await settle();
+      expect(removedClips()).toEqual([]);
+      expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+    });
+
     it("stay if someone from the session was heard too", async () => {
-      const { watch } = await gap(["alice", "guest"]);
+      const { watch, supervisor } = await gap(["alice", "guest"]);
+      supervisor.mayRecord.mockReturnValue(false);
       watch.options.onEmpty();
       await settle();
       expect(removedClips()).toEqual([]);
@@ -1388,7 +1398,8 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
 
     it("stay if someone who spoke before a restart was heard too", async () => {
       clipFiles.listSpeakers.mockResolvedValue({ userIds: new Set(["bob"]), complete: true });
-      const { watch } = await gap(["bob", "guest"], true);
+      const { watch, supervisor } = await gap(["bob", "guest"], true);
+      supervisor.mayRecord.mockReturnValue(false);
       watch.options.onEmpty();
       await settle();
       expect(removedClips()).toEqual([]);
@@ -1402,7 +1413,8 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
       ],
     ])("stay if %s, so nobody can say who spoke before a restart", async (_why, fail) => {
       fail();
-      const { watch } = await gap(["mallory"], true);
+      const { watch, supervisor } = await gap(["mallory"], true);
+      supervisor.mayRecord.mockReturnValue(false);
       watch.options.onEmpty();
       await settle();
       expect(removedClips()).toEqual([]);

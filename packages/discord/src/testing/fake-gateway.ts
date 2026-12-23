@@ -13,6 +13,7 @@ export const OTHER_VOICE = "300000000000000003";
 export const TEXT = "300000000000000002";
 export const ALICE = "400000000000000001";
 export const MALLORY = "400000000000000002";
+export const CAROL = "400000000000000003";
 const VIEW_AND_CONNECT = String((1n << 10n) | (1n << 20n));
 
 export class FakeGateway {

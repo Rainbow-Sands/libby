@@ -191,7 +191,7 @@ const SETTLED_MS = 30_000;
 
 // A new gateway session can begin a little before the voice connection notices
 // that it is gone too.
-const NEW_GATEWAY_SESSION_LEAD_MS = 2 * 60_000;
+export const NEW_GATEWAY_SESSION_LEAD_MS = 2 * 60_000;
 
 export interface VoiceConnectionSupervisor {
   // Tells the players that recording has paused or resumed. Rejects if that

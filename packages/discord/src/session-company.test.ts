@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Events, type Client } from "discord.js";
 import { trackSessionCompany } from "./session-company.ts";
 
@@ -77,6 +77,42 @@ describe("trackSessionCompany", () => {
     company.admit();
     set("voice-1", ["dave"]);
     expect(company.who()).toBe("known");
+  });
+
+  describe("after a new gateway session", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("admits nobody by a voice state event until the doubt is over", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["mallory"]);
+      set("voice-1", ["mallory", "bot-libby"]);
+      expect(company.who()).toBe("strangers");
+      vi.advanceTimersByTime(1_000);
+      set("voice-1", ["mallory"]);
+      expect(company.who()).toBe("known");
+    });
+
+    it("admits everyone there with someone from the session", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      set("voice-1", ["alice", "bob"]);
+      set("voice-1", ["bob"]);
+      expect(company.who()).toBe("known");
+    });
+
+    it("admits whoever comes once a check has passed", () => {
+      const { company, set } = setup({ "voice-1": ["alice"] });
+      company.doubt(1_000);
+      company.admit();
+      set("voice-1", ["bob"]);
+      expect(company.who()).toBe("known");
+    });
   });
 
   it("stops listening once stopped", () => {

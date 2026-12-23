@@ -249,6 +249,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   (`renewVoiceState`). Until that is answered, for at most a minute, a voice
   state without a channel may be Discord dropping the old session and counts as
   an outage; at any other time it is a removal.
+  For 2 minutes after a new gateway session a voice drop still starts the check,
+  so until then being in the channel makes someone part of the session only
+  together with someone who already is (`company.doubt`).
   @discordjs/voice asks to join again whenever a voice connection closes; the
   adapter lets it do so once in 30s, so that a voice server refusing
   connections can't use up what the shard may send.
