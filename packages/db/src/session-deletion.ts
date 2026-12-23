@@ -34,6 +34,11 @@ export interface SessionDeletionFacts {
   campaignId: string;
   status: SessionStatus;
   activeRunId: string | null;
+  // Its active run waits for the DM's billing with all its audio saved, which
+  // may last for good, so nobody has to wait for it to finish.
+  waitsForBilling: boolean;
+  // The campaign's world chain waits for billing too.
+  worldWaitsForBilling: boolean;
   // The session's world update, if it has one.
   worldUpdate: { status: WorldUpdateStatus; pagesBefore: WorldPageBefore[] | null } | null;
   // What the session wrote into the world.
@@ -104,12 +109,16 @@ export function sessionDeletionRefusal(
       "Libby is still recording this session. Stop the recording with /stop in Discord, then delete it.",
     );
   }
-  if (facts.activeRunId || (facts.status !== "done" && facts.status !== "failed")) {
+  const unfinished = facts.status !== "done" && facts.status !== "failed";
+  if ((facts.activeRunId || unfinished) && !facts.waitsForBilling) {
     return new SessionDeletionError(
       "Libby is still working on this session. Wait until it finishes or fails, then delete it.",
     );
   }
-  if (facts.worldUpdate?.status === "pending") {
+  if (
+    facts.worldUpdate?.status === "pending" &&
+    (facts.worldJobPending || !facts.worldWaitsForBilling)
+  ) {
     return new SessionDeletionError(
       "Libby is still writing this session into the world. Delete it once that's finished.",
     );
@@ -167,6 +176,8 @@ async function readDeletionFacts(
     campaign_id: string;
     status: SessionStatus;
     active_run_id: string | null;
+    waits_for_billing: boolean;
+    world_waits_for_billing: boolean;
     world_status: WorldUpdateStatus | null;
     pages_before: WorldPageBefore[] | null;
     revisions: number;
@@ -204,6 +215,20 @@ async function readDeletionFacts(
       s.campaign_id,
       s.status,
       s.active_run_id,
+      s.status not in ('recording', 'closing')
+        and exists (
+          select 1 from processing_runs run
+          where run.id = s.active_run_id and run.billing_waiting_since is not null
+        )
+        -- A per-player track still being cut into clips has a job at work.
+        and not exists (
+          select 1 from session_segments clip
+          where clip.session_id = s.id and clip.audio_status = 'recording'
+        ) as waits_for_billing,
+      exists (
+        select 1 from campaign_billing_waits wait
+        where wait.campaign_id = s.campaign_id and wait.work = 'world'
+      ) as world_waits_for_billing,
       u.status as world_status,
       u.pages_before,
       (select count(*)::int from world_page_revisions r where r.session_id = s.id) as revisions,
@@ -264,6 +289,8 @@ async function readDeletionFacts(
     campaignId: row.campaign_id,
     status: row.status,
     activeRunId: row.active_run_id,
+    waitsForBilling: row.waits_for_billing,
+    worldWaitsForBilling: row.world_waits_for_billing,
     worldUpdate: row.world_status
       ? { status: row.world_status, pagesBefore: row.pages_before }
       : null,
@@ -397,7 +424,36 @@ async function rollBackWorldUpdate(
   return { avatars: [...avatars], restoredRecaps };
 }
 
-// Deletes a finished or failed session and every row that belongs to it, in one
+// Holds a session whose run waits for billing, in the order everything holding
+// a run follows (run, then session), plus its clips. Each lock is taken only
+// if it is free, so this never waits for a transaction that waits for it: a
+// release starting the run, a clip being transcribed, a late clip saving. True
+// when it holds them; false when the session has no such run.
+async function lockWaitingSession(tx: DatabaseTransaction, sessionId: string): Promise<boolean> {
+  try {
+    const run = await tx.execute(sql`
+      select id from processing_runs
+      where id = (select active_run_id from sessions where id = ${sessionId})
+        and billing_waiting_since is not null
+      for update nowait
+    `);
+    if (!run.length) return false;
+    await tx.execute(sql`select id from sessions where id = ${sessionId} for update nowait`);
+    await tx.execute(
+      sql`select segment_id from session_segments where session_id = ${sessionId} for update nowait`,
+    );
+    return true;
+  } catch (error) {
+    if ((error as { cause?: { code?: string } }).cause?.code !== LOCK_NOT_AVAILABLE) throw error;
+    throw new SessionDeletionError(
+      "Libby is busy with this session right now. Try again in a moment.",
+    );
+  }
+}
+
+const LOCK_NOT_AVAILABLE = "55P03";
+
+// Deletes a finished or failed session, or one waiting for billing, and every row that belongs to it, in one
 // transaction under the campaign's world lock. A session in the world is first
 // rolled back out of it (see rollBackWorldUpdate). confirmedEditIds are the Ask
 // Libby changes the person was shown would be undone; if that list no longer
@@ -412,7 +468,10 @@ export async function deleteSession(
 ): Promise<DeletedSession> {
   const { deleted, restoredRecaps } = await db.transaction(async (tx) => {
     await lockWorld(tx, campaignId);
+    const held = await lockWaitingSession(tx, sessionId);
     const facts = await readDeletionFacts(tx, sessionId, true);
+    // Only under those locks may a session go while it has an active run.
+    if (facts && !held) facts.waitsForBilling = false;
     const refusal = sessionDeletionRefusal(facts, campaignId);
     if (refusal) throw refusal;
     const rolledBack = inWorld(facts!);

@@ -8,6 +8,8 @@ function facts(overrides: Partial<SessionDeletionFacts> = {}): SessionDeletionFa
     campaignId: CAMPAIGN,
     status: "failed",
     activeRunId: null,
+    waitsForBilling: false,
+    worldWaitsForBilling: false,
     worldUpdate: null,
     revisions: 0,
     pagesCreated: 0,
@@ -49,6 +51,28 @@ describe("sessionDeletionRefusal", () => {
     expect(
       sessionDeletionRefusal(facts({ status: "done", activeRunId: "run-1" }), CAMPAIGN)?.status,
     ).toBe(409);
+  });
+
+  test("a session waiting for billing can be deleted, but not while it records", () => {
+    const waits = { activeRunId: "run-1", waitsForBilling: true };
+    for (const status of ["detecting", "transcribing", "summarizing", "done"] as const) {
+      expect(sessionDeletionRefusal(facts({ ...waits, status }), CAMPAIGN)).toBeNull();
+    }
+    expect(
+      sessionDeletionRefusal(facts({ ...waits, status: "recording" }), CAMPAIGN)?.message,
+    ).toMatch(/\/stop/);
+  });
+
+  test("a world update waiting for billing is not waited for, unless a job is at work", () => {
+    const pending = {
+      status: "done" as const,
+      worldUpdate: { status: "pending" as const, pagesBefore: null },
+      worldWaitsForBilling: true,
+    };
+    expect(sessionDeletionRefusal(facts(pending), CAMPAIGN)).toBeNull();
+    expect(
+      sessionDeletionRefusal(facts({ ...pending, worldJobPending: true }), CAMPAIGN)?.message,
+    ).toMatch(/still writing this session/);
   });
 
   test("a world update still being written, or queued for a finished session, is waited for", () => {

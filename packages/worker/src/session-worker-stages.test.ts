@@ -35,6 +35,10 @@ const db = vi.hoisted(() => ({
   parkRun: vi.fn(),
   parkSegment: vi.fn(),
   parkCampaignWork: vi.fn(),
+  nextWorldStep: vi.fn(),
+  nextRecapLinkStep: vi.fn(),
+  nextBackfillStep: vi.fn(),
+  startInferenceRegeneration: vi.fn(),
   releaseBillingWaits: vi.fn(),
   getProcessingRun: vi.fn(),
   claimAggregationIfReady: vi.fn(),
@@ -116,6 +120,9 @@ const {
   PROVIDER_WAIT_SECONDS,
   detectSpeakersOne,
   sweepBillingWaits,
+  updateCampaignWorldStep,
+  linkCampaignRecapsStep,
+  backfillCampaignStep,
   processRun,
   runSessionWorker,
   TRACK_SPLIT_EXHAUSTED,
@@ -1161,6 +1168,25 @@ describe("work waiting for billing", () => {
     } as never);
     expect(db.parkRun).toHaveBeenCalledExactlyOnceWith("run-1", "detecting");
     expect(speakers.detectSpeakers).not.toHaveBeenCalled();
+  });
+
+  it("parks a campaign's world chain, recap links and recap backfill", async () => {
+    db.claimInference.mockResolvedValue(false);
+    const next = { kind: "next", sessionId: "session-1" };
+    db.nextWorldStep.mockResolvedValue(next);
+    db.nextRecapLinkStep.mockResolvedValue(next);
+    db.nextBackfillStep.mockResolvedValue(next);
+    const payload = { campaignId: "campaign-1" };
+    // Going on would fail: none of these steps has anything to work with.
+    await updateCampaignWorldStep(payload);
+    await linkCampaignRecapsStep(payload);
+    await backfillCampaignStep(payload);
+    expect(db.parkCampaignWork.mock.calls).toEqual([
+      ["campaign-1", "world", "session-1"],
+      ["campaign-1", "links", "session-1"],
+      ["campaign-1", "backfill", "session-1"],
+    ]);
+    expect(db.startInferenceRegeneration).not.toHaveBeenCalled();
   });
 
   it("stops between steps when billing lapses, and goes on from there", async () => {

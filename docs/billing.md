@@ -51,8 +51,9 @@ then they **wait**:
 Ask Libby is closed for the campaign meanwhile, except to site admins on the
 web. Everything already written stays readable.
 
-Nothing deletes a waiting session's audio, and there is no limit on how much a
-DM who never pays can store.
+Libby never deletes a waiting session's audio by herself. The DM or an admin can
+delete the session, as any other. There is no limit on how much a DM
+who never pays can store.
 
 ## Billing is off by default
 

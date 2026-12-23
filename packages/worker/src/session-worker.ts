@@ -618,7 +618,7 @@ const BACKFILL_POLL_SECONDS = 60;
 // One step of a campaign backfill: start regenerating the oldest session that
 // lacks a sectioned recap, then check back later. Each regeneration is an
 // ordinary inference run, so it reuses every idempotency rule of the pipeline.
-async function backfillCampaignStep(payload: BackfillCampaignRecapsJob): Promise<void> {
+export async function backfillCampaignStep(payload: BackfillCampaignRecapsJob): Promise<void> {
   const step = await nextBackfillStep(payload.campaignId);
   if (step.kind === "finished") {
     console.log(`[backfill] campaign ${payload.campaignId} has no sessions left to backfill`);

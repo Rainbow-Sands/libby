@@ -76,7 +76,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   objects are listed in `orphaned_objects` in the same transaction. It waits
   while the session's world update is pending, or while an
   `update-campaign-world` job is queued or running and the session is a
-  finished one the world hasn't settled. `getSessionDeletionPlan` gives the
+  finished one the world hasn't settled. A session waiting for billing can be
+  deleted, since it may wait for good. `getSessionDeletionPlan` gives the
   confirmation dialog the same answer. Session numbers are positions, so later
   sessions renumber themselves.
 - `orphaned-objects.ts` — stored objects whose rows were deleted
@@ -443,7 +444,10 @@ and run lock order", pins each pairing that once did):
   `startSpeakerReaggregation`): lock the session `FOR UPDATE` first, and lock
   no existing run after it (the barrier on the run it just inserted is
   fine: nothing else can see that run yet). `deleteSession` locks the
-  session `FOR UPDATE` too, and only goes on when no run is active.
+  session `FOR UPDATE` too, and only goes on when no run is active, or when
+  the active run waits for billing: then it first takes the run, the session
+  and its clips `NOWAIT` (`lockWaitingSession`), so it never waits for a
+  transaction that waits for it, and refuses as busy instead.
 - **A late clip** (`markSegmentReady`): the session `FOR KEY SHARE`, then
   the active run `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
   waits for a run starting, so that run is seen, and never blocks the
