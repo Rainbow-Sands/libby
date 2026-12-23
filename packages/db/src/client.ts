@@ -7,7 +7,10 @@ export type DatabaseTransaction = Parameters<Parameters<DB["transaction"]>[0]>[0
 
 // Every client's. `infer` types a Date, boolean or array parameter from its
 // JavaScript value, as postgres.js 3 did and the queries here were written for.
-const OPTIONS = { infer: true };
+// While Postgres refuses connections, every query is rejected at once until the
+// next attempt: `backoff` makes that a second at most, not 20, so queries work
+// again soon after it is back.
+const OPTIONS = { infer: true, backoff: (n: number) => Math.min(3 ** n / 100, 1) };
 
 let instance: DB | null = null;
 let client: postgres.Sql | null = null;

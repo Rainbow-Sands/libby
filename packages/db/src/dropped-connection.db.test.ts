@@ -1,7 +1,7 @@
 import net from "node:net";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { closeDb, db } from "./client.ts";
+import { closeDb, db, TimeLimitedDb } from "./client.ts";
 
 // Stands between the client and Postgres, to drop the client's connections as
 // a restarting database or a network does.
@@ -28,7 +28,13 @@ async function droppingProxy() {
   const drop = () => {
     for (const client of clients) client.destroy();
   };
-  return { url: url.href, drop, close: () => (drop(), server.close()) };
+  return {
+    url: url.href,
+    drop,
+    close: () => (drop(), server.close()),
+    reopen: () =>
+      new Promise<void>((resolve) => server.listen(Number(url.port), "127.0.0.1", resolve)),
+  };
 }
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -71,3 +77,45 @@ describe("a connection dropped in the middle of a transaction", () => {
     15_000,
   );
 });
+
+const works = (query: () => Promise<unknown>) =>
+  query().then(
+    () => true,
+    () => false,
+  );
+const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+// By default the client waits up to 20 seconds between attempts, and rejects
+// every query meanwhile.
+it("answers again within about a second once Postgres is back, in every pool", async () => {
+  await closeDb();
+  const proxy = await droppingProxy();
+  process.env.DATABASE_URL = proxy.url;
+  const limited = new TimeLimitedDb({ timeoutMs: 10_000, connections: 2 });
+  const pools = [
+    () => db.execute(sql`select 1`),
+    () => limited.run((limitedDb) => limitedDb.execute(sql`select 1`)),
+  ];
+  try {
+    for (const query of pools) expect(await works(query)).toBe(true);
+    proxy.close();
+    const until = Date.now() + 4_000;
+    while (Date.now() < until) {
+      for (const query of pools) expect(await works(query)).toBe(false);
+      await pause();
+    }
+
+    await proxy.reopen();
+    const back = Date.now();
+    await Promise.all(
+      pools.map(async (query) => {
+        while (!(await works(query))) await pause();
+        expect(Date.now() - back).toBeLessThan(1_300);
+      }),
+    );
+  } finally {
+    await limited.close();
+    await closeDb();
+    proxy.close();
+  }
+}, 30_000);
