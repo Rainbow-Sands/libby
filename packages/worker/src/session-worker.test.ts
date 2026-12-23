@@ -12,6 +12,12 @@ const db = vi.hoisted(() => ({
   claimInference: async () => true,
   getProcessingRun: vi.fn(),
   failProcessingRun: vi.fn(),
+  failRunWithoutSpeech: vi.fn(),
+  getPublishedLinesToKeep: vi.fn(async () => null),
+  getTranscriptSegments: vi.fn(),
+  getTranscriptGaps: vi.fn(),
+  storeAggregatedTranscript: vi.fn(),
+  completeProcessingRun: vi.fn(),
   recordProcessingRunError: vi.fn(),
   waitProcessingRun: vi.fn(),
   storeRunLedger: vi.fn(),
@@ -366,6 +372,42 @@ describe("processRun", () => {
       expect.stringContaining("truncated"),
     );
     expect(db.waitProcessingRun).not.toHaveBeenCalled();
+  });
+});
+
+describe("a transcript without speech", () => {
+  beforeEach(async () => {
+    const run = await db.getProcessingRun();
+    const after = (status: string) => async () => {
+      db.getProcessingRun.mockResolvedValue({
+        ...run,
+        status,
+        notificationStatus: "pending",
+        notificationChannelId: "notify-1",
+      });
+      return true;
+    };
+    db.getProcessingRun.mockResolvedValue({ ...run, status: "aggregating" });
+    db.completeProcessingRun.mockImplementation(after("done"));
+    db.failRunWithoutSpeech.mockImplementation(after("failed"));
+    db.getTranscriptSegments.mockResolvedValue([]);
+    db.storeAggregatedTranscript.mockResolvedValue(true);
+  });
+
+  it("finishes the session when it is whole", async () => {
+    db.getTranscriptGaps.mockResolvedValue([]);
+    await processRun("job-1", { runId: "run-1" });
+    expect(db.completeProcessingRun).toHaveBeenCalledWith("run-1");
+    expect(db.failRunWithoutSpeech).not.toHaveBeenCalled();
+  });
+
+  it("is no proof that nobody spoke while clips are missing", async () => {
+    db.getTranscriptGaps.mockResolvedValue([{ segmentId: "late", reason: "audio_missing" }]);
+    await processRun("job-1", { runId: "run-1" });
+    expect(db.failRunWithoutSpeech).toHaveBeenCalledWith("run-1");
+    expect(db.completeProcessingRun).not.toHaveBeenCalled();
+    // Left to the job queued for it, which waits for the bot to say it first.
+    expect(notify.postSessionLink).not.toHaveBeenCalled();
   });
 });
 

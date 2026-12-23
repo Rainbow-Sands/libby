@@ -734,7 +734,9 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   access, with a `grandfathered` audit row.
 - A clip whose audio was never saved, or that Whisper gave up on, is a gap,
   not a failure: the barrier moves on once every clip is terminal and fails
-  the run only when no clip was transcribed. The transcript artifact lists
+  the run only when no clip was transcribed. A run whose transcribed clips
+  hold no speech fails too while it has gaps (`failRunWithoutSpeech`): someone
+  may have spoken in the missing clips. The transcript artifact lists
   its gaps (`Transcript.gaps`), `session_segments.ended_at` gives their
   length, and the session page says how much is missing. A failed-clip retry
   re-transcribes clips whose audio exists and leaves lost audio as gaps.

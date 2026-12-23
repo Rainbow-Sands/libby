@@ -29,6 +29,7 @@ import {
   TRACK_SPLIT_EXHAUSTED,
   failProcessingRun,
   type FailedRunOutcome,
+  failRunWithoutSpeech,
   recordProcessingRunError,
   failSpeakerDetection,
   failTrackSplit,
@@ -402,6 +403,10 @@ async function aggregateRun(run: ProcessingRunData): Promise<void> {
     getTranscriptSegments(run.id),
     getTranscriptGaps(run.sessionId, run.id),
   ]);
+  if (segments.length === 0 && gaps.length > 0) {
+    await failRunWithoutSpeech(run.id);
+    return;
+  }
   // Clips that failed are recorded as gaps, which marks the transcript partial.
   const transcript: Transcript = {
     version: 1,
@@ -563,6 +568,7 @@ export async function processRun(
   // A retry after an ordinary failure starts again from zero too
   // (slowHoldsInARow).
   let slowHoldsSoFar = slowHoldsInARow(payload.slowHolds, retryCount);
+  let worked = false;
   try {
     while (true) {
       const run = await getProcessingRun(payload.runId);
@@ -572,8 +578,10 @@ export async function processRun(
       waitingSince = run.waitingSince;
       if (run.status === "failed") {
         // failRun queues one job to post this; any other job that sees the
-        // run failed would post the same nonce, which Discord drops.
-        await notifyChannel(run, "failed");
+        // run failed would post the same nonce, which Discord drops. This job
+        // leaves it to that one when it failed the run itself: the notice may
+        // have to wait (NOTICE_DELAY_SECONDS).
+        if (!worked) await notifyChannel(run, "failed");
         return;
       }
       if (run.status === "transcribing") {
@@ -592,6 +600,7 @@ export async function processRun(
         return;
       }
       await processCurrentStage(run, payload);
+      worked = true;
       slowHoldsSoFar = 0;
       // The stage got past what the run was waiting for (or was held for
       // until an ordinary failure, which keeps the hold's time).

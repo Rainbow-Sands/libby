@@ -17,7 +17,7 @@ vi.mock("@rainbot/db", () => db);
 const notice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn() }));
 vi.mock("./recording-notice.ts", () => notice);
 
-const { outcomeTold, readStopOutcome, stopNote } = await import("./stop-outcome.ts");
+const { outcomeTold, readStopNote, readStopOutcome, stopNote } = await import("./stop-outcome.ts");
 const { finishStoppedNotices } = await import("./stop-report.ts");
 
 const client = {} as Client;
@@ -139,6 +139,30 @@ describe("readStopOutcome", () => {
     const outcome = readStopOutcome("s1", dir);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await outcome).toBe("unknown");
+  });
+});
+
+describe("the note while no audio is saved", () => {
+  it("says so when the recap waits for a subscription as well", async () => {
+    vi.stubEnv("WEB_URL", "https://libby.example");
+    db.getStoppedSessionWait.mockResolvedValue({
+      campaignId: "campaign-1",
+      waits: true,
+      transcribed: false,
+    });
+    const { note } = await readStopNote("unsaved", "s1");
+    vi.unstubAllEnvs();
+    expect(note).toBe(
+      "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap will be posted here once the audio is saved and this campaign has an active subscription. See <https://libby.example/campaigns/campaign-1>.",
+    );
+  });
+
+  it("promises the recap once it is saved otherwise", async () => {
+    db.getStoppedSessionWait.mockResolvedValue({ campaignId: "campaign-1", waits: false });
+    const { note } = await readStopNote("unsaved", "s1");
+    expect(note).toBe(
+      "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap has to wait until it's saved.",
+    );
   });
 });
 

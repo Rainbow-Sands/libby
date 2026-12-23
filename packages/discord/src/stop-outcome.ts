@@ -32,9 +32,14 @@ export type StopOutcome =
 
 export const SAVING_NOTE = "Libby is saving the audio.";
 
-const NOTES: Record<Exclude<StopOutcome, "recap" | "recap-incomplete">, string | null> = {
-  unsaved:
-    "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap has to wait until it's saved.",
+// Outcomes that still lead to a recap, which may wait for a subscription.
+type RecapOutcome = "recap" | "recap-incomplete" | "unsaved";
+
+function leadsToRecap(outcome: StopOutcome): outcome is RecapOutcome {
+  return outcome === "recap" || outcome === "recap-incomplete" || outcome === "unsaved";
+}
+
+const NOTES: Record<Exclude<StopOutcome, RecapOutcome>, string | null> = {
   failed: "Libby couldn't transcribe this session and is looking into it.",
   silent: "Libby didn't hear anyone speak, so there won't be a recap.",
   finished: null,
@@ -49,6 +54,7 @@ export function stopNote(
 ): string | null {
   if (outcome === "recap") return recap.recapNote;
   if (outcome === "recap-incomplete") return recap.incompleteNote;
+  if (outcome === "unsaved") return recap.unsavedNote;
   return NOTES[outcome];
 }
 
@@ -58,7 +64,7 @@ export async function readStopNote(
   outcome: StopOutcome,
   sessionId: string,
 ): Promise<{ note: string | null; noTranscript?: boolean }> {
-  if (outcome !== "recap" && outcome !== "recap-incomplete") return { note: stopNote(outcome) };
+  if (!leadsToRecap(outcome)) return { note: stopNote(outcome) };
   const recap = await readStopped(sessionId);
   return { note: stopNote(outcome, recap), noTranscript: recap.noTranscript };
 }

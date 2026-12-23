@@ -4,6 +4,8 @@ import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import {
   beginClosingSession,
+  LATE_CLIP_MESSAGE,
+  LOST_CLIP_MESSAGE,
   finishClosingSession,
   getRecentlyStoppedRecordings,
   setRecordingNoticeMessage,
@@ -31,6 +33,7 @@ import {
 } from "./processing-runs.ts";
 import { settleFailureNotice } from "./run-failure.ts";
 import {
+  failRunWithoutSpeech,
   failSegmentTranscription,
   getSessionsMissingOnlyLateClips,
   startFailedTranscriptionRetry,
@@ -165,6 +168,84 @@ describe("startLateClipTranscription", () => {
       where session_id = ${recording.sessionId}`);
 
     expect(await listed()).toEqual([]);
+  });
+});
+
+describe("a recording whose saved clips hold no speech while others are missing", () => {
+  // One clip without speech, one that missed storage, and what became of it.
+  async function silentBesides(minute2: (recording: RecordingFixture) => Promise<unknown>) {
+    const recording = await startRecording({ notificationChannelId: "notify-1" });
+    await recordClip(recording, "silent");
+    await minute2(recording);
+    await transcribeClip(recording.sessionId, "silent");
+    await close(recording);
+    expect((await run(recording.runId)).status).toBe("aggregating");
+    await failRunWithoutSpeech(recording.runId);
+    expect((await session(recording.sessionId)).status).toBe("failed");
+    return recording;
+  }
+
+  it("is started once its clips are saved, only once, and stays quiet until then", async () => {
+    const recording = await silentBesides((made) => missClip(made, "late", 1));
+    expect((await run(recording.runId)).notificationStatus).toBeNull();
+    expect(await waitsForMissingClips(recording.sessionId)).toBe(true);
+    expect(await listed()).toEqual([]);
+
+    await markSegmentReady(recording.sessionId, recording.runId, "late");
+    expect(await listed()).toEqual([recording.sessionId]);
+    const runId = await startLateClipTranscription(recording.sessionId);
+    expect(await startLateClipTranscription(recording.sessionId)).toBeNull();
+    // Only the late clip is transcribed again.
+    expect((await segment(recording.sessionId, "silent"))!.transcriptionStatus).toBe("completed");
+    expect((await run(runId!)).notificationStatus).toBe("pending");
+
+    // Whatever comes of that run, it is the last Libby starts by herself.
+    await transcribeClip(recording.sessionId, "late");
+    await failRunWithoutSpeech(runId!);
+    expect((await run(runId!)).notificationStatus).toBe("pending");
+    expect(await noticeJobs(runId!)).toHaveLength(1);
+    expect(await listed()).toEqual([]);
+    expect(await startLateClipTranscription(recording.sessionId)).toBeNull();
+  });
+
+  it("stays quiet when a clip came in just before it failed", async () => {
+    const recording = await silentBesides(async (made) => {
+      await missClip(made, "other", 1);
+      await db.execute(sql`update session_segments set audio_status = 'ready',
+        transcription_status = 'failed', transcribed_at = now(), error = ${LATE_CLIP_MESSAGE}
+        where segment_id = 'other'`);
+    });
+    expect((await run(recording.runId)).notificationStatus).toBeNull();
+    expect(await listed()).toEqual([recording.sessionId]);
+  });
+
+  it("tells the channel it failed when the missing clip is gone", async () => {
+    const recording = await silentBesides(async (made) => {
+      await registerRecordingSegment(made.sessionId, made.runId, clipRef("gone", 1));
+      await markSegmentAudioFailed(made.sessionId, made.runId, "gone", LOST_CLIP_MESSAGE);
+    });
+    expect((await run(recording.runId)).notificationStatus).toBe("pending");
+    expect(await noticeJobs(recording.runId)).toHaveLength(1);
+  });
+
+  it("tells the channel it failed, and starts nothing, when Whisper gave up on a clip", async () => {
+    const recording = await silentBesides(async (made) => {
+      await missClip(made, "late", 2);
+      await recordClip(made, "garbled", 1);
+      const garbled = await segment(made.sessionId, "garbled");
+      await failSegmentTranscription(
+        garbled!.transcriptionJobId!,
+        made.runId,
+        made.sessionId,
+        "garbled",
+        "Whisper gave up",
+      );
+    });
+    expect((await run(recording.runId)).notificationStatus).toBe("pending");
+    expect(await noticeJobs(recording.runId)).toHaveLength(1);
+
+    await markSegmentReady(recording.sessionId, recording.runId, "late");
+    expect(await startLateClipTranscription(recording.sessionId)).toBeNull();
   });
 });
 

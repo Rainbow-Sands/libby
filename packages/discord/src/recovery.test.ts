@@ -421,7 +421,7 @@ describe("recoverSessions", () => {
       expect.anything(),
       "run-s1",
       "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap has to wait until it's saved.",
-      { noTranscript: undefined },
+      { noTranscript: false },
     );
     expect(stopOutcome.outcomeTold).toHaveBeenCalledExactlyOnceWith("s1", "unsaved");
   });

@@ -282,6 +282,7 @@ export {
   listTranscribedSegments,
   startFailedTranscriptionRetry,
   startLateClipTranscription,
+  failRunWithoutSpeech,
   waitsForMissingClips,
   startTranscriptRegeneration,
   waitSegmentTranscription,

@@ -38,7 +38,7 @@ import {
 import { applySpeakerAssignments, type SpeakerAssignment } from "./speaker-turns.ts";
 import type { TranscriptGap, TranscriptSegment } from "./transcript.ts";
 import type { SessionArtifactRef } from "./artifacts.ts";
-import type { AudioSegmentRef } from "./recording.ts";
+import { LOST_CLIP_MESSAGE, type AudioSegmentRef } from "./recording.ts";
 
 export interface SegmentForTranscription extends AudioSegmentRef {
   campaignId: string;
@@ -232,7 +232,8 @@ export async function waitSegmentTranscription(
   });
 }
 
-// Kept on a run none of whose clips could be transcribed.
+// Kept on a run none of whose clips could be transcribed, or only ones without
+// speech while others are missing (failRunWithoutSpeech).
 const NO_CLIP_MESSAGE = "No clip could be transcribed";
 
 // Gives a run that only puts a transcript together again every saved clip of
@@ -820,12 +821,12 @@ export async function startFailedTranscriptionRetry(sessionId: string): Promise<
 const LATE_CLIPS_START_DAYS = 7;
 
 // Whether the session in scope as sessions failed only because its clips had
-// not reached storage: its one run, the recording's, found no clip to
-// transcribe, and any clip with audio came in late. A clip whose transcription
+// not reached storage: its one run, the recording's, got no speech out of any
+// clip, and any clip not transcribed came in late. A clip whose transcription
 // failed needs an admin to look first. Any other run, whoever started it and
 // however it ended, rules the session out, so Libby starts at most one by
 // herself.
-function failedForMissingClips(): SQL {
+export function failedForMissingClips(): SQL {
   const seg = sessionSegments;
   const run = processingRuns;
   return sql`(${sessions.status} = 'failed' and ${sessions.activeRunId} is null
@@ -837,8 +838,49 @@ function failedForMissingClips(): SQL {
     and (select count(*) from ${run} where ${run.sessionId} = ${sessions.id}) = 1
     and not exists (
       select 1 from ${seg} where ${seg.sessionId} = ${sessions.id}
-        and ${seg.audioStatus} = 'ready' and ${seg.error} is distinct from ${LATE_CLIP_MESSAGE}
+        and ${seg.audioStatus} = 'ready' and ${seg.transcriptionStatus} <> 'completed'
+        and ${seg.error} is distinct from ${LATE_CLIP_MESSAGE}
     ))`;
+}
+
+// Fails a run whose transcript has no speech but does have gaps: nobody can
+// say yet that no one spoke. Once its missing clips are saved, the session is
+// started again by itself (startLateClipTranscription). While that may still
+// happen the channel hears nothing more, since the message about the stop said
+// that some audio isn't saved; the run that follows tells it how it went. A
+// clip that is lost, or that Whisper gave up on, is not waited for.
+export async function failRunWithoutSpeech(runId: string): Promise<void> {
+  await startJobQueue();
+  await db.transaction(async (tx) => {
+    if (!(await failRun(tx, runId, NO_CLIP_MESSAGE))) return;
+    const seg = sessionSegments;
+    const stillSaving = tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.id, processingRuns.sessionId),
+          failedForMissingClips(),
+          sql`exists (
+            select 1 from ${seg} where ${seg.sessionId} = ${sessions.id} and (
+              (${seg.audioStatus} = 'failed' and ${seg.error} is distinct from ${LOST_CLIP_MESSAGE})
+              or (${seg.audioStatus} = 'ready' and ${seg.error} = ${LATE_CLIP_MESSAGE})
+            )
+          )`,
+        ),
+      );
+    // The notice failRun queued then finds nothing to post.
+    await tx
+      .update(processingRuns)
+      .set({ notificationStatus: null })
+      .where(
+        and(
+          eq(processingRuns.id, runId),
+          eq(processingRuns.notificationStatus, "pending"),
+          exists(stillSaving),
+        ),
+      );
+  });
 }
 
 // Whether the session will be transcribed by itself once its clips are saved

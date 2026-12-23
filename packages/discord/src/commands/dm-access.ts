@@ -51,6 +51,11 @@ export function incompleteWaitNote(campaignId: string): string {
   return `Libby hasn't been able to save some of the audio yet. She still has it and will keep trying. The recap may miss parts, and will be posted here once this campaign has an active subscription. ${seeCampaign(campaignId)}`;
 }
 
+// The same when none of it is saved yet.
+export function unsavedWaitNote(campaignId: string): string {
+  return `Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap will be posted here once the audio is saved and this campaign has an active subscription. ${seeCampaign(campaignId)}`;
+}
+
 // Added to the public "started recording" message while the DM is on the
 // trial. The state was read before this session started, so it is not counted yet.
 function trialNote(state: CampaignDmState): string | null {
@@ -145,6 +150,8 @@ export interface StoppedRecap {
   recapNote: string;
   // The note while some of the audio isn't saved yet.
   incompleteNote: string;
+  // The note while none of it is.
+  unsavedNote: string;
   noTranscript: boolean;
 }
 
@@ -153,6 +160,8 @@ export const RECAP_ON_ITS_WAY: StoppedRecap = {
   recapNote: RECAP_COMING,
   incompleteNote:
     "The recap will be posted here when it's ready, but it may miss parts. Libby hasn't been able to save some of the audio yet. She still has it and will keep trying.",
+  unsavedNote:
+    "Libby hasn't been able to save the audio yet. She still has it and will keep trying. The recap has to wait until it's saved.",
   noTranscript: false,
 };
 
@@ -168,6 +177,7 @@ export async function readStopped(sessionId: string): Promise<StoppedRecap> {
     waits: true,
     recapNote: stoppedWaitNote(state.campaignId),
     incompleteNote: incompleteWaitNote(state.campaignId),
+    unsavedNote: unsavedWaitNote(state.campaignId),
     noTranscript: !state.transcribed,
   };
 }
