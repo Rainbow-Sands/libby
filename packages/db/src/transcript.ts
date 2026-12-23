@@ -298,6 +298,21 @@ export function transcriptLines(
     .toSorted(compareTranscriptLines);
 }
 
+// The lines without those of `clips` (segment ids): voices left out in Who's
+// who since the transcript was made. Times still count from the first line of
+// the whole transcript (`origin`), as the recap's do.
+export function withoutClips(
+  lines: TranscriptLine[],
+  clips: ReadonlySet<string> | undefined,
+): { lines: TranscriptLine[]; origin: string | undefined } {
+  const origin = lines[0]?.timestamp;
+  if (!clips?.size) return { lines, origin };
+  return {
+    lines: lines.filter((line) => !clips.has(line.id.slice(0, line.id.lastIndexOf(":")))),
+    origin,
+  };
+}
+
 // Speaker turns (consecutive lines from one person) and who spoke.
 export function transcriptLineStats(lines: TranscriptLine[]): TranscriptLineStats {
   let turns = 0;
@@ -374,11 +389,13 @@ function linePage(lines: TranscriptLine[], from: number, to: number): Transcript
 // One window of a sorted transcript: the start (no query), the end, the
 // lines just before or after a sort key, or the stretch around an elapsed
 // time (seconds since the first line, as recap and world citations use) or
-// a line's sort key, with a little context before the cited line.
+// a line's sort key, with a little context before the cited line. `origin` is
+// the time elapsed times count from, the first line's by default (withoutClips).
 export function pageTranscriptLines(
   lines: TranscriptLine[],
   query: TranscriptLineQuery,
   limit: number,
+  origin?: string,
 ): TranscriptLinePage {
   let from = 0;
   if ("before" in query) {
@@ -391,7 +408,9 @@ export function pageTranscriptLines(
   else if ("atSeconds" in query && lines.length > 0) {
     // Whole seconds, as citations count them: a line 12.6 s in is cited as
     // 0:00:12, so it must count as started by second 12.
-    const cited = lines.findLastIndex((line) => elapsedSeconds(lines, line) <= query.atSeconds);
+    const cited = lines.findLastIndex(
+      (line) => elapsedSeconds(lines, line, origin) <= query.atSeconds,
+    );
     from = turnStart(lines, Math.max(0, cited - Math.floor(limit / 4)));
   } else if ("around" in query) {
     const cited = boundary(lines, query.around, true);
@@ -401,8 +420,12 @@ export function pageTranscriptLines(
   return linePage(lines, from, to);
 }
 
-function elapsedSeconds(lines: TranscriptLine[], line: TranscriptLine): number {
-  const ms = new Date(line.timestamp).getTime() - new Date(lines[0].timestamp).getTime();
+export function elapsedSeconds(
+  lines: Pick<TranscriptLine, "timestamp">[],
+  line: Pick<TranscriptLine, "timestamp">,
+  origin = lines[0].timestamp,
+): number {
+  const ms = new Date(line.timestamp).getTime() - new Date(origin).getTime();
   return Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0;
 }
 
@@ -435,6 +458,7 @@ export function searchTranscriptLines(
   query: string,
   limit: number,
   start: TranscriptSearchStart = {},
+  origin?: string,
 ): { matches: TranscriptSearchMatch[]; total: number; offset: number; current: number } {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return { matches: [], total: 0, offset: 0, current: 0 };
@@ -450,7 +474,7 @@ export function searchTranscriptLines(
   return {
     matches: found.slice(offset, offset + limit).map((line) => ({
       key: transcriptLineKey(line),
-      seconds: elapsedSeconds(lines, line),
+      seconds: elapsedSeconds(lines, line, origin),
       userId: line.userId,
       text: line.text,
     })),
@@ -477,14 +501,18 @@ export interface TranscriptTimeline {
 // A coarse picture of who was talking when, for the transcript's timeline.
 // The session is cut into `buckets` equal stretches and each goes to whoever
 // said the most words in it; a stretch nobody spoke in joins the one before.
-export function transcriptTimeline(lines: TranscriptLine[], buckets: number): TranscriptTimeline {
+export function transcriptTimeline(
+  lines: TranscriptLine[],
+  buckets: number,
+  origin?: string,
+): TranscriptTimeline {
   if (lines.length === 0) return { durationSeconds: 0, bands: [] };
-  const durationSeconds = elapsedSeconds(lines, lines.at(-1)!);
+  const durationSeconds = elapsedSeconds(lines, lines.at(-1)!, origin);
   const count = Math.max(1, buckets);
   const width = Math.max(1, durationSeconds) / count;
   const words = Array.from({ length: count }, () => new Map<string, number>());
   for (const line of lines) {
-    const index = Math.min(count - 1, Math.floor(elapsedSeconds(lines, line) / width));
+    const index = Math.min(count - 1, Math.floor(elapsedSeconds(lines, line, origin) / width));
     const bucket = words[index];
     bucket.set(line.userId, (bucket.get(line.userId) ?? 0) + line.text.split(/\s+/).length);
   }

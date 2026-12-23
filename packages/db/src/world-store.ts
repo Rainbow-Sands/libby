@@ -23,6 +23,7 @@ import {
   worldBillingWaitSql,
 } from "./billing-wait-sql.ts";
 import { utcClockTimestamp } from "./clock.ts";
+import { notesHoldLeftOutSql } from "./speaker-naming.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import { stalledWorldCampaigns } from "./world-stall-check.ts";
 import { newestRunFailed } from "./run-failure.ts";
@@ -309,6 +310,7 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
       // recap, and the backfill passes over it, so the world does too.
       regenerationFailed: newestRunFailed(),
       silent: transcriptSilentSql(),
+      notesWithheld: notesHoldLeftOutSql(),
     })
     .from(sessions)
     .where(eligibleForWorld(campaignId))
@@ -331,7 +333,10 @@ export async function nextWorldStep(campaignId: string): Promise<WorldStep> {
         inArray(sessionArtifacts.kind, ["transcript", "session_ledger"]),
       ),
     );
-  const ledger = artifacts.find((artifact) => artifact.kind === "session_ledger");
+  // Notes that may hold what a voice left out since said are none.
+  const ledger = candidate.notesWithheld
+    ? undefined
+    : artifacts.find((artifact) => artifact.kind === "session_ledger");
   const kind = candidateStep({
     hasLedger: Boolean(ledger),
     hasTranscript: artifacts.some((artifact) => artifact.kind === "transcript"),
@@ -580,6 +585,27 @@ export async function requeueWorldUpdate(
   // The queue keeps one world job per campaign, so this never runs two.
   await enqueueWorldUpdate({ campaignId }, 0, tx);
   return { kind: "queued", campaignId };
+}
+
+// Puts a session the world skipped because its notes held a left out voice back
+// in the chain once the voice is brought back and they can be used as they are,
+// with no run to do it. The caller holds the world lock.
+export async function rejoinWorld(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  campaignId: string,
+): Promise<void> {
+  const [session] = await tx
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        currentArtifact("session_ledger"),
+        sql`not ${notesHoldLeftOutSql()}`,
+      ),
+    );
+  if (session) await requeueWorldUpdate(tx, sessionId, campaignId, ["skipped"]);
 }
 
 export interface FailedWorldUpdate {
@@ -908,10 +934,12 @@ export async function recordWorldUpdate(
     await lockWorld(tx, campaignId);
     // Deleting a session takes the same lock, so neither can change under us.
     const [session] = await tx
-      .select({ id: sessions.id })
+      .select({ id: sessions.id, notesWithheld: notesHoldLeftOutSql() })
       .from(sessions)
       .where(eq(sessions.id, sessionId));
-    if (!session) return "stale";
+    // Nor can a voice be left out: saving names takes the lock as well. One
+    // left out since the notes were read makes them unusable.
+    if (!session || session.notesWithheld) return "stale";
     if (await settledWorldUpdate(tx, sessionId)) return "settled";
     if ((await worldVersion(tx, campaignId)) !== basedOn) return "stale";
     await tx

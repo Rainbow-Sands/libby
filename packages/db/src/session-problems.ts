@@ -23,13 +23,14 @@ import {
   processingRuns,
   sessionArtifacts,
   sessionSegments,
+  sessionSpeakers,
   sessions,
   users,
   worldUpdates,
 } from "./schema.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { transcriptSilentSql } from "./silent-transcript.ts";
-import { namesBehindSql } from "./speaker-naming.ts";
+import { namesBehindSql, recapLeftOutSql } from "./speaker-naming.ts";
 import { laterSessionApplied } from "./world-chain-sql.ts";
 import {
   STUCK_PROCESSING_MS,
@@ -82,6 +83,11 @@ export interface SessionProblem {
   // The gaps in the published transcript, as the session page counts them
   // (publishedGapSql), and their seconds, for clips whose end is known.
   gaps: { lost: number; failed: number; seconds: number };
+  // For a "names" problem, how many voices were left out since the recap was
+  // written, and whether the world can still take the session once it is
+  // rewritten: it keeps out until then (notesHoldLeftOutSql).
+  leftOut: number;
+  worldOpen: boolean;
   handledAt: Date | null;
   handledBy: string | null;
 }
@@ -107,6 +113,8 @@ interface ProblemRow extends Record<string, unknown> {
   gaps_lost: number;
   gaps_failed: number;
   gaps_seconds: number;
+  left_out: number;
+  world_open: boolean;
   handled_ms: number | null;
   handled_by: string | null;
 }
@@ -218,6 +226,15 @@ function problemsQuery(options: { openOnly: boolean }) {
       ) as has_transcript,
       clips.lost_clips, clips.failed_clips, clips.transcribed_clips,
       clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
+      case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
+      -- With every voice left out a rewritten session has nothing for the world.
+      p.kind = 'names' and not ${laterSessionApplied} and not exists (
+        select 1 from ${worldUpdates}
+        where ${worldUpdates.sessionId} = ${s.id} and ${worldUpdates.status} = 'done'
+      ) and exists (
+        select 1 from ${sessionSpeakers}
+        where ${sessionSpeakers.sessionId} = ${s.id} and not ${sessionSpeakers.ignored}
+      ) as world_open,
       ${epochMs(handledSessionProblems.handledAt)} as handled_ms,
       ${users.username} as handled_by
     from problems p
@@ -275,6 +292,8 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     failedClips: row.failed_clips,
     transcribedClips: row.transcribed_clips,
     gaps: { lost: row.gaps_lost, failed: row.gaps_failed, seconds: row.gaps_seconds },
+    leftOut: row.left_out,
+    worldOpen: row.world_open,
     handledAt: row.handled_ms === null ? null : new Date(row.handled_ms),
     handledBy: row.handled_by,
   }));

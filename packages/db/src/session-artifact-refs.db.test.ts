@@ -61,6 +61,7 @@ describe("getSessionArtifactRefs", () => {
       transcriptArtifact: null,
       detailedRecordArtifact: null,
       ledgerArtifact: null,
+      notesWithheld: false,
     });
   });
 

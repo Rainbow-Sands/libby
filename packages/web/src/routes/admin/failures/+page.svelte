@@ -278,7 +278,7 @@
       {#each data.problems as problem (problem.key)}
         <li class="problem kind-{problem.kind}" class:handled={problem.handledAt}>
           <div class="head">
-            <span class="pill kind">{KIND_LABELS[problem.kind]}</span>
+            <span class="pill kind">{problem.label ?? KIND_LABELS[problem.kind]}</span>
             {#if problem.handledAt}<span class="pill done">Handled</span>{/if}
             <span class="when"
               >{problem.kind === "stuck" || problem.kind === "world-stuck"

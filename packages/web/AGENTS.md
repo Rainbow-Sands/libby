@@ -239,6 +239,10 @@ for workspace-wide conventions.
   the session page says the recap may still use the earlier names
   (`RECAP_NAMES_BEHIND_NOTE`), except to a site admin already told that a
   regeneration failed.
+  A voice left out disappears from the transcript as soon as that is saved
+  (`sessionTranscriptLines`), and comes back as fast. The recap and the
+  detailed record stay, with a note that they may still hold what it said
+  (`leftOutNote`), until they are rewritten.
   The session page shows a room upload's steps from `getRoomProgress`,
   streamed as the `progress` event of `transcript/events`.
 - `src/hooks.server.ts` — session cookie verification + theme injection.

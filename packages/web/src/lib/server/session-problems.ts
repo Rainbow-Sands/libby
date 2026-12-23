@@ -56,6 +56,8 @@ export interface ProblemView {
   // (listStuckWorldUpdates). Restarting it is the fix, so it is never marked
   // handled.
   kind: SessionProblem["kind"] | "on-hold" | "world" | "world-stuck";
+  // A "names" problem's own label, when it is more than old names.
+  label?: string;
   runId: string;
   campaignId: string;
   campaignName: string;
@@ -161,6 +163,20 @@ function problemReason(
       }
       return `Libby hasn't made progress on this session for ${sinceLabel(problem.at, now)}. The worker may have stopped or lost its job.`;
     case "names":
+      if (problem.leftOut > 0) {
+        const [who, said] =
+          problem.leftOut === 1
+            ? ["A voice was", "what that person said"]
+            : ["Some voices were", "what those people said"];
+        return [
+          `${who} left out in Who's who after Libby wrote this recap, so it may still contain ${said}. She couldn't finish rewriting it.`,
+          failure?.reason,
+          problem.worldOpen &&
+            "Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.",
+        ]
+          .filter(Boolean)
+          .join(" ");
+      }
       return `The names in Who's who changed since Libby wrote this recap, and she couldn't finish rewriting it.${failure ? ` ${failure.reason}` : ""}`;
   }
 }
@@ -217,7 +233,10 @@ function problemRetry(
     return {
       ...sessionAction("regenerate"),
       label: "Run again",
-      confirm: `Rewrite the recap and title of ${session} with the names in Who's who?`,
+      confirm:
+        problem.leftOut > 0
+          ? `Rewrite the recap and title of ${session} without the voices left out in Who's who?`
+          : `Rewrite the recap and title of ${session} with the names in Who's who?`,
     };
   }
   if (problem.failedClips > 0) {
@@ -291,6 +310,9 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
   return {
     key: `${problem.kind}:${problem.runId}`,
     kind: problem.kind,
+    ...(problem.kind === "names" && problem.leftOut > 0
+      ? { label: "Left-out voice in recap" }
+      : {}),
     runId: problem.runId,
     campaignId: problem.campaignId,
     campaignName: problem.campaignName,

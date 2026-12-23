@@ -30,6 +30,8 @@ function problem(overrides: Partial<SessionProblem>): SessionProblem {
     failedClips: 0,
     transcribedClips: 3,
     gaps: { lost: 0, failed: 0, seconds: 0 },
+    leftOut: 0,
+    worldOpen: false,
     handledAt: null,
     handledBy: null,
     ...overrides,
@@ -125,6 +127,30 @@ describe("toProblemView", () => {
       error: null,
       fix: null,
     });
+  });
+
+  it("says a voice left out may still be in the recap, and what waits for it", () => {
+    const names = (leftOut: number, worldOpen: boolean, error: string | null) =>
+      toProblemView(
+        problem({ kind: "names", sessionStatus: "done", leftOut, worldOpen, error }),
+        now,
+      );
+    expect(names(1, true, "fetch failed")).toMatchObject({
+      label: "Left-out voice in recap",
+      reason:
+        "A voice was left out in Who's who after Libby wrote this recap, so it may still contain what that person said. She couldn't finish rewriting it. Libby couldn't reach its AI service. Libby won't add this session to the world until its recap is rewritten. Run it again before a later session is in the world, or this one stays out for good.",
+      retry: {
+        action: "regenerate",
+        confirm:
+          'Rewrite the recap and title of "The Drowned Bell" without the voices left out in Who\'s who?',
+      },
+    });
+    expect(names(2, false, null).reason).toBe(
+      "Some voices were left out in Who's who after Libby wrote this recap, so it may still contain what those people said. She couldn't finish rewriting it.",
+    );
+    // Only names changed, or it isn't known: the entry stays as it was.
+    expect(names(0, true, null)).not.toHaveProperty("label");
+    expect(names(0, true, null).reason).toMatch(/^The names in Who's who changed since/);
   });
 
   it("says how long a stuck run has gone without progress and offers to restart it", () => {

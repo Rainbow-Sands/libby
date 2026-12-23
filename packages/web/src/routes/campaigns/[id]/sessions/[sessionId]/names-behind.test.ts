@@ -1,6 +1,6 @@
 import { render } from "svelte/server";
-import { expect, it, vi } from "vitest";
-import { RECAP_NAMES_BEHIND_NOTE } from "$lib/sessions";
+import { describe, expect, it, vi } from "vitest";
+import { RECAP_NAMES_BEHIND_NOTE, leftOutNote } from "$lib/sessions";
 
 // The note that a finished recap lacks the names Who's who has now, and when
 // a site admin can have the recap written again.
@@ -31,6 +31,9 @@ function body(session: Record<string, unknown>, data: Record<string, unknown> = 
           worldStalled: false,
           regeneration: null,
           recapNamesBehind: true,
+          recapLeftOut: 0,
+          recordLeftOut: 0,
+          recapRenamed: false,
           ...session,
         },
         world: { campaignId: "c1", asOf: "s1", pages: [] },
@@ -88,4 +91,35 @@ it("says a finished session without notes had none, once the world went past it"
   expect(body({ recap: null }, { worldChanges, kept })).toContain(
     "This session had no notes for Libby to update the world from.",
   );
+});
+
+const count = (html: string, note: string | null) => html.split(note!).length - 1;
+
+describe("a voice left out since the recap was written", () => {
+  const running = { kind: "inference", step: "summarizing", startedAt: new Date() };
+
+  it("is said over the recap while Libby rewrites it, and once she couldn't", () => {
+    const out = { recapLeftOut: 1, recapRenamed: true };
+    const rewriting = body({ ...out, regeneration: running });
+    expect(count(rewriting, leftOutNote("recap", 1))).toBe(1);
+    expect(rewriting).not.toContain("and other names changed");
+
+    const failed = body(out);
+    expect(count(failed, leftOutNote("recap", 1, { renamed: true }))).toBe(1);
+    expect(failed).not.toContain(RECAP_NAMES_BEHIND_NOTE);
+    expect(body({ recapLeftOut: 2 })).toContain(leftOutNote("recap", 2, { renamed: false }));
+  });
+
+  it("doesn't tell a site admin twice that the rewrite failed", () => {
+    const html = body({ recapLeftOut: 1 }, { failedRegeneration: { kind: "inference" } });
+    expect(html).toContain(leftOutNote("recap", 1));
+    expect(html).not.toContain("She couldn't finish rewriting it");
+  });
+
+  it("is said over the detailed record, and not once that is rewritten", () => {
+    const record = { hasRecord: true, detailedRecord: "They walked far." };
+    const note = leftOutNote("record", 1)!;
+    expect(count(body({ recordLeftOut: 1 }, record), note)).toBe(1);
+    expect(body({ recapLeftOut: 1 }, record)).not.toContain(note);
+  });
 });

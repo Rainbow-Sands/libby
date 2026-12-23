@@ -105,7 +105,18 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   kept per run (`processing_runs.transcript_naming`, `recap_naming`).
   `recapNamesBehindSql` says a finished recap has other names than Who's who
   has now (`getSessionDetail`'s `recapNamesBehind`); `namesBehindSql` says so
-  of the transcript too, for the failures page.
+  of the transcript too, for the failures page. `session_namings` keeps what
+  each fingerprint stands for (`rememberNamingSql`, on every save), so
+  `recapLeftOutSql` and `ledgerLeftOutSql` count the voices left out since the
+  recap or the notes were written. While there is one (`notesHoldLeftOutSql`),
+  only the session's own page shows them, with a note: Ask Libby, the world and
+  the next session's recap get none until they are rewritten or the voice is
+  back, and the world passes over a session whose rewrite failed as it does
+  over one without notes (`rejoinWorld` puts it back while no later session is
+  in). A naming from before the table counts as nobody left out. It never
+  decides which lines are hidden: `getLeftOutClips` (`speakers.ts`) does, by
+  each clip's own voice, and every reader of a transcript drops those lines
+  with `withoutClips` (`transcript.ts`), whose `origin` keeps the times.
 - `tracks.ts` — per-player ("tracks") uploads: the session, a segment per
   track and its `split-track` job in one transaction. A track waiting to be
   cut into clips has audio `recording`, which holds the barrier;

@@ -25,7 +25,13 @@ import {
 } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
 import { nothingToRecapSql, transcriptHasLinesSql } from "./silent-transcript.ts";
-import { recapNamesBehindSql } from "./speaker-naming.ts";
+import {
+  ledgerLeftOutSql,
+  notesHoldLeftOutSql,
+  recapLeftOutSql,
+  recapNamesBehindSql,
+  recapRenamedSql,
+} from "./speaker-naming.ts";
 import { stallSql, withStalls } from "./stuck-run-check.ts";
 import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
 import type { TableMember } from "./transcript.ts";
@@ -360,6 +366,14 @@ export interface SessionDetail {
   // unless it's a room recording). While no regeneration runs, that means
   // Libby couldn't finish rewriting it.
   recapNamesBehind: boolean;
+  // How many voices were left out in Who's who since the recap, and the
+  // notes, were written, and whether another voice's name changed as well.
+  recapLeftOut: number;
+  recordLeftOut: number;
+  recapRenamed: boolean;
+  // Either may hold what a left out voice said, so only this session's own
+  // page shows them (notesHoldLeftOutSql).
+  notesWithheld: boolean;
   // Its transcript has no lines, so Libby can't write its recap again
   // (startInferenceRegeneration).
   nothingToRecap: boolean;
@@ -438,6 +452,10 @@ function stallColumns() {
 
 type SessionArtifactRow = typeof sessionArtifacts.$inferSelect;
 
+export interface CampaignArtifactRefs extends SessionArtifactRefs {
+  notesWithheld: boolean;
+}
+
 export interface SessionArtifactRefs {
   transcriptArtifact: SessionArtifactRef | null;
   detailedRecordArtifact: SessionArtifactRef | null;
@@ -474,10 +492,14 @@ function artifactRefs(artifacts: SessionArtifactRow[]): SessionArtifactRefs {
 export async function getSessionArtifactRefs(
   campaignId: string,
   sessionIds: string[],
-): Promise<Map<string, SessionArtifactRefs>> {
+): Promise<Map<string, CampaignArtifactRefs>> {
   if (!sessionIds.length) return new Map();
   const rows = await db
-    .select({ sessionId: sessions.id, artifact: sessionArtifacts })
+    .select({
+      sessionId: sessions.id,
+      artifact: sessionArtifacts,
+      notesWithheld: notesHoldLeftOutSql(),
+    })
     .from(sessions)
     .leftJoin(
       sessionArtifacts,
@@ -485,12 +507,19 @@ export async function getSessionArtifactRefs(
     )
     .where(and(eq(sessions.campaignId, campaignId), inArray(sessions.id, sessionIds)));
   const bySession = new Map<string, SessionArtifactRow[]>();
-  for (const { sessionId, artifact } of rows) {
+  const withheld = new Set<string>();
+  for (const { sessionId, artifact, notesWithheld } of rows) {
+    if (notesWithheld) withheld.add(sessionId);
     const list = bySession.get(sessionId) ?? [];
     if (artifact) list.push(artifact);
     bySession.set(sessionId, list);
   }
-  return new Map([...bySession].map(([sessionId, list]) => [sessionId, artifactRefs(list)]));
+  return new Map(
+    [...bySession].map(([sessionId, list]) => [
+      sessionId,
+      { ...artifactRefs(list), notesWithheld: withheld.has(sessionId) },
+    ]),
+  );
 }
 
 export async function getSessionDetail(sessionId: string): Promise<SessionDetail | null> {
@@ -507,6 +536,10 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
         recapNamesBehind: recapNamesBehindSql(),
+        recapLeftOut: recapLeftOutSql(),
+        recordLeftOut: ledgerLeftOutSql(),
+        recapRenamed: recapRenamedSql(),
+        notesWithheld: notesHoldLeftOutSql(),
         nothingToRecap: nothingToRecapSql(),
         transcriptHasLines: transcriptHasLinesSql(),
         ...stallColumns(),
@@ -577,7 +610,8 @@ export interface PreviousSessionNotes {
 
 // The most recent finished session in the same campaign that started before
 // this one: its open threads and "where we left off" give the next session's
-// inference the continuity a single transcript lacks.
+// inference the continuity a single transcript lacks. Without its recap while
+// that may hold what a voice left out since said.
 export async function getPreviousSessionNotes(
   sessionId: string,
 ): Promise<PreviousSessionNotes | null> {
@@ -592,6 +626,7 @@ export async function getPreviousSessionNotes(
       startedAt: sessions.startedAt,
       recap: sessions.recap,
       recapSections: sessions.recapSections,
+      withheld: notesHoldLeftOutSql(),
     })
     .from(sessions)
     .innerJoin(
@@ -601,7 +636,9 @@ export async function getPreviousSessionNotes(
     .where(eq(sessions.status, "done"))
     .orderBy(desc(sessions.startedAt))
     .limit(1);
-  return previous ?? null;
+  if (!previous) return null;
+  const { withheld, ...notes } = previous;
+  return withheld ? { ...notes, recap: null, recapSections: null } : notes;
 }
 
 export interface FailedRegeneration {

@@ -11,10 +11,22 @@ import { sql, type SQL } from "drizzle-orm";
 // Migration 0056 works out the same expression: keep them alike.
 export function sessionNamingSql(sessionId: SQL): SQL<string | null> {
   return sql<string | null>`(
-    select md5(jsonb_agg(jsonb_build_array("voice"."label", "voice"."user_id",
-      "voice"."guest_name", "voice"."ignored") order by "voice"."label")::text)
+    select md5(${voiceNames}::text)
     from "session_speakers" "voice" where "voice"."session_id" = ${sessionId}
   )`;
+}
+
+const voiceNames = sql`jsonb_agg(jsonb_build_array("voice"."label", "voice"."user_id",
+      "voice"."guest_name", "voice"."ignored") order by "voice"."label")`;
+
+// Keeps what a session's naming stands for now (session_namings).
+export function rememberNamingSql(sessionId: string): SQL {
+  return sql`
+    insert into "session_namings" ("session_id", "naming", "names")
+    select "voice"."session_id", md5(${voiceNames}::text), ${voiceNames}
+    from "session_speakers" "voice" where "voice"."session_id" = ${sessionId}
+    group by "voice"."session_id"
+    on conflict do nothing`;
 }
 
 // Whether the run in scope as processing_runs is past its transcript and that
@@ -63,4 +75,72 @@ export function namesInUseSql(): SQL<boolean> {
     select 1 from "session_artifacts" "notes" where "notes"."session_id" = "sessions"."id"
       and "notes"."is_current" and "notes"."kind" = 'session_ledger'
   ))`;
+}
+
+// The naming of the recap a finished session shows, and of its notes. A run
+// that went back for names can publish either as it was before.
+const recapNaming = (session: SQL) => sql`(
+  select "published"."recap_naming" from "processing_runs" "published"
+  where "published"."session_id" = ${session}."id" and "published"."status" = 'done'
+    and ${session}."recap" is not null
+  order by "published"."created_at" desc limit 1
+)`;
+const ledgerNaming = (session: SQL) => sql`(
+  select coalesce("writer"."ledger_naming", "writer"."recap_naming")
+  from "session_artifacts" "notes"
+  join "processing_runs" "writer" on "writer"."id" = "notes"."generated_by_run_id"
+  where "notes"."session_id" = ${session}."id" and "notes"."is_current"
+    and "notes"."kind" = 'session_ledger'
+  limit 1
+)`;
+
+// How many voices are left out now that were in the game under `naming`, so
+// what was written with it may hold what they said. 0 when it isn't known what
+// that naming stood for (names saved before session_namings).
+const leftOutSince = (session: SQL, naming: SQL) => sql<number>`(
+  select count(*)::int from "session_namings" "then"
+  join "session_speakers" "voice" on "voice"."session_id" = "then"."session_id"
+    and "voice"."ignored"
+  where "then"."session_id" = ${session}."id" and "then"."naming" = ${naming}
+    and not exists (
+      select 1 from jsonb_array_elements("then"."names") "was"
+      where "was"->>0 = "voice"."label" and ("was"->>3)::boolean
+    )
+)`;
+
+const SESSIONS = sql`"sessions"`;
+
+// The voices left out since the recap, or the notes, of the session in scope
+// as sessions were written.
+export function recapLeftOutSql(): SQL<number> {
+  return leftOutSince(SESSIONS, recapNaming(SESSIONS));
+}
+
+export function ledgerLeftOutSql(): SQL<number> {
+  return leftOutSince(SESSIONS, ledgerNaming(SESSIONS));
+}
+
+// Whether a voice that is in the game, and was when the recap was written, has
+// another name now.
+export function recapRenamedSql(): SQL<boolean> {
+  return sql<boolean>`exists (
+    select 1 from "session_namings" "then"
+    cross join jsonb_array_elements("then"."names") "was"
+    join "session_speakers" "voice" on "voice"."session_id" = "then"."session_id"
+      and "voice"."label" = "was"->>0
+    where "then"."session_id" = "sessions"."id" and "then"."naming" = ${recapNaming(SESSIONS)}
+      and not "voice"."ignored" and not ("was"->>3)::boolean
+      and ("voice"."user_id", "voice"."guest_name") is distinct from ("was"->>1, "was"->>2)
+  )`;
+}
+
+// Whether the recap or the notes of the session in scope as `alias` may hold
+// what a voice left out since said. Nothing but the session's own page reads
+// them then, until they are rewritten or the voice is brought back: not Ask
+// Libby, the world, nor the next session's recap.
+export function notesHoldLeftOutSql(alias = "sessions"): SQL<boolean> {
+  const session = sql.identifier(alias);
+  const scope = sql`${session}`;
+  return sql<boolean>`(${leftOutSince(scope, recapNaming(scope))} > 0
+    or ${leftOutSince(scope, ledgerNaming(scope))} > 0)`;
 }

@@ -255,6 +255,7 @@ export async function storeRunLedger(
       .update(processingRuns)
       .set({
         status: "recapping",
+        ledgerNaming: sql`${processingRuns.transcriptNaming}`,
         updatedAt: new Date(),
       })
       .where(and(eq(processingRuns.id, runId), eq(processingRuns.status, "summarizing")))

@@ -531,6 +531,27 @@ export function failedRegenerationNote(kind: ProcessingRunKind): string {
 export const RECAP_NAMES_BEHIND_NOTE =
   "The names in Who's who have changed since Libby wrote this recap, so it may still use the earlier ones. Libby couldn't finish rewriting it and is looking into it.";
 
+// Over a recap or record written before voices were left out in Who's who, until
+// it is rewritten or they are brought back. The transcript hides their lines at
+// once; this may still hold what they said. `failed` is for the recap when
+// nothing is rewriting it any more, instead of RECAP_NAMES_BEHIND_NOTE.
+export function leftOutNote(
+  what: "recap" | "record",
+  voices: number,
+  failed: { renamed: boolean } | null = null,
+): string | null {
+  if (voices === 0) return null;
+  const [left, said] =
+    voices === 1
+      ? ["a voice was left out", "what that person said"]
+      : ["some voices were left out", "what those people said"];
+  const [others, names] = failed?.renamed
+    ? [" and other names changed", " and use the earlier names"]
+    : ["", ""];
+  const note = `Libby wrote this ${what} before ${left}${others} in Who's who, so it may still contain ${said}${names}.`;
+  return failed ? `${note} She couldn't finish rewriting it and is looking into it.` : note;
+}
+
 // The banner over a finished session while Libby regenerates it: a recap
 // rewrite, a re-transcription or a failed-clip retry. The session stays done
 // and keeps its recap and transcript until the run publishes, so the banner

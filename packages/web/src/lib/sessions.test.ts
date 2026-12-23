@@ -19,6 +19,7 @@ import {
   sessionWaitNotice,
   transcriptNote,
   failedWorldNote,
+  leftOutNote,
   safeNote,
   worldPassedMessage,
   worldStalledNote,
@@ -627,6 +628,30 @@ describe("worldRetryBlockedMessage", () => {
     );
     expect(worldRetryBlockedMessage({ status: "summarizing", regeneration: null })).toBe(
       "Libby has to finish this session before it can add it to the world.",
+    );
+  });
+});
+
+describe("leftOutNote", () => {
+  it("says a recap or record may still hold what a voice left out since said", () => {
+    expect(leftOutNote("recap", 0)).toBeNull();
+    expect(leftOutNote("recap", 1)).toBe(
+      "Libby wrote this recap before a voice was left out in Who's who, so it may still contain what that person said.",
+    );
+    expect(leftOutNote("record", 2)).toBe(
+      "Libby wrote this record before some voices were left out in Who's who, so it may still contain what those people said.",
+    );
+  });
+
+  it("says so once she couldn't finish rewriting it, with other names if they changed too", () => {
+    expect(leftOutNote("recap", 1, { renamed: false })).toBe(
+      "Libby wrote this recap before a voice was left out in Who's who, so it may still contain what that person said. She couldn't finish rewriting it and is looking into it.",
+    );
+    expect(leftOutNote("recap", 1, { renamed: true })).toBe(
+      "Libby wrote this recap before a voice was left out and other names changed in Who's who, so it may still contain what that person said and use the earlier names. She couldn't finish rewriting it and is looking into it.",
+    );
+    expect(leftOutNote("recap", 2, { renamed: true })).toBe(
+      "Libby wrote this recap before some voices were left out and other names changed in Who's who, so it may still contain what those people said and use the earlier names. She couldn't finish rewriting it and is looking into it.",
     );
   });
 });
