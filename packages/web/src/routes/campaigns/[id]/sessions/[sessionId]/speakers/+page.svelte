@@ -192,7 +192,7 @@
             {#if quote(speaker)}
               <span class="quote">{quote(speaker)}</span>
             {/if}
-            {#if data.inWorld && !speaker.ignored && choice === "ignore"}
+            {#if speaker.inWorld && !speaker.ignored && choice === "ignore"}
               <span class="world-kept" role="status"><WorldKeepsVoice /></span>
             {/if}
           </div>

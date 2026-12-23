@@ -117,10 +117,11 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   over one without notes (`rejoinWorld` puts it back while no later session is
   in). A failed world update can't be run again meanwhile and isn't listed
   (`worldUpdateRetry`'s `notes-withheld`). The world keeps what it took from a
-  voice left out later: `worldLeftOutSql` counts those voices, by the notes its
-  world update was written from, for the note on the session's page
-  (`worldLeftOut`), and `getSessionSpeakers`' `inWorld` is for the one in Who's
-  who. For a naming from before the table the page claims nothing, but its
+  voice left out later: `voiceInWorldSql` tells whether a voice was in the game
+  in the notes or the recap its session's world update was written from. Who's
+  who warns by it before the voice is left out (`getSessionSpeakers`' `inWorld`
+  of each voice), and `worldLeftOutSql` counts those left out now, for the note
+  on the session's page (`worldLeftOut`). For a naming from before the table the page claims nothing, but its
   recap and notes are kept back too while any voice is left out. It never
   decides which lines are hidden: `getLeftOutClips` (`speakers.ts`) does, by
   each clip's own voice, and every reader of a transcript drops those lines

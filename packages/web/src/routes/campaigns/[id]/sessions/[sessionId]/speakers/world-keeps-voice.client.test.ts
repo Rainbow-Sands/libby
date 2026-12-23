@@ -23,6 +23,7 @@ function open(inWorld: boolean, ignored = false) {
     userId: null,
     guestName: ignored ? null : "Mae",
     ignored,
+    inWorld,
     suggestion: null,
   };
   const data = {
@@ -31,7 +32,6 @@ function open(inWorld: boolean, ignored = false) {
     status: "done",
     confirmed: true,
     waits: false,
-    inWorld,
     speakers: [speaker],
   };
   page = mount(SpeakersPage, {
@@ -73,7 +73,7 @@ it("says it while the voice is being left out, and opens Ask Libby", () => {
   expect(said()).toBe(false);
 });
 
-it("says nothing when the world doesn't have the session", () => {
+it("says nothing when the world doesn't have the voice", () => {
   open(false);
   choose("ignore");
   expect(said()).toBe(false);

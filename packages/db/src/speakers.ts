@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { AiWaitReason, SessionSource } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
@@ -12,7 +13,12 @@ import {
   sessionSpeakers,
   sessions,
 } from "./schema.ts";
-import { namesChangedSql, namesInUseSql, rememberNamingSql } from "./speaker-naming.ts";
+import {
+  namesChangedSql,
+  namesInUseSql,
+  rememberNamingSql,
+  voiceInWorldSql,
+} from "./speaker-naming.ts";
 import { meanEmbedding } from "./speaker-turns.ts";
 import { failRun } from "./run-failure.ts";
 import { laterRunNotification } from "./run-notification.ts";
@@ -311,14 +317,14 @@ export interface SessionSpeaker {
   userId: string | null;
   guestName: string | null;
   ignored: boolean;
+  // Whether what it said may be in the world's pages (voiceInWorldSql).
+  inWorld: boolean;
 }
 
 export interface SessionSpeakers {
   sessionId: string;
   status: string;
   confirmedAt: Date | null;
-  // Whether the world has the session: what a voice said may be in its pages.
-  inWorld: boolean;
   speakers: SessionSpeaker[];
 }
 
@@ -328,20 +334,17 @@ export async function getSessionSpeakers(sessionId: string): Promise<SessionSpea
       status: sessions.status,
       source: sessions.source,
       confirmedAt: sessions.speakersConfirmedAt,
-      inWorld: sql<boolean>`exists (
-        select 1 from "world_updates" "applied"
-        where "applied"."session_id" = "sessions"."id" and "applied"."status" = 'done'
-      )`,
     })
     .from(sessions)
     .where(eq(sessions.id, sessionId));
   if (session?.source !== "room") return null;
 
+  const voice = alias(sessionSpeakers, "voice");
   const rows = await db
-    .select()
-    .from(sessionSpeakers)
-    .where(eq(sessionSpeakers.sessionId, sessionId))
-    .orderBy(asc(sessionSpeakers.position));
+    .select({ ...getTableColumns(voice), inWorld: voiceInWorldSql() })
+    .from(voice)
+    .where(eq(voice.sessionId, sessionId))
+    .orderBy(asc(voice.position));
   // Nothing a voice left out of the game said is shown. Its samples can still
   // be played, so it can be recognised and brought back.
   const sampleIds = rows.flatMap((row) => (row.ignored ? [] : row.samples));
@@ -363,7 +366,6 @@ export async function getSessionSpeakers(sessionId: string): Promise<SessionSpea
     sessionId,
     status: session.status,
     confirmedAt: session.confirmedAt,
-    inWorld: session.inWorld,
     speakers: rows.map((row) => ({
       label: row.label,
       position: row.position,
@@ -377,6 +379,7 @@ export async function getSessionSpeakers(sessionId: string): Promise<SessionSpea
       userId: row.userId,
       guestName: row.guestName,
       ignored: row.ignored,
+      inWorld: row.inWorld,
     })),
   };
 }

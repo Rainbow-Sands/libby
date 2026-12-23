@@ -115,6 +115,11 @@ const OUT_AGAIN: SpeakerChoice[] = EVERYONE_IN.map((choice) =>
   choice.label === "speaker:2" ? { label: choice.label, kind: "ignore" } : choice,
 );
 
+const OUT_THIRD: SpeakerChoice[] = EVERYONE_IN.with(2, {
+  label: "speaker:3",
+  kind: "ignore",
+} as never);
+
 async function roomWithEveryoneIn() {
   const room = await finishedRoom();
   const rewrite = (await save(room.sessionId, EVERYONE_IN))!;
@@ -566,12 +571,18 @@ describe("the world and a voice left out since the notes were written", () => {
 
 const keptByWorld = async (sessionId: string) => (await getSessionDetail(sessionId))!.worldLeftOut;
 
+// The voices Who's who warns about when they are left out.
+const usedByWorld = async (sessionId: string) =>
+  (await getSessionSpeakers(sessionId))!.speakers
+    .filter(({ inWorld }) => inWorld)
+    .map(({ label }) => label);
+
 describe("a voice left out after the world had the session", () => {
   it("is known from the notes the world has, whatever is written later", async () => {
     const { sessionId, campaignId } = await finishedRoom();
-    expect((await getSessionSpeakers(sessionId))!.inWorld).toBe(false);
+    expect(await usedByWorld(sessionId)).toEqual([]);
     await record(campaignId, sessionId, update([]), noRecap);
-    expect((await getSessionSpeakers(sessionId))!.inWorld).toBe(true);
+    expect(await usedByWorld(sessionId)).toEqual(["speaker:1", "speaker:2"]);
     // speaker:3 was left out before.
     expect(await keptByWorld(sessionId)).toBe(0);
 
@@ -603,7 +614,52 @@ describe("a voice left out after the world had the session", () => {
     await failedRewrite(skipped.sessionId);
     await markWorldUpdateSkipped(skipped.campaignId, skipped.sessionId);
     expect(await keptByWorld(skipped.sessionId)).toBe(0);
-    expect((await getSessionSpeakers(skipped.sessionId))!.inWorld).toBe(false);
+    expect(await usedByWorld(skipped.sessionId)).toEqual([]);
+  });
+
+  it("isn't one the world never had, brought back and left out again", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    await record(campaignId, sessionId, update([]), noRecap);
+    const rewrite = (await save(sessionId, EVERYONE_IN))!;
+    await aggregate(rewrite);
+    await writeUp(rewrite, "with everyone");
+    expect(await usedByWorld(sessionId)).toEqual(["speaker:1", "speaker:2"]);
+    await failedRewrite(sessionId, NAMES);
+    expect(await keptByWorld(sessionId)).toBe(0);
+  });
+
+  it("is one that only the recap had, or only the notes", async () => {
+    // The run wrote notes with other names than the recap it had, and kept
+    // that recap when it couldn't finish another one.
+    async function mixed(before: SpeakerChoice[], after: SpeakerChoice[]) {
+      const { sessionId, campaignId } = await finishedRoom();
+      const run = (await save(sessionId, before))!;
+      await aggregate(run);
+      await storeRunLedger(run, artifactWrite("ledger"));
+      await storeRunRecap(run, "before", {} as SessionRecap);
+      await save(sessionId, after);
+      await useNewNames(run);
+      await aggregate(run);
+      await storeRunLedger(run, artifactWrite("later-ledger"));
+      expect(await failProcessingRun(run, "model broke")).toBeTruthy();
+      // The world takes it once everyone is back, though that rewrite fails.
+      if (after !== EVERYONE_IN) await failedRewrite(sessionId, EVERYONE_IN);
+      await record(campaignId, sessionId, update([]), noRecap);
+      expect(await usedByWorld(sessionId)).toEqual(["speaker:1", "speaker:2", "speaker:3"]);
+      await failedRewrite(sessionId, NAMES);
+      expect(await keptByWorld(sessionId)).toBe(1);
+    }
+    await mixed(EVERYONE_IN, OUT_THIRD);
+    await mixed(OUT_THIRD, EVERYONE_IN);
+  });
+
+  it("is known in Who's who from the names it still has, before any were kept", async () => {
+    const { sessionId, campaignId } = await finishedRoom();
+    await record(campaignId, sessionId, update([]), noRecap);
+    await db.delete(sessionNamings);
+    expect(await usedByWorld(sessionId)).toEqual(["speaker:1", "speaker:2"]);
+    await failedRewrite(sessionId);
+    expect(await keptByWorld(sessionId)).toBe(1);
   });
 
   it("is nobody when the names it was written with aren't known", async () => {
