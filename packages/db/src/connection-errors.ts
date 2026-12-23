@@ -22,6 +22,15 @@ const UNREACHABLE_CODES = new Set([
   "57P03",
 ]);
 
+// What pg, which pg-boss uses, says of the same without a code. Its time limit
+// can't tell a slow answer from none, but the queue's queries are quick.
+const UNREACHABLE_MESSAGES = new Set([
+  "Connection terminated due to connection timeout",
+  "Connection terminated unexpectedly",
+  "Query read timeout",
+  "timeout exceeded when trying to connect",
+]);
+
 // Whether an error came from not reaching the database, rather than from what
 // was asked of it. Drizzle wraps the driver's error as the cause.
 export function isDatabaseUnreachable(error: unknown): boolean {
@@ -35,6 +44,7 @@ export function isDatabaseUnreachable(error: unknown): boolean {
   if (typeof code === "string" && (UNREACHABLE_CODES.has(code) || /^08...$/.test(code))) {
     return true;
   }
+  if (UNREACHABLE_MESSAGES.has(error.message)) return true;
   if (error instanceof AggregateError && error.errors.some(isDatabaseUnreachable)) return true;
   return isDatabaseUnreachable(error.cause);
 }

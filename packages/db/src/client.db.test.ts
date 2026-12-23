@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeDb, db, limitQueries, TimeLimitedDb } from "./client.ts";
 import { isDatabaseUnreachable } from "./connection-errors.ts";
+import { enqueueJob, JOB_QUEUES, startJobQueue, stopJobQueue } from "./jobs.ts";
 
 // Stands between the client and Postgres, and can stop passing anything on
 // without closing a connection, as a dead network does.
@@ -93,6 +95,21 @@ describe("TimeLimitedDb", () => {
 
 const one = () => db.execute<{ one: number }>(sql`select 1 as one`);
 
+const unreachable = async (work: Promise<unknown>) => {
+  const error = await work.then(
+    () => null,
+    (failure: unknown) => failure,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(isDatabaseUnreachable(error)).toBe(true);
+};
+
+const send = () =>
+  db.transaction(async (tx) => {
+    await tx.execute(sql`select 1`);
+    await enqueueJob(tx, JOB_QUEUES.advanceProcessingRun, { runId: "run-1" }, randomUUID());
+  });
+
 describe("limitQueries", () => {
   // The bot's limits, scaled down.
   async function limited(act: (proxy: Awaited<ReturnType<typeof flakyProxy>>) => Promise<void>) {
@@ -176,6 +193,35 @@ describe("limitQueries", () => {
       }
     });
   }, 15_000);
+
+  it("covers the job queue's own connections, also in the middle of a transaction", async () => {
+    await stopJobQueue();
+    await closeDb();
+    const proxy = await flakyProxy();
+    try {
+      limitQueries({ querySeconds: 1, connectSeconds: 1, idleSeconds: 30 });
+      process.env.DATABASE_URL = proxy.url;
+      await startJobQueue();
+      // Only the queue's connections go silent.
+      process.env.DATABASE_URL = databaseUrl;
+      proxy.state.hanging = true;
+      await unreachable(send());
+      // On a new connection too, which isn't answered either.
+      await unreachable(send());
+      proxy.state.hanging = false;
+      await vi.waitFor(send, 5_000);
+
+      // Starting it, as the bot does first of all.
+      await stopJobQueue();
+      proxy.state.hanging = true;
+      process.env.DATABASE_URL = proxy.url;
+      await unreachable(startJobQueue());
+    } finally {
+      proxy.close();
+      await stopJobQueue();
+      await closeDb();
+    }
+  }, 20_000);
 
   it("refuses to be called once queries run, when it would limit nothing", async () => {
     await one();

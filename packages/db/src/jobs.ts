@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { PgBoss, fromDrizzle, type DrizzleTransactionLike, type Queue } from "pg-boss";
 import { AI_JOB_EXPIRY_SECONDS } from "./ai-timeouts.ts";
+import { getQueryLimits } from "./client.ts";
 import { pgConnectionString } from "./connection.ts";
 
 export const JOB_QUEUES = {
@@ -263,7 +264,17 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
   // That lookup is still a full scan of the job table, linear in the jobs
   // kept (about 190 ms at 2 million), and the admin badge runs it on every
   // admin page: raise deleteAfterSeconds only with that in mind.
+  // pg-boss hands its options to pg's pool, which knows query_timeout. Queued
+  // jobs go through the caller's transaction, but sending the first one of a
+  // queue reads that queue on the pool, while the caller holds its locks.
+  const limits = getQueryLimits();
+  const poolLimits = limits && {
+    query_timeout: limits.querySeconds * 1000,
+    connectionTimeoutMillis: limits.connectSeconds * 1000,
+    idleTimeoutMillis: limits.idleSeconds * 1000,
+  };
   boss = new PgBoss({
+    ...poolLimits,
     connectionString: pgConnectionString(connectionString),
     migrate: false,
     schedule: false,

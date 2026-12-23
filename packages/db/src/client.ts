@@ -14,13 +14,14 @@ const OPTIONS = { infer: true, backoff: (n: number) => Math.min(3 ** n / 100, 1)
 
 let instance: DB | null = null;
 let client: postgres.Sql | null = null;
-let limits: postgres.Options<{}> = {};
+let limits: Required<QueryLimits> | null = null;
 
 export interface QueryLimits {
   // How long a query may take, waiting for a connection and for locks included,
   // before it is canceled. It fails once the server answers that, or 5 seconds
   // later. (One sent behind another on the same connection gets the time anew
-  // when its turn comes.)
+  // when its turn comes.) In a transaction each statement gets this long, and
+  // the wait for the transaction's connection comes on top.
   querySeconds?: number;
   connectSeconds?: number;
   // A connection unused this long is closed.
@@ -36,6 +37,8 @@ export interface QueryLimits {
 // whole limit, so they are closed when idle. A query that failed this way may
 // have committed, as when a connection drops.
 //
+// The job queue's own connections get the same limits (startJobQueue).
+//
 // Call it before the first query. Without it nothing is limited: migrations
 // and the worker's and web app's long queries may take their time.
 export function limitQueries({
@@ -44,11 +47,12 @@ export function limitQueries({
   idleSeconds = 30,
 }: QueryLimits = {}): void {
   if (client) throw new Error("limitQueries must be called before the first query");
-  limits = {
-    query_timeout: querySeconds,
-    connect_timeout: connectSeconds,
-    idle_timeout: idleSeconds,
-  };
+  limits = { querySeconds, connectSeconds, idleSeconds };
+}
+
+// What limitQueries set, null without limits.
+export function getQueryLimits(): Required<QueryLimits> | null {
+  return limits;
 }
 
 function databaseUrl(): string {
@@ -59,7 +63,14 @@ function databaseUrl(): string {
 
 function getDb(): DB {
   if (!instance) {
-    client = postgres(databaseUrl(), { ...OPTIONS, ...limits });
+    client = postgres(databaseUrl(), {
+      ...OPTIONS,
+      ...(limits && {
+        query_timeout: limits.querySeconds,
+        connect_timeout: limits.connectSeconds,
+        idle_timeout: limits.idleSeconds,
+      }),
+    });
     instance = drizzle(client, { schema });
   }
   return instance;
@@ -138,7 +149,7 @@ export async function closeDb(): Promise<void> {
   const open = client;
   instance = null;
   client = null;
-  limits = {};
+  limits = null;
   await Promise.all([open?.end(), ...[...timeLimited].map((limited) => limited.close())]);
 }
 
