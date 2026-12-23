@@ -394,6 +394,17 @@ describe("whether nobody spoke", () => {
     expect(heardAll()).toEqual({ heardAll: false });
   });
 
+  it("is not when an encoder failed in the middle of a clip", async () => {
+    clipFiles.hasMeaningfulAudio.mockReturnValue(false);
+    const { receiver, session } = attach();
+    receiver.speak("alice", packet("hello"));
+    await settle();
+    voice.encoders[0].crash();
+    await settle();
+    await session.end();
+    expect(heardAll()).toEqual({ heardAll: false });
+  });
+
   it("is not when a clip could not be registered while it was recorded", async () => {
     const { receiver, session } = attach();
     worker.registerAudioSegment.mockRejectedValue(new Error("database down"));

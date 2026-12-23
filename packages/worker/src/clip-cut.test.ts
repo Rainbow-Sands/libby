@@ -11,9 +11,19 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { truncateClip } from "./clip-cut.ts";
-import { oggOpusSeconds, oggPages } from "./clip-length.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { oggCrc, oggOpusSeconds, oggPages } from "./clip-length.ts";
+
+const renamed = vi.hoisted(() => ({ fails: false }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  const rename: typeof fs.rename = async (from, to) => {
+    if (renamed.fails) throw new Error("ENOSPC");
+    await fs.rename(from, to);
+  };
+  return { ...fs, rename };
+});
+const { truncateClip } = await import("./clip-cut.ts");
 
 const hasFfmpeg = (() => {
   try {
@@ -55,6 +65,15 @@ function zero(file: string, fromSecond: number, toSecond = Infinity): number {
   return zeroed;
 }
 
+// Flips one bit in the clip's page `index`.
+function flipBit(file: string, index: number): void {
+  const clip = readFileSync(file);
+  const pages = [...oggPages(clip)];
+  const start = pages.slice(0, index).reduce((sum, page) => sum + page.length, 0);
+  clip[start + pages[index]!.length - 3]! ^= 1;
+  writeFileSync(file, clip);
+}
+
 // CI installs ffmpeg, so there a missing one fails this test.
 describe.skipIf(!hasFfmpeg && !process.env.CI)("truncateClip", () => {
   let dir: string;
@@ -68,7 +87,17 @@ describe.skipIf(!hasFfmpeg && !process.env.CI)("truncateClip", () => {
   function record(low = 2.03, high = 8): string {
     const file = path.join(dir, "clip.ogg");
     const tones = `sine=f=300:d=${low}[a];sine=f=3000:d=${high}[b];[a][b]concat=v=0:a=1,aresample=48000`;
-    const encode = ["-v", "error", "-filter_complex", tones, "-c:a", "libopus", "-b:a", "64k"];
+    const encode = [
+      "-y",
+      "-v",
+      "error",
+      "-filter_complex",
+      tones,
+      "-c:a",
+      "libopus",
+      "-b:a",
+      "64k",
+    ];
     execFileSync("ffmpeg", encode.concat("-page_duration", "200000", file));
     return file;
   }
@@ -139,6 +168,84 @@ describe.skipIf(!hasFfmpeg && !process.env.CI)("truncateClip", () => {
     zero(lost, 0.01, 6);
     expect(await truncateClip(lost, 5)).toBe("unreadable");
     await expect(truncateClip(path.join(dir, "missing.ogg"), 5)).rejects.toThrow("ENOENT");
+  });
+
+  it.each([
+    ["first page", [0]],
+    ["second page", [1]],
+    ["header pages", [0, 1]],
+  ])("keeps the audio of a clip with a flipped bit in its %s", async (_which, damaged) => {
+    const file = record();
+    for (const index of damaged) flipBit(file, index);
+    expect(await truncateClip(file, 2.25)).toBe("cut");
+    expect(seconds(file)).toBeGreaterThan(1.85);
+    expect(seconds(file)).toBeLessThanOrEqual(1.92);
+    expect(highTone(file)).toBeLessThan(-50);
+  });
+
+  it("goes on after a page with a flipped bit", async () => {
+    const file = record(6, 4);
+    const pages = [...oggPages(readFileSync(file))].length;
+    flipBit(file, 10);
+    expect(await truncateClip(file, 60)).toBe("cut");
+    expect([...oggPages(readFileSync(file))]).toHaveLength(pages - 1);
+    expect(seconds(file)).toBeCloseTo(10, 0);
+  });
+
+  it("keeps out the pages of another recording, wherever they are", async () => {
+    const other = [...oggPages(readFileSync(record(1, 9)))].map((page) => {
+      const copy = Buffer.from(page);
+      copy.writeUInt32LE(7, 14);
+      copy.writeUInt32LE(oggCrc(copy), 22);
+      return copy;
+    });
+    const file = record(6, 4);
+    const clip = readFileSync(file);
+    const [head, tags, ...audio] = [...oggPages(clip)];
+    const whole = async (contents: (Buffer | undefined)[]) => {
+      writeFileSync(file, Buffer.concat(contents.map((page) => page!)));
+      expect(await truncateClip(file, 6)).toBe("cut");
+      return readFileSync(file);
+    };
+    const alone = await whole([head, tags, ...audio]);
+    // In the middle, more than the clip's own, and as its first pages.
+    const mixed = [head, tags, ...audio.slice(0, 9), ...other.slice(5, 20), ...audio.slice(9)];
+    expect((await whole(mixed)).equals(alone)).toBe(true);
+    expect((await whole([head, tags, ...audio.slice(0, 40), ...other.slice(2)])).length).toBe(
+      alone.length,
+    );
+    expect((await whole([other[0], ...audio])).equals(alone)).toBe(true);
+    // A block of the other one at the front, with its headers and some audio.
+    const front = await whole([...other.slice(0, 5), ...audio.slice(4)]);
+    expect(front.readUInt32LE(14)).toBe(head!.readUInt32LE(14));
+    expect(front.length).toBeGreaterThan(alone.length * 0.8);
+    expect((await whole([other[9], head, tags, ...audio])).equals(alone)).toBe(true);
+  });
+
+  it("marks only the last page as the end of the stream", async () => {
+    const file = record();
+    expect(await truncateClip(file, 2.25)).toBe("cut");
+    const flags = [...oggPages(readFileSync(file))].map((page) => page[5]);
+    expect(flags).toEqual([2, ...Array(flags.length - 2).fill(0), 4]);
+  });
+
+  it("replaces a .cut file left by a crash, and leaves none when it fails", async () => {
+    const file = record();
+    const before = readFileSync(file);
+    writeFileSync(path.join(dir, "clip.cut"), Buffer.alloc(500_000));
+    renamed.fails = true;
+    try {
+      await expect(truncateClip(file, 5)).rejects.toThrow("ENOSPC");
+    } finally {
+      renamed.fails = false;
+    }
+    expect(readFileSync(file).equals(before)).toBe(true);
+    expect(readdirSync(dir)).toEqual(["clip.ogg"]);
+
+    writeFileSync(path.join(dir, "clip.cut"), Buffer.alloc(500_000));
+    expect(await truncateClip(file, 2.25)).toBe("cut");
+    expect(seconds(file)).toBeLessThanOrEqual(1.92);
+    expect(readdirSync(dir)).toEqual(["clip.ogg"]);
   });
 
   it("leaves the clip as it was when the cut can't be written", async () => {

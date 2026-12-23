@@ -119,7 +119,7 @@ const AFTER_STOP_MESSAGE = "Nothing in this clip was said before its session was
 // is cut too, which leaves a shorter one as it is. So is one that ended right
 // at the stop: that is what an uncut clip's row says (registerLateSegments).
 // Returns the clip's end, or "nothing" when none of it came before the stop,
-// or "unreadable" when the file is too damaged to hold any of it.
+// or "unreadable" when not one page of audio from before it can be read.
 async function cutAtStop(
   sessionId: string,
   localPath: string,
