@@ -20,6 +20,8 @@
     world: "World update failed",
     "world-stuck": "World update stuck",
     unused: "Unused clips",
+    "links-stopped": "Recap links stopped",
+    "backfill-stopped": "Recap rewrite stopped",
   } as const;
   // Each outage, busy or slow period is one job's: "Home GPU · Transcription".
   const JOB_TITLES = {
@@ -412,7 +414,7 @@
               <span class="muted handled-by">Clears itself once the AI setting is fixed.</span>
             {:else if problem.kind === "storage-hold"}
               <!-- It clears itself; its reason says what happens. -->
-            {:else if problem.kind === "world-stuck" && !problem.markable}
+            {:else if (problem.kind === "world-stuck" && !problem.markable) || problem.kind === "links-stopped" || problem.kind === "backfill-stopped"}
               <span class="muted handled-by">Comes off this list once Libby picks it up again.</span>
             {:else if problem.handledAt}
               <form method="POST" action="?/reopen" use:enhance>
@@ -488,7 +490,9 @@
     border-left-color: var(--warn);
   }
   .problem.kind-stuck,
-  .problem.kind-world-stuck {
+  .problem.kind-world-stuck,
+  .problem.kind-links-stopped,
+  .problem.kind-backfill-stopped {
     border-left-color: var(--info);
   }
   .outages {
@@ -574,7 +578,9 @@
     background: var(--warn-soft);
   }
   .kind-stuck .kind,
-  .kind-world-stuck .kind {
+  .kind-world-stuck .kind,
+  .kind-links-stopped .kind,
+  .kind-backfill-stopped .kind {
     color: var(--info);
     background: var(--info-soft);
   }

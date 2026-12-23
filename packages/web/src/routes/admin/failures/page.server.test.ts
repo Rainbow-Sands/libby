@@ -21,6 +21,7 @@ const db = vi.hoisted(() => ({
   reopenSessionProblem: vi.fn(),
   reopenWorldUpdate: vi.fn(),
   reopenWorldHead: vi.fn(),
+  listStoppedWork: vi.fn(),
   listStuckWorldUpdates: vi.fn(),
   listUnusedClips: vi.fn(),
   markUnusedClipsHandled: vi.fn(),
@@ -28,6 +29,7 @@ const db = vi.hoisted(() => ({
   listStorageOutages: vi.fn(),
   maxHoldText: () => "7 days",
   restartStuckRun: vi.fn(),
+  restartStoppedWork: vi.fn(),
   restartStuckWorldUpdate: vi.fn(),
   stopLostRecording: vi.fn(),
   recordingStallMs: vi.fn(() => 30 * 60_000),
@@ -78,6 +80,7 @@ beforeEach(() => {
   db.listAiAssignments.mockResolvedValue([]);
   db.listFailedWorldUpdates.mockResolvedValue([]);
   db.listHandledWorldUpdates.mockResolvedValue([]);
+  db.listStoppedWork.mockResolvedValue([]);
   db.listStuckWorldUpdates.mockResolvedValue([]);
   db.listUnusedClips.mockResolvedValue([]);
   db.listStorageOutages.mockResolvedValue([]);

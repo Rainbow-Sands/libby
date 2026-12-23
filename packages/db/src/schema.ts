@@ -28,6 +28,7 @@ import {
   AUDIO_STATUSES,
   BILLING_BASES,
   CAMPAIGN_BILLING_WORK,
+  STOPPABLE_CAMPAIGN_WORK,
   WORLD_UPDATE_STATUSES,
   RECAP_LINK_STATUSES,
   CAMPAIGN_MEMBER_ROLES,
@@ -54,6 +55,7 @@ import {
   type AudioStatus,
   type BillingBasis,
   type CampaignBillingWork,
+  type StoppableCampaignWork,
   type CampaignMemberRole,
   type RecordingControl,
   type DmGrantAction,
@@ -514,6 +516,25 @@ export const campaignBillingWaits = pgTable(
     primaryKey({ columns: [t.campaignId, t.work] }),
     index("campaign_billing_waits_session_idx").on(t.sessionId),
     check("campaign_billing_waits_work_check", oneOf(t.work, CAMPAIGN_BILLING_WORK)),
+  ],
+);
+
+// A campaign's recap links or recap backfill whose job gave up after its
+// attempts, for the admin failures page (stopped-work.ts). The row goes when
+// an admin starts the work again, or a job of it gets somewhere.
+export const stoppedCampaignWork = pgTable(
+  "stopped_campaign_work",
+  {
+    campaignId: uuid("campaign_id")
+      .references(() => campaigns.id, { onDelete: "cascade" })
+      .notNull(),
+    work: varchar("work", { length: 20 }).$type<StoppableCampaignWork>().notNull(),
+    error: text("error").notNull(),
+    stoppedAt: timestamp("stopped_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.campaignId, t.work] }),
+    check("stopped_campaign_work_work_check", oneOf(t.work, STOPPABLE_CAMPAIGN_WORK)),
   ],
 );
 

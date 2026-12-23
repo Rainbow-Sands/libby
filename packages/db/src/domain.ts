@@ -38,6 +38,12 @@ export type BillingBasis = ValueOf<typeof BILLING_BASES>;
 export const CAMPAIGN_BILLING_WORK = ["world", "links", "backfill"] as const;
 export type CampaignBillingWork = ValueOf<typeof CAMPAIGN_BILLING_WORK>;
 
+// Work for a whole campaign that no session shows as stopped when its job gave
+// up (stopped-work.ts). The world chain isn't here: it is listed by the
+// session it stopped at (listStuckWorldUpdates).
+export const STOPPABLE_CAMPAIGN_WORK = ["links", "backfill"] as const;
+export type StoppableCampaignWork = ValueOf<typeof STOPPABLE_CAMPAIGN_WORK>;
+
 // dm_access_grants rows: months of credit, indefinite free access, and taking
 // either away. Admins do all four; sponsors only add credit.
 export const DM_GRANT_ACTIONS = [

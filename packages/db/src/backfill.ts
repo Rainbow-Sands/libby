@@ -11,11 +11,37 @@ import {
   lt,
   not,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { db } from "./client.ts";
 import { newestRunFailed } from "./run-failure.ts";
 import { sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
 import { transcriptSilentSql } from "./silent-transcript.ts";
+
+// Whether the session in the outer query (sessions) has a recap the backfill
+// still has to rewrite: finished, with a transcript but no sectioned recap.
+// One whose regeneration failed is passed over instead of tried forever, and
+// so is one whose transcript has no lines.
+export function needsRecapRewriteSql(): SQL {
+  return and(
+    eq(sessions.status, "done"),
+    isNull(sessions.recapSections),
+    not(newestRunFailed()),
+    not(transcriptSilentSql()),
+    exists(
+      db
+        .select({ id: sessionArtifacts.id })
+        .from(sessionArtifacts)
+        .where(
+          and(
+            eq(sessionArtifacts.sessionId, sessions.id),
+            eq(sessionArtifacts.kind, "transcript"),
+            eq(sessionArtifacts.isCurrent, true),
+          ),
+        ),
+    ),
+  )!;
+}
 
 export type BackfillStep =
   | { kind: "waiting"; sessionId: string }
@@ -42,27 +68,7 @@ export async function nextBackfillStep(campaignId: string): Promise<BackfillStep
   const [next] = await db
     .select({ id: sessions.id, startedAt: sessions.startedAt })
     .from(sessions)
-    .where(
-      and(
-        eq(sessions.campaignId, campaignId),
-        eq(sessions.status, "done"),
-        isNull(sessions.recapSections),
-        not(newestRunFailed()),
-        not(transcriptSilentSql()),
-        exists(
-          db
-            .select({ id: sessionArtifacts.id })
-            .from(sessionArtifacts)
-            .where(
-              and(
-                eq(sessionArtifacts.sessionId, sessions.id),
-                eq(sessionArtifacts.kind, "transcript"),
-                eq(sessionArtifacts.isCurrent, true),
-              ),
-            ),
-        ),
-      ),
-    )
+    .where(and(eq(sessions.campaignId, campaignId), needsRecapRewriteSql()))
     .orderBy(asc(sessions.startedAt))
     .limit(1);
   if (!next) return { kind: "finished" };

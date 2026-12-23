@@ -15,6 +15,7 @@ import {
 } from "@rainbot/db";
 import { probeProvider } from "./ai/discovery.ts";
 import { diarizationEndpoint, providerBaseUrl, transcriptionEndpoint } from "./ai/models.ts";
+import { onceDatabaseAnswers } from "./database-outage.ts";
 import { AiServiceUnavailableError } from "./errors.ts";
 
 // Provider outages. When a request finds a provider unreachable the work
@@ -186,7 +187,8 @@ export async function checkAiService(
 // A request for `job` to a provider coming back from an outage got an answer:
 // that job's outage is over. Logged once, by whichever job ends it.
 export async function aiServiceAnswered(target: ResolvedAiModel, job: AiHeldJob): Promise<void> {
-  const startedAt = await endAiOutage(target.provider.id, job);
+  // The answer may have been paid for: a database that is away can't lose it.
+  const startedAt = await onceDatabaseAnswers(() => endAiOutage(target.provider.id, job));
   if (startedAt) {
     const { provider, baseUrl } = outageTarget(target);
     console.log(

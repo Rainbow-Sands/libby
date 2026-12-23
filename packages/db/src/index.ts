@@ -61,6 +61,7 @@ export {
   type AdminRoleSource,
   type AudioStatus,
   type CampaignBillingWork,
+  type StoppableCampaignWork,
   type CampaignAccessRole,
   type CampaignMemberRole,
   type RecordingControl,
@@ -727,6 +728,14 @@ export {
   type PlannedClip,
   type SpeakerAssignment,
 } from "./speaker-turns.ts";
-export { isDatabaseUnreachable } from "./connection-errors.ts";
+export { isDatabaseUnreachable, isFromDatabase } from "./connection-errors.ts";
 export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";
 export { type KeptResults } from "./silent-transcript.ts";
+export { pingDatabase, putBackLapsedJob, renewJobClaims } from "./database-outage.ts";
+export {
+  clearStoppedWork,
+  listStoppedWork,
+  recordStoppedWork,
+  restartStoppedWork,
+  type StoppedCampaignWork,
+} from "./stopped-work.ts";

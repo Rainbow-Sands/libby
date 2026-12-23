@@ -1,8 +1,8 @@
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { PgBoss } from "pg-boss";
 import postgres from "postgres";
-import { describe, expect, it } from "vitest";
-import { isDatabaseUnreachable } from "./connection-errors.ts";
+import { describe, expect, it, vi } from "vitest";
+import { isDatabaseUnreachable, isFromDatabase } from "./connection-errors.ts";
 
 const withCode = (code: string) => Object.assign(new Error(code), { code });
 
@@ -50,5 +50,25 @@ describe("isDatabaseUnreachable", () => {
     server.close();
     expect(error).toMatchObject({ message: expect.stringContaining("Connection terminated") });
     expect(isDatabaseUnreachable(error)).toBe(true);
+  });
+});
+
+const refused = (port: number) =>
+  Object.assign(new Error(`connect ECONNREFUSED 10.0.0.5:${port}`), { code: "ECONNREFUSED", port });
+
+describe("isFromDatabase", () => {
+  it("knows a refused connection by where it went", () => {
+    vi.stubEnv("DATABASE_URL", "postgresql://libby@10.0.0.5:6000/libby");
+    expect(isFromDatabase(refused(6000))).toBe(true);
+    expect(isFromDatabase(new AggregateError([refused(6000)]))).toBe(true);
+    expect(isFromDatabase(new TypeError("fetch failed", { cause: refused(443) }))).toBe(false);
+    vi.stubEnv("DATABASE_URL", "postgresql://libby@10.0.0.5/libby");
+    expect(isFromDatabase(refused(5432))).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  it("knows what the queue's own client says", () => {
+    expect(isFromDatabase(new Error("Connection terminated unexpectedly"))).toBe(true);
+    expect(isFromDatabase(new Error("the model answered 500"))).toBe(false);
   });
 });

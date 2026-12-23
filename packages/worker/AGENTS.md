@@ -9,6 +9,8 @@ conventions.
 - `job-shutdown.ts` — on SIGTERM, stops fetching, lets running handlers
   finish for 15 seconds, then hands the rest back to the queue without
   spending an attempt (`releaseActiveJobs`), so deploys never use up retries.
+- `database-outage.ts` — keeps the jobs under way through a database outage
+  (see "Database outages").
 - `session-worker.ts` — registers pg-boss handlers for segment and run jobs.
 - `detect-speakers.ts` — the `detect-speakers` job for a single-microphone
   upload: ffmpeg converts it to 16 kHz WAV, the campaign's "diarization"
@@ -324,7 +326,8 @@ has handled and whose current text has no links, then re-enqueues itself:
 - `recordRecapLinks` writes nothing if the recap changed meanwhile. A
   regenerated recap gets linked again on the next chain.
 - An unrecoverable failure is recorded and not retried until the recap
-  changes; other errors use pg-boss retries.
+  changes; other errors use pg-boss retries, and a chain that used them up is
+  on the admin failures page ("Recap links stopped").
 
 Page summaries and facts have no model links; they link only capitalized
 names, matching case, that exactly one page owns.
@@ -489,6 +492,45 @@ an attempt, as before.
   embeddings. The next try uses it instead of asking, and paying, again. It
   goes once the stage is stored, the run ends, or the run goes back for new
   names, and a ledger is used only for the transcript it was written from.
+
+### Database outages
+
+No hold can be written down while the database is away, so `database-outage.ts`
+keeps the jobs under way in the process. No job is fetched meanwhile, however
+long it takes.
+
+- **Every handler runs in `runJob`.** One that fails because the database
+  couldn't be reached (`isDatabaseAway`) waits until it answers, and its job
+  goes back to the queue without spending an attempt (`releaseActiveJobs`).
+  A handler's `catch` rethrows such an error first, before it counts or ends
+  anything.
+- **What stores a model's answer goes through `onceDatabaseAnswers`**, which
+  waits and tries again, so the answer isn't paid twice. So must whatever runs
+  between the answer and its storing. The work may have committed before its
+  connection broke, so it must be safe to repeat.
+- A refused connection looks the same from any server. An error that doesn't
+  say it is from the database (`isFromDatabase`) counts only when the database
+  is, or was seconds ago, away: a Discord outage must spend attempts.
+- Work that loses its connection 6 times in a row while the database answers
+  otherwise breaks it itself (a statement too big for the server, say), and
+  spends an attempt like any other failure.
+- Clips are fetched in batches, which pg-boss settles together, so a clip goes
+  back only once the rest of its batch is through (`JobBatch`).
+- `watchDatabase` asks every 5 seconds. When the database is back it renews this
+  worker's claims (`renewJobClaims`) before pg-boss's supervisor finds their
+  heartbeats lapsed.
+- Every queue that works has a dead-letter queue, and every dead-letter step
+  first asks `putBackLapsedJob`. A last attempt that lapsed (the worker died, or
+  the supervisor was faster) says nothing about the work: the job gets another
+  attempt, at most `LAPSED_PUT_BACKS` (3) times, so that work which kills its
+  worker still fails in the end.
+- A worker that stops during the outage can't hand its jobs back: each costs
+  one attempt, and an answer it held is asked for again. A worker that starts
+  during one exits, and Docker starts it again.
+- Recap links and the recap backfill have nothing that shows they stopped when
+  their attempts are used up, so their dead-letter step notes it
+  (`recordStoppedWork`) for the admin failures page. A job of that work that
+  gets somewhere takes the note away.
 
 ### Busy providers
 

@@ -1,5 +1,5 @@
 // What a test's mocks of @rainbot/db and @rainbot/storage need for the holds
-// of storage-outage.ts, with the storage in reach.
+// of storage-outage.ts and database-outage.ts, with both in reach.
 const { STORAGE_GAVE_UP_PREFIX, STORAGE_WAIT_REASON } = await import("../../../db/src/domain.ts");
 export const storageDbMock = {
   ...(await import("../../../db/src/hold-limit.ts")),
@@ -14,6 +14,12 @@ export const storageDbMock = {
   endStorageHold: async () => undefined,
   getKeptAnswer: async () => null,
   keepAnswer: async () => undefined,
+  ...(await import("../../../db/src/connection-errors.ts")),
+  pingDatabase: async () => undefined,
+  renewJobClaims: async () => undefined,
+  putBackLapsedJob: async () => false,
+  clearStoppedWork: async () => undefined,
+  recordStoppedWork: async () => undefined,
 };
 
 export const storageMock = await import("../../../storage/src/unavailable.ts");

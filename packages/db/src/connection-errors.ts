@@ -1,3 +1,4 @@
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import postgres from "postgres";
 
 // Error codes that mean the database could not be asked, or was cut off
@@ -53,4 +54,27 @@ export function isDatabaseUnreachable(error: unknown): boolean {
   if (UNREACHABLE_MESSAGES.has(error.message)) return true;
   if (error instanceof AggregateError && error.errors.some(isDatabaseUnreachable)) return true;
   return isDatabaseUnreachable(error.cause);
+}
+
+// Whether an error says itself that it came from the database. Not every one
+// does: one whose address couldn't be looked up when a transaction began looks
+// like that of any other server (isDatabaseUnreachable is true of those too).
+export function isFromDatabase(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { code, port } = error as { code?: unknown; port?: unknown };
+  return (
+    // A connection refused or cut off by the network names where it went.
+    (port !== undefined && Number(port) === databasePort()) ||
+    UNREACHABLE_MESSAGES.has(error.message) ||
+    (error instanceof AggregateError && error.errors.some(isFromDatabase)) ||
+    error instanceof DrizzleQueryError ||
+    error instanceof postgres.PostgresError ||
+    (typeof code === "string" && /^(CONNECTION_|CONNECT_TIMEOUT$|QUERY_TIMEOUT$)/.test(code)) ||
+    isFromDatabase(error.cause)
+  );
+}
+
+function databasePort(): number {
+  const url = process.env.DATABASE_URL;
+  return Number((url && URL.canParse(url) && new URL(url).port) || 5432);
 }

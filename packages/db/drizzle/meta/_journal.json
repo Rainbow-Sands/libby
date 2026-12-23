@@ -449,6 +449,13 @@
       "when": 1798071400839,
       "tag": "0063_wide_vindicator",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798073091152,
+      "tag": "0064_stopped_campaign_work",
+      "breakpoints": true
     }
   ]
 }

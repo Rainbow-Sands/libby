@@ -4,6 +4,7 @@ import { resolveAiModel, type ResolvedAiModel } from "@rainbot/db";
 import { modelLabel, speakerEmbeddingEndpoints } from "./ai/models.ts";
 import { OUTAGE_STATUSES } from "./ai/reachability.ts";
 import { busyAnswered, checkBusy, providerRejected } from "./busy.ts";
+import { isDatabaseAway } from "./database-outage.ts";
 import { AiServiceUnavailableError } from "./errors.ts";
 
 // Voice memory, which is optional: the "speaker_embedding" model turns a few
@@ -109,6 +110,9 @@ export async function embedVoice(
       if (error instanceof AiServiceUnavailableError && (await waitTurn(error.delaySeconds ?? 1))) {
         continue;
       }
+      // Without the database nothing is known of the provider: the job goes back
+      // with what was heard so far, and the voices are asked for again.
+      if (await isDatabaseAway(error)) throw error;
       console.warn(`[speakers] voice memory (${label}) stayed busy; naming is left to members`);
       return null;
     }

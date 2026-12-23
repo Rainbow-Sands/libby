@@ -503,6 +503,17 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `work-queue.ts` — `workQueue`, how the worker reads its `notify` queues: each
   loop looks for the next job as soon as it finishes one. With `boss.work`
   alone, jobs already waiting are picked up only every 30 seconds per loop.
+- `database-outage.ts` — how the worker's jobs come through a database outage
+  uncounted: `pingDatabase`, `renewJobClaims` for the jobs it still runs, and
+  `putBackLapsedJob` for one whose last attempt lapsed. It changes pg-boss's
+  rows itself, so check it when pg-boss is updated
+  (`database-outage.db.test.ts` runs it against pg-boss's own supervisor).
+- `stopped-work.ts` — recap links and recap backfills whose job used up its
+  attempts (`stopped_campaign_work`). `listStoppedWork` lists one only while a
+  session of it is left to do (`needsRecapLinksSql`, `needsRecapRewriteSql`),
+  and `restartStoppedWork` queues it again. A new job that queues its own
+  successor per campaign needs the same, unless something else shows that it
+  stopped.
 - `artifacts.ts` — shared metadata types for durable session objects.
 - `session-notes.ts` — zod schemas and types for the session ledger and the
   sectioned recap, shared by the worker (structured output) and readers.

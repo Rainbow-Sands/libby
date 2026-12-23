@@ -11,8 +11,11 @@ export const JOB_QUEUES = {
   advanceProcessingRun: "advance-processing-run",
   advanceProcessingRunDead: "advance-processing-run-dead",
   backfillCampaignRecaps: "backfill-campaign-recaps",
+  backfillCampaignRecapsDead: "backfill-campaign-recaps-dead",
   updateCampaignWorld: "update-campaign-world",
+  updateCampaignWorldDead: "update-campaign-world-dead",
   linkCampaignRecaps: "link-campaign-recaps",
+  linkCampaignRecapsDead: "link-campaign-recaps-dead",
   detectSpeakers: "detect-speakers",
   detectSpeakersDead: "detect-speakers-dead",
   splitTrack: "split-track",
@@ -129,6 +132,7 @@ const BACKFILL_QUEUE_OPTIONS = {
   retryDelay: 30,
   retryBackoff: true,
   expireInSeconds: 15 * 60,
+  deadLetter: JOB_QUEUES.backfillCampaignRecapsDead,
 } as const satisfies QueueDefinition;
 
 // World updates for a campaign must run one session at a time, oldest first,
@@ -143,6 +147,7 @@ const WORLD_QUEUE_OPTIONS = {
   retryBackoff: true,
   expireInSeconds: AI_JOB_EXPIRY_SECONDS,
   heartbeatSeconds: 60,
+  deadLetter: JOB_QUEUES.updateCampaignWorldDead,
 } as const satisfies QueueDefinition;
 
 // Recap linking also runs one session at a time per campaign, re-enqueueing
@@ -154,6 +159,7 @@ const LINK_QUEUE_OPTIONS = {
   retryBackoff: true,
   expireInSeconds: AI_JOB_EXPIRY_SECONDS,
   heartbeatSeconds: 60,
+  deadLetter: JOB_QUEUES.linkCampaignRecapsDead,
 } as const satisfies QueueDefinition;
 
 // Speaker detection reads a whole room recording, which can take a long time
@@ -220,6 +226,9 @@ async function ensureQueues(instance: PgBoss): Promise<void> {
     PROCESSING_QUEUE_OPTIONS,
     workerMode,
   );
+  await ensureQueue(instance, JOB_QUEUES.backfillCampaignRecapsDead);
+  await ensureQueue(instance, JOB_QUEUES.updateCampaignWorldDead);
+  await ensureQueue(instance, JOB_QUEUES.linkCampaignRecapsDead);
   await ensureQueue(
     instance,
     JOB_QUEUES.backfillCampaignRecaps,
@@ -469,8 +478,8 @@ export function liveRunJobSql(runId: SQLWrapper, queues: readonly string[] = RUN
 // liveRunJobSql. A campaign's world chain is one job at a time (a stately
 // queue keyed by campaign), so a pending world update, held or retrying,
 // always has a queued or running world job to wake it while the chain is
-// alive, and a live recap backfill queues one. Neither queue has a
-// dead-letter queue.
+// alive, and a live recap backfill queues one. A job in their dead-letter
+// queues doesn't count: it is put back at once, or gave up.
 export function liveWorldJobSql(campaignId: SQLWrapper): SQL {
   return liveJobSql("campaignId", campaignId, WORLD_CHAIN_QUEUES);
 }
@@ -628,7 +637,7 @@ export async function enqueueRecapLinks(
 
 // The schema pg-boss uses when none is configured, as here and in
 // migrate-pg-boss.ts.
-const PG_BOSS_SCHEMA = "pgboss";
+export const PG_BOSS_SCHEMA = "pgboss";
 
 // The job states that mean a job will still run (pg-boss orders its job_state
 // enum created < retry < active < completed < cancelled < failed).

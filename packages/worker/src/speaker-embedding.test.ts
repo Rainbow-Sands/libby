@@ -8,12 +8,15 @@ import type { ResolvedAiModel } from "@rainbot/db";
 import { speakerEmbeddingEndpoints } from "./ai/models.ts";
 
 const models = vi.hoisted(() => ({ target: null as ResolvedAiModel | null }));
-const busy = vi.hoisted(() => ({ row: null as unknown }));
+const busy = vi.hoisted(() => ({ row: null as unknown, error: null as Error | null }));
 vi.mock("@rainbot/db", async () => ({
   ...(await import("./testing/storage-mocks.ts")).storageDbMock,
   aiHeldJob: (reason: string) => reason.slice(0, reason.indexOf("_")),
   resolveAiModel: async () => models.target,
-  getAiBusy: async () => busy.row,
+  getAiBusy: async () => {
+    if (busy.error) throw busy.error;
+    return busy.row;
+  },
   updateAiBusy: async (
     _providerId: string,
     _job: string,
@@ -169,5 +172,11 @@ describe("embedVoice", () => {
     expect(busy.row).toMatchObject({ heldSince: expect.any(Date) });
     busy.row = null;
     warn.mockRestore();
+  });
+
+  it("leaves no voice without its embedding because the database went away", async () => {
+    busy.error = Object.assign(new Error("write CONNECTION_CLOSED"), { code: "CONNECTION_CLOSED" });
+    await expect(embedVoice(wav, target(`${origin}/v1`))).rejects.toBe(busy.error);
+    busy.error = null;
   });
 });

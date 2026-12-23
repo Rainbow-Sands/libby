@@ -14,6 +14,7 @@ import {
   isStorageUnavailable,
   type ObjectStorage,
 } from "@rainbot/storage";
+import { isDatabaseAway } from "./database-outage.ts";
 import { formatDuration, OUTAGE_MAX_HOLD_SECONDS } from "./outage.ts";
 
 // The object storage can be away for hours. Work that needs it then waits
@@ -196,6 +197,7 @@ export async function checkStorageOutages(): Promise<void> {
       }),
     );
   } catch (error) {
+    if (await isDatabaseAway(error)) return;
     console.error("[worker] could not check whether the storage is back:", error);
   } finally {
     checking = false;
