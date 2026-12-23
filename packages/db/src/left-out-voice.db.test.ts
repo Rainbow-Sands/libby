@@ -12,7 +12,7 @@ import {
   storeRunRecap,
 } from "./processing-runs.ts";
 import { getPreviousSessionNotes, getSessionArtifactRefs, getSessionDetail } from "./queries.ts";
-import { nextRecapLinkStep, recordRecapLinks } from "./recap-link-store.ts";
+import { lastMentioned, nextRecapLinkStep, recordRecapLinks } from "./recap-link-store.ts";
 import { sessionArtifacts, sessionNamings, sessions, worldUpdates } from "./schema.ts";
 import { countOpenSessionProblems, listSessionProblems } from "./session-problems.ts";
 import type { SessionRecap } from "./session-notes.ts";
@@ -517,9 +517,11 @@ describe("the world and a voice left out since the notes were written", () => {
     };
     await link(() => failedRewrite(sessionId));
     expect(await quoted()).toEqual([]);
+    expect([...(await lastMentioned(campaignId)).values()]).toEqual([]);
     expect((await nextRecapLinkStep(campaignId)).kind).toBe("finished");
     await save(sessionId, NAMES);
     expect(await quoted()).toEqual([sessionId]);
+    expect([...(await lastMentioned(campaignId)).values()]).toEqual([sessionId]);
   });
 
   it("can't take it in while the voice is being left out", async () => {

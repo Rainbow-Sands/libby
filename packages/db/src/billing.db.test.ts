@@ -25,6 +25,7 @@ import {
   sessions,
   users,
 } from "./schema.ts";
+import { failProcessingRun } from "./processing-runs.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { listRecentDmGrants } from "./users.ts";
 
@@ -398,6 +399,14 @@ describe("the reason sessions wait", () => {
     await db.update(sessions).set({ activeRunId: runId, billingBasis: "trial" });
     expect(await refusalFor()).toMatchObject({ reason: "trial_used" });
     await db.update(processingRuns).set({ billingWaitingSince: new Date() });
+    expect(await refusalFor()).toMatchObject({ reason: "free_access_ended" });
+    // Nor once a site admin stops the rewrite of an older one: nothing was done.
+    const older = new Date(Date.now() - DAY);
+    await db
+      .insert(processingRuns)
+      .values({ ...work, id: randomUUID(), status: "done", createdAt: older, finishedAt: older });
+    await db.update(sessions).set({ status: "done" });
+    await failProcessingRun(runId, "stopped by an admin");
     expect(await refusalFor()).toMatchObject({ reason: "free_access_ended" });
   });
 
