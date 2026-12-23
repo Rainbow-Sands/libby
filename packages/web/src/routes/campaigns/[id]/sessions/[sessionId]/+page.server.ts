@@ -26,6 +26,8 @@ import {
   listSpellingFixes,
   openProposedRenames,
   SessionDeletionError,
+  type KeptResults,
+  type SessionDetail,
 } from "@rainbot/db";
 import {
   requestFailedTranscriptionRetry,
@@ -37,7 +39,12 @@ import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/
 import { requireCampaignManager } from "$lib/server/campaign-access";
 import { describeSessionFailure, UNSPLIT_TRACKS_REFUSAL } from "$lib/server/session-failure";
 import { toWorldLinkPages } from "$lib/server/world";
-import { failedWorldNote, worldRetryBlockedMessage } from "$lib/sessions";
+import {
+  failedWorldNote,
+  worldPassedMessage,
+  worldRetryBlockedMessage,
+  worldTooLateText,
+} from "$lib/sessions";
 import { deleteSessionAndObjects } from "$lib/server/session-deletion";
 import { billingWaitLink } from "$lib/billing";
 import { campaignStanding } from "$lib/server/campaign-standing";
@@ -53,6 +60,14 @@ function recapExcerpt(recap: string | null): string {
     .trim();
   if (plainText.length <= 280) return plainText;
   return `${plainText.slice(0, 279).trimEnd()}…`;
+}
+
+// What of the session the notes about its world update may call safe.
+function keptOf(session: SessionDetail): KeptResults {
+  return {
+    hasRecap: Boolean(session.recap ?? session.recapSections),
+    hasTranscript: session.transcriptHasLines,
+  };
 }
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
@@ -134,12 +149,14 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       hasTranscript: Boolean(session.transcriptArtifact),
       canViewDetails: false,
       canRegenerate: false,
+      nothingToRecap: false,
       canDelete: false,
       deletionPlan: null,
       failedTranscriptions: 0,
       finishWithGaps: false,
       canRetryWorldUpdate: false,
-      failedWorldNote: failedWorldNote(null, null),
+      failedWorldNote: "",
+      kept: { hasRecap: false, hasTranscript: false },
       worldRetryNote: null,
       failedRegeneration: null,
       transcriptGaps: null,
@@ -222,6 +239,10 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       : null,
   ]);
 
+  const kept = keptOf(session);
+  // A later session may have got in between the two reads.
+  const worldTooLate = worldChanges?.tooLate || worldAfterRegeneration === "later-sessions";
+
   // Why a failed session failed, in plain words for everyone who can view
   // it; what to fix and the raw error only for admins.
   const failure = failed ? sessionFailure(runError, failedTranscriptions, canRegenerate) : null;
@@ -242,6 +263,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     hasTranscript: Boolean(session.transcriptArtifact),
     canViewDetails: true,
     canRegenerate,
+    nothingToRecap: session.nothingToRecap,
     // A failure running again can't fix (a player's track that never became
     // clips) offers no re-transcription: it would leave that player out.
     canRegenerateTranscript: canRegenerate && failure?.recoverable !== false,
@@ -252,9 +274,13 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
       canRegenerate && failure?.recoverable !== false ? failedTranscriptions : 0,
     finishWithGaps,
     canRetryWorldUpdate: worldUpdateRetry === "available",
-    failedWorldNote: failedWorldNote(session.regeneration, worldAfterRegeneration),
+    failedWorldNote: worldTooLate
+      ? worldTooLateText(kept)
+      : failedWorldNote(session.regeneration, worldAfterRegeneration, kept),
+    kept,
+    // The note above it already says a session the world passed can't be added.
     worldRetryNote:
-      access.isAdmin && session.regeneration && worldChanges?.status === "failed"
+      access.isAdmin && !worldTooLate && session.regeneration && worldChanges?.status === "failed"
         ? worldRetryBlockedMessage(session, worldAfterRegeneration)
         : null,
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
@@ -286,7 +312,7 @@ export const actions: Actions = {
     if (!admin) {
       throw error(403, "Only administrators can regenerate session inference.");
     }
-    if (!session.transcriptArtifact) {
+    if (!session.transcriptArtifact || session.nothingToRecap) {
       return fail(409, { message: "This session has no transcript to regenerate from." });
     }
     if (
@@ -362,9 +388,7 @@ export const actions: Actions = {
     switch (result.kind) {
       case "later-sessions":
         return fail(409, {
-          message:
-            "Later sessions have already added to the world, so Libby can't fit this one in " +
-            "without rebuilding the world from here.",
+          message: worldPassedMessage(keptOf(session)),
         });
       case "session-unfinished":
         return fail(409, {

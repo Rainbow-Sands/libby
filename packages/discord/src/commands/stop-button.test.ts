@@ -7,6 +7,11 @@ const recording = vi.hoisted(() => ({
   getUnfinishedShutdown: vi.fn(),
 }));
 vi.mock("../recording.ts", () => recording);
+const stopMark = vi.hoisted(() => ({
+  noteStopAsked: vi.fn(),
+  markEarlierSessionsStopped: vi.fn(),
+}));
+vi.mock("../stop-mark.ts", () => stopMark);
 const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(),
   getCampaignAccess: vi.fn(),
@@ -20,7 +25,8 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
 
 const { stopButton, ALREADY_STOPPED_REPLY } = await import("./stop-button.ts");
-const { beginRecovery, endRecovery, stopWasAsked } = await import("../pending-recovery.ts");
+const { beginRecovery, endRecovery, firstTryDone, keepTrying, stopWasAsked } =
+  await import("../pending-recovery.ts");
 const { recordingNotice, stopButtonId } = await import("../recording-notice.ts");
 
 type Interaction = Parameters<typeof stopButton>[0];
@@ -121,6 +127,18 @@ describe("Stop recording button", () => {
     expect(interaction.editReply).toHaveBeenCalledWith("Stopped. Libby recorded for 3h 02m.");
   });
 
+  it("stops when Discord no longer takes an answer, as for a click during an outage", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const session = activeSession();
+    const interaction = click("player-1");
+    interaction.deferReply.mockRejectedValue(new Error("Unknown interaction"));
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(session.end).toHaveBeenCalledOnce();
+    expect(interaction.editReply).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "members",
@@ -216,20 +234,80 @@ describe("Stop recording button", () => {
   it("is remembered while recovery may still resume the recording, leaving the notice live", async () => {
     recording.getActiveSession.mockReturnValue(null);
     beginRecovery(recoveringBot());
+    const attempt = vi.fn(async () => false);
+    void keepTrying("guild-1", [600_000], attempt);
+    firstTryDone("guild-1");
     try {
       const interaction = click("player-1");
       await stopButton(interaction as unknown as Interaction);
 
-      expect(interaction.reply).toHaveBeenCalledWith({
-        content: expect.stringMatching(/^Libby isn't recording right now\. She can't check yet/),
-        flags: MessageFlags.Ephemeral,
-      });
+      // At once, rather than in ten minutes.
+      expect(attempt).toHaveBeenCalledOnce();
+      expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^Libby isn't recording right now\. She can't check yet/),
+      );
       expect(interaction.message.edit).not.toHaveBeenCalled();
       await expect(stopWasAsked("guild-1", SESSION, async () => true)).resolves.toBe(true);
       await expect(stopWasAsked("guild-1", "newer", async () => true)).resolves.toBe(false);
+      expect(stopMark.noteStopAsked).toHaveBeenCalledExactlyOnceWith(
+        "guild-1",
+        "player-1",
+        SESSION,
+      );
     } finally {
       endRecovery("guild-1");
     }
+  });
+
+  it("says it has stopped once recovery closed it, without waiting for the next try", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    beginRecovery(recoveringBot());
+    void keepTrying("guild-1", [600_000], async () => true);
+    firstTryDone("guild-1");
+    const interaction = click("player-1");
+    try {
+      await stopButton(interaction as unknown as Interaction);
+    } finally {
+      endRecovery("guild-1");
+    }
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ALREADY_STOPPED_REPLY);
+    expect(interaction.reply).not.toHaveBeenCalled();
+  });
+
+  it("follows the usual rule when recovery resumes the recording", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    control = "dm";
+    beginRecovery(recoveringBot());
+    const end = vi.fn(async () => {});
+    void keepTrying("guild-1", [600_000], async () => {
+      activeSession(end);
+      return true;
+    });
+    firstTryDone("guild-1");
+    const interaction = click("player-1");
+    try {
+      await stopButton(interaction as unknown as Interaction);
+    } finally {
+      endRecovery("guild-1");
+      control = "members";
+    }
+    expect(interaction.deferReply).toHaveBeenCalledOnce();
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
+      "Libby only lets the DM of **The Sunken Library** stop recording.",
+    );
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it("doesn't leave the notice to a /start that failed since", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    recording.getUnfinishedShutdown.mockReturnValue(
+      Object.assign(vi.fn(), { unsure: true, failedStart: true }),
+    );
+    const interaction = click("player-1");
+
+    await stopButton(interaction as unknown as Interaction);
+
+    expect(interaction.message.edit).toHaveBeenCalledOnce();
   });
 
   it("leaves the notice to a shutdown still in progress", async () => {

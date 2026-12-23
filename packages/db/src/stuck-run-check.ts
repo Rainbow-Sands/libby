@@ -90,11 +90,13 @@ export function runJobAliveSql(): SQL {
 export const STUCK_RECORDING_MS = 12 * 60 * 60 * 1000;
 
 // A session still recording is judged by evidence, not age: a game can run
-// all night. While the bot holds a recording and is in voice it beats about
-// once a minute (sessions.last_heartbeat_at, recordRecordingHeartbeat), and
+// all night. While the bot holds a recording and is in voice, or lost voice
+// less than an hour ago and is trying to rejoin, it beats about once a minute
+// (sessions.last_heartbeat_at, recordRecordingHeartbeat), and
 // every clip it hears is registered the moment it starts. A recording with
 // neither for this long has stopped reaching Libby: the bot crashed and has
-// not come back, or lost the session without closing it. However long a
+// not come back, lost the session without closing it, or has long been unable
+// to rejoin voice. However long a
 // recording runs, one the bot still holds keeps beating and is never stalled.
 // RECORDING_STALL_MINUTES changes it; at least 15 minutes, so a missed beat
 // or two, a restart for a deploy, or startup recovery still retrying its

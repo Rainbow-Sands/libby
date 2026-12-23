@@ -1,0 +1,93 @@
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import path from "node:path";
+
+const CLIPS_FILE = "removed-clips.json";
+// Who was in the session, for when the list of clips turns out damaged.
+const PEOPLE_FILE = "session-people.json";
+
+// Remembers beside the session's clips which of them are being removed, for a
+// bot that crashes before they are gone everywhere: nothing else says that they
+// weren't the session's. Synchronous, so it is there before anything is
+// removed. A failure is only logged, as the removal goes on either way.
+export function noteRemovedClips(
+  sessionDir: string,
+  segmentIds: Iterable<string>,
+  people: Iterable<string>,
+): void {
+  try {
+    mkdirSync(sessionDir, { recursive: true });
+    writeNote(sessionDir, CLIPS_FILE, [...segmentIds]);
+    writeNote(sessionDir, PEOPLE_FILE, [...people]);
+  } catch (error) {
+    console.error(`[session] could not note the clips to remove in ${sessionDir}:`, error);
+  }
+}
+
+// Beside the old one before replacing it, and on the disk before that, so that
+// a crash or a power cut leaves one of them whole.
+export function writeNote(sessionDir: string, name: string, content: unknown): void {
+  const file = path.join(sessionDir, name);
+  writeFileSync(`${file}.tmp`, JSON.stringify(content), { flush: true });
+  renameSync(`${file}.tmp`, file);
+  const directory = openSync(sessionDir, "r");
+  try {
+    fsyncSync(directory);
+  } finally {
+    closeSync(directory);
+  }
+}
+
+// The clips whose removal is not finished, null without any. "damaged" when
+// what the list says makes no sense: the session was ending all the same. Throws
+// when the disk fails to say, which may pass.
+export function readRemovedClips(sessionDir: string): string[] | "damaged" | null {
+  return readList(sessionDir, CLIPS_FILE);
+}
+
+// Everyone who was in the session when the list was made, null when nothing
+// says so. Throws like readRemovedClips.
+export function readSessionPeople(sessionDir: string): string[] | null {
+  const people = readList(sessionDir, PEOPLE_FILE);
+  return people === "damaged" ? null : people;
+}
+
+function readList(sessionDir: string, name: string): string[] | "damaged" | null {
+  let json: string;
+  try {
+    json = readFileSync(path.join(sessionDir, name), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  let items: unknown;
+  try {
+    items = JSON.parse(json);
+  } catch {
+    return "damaged";
+  }
+  const whole =
+    Array.isArray(items) && items.length > 0 && items.every((item) => typeof item === "string");
+  return whole ? (items as string[]) : "damaged";
+}
+
+export function forgetRemovedClips(sessionDir: string): void {
+  try {
+    // The list goes first: while it is there, the people may be needed.
+    for (const name of [CLIPS_FILE, PEOPLE_FILE]) {
+      rmSync(path.join(sessionDir, `${name}.tmp`), { force: true });
+      rmSync(path.join(sessionDir, name), { force: true });
+    }
+  } catch (error) {
+    // Removing them again changes nothing.
+    console.error(`[session] could not delete the removal note in ${sessionDir}:`, error);
+  }
+}

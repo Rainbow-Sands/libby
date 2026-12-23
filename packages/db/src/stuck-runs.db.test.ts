@@ -8,11 +8,21 @@ import { waitProcessingRun } from "./processing-runs.ts";
 import { listSessionProblems } from "./session-problems.ts";
 import { saveSpeakerAssignments, waitSpeakerDetection } from "./speakers.ts";
 import { recordRecordingHeartbeat, registerRecordingSegment } from "./recording.ts";
+import { deleteSession } from "./session-deletion.ts";
 import { restartStuckRun, stopLostRecording } from "./stuck-runs.ts";
+import { failTrackSplit } from "./tracks.ts";
+import {
+  completeSegmentTranscription,
+  failSegmentTranscription,
+  waitSegmentTranscription,
+} from "./transcription.ts";
 import {
   finishClosingSession,
+  getAudioSegmentsForRecovery,
   getRecordingStoppedAt,
+  markSegmentDiscarded,
   markSegmentReady,
+  removeRecordedSegments,
   registerLateSegments,
 } from "./recording.ts";
 
@@ -620,6 +630,45 @@ describe("stuck run retries (Postgres)", () => {
     expect(await markSegmentReady(sessionId, runId, "during-outage")).toBe("saved");
   });
 
+  it("ends a clip that ran past the stop at the stop, and no other", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 1,
+      clips: [{ audio: "ready", transcription: "pending", updatedHoursAgo: 1 }],
+    });
+    const past = { ...unregisteredClip("past", -5), endedAt: unregisteredClip("", 5).timestamp };
+    const before = { ...unregisteredClip("before", -9), endedAt: past.timestamp };
+    const unknown = unregisteredClip("unknown", -5);
+    await stopLostRecording(runId);
+    await registerLateSegments(sessionId, runId, [past, before, unknown]);
+
+    const stoppedAt = await getRecordingStoppedAt(sessionId);
+    const clips = await getAudioSegmentsForRecovery(sessionId);
+    const ends = Object.fromEntries(clips.map((clip) => [clip.segmentId, clip.endedAt]));
+    expect(ends).toMatchObject({ past: stoppedAt!.toISOString(), before: before.endedAt });
+    expect(ends.unknown).toBeUndefined();
+  });
+
+  it("goes on to the recap when the last clip it awaited is discarded", async () => {
+    const { sessionId, runId } = await seedRun({
+      sessionStatus: "recording",
+      runStatus: "recording",
+      startedHoursAgo: 3,
+      updatedHoursAgo: 1,
+      clips: [
+        { audio: "ready", transcription: "completed", updatedHoursAgo: 1 },
+        { audio: "recording", transcription: null, updatedHoursAgo: 1 },
+      ],
+    });
+    await db.execute(sql`update processing_runs set status = 'transcribing' where id = ${runId}`);
+    await markSegmentDiscarded(sessionId, runId, "clip-1", "nothing before the stop");
+    expect(
+      await row<{ status: string }>(sql`select status from processing_runs where id = ${runId}`),
+    ).toEqual({ status: "aggregating" });
+  });
+
   it("transcribes a clip the bot sends after it was stopped while others still are", async () => {
     const { sessionId, runId } = await seedRun({
       sessionStatus: "recording",
@@ -899,6 +948,37 @@ describe("session and run lock order (Postgres)", () => {
     expect(await late).toBe("saved");
   });
 
+  it("removing several clips, a transcription completing and a clip being saved", async () => {
+    const { sessionId, runId } = await transcribing();
+    const go = gate();
+    const [clipLocked, runLocked] = [gate(), gate()];
+    // Completes clip-1: the clip, then the run.
+    const completing = db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select 1 from session_segments where session_id = ${sessionId} and segment_id = 'clip-1' for update`,
+      );
+      clipLocked.open();
+      await go.opened;
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for update`);
+    });
+    // Saves clip-0: the run, then the clip.
+    const saving = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for share`);
+      runLocked.open();
+      await go.opened;
+      await pause(300);
+      await tx.execute(
+        sql`select 1 from session_segments where session_id = ${sessionId} and segment_id = 'clip-0' for update`,
+      );
+    });
+    await Promise.all([clipLocked.opened, runLocked.opened]);
+    const removing = removeRecordedSegments(sessionId, ["clip-0", "clip-1"], "stranger");
+    await pause(300);
+    go.open();
+    const results = await Promise.allSettled([completing, saving, removing]);
+    expect(outcomes(results)).toEqual(["ok", "ok", "ok"]);
+  });
+
   it("B: restartStuckRun and failRun", async () => {
     const { sessionId, runId } = await transcribing();
     const go = gate();
@@ -1129,5 +1209,75 @@ describe("session and run lock order (Postgres)", () => {
     nextGo.open();
     const results = await Promise.allSettled([nextWriter, confirm]);
     expect(outcomes(results)).toEqual(["ok", "ok"]);
+  });
+
+  // A failed run with clips a worker is still busy with.
+  async function finishing(clips: number, audio = "ready") {
+    const seeded = await seedRun({
+      sessionStatus: "failed",
+      runStatus: "failed",
+      startedHoursAgo: 5,
+      updatedHoursAgo: 3,
+      clips: Array.from({ length: clips }, () => ({
+        audio,
+        transcription: "processing",
+        updatedHoursAgo: 0,
+      })),
+    });
+    await db.execute(sql`update sessions set active_run_id = null where id = ${seeded.sessionId}`);
+    const rows = await db.execute<{ segment_id: string; job: string }>(sql`
+      select segment_id, transcription_job_id as job from session_segments
+      where session_id = ${seeded.sessionId} order by segment_id`);
+    return { ...seeded, clips: rows.map((clip) => ({ id: clip.segment_id, job: clip.job })) };
+  }
+
+  type Finish = (job: string, runId: string, sessionId: string, clip: string) => Promise<unknown>;
+  const finishes: [string, string, Finish][] = [
+    ["completes", "ready", (...clip) => completeSegmentTranscription(...clip, null)],
+    ["fails", "ready", (...clip) => failSegmentTranscription(...clip, "no")],
+    [
+      "waits",
+      "ready",
+      (...clip) => waitSegmentTranscription(...clip, "transcription_no_model", "no", 60),
+    ],
+    [
+      "can't be split",
+      "recording",
+      (_job, runId, sessionId, segmentId) => failTrackSplit({ sessionId, runId, segmentId }, "no"),
+    ],
+  ];
+  it.each(finishes)("K: deleting a session while a clip of its failed run %s", async (...args) => {
+    const [, audio, finish] = args;
+    const { sessionId, runId, clips } = await finishing(1, audio);
+    const go = gate();
+    const locked = gate();
+    // As the delete's cascade: the session, its runs, then its clips.
+    const deleting = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from sessions where id = ${sessionId} for update`);
+      await tx.execute(sql`select 1 from processing_runs where id = ${runId} for update`);
+      locked.open();
+      await go.opened;
+      await tx.execute(sql`delete from sessions where id = ${sessionId}`);
+    });
+    await locked.opened;
+    const saving = finish(clips[0]!.job, runId, sessionId, clips[0]!.id);
+    await pause(200);
+    go.open();
+    expect(outcomes(await Promise.allSettled([deleting, saving]))).toEqual(["ok", "ok"]);
+  });
+
+  it("K: deleting a session while many clips of its failed run finish", async () => {
+    for (let round = 0; round < 10; round++) {
+      const { sessionId, runId, clips } = await finishing(8);
+      const saves = clips.map(({ id, job }) =>
+        completeSegmentTranscription(job, runId, sessionId, id, null),
+      );
+      const results = await Promise.allSettled([
+        ...saves,
+        pause(round).then(() => deleteSession(campaignId, sessionId, "1", [])),
+      ]);
+      expect(new Set(outcomes(results))).toEqual(new Set(["ok"]));
+      expect(await db.execute(sql`select 1 from sessions where id = ${sessionId}`)).toEqual([]);
+    }
   });
 });

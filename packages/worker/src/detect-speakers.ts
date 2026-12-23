@@ -19,7 +19,7 @@ import {
   getAudioStorage,
   speakerSampleObjectKey,
 } from "@rainbot/storage";
-import { CUT_CONCURRENCY, cutClip, ffmpeg, forEachLimit, toWav } from "./clip-audio.ts";
+import { CUT_CONCURRENCY, cutClip, ffmpeg, ffmpegStep, forEachLimit, toWav } from "./clip-audio.ts";
 import { diarizationModel, requestDiarization } from "./diarization.ts";
 import {
   embedVoice,
@@ -67,7 +67,7 @@ async function embedVoices(
       )
       .join(";");
     const inputs = picked.map((_, n) => `[a${n}]`).join("");
-    await ffmpeg([
+    const args = [
       "-i",
       wav,
       "-filter_complex",
@@ -81,7 +81,8 @@ async function embedVoices(
       "-c:a",
       "pcm_s16le",
       file,
-    ]);
+    ];
+    await ffmpegStep("voice", () => ffmpeg(args));
     embeddings.set(voice.speaker, await embedVoice(file, target, signal, budget));
     await rm(file);
   }
@@ -107,7 +108,7 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     );
     await getAudioStorage().downloadFile(target.recordingObjectKey, original);
     const wav = path.join(directory, "audio.wav");
-    await toWav(original, wav);
+    await ffmpegStep("decode", () => toWav(original, wav));
     await rm(original);
 
     const started = Date.now();
@@ -155,7 +156,7 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     await forEachLimit(clips, CUT_CONCURRENCY, async (clip) => {
       signal?.throwIfAborted();
       const file = path.join(directory, `${clip.segmentId}.ogg`);
-      await cutClip(wav, clip, file);
+      await ffmpegStep("cut", () => cutClip(wav, clip, file));
       const objectKey = audioObjectKey(target.sessionId, clip.segmentId, file);
       await getAudioStorage().uploadFile(objectKey, file, "audio/ogg");
       // The audio bucket forgets clips after a while; samples stay for the

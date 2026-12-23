@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const clipFiles = vi.hoisted(() => ({
   busyClips: new Set<string>(),
+  finishRemovingClips: vi.fn(),
   saveUnsavedClips: vi.fn(),
   removeSavedClips: vi.fn(),
 }));
@@ -13,6 +14,7 @@ vi.mock("@rainbot/worker", () => ({}));
 const db = vi.hoisted(() => ({
   getClosedSessionDirs: vi.fn(),
   getDeletedSessionIds: vi.fn(),
+  getProcessingRun: vi.fn(),
   getSessionsMissingOnlyLateClips: vi.fn(),
   startLateClipTranscription: vi.fn(),
 }));
@@ -23,6 +25,7 @@ vi.mock("./clip-files.ts", async (importOriginal) => {
 });
 
 const { retryUnsavedClips, startUnsavedClipRetries } = await import("./unsaved-clips.ts");
+const { forgetRemovedClips, noteRemovedClips } = await import("./removed-clips.ts");
 const { setActiveSession } = await import("./recording.ts");
 
 let root: string;
@@ -59,7 +62,9 @@ function recordHere(sessionId: string) {
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
+    recordedMs: () => 0,
     suspend: async () => {},
+    postTo: () => {},
   });
 }
 
@@ -79,7 +84,11 @@ describe("retryUnsavedClips", () => {
   });
 
   it("tries each closed session's clips once, then clears what was saved", async () => {
+    const mark = path.join(root, "guild-1", "session-guild-1", "stopped.json");
+    await writeFile(mark, "{}");
     await retryUnsavedClips(root);
+
+    expect(existsSync(mark)).toBe(false);
 
     expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith(
       "session-guild-1",
@@ -91,12 +100,45 @@ describe("retryUnsavedClips", () => {
     expect(clipFiles.removeSavedClips).toHaveBeenCalledTimes(2);
   });
 
+  it("finishes removing strangers' clips before it saves any", async () => {
+    clipFiles.finishRemovingClips.mockRejectedValueOnce(new Error("database down"));
+    await retryUnsavedClips(root);
+    expect(clipFiles.finishRemovingClips).toHaveBeenCalledTimes(2);
+    expect(saved()).toHaveLength(1);
+  });
+
+  it("transcribes no session that still has strangers' clips to remove", async () => {
+    const sessionDir = path.join(root, "guild-1", "session-guild-1");
+    db.getSessionsMissingOnlyLateClips.mockResolvedValue([{ id: "s", sessionDir }]);
+    noteRemovedClips(sessionDir, ["stranger"], ["alice"]);
+    await retryUnsavedClips(root);
+    expect(db.startLateClipTranscription).not.toHaveBeenCalled();
+    forgetRemovedClips(sessionDir);
+    await retryUnsavedClips(root);
+    expect(db.startLateClipTranscription).toHaveBeenCalledExactlyOnceWith("s");
+  });
+
   it("leaves a session this process still records alone, though its row says closed", async () => {
     recordHere("session-guild-1");
 
     await retryUnsavedClips(root);
 
     expect(saved()).toEqual(["session-guild-2"]);
+  });
+
+  it("clears what a failed /start left when its session was never saved", async () => {
+    const sessionDir = path.join(root, "guild-1", "session-guild-1");
+    const note = path.join(sessionDir, "failed-start.json");
+    await writeFile(note, JSON.stringify({ runId: "run-1" }));
+    const anHourAgo = new Date(Date.now() - 60 * 60_000);
+    await utimes(note, anHourAgo, anHourAgo);
+    db.getClosedSessionDirs.mockResolvedValue([]);
+    db.getProcessingRun.mockResolvedValue(null);
+
+    await retryUnsavedClips(root);
+
+    expect(db.getProcessingRun).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(existsSync(sessionDir)).toBe(false);
   });
 
   it("never touches a session that is still recording or closing", async () => {

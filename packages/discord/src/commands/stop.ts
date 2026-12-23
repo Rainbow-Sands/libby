@@ -1,12 +1,14 @@
-import {
-  InteractionContextType,
-  MessageFlags,
-  SlashCommandBuilder,
-  type CommandInteraction,
-} from "discord.js";
+import { InteractionContextType, SlashCommandBuilder, type CommandInteraction } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown, type ShutdownResult } from "../recording.ts";
-import { requestStop } from "../pending-recovery.ts";
-import { announce, formatDuration, privately } from "./replies.ts";
+import { requestStop, tryRecoveryNow, type TriedRecovery } from "../pending-recovery.ts";
+import {
+  announce,
+  answerIfPossible,
+  deferPrivately,
+  formatDuration,
+  privately,
+} from "./replies.ts";
+import { noteStopAsked } from "../stop-mark.ts";
 import {
   outcomeTold,
   readStopNote,
@@ -27,6 +29,22 @@ async function closedMessage(outcome: StopOutcome, sessionId: string): Promise<s
   return note
     ? `The previous recording has stopped. ${note}`
     : "The previous recording has stopped.";
+}
+
+// What /stop answers when recovery had the server's earlier recording in hand.
+async function tellRecovered(
+  interaction: CommandInteraction,
+  tried: TriedRecovery | null,
+): Promise<void> {
+  const [first, ...others] = tried?.closed ?? [];
+  if (tried && !tried.settled) await interaction.editReply(UNKNOWN_RECORDING_REPLY);
+  else if (!first) await interaction.editReply(NOTHING_RECORDING_REPLY);
+  // Several at once: no one of them stands for the others.
+  else
+    await announce(
+      interaction,
+      await closedMessage(others.length ? "unknown" : first.outcome, first.sessionId),
+    );
 }
 
 // A reply that can't be sent or edited (Discord is down, or the interaction's
@@ -56,20 +74,50 @@ export const stop = {
       return;
     }
 
-    const session = getActiveSession(interaction.guildId);
+    let session = getActiveSession(interaction.guildId);
+    // A session recovery still has to get to must not be resumed after this.
+    const recovering = !session && requestStop(interaction.guildId, interaction.user.id);
+    // Taken now: it may finish while the reply is being deferred. Calling it
+    // after that still says how the session ended.
+    const unfinished = getUnfinishedShutdown(interaction.guildId);
+    if (!session && !recovering && !unfinished) {
+      await interaction.reply(privately(NOTHING_RECORDING_REPLY));
+      return;
+    }
+    // Nor after another restart.
+    if (!session) noteStopAsked(interaction.guildId, interaction.user.id);
+
+    // Finalizing clips can take longer than Discord's 3-second window to reply.
+    // The deferred reply is private, so whatever is refused or fails stays
+    // private; what happened to the recording is told publicly. A /stop that
+    // can't be answered any more still stops: the notice then says that the
+    // recording ended.
+    const answerable = await deferPrivately(interaction);
+
+    // With a shutdown to retry as well, that is what the answer is about.
+    if (recovering && unfinished) {
+      void tryRecoveryNow(interaction.guildId);
+    } else if (recovering) {
+      const tried = await tryRecoveryNow(interaction.guildId);
+      // Resumed all the same: the person asking may not stop it, which they
+      // are told below.
+      session = getActiveSession(interaction.guildId);
+      if (!session && !getUnfinishedShutdown(interaction.guildId)) {
+        await tryReply("say how recovery went", () => tellRecovered(interaction, tried));
+        return;
+      }
+    }
+
     if (!session) {
       // An earlier stop left voice but could not close the session; retry it.
       // Recording has already stopped, so this only saves what was recorded.
-      const retry = getUnfinishedShutdown(interaction.guildId);
-      // A session recovery still has to get to must not be resumed after this.
-      const recovering = requestStop(interaction.guildId, interaction.user.id);
+      const retry = unfinished ?? getUnfinishedShutdown(interaction.guildId);
       if (!retry) {
-        await interaction.reply(
-          privately(recovering ? UNKNOWN_RECORDING_REPLY : NOTHING_RECORDING_REPLY),
+        await tryReply("say nothing is recording", () =>
+          interaction.editReply(NOTHING_RECORDING_REPLY),
         );
         return;
       }
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const retrying = retry(true);
       // Handled below; the reply in between must not leave it unhandled.
       retrying.catch(() => undefined);
@@ -91,20 +139,18 @@ export const stop = {
           await announce(interaction, await closedMessage(result.outcome, result.sessionId));
         } else {
           await interaction.editReply(
-            result.outcome === "unlisted" ? UNKNOWN_RECORDING_REPLY : NOTHING_RECORDING_REPLY,
+            recovering || result.outcome === "unlisted"
+              ? UNKNOWN_RECORDING_REPLY
+              : NOTHING_RECORDING_REPLY,
           );
         }
       });
       return;
     }
 
-    // Finalizing clips can take longer than Discord's 3-second window to reply.
-    // The deferred reply is private so a failure stays private; a successful
-    // stop is announced publicly.
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const control = await checkRecordingControl(interaction.user.id, session.campaignId, "stop");
     if (!control.allowed) {
-      await interaction.editReply(control.reply);
+      await answerIfPossible(answerable, () => interaction.editReply(control.reply));
       return;
     }
     const duration = formatDuration(Date.now() - session.startedAt.getTime());
@@ -114,6 +160,13 @@ export const stop = {
     const ending = session.end();
     // Handled below; the message in between must not leave it unhandled.
     ending.catch(() => undefined);
+    if (!answerable) {
+      // The notice says how it went.
+      await ending.catch((error: unknown) =>
+        console.error(`[stop] could not end session in ${interaction.guildId}:`, error),
+      );
+      return;
+    }
     await Promise.race([session.leftVoice, ending.catch(() => undefined)]);
 
     // Saving can take minutes when storage is slow. The table hears at once

@@ -1,28 +1,60 @@
 import { EventEmitter } from "node:events";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getVoiceConnection,
-  joinVoiceChannel,
   VoiceConnectionDisconnectReason,
   VoiceConnectionStatus,
   type DiscordGatewayAdapterCreator,
 } from "@discordjs/voice";
 import {
+  DENIED_REASON,
+  joinRecordingVoiceChannel,
+  REMOVED_REASON,
   superviseVoiceConnection,
   VOICE_LOST_WARNING,
-  VOICE_REJOINED_MESSAGE,
+  voiceRejoinedMessage,
   voiceLostNotice,
   type RecordingVoiceConnection,
+  type VoiceConnectionSupervisor,
 } from "./voice-connection.ts";
 
+import type { Company } from "./session-company.ts";
+
+const VOICE_REJOINED_MESSAGE = voiceRejoinedMessage(false);
 const guildId = "guild-1";
 const timings = {
   reconnectGraceMs: 20,
   readyTimeoutMs: 20,
-  maxRejoinAttempts: 3,
   rejoinBackoffMs: 1,
   maxRejoinBackoffMs: 2,
+  maxFirstWaitMs: 1,
+  gatewayPollMs: 1,
+  stillOpenTimeoutMs: 20,
 };
+const HOUR = 60 * 60_000;
+const TOO_LONG = "Libby lost the connection to the voice channel for more than 6 hours";
+const STRANGERS =
+  "Libby lost the connection to the voice channel. Nobody from this session was there when Libby got back";
+
+function supervise(
+  connection: RecordingVoiceConnection,
+  options: Partial<VoiceConnectionSupervisor> = {},
+) {
+  const handlers = {
+    notify: vi.fn(),
+    onLost: vi.fn(),
+    onClosed: vi.fn(),
+    gatewayUp: () => true,
+    rejoinable: () => ({ channelId: "channel-1" }),
+    stillOpen: async () => true,
+    company: (): Company => "known",
+    onUnconfirmed: vi.fn(),
+    onResumed: vi.fn(),
+    timings,
+    ...options,
+  };
+  return { ...handlers, ...superviseVoiceConnection(connection, "test", handlers) };
+}
 
 function fakeNetworking() {
   return Object.assign(new EventEmitter(), { state: { code: 0 }, destroy: () => {} });
@@ -51,7 +83,8 @@ function disconnect(connection: RecordingVoiceConnection, closeCode = 4014) {
 function connect({
   adapterUp = (): boolean => true,
   readyOnJoin = (): boolean => false,
-}: { adapterUp?: () => boolean; readyOnJoin?: () => boolean } = {}) {
+  onJoin = () => {},
+}: { adapterUp?: () => boolean; readyOnJoin?: () => boolean; onJoin?: () => void } = {}) {
   const joins: (string | null)[] = [];
   let connection: RecordingVoiceConnection | undefined;
   let gateway: Parameters<DiscordGatewayAdapterCreator>[0] | undefined;
@@ -62,18 +95,25 @@ function connect({
         if (!adapterUp()) return false;
         const channelId = payload.d.channel_id as string | null;
         joins.push(channelId);
-        if (channelId && readyOnJoin()) setTimeout(() => connection && becomeReady(connection), 1);
+        if (connection && channelId) onJoin();
+        // The first join is answered by connect() itself.
+        if (connection && channelId && readyOnJoin())
+          setTimeout(() => connection && becomeReady(connection), 1);
         return true;
       },
       destroy: () => {},
     };
   };
-  connection = joinVoiceChannel({ channelId: "channel-1", guildId, adapterCreator });
-  becomeReady(connection);
-  joins.length = 0;
   // The bot's own voice state, as Discord sends it on a move or a kick.
   const voiceState = (channelId: string | null) =>
     gateway!.onVoiceStateUpdate({ guild_id: guildId, channel_id: channelId } as any);
+  connection = joinRecordingVoiceChannel(
+    { channelId: "channel-1", guildId, adapterCreator, selfDeaf: false },
+    "session-1",
+  );
+  voiceState("channel-1");
+  becomeReady(connection);
+  joins.length = 0;
   return { connection, joins, voiceState };
 }
 
@@ -101,7 +141,7 @@ describe("superviseVoiceConnection", () => {
     const { connection, joins } = connect();
     const notify = vi.fn();
     const onLost = vi.fn();
-    superviseVoiceConnection(connection, "test", { notify, onLost, timings });
+    supervise(connection, { notify, onLost });
 
     disconnect(connection);
     // A channel move: Discord sends the new voice server, the library reconnects.
@@ -120,7 +160,7 @@ describe("superviseVoiceConnection", () => {
     const { connection, joins } = connect({ readyOnJoin: () => true });
     const notify = vi.fn();
     const onLost = vi.fn();
-    superviseVoiceConnection(connection, "test", { notify, onLost, timings });
+    supervise(connection, { notify, onLost });
 
     disconnect(connection);
     await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
@@ -131,7 +171,7 @@ describe("superviseVoiceConnection", () => {
     expect(onLost).not.toHaveBeenCalled();
   });
 
-  it("keeps rejoining while the gateway adapter is unavailable", async () => {
+  it("keeps rejoining while the gateway refuses to send", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "log").mockImplementation(() => {});
     // The first join payload is the initial join; the first rejoin fails.
@@ -141,7 +181,7 @@ describe("superviseVoiceConnection", () => {
       readyOnJoin: () => true,
     });
     const onLost = vi.fn();
-    superviseVoiceConnection(connection, "test", { notify: vi.fn(), onLost, timings });
+    supervise(connection, { notify: vi.fn(), onLost });
 
     disconnect(connection);
     await vi.waitFor(() => expect(connection.state.status).toBe(VoiceConnectionStatus.Ready));
@@ -149,26 +189,547 @@ describe("superviseVoiceConnection", () => {
     expect(onLost).not.toHaveBeenCalled();
   });
 
-  it("reports the connection lost once rejoining keeps failing", async () => {
+  it("keeps rejoining however often it fails, and warns once", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    let answering = false;
+    const { connection, joins } = connect({ readyOnJoin: () => answering });
+    const { notify, onLost } = supervise(connection, {
+      timings: { ...timings, readyTimeoutMs: 1 },
+    });
+
+    disconnect(connection);
+    await vi.waitFor(() => expect(joins.length).toBeGreaterThan(20));
+    expect(onLost).not.toHaveBeenCalled();
+    expect(vi.mocked(notify).mock.calls).toEqual([[VOICE_LOST_WARNING]]);
+
+    answering = true;
+    await vi.waitFor(() =>
+      expect(vi.mocked(notify).mock.calls).toEqual([
+        [VOICE_LOST_WARNING],
+        [VOICE_REJOINED_MESSAGE],
+      ]),
+    );
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+  });
+
+  it("waits out a gateway outage of hours, then rejoins at once", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      let up = true;
+      const { connection, joins } = connect({ adapterUp: () => up, readyOnJoin: () => true });
+      const stillOpen = vi.fn(async () => true);
+      const { onLost, onClosed } = supervise(connection, {
+        gatewayUp: () => up,
+        stillOpen,
+        timings: undefined,
+      });
+
+      up = false;
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60_000);
+      expect(joins).toEqual([]);
+      expect(stillOpen).not.toHaveBeenCalled();
+      expect(onLost).not.toHaveBeenCalled();
+
+      up = true;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(joins).toEqual(["channel-1"]);
+      expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+      expect(onLost).not.toHaveBeenCalled();
+      expect(onClosed).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("warns again after an outage that kept the first warning from being posted", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const { connection, joins } = connect();
-    const notify = vi.fn();
-    const onLost = vi.fn();
-    superviseVoiceConnection(connection, "test", { notify, onLost, timings });
+    let up = true;
+    const { connection } = connect({ adapterUp: () => up });
+    up = false;
+    const notify = vi.fn(async () => {
+      if (!up) throw new Error("network down");
+    });
+    supervise(connection, { notify, gatewayUp: () => up });
 
     disconnect(connection);
-    await vi.waitFor(() => expect(onLost).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    await sleep(20);
+    expect(notify).toHaveBeenCalledTimes(1);
+    up = true;
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+    expect(notify).toHaveBeenLastCalledWith(VOICE_LOST_WARNING);
+  });
 
-    expect(joins).toEqual(["channel-1", "channel-1", "channel-1"]);
-    expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING);
-    expect(onLost).toHaveBeenCalledWith(
-      "Libby lost the connection to the voice channel and couldn't rejoin after 3 attempts",
+  it("takes back a warning that lands after it said it is back", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { connection } = connect({ readyOnJoin: () => true });
+    const events: string[] = [];
+    const notify = async (message: string) => {
+      if (message !== VOICE_LOST_WARNING) return void events.push("back");
+      await sleep(100);
+      events.push("warned");
+      return async () => events.push("took back the warning");
+    };
+    supervise(connection, { notify });
+
+    disconnect(connection);
+    await vi.waitFor(() => expect(events).toHaveLength(3));
+    expect(events).toEqual(["back", "warned", "took back the warning"]);
+  });
+
+  describe("after a long outage", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => vi.useRealTimers());
+
+    // The gateway and voice drop together for `ms`; then the gateway is back.
+    async function outage(ms: number, options: Partial<VoiceConnectionSupervisor> = {}) {
+      let up = true;
+      const { connection, joins } = connect({ adapterUp: () => up, readyOnJoin: () => true });
+      const voice = supervise(connection, {
+        gatewayUp: () => up,
+        timings: undefined,
+        ...options,
+      });
+      up = false;
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(ms);
+      up = true;
+      await vi.advanceTimersByTimeAsync(3_000);
+      return { ...voice, connection, joins };
+    }
+
+    it("records again when someone from the session is there, and says so as it is back", async () => {
+      const { notify, onUnconfirmed, onResumed, onLost, mayRecord, joins } = await outage(HOUR);
+      expect(onUnconfirmed).toHaveBeenCalledTimes(1);
+      expect(joins).toEqual(["channel-1"]);
+      expect(mayRecord()).toBe(true);
+      expect(onResumed).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(notify).mock.lastCall).toEqual([VOICE_REJOINED_MESSAGE]);
+      expect(onLost).not.toHaveBeenCalled();
+    });
+
+    it("ends without joining when only other people are there", async () => {
+      const { onLost, onResumed, mayRecord, joins } = await outage(HOUR, {
+        company: () => "strangers",
+      });
+      expect(joins).toEqual([]);
+      expect(mayRecord()).toBe(false);
+      expect(onResumed).not.toHaveBeenCalled();
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
+    });
+
+    it("does not ask who is there after a short drop", async () => {
+      const company = vi.fn((): Company => "strangers");
+      const { onUnconfirmed, onLost, joins } = await outage(60_000, { company });
+      expect(onUnconfirmed).not.toHaveBeenCalled();
+      expect(joins).toEqual(["channel-1"]);
+      expect(company).not.toHaveBeenCalled();
+      expect(onLost).not.toHaveBeenCalled();
+    });
+
+    it("asks after a drop of seconds too when Discord started a new gateway session", async () => {
+      let up = true;
+      const { connection, joins } = connect({ adapterUp: () => up, readyOnJoin: () => true });
+      const { onLost, voiceReplaced } = supervise(connection, {
+        gatewayUp: () => up,
+        company: () => "strangers",
+        timings: undefined,
+      });
+      up = false;
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(3_000);
+      voiceReplaced(null);
+      up = true;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(joins).toEqual([]);
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
+    });
+
+    it("needs nobody when the new gateway session still lists the bot, until voice drops too", async () => {
+      const company = vi.fn((): Company => "known");
+      const { connection, joins } = connect({ readyOnJoin: () => true });
+      const { onLost, voiceReplaced, notify, mayRecord } = supervise(connection, {
+        company,
+        timings: undefined,
+      });
+      voiceReplaced("channel-1");
+      expect(mayRecord()).toBe(true);
+      expect(company).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+      // The voice connection notices the same drop a little later.
+      await vi.advanceTimersByTimeAsync(30_000);
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(joins).toEqual(["channel-1"]);
+      expect(company).toHaveBeenCalled();
+      expect(onLost).not.toHaveBeenCalled();
+      // A /stop may still have been missed.
+      expect(notify).toHaveBeenLastCalledWith(voiceRejoinedMessage(true));
+    });
+
+    it.each([
+      ["another channel", "channel-2", () => {}],
+      [
+        "the same channel after voice dropped and came back",
+        "channel-1",
+        (connection: RecordingVoiceConnection) => {
+          setState(connection, { status: VoiceConnectionStatus.Signalling });
+          becomeReady(connection);
+        },
+      ],
+      [
+        "the same channel after a voice drop of seconds",
+        "channel-1",
+        (connection: RecordingVoiceConnection) => disconnect(connection),
+      ],
+    ])("ends with only other people there when listed in %s", async (_case, listed, before) => {
+      const { connection, joins } = connect({ readyOnJoin: () => true });
+      const { onUnconfirmed, onLost, voiceReplaced, mayRecord } = supervise(connection, {
+        company: () => "strangers",
+        rejoinable: () => ({ channelId: listed }),
+        timings: undefined,
+      });
+      before(connection);
+      voiceReplaced(listed);
+      expect(onUnconfirmed).toHaveBeenCalledTimes(1);
+      expect(mayRecord()).toBe(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
+      expect(joins).toEqual([]);
+    });
+
+    it("checks once the gateway is up when it was down as voice came back", async () => {
+      let up = false;
+      const { connection } = connect({ adapterUp: () => up });
+      const { onLost, voiceReplaced } = supervise(connection, {
+        company: () => "strangers",
+        gatewayUp: () => up,
+        timings: undefined,
+      });
+      setState(connection, { status: VoiceConnectionStatus.Signalling });
+      becomeReady(connection);
+      voiceReplaced("channel-1");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(onLost).not.toHaveBeenCalled();
+      up = true;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
+    });
+
+    it("still posts its return after another drop came before Discord took the message", async () => {
+      // The waits are partly random; this one must outlast the first message.
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      let discordUp = true;
+      const posted: string[] = [];
+      const { connection } = connect({ readyOnJoin: () => true });
+      const { voiceReplaced } = supervise(connection, {
+        notify: (message) => {
+          if (!discordUp) throw new Error("Discord is down");
+          posted.push(message);
+        },
+        timings: undefined,
+      });
+      voiceReplaced(null);
+      await vi.advanceTimersByTimeAsync(100);
+      discordUp = false;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+      expect(posted).toEqual([VOICE_LOST_WARNING]);
+      // Past the time a new gateway session matters, a drop mended in seconds,
+      // during which the retry comes and goes.
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+      setState(connection, { status: VoiceConnectionStatus.Signalling });
+      await vi.advanceTimersByTimeAsync(0);
+      vi.setSystemTime(Date.now() + 60_000);
+      await vi.advanceTimersByTimeAsync(10_000);
+      discordUp = true;
+      becomeReady(connection);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(posted).toEqual([VOICE_LOST_WARNING, voiceRejoinedMessage(true)]);
+    });
+
+    it.each([
+      ["refuses every connection", false],
+      ["closes every connection right after it is up", true],
+    ])("doesn't flood the gateway when the voice server %s", async (_case, readyFirst) => {
+      const close = () =>
+        (connection as unknown as { onNetworkingClose(code: number): void }).onNetworkingClose(
+          1006,
+        );
+      const { connection, joins } = connect({
+        // What Discord and the library do after each request to join.
+        onJoin: () => {
+          setTimeout(() => {
+            setState(connection, { status: VoiceConnectionStatus.Connecting });
+            if (readyFirst) becomeReady(connection);
+            setTimeout(close, 20);
+          }, 20);
+        },
+      });
+      supervise(connection, { timings: undefined });
+      close();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(joins.length).toBeGreaterThan(3);
+      expect(joins.length).toBeLessThan(12);
+      const inAMinute = joins.length;
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      // About one every 30 seconds by then, and the library's own.
+      expect(joins.length - inAMinute).toBeLessThan(25);
+    });
+
+    it("stops recording at once, and rejoins, when Discord no longer has it in voice", async () => {
+      const { connection, joins } = connect({ readyOnJoin: () => true });
+      const { onLost, voiceReplaced, notify, mayRecord } = supervise(connection, {
+        timings: undefined,
+      });
+      voiceReplaced(null);
+      expect(mayRecord()).toBe(false);
+      expect(connection.state.status).toBe(VoiceConnectionStatus.Disconnected);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(joins).toEqual(["channel-1"]);
+      expect(mayRecord()).toBe(true);
+      expect(onLost).not.toHaveBeenCalled();
+      expect(notify).toHaveBeenLastCalledWith(voiceRejoinedMessage(true));
+    });
+
+    it("says nothing about recording again for a session closed on its way back", async () => {
+      let open = true;
+      const { connection } = connect({ readyOnJoin: () => ((open = false), true) });
+      const { onClosed, notify } = supervise(connection, {
+        stillOpen: async () => open,
+        timings: undefined,
+      });
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(onClosed).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(notify).mock.calls).toEqual([[VOICE_LOST_WARNING]]);
+    });
+
+    it.each([
+      ["known", "joins", ["channel-1"], 0],
+      ["strangers", "ends", [], 1],
+    ] as const)(
+      "waits outside an empty channel, and %s first %s",
+      async (first, _what, joined, ended) => {
+        let who: Company = "empty";
+        const { onLost, joins, notify } = await outage(HOUR, { company: () => who });
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(joins).toEqual([]);
+        expect(onLost).not.toHaveBeenCalled();
+        expect(notify).not.toHaveBeenCalledWith(VOICE_REJOINED_MESSAGE);
+
+        who = first;
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(joins).toEqual(joined);
+        expect(onLost).toHaveBeenCalledTimes(ended);
+      },
     );
-    // Supervision has stopped: a later disconnect does nothing.
+
+    it("checks again when the library reconnected by itself, before anyone is recorded", async () => {
+      let who: Company = "strangers";
+      const { connection } = connect();
+      const { onLost, mayRecord } = supervise(connection, {
+        company: () => who,
+        timings: undefined,
+      });
+      setState(connection, { status: VoiceConnectionStatus.Signalling });
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      becomeReady(connection);
+      // Synchronously, so not even a packet in the same tick is recorded.
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
+      expect(mayRecord()).toBe(false);
+      who = "known";
+      expect(mayRecord()).toBe(false);
+    });
+
+    it("records nobody while the library's own reconnect has it in an empty channel", async () => {
+      let who: Company = "empty";
+      const { connection } = connect();
+      const { onLost, onResumed, notify, mayRecord } = supervise(connection, {
+        company: () => who,
+        timings: undefined,
+      });
+      setState(connection, { status: VoiceConnectionStatus.Signalling });
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      becomeReady(connection);
+      expect(mayRecord()).toBe(false);
+      expect(onLost).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+
+      who = "known";
+      expect(mayRecord()).toBe(true);
+      expect(onResumed).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(VOICE_REJOINED_MESSAGE);
+    });
+
+    it("rejoins just under 6 hours, and ends at 6 hours even with the gateway still down", async () => {
+      const under = await outage(6 * HOUR - 10_000);
+      expect(under.joins).toEqual(["channel-1"]);
+      expect(under.onLost).not.toHaveBeenCalled();
+      under.stop();
+      under.connection.destroy();
+
+      let up = true;
+      const { connection, joins } = connect({ adapterUp: () => up, readyOnJoin: () => true });
+      const { onLost } = supervise(connection, { gatewayUp: () => up, timings: undefined });
+      up = false;
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(6 * HOUR - 1_000);
+      expect(onLost).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(TOO_LONG);
+      up = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(joins).toEqual([]);
+    });
+
+    it("ends rather than record when a rejoin lands past 6 hours", async () => {
+      const { connection } = connect();
+      const { onLost, mayRecord } = supervise(connection, { timings: undefined });
+      disconnect(connection);
+      vi.setSystemTime(Date.now() + 6 * HOUR);
+      becomeReady(connection);
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(TOO_LONG);
+      expect(mayRecord()).toBe(false);
+    });
+
+    it("keeps recording and tries again when its return can't be posted", async () => {
+      let postable = false;
+      const notify = vi.fn(async () => {
+        if (!postable) throw new Error("no permission");
+      });
+      const { mayRecord } = await outage(HOUR, { notify });
+      expect(mayRecord()).toBe(true);
+      expect(notify).toHaveBeenLastCalledWith(VOICE_REJOINED_MESSAGE);
+      postable = true;
+      notify.mockClear();
+      await vi.advanceTimersByTimeAsync(HOUR);
+      expect(notify).toHaveBeenCalledExactlyOnceWith(VOICE_REJOINED_MESSAGE);
+    });
+  });
+
+  it("does not rejoin for a session closed while it was away", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { connection, joins } = connect({ readyOnJoin: () => true });
+    const { onClosed, onLost } = supervise(connection, { stillOpen: async () => false });
+
     disconnect(connection);
-    await sleep(100);
+    await vi.waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1));
+    await sleep(50);
+    expect(joins).toEqual([]);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(onLost).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["fails", () => Promise.reject(new Error("database down"))],
+    ["hangs", () => new Promise<boolean>(() => {})],
+  ])("rejoins when checking the session %s", async (_how, stillOpen) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { connection, joins } = connect({ readyOnJoin: () => true });
+    supervise(connection, { stillOpen });
+
+    disconnect(connection);
+    await vi.waitFor(() => expect(connection.state.status).toBe(VoiceConnectionStatus.Ready));
+    expect(joins).toEqual(["channel-1"]);
+  });
+
+  it("rejoins the channel it was moved to", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { connection, joins } = connect({ readyOnJoin: () => true });
+    supervise(connection, { rejoinable: () => ({ channelId: "channel-2" }) });
+
+    disconnect(connection);
+    await vi.waitFor(() => expect(joins).toEqual(["channel-2"]));
+  });
+
+  it("ends when it may no longer join", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { connection, joins } = connect({ readyOnJoin: () => true });
+    const { onLost } = supervise(connection, { rejoinable: () => ({ lost: DENIED_REASON }) });
+
+    disconnect(connection);
+    await vi.waitFor(() => expect(onLost).toHaveBeenCalledExactlyOnceWith(DENIED_REASON));
+    expect(joins).toEqual([]);
+  });
+
+  it("ends when someone removes the bot while it is rejoining, even if that rejoin then lands", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { connection, joins, voiceState } = connect();
+    const { onLost, notify } = supervise(connection, {
+      timings: { ...timings, readyTimeoutMs: 500 },
+    });
+
+    disconnect(connection);
+    await vi.waitFor(() => expect(joins).toHaveLength(1));
+    // The removal is heard first, then the join that was already on its way.
+    voiceState(null);
+    voiceState("channel-1");
+    becomeReady(connection);
+    await sleep(50);
+
     expect(onLost).toHaveBeenCalledTimes(1);
+    expect(onLost).toHaveBeenCalledWith("Libby was disconnected from the voice channel");
+    expect(joins).toHaveLength(1);
+    expect(notify).not.toHaveBeenCalledWith(VOICE_REJOINED_MESSAGE);
+  });
+
+  it("ends when it was removed while the gateway was down", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let up = false;
+    const { connection, joins, voiceState } = connect({ readyOnJoin: () => true });
+    const { onLost } = supervise(connection, { gatewayUp: () => up });
+
+    disconnect(connection);
+    await sleep(60);
+    expect(onLost).not.toHaveBeenCalled();
+    // Discord replays the removal before the gateway counts as up.
+    voiceState(null);
+    up = true;
+    await sleep(50);
+    expect(onLost).toHaveBeenCalledTimes(1);
+    expect(joins).toEqual([]);
+  });
+
+  it("does not take the leave of an earlier recording for a removal", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let gateway: Parameters<DiscordGatewayAdapterCreator>[0] | undefined;
+    const connection = joinRecordingVoiceChannel(
+      {
+        channelId: "channel-1",
+        guildId,
+        adapterCreator: (methods) => {
+          gateway = methods;
+          return { sendPayload: () => true, destroy: () => {} };
+        },
+      },
+      "session-2",
+    );
+    const { onLost, stop } = supervise(connection);
+    gateway!.onVoiceStateUpdate({ guild_id: guildId, channel_id: null } as any);
+    await sleep(80);
+    expect(onLost).not.toHaveBeenCalled();
+    stop();
   });
 
   it("does not rejoin a channel someone disconnected it from", async () => {
@@ -176,7 +737,7 @@ describe("superviseVoiceConnection", () => {
     const { connection, joins, voiceState } = connect({ readyOnJoin: () => true });
     const notify = vi.fn();
     const onLost = vi.fn();
-    superviseVoiceConnection(connection, "test", { notify, onLost, timings });
+    supervise(connection, { notify, onLost });
 
     voiceState(null);
     disconnect(connection);
@@ -192,7 +753,7 @@ describe("superviseVoiceConnection", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     let answering = false;
     const { connection, joins } = connect({ readyOnJoin: () => answering });
-    superviseVoiceConnection(connection, "test", { notify: vi.fn(), onLost: vi.fn(), timings });
+    supervise(connection, { notify: vi.fn(), onLost: vi.fn() });
     answering = true;
 
     // A resumable networking close: the library re-signals, but no voice
@@ -206,7 +767,7 @@ describe("superviseVoiceConnection", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { connection } = connect();
     const onLost = vi.fn();
-    superviseVoiceConnection(connection, "test", { notify: vi.fn(), onLost, timings });
+    supervise(connection, { notify: vi.fn(), onLost });
 
     connection.destroy();
     expect(onLost).toHaveBeenCalledTimes(1);
@@ -216,7 +777,7 @@ describe("superviseVoiceConnection", () => {
   it("stays quiet once stopped", async () => {
     const { connection } = connect();
     const onLost = vi.fn();
-    const stop = superviseVoiceConnection(connection, "test", { notify: vi.fn(), onLost, timings });
+    const { stop } = supervise(connection, { notify: vi.fn(), onLost });
 
     stop();
     disconnect(connection);
@@ -230,7 +791,7 @@ describe("superviseVoiceConnection", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     const { connection, joins } = connect({ readyOnJoin: () => true });
     disconnect(connection);
-    superviseVoiceConnection(connection, "test", { notify: vi.fn(), onLost: vi.fn(), timings });
+    supervise(connection, { notify: vi.fn(), onLost: vi.fn() });
 
     await vi.waitFor(() => expect(connection.state.status).toBe(VoiceConnectionStatus.Ready));
     expect(joins).toEqual(["channel-1"]);
@@ -241,8 +802,8 @@ describe("superviseVoiceConnection", () => {
     const { connection } = connect();
     const first = vi.fn();
     const second = vi.fn();
-    superviseVoiceConnection(connection, "first", { notify: vi.fn(), onLost: first, timings });
-    superviseVoiceConnection(connection, "second", { notify: vi.fn(), onLost: second, timings });
+    supervise(connection, { notify: vi.fn(), onLost: first });
+    supervise(connection, { notify: vi.fn(), onLost: second });
 
     connection.destroy();
     expect(first).not.toHaveBeenCalled();
@@ -255,13 +816,27 @@ describe("voice status messages", () => {
     expect(VOICE_LOST_WARNING).toBe(
       "⚠️ Libby lost the connection to the voice channel and is trying to rejoin. Nothing is being recorded until Libby is back.",
     );
-    expect(VOICE_REJOINED_MESSAGE).toBe("Libby is back in the voice channel and recording again.");
+    expect(voiceRejoinedMessage(false)).toBe(
+      "Libby lost the connection to the voice channel, but is back and recording again. Nothing was recorded while Libby was away. To end the recording, use `/stop` or disconnect Libby from the channel.",
+    );
+    expect(voiceRejoinedMessage(true)).toBe(
+      "Libby lost the connection to the voice channel, but is back and recording again. Nothing was recorded while Libby was away. To end the recording, use `/stop` or disconnect Libby from the channel. If someone already did that while Libby was away, Libby didn't see it, so please do it again.",
+    );
     expect(voiceLostNotice("Libby lost the connection to the voice channel")).toBe(
-      "⚠️ Libby lost the connection to the voice channel, so the recording has ended. Libby will still process what was recorded. Use `/start` to record again.",
+      "⚠️ Libby lost the connection to the voice channel, so the recording has ended. Use `/start` to record again.",
+    );
+    expect(voiceLostNotice(TOO_LONG)).toBe(
+      "⚠️ Libby lost the connection to the voice channel for more than 6 hours, so the recording has ended. Use `/start` to record again.",
+    );
+    expect(voiceLostNotice(STRANGERS)).toBe(
+      "⚠️ Libby lost the connection to the voice channel. Nobody from this session was there when Libby got back, so the recording has ended. Use `/start` to record again.",
+    );
+    expect(voiceLostNotice(DENIED_REASON)).toBe(
+      "⚠️ Libby is no longer allowed to join the voice channel, so the recording has ended. To record again, give Libby permission to view and join the channel, then use `/start`.",
     );
     // Disconnecting Libby is a deliberate stop, so no nudge to start again.
-    expect(voiceLostNotice("Libby was disconnected from the voice channel")).toBe(
-      "⚠️ Libby was disconnected from the voice channel, so the recording has ended. Libby will still process what was recorded.",
+    expect(voiceLostNotice(REMOVED_REASON)).toBe(
+      "⚠️ Libby was disconnected from the voice channel, so the recording has ended.",
     );
   });
 });

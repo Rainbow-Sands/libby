@@ -53,9 +53,14 @@ export function namesBehindSql(): SQL<boolean> {
 }
 
 // Whether a finished session's transcript and recap are known to have the
-// names it has now, so there is nothing to write again.
+// names it has now, so there is nothing to write again. Not when its notes were
+// retired because everyone was left out (failProcessingRun): a voice brought
+// back then needs new ones.
 export function namesInUseSql(): SQL<boolean> {
   return sql<boolean>`("sessions"."status" = 'done' and coalesce(${published(
     sql`"published"."transcript_naming" = ${current} and "published"."recap_naming" = ${current}`,
-  )}, false))`;
+  )}, false) and exists (
+    select 1 from "session_artifacts" "notes" where "notes"."session_id" = "sessions"."id"
+      and "notes"."is_current" and "notes"."kind" = 'session_ledger'
+  ))`;
 }

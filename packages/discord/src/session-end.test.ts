@@ -52,10 +52,10 @@ describe("createSessionEnder", () => {
 
     expect(session.calls).toEqual([
       "stopListening",
-      "waitForRegistrations",
-      "beginShutdown",
       "finishActivations",
       "releaseVoice",
+      "waitForRegistrations",
+      "beginShutdown",
       "waitForUploads",
       "saveLeftoverClips",
       "finishShutdown",
@@ -110,6 +110,7 @@ describe("createSessionEnder", () => {
 
     // Voice and clips were already handled; only the remaining steps run.
     expect(session.calls).toEqual([
+      "waitForRegistrations",
       "beginShutdown",
       "waitForUploads",
       "saveLeftoverClips",
@@ -168,6 +169,14 @@ describe("createSessionEnder", () => {
     down = false;
     await ender.end();
     expect(db.status).toBe("transcribing");
+  });
+
+  it("has left voice before it waits for a clip, an upload or the database", () => {
+    const session = fakeSession();
+    session.steps.finishActivations = () => new Promise<never>(() => {});
+    session.steps.waitForRegistrations = () => new Promise<never>(() => {});
+    void createSessionEnder(session.steps, options).end();
+    expect(session.inVoice.value).toBe(false);
   });
 
   it("shares one attempt between concurrent callers", async () => {

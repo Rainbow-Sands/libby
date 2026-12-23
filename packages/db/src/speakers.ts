@@ -281,7 +281,9 @@ export async function getSessionSpeakers(sessionId: string): Promise<SessionSpea
     .from(sessionSpeakers)
     .where(eq(sessionSpeakers.sessionId, sessionId))
     .orderBy(asc(sessionSpeakers.position));
-  const sampleIds = rows.flatMap((row) => row.samples);
+  // Nothing a voice left out of the game said is shown. Its samples can still
+  // be played, so it can be recognised and brought back.
+  const sampleIds = rows.flatMap((row) => (row.ignored ? [] : row.samples));
   const texts =
     sampleIds.length === 0
       ? []

@@ -1,10 +1,27 @@
 import type {
+  KeptResults,
   ProcessingRunKind,
   SessionStatus,
   SessionWaitReason,
   WorldUpdateAfterRegeneration,
 } from "@rainbot/db";
 import { formatDate } from "./dates.ts";
+
+// What is safe of sessions the world couldn't take, as the end of a sentence
+// about them: only what every one of them has, so nothing for a session
+// without a recap or a transcript with lines (nobody spoke, or everyone who
+// did is left out in Who's who).
+export function safeNote(kept: readonly KeptResults[], subject: "This session's" | "Its"): string {
+  const recap = kept.length > 0 && kept.every(({ hasRecap }) => hasRecap);
+  const transcript = kept.length > 0 && kept.every(({ hasTranscript }) => hasTranscript);
+  if (kept.length > 1) {
+    if (!transcript) return "";
+    return recap ? " Their recaps and transcripts are safe." : " Their transcripts are safe.";
+  }
+  if (recap && transcript) return ` ${subject} recap and transcript are safe.`;
+  if (transcript) return ` ${subject} transcript is safe.`;
+  return recap ? ` ${subject} recap is safe.` : "";
+}
 
 // Status words people see. A failed session says plainly that Libby stopped:
 // nothing retries it on its own. "closing" is the bot finishing the last clips.
@@ -80,12 +97,14 @@ export const STALLED_SUMMARY = "Libby is looking into it";
 // failures page lists it stuck (no world job is left to pick it back up), so
 // like a stalled run it says Libby is aware of it and looking into it, and
 // never that she picks it back up. Only the world update stopped, so the
-// label names it and the note says the recap and transcript are safe, as
-// WORLD_UPDATE_FAILED_TEXT does. The session page's banner says
-// WORLD_STALLED_LABEL and WORLD_STALLED_NOTE (its World changes tab doesn't
+// label names it and the note says what of the session is safe, as
+// worldUpdateFailedText does. The session page's banner says
+// WORLD_STALLED_LABEL and worldStalledNote (its World changes tab doesn't
 // repeat it), and the campaign list WORLD_STALLED_SUMMARY under the title.
 export const WORLD_STALLED_LABEL = "World update stalled";
-export const WORLD_STALLED_NOTE = `Libby stopped partway through adding this session to the world. ${STALLED_NEXT} This session's recap and transcript are safe.`;
+export function worldStalledNote(kept: KeptResults): string {
+  return `Libby stopped partway through adding this session to the world. ${STALLED_NEXT}${safeNote([kept], "This session's")}`;
+}
 export const WORLD_STALLED_SUMMARY =
   "Libby stopped adding this to the world and is looking into it";
 
@@ -99,7 +118,7 @@ export interface SessionState {
   // recording session whose clips wait on transcription, or a finished session
   // whose world update waits. Null when there is none or the note says it.
   holdNotice: string | null;
-  // A finished session whose world update stalled (WORLD_STALLED_NOTE), shown
+  // A finished session whose world update stalled (worldStalledNote), shown
   // in place of its hold. Null otherwise.
   worldStallNotice: string | null;
 }
@@ -120,6 +139,9 @@ export function sessionState(input: {
   step?: SessionStep | null;
   stalled?: boolean;
   worldStalled?: boolean;
+  // What worldStallNotice may call safe; the campaign list, which shows its
+  // own summary instead, leaves it out.
+  kept?: KeptResults;
 }): SessionState {
   const { status, waitingFor } = input;
   if (status === "failed") {
@@ -158,7 +180,8 @@ export function sessionState(input: {
   }
   if (step) return state("processing", step, null);
   if (status === "done" && input.worldStalled) {
-    return { ...state("done", status, null), worldStallNotice: WORLD_STALLED_NOTE };
+    const kept = input.kept ?? { hasRecap: false, hasTranscript: false };
+    return { ...state("done", status, null), worldStallNotice: worldStalledNote(kept) };
   }
   const hold = waitingFor ? sessionWaitNotice(waitingFor, status) : null;
   if (status === "recording" && waitingFor === "billing") {
@@ -333,9 +356,48 @@ export function sessionProgressNote(status: SessionStatus): string {
 // failed session (FAILURE_NEXT), it says Libby is aware of it and looking into
 // it, which /admin/failures backs: it lists the failed update for site
 // admins, with Run again. It promises no time and says the recap and
-// transcript are safe, since a world update never touches them.
-export const WORLD_UPDATE_FAILED_TEXT =
-  "Libby couldn't add this session to the world. Libby is aware of this and looking into it. This session's recap and transcript are safe.";
+// transcript are safe when the session has them (safeNote), since a world
+// update never touches them.
+export function worldUpdateFailedText(kept: KeptResults): string {
+  return `Libby couldn't add this session to the world. Libby is aware of this and looking into it.${safeNote([kept], "This session's")}`;
+}
+
+// The same once a later session is in the world: Libby adds sessions in order,
+// so there is nothing left for her to look into.
+export function worldTooLateText(kept: KeptResults): string {
+  return `Libby couldn't add this session to the world, and a later session has been added since, so she can't add it any more.${safeNote([kept], "This session's")}`;
+}
+
+// The tab for a session the world skipped for having no notes, which got them
+// (a voice was brought back) only after a later session was in the world.
+export function worldSkippedTooLateText(kept: KeptResults): string {
+  return `Libby had no notes for this session when a later one was added to the world, so she can't add it any more.${safeNote([kept], "This session's")}`;
+}
+
+// The tab for a session without notes: nobody spoke, or everyone who did is
+// left out in Who's who.
+export const WORLD_NO_NOTES_TEXT = "This session had no notes for Libby to update the world from.";
+
+// The tab for a session Libby finished only after a later one was in the world,
+// such as one that failed and was run again.
+export function worldFinishedTooLateText(kept: KeptResults): string {
+  return `A later session was added to the world before Libby finished this one, so she can't add it any more.${safeNote([kept], "This session's")}`;
+}
+
+const LATER_SESSION_IN_WORLD =
+  "A later session is already in the world, and Libby adds sessions in order, so she can't add this one any more.";
+
+// The tab for a session the world went past that has no notes, such as a
+// failed one being run again.
+export function worldPassedText(kept: KeptResults): string {
+  return `${LATER_SESSION_IN_WORLD}${safeNote([kept], "This session's")}`;
+}
+
+// Told to an admin who runs a world update again, and by its entry on the
+// failures page, once a later session is in the world.
+export function worldPassedMessage(kept: KeptResults): string {
+  return `A later session has been added to the world since, and Libby adds sessions in order, so she can't add this one any more.${safeNote([kept], "Its")}`;
+}
 
 // What the delete dialog says goes: `unrecapped` is the deletion plan's, set
 // for a session waiting for billing with no recap, and says whether Libby has
@@ -530,7 +592,7 @@ export function regenerationBanner(
 // session is. A regeneration keeps the session done but holds the world
 // chain. When it publishes a new ledger, completeProcessingRun puts a failed
 // update back in the chain itself while no later session is in the world
-// (requeueFailedWorldUpdate), so the message says so where that is sure:
+// (requeueWorldUpdate), so the message says so where that is sure:
 // `after` is getWorldUpdateAfterRegeneration. A re-transcription that hears
 // no speech writes no ledger, and nobody can know that in advance.
 export function worldRetryBlockedMessage(
@@ -539,7 +601,7 @@ export function worldRetryBlockedMessage(
 ): string {
   if (session.regeneration) {
     if (after === "later-sessions") {
-      return "A later session is already in the world, so adding this one needs a full world rebuild.";
+      return LATER_SESSION_IN_WORLD;
     }
     if (after === "available") {
       return session.regeneration.kind === "retranscription"
@@ -557,15 +619,17 @@ export function worldRetryBlockedMessage(
 // The World changes tab's note for a failed world update, for everyone in
 // the campaign. Only a recap rewrite is sure to write a new ledger, so only
 // then, and only while no later session is in the world, does Libby promise
-// to try again (see worldRetryBlockedMessage).
+// to try again (see worldRetryBlockedMessage). Once one is, the page shows
+// worldTooLateText instead.
 export function failedWorldNote(
   regeneration: { kind: ProcessingRunKind } | null,
   after: WorldUpdateAfterRegeneration | null,
+  kept: KeptResults,
 ): string {
   if (regeneration?.kind === "inference" && after === "available") {
     return "Libby couldn't add this session to the world. Libby will try again once it finishes rewriting the recap.";
   }
-  return WORLD_UPDATE_FAILED_TEXT;
+  return worldUpdateFailedText(kept);
 }
 
 // sessionWaitNotice as one short line for lists such as the campaign page's

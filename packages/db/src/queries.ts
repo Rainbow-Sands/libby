@@ -24,6 +24,7 @@ import {
   worldUpdates,
 } from "./schema.ts";
 import type { SessionRecap } from "./session-notes.ts";
+import { nothingToRecapSql, transcriptHasLinesSql } from "./silent-transcript.ts";
 import { recapNamesBehindSql } from "./speaker-naming.ts";
 import { stallSql, withStalls } from "./stuck-run-check.ts";
 import { withWorldStalls, worldStallColumns } from "./world-stall-check.ts";
@@ -359,6 +360,11 @@ export interface SessionDetail {
   // unless it's a room recording). While no regeneration runs, that means
   // Libby couldn't finish rewriting it.
   recapNamesBehind: boolean;
+  // Its transcript has no lines, so Libby can't write its recap again
+  // (startInferenceRegeneration).
+  nothingToRecap: boolean;
+  // Its current transcript has lines, so a page may call it safe.
+  transcriptHasLines: boolean;
 }
 
 // A regeneration, re-transcription or failed-clip retry of a finished
@@ -501,6 +507,8 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
         recapNamesBehind: recapNamesBehindSql(),
+        nothingToRecap: nothingToRecapSql(),
+        transcriptHasLines: transcriptHasLinesSql(),
         ...stallColumns(),
         ...worldStallColumns(),
         ...regenerationColumns,

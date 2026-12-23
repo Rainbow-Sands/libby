@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -14,6 +15,7 @@ import {
   registerLateSegments,
   type LateRegistration,
   registerRecordingSegment,
+  removeRecordedSegments,
   retryWorldUpdate,
   startFailedTranscriptionRetry,
   startInferenceRegeneration,
@@ -23,7 +25,7 @@ import {
   type SegmentReadyResult,
 } from "@rainbot/db";
 import { audioObjectKey, getAudioStorage } from "@rainbot/storage";
-import { truncateClip } from "./clip-audio.ts";
+import { truncateClip } from "./clip-cut.ts";
 import type { SegmentRef } from "./types.ts";
 
 export function audioMimeType(filename: string): string {
@@ -60,9 +62,20 @@ export interface ClipRetryOptions {
   alreadyFailed?: boolean;
 }
 
+const WAIT_CHECK_MS = 1_000;
+
+// Waits, but no longer than about a second once `worthwhile` says no.
+async function waitWhile(worthwhile: () => boolean, ms: number): Promise<void> {
+  for (let left = ms; left > 0 && worthwhile(); left -= WAIT_CHECK_MS) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(left, WAIT_CHECK_MS)));
+  }
+}
+
 async function withRetry<T>(
   operation: () => Promise<T>,
   retryDelaysMs: readonly number[],
+  // Checked before each new attempt.
+  worthwhile: () => boolean = () => true,
 ): Promise<T> {
   const startedAt = Date.now();
   for (let attempt = 0; ; attempt++) {
@@ -71,7 +84,8 @@ async function withRetry<T>(
     } catch (error) {
       const delay = retryDelaysMs[attempt];
       if (delay === undefined || Date.now() - startedAt + delay > CLIP_RETRY_WINDOW_MS) throw error;
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await waitWhile(worthwhile, delay);
+      if (!worthwhile()) throw error;
     }
   }
 }
@@ -112,21 +126,33 @@ export async function registerLateAudioSegments(
   );
 }
 
+const AFTER_STOP_MESSAGE = "Nothing in this clip was said before its session was stopped";
+
 // Drops what a finished clip recorded after an admin stopped its session:
 // Libby must never keep that. A clip whose end isn't known (the bot crashed)
-// is cut too, which leaves a shorter one as it is. Returns the clip's end, or
-// null when none of it came before the stop.
+// is cut too, which leaves a shorter one as it is. So is one that ended right
+// at the stop: that is what an uncut clip's row says (registerLateSegments).
+// Returns the clip's end, or "nothing" when none of it came before the stop,
+// or "unreadable" when not one page of audio from before it can be read.
 async function cutAtStop(
   sessionId: string,
   localPath: string,
   ref: SegmentRef,
-): Promise<{ endedAt?: string } | null> {
+): Promise<{ endedAt?: string } | "nothing" | "unreadable"> {
   const stoppedAt = await getRecordingStoppedAt(sessionId);
-  if (!stoppedAt || (ref.endedAt && new Date(ref.endedAt) <= stoppedAt)) {
+  if (!stoppedAt || (ref.endedAt && new Date(ref.endedAt) < stoppedAt)) {
     return { endedAt: ref.endedAt };
   }
   const seconds = (stoppedAt.getTime() - Date.parse(ref.timestamp)) / 1000;
-  if (!(await truncateClip(localPath, seconds))) return null;
+  // Beside the session's clips/, where the recorder puts a clip it can't use.
+  const leftOutDir = path.join(path.dirname(localPath), "..", "unusable");
+  const left = await truncateClip(localPath, seconds, leftOutDir);
+  if (left === "unreadable") {
+    console.error(
+      `[pipeline] nothing before its session was stopped can be read in segment ${ref.segmentId}; deleting it`,
+    );
+  }
+  if (left !== "cut") return left;
   return { endedAt: ref.endedAt && stoppedAt.toISOString() };
 }
 
@@ -151,9 +177,16 @@ export async function completeAudioSegment(
   try {
     // Asked once the clip is finished, so a later stop can't concern it. When
     // it can't be asked or the clip can't be cut, nothing is uploaded.
-    const cut = await withRetry(() => cutAtStop(sessionId, localPath, ref), retryDelaysMs);
-    if (!cut) {
-      await markSegmentAudioFailed(sessionId, runId, ref.segmentId, LOST_CLIP_MESSAGE);
+    // Someone who deletes the file wants the clip gone, so there is nothing to
+    // try again.
+    const hasFile = () => existsSync(localPath);
+    const cut = await withRetry(() => cutAtStop(sessionId, localPath, ref), retryDelaysMs, hasFile);
+    if (typeof cut === "string") {
+      if (cut === "nothing") {
+        await markSegmentDiscarded(sessionId, runId, ref.segmentId, AFTER_STOP_MESSAGE);
+      } else {
+        await markSegmentAudioFailed(sessionId, runId, ref.segmentId, LOST_CLIP_MESSAGE);
+      }
       await unlink(localPath).catch(() => undefined);
       return "refused";
     }
@@ -161,6 +194,7 @@ export async function completeAudioSegment(
     await withRetry(
       () => getAudioStorage().uploadFile(objectKey, localPath, contentType),
       retryDelaysMs,
+      hasFile,
     );
     result = await withRetry(
       () => markSegmentReady(sessionId, runId, ref.segmentId, endedAt),
@@ -206,12 +240,34 @@ export async function discardAudioSegment(
   await markSegmentDiscarded(sessionId, runId, segmentId, reason);
 }
 
+// Takes clips out of a session whatever has become of them, for audio that
+// should not have been recorded. An upload still running is refused when it ends
+// (completeAudioSegment), and one storage won't delete now is left to the
+// worker's sweep.
+export async function removeAudioSegments(
+  sessionId: string,
+  segmentIds: readonly string[],
+  reason: string,
+): Promise<void> {
+  const objectKeys = await removeRecordedSegments(sessionId, segmentIds, reason);
+  if (!objectKeys.length) return;
+  await getAudioStorage()
+    .deleteObjects(objectKeys)
+    .catch((error: unknown) => {
+      console.error(`[pipeline] could not delete removed clips of ${sessionId} yet:`, error);
+    });
+}
+
 export async function beginSessionShutdown(sessionId: string, runId: string): Promise<void> {
   await beginClosingSession(sessionId, runId);
 }
 
-export async function finishSessionShutdown(sessionId: string, runId: string): Promise<void> {
-  await finishClosingSession(sessionId, runId);
+export async function finishSessionShutdown(
+  sessionId: string,
+  runId: string,
+  endedAt?: Date,
+): Promise<void> {
+  await finishClosingSession(sessionId, runId, endedAt);
 }
 
 export async function requestInferenceRegeneration(sessionId: string): Promise<string> {

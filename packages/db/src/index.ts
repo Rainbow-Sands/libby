@@ -246,8 +246,10 @@ export {
   getRecordingNotice,
   setRecordingNoticeMessage,
   hasOpenRecordingForGuild,
+  isRecordingOpen,
   recordRecordingHeartbeat,
   markSegmentDiscarded,
+  removeRecordedSegments,
   markSegmentAudioFailed,
   markSegmentReady,
   LATE_CLIP_MESSAGE,
@@ -257,6 +259,7 @@ export {
   registerLateSegments,
   type LateRegistration,
   registerRecordingSegment,
+  RecordingAlreadyOpenError,
   SessionNotRecordingError,
   type AudioSegmentRef,
   type SegmentReadyResult,
@@ -275,6 +278,7 @@ export {
   getPublishedLinesToKeep,
   getSessionsMissingOnlyLateClips,
   getTranscriptGapSummary,
+  hasTranscribedLines,
   keepPublishedLines,
   getTranscriptGaps,
   getSpeakerAssignments,
@@ -283,6 +287,7 @@ export {
   startFailedTranscriptionRetry,
   startLateClipTranscription,
   failRunWithoutSpeech,
+  noteUnsavedAudioTold,
   waitsForMissingClips,
   startTranscriptRegeneration,
   waitSegmentTranscription,
@@ -674,3 +679,4 @@ export {
 } from "./speaker-turns.ts";
 export { isDatabaseUnreachable } from "./connection-errors.ts";
 export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";
+export { type KeptResults } from "./silent-transcript.ts";

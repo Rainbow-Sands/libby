@@ -16,9 +16,9 @@ import {
   sessions,
 } from "./schema.ts";
 import { JOB_QUEUES, enqueueJob, startJobQueue } from "./jobs.ts";
-import { listOrphanedAudioObject } from "./orphaned-objects.ts";
+import { listOrphanedAudioObject, listOrphanedAudioObjects } from "./orphaned-objects.ts";
 import { LATE_CLIP_MESSAGE } from "./processing-state.ts";
-import { advanceTranscriptionBarrier } from "./transcription.ts";
+import { advanceTranscriptionBarrier, claimAggregationIfReady } from "./transcription.ts";
 
 export { LATE_CLIP_MESSAGE };
 
@@ -32,6 +32,8 @@ export interface AudioSegmentRef {
 
 export interface CreateRecordingSessionInput {
   id: string;
+  // For a caller that has to know it even when the answer is lost.
+  runId?: string;
   campaignId: string;
   guildId?: string;
   channelId: string;
@@ -41,8 +43,38 @@ export interface CreateRecordingSessionInput {
   startedAt?: Date;
 }
 
+// The guild has an open recording already (sessions_open_guild_unique).
+export class RecordingAlreadyOpenError extends Error {
+  constructor(guildId: string | undefined, options?: ErrorOptions) {
+    super(`Guild ${guildId} already has an open recording`, options);
+    this.name = "RecordingAlreadyOpenError";
+  }
+}
+
+function breaksOpenGuildRule(error: unknown): boolean {
+  const { code, constraint_name: constraint } = ((error as Error | null)?.cause ?? {}) as {
+    code?: string;
+    constraint_name?: string;
+  };
+  return code === "23505" && constraint === "sessions_open_guild_unique";
+}
+
+// Throws RecordingAlreadyOpenError, having written nothing, when the guild is
+// being recorded. After any other error the session may exist all the same: the
+// connection can break after the commit was sent.
 export async function createRecordingSession(input: CreateRecordingSessionInput): Promise<string> {
-  const runId = randomUUID();
+  const runId = input.runId ?? randomUUID();
+  await insertRecordingSession(input, runId).catch((error: unknown) => {
+    if (!breaksOpenGuildRule(error)) throw error;
+    throw new RecordingAlreadyOpenError(input.guildId, { cause: error });
+  });
+  return runId;
+}
+
+async function insertRecordingSession(
+  input: CreateRecordingSessionInput,
+  runId: string,
+): Promise<void> {
   await db.transaction(async (tx) => {
     await tx.insert(sessions).values({
       id: input.id,
@@ -64,7 +96,6 @@ export async function createRecordingSession(input: CreateRecordingSessionInput)
       notificationStatus: input.notificationChannelId ? "pending" : null,
     });
   });
-  return runId;
 }
 
 export interface RecoverableSession {
@@ -115,10 +146,20 @@ export interface RecordingNotice {
   messageId: string;
 }
 
-export async function setRecordingNoticeMessage(runId: string, messageId: string): Promise<void> {
+// channelId: when the notice went to another channel than the run's, which
+// refuses messages. What the run still has to say then goes there too.
+export async function setRecordingNoticeMessage(
+  runId: string,
+  messageId: string,
+  channelId?: string,
+): Promise<void> {
   await db
     .update(processingRuns)
-    .set({ recordingNoticeMessageId: messageId, updatedAt: new Date() })
+    .set({
+      recordingNoticeMessageId: messageId,
+      ...(channelId ? { notificationChannelId: channelId } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(processingRuns.id, runId));
 }
 
@@ -300,6 +341,7 @@ export async function registerLateSegments(
       // The bot closes a session only after its last clip. An admin stops one the
       // bot lost, whose endedAt is then the end of its last registered clip.
       const stoppedAt = session.recordingStoppedAt ?? session.endedAt;
+      const stopped = session.recordingStoppedAt;
       const refused = stoppedAt ? refs.filter((ref) => new Date(ref.timestamp) >= stoppedAt) : [];
       const accepted = refs.filter((ref) => !refused.includes(ref));
       if (accepted.length) {
@@ -312,7 +354,12 @@ export async function registerLateSegments(
               segmentId: ref.segmentId,
               audioObjectKey: ref.audioObjectKey,
               recordedAt: ref.timestamp,
-              endedAt: ref.endedAt ?? null,
+              // Nothing said after an admin's stop is kept (the clip is cut
+              // there before it is saved).
+              endedAt:
+                ref.endedAt && stopped && new Date(ref.endedAt) > stopped
+                  ? stopped.toISOString()
+                  : (ref.endedAt ?? null),
               userId: ref.userId,
               username: ref.username ?? null,
               transcriptionRunId: runId,
@@ -395,9 +442,8 @@ export async function markSegmentReady(
     // and never blocks the plain or no key update session writes of
     // transactions that hold the run first (failRun,
     // storeAggregatedTranscript, completeProcessingRun, stopLostRecording).
-    // Run before clip is safe against markSegmentAudioFailed and transcription
-    // completions, which lock a clip and then the run: they never work on a
-    // clip this is saving.
+    // Everything else that takes both takes the run before the clip too, except
+    // parkSegment and reconcilePendingJobs (see AGENTS.md).
     const [owner] = await tx
       .select({ activeRunId: sessions.activeRunId })
       .from(sessions)
@@ -494,6 +540,12 @@ export async function markSegmentAudioFailed(
 ): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
+    // The run before the clip, as in markSegmentReady and markSegmentDiscarded.
+    await tx
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
+      .for("update");
     const failed = await tx
       .update(sessionSegments)
       .set({
@@ -529,25 +581,84 @@ export async function markSegmentDiscarded(
   segmentId: string,
   reason?: string,
 ): Promise<void> {
-  await db
-    .update(sessionSegments)
-    .set({
-      audioStatus: "discarded",
-      transcriptionStatus: null,
-      transcript: null,
-      error: reason,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(sessionSegments.sessionId, sessionId),
-        eq(sessionSegments.segmentId, segmentId),
-        eq(sessionSegments.transcriptionRunId, runId),
-        // Never undo a clip that was saved: a caller may find its file gone
-        // because another has just uploaded it.
-        ne(sessionSegments.audioStatus, "ready"),
-      ),
-    );
+  await startJobQueue();
+  await db.transaction(async (tx) => {
+    // The run before the clip, as markSegmentReady does: another caller may be
+    // saving this very clip.
+    await tx
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .where(eq(processingRuns.id, runId))
+      .for("update");
+    const discarded = await tx
+      .update(sessionSegments)
+      .set({
+        audioStatus: "discarded",
+        transcriptionStatus: null,
+        transcript: null,
+        error: reason,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          eq(sessionSegments.segmentId, segmentId),
+          eq(sessionSegments.transcriptionRunId, runId),
+          // Never undo a clip that was saved: a caller may find its file gone
+          // because another has just uploaded it.
+          ne(sessionSegments.audioStatus, "ready"),
+        ),
+      )
+      .returning({ segmentId: sessionSegments.segmentId });
+    // A clip of a stopped session may be the last one its transcript awaited.
+    if (discarded.length > 0) await advanceTranscriptionBarrier(tx, runId);
+  });
+}
+
+// Discards clips that should not have been recorded, saved and transcribed
+// ones too, and lists their audio in orphaned_objects. Returns its object keys.
+// Each clip has a transaction of its own that locks nothing else, so this can't
+// deadlock with a transaction holding several clips, nor with markSegmentReady
+// or a transcription completing (run, then clip). The barrier is looked at
+// after. Safe to repeat, which finishes one that was cut short.
+export async function removeRecordedSegments(
+  sessionId: string,
+  segmentIds: readonly string[],
+  reason: string,
+): Promise<string[]> {
+  if (!segmentIds.length) return [];
+  await startJobQueue();
+  const objectKeys: string[] = [];
+  const runIds = new Set<string>();
+  for (const segmentId of segmentIds) {
+    await db.transaction(async (tx) => {
+      const [gone] = await tx
+        .update(sessionSegments)
+        .set({
+          audioStatus: "discarded",
+          transcriptionStatus: null,
+          transcriptionJobId: null,
+          transcript: null,
+          transcribedAt: null,
+          error: reason,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, segmentId)),
+        )
+        .returning({
+          objectKey: sessionSegments.audioObjectKey,
+          runId: sessionSegments.transcriptionRunId,
+        });
+      if (!gone) return;
+      await listOrphanedAudioObjects([gone.objectKey], tx);
+      objectKeys.push(gone.objectKey);
+      if (gone.runId) runIds.add(gone.runId);
+    });
+  }
+  // One of them may have been the last clip a run awaited.
+  for (const runId of runIds) await claimAggregationIfReady(runId);
+  return objectKeys;
 }
 
 // The bot's sign of life for a recording it holds and is in voice for,
@@ -575,6 +686,24 @@ export async function recordRecordingHeartbeat(sessionId: string, runId: string)
   return row?.recording ?? false;
 }
 
+// Whether the session still records under this run. The bot asks before it
+// goes back into voice, so it never rejoins for a session stopped while it was
+// away. Unlike a heartbeat it leaves no sign of life.
+export async function isRecordingOpen(sessionId: string, runId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.activeRunId, runId),
+        eq(sessions.status, "recording"),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
 export async function beginClosingSession(sessionId: string, runId: string): Promise<void> {
   await db
     .update(sessions)
@@ -588,7 +717,13 @@ export async function beginClosingSession(sessionId: string, runId: string): Pro
     );
 }
 
-export async function finishClosingSession(sessionId: string, runId: string): Promise<void> {
+// endedAt is when the recording stopped, if that was longer ago than now: a
+// stop while the database was down is written once it is back.
+export async function finishClosingSession(
+  sessionId: string,
+  runId: string,
+  endedAt = new Date(),
+): Promise<void> {
   await startJobQueue();
   await db.transaction(async (tx) => {
     await tx
@@ -598,7 +733,7 @@ export async function finishClosingSession(sessionId: string, runId: string): Pr
       .for("update");
     await tx
       .update(sessions)
-      .set({ status: "transcribing", endedAt: new Date() })
+      .set({ status: "transcribing", endedAt })
       .where(
         and(
           eq(sessions.id, sessionId),
@@ -617,7 +752,7 @@ export async function finishClosingSession(sessionId: string, runId: string): Pr
   });
 }
 export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
-  (AudioSegmentRef & {
+  (LateAudioSegmentRef & {
     audioStatus: AudioStatus;
     runId: string | null;
   })[]
@@ -627,6 +762,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
       segmentId: sessionSegments.segmentId,
       audioObjectKey: sessionSegments.audioObjectKey,
       timestamp: sessionSegments.recordedAt,
+      endedAt: sessionSegments.endedAt,
       userId: sessionSegments.userId,
       username: sessionSegments.username,
       audioStatus: sessionSegments.audioStatus,
@@ -643,6 +779,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
     segmentId: row.segmentId,
     audioObjectKey: row.audioObjectKey,
     timestamp: row.timestamp,
+    ...(row.endedAt ? { endedAt: row.endedAt } : {}),
     userId: row.userId,
     ...(row.username ? { username: row.username } : {}),
     audioStatus: row.audioStatus,

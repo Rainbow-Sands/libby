@@ -7,14 +7,18 @@ import {
 } from "@rainbot/db";
 import {
   busyClips,
+  finishRemovingClips,
   removeSavedClips,
   RetryPass,
   saveUnsavedClips,
   shuffled,
 } from "./clip-files.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
+import { forgetFailedStart, forgetUnsavedStart } from "./failed-start.ts";
 import { getActiveSessions, getUnfinishedShutdowns } from "./recording.ts";
+import { readRemovedClips } from "./removed-clips.ts";
 import { recordingsDir } from "./recordings-dir.ts";
+import { removeStopNotes } from "./stop-mark.ts";
 
 export const RETRY_INTERVAL_MS = 5 * 60_000;
 
@@ -59,7 +63,7 @@ export async function retryUnsavedClips(root: string, signal?: AbortSignal): Pro
   for (const { guildId, sessionId } of shuffled(await listSessionDirs(root))) {
     if (pass.over) break;
     try {
-      await retrySession(guildId, sessionId, pass);
+      await retrySession(root, guildId, sessionId, pass);
     } catch (error) {
       pass.failed();
       console.error(`[clips] could not retry unsaved clips of session ${sessionId}:`, error);
@@ -92,15 +96,26 @@ async function listSessionDirs(root: string): Promise<{ guildId: string; session
   return sessions.flat();
 }
 
-async function retrySession(guildId: string, sessionId: string, pass: RetryPass): Promise<void> {
+async function retrySession(
+  recordings: string,
+  guildId: string,
+  sessionId: string,
+  pass: RetryPass,
+): Promise<void> {
   // Asked right before each session: earlier ones may have taken a while.
   const [closed] = await getClosedSessionDirs(guildId, [sessionId]);
-  if (!closed) return;
+  if (!closed) {
+    await forgetUnsavedStart(path.join(recordings, guildId, sessionId));
+    return;
+  }
   // Closed elsewhere (the failures page) while this process still holds it:
   // its own shutdown comes first.
   if (getActiveSessions().some((session) => session.sessionId === sessionId)) return;
+  await finishRemovingClips(sessionId, closed.sessionDir);
+  removeStopNotes(closed.sessionDir);
   await saveUnsavedClips(sessionId, null, closed.sessionDir, { skip: busyClips, pass });
   await removeSavedClips(sessionId, closed.sessionDir);
+  forgetFailedStart(closed.sessionDir);
 }
 
 // Asks the database rather than going by this pass's clips, so a session
@@ -112,7 +127,8 @@ async function transcribeLateSessions(signal?: AbortSignal): Promise<void> {
   try {
     for (const { id, sessionDir } of await getSessionsMissingOnlyLateClips()) {
       if (signal?.aborted) return;
-      if (await hasClipsLeft(sessionDir)) continue;
+      // Nor one with clips still to be removed: they may be stored already.
+      if (readRemovedClips(sessionDir) || (await hasClipsLeft(sessionDir))) continue;
       const runId = await startLateClipTranscription(id);
       if (runId) console.log(`[clips] transcribing the late clips of session ${id} (run ${runId})`);
     }

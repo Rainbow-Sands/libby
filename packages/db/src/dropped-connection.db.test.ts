@@ -1,7 +1,11 @@
+import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { closeDb, db, TimeLimitedDb } from "./client.ts";
+import { getProcessingRun } from "./processing-runs.ts";
+import { createRecordingSession, getRecoverableSessionsForGuild } from "./recording.ts";
+import { createCampaign } from "./testing/fixtures.ts";
 
 // Stands between the client and Postgres, to drop the client's connections as
 // a restarting database or a network does.
@@ -119,3 +123,45 @@ it("answers again within about a second once Postgres is back, in every pool", a
     proxy.close();
   }
 }, 30_000);
+
+// Why /start makes the run id itself: it is told of a failure, and only the ids
+// it already has say which session to close.
+it("a session whose saving was not confirmed can be found by the run id given", async () => {
+  const campaignId = await createCampaign();
+  await closeDb();
+  const target = new URL(process.env.DATABASE_URL!);
+  const server = net.createServer((client) => {
+    const upstream = net.connect(Number(target.port || 5432), target.hostname);
+    let committing = false;
+    client.on("data", (data) => {
+      committing ||= /commit/i.test(data.toString("latin1"));
+      upstream.write(data);
+    });
+    // The answer to the commit is what gets lost.
+    upstream.on("data", (data) => (committing ? client.destroy() : client.write(data)));
+    client.on("error", () => undefined);
+    upstream.on("error", () => undefined);
+    client.on("close", () => upstream.destroy());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = new URL(target);
+  url.hostname = "127.0.0.1";
+  url.port = String((server.address() as net.AddressInfo).port);
+  process.env.DATABASE_URL = url.href;
+  const runId = randomUUID();
+  const starting = createRecordingSession({
+    id: "lost",
+    runId,
+    campaignId,
+    guildId: "guild-lost",
+    channelId: "channel-1",
+    sessionDir: "/media/lost",
+  });
+  await expect(starting).rejects.toThrow();
+  await closeDb();
+  server.close();
+  process.env.DATABASE_URL = databaseUrl;
+
+  expect(await getRecoverableSessionsForGuild("guild-lost")).toHaveLength(1);
+  expect(await getProcessingRun(runId)).toMatchObject({ sessionId: "lost", status: "recording" });
+});

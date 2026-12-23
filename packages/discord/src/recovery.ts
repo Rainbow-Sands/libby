@@ -7,8 +7,8 @@ import {
   getClosedSessionDirs,
   getRecoverableSessionsForGuild,
   isDatabaseUnreachable,
+  settleNoSpeechNotice,
   type RecoverableSession,
-  type RecoverableSessionStatus,
 } from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
 import { attachRecordingSession } from "./session.ts";
@@ -19,24 +19,50 @@ import {
   getActiveSessions,
   removeUnfinishedShutdown,
   type ShutdownResult,
+  wasStartedHere,
 } from "./recording.ts";
 import { checkRecordingControl } from "./commands/recording-control.ts";
-import { beginRecovery, endRecovery, rememberStops } from "./pending-recovery.ts";
+import {
+  beginRecovery,
+  endRecovery,
+  firstTryDone,
+  keepTrying,
+  noteClosed,
+  rememberStops,
+} from "./pending-recovery.ts";
 import { postNotResumed } from "./recovery-notice.ts";
-import { busyClips, removeSavedClips, saveUnsavedClips, uploadsLeft } from "./clip-files.ts";
+import {
+  busyClips,
+  finishRemovingClips,
+  removeSavedClips,
+  saveUnsavedClips,
+  uploadsLeft,
+} from "./clip-files.ts";
+import { forgetFailedStart } from "./failed-start.ts";
 import { clearDeletedSessions } from "./deleted-sessions.ts";
+import { createShutdownFailures } from "./shutdown-failures.ts";
 import { recordingsDir } from "./recordings-dir.ts";
+import {
+  forgetStopAskers,
+  markStopped,
+  readStopAskers,
+  recordingHadEnded,
+  removeStopNotes,
+} from "./stop-mark.ts";
 import { readStopOutcome, type StopOutcome } from "./stop-outcome.ts";
 import { outcomeAfterUploads, reportOutcome } from "./stop-report.ts";
 
-// A session whose recovery throws is retried in the background with backoff,
+// A session whose recovery throws is retried in the background,
 // so a database or storage outage at startup doesn't lose it and doesn't hold
 // up the other sessions. Once every retry has failed its run is marked failed,
 // so later startups don't hit the same error and crash-loop the bot for every
 // guild. If the database is down for that too, the session is closed later
 // (closeLater). A guild whose sessions can't be listed is tried again on the
 // same schedule.
-const RETRY_DELAYS_MS = [5_000, 30_000, 120_000, 600_000];
+// Close together, since nothing records and /start is refused meanwhile, and
+// for about 13 minutes in all. /start, /stop and the Stop button bring the next
+// try forward (tryRecoveryNow).
+const RETRY_DELAYS_MS: readonly number[] = [5_000, ...Array.from({ length: 25 }, () => 30_000)];
 
 export interface RecoverSessionsOptions {
   retryDelaysMs?: readonly number[];
@@ -56,21 +82,50 @@ interface RecoveryState {
   // Set once someone who may stop the session asked for that, or removed Libby
   // from voice, since the restart.
   stopAsked: boolean;
+  // Who asked an earlier process for that, by session.
+  askers: Map<string, string[]>;
   // Asks whether that happened, also about what came in since the last time.
   checkStopAsked: (session: RecoverableSession) => Promise<boolean>;
 }
 
 function newRecoveryState(guildId: string): RecoveryState {
   const stopWasAsked = rememberStops(guildId);
+  const askers: RecoveryState["askers"] = new Map();
   return {
     endInsteadOfResume: false,
     stopAsked: false,
-    checkStopAsked: (session) =>
-      stopWasAsked(
-        session.id,
-        async (userId) => (await checkRecordingControl(userId, session.campaignId, "stop")).allowed,
-      ),
+    askers,
+    checkStopAsked: async (session) => {
+      const mayStop = async (userId: string) =>
+        (await checkRecordingControl(userId, session.campaignId, "stop")).allowed;
+      for (const userId of askers.get(session.id) ?? []) if (await mayStop(userId)) return true;
+      // Last, as it also hears of those who ask meanwhile.
+      return stopWasAsked(session.id, mayStop);
+    },
   };
+}
+
+// Another restart must not resume a session recovery has decided to end. When
+// it stopped recording isn't known.
+function markEnded(session: RecoverableSession, state: RecoveryState): void {
+  if (session.status === "closing") return;
+  markStopped(session.sessionDir, null, { unexplained: !state.stopAsked });
+}
+
+// Read before the session is closed, which deletes the note of them. Throws when
+// the disk fails to say, which may pass: Libby must not join voice until then.
+function rememberAskers({ id, sessionDir }: RecoverableSession, state: RecoveryState): void {
+  if (!state.askers.has(id)) state.askers.set(id, readStopAskers(sessionDir));
+}
+
+// Closing a session doesn't wait for what a note on disk says.
+function ifReadable<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    console.error("[recovery] could not read a note of a stop:", error);
+    return null;
+  }
 }
 
 // Says that the restart ended the recording, unless someone asked for that.
@@ -91,14 +146,19 @@ async function explainEnd(
 
 async function closeRecoveredSession(
   bot: Client,
-  sessionId: string,
-  runId: string,
-  status: RecoverableSessionStatus,
-  sessionDir: string,
+  session: RecoverableSession,
 ): Promise<StopOutcome> {
+  const { id: sessionId, runId, status, sessionDir } = session;
+  const ended = ifReadable(() => recordingHadEnded(sessionDir, runId));
+  const stoppedAt = ended?.stoppedAt ?? undefined;
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
+  const doubtful = await finishRemovingClips(sessionId, sessionDir);
+  // Nobody was recorded, so "didn't hear anyone speak" would only confuse.
+  const neverStarted = ended?.startFailed;
+  if (neverStarted) await settleNoSpeechNotice(sessionId);
   try {
-    await finishSessionShutdown(sessionId, runId);
+    await finishSessionShutdown(sessionId, runId, stoppedAt);
+    removeStopNotes(sessionDir);
   } finally {
     // The session is closed whatever becomes of its files, which
     // unsaved-clips.ts clears later.
@@ -106,12 +166,16 @@ async function closeRecoveredSession(
       console.error(`[recovery] could not clear the clips of session ${sessionId}:`, error),
     );
   }
-  // Nothing has recorded since the crash, and when it stopped isn't known.
+  if (neverStarted) forgetFailedStart(sessionDir);
+  // Nothing has recorded since the crash. When it stopped is known only if
+  // someone stopped it before.
+  const durationMs = stoppedAt && stoppedAt.getTime() - session.startedAt.getTime();
   const left = uploadsLeft(sessionId);
-  const outcome = await readStopOutcome(sessionId, sessionDir);
-  await reportOutcome(bot, { runId, sessionId }, outcome);
-  void outcomeAfterUploads(left, sessionId, sessionDir).then(async (final) => {
-    if (final) await reportOutcome(bot, { runId, sessionId }, final);
+  const heard = { restarted: true, doubtful };
+  const outcome = await readStopOutcome(sessionId, sessionDir, heard);
+  await reportOutcome(bot, { runId, sessionId }, outcome, { durationMs });
+  void outcomeAfterUploads(left, sessionId, sessionDir, heard).then(async (final) => {
+    if (final) await reportOutcome(bot, { runId, sessionId }, final, { durationMs });
   });
   return outcome;
 }
@@ -133,8 +197,11 @@ async function recoverSession(
     },
   );
   const close = async () => {
+    ifReadable(() => rememberAskers(session, state));
+    markEnded(session, state);
     if (clipsError) throw clipsError;
-    await closeRecoveredSession(bot, session.id, session.runId, session.status, session.sessionDir);
+    const outcome = await closeRecoveredSession(bot, session);
+    noteClosed(guild.id, { sessionId: session.id, outcome });
   };
 
   if (session.status === "closing") {
@@ -148,6 +215,17 @@ async function recoverSession(
     await explainEnd(bot, guild.id, session, state);
     return;
   }
+  // Never recorded again, whatever its row says. Tried again later when the disk
+  // can't say.
+  const ended = recordingHadEnded(session.sessionDir, session.runId);
+  if (ended) {
+    state.stopAsked ||= !ended.unexplained;
+    console.log(`[recovery] the recording of session ${session.id} had ended, closing it`);
+    await close();
+    await explainEnd(bot, guild.id, session, state);
+    return;
+  }
+  rememberAskers(session, state);
 
   const channel = guild.channels.cache.get(session.channelId);
   if (!channel?.isVoiceBased()) {
@@ -209,13 +287,14 @@ async function recoverSession(
       session.startedAt,
       true,
     );
+    forgetStopAskers(session.sessionDir);
   } catch (error) {
     console.error(`[recovery] could not resume session ${session.id}, ending it:`, error);
     state.endInsteadOfResume = true;
     // A session that got as far as registering itself owns its shutdown.
     const attached = getActiveSession(guild.id);
     if (attached) {
-      await attached.end();
+      noteClosed(guild.id, { sessionId: session.id, outcome: await attached.end() });
     } else {
       getVoiceConnection(guild.id)?.destroy();
       await close();
@@ -223,11 +302,6 @@ async function recoverSession(
     await explainEnd(bot, guild.id, session, state);
   }
 }
-
-// How many passes must fail on the session itself before it is marked failed,
-// and how far apart, so pressing /stop a few times doesn't count as several.
-const CLOSE_FAILURES = 3;
-const CLOSE_FAILURE_INTERVAL_MS = 60_000;
 
 // Hands a session recovery gave up on, but did not mark failed, to /stop and
 // unsaved-clips.ts, which call this until the session is closed. By then the
@@ -240,19 +314,18 @@ function closeLater(
   state: RecoveryState,
 ): FinishShutdown {
   const { id, runId, sessionDir } = session;
-  let failures = 0;
-  let lastFailure = -Infinity;
+  const giveUp = createShutdownFailures();
   const close = async (): Promise<ShutdownResult> => {
     let outcome: StopOutcome;
     try {
+      ifReadable(() => rememberAskers(session, state));
+      state.stopAsked ||=
+        ifReadable(() => recordingHadEnded(sessionDir, runId))?.unexplained === false;
+      markEnded(session, state);
       await saveUnsavedClips(id, runId, sessionDir, { skip: busyClips });
-      outcome = await closeRecoveredSession(bot, id, runId, "recording", sessionDir);
+      outcome = await closeRecoveredSession(bot, { ...session, status: "recording" });
     } catch (error) {
-      if (!isDatabaseUnreachable(error) && Date.now() - lastFailure >= CLOSE_FAILURE_INTERVAL_MS) {
-        failures++;
-        lastFailure = Date.now();
-      }
-      if (failures < CLOSE_FAILURES || isDatabaseUnreachable(error)) throw error;
+      if (!giveUp(error)) throw error;
       await failUnrecovered(session, error);
       await reportOutcome(bot, { runId, sessionId: id }, "failed");
       outcome = "failed";
@@ -264,13 +337,13 @@ function closeLater(
 }
 
 // The same for a guild whose sessions could not be listed all this time.
-function closeGuildLater(bot: Client, guildId: string, startup: Date): void {
+function closeGuildLater(bot: Client, guildId: string): void {
   // Keeps what people asked for while the sessions couldn't be listed.
   const state = newRecoveryState(guildId);
   const finish = registerUnfinished(guildId, state, async () => {
     let left: RecoverableSession[];
     try {
-      left = await listSessionsBefore(guildId, startup);
+      left = await listLeftSessions(guildId);
     } catch (error) {
       console.error(`[recovery] still could not load sessions for guild ${guildId}:`, error);
       return { outcome: "unlisted" };
@@ -307,17 +380,13 @@ function registerUnfinished(
   return finish;
 }
 
-// The guild's open sessions that this process isn't recording itself.
+// The guild's open sessions from before this process started. One it started
+// itself is live, or has a shutdown of its own. Told apart by their ids: the
+// database's clock may differ from this one's.
 async function listLeftSessions(guildId: string): Promise<RecoverableSession[]> {
   const sessions = await getRecoverableSessionsForGuild(guildId);
   const live = new Set(getActiveSessions().map(({ sessionId }) => sessionId));
-  return sessions.filter(({ id }) => !live.has(id));
-}
-
-// Only those from before this startup: a later one is a new recording. Their
-// start is the database's clock, so a live one is told apart by itself too.
-async function listSessionsBefore(guildId: string, startup: Date): Promise<RecoverableSession[]> {
-  return (await listLeftSessions(guildId)).filter(({ startedAt }) => startedAt < startup);
+  return sessions.filter(({ id }) => !wasStartedHere(id) && !live.has(id));
 }
 
 async function failUnrecovered(session: RecoverableSession, error: unknown): Promise<void> {
@@ -335,9 +404,9 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function logFailure(session: RecoverableSession, guildId: string, attempt: string, error: unknown) {
+function logFailure(session: RecoverableSession, guildId: string, error: unknown) {
   console.error(
-    `[recovery] attempt ${attempt} failed for session ${session.id} (run ${session.runId}, guild ${guildId}):`,
+    `[recovery] could not recover session ${session.id} (run ${session.runId}, guild ${guildId}):`,
     error,
   );
 }
@@ -351,25 +420,26 @@ async function retrySession(
   firstError: unknown,
   retryDelaysMs: readonly number[],
 ): Promise<void> {
-  const attempts = retryDelaysMs.length + 1;
   let lastError = firstError;
-  for (const [index, delayMs] of retryDelaysMs.entries()) {
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  const recovered = await keepTrying(guild.id, retryDelaysMs, async () => {
     try {
       await recoverSession(bot, guild, session, state);
-      console.log(`[recovery] recovered session ${session.id} on attempt ${index + 2}`);
-      return;
+      console.log(`[recovery] recovered session ${session.id} on another try`);
+      return true;
     } catch (error) {
       lastError = error;
-      logFailure(session, guild.id, `${index + 2}/${attempts}`, error);
+      logFailure(session, guild.id, error);
+      return false;
     }
-  }
+  });
+  if (recovered) return;
 
   try {
     // Nothing is wrong with the session itself while the database is away.
     if (isDatabaseUnreachable(lastError)) throw lastError;
     await failUnrecovered(session, lastError);
     await reportOutcome(bot, { runId: session.runId, sessionId: session.id }, "failed");
+    noteClosed(guild.id, { sessionId: session.id, outcome: "failed" });
   } catch (error) {
     console.error(
       `[recovery] could not recover session ${session.id} (run ${session.runId}), closing it later:`,
@@ -407,8 +477,11 @@ async function clearClosedSessionClips(
 ): Promise<void> {
   for (const session of sessions) {
     try {
+      await finishRemovingClips(session.id, session.sessionDir);
+      removeStopNotes(session.sessionDir);
       await saveUnsavedClips(session.id, null, session.sessionDir);
       await removeSavedClips(session.id, session.sessionDir);
+      forgetFailedStart(session.sessionDir);
     } catch (error) {
       console.error(`[recovery] could not clear clips of closed session ${session.id}:`, error);
     }
@@ -429,7 +502,7 @@ async function recoverGuildSessions(
     try {
       await recoverSession(bot, guild, session, state);
     } catch (error) {
-      logFailure(session, guild.id, `1/${retryDelaysMs.length + 1}`, error);
+      logFailure(session, guild.id, error);
       retries.push(retrySession(bot, guild, session, state, error, retryDelaysMs));
     }
   }
@@ -441,22 +514,21 @@ async function recoverGuildSessions(
 async function retryGuild(
   bot: Client,
   guild: Guild,
-  startup: Date,
   retryDelaysMs: readonly number[],
 ): Promise<void> {
-  for (const delayMs of retryDelaysMs) {
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-    let sessions: RecoverableSession[];
+  let retries: Promise<void>[] = [];
+  const listed = await keepTrying(guild.id, retryDelaysMs, async () => {
     try {
-      sessions = await listSessionsBefore(guild.id, startup);
+      const sessions = await listLeftSessions(guild.id);
+      retries = await recoverGuildSessions(bot, guild, sessions, retryDelaysMs);
+      return true;
     } catch (error) {
       console.error(`[recovery] could not load sessions for guild ${guild.id}:`, error);
-      continue;
+      return false;
     }
-    await Promise.all(await recoverGuildSessions(bot, guild, sessions, retryDelaysMs));
-    return;
-  }
-  closeGuildLater(bot, guild.id, startup);
+  });
+  if (listed) await Promise.all(retries);
+  else closeGuildLater(bot, guild.id);
 }
 
 // Never rejects, so one bad session or guild can't stop the bot from starting.
@@ -470,7 +542,6 @@ export async function recoverSessions(
   }: RecoverSessionsOptions = {},
 ): Promise<RecoveryResult> {
   console.log("Recovering active sessions from Postgres.");
-  const startup = new Date();
   const retries: Promise<void>[] = [clearDeletedSessions(root)];
 
   // Commands already work, so a /stop from here on is remembered.
@@ -488,12 +559,15 @@ export async function recoverSessions(
       sessions = await listLeftSessions(guildId);
     } catch (error) {
       console.error(`[recovery] could not load sessions for guild ${guildId}:`, error);
-      finishInBackground(guildId, retryGuild(bot, guild, startup, retryDelaysMs));
+      finishInBackground(guildId, retryGuild(bot, guild, retryDelaysMs));
+      firstTryDone(guildId);
       continue;
     }
     const failed = await recoverGuildSessions(bot, guild, sessions, retryDelaysMs);
-    if (failed.length) finishInBackground(guildId, Promise.all(failed));
-    else endRecovery(guildId);
+    if (failed.length) {
+      finishInBackground(guildId, Promise.all(failed));
+      firstTryDone(guildId);
+    } else endRecovery(guildId);
   }
 
   return { retries: Promise.all(retries).then(() => undefined) };

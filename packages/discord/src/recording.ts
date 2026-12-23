@@ -1,6 +1,6 @@
 import type { StopOutcome } from "./stop-outcome.ts";
 
-interface RecordingSession {
+export interface RecordingSession {
   sessionId: string;
   // The campaign being recorded, whose setting decides who may stop it.
   campaignId: string;
@@ -18,10 +18,15 @@ interface RecordingSession {
   // Settles after closed, once uploads that were still going then have ended,
   // with what became of the session after all. Null when nothing was going.
   settled: Promise<StopOutcome | null>;
+  // How long it recorded, once it has left voice.
+  recordedMs: () => number;
   // Stops recording for a process shutdown without ending the session: the
   // active clips are finalized and uploaded, and the session stays open so
   // startup recovery resumes it.
   suspend: () => Promise<void>;
+  // Posts from now on in this channel, when the one /start was run in refuses
+  // messages.
+  postTo: (channelId: string) => void;
 }
 
 // One session per guild, multiple guilds per process.
@@ -43,6 +48,31 @@ export function setActiveSession(guildId: string, session: RecordingSession | nu
   }
 }
 
+// The sessions /start began in this process, from before their row is written.
+const startedHere = new Set<string>();
+
+export function noteStartedHere(sessionId: string): void {
+  startedHere.add(sessionId);
+}
+
+export function wasStartedHere(sessionId: string): boolean {
+  return startedHere.has(sessionId);
+}
+
+// Sessions being ended right now, for a process shutdown to wait for: they
+// leave voice, and the list above, long before they are saved and closed.
+const endings = new Set<Promise<unknown>>();
+
+export function trackEnding(ending: Promise<unknown>): void {
+  endings.add(ending);
+  const forget = () => endings.delete(ending);
+  ending.then(forget, forget);
+}
+
+export function getEndings(): Promise<unknown>[] {
+  return [...endings];
+}
+
 // Sessions that left voice but are not closed in the database, by guild. Each
 // is called to save and close one, never to record: by /stop, and every few
 // minutes by unsaved-clips.ts. A session's own shutdown removes itself once it
@@ -59,14 +89,22 @@ export interface FinishShutdown {
   (stopAsked?: boolean): Promise<ShutdownResult>;
   // Whether there is a session to close isn't known until it is called.
   unsure?: boolean;
+  // It closes a session whose /start failed, so nothing was recorded.
+  failedStart?: boolean;
+  // Of a session's own shutdown.
+  sessionId?: string;
 }
 const unfinishedShutdowns = new Map<string, Set<FinishShutdown>>();
 
+// The one /stop is about: a recording that has to be saved comes first.
 export function getUnfinishedShutdown(guildId: string): FinishShutdown | null {
-  return unfinishedShutdowns.get(guildId)?.values().next().value ?? null;
+  const shutdowns = getUnfinishedShutdowns(guildId);
+  return shutdowns.find((finish) => !finish.unsure) ?? shutdowns[0] ?? null;
 }
 
-export function getUnfinishedShutdowns(): FinishShutdown[] {
+// Of one guild, or of all.
+export function getUnfinishedShutdowns(guildId?: string): FinishShutdown[] {
+  if (guildId !== undefined) return [...(unfinishedShutdowns.get(guildId) ?? [])];
   return [...unfinishedShutdowns.values()].flatMap((shutdowns) => [...shutdowns]);
 }
 

@@ -11,6 +11,7 @@ const numbers = new Map([
   ["s2", 2],
   ["s3", 3],
 ]);
+const KEPT = { hasRecap: true, hasTranscript: true };
 const idle: WorldProgress = {
   writing: null,
   failed: [],
@@ -50,9 +51,21 @@ function note(
   return { lines: result.lines.map(text), admin: text(result.adminLine) };
 }
 
+// A failed session a later one has passed.
+const passed = (sessionId: string, kept = KEPT) => ({
+  sessionId,
+  retry: "later-sessions" as const,
+  kept,
+});
+
 // A chain stopped before writing anything from Session 1 (getWorldProgress' stopped).
 function stopped(
-  stop: Partial<NonNullable<NonNullable<WorldProgress["writing"]>["stopped"]>> = {},
+  {
+    hasRecap = true,
+    hasTranscript = true,
+    ...stop
+  }: Partial<NonNullable<NonNullable<WorldProgress["writing"]>["stopped"]>> &
+    Partial<typeof KEPT> = {},
   blockedBy: NonNullable<WorldProgress["writing"]>["blockedBy"] = null,
 ): Partial<WorldProgress> {
   return {
@@ -64,10 +77,9 @@ function stopped(
       stopped: {
         stage: "not-started",
         handled: false,
-        hasRecap: true,
-        hasTranscript: true,
         ...stop,
       },
+      kept: { hasRecap, hasTranscript },
     },
   };
 }
@@ -102,6 +114,7 @@ describe("emptyWorldNote", () => {
           waitingFor: null,
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: null,
         },
         unfinishedSessionId: "s2",
@@ -117,6 +130,7 @@ describe("emptyWorldNote", () => {
           waitingFor: null,
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: null,
         },
       }).lines[0],
@@ -127,6 +141,7 @@ describe("emptyWorldNote", () => {
         waitingFor: null,
         stalled: false,
         stopped: null,
+        kept: KEPT,
         blockedBy: { sessionId: "s2", reason: "active-run", waitsForBilling: false },
       },
     }).lines;
@@ -141,6 +156,7 @@ describe("emptyWorldNote", () => {
           waitingFor: null,
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: { sessionId: "s2", reason: "active-run", waitsForBilling: false },
         },
         unfinishedSessionId: "s2",
@@ -158,6 +174,7 @@ describe("emptyWorldNote", () => {
           waitingFor: null,
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: { sessionId: "s1", reason: "active-run", waitsForBilling: false },
         },
       }).lines,
@@ -174,6 +191,7 @@ describe("emptyWorldNote", () => {
           waitingFor: "recaps_no_model",
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: { sessionId: "s1", reason: "needs-recap", waitsForBilling: false },
         },
       }).lines,
@@ -190,6 +208,7 @@ describe("emptyWorldNote", () => {
           waitingFor: "recaps_no_model",
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: null,
         },
       }).lines,
@@ -203,6 +222,7 @@ describe("emptyWorldNote", () => {
           waitingFor: "recaps_unreachable",
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: null,
         },
       }).lines[0],
@@ -214,6 +234,7 @@ describe("emptyWorldNote", () => {
           waitingFor: "recaps_busy",
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: null,
         },
       }).lines[0],
@@ -222,16 +243,30 @@ describe("emptyWorldNote", () => {
 
   it("says Libby stopped partway through a stalled first session, never that she picks it back up", () => {
     const [line] = note({
-      writing: { sessionId: "s1", waitingFor: null, stalled: true, stopped: null, blockedBy: null },
+      writing: {
+        sessionId: "s1",
+        waitingFor: null,
+        stalled: true,
+        stopped: null,
+        kept: KEPT,
+        blockedBy: null,
+      },
     }).lines;
     expect(line).toBe(
       "Libby stopped partway through writing the first pages from [Session 1](s1). Libby is aware of this and looking into it. Its recap and transcript are safe.",
     );
     expect(line).not.toMatch(/pick (it|this) back up|now\.|minute|hour/i);
+    const kept = { hasRecap: false, hasTranscript: false };
+    const { writing } = stopped();
+    expect(note({ writing: { ...writing!, stalled: true, stopped: null, kept } }).lines[0]).toMatch(
+      /looking into it\.$/,
+    );
   });
 
   it("says a failed session didn't make it in, that Libby is aware of it, and that its recap and transcript are safe", () => {
-    const { lines, admin } = note({ failed: [{ sessionId: "s1", retry: "available" }] });
+    const { lines, admin } = note({
+      failed: [{ sessionId: "s1", retry: "available", kept: KEPT }],
+    });
     expect(lines).toEqual([
       "Libby couldn't add [Session 1](s1?tab=world) to the world, so it has no pages yet. Libby is aware of this and looking into it. Its recap and transcript are safe. Sessions recapped from here on will still add their pages.",
     ]);
@@ -242,7 +277,8 @@ describe("emptyWorldNote", () => {
 
   it("tells site admins they can Run again from the session menu or the failures page", () => {
     expect(
-      note({ failed: [{ sessionId: "s1", retry: "available" }] }, { isAdmin: true }).admin,
+      note({ failed: [{ sessionId: "s1", retry: "available", kept: KEPT }] }, { isAdmin: true })
+        .admin,
     ).toBe(
       "You can use Run again in [Session 1](s1)'s menu or on the [failures page](/admin/failures).",
     );
@@ -250,8 +286,8 @@ describe("emptyWorldNote", () => {
       note(
         {
           failed: [
-            { sessionId: "s1", retry: "available" },
-            { sessionId: "s2", retry: "available" },
+            { sessionId: "s1", retry: "available", kept: KEPT },
+            { sessionId: "s2", retry: "available", kept: KEPT },
           ],
         },
         { isAdmin: true },
@@ -268,7 +304,14 @@ describe("emptyWorldNote", () => {
   it("never says She'll in a held line", () => {
     for (const waitingFor of ["recaps_no_model", "recaps_unreachable", "recaps_busy"] as const) {
       const [line] = note({
-        writing: { sessionId: "s1", waitingFor, stalled: false, stopped: null, blockedBy: null },
+        writing: {
+          sessionId: "s1",
+          waitingFor,
+          stalled: false,
+          stopped: null,
+          kept: KEPT,
+          blockedBy: null,
+        },
       }).lines;
       expect(line).toContain("Libby will");
       expect(line).not.toMatch(/She'll/);
@@ -277,8 +320,54 @@ describe("emptyWorldNote", () => {
 
   it("offers admins no retry the session menu won't have", () => {
     expect(
-      note({ failed: [{ sessionId: "s1", retry: "session-unfinished" }] }, { isAdmin: true }).admin,
+      note(
+        { failed: [{ sessionId: "s1", retry: "session-unfinished", kept: KEPT }] },
+        { isAdmin: true },
+      ).admin,
     ).toBeNull();
+  });
+
+  describe("a failed session a later one has passed", () => {
+    const transcriptOnly = { hasRecap: false, hasTranscript: true };
+    const nothing = { hasRecap: false, hasTranscript: false };
+
+    it("says Libby can't add it any more, not that she is looking into it", () => {
+      expect(note({ failed: [passed("s1")] }, { isAdmin: true })).toEqual({
+        lines: [
+          "The world has no pages yet. Libby couldn't add [Session 1](s1?tab=world), and a later session has been added since, so she can't add it any more. Its recap and transcript are safe. Sessions recapped from here on can still add pages.",
+        ],
+        admin: null,
+      });
+    });
+
+    it("calls safe only what every session named has", () => {
+      const line = (...kept: (typeof KEPT)[]) =>
+        note({ failed: kept.map((each, index) => passed(`s${index + 1}`, each)) }).lines[0];
+      expect(line(KEPT, KEPT)).toBe(
+        "The world has no pages yet. Libby couldn't add [Session 1](s1?tab=world) and [Session 2](s2?tab=world), and a later session has been added since, so she can't add them any more. Their recaps and transcripts are safe. Sessions recapped from here on can still add pages.",
+      );
+      expect(line(KEPT, transcriptOnly)).toContain("any more. Their transcripts are safe. Sess");
+      expect(line(KEPT, nothing)).toContain("any more. Sessions recapped");
+      expect(line(nothing)).toContain("any more. Sessions recapped");
+    });
+
+    it("stands below what Libby is doing, and apart from one she can still add", () => {
+      const short =
+        "Libby couldn't add [Session 1](s1?tab=world) to the world, and a later session has been added since, so she can't add it any more. Its recap and transcript are safe.";
+      const { writing } = stopped();
+      expect(
+        note({ writing: { ...writing!, sessionId: "s3", stopped: null }, failed: [passed("s1")] })
+          .lines,
+      ).toEqual(["Libby is writing the first pages from [Session 3](s3) now.", short]);
+      expect(
+        note({
+          failed: [passed("s1"), { sessionId: "s3", retry: "available", kept: transcriptOnly }],
+        }).lines,
+      ).toEqual([
+        "Libby couldn't add [Session 3](s3?tab=world) to the world, so it has no pages yet. Libby is aware of this and looking into it. Its transcript is safe. Sessions recapped from here on will still add their pages.",
+        short,
+      ]);
+    });
   });
 
   it("names a failed session beside the one being written", () => {
@@ -289,9 +378,10 @@ describe("emptyWorldNote", () => {
           waitingFor: null,
           stalled: false,
           stopped: null,
+          kept: KEPT,
           blockedBy: null,
         },
-        failed: [{ sessionId: "s1", retry: "available" }],
+        failed: [{ sessionId: "s1", retry: "available", kept: KEPT }],
       }).lines,
     ).toEqual([
       "Libby is writing the first pages from [Session 2](s2) now.",
@@ -346,7 +436,7 @@ describe("emptyWorldNote", () => {
           {
             ...stopped(),
             writing: { ...stopped().writing!, sessionId: "s2" },
-            failed: [{ sessionId: "s1", retry: "available" }],
+            failed: [{ sessionId: "s1", retry: "available", kept: KEPT }],
           },
           { isAdmin: true },
         ).admin,
@@ -363,6 +453,7 @@ const blocked = (sessionId: string, by: string, reason: "active-run" | "needs-re
     waitingFor: null,
     stalled: false,
     stopped: null,
+    kept: KEPT,
     blockedBy: { sessionId: by, reason, waitsForBilling: true },
   },
 });

@@ -6,7 +6,7 @@ import type { ProcessingRunData } from "@rainbot/db";
 import {
   AiConfigurationError,
   AiServiceUnavailableError,
-  TrackSplitStepError,
+  FfmpegStepError,
   ContextOverflowError,
   UnrecoverableTaskError,
 } from "./errors.ts";
@@ -45,6 +45,7 @@ const db = vi.hoisted(() => ({
   claimAggregationIfReady: vi.fn(),
   getTranscriptSegments: vi.fn(),
   getTranscriptGaps: vi.fn(),
+  hasTranscribedLines: vi.fn(async () => false),
   getPublishedLinesToKeep: vi.fn(),
   keepPublishedLines: vi.fn(),
   storeAggregatedTranscript: vi.fn(),
@@ -331,6 +332,21 @@ describe("processRun stage loop", () => {
 
     expect(storage.loadTranscriptArtifact).toHaveBeenCalledWith(source);
     expect(state.run.status).toBe("done");
+  });
+
+  it("ends an inference run whose source transcript has no lines without a model", async () => {
+    state.run = baseRun({
+      kind: "inference",
+      status: "summarizing",
+      sourceTranscriptArtifact: artifactRef("transcript"),
+    });
+    storage.loadTranscriptArtifact.mockResolvedValue({ version: 1, segments: [] });
+
+    await processRun("job-4", { runId: "run-1" });
+
+    expect(state.run.status).toBe("done");
+    expect(tasks.summarize).not.toHaveBeenCalled();
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledOnce();
   });
 
   it("leaves a transcribing run to the aggregation barrier", async () => {
@@ -1155,9 +1171,9 @@ describe("splitTrackOne", () => {
     "leaves a %s failure to pg-boss's retries",
     async (step) => {
       tracks.splitTrack.mockRejectedValueOnce(
-        new TrackSplitStepError(step, new UnrecoverableTaskError("ffmpeg failed: No space left")),
+        new FfmpegStepError(step, new UnrecoverableTaskError("ffmpeg failed: No space left")),
       );
-      await expect(splitTrackOne(job)).rejects.toThrow(TrackSplitStepError);
+      await expect(splitTrackOne(job)).rejects.toThrow(FfmpegStepError);
       expect(db.failTrackSplit).not.toHaveBeenCalled();
       expect(db.exhaustTrackSplit).not.toHaveBeenCalled();
     },

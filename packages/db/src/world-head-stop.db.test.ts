@@ -4,9 +4,16 @@ import { db } from "./client.ts";
 import { enqueueCampaignBackfill, enqueueWorldUpdate, startJobQueue } from "./jobs.ts";
 import { listStuckWorldUpdates, markWorldHeadHandled } from "./session-problems.ts";
 import { restartStuckWorldUpdate } from "./stuck-runs.ts";
-import { DM, campaign, unstartedSession } from "./testing/world-fixtures.ts";
+import {
+  DM,
+  campaign,
+  unstartedSession,
+  noRecap,
+  record,
+  update,
+} from "./testing/world-fixtures.ts";
 import { lostWorldJobs } from "./world-stall-check.ts";
-import { getWorldProgress } from "./world-store.ts";
+import { getWorldProgress, getSessionWorldChanges, nextWorldStep } from "./world-store.ts";
 
 // The empty world's note (getWorldProgress) for a chain stopped at a session
 // with no world update, by the failures page's own rule
@@ -31,7 +38,8 @@ describe("a world chain stopped at a session with no world update", () => {
       waitingFor: null,
       stalled: false,
       blockedBy: null,
-      stopped: { stage: "not-started", handled: false, hasRecap: true, hasTranscript: true },
+      stopped: { stage: "not-started", handled: false },
+      kept: { hasRecap: true, hasTranscript: true },
     });
   });
 
@@ -45,7 +53,8 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: { sessionId, reason: "needs-recap", waitsForBilling: false },
       // It has a transcript but no recap, so the note says only the transcript is safe.
-      stopped: { stage: "needs-recap", handled: false, hasRecap: false, hasTranscript: true },
+      stopped: { stage: "needs-recap", handled: false },
+      kept: { hasRecap: false, hasTranscript: true },
     });
 
     // An admin left it as it is: still stopped, now handled.
@@ -53,8 +62,6 @@ describe("a world chain stopped at a session with no world update", () => {
     expect((await getWorldProgress(campaignId)).writing?.stopped).toEqual({
       stage: "needs-recap",
       handled: true,
-      hasRecap: false,
-      hasTranscript: true,
     });
   });
 
@@ -67,11 +74,9 @@ describe("a world chain stopped at a session with no world update", () => {
     const { sessionId } = await unstartedSession(campaignId, 2, { ledger: false });
     await withRecap(sessionId);
     expect(await listedStage(sessionId)).toBe("needs-recap");
-    expect((await getWorldProgress(campaignId)).writing?.stopped).toEqual({
-      stage: "needs-recap",
-      handled: false,
-      hasRecap: true,
-      hasTranscript: true,
+    expect((await getWorldProgress(campaignId)).writing).toMatchObject({
+      stopped: { stage: "needs-recap", handled: false },
+      kept: { hasRecap: true, hasTranscript: true },
     });
   });
 
@@ -92,6 +97,7 @@ describe("a world chain stopped at a session with no world update", () => {
         stalled: false,
         blockedBy: { sessionId: earlier, reason: "active-run", waitsForBilling: false },
         stopped: null,
+        kept: { hasRecap: false, hasTranscript: true },
       },
       failed: [],
       unfinishedSessionId: earlier,
@@ -116,6 +122,7 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: { sessionId: other, reason: "active-run", waitsForBilling: false },
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
 
     // It finished recently: the job it queued may still be on its way.
@@ -128,6 +135,7 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: null,
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
   });
 
@@ -143,6 +151,7 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: null,
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
 
     // Once the job is lost (and the memo's minute is up), it is stopped.
@@ -166,6 +175,7 @@ describe("a world chain stopped at a session with no world update", () => {
       stalled: false,
       blockedBy: { sessionId, reason: "needs-recap", waitsForBilling: false },
       stopped: null,
+      kept: { hasRecap: false, hasTranscript: true },
     });
   });
 
@@ -185,5 +195,31 @@ describe("a world chain stopped at a session with no world update", () => {
       campaignId,
     });
     expect((await getWorldProgress(campaignId)).writing?.stopped).toBeNull();
+  });
+});
+
+describe("a session finished after a later one is in the world", () => {
+  it.each([
+    ["with notes", true],
+    ["without notes", false],
+  ])("is too late for the world, %s", async (_, ledger) => {
+    const campaignId = await campaign();
+    const { sessionId } = await unstartedSession(campaignId, 2, { ledger });
+    const setStatus = (status: "failed" | "done") =>
+      db.execute(sql`update sessions set status = ${status} where id = ${sessionId}`);
+    expect(await getSessionWorldChanges(sessionId)).toMatchObject({ tooLate: false });
+    // It fails, the world goes on without it, and a retry then finishes it.
+    await setStatus("failed");
+    const { sessionId: later } = await unstartedSession(campaignId, 1);
+    expect(await record(campaignId, later, update([]), noRecap)).toBe("recorded");
+    await setStatus("done");
+    expect(await nextWorldStep(campaignId)).toEqual({ kind: "finished" });
+    expect(await getSessionWorldChanges(sessionId)).toEqual({
+      status: null,
+      report: null,
+      pages: [],
+      tooLate: true,
+      hasNotes: ledger,
+    });
   });
 });

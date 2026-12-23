@@ -50,7 +50,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `recording_stopped_at` when an admin stopped a lost recording, whose
   `ended_at` is only the end of its last registered clip, and `ended_at`
   otherwise. A clip that began before it but ran past it is cut there before
-  its upload (`completeAudioSegment` in `@rainbot/worker`). Such a clip is awaited while its run still records or
+  its upload (`completeAudioSegment` in `@rainbot/worker`), and its `ended_at`
+  is the stop from the start. So a clip whose end equals the stop may still be
+  uncut: only one that ended before it is saved as it is. Such a clip is awaited while its run still records or
   transcribes, and otherwise starts as a gap. It refuses every clip of a
   session listed in `deleted_sessions` (`getDeletedSessionIds`), and throws for
   one that is merely missing: the bot deletes audio on a refusal, so a wrong or
@@ -58,9 +60,14 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   (`TimeLimitedDb` in `client.ts`), whose connections are closed when an
   attempt takes over 10 seconds; the bot's other queries may take 30, so
   hung clips would otherwise use up the connections heartbeats need.
+  `removeRecordedSegments` discards clips that should not have been recorded,
+  whatever their state, and lists their audio in `orphaned_objects`.
   `getClosedSessionDirs` names the guild's closed sessions among the bot's
   leftover clip directories.
 - `transcription.ts` — segment transcription checkpoints and aggregation barrier.
+  `listTranscribedSegments` is the live transcript people see, so it leaves out
+  the clips of voices left out in Who's who; the worker reads clips with
+  `getTranscriptSegments`.
   A run that only puts a transcript together again (new names) takes over
   every saved clip (`takeOverClips`) and waits for none: one without a
   transcription becomes `failed` in that run. Before any run aggregates, the
@@ -84,6 +91,9 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   changed starts a rewrite, in the same transaction, and only when the
   transcript or recap shown lacks it. Saving the same names again never does,
   whatever became of an earlier rewrite: only site admins retry those.
+  `getSessionSpeakers` gives a left out voice's samples without their text:
+  Who's who plays them, so the voice can be recognised and brought back, but
+  quotes nothing it said.
   `speaker-turns.ts` holds the pure parts (clip planning, samples, voice
   matching, putting names on clips).
 - `speaker-naming.ts` — which names a room recording's transcript and recap
@@ -109,7 +119,24 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   that recap (`publishWrittenRecap`) rather than fail the run, keeping the
   error and `failed_step` on it. `recap_naming` still says which names it has.
   `startInferenceRegeneration` takes its naming from the run that made the
-  published transcript, so a retry goes back for names that one lacks.
+  published transcript, so a retry goes back for names that one lacks. A run
+  that ends without lines keeps no recap, and publishing it also retires the
+  session's notes (`retireNotes`) when voices are left out, so nothing reads
+  what they said; a re-transcription that found no speech keeps the old notes.
+  With everyone left out, `failProcessingRun` retires them too. Ending without
+  lines checks for them in its own transaction (`hasLinesNow`), since another
+  job may have put some in since this one read none.
+- `silent-transcript.ts` — `transcriptSilentSql`, whether a finished session's
+  transcript has no lines (nobody spoke, or everyone who did is left out),
+  told by the run that made it, or the session's newest finished run, having
+  finished without a recap. The world
+  skips such a session instead of waiting for a recap, the backfill passes
+  over it, and `startInferenceRegeneration` refuses it (`nothingToRecapSql`)
+  unless names changed since. `keptResultsSql` is what the pages may call safe
+  of a session: a recap, and a transcript that has lines (notes prove neither).
+  A run that gives it a ledger later, because a
+  voice was brought back, puts its skipped world update back in the chain
+  (`requeueWorldUpdate`) while no later session was applied.
 - `session-deletion.ts` — `deleteSession`, the one way a session is deleted
   (campaign DM or admin, from the session page). It lists the id in
   `deleted_sessions`, so the bot can delete clips it still holds. A session in the world can
@@ -140,7 +167,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   Only a recording run posts one, a minute later, so the bot can take it back
   (`settleFailureNotice`) after saying it in the message about the stop. A later
   run that fails stays quiet, unless the channel was only told that the recap
-  waits for the audio: then the first one to fail posts the notice.
+  waits for the audio: then the first one to fail posts the notice. A run that
+  heard no speech while clips are missing (`failRunWithoutSpeech`) drops its
+  notice only when a message really said that audio isn't saved
+  (`unsaved_audio_told_at`, set by `noteUnsavedAudioTold`).
   The session becomes `failed` only if no run of it ever finished: a failed
   regeneration leaves a finished session `done` with its old results, and
   `getFailedRegeneration` tells admins about it on the session page.
@@ -222,7 +252,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   nothing while one attempt can take hours), plus marking them handled.
   A finished session whose transcript or recap lacks the names Who's who has,
   with no run going, is listed as `names`, by its newest run: every rewrite
-  for new names that failed for good. Its retry is the session's Regenerate.
+  for new names that failed for good. One without lines or a transcribed clip
+  isn't, since no name can give it a recap. Its retry is the session's Regenerate.
   `countOpenSessionProblems` also counts sessions held for the AI settings,
   once each and not when already failed or stuck, and each provider outage
   (`ai_outages`) once, however many sessions it holds, each busy provider
@@ -328,8 +359,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   a session with no world update (the `not-started` and `needs-recap`
   stages): `quietWorldHeadSql` (session-problems.ts, shared with the
   listing) is read with the head, and only a quiet head costs the same
-  memo's lookup. It carries the stage, whether an admin marked it handled,
-  and whether the session has a recap and a transcript.
+  memo's lookup. It carries the stage, and whether an admin marked it handled;
+  `writing.kept` and `failed[].kept` say what of the session is safe.
   Like `lostHolds`, a world job that comes back without the update changing
   reaches the pages within a minute; a restart touches the update, so it
   clears at once. A restart at a head with no update touches nothing, so
@@ -513,7 +544,8 @@ and run lock order", pins each pairing that once did):
   (a plain `UPDATE` that leaves the key alone is that). Anything that
   reaches `failRun` or the transcription barrier without taking a session
   lock first complies, since both lock the run before the session; for
-  example `markSegmentAudioFailed`, `completeSegmentTranscription`,
+  example `markSegmentAudioFailed`, `markSegmentDiscarded` (both the run first,
+  since `markSegmentReady` may be saving the same clip), `completeSegmentTranscription`,
   `failSegmentTranscription`, `failSpeakerDetection`,
   `claimAggregationIfReady`, `failProcessingRun`,
   `storeAggregatedTranscript`, `completeProcessingRun`,
@@ -541,15 +573,28 @@ and run lock order", pins each pairing that once did):
   the active run waits for billing: then it first takes the run, the session
   and its clips `NOWAIT` (`lockWaitingSession`), so it never waits for a
   transaction that waits for it, and refuses as busy instead.
+- **A clip and its run:** the run first (`lockRun`), also when the run is only
+  touched after the clip: `completeSegmentTranscription`,
+  `failSegmentTranscription`, `waitSegmentTranscription` and
+  `failTrackSplit`. Deleting a session removes its runs before its clips, and
+  a clip of a failed run may still be finishing then. (`parkSegment` takes the
+  clip first, but never touches the run of a session that can be deleted
+  without `lockWaitingSession`.)
 - **A late clip** (`markSegmentReady`, `registerLateSegments`): the session
   `FOR KEY SHARE`, then the active run (`registerLateSegments`: the clip's own
   run) `FOR SHARE`, then the clip `FOR UPDATE`. The key share lock
   waits for a run starting, so that run is seen, and never blocks the
   session writes of transactions holding a run. The run's share lock waits
   for the barrier (`FOR UPDATE`), so a run still transcribing counts the
-  clip. Run before clip is safe against `markSegmentAudioFailed` and
-  transcription completions (clip, then run), since they never work on a
-  clip this is saving.
+  clip. Everything else that takes both (`markSegmentAudioFailed`,
+  `markSegmentDiscarded`, transcription completions) takes the run before
+  the clip too, except `parkSegment` (above) and `reconcilePendingJobs`, which
+  at the worker's startup updates clips without a job and then locks runs.
+- **Several clips** (`removeRecordedSegments`): one transaction per clip, which
+  locks only that clip, and the barrier in a later one. Holding a clip while
+  waiting for another can deadlock with a late clip or a transcription
+  completing, which hold the run while they wait for a clip. It is the one
+  loop of queries here, over the few clips of someone who wasn't in the session.
 
 ## Count round trips
 
@@ -755,7 +800,10 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
   not a failure: the barrier moves on once every clip is terminal and fails
   the run only when no clip was transcribed. A run whose transcribed clips
   hold no speech fails too while it has gaps (`failRunWithoutSpeech`): someone
-  may have spoken in the missing clips. The transcript artifact lists
+  may have spoken in the missing clips. Lines of voices left out in Who's who
+  count as speech there (`hasTranscribedLines`), and with every voice left out
+  no clip is missed at all: such a session ends without a recap
+  (`silent-transcript.ts`). The transcript artifact lists
   its gaps (`Transcript.gaps`), `session_segments.ended_at` gives their
   length, and the session page says how much is missing. A failed-clip retry
   re-transcribes clips whose audio exists and leaves lost audio as gaps.
