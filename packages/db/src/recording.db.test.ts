@@ -330,6 +330,19 @@ describe("a clip whose upload failed", () => {
     expect((await segment(recording.sessionId, "clip-1"))!.audioStatus).toBe("ready");
   });
 
+  it("doesn't count failing again as progress of its run", async () => {
+    const recording = await startRecording();
+    await registerRecordingSegment(recording.sessionId, recording.runId, clipRef("clip-1"));
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "clip-1", "S3 down");
+    const first = await segment(recording.sessionId, "clip-1");
+
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "clip-1", "S3 still down");
+
+    const again = await segment(recording.sessionId, "clip-1");
+    expect(again!.error).toBe("S3 still down");
+    expect(again!.updatedAt).toEqual(first!.updatedAt);
+  });
+
   it("never undoes a clip that was already saved", async () => {
     const recording = await startRecording();
     await recordClip(recording, "clip-1");

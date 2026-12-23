@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
+import { utcClockTimestamp } from "./clock.ts";
 import { db, TimeLimitedDb } from "./client.ts";
 import {
   RECOVERABLE_SESSION_STATUSES,
@@ -492,7 +493,11 @@ export async function markSegmentAudioFailed(
         transcriptionStatus: "failed",
         transcribedAt: new Date(),
         error: message,
-        updatedAt: new Date(),
+        // The recorder tries a failed clip again every few minutes. Failing
+        // again is not progress of its run (runActivitySql), which would hide
+        // a stuck one.
+        updatedAt: sql`case when ${sessionSegments.audioStatus} = 'failed'
+          then ${sessionSegments.updatedAt} else ${utcClockTimestamp()} end`,
       })
       .where(
         and(

@@ -271,12 +271,14 @@ export {
   countFailedTranscriptions,
   failSegmentTranscription,
   getAudioSegmentRefs,
+  getSessionsMissingOnlyLateClips,
   getTranscriptGapSummary,
   getTranscriptGaps,
   getSpeakerAssignments,
   getTranscriptSegments,
   listTranscribedSegments,
   startFailedTranscriptionRetry,
+  startLateClipTranscription,
   startTranscriptRegeneration,
   waitSegmentTranscription,
   type SegmentForTranscription,
@@ -665,3 +667,4 @@ export {
   type PlannedClip,
   type SpeakerAssignment,
 } from "./speaker-turns.ts";
+export { isDatabaseUnreachable } from "./connection-errors.ts";

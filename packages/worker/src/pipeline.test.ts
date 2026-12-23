@@ -238,6 +238,19 @@ describe("completeAudioSegment", () => {
     expect(existsSync(clipPath)).toBe(true);
   });
 
+  it("writes nothing when a clip already on record as failed fails again", async () => {
+    storage.uploadFile.mockRejectedValue(new Error("storage down"));
+
+    await expect(
+      completeAudioSegment("session-1", "run-1", clipPath, ref, {
+        retryDelaysMs: [],
+        alreadyFailed: true,
+      }),
+    ).rejects.toThrow("storage down");
+    expect(db.markSegmentAudioFailed).not.toHaveBeenCalled();
+    expect(existsSync(clipPath)).toBe(true);
+  });
+
   it("retries marking the clip ready after a database blip", async () => {
     failTimes(db.markSegmentReady, 2);
 

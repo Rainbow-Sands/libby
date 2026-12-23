@@ -56,6 +56,8 @@ export const CLIP_RETRY_WINDOW_MS = 120_000;
 
 export interface ClipRetryOptions {
   retryDelaysMs?: readonly number[];
+  // The clip is on record as failed already: failing again writes nothing.
+  alreadyFailed?: boolean;
 }
 
 async function withRetry<T>(
@@ -152,7 +154,7 @@ export async function completeAudioSegment(
   runId: string,
   localPath: string,
   ref: SegmentRef,
-  { retryDelaysMs = CLIP_RETRY_DELAYS_MS }: ClipRetryOptions = {},
+  { retryDelaysMs = CLIP_RETRY_DELAYS_MS, alreadyFailed = false }: ClipRetryOptions = {},
 ): Promise<SegmentReadyResult> {
   const objectKey = audioObjectKey(sessionId, ref.segmentId, ref.audioFile);
   const contentType = audioMimeType(ref.audioFile);
@@ -183,6 +185,7 @@ export async function completeAudioSegment(
     );
   } catch (error) {
     // The local file is kept: it is the only copy until an upload succeeds.
+    if (alreadyFailed) throw error;
     const message = error instanceof Error ? error.stack || error.message : String(error);
     await markSegmentAudioFailed(sessionId, runId, ref.segmentId, message, endedAt).catch(
       (markError: unknown) => {
