@@ -38,6 +38,11 @@ vi.mock("./jobs.ts", () => ({
   },
   enqueueJobs: async () => {},
 }));
+// The fake database below reads plain columns only.
+vi.mock("./silent-transcript.ts", async () => {
+  const { sql } = await import("drizzle-orm");
+  return { nothingToRecapSql: () => sql`"no_lines"`, transcriptSilentSql: () => sql`"no_lines"` };
+});
 
 const {
   exhaustProcessingRun,

@@ -277,6 +277,7 @@ export {
   getPublishedLinesToKeep,
   getSessionsMissingOnlyLateClips,
   getTranscriptGapSummary,
+  hasTranscribedLines,
   keepPublishedLines,
   getTranscriptGaps,
   getSpeakerAssignments,

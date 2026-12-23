@@ -47,7 +47,7 @@ export async function session(
 }
 
 // A finished session whose run ended `hoursAgo` hours back, with a current
-// transcript (and a ledger unless it is from before ledgers), and no world
+// transcript with lines, so its run wrote a recap (and a ledger unless it is from before ledgers), and no world
 // update: the world chain stops here when the job that should take it next
 // was lost, or, for a session from before ledgers, on purpose until its
 // recap is rewritten.
@@ -60,8 +60,8 @@ export async function unstartedSession(
   const runId = randomUUID();
   const ended = sql`(now() at time zone 'UTC') - make_interval(hours => ${options.hoursAgo ?? 3})`;
   await db.execute(sql`
-    insert into processing_runs (id, session_id, kind, status, created_at, updated_at, finished_at)
-    values (${runId}, ${sessionId}, 'recording', 'done', ${ended}, ${ended}, ${ended})`);
+    insert into processing_runs (id, session_id, kind, status, recap, created_at, updated_at, finished_at)
+    values (${runId}, ${sessionId}, 'recording', 'done', 'recap', ${ended}, ${ended}, ${ended})`);
   const kinds = options.ledger === false ? ["transcript"] : ["transcript", "session_ledger"];
   for (const kind of kinds) {
     await db.execute(sql`

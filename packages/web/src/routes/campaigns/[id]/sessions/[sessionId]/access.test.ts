@@ -126,6 +126,7 @@ function sessionRow(overrides: Partial<SessionDetail> = {}): SessionDetail {
     worldStalled: false,
     regeneration: null,
     recapNamesBehind: false,
+    nothingToRecap: false,
     ...overrides,
   };
 }

@@ -85,7 +85,8 @@ export function mayRunAiSql(alias = "sessions", work: SessionAiWork = "run"): SQ
 
 // Whether a run of the session in scope as `alias`, parked for billing, keeps
 // the world chain from later sessions: only while the world still needs what
-// it makes. The world has not settled the session, nor gone past it, and no
+// it makes. The world has not settled the session (one skipped for want of a
+// ledger can still join, requeueWorldUpdate), nor gone past it, and no
 // earlier run gave it a ledger. A finished session's parked rewrite may wait
 // for good, and the world can be written without it.
 export function parkedRunHoldsWorldSql(alias = "sessions"): SQL<boolean> {
@@ -93,7 +94,7 @@ export function parkedRunHoldsWorldSql(alias = "sessions"): SQL<boolean> {
   return sql<boolean>`(
     not exists (
       select 1 from "world_updates" "settled"
-      where "settled"."session_id" = ${s}."id" and "settled"."status" <> 'pending'
+      where "settled"."session_id" = ${s}."id" and "settled"."status" not in ('pending', 'skipped')
     )
     and not exists (
       select 1 from "world_updates" "past" join "sessions" "past_session"
