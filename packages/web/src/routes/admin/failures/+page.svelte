@@ -14,7 +14,7 @@
     failed: "Failed",
     partial: "Gaps",
     stuck: "Stuck",
-    names: "New names missing",
+    names: "Old names in recap",
     "on-hold": "Waiting on AI settings",
     world: "World update failed",
     "world-stuck": "World update stuck",
