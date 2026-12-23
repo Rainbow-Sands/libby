@@ -48,12 +48,16 @@ describe("trackSessionCompany", () => {
     expect(company.who()).toBe("known");
   });
 
-  it("counts people it is told about who aren't there", () => {
-    const { company, set } = setup({ "voice-1": ["alice"] });
-    company.meet(["bob"]);
-    expect(company.knows("bob")).toBe(true);
-    set("voice-1", ["bob"]);
-    expect(company.who()).toBe("known");
+  it("takes the session's people after a restart, not whoever is there", () => {
+    const { client, state } = setup({ "voice-1": ["mallory"] });
+    state.recording = false;
+    const company = trackSessionCompany(client as unknown as Client, "guild-1", {
+      channelId: () => "voice-1",
+      recording: () => state.recording,
+      known: ["alice"],
+      onChange: () => {},
+    });
+    expect(company.who()).toBe("strangers");
   });
 
   it("does not count bots, in the channel or in the session", () => {

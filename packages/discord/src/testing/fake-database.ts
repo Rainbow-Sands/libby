@@ -4,6 +4,7 @@
 import { rm } from "node:fs/promises";
 import type { RecoverableSession } from "@rainbot/db";
 import type { SegmentRef } from "@rainbot/worker";
+import { TEXT } from "./fake-gateway.ts";
 
 interface Row extends SegmentRef {
   audioStatus: "recording" | "ready" | "discarded";
@@ -56,8 +57,9 @@ export const fakeWorker = {
   completeAudioSegment: async (_session: string, _run: string, file: string, ref: SegmentRef) => {
     await reach();
     database.rows.get(ref.segmentId)!.audioStatus = "ready";
-    database.queued.push(ref.userId);
+    // First, so that a test that waits for the clip finds its file gone.
     await rm(file);
+    database.queued.push(ref.userId);
   },
   discardAudioSegment: async (_session: string, _run: string, segmentId: string) => {
     await reach();
@@ -113,8 +115,9 @@ export const fakeDb = {
       userIds: [...new Set([...database.rows.values()].map((row) => row.userId))],
       lastClipAt: null,
     }),
+  saveRecordingChannel: () => answer(undefined),
   isRecordingOpen: () => answer(database.status === "recording"),
-  getProcessingRun: async () => null,
+  getProcessingRun: async () => ({ notificationChannelId: TEXT }),
   getCampaignMeta: async () => null,
   recordRecordingHeartbeat: () => answer(database.status === "recording"),
 };

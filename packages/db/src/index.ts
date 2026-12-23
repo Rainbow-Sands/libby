@@ -248,6 +248,7 @@ export {
   hasOpenRecordingForGuild,
   getSessionPeople,
   isRecordingOpen,
+  saveRecordingChannel,
   recordRecordingHeartbeat,
   markSegmentDiscarded,
   removeRecordedSegments,

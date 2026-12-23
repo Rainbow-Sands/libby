@@ -20,10 +20,24 @@ const UNREACHABLE_CODES = new Set([
   "57P03",
 ]);
 
+// pg, the driver pg-boss uses, gives no code to its own errors, only these
+// messages.
+const UNREACHABLE_MESSAGES = new Set([
+  "Client has encountered a connection error and is not queryable",
+  "Client was closed and is not queryable",
+  "Connection terminated",
+  "Connection terminated due to connection timeout",
+  "Connection terminated unexpectedly",
+  "Query read timeout",
+  "timeout exceeded when trying to connect",
+  "timeout expired",
+]);
+
 // Whether an error came from not reaching the database, rather than from what
 // was asked of it. Drizzle wraps the driver's error as the cause.
 export function isDatabaseUnreachable(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
+  if (UNREACHABLE_MESSAGES.has(error.message)) return true;
   const code = (error as { code?: unknown }).code;
   // Class 08 is Postgres's "connection exception".
   if (typeof code === "string" && (UNREACHABLE_CODES.has(code) || /^08...$/.test(code))) {

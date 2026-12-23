@@ -1,5 +1,5 @@
 import type { Client } from "discord.js";
-import { getRecentlyStoppedRecordings } from "@rainbot/db";
+import { getRecentlyStoppedRecordings, isDatabaseUnreachable } from "@rainbot/db";
 import { closeRecordingNotice, type CloseNoticeOptions } from "./recording-notice.ts";
 import {
   outcomeTold,
@@ -40,11 +40,11 @@ export async function outcomeAfterUploads(
 }
 
 // At startup: a restart between closing a session and saying what became of
-// it leaves its notice at "saving", or still offering its button. Sessions still open are recovery's. Never
-// rejects.
-export async function finishStoppedNotices(client: Client): Promise<void> {
+// it leaves its notice at "saving", or still offering its button. Sessions still
+// open are recovery's. Waits for a database that is away. Never rejects.
+export async function finishStoppedNotices(client: Client, retryMs = 30_000): Promise<void> {
   try {
-    for (const recording of await getRecentlyStoppedRecordings()) {
+    for (const recording of await listWhenReachable(retryMs)) {
       const outcome = await readStopOutcome(recording.sessionId, recording.sessionDir);
       await reportOutcome(client, recording, outcome, {
         onlyIfSaying: [SAVING_NOTE, stopNote("unclosed")],
@@ -52,5 +52,16 @@ export async function finishStoppedNotices(client: Client): Promise<void> {
     }
   } catch (error) {
     console.error("[notice] could not finish the notices of stopped recordings:", error);
+  }
+}
+
+async function listWhenReachable(retryMs: number) {
+  for (;;) {
+    try {
+      return await getRecentlyStoppedRecordings();
+    } catch (error) {
+      if (!isDatabaseUnreachable(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryMs));
+    }
   }
 }
