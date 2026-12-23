@@ -109,7 +109,18 @@ export async function checkRecordingControl(
   campaignId: string,
   action: RecordingAction,
 ): Promise<RecordingControlCheck> {
-  return verdict(await loadRecordingControl(campaignId), userId, action);
+  return recordingControlCheck(campaignId, action)(userId);
+}
+
+// The same for several people, who are all checked against one read. It begins
+// with the first of them, so however many ask meanwhile, they don't take longer.
+export function recordingControlCheck(
+  campaignId: string,
+  action: RecordingAction,
+): (userId: string) => Promise<RecordingControlCheck> {
+  let reading: ReturnType<typeof loadRecordingControl> | null = null;
+  return async (userId) =>
+    verdict(await (reading ??= loadRecordingControl(campaignId)), userId, action);
 }
 
 // The check behind /stop and the notice's Stop recording button. Stopping must work while the database is down
@@ -163,8 +174,8 @@ export interface AskedToStop {
   // Remembers on disk who asked, for a restart before the database is back.
   // Returns whether the disk took it.
   note: (userId: string) => boolean;
-  // None of them may stop it.
-  forget: () => void;
+  // Only these still wait for an answer. The others may not stop it.
+  keep: (userIds: string[]) => void;
   // One of them may.
   stop: () => void;
 }
@@ -224,8 +235,9 @@ export function rememberRecordingControl(
       asked.stop();
       return;
     }
+    const waiting = askers.size;
     for (const [userId, before] of askers) if (nth > before) askers.delete(userId);
-    if (askers.size === 0) asked.forget();
+    if (askers.size < waiting) asked.keep([...askers.keys()]);
   };
   schedule();
   return {

@@ -107,8 +107,9 @@ export interface ReadOutcomeOptions {
   doubtful?: boolean;
 }
 
-// Nobody should wait long for the words of a message.
-const READ_TIMEOUT_MS = 5_000;
+// Until then the message says that the audio is being saved. A database that is
+// only slow gets to answer: one that hangs fails by then (limitQueries).
+const READ_TIMEOUT_MS = 30_000;
 
 // Read once the session's shutdown is over. Never rejects.
 export async function readStopOutcome(

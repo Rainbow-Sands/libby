@@ -66,6 +66,12 @@ function readList(sessionDir: string, name: string): string[] | "damaged" | null
     json = readFileSync(path.join(sessionDir, name), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    // The error itself may not name the file, which somebody may have to repair.
+    console.error(
+      `[session] can't read ${path.join(sessionDir, name)}. Until it can be read, none of this ` +
+        "session's clips are saved or removed, and a stranger's clip may still be in it:",
+      error,
+    );
     throw error;
   }
   let items: unknown;

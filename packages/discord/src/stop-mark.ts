@@ -154,15 +154,16 @@ export function markEarlierSessionsStopped(guildId: string): void {
 }
 
 // Someone asked to stop one of those sessions (null for /stop, which names none).
+// Returns whether a restart would know of it.
 export function noteStopAsked(
   guildId: string,
   userId: string,
   sessionId: string | null = null,
-): void {
-  for (const sessionDir of earlierSessionDirs(guildId)) {
-    if (sessionId !== null && path.basename(sessionDir) !== sessionId) continue;
-    noteAsker(sessionDir, userId);
-  }
+): boolean {
+  const noted = earlierSessionDirs(guildId)
+    .filter((sessionDir) => sessionId === null || path.basename(sessionDir) === sessionId)
+    .map((sessionDir) => noteAsker(sessionDir, userId));
+  return noted.length > 0 && noted.every(Boolean);
 }
 
 // Someone asked to stop this session. Returns whether that is on the disk, so
@@ -192,8 +193,18 @@ export function readStopAskers(sessionDir: string): string[] {
   }
 }
 
-// Once whoever asked turned out not to be allowed to: they must not end the
-// session later because they were given a role since.
+// Forgets everyone else who asked, once they turned out not to be allowed to:
+// they must not end the session later because they were given a role since.
+export function keepStopAskers(sessionDir: string, userIds: readonly string[]): void {
+  try {
+    if (userIds.length > 0) writeNote(sessionDir, ASKED, { userIds });
+    else forgetStopAskers(sessionDir);
+  } catch (error) {
+    console.error(`[session] could not note who still asks for a stop in ${sessionDir}:`, error);
+  }
+}
+
+// The same for all of them.
 export function forgetStopAskers(sessionDir: string): void {
   remove(sessionDir, ASKED);
   remove(sessionDir, `${ASKED}.tmp`);

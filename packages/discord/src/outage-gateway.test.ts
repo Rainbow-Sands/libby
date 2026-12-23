@@ -351,6 +351,8 @@ describe("a /stop during a recording from someone Libby can't check", () => {
       database.down = false;
       await until(() => !isRecording());
       await until(() => database.status === "transcribing");
+      // The disk is real, and wait() alone could outrun the bot's reading of it.
+      await until(() => /recap/.test(gateway.posts[0] ?? ""));
       await wait();
       expect(gateway.posts).toEqual([STOPPED]);
       expect(database.queued).toEqual([ALICE, ALICE]);

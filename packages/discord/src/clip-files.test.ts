@@ -820,6 +820,15 @@ describe("listSidecarSpeakers", () => {
     });
   });
 
+  it("goes by the start of a clip whose end is earlier", async () => {
+    const { sidecar } = await writeUnregisteredClip("one");
+    const ref = JSON.parse(readFileSync(sidecar, "utf8"));
+    await writeFile(sidecar, JSON.stringify({ ...ref, endedAt: "2025-12-31T23:59:59.000Z" }));
+    expect(await listSidecarSpeakers(sessionDir, later)).toMatchObject({
+      lastClipAt: new Date("2026-01-01T00:00:00.000Z"),
+    });
+  });
+
   it("says when a sidecar can't be read", async () => {
     const { sidecar } = await writeUnregisteredClip("damaged");
     await writeFile(sidecar, "{");

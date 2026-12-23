@@ -52,7 +52,7 @@ import { createShutdownFailures } from "./shutdown-failures.ts";
 import { removeRestartNote } from "./restart-note.ts";
 import { listEarlierPeople, TELL_UNSURE_AFTER_MS } from "./session-people.ts";
 import { recordingsDir } from "./recordings-dir.ts";
-import { checkRecordingControl, loadRecordingControl } from "./commands/recording-control.ts";
+import { loadRecordingControl, recordingControlCheck } from "./commands/recording-control.ts";
 import { noteUnusedClips } from "./unused-clips.ts";
 import {
   forgetStopAskers,
@@ -122,6 +122,9 @@ interface RecoveryState {
   // Whether a note of a stop couldn't be read in the last attempt: it may have
   // been stopped before the restart.
   unsure: boolean;
+  // Who may not according to the last read, but asked only after it began: they
+  // may have been given a role before that.
+  askedLate: Set<string>;
   // Who asked an earlier process for that, by session.
   askers: Map<string, string[]>;
   // The same about this process, also what came in since the last time.
@@ -137,6 +140,7 @@ function newRecoveryState(guildId: string): RecoveryState {
     outcome: null,
     tell: () => {},
     unsure: false,
+    askedLate: new Set(),
     askers: new Map(),
     stopWasAsked: rememberStops(guildId),
   };
@@ -144,9 +148,17 @@ function newRecoveryState(guildId: string): RecoveryState {
 
 async function checkStopAsked(session: RecoverableSession, state: RecoveryState): Promise<void> {
   if (state.askedFor) return;
-  const mayStop = async (userId: string) => {
-    const { allowed } = await checkRecordingControl(userId, session.campaignId, "stop");
+  // One read for everyone: with a slow database, someone who asks again and
+  // again would otherwise keep her out of voice. Whoever it came too early for
+  // is handed to the session if that goes on.
+  state.askedLate.clear();
+  let readAt = Infinity;
+  const check = recordingControlCheck(session.campaignId, "stop");
+  const mayStop = async (userId: string, askedAt = 0) => {
+    readAt = Math.min(readAt, Date.now());
+    const { allowed } = await check(userId);
     if (allowed) state.askedFor = state.stopAsked = true;
+    else if (askedAt >= readAt) state.askedLate.add(userId);
     return allowed;
   };
   for (const userId of state.askers.get(session.id) ?? []) if (await mayStop(userId)) return;
@@ -208,6 +220,7 @@ async function explainEnd(
   session: RecoverableSession,
   state: RecoveryState,
 ): Promise<void> {
+  // Nothing is left to say, so nobody waits for the database.
   if (state.told.stop && state.stopAsked) return;
   try {
     await checkStopAsked(session, state);
@@ -498,6 +511,8 @@ async function recoverSession(
       control,
     );
     forgetStopAskers(session.sessionDir);
+    const attached = getActiveSession(guild.id);
+    for (const userId of state.askedLate) attached?.control.ask(userId);
   } catch (error) {
     console.error(`[recovery] could not resume session ${session.id}, ending it:`, error);
     state.endInsteadOfResume = true;

@@ -13,6 +13,9 @@ export interface RecordingSession {
   control: RememberedControl;
   // How long the session has gone on, up to when it last recorded.
   lastedMs: () => number;
+  // Whether everyone is being told that it stopped, because of someone's earlier
+  // request (postStopped). A /stop that comes in then doesn't tell them again.
+  stopTold: () => boolean;
   // Ends the session and says what became of it. Rejects when it could not be
   // closed in the database.
   end: () => Promise<StopOutcome>;

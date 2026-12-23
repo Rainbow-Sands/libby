@@ -75,7 +75,7 @@ export function startRecordingHeartbeat(options: RecordingHeartbeatOptions): {
       // is no longer true. The newest is then sent once more.
       let givenUp = false;
       const late = () => {
-        if (givenUp) beatNow();
+        if (givenUp) beatOnce();
       };
       beat.then(late, late);
       const recording = await Promise.race([beat, timedOut]).catch((error: unknown) => {
@@ -103,9 +103,14 @@ export function startRecordingHeartbeat(options: RecordingHeartbeatOptions): {
       await tick();
     }
   };
-  const beatNow = () => {
+  const beatOnce = () => {
     if (beating) again = true;
     else void tick();
+  };
+  const beatNow = () => {
+    // News of its own, so it gets all the retries, also late in an outage.
+    failures = 0;
+    beatOnce();
   };
   const timer = setInterval(() => void tick(), options.intervalMs ?? RECORDING_HEARTBEAT_MS);
   const stop = () => {

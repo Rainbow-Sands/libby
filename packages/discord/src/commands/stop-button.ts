@@ -7,11 +7,16 @@ import {
   stoppedNotice,
 } from "../recording-notice.ts";
 import { readStopped } from "./dm-access.ts";
-import { requestStop, tryRecoveryNow } from "../pending-recovery.ts";
+import { requestStop, sayWhileWaiting, tryRecoveryNow } from "../pending-recovery.ts";
 import { noteStopAsked } from "../stop-mark.ts";
 import { checkStopControl } from "./recording-control.ts";
 import { answerIfPossible, deferPrivately, formatDuration, privately } from "./replies.ts";
-import { UNFINISHED_SHUTDOWN_REPLY, UNKNOWN_RECORDING_REPLY } from "./stop.ts";
+import {
+  CHECKING_REPLY,
+  STILL_OPEN_NOTE,
+  UNFINISHED_SHUTDOWN_REPLY,
+  unknownRecordingReply,
+} from "./stop.ts";
 
 export const ALREADY_STOPPED_REPLY = "This recording has already stopped.";
 
@@ -32,9 +37,12 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
 
   // After a restart, recovery may still be about to resume this recording, or
   // another process after the next one.
-  if (sessionId && !session && interaction.guildId) {
+  const noted =
+    sessionId !== null &&
+    !session &&
+    interaction.guildId !== null &&
     noteStopAsked(interaction.guildId, interaction.user.id, sessionId);
-  }
+  let recovering = false;
   if (
     sessionId &&
     !session &&
@@ -43,10 +51,13 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   ) {
     const trying = tryRecoveryNow(interaction.guildId);
     answerable = await deferPrivately(interaction);
-    const tried = await trying;
+    recovering = true;
+    const tried = await sayWhileWaiting(trying, () =>
+      answerIfPossible(answerable === true, () => interaction.editReply(CHECKING_REPLY)),
+    );
     session = getActiveSession(interaction.guildId);
     if (!session && tried && !tried.settled) {
-      await answerIfPossible(answerable, () => interaction.editReply(UNKNOWN_RECORDING_REPLY));
+      await answerIfPossible(answerable, () => interaction.editReply(unknownRecordingReply(noted)));
       return;
     }
   }
@@ -69,7 +80,8 @@ export async function stopButton(interaction: StopButtonInteraction): Promise<vo
   answerable ??= await deferPrivately(interaction);
   const control = await checkStopControl(interaction.user.id, session);
   if (!control.allowed) {
-    await answerIfPossible(answerable, () => interaction.editReply(control.reply));
+    const reply = recovering ? `${STILL_OPEN_NOTE} ${control.reply}` : control.reply;
+    await answerIfPossible(answerable, () => interaction.editReply(reply));
     return;
   }
 

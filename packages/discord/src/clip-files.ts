@@ -265,7 +265,8 @@ export async function listSidecarSpeakers(
     if (typeof sidecar !== "string") {
       if (Date.parse(sidecar.timestamp) >= before.getTime()) continue;
       userIds.add(sidecar.userId);
-      last = Math.max(last, Date.parse(sidecar.endedAt ?? sidecar.timestamp));
+      // The end can be before the start when the clock was set back.
+      last = Math.max(last, Date.parse(sidecar.timestamp), Date.parse(sidecar.endedAt ?? "") || 0);
     } else if (sidecar !== "missing") complete = false;
   }
   return { userIds, lastClipAt: last ? new Date(last) : null, complete };

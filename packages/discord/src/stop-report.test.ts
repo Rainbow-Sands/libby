@@ -217,8 +217,19 @@ describe("readStopOutcome", () => {
     vi.useFakeTimers();
     db.getSessionProgress.mockReturnValue(new Promise(() => {}));
     const outcome = readStopOutcome("s1", dir);
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(await outcome).toBe("unknown");
+  });
+
+  it("waits for a database that is only slow", async () => {
+    const progress = await db.getSessionProgress();
+    vi.useFakeTimers();
+    db.getSessionProgress.mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(progress), 20_000)),
+    );
+    const outcome = readStopOutcome("s1", dir);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await outcome).not.toBe("unknown");
   });
 });
 

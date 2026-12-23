@@ -12,6 +12,7 @@ export interface StopRequest {
   userId: string;
   // The session of the notice whose button was clicked; null for /stop.
   sessionId: string | null;
+  at: number;
 }
 
 interface PendingRecovery {
@@ -218,6 +219,30 @@ export interface TriedRecovery {
 
 // How long someone waits for the answer; the try goes on after that.
 const TRY_WAIT_MS = 30_000;
+// They hear that she is still at it after this long.
+export const SAY_CHECKING_MS = 3_000;
+
+// Waits for the result, and has something said meanwhile if it takes long.
+export async function sayWhileWaiting<T>(
+  result: Promise<T>,
+  say: () => Promise<unknown>,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<true>((resolve) => {
+    timer = setTimeout(() => resolve(true), SAY_CHECKING_MS);
+  });
+  const isLate = await Promise.race([
+    late,
+    result.then(
+      () => false,
+      () => false,
+    ),
+  ]);
+  clearTimeout(timer);
+  // Before the result, which has the last word.
+  if (isLate) await say();
+  return result;
+}
 
 // Tries what is left to recover in the server at once, because someone is
 // waiting for it. Null when nothing is. `tellsAll`: the caller will say
@@ -248,7 +273,7 @@ export function requestStop(
   sessionId: string | null = null,
 ): boolean {
   const recovery = pending.get(guildId);
-  recovery?.stopRequests.push({ userId, sessionId });
+  recovery?.stopRequests.push({ userId, sessionId, at: Date.now() });
   return recovery !== undefined;
 }
 
@@ -264,7 +289,8 @@ export function stopWasAsked(
   return rememberStops(guildId)(sessionId, mayStop);
 }
 
-type MayStop = (userId: string) => Promise<boolean>;
+// `askedAt` is in ms since 1970.
+type MayStop = (userId: string, askedAt: number) => Promise<boolean>;
 
 // The same question, which can still be asked once recovery has ended.
 export function rememberStops(
@@ -277,7 +303,7 @@ export function rememberStops(
       const request = recovery.stopRequests[next];
       if (!request) return false;
       if (request.sessionId !== null && request.sessionId !== sessionId) continue;
-      if (await mayStop(request.userId)) return true;
+      if (await mayStop(request.userId, request.at)) return true;
     }
     return true;
   };

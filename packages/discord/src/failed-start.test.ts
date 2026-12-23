@@ -149,6 +149,7 @@ const live = (sessionId: string, end = vi.fn(async () => "recap" as const)) => {
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
     lastedMs: () => 0,
+    stopTold: () => false,
     suspend: async () => {},
     postTo: () => {},
   });

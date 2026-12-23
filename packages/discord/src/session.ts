@@ -30,7 +30,7 @@ import {
   SAVING_NOTE,
   type StopOutcome,
 } from "./stop-outcome.ts";
-import { forgetStopAskers, markStopped, noteAsker, removeStopNotes } from "./stop-mark.ts";
+import { keepStopAskers, markStopped, noteAsker, removeStopNotes } from "./stop-mark.ts";
 import { outcomeAfterUploads, postStopped, reportOutcome } from "./stop-report.ts";
 import {
   type RecordingControlRecord,
@@ -476,13 +476,15 @@ export function attachRecordingSession(
   let stopped: ReturnType<typeof wentOnUntil> | null = null;
   const lastedMs = () => Math.max(0, (stopped ?? wentOnUntil()).until - startedAt.getTime());
 
+  let stopTold = false;
   const remembered = rememberRecordingControl(campaignId, control, {
     note: (userId) => noteAsker(sessionDir, userId),
-    forget: () => forgetStopAskers(sessionDir),
+    keep: (userIds) => keepStopAskers(sessionDir, userIds),
     stop: () => {
       console.log(`[session] stopping ${guildId}:${sessionId}, as someone asked before`);
       // Leaves voice, and is noted on disk, before anyone is told.
       const ending = endSession();
+      stopTold = true;
       const { tell } = postStopped(client, guildId, sessionId, findNotificationChannel, {
         durationMs: lastedMs(),
       });
@@ -741,6 +743,7 @@ export function attachRecordingSession(
     startedAt,
     control: remembered,
     lastedMs,
+    stopTold: () => stopTold,
     end: endSession,
     leftVoice,
     closed,
@@ -853,7 +856,8 @@ export function attachRecordingSession(
     busyClips.add(segmentId);
     const stoppedTalking = unseen.add(segmentId, userId);
     const startsAt = new Date();
-    lastClipAt = startsAt.getTime();
+    // The clock may have been set back since the last one.
+    lastClipAt = Math.max(lastClipAt, startsAt.getTime());
     startedHere.add(segmentId);
     segmentCounter++;
     // Resolve a readable label for the transcript. Use the account username so it
