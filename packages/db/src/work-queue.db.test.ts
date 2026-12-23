@@ -60,4 +60,31 @@ describe("workQueue", () => {
     expect(boss.getWipData()).toEqual([]);
     expect(tried.toSorted()).toEqual(ids.toSorted());
   });
+
+  it("stops one loop by its id while the other goes on", async () => {
+    const boss = await startJobQueue({ worker: true });
+    const first = Promise.withResolvers<void>();
+    const done: string[] = [];
+    const [long] = await addJobs(1);
+    const ids = await workQueue<{ runId: string }>(boss, queue, 2, {}, async ([job]) => {
+      if (job!.id === long) await first.promise;
+      done.push(job!.id);
+    });
+    expect(new Set(ids).size).toBe(2);
+    await expect.poll(() => boss.getWipData().some(({ count }) => count > 0)).toBe(true);
+    const busy = boss.getWipData().find(({ count }) => count > 0)!.id;
+
+    // The one without a job stops at once, the other when its job is done.
+    await boss.offWork(queue, { id: ids.find((id) => id !== busy)!, wait: true });
+    const stopped = boss.offWork(queue, { id: busy, wait: true });
+    const again = await workQueue<{ runId: string }>(boss, queue, 1, {}, async ([job]) => {
+      done.push(job!.id);
+    });
+    const [next] = await addJobs(1);
+    await expect.poll(() => done, { timeout: 10_000 }).toEqual([next]);
+    first.resolve();
+    await stopped;
+    expect(done).toEqual([next, long]);
+    expect(boss.getWipData().map(({ id }) => id)).toEqual(again);
+  });
 });

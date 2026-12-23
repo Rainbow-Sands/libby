@@ -538,6 +538,23 @@ describe("a worker that can't reach the storage while another can", () => {
     expect(told).toHaveBeenCalledTimes(calls);
   });
 
+  it("leaves its queues as soon as a job finds it cut off, and tells nobody after the watch", async () => {
+    const told = vi.fn();
+    const end = watchStorage(told);
+    await vi.waitFor(() => expect(told).toHaveBeenCalledExactlyOnceWith(false));
+    state.othersReachIt = true;
+    await transcribeOne("job-1", clip);
+    expect(told.mock.calls).toEqual([[false], [true]]);
+    end();
+
+    state.answering = true;
+    await checkStorageOutages();
+    state.answering = false;
+    await transcribeOne("job-1", clip);
+    expect(isCutOff()).toBe(true);
+    expect(told).toHaveBeenCalledTimes(2);
+  });
+
   it("doesn't speak for the storage to the others meanwhile", async () => {
     state.othersReachIt = true;
     await transcribeOne("job-1", clip);

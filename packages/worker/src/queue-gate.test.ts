@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { QueueGate } from "./queue-gate.ts";
+import { QueueGate, startGatedLoops } from "./queue-gate.ts";
 
+const running = new AbortController().signal;
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("a queue this worker leaves to others", () => {
@@ -13,6 +14,7 @@ describe("a queue this worker leaves to others", () => {
         steps.push("stop");
         return jobs.promise;
       },
+      running,
     );
     await gate.set(true);
     expect(steps).toEqual([]);
@@ -31,7 +33,7 @@ describe("a queue this worker leaves to others", () => {
 
   it("stays shut when the storage goes again meanwhile", async () => {
     const start = vi.fn(async () => undefined);
-    const gate = new QueueGate(start, async () => undefined);
+    const gate = new QueueGate(start, async () => undefined, running);
     const turn = gate.set(false);
     void gate.set(true);
     void gate.set(false);
@@ -45,10 +47,56 @@ describe("a queue this worker leaves to others", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const start = vi.fn(async () => undefined);
     start.mockRejectedValueOnce(new Error("database gone"));
-    const gate = new QueueGate(start, async () => undefined);
+    const gate = new QueueGate(start, async () => undefined, running);
     await gate.set(false);
     await gate.set(true);
     await gate.set(true);
     expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't start again once this worker is told to stop", async () => {
+    const start = vi.fn(async () => undefined);
+    const jobs = Promise.withResolvers<void>();
+    const shutdown = new AbortController();
+    const gate = new QueueGate(start, () => jobs.promise, shutdown.signal);
+    const turn = gate.set(false);
+    void gate.set(true);
+    // The stop comes while its last job still runs.
+    shutdown.abort();
+    jobs.resolve();
+    await turn;
+    await gate.set(true);
+    expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe("a queue with several loops", () => {
+  it("starts a loop again while another's long job still runs", async () => {
+    const long = Promise.withResolvers<void>();
+    let loops = 0;
+    const startLoop = vi.fn(async () => [`loop-${++loops}`]);
+    const offWork = vi.fn(async (_name: string, options?: { id?: string }) => {
+      if (options?.id === "loop-1") await long.promise;
+    });
+    const gates = await startGatedLoops({ offWork }, "runs", 2, startLoop, running);
+    expect(startLoop).toHaveBeenCalledTimes(2);
+
+    const turns = gates.map((gate) => gate.set(false));
+    for (const gate of gates) void gate.set(true);
+    await settle();
+    expect(offWork.mock.calls.map(([, options]) => options?.id)).toEqual(["loop-1", "loop-2"]);
+    expect(startLoop).toHaveBeenCalledTimes(3);
+    long.resolve();
+    await Promise.all(turns);
+    expect(startLoop).toHaveBeenCalledTimes(4);
+
+    // The loops it started since are the ones it stops next.
+    await Promise.all(gates.map((gate) => gate.set(false)));
+    expect(
+      offWork.mock.calls
+        .slice(2)
+        .map(([, options]) => options?.id)
+        .toSorted(),
+    ).toEqual(["loop-3", "loop-4"]);
   });
 });

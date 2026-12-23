@@ -9,14 +9,15 @@ import type { Job, PgBoss, WorkHandlerFor, WorkOptions } from "pg-boss";
 // Waking the loop from inside its own handler makes it fetch again right
 // after. A fetch that finds nothing runs no handler, so the loop then waits as
 // usual. Each loop is registered by itself, not with localConcurrency, which
-// gives only the first loop's id. boss.offWork(name) stops them all.
+// gives only the first loop's id. Returns their ids: boss.offWork(name, { id })
+// stops one, boss.offWork(name) all.
 export async function workQueue<Data, const Options extends WorkOptions = WorkOptions>(
   boss: Pick<PgBoss, "work" | "notifyWorker">,
   name: string,
   loops: number,
   options: Options & { localConcurrency?: never },
   handler: WorkHandlerFor<Options, Data>,
-): Promise<void> {
+): Promise<string[]> {
   const run = handler as (jobs: Job<Data>[]) => Promise<unknown>;
   const startLoop = async () => {
     let id: string | undefined;
@@ -29,6 +30,7 @@ export async function workQueue<Data, const Options extends WorkOptions = WorkOp
       options,
       wakeAndRun as WorkHandlerFor<Options, Data, unknown>,
     );
+    return id;
   };
-  await Promise.all(Array.from({ length: loops }, startLoop));
+  return Promise.all(Array.from({ length: loops }, startLoop));
 }
