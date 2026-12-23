@@ -168,6 +168,7 @@ describe("/start", () => {
     expect(db.setRecordingNoticeMessage).toHaveBeenCalledWith(
       worker.startRecordingSession.mock.calls[0][0].runId,
       "notice-1",
+      undefined,
     );
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
@@ -281,7 +282,11 @@ describe("/start", () => {
         embeds: [expect.objectContaining({ title: "Libby is recording" })],
       }),
     );
-    expect(db.setRecordingNoticeMessage).toHaveBeenCalledWith(expect.any(String), "notice-2");
+    expect(db.setRecordingNoticeMessage).toHaveBeenCalledWith(
+      expect.any(String),
+      "notice-2",
+      undefined,
+    );
   });
 
   // Billing never refuses a recording; it only adds a line about the recap.

@@ -1,6 +1,6 @@
 import type { StopOutcome } from "./stop-outcome.ts";
 
-interface RecordingSession {
+export interface RecordingSession {
   sessionId: string;
   // The campaign being recorded, whose setting decides who may stop it.
   campaignId: string;
@@ -22,6 +22,9 @@ interface RecordingSession {
   // active clips are finalized and uploaded, and the session stays open so
   // startup recovery resumes it.
   suspend: () => Promise<void>;
+  // Posts from now on in this channel, when the one /start was run in refuses
+  // messages.
+  postTo: (channelId: string) => void;
 }
 
 // One session per guild, multiple guilds per process.

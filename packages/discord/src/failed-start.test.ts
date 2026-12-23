@@ -11,6 +11,7 @@ const database = vi.hoisted(() => ({
   loseAnswer: false,
   rows: new Map<string, { sessionId: string; guildId: string; status: string }>(),
   settled: [] as string[],
+  settling: Promise.resolve(),
 }));
 const RecordingAlreadyOpenError = vi.hoisted(() => class extends Error {});
 const reach = vi.hoisted(() => () => {
@@ -35,6 +36,7 @@ vi.mock("@rainbot/db", () => ({
     database.rows.get(runId)!.status = "failed";
   },
   settleNoSpeechNotice: async (sessionId: string) => {
+    await database.settling;
     reach();
     database.settled.push(sessionId);
   },
@@ -85,6 +87,7 @@ const { closeFailedStart, forgetFailedStart, forgetUnsavedStart, LATE_COMMIT_MS,
   await import("./failed-start.ts");
 const {
   addUnfinishedShutdown,
+  getActiveSession,
   getUnfinishedShutdown,
   getUnfinishedShutdowns,
   removeUnfinishedShutdown,
@@ -142,6 +145,7 @@ const live = (sessionId: string, end = vi.fn(async () => "recap" as const)) => {
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
     suspend: async () => {},
+    postTo: () => {},
   });
   return end;
 };
@@ -280,6 +284,25 @@ describe("a /start that can't join voice", () => {
     });
     await expect(runStart()).rejects.toThrow("could not start the heartbeat");
     await vi.waitFor(() => expect(statuses()).toEqual(["transcribing"]));
+    await vi.waitFor(() => expect(getUnfinishedShutdowns()).toEqual([]));
+  });
+});
+
+describe("a /start that fails after Libby began to record", () => {
+  it("stops recording before it waits for the database", async () => {
+    let answer!: () => void;
+    database.settling = new Promise((resolve) => (answer = resolve));
+    session.attachRecordingSession.mockImplementationOnce((...args: unknown[]) => {
+      live(args[4] as string).mockImplementation(async () => {
+        setActiveSession(GUILD, null);
+        return "recap" as const;
+      });
+      throw new Error("could not start the heartbeat");
+    });
+    await expect(runStart()).rejects.toThrow("could not start the heartbeat");
+    expect(getActiveSession(GUILD)).toBeNull();
+    answer();
+    await vi.waitFor(() => expect(database.settled).toHaveLength(1));
     await vi.waitFor(() => expect(getUnfinishedShutdowns()).toEqual([]));
   });
 });

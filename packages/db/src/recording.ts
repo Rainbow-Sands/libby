@@ -146,10 +146,20 @@ export interface RecordingNotice {
   messageId: string;
 }
 
-export async function setRecordingNoticeMessage(runId: string, messageId: string): Promise<void> {
+// channelId: when the notice went to another channel than the run's, which
+// refuses messages. What the run still has to say then goes there too.
+export async function setRecordingNoticeMessage(
+  runId: string,
+  messageId: string,
+  channelId?: string,
+): Promise<void> {
   await db
     .update(processingRuns)
-    .set({ recordingNoticeMessageId: messageId, updatedAt: new Date() })
+    .set({
+      recordingNoticeMessageId: messageId,
+      ...(channelId ? { notificationChannelId: channelId } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(processingRuns.id, runId));
 }
 

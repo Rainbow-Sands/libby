@@ -598,6 +598,7 @@ export function attachRecordingSession(
     },
   });
 
+  let notificationChannel: Promise<string | null> | null = null;
   setActiveSession(guildId, {
     sessionId,
     campaignId,
@@ -608,6 +609,7 @@ export function attachRecordingSession(
     closed,
     settled,
     suspend: suspendSession,
+    postTo: (postChannelId) => (notificationChannel = Promise.resolve(postChannelId)),
   });
 
   // Bots (music bots and the like) are not players. A member missing from
@@ -833,7 +835,6 @@ export function attachRecordingSession(
   // Posts to the channel /start was run in, if the session has one.
   // Looked up once, at the start, so that a message about an outage doesn't
   // wait for a database the same outage took away.
-  let notificationChannel: Promise<string | null> | null = null;
   const findNotificationChannel = () => {
     notificationChannel ??= getProcessingRun(runId).then(
       (run) => run?.notificationChannelId ?? null,

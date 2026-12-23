@@ -220,9 +220,16 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   directory (`failed-start.json`, naming the run) makes recovery end the
   session instead of resuming it. Of two `/start`s at the same moment, the
   database refuses one (`RecordingAlreadyOpenError`), which wrote nothing. Once
-  Libby records, `/start` must not throw: people would be told it failed. When
-  its answer can't be sent, the notice goes to the channel itself instead, so
-  that nobody is recorded without being told.
+  Libby records, `/start` must not throw: people would be told it failed.
+- Nobody may be recorded without anyone being told (`start-notice.ts`). When
+  `/start`'s public answer can't be posted, the notice goes to the channel
+  itself, tried until Discord takes it. When that channel refuses it (a 403 or
+  404, or it can't be found), it goes to the voice channel's own chat, which
+  then also gets the session's later messages (`notification_channel_id`).
+  When both refuse, Libby records on if the person who ran `/start` got the
+  private answer, and logs that; otherwise she ends the recording, which is
+  processed like any other. After posting, she checks again whether `/stop`
+  came meanwhile.
 - Shutdown and recovery wait for uploads only until no clip has been saved for
   90s, and 5 minutes in all (`save-limit.ts`), so storage that hangs can't hold
   the session `closing` or keep recovery out of voice. Every clip still gets

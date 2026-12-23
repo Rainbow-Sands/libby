@@ -1528,6 +1528,16 @@ describe("ending a session", () => {
     expect(sent).toEqual([voiceLostNotice("kicked")]);
   });
 
+  it("posts in the channel it is told to use instead", async () => {
+    const { watch, client } = attach();
+    await settle();
+    getActiveSession(GUILD)!.postTo("voice-1");
+    watch.options.onGraceStart!(120_000);
+    await settle();
+    expect(client.channels.fetch).toHaveBeenLastCalledWith("voice-1");
+    expect(sent).toHaveLength(1);
+  });
+
   it("posts nothing when the session has no notification channel", async () => {
     db.getProcessingRun.mockResolvedValue({ notificationChannelId: null });
     const { watch, channel } = attach();

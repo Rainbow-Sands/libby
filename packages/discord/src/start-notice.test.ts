@@ -1,0 +1,205 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => ({ setRecordingNoticeMessage: vi.fn(async () => {}) }));
+vi.mock("@rainbot/db", () => db);
+const recordingNotice = vi.hoisted(() => ({ closeRecordingNotice: vi.fn(async () => true) }));
+vi.mock("./recording-notice.ts", () => recordingNotice);
+const stopReport = vi.hoisted(() => ({ reportOutcome: vi.fn(async () => {}) }));
+vi.mock("./stop-report.ts", () => stopReport);
+
+const { postStartNotice } = await import("./start-notice.ts");
+const { setActiveSession } = await import("./recording.ts");
+
+const STARTED = {
+  guildId: "guild-1",
+  sessionId: "s1",
+  runId: "run-1",
+  channelId: "text-1",
+  voiceChannelId: "voice-1",
+};
+const NOTICE = { embeds: [], components: [], allowedMentions: { parse: [] } } as never;
+const refusal = (status = 403) => Object.assign(new Error("Missing Access"), { status });
+const down = () => Object.assign(new Error("Service Unavailable"), { status: 503 });
+
+type Send = () => Promise<{ id: string }>;
+// What each channel does with a message. One left out doesn't exist (null).
+let sends: Record<string, Send>;
+const sent: string[] = [];
+const takes =
+  (id: string): Send =>
+  async () => ({ id });
+const refuses =
+  (status?: number): Send =>
+  async () => {
+    throw refusal(status);
+  };
+
+const end = vi.fn(async () => {
+  setActiveSession("guild-1", null);
+  return "recap" as const;
+});
+const postTo = vi.fn();
+const record = () =>
+  setActiveSession("guild-1", {
+    sessionId: "s1",
+    end,
+    postTo,
+    closed: Promise.resolve("recap"),
+    settled: Promise.resolve(null),
+  } as never);
+
+// answers: whether Discord takes the private answer to /start. The public one
+// always fails here, unless followUp says otherwise.
+function start({ answers = false, followUp = refuses() } = {}) {
+  const client = {
+    channels: {
+      fetch: vi.fn(async (id: string) => {
+        const send = sends[id];
+        if (!send) return null;
+        return { isSendable: () => true, send: () => (sent.push(id), send()) };
+      }),
+    },
+  };
+  return postStartNotice(
+    {
+      commandName: "start",
+      client: client as never,
+      editReply: async () => {
+        if (!answers) throw new Error("Unknown interaction");
+      },
+      followUp,
+      deleteReply: async () => {},
+    },
+    NOTICE,
+    STARTED,
+  );
+}
+const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  for (const level of ["error", "warn"] as const) {
+    vi.spyOn(console, level).mockImplementation(() => undefined);
+  }
+  sent.length = 0;
+  sends = {};
+  record();
+});
+afterEach(() => {
+  setActiveSession("guild-1", null);
+  vi.useRealTimers();
+});
+
+describe("postStartNotice", () => {
+  it("posts nothing more once the public answer is out", async () => {
+    sends = { "text-1": takes("n2") };
+    await start({ answers: true, followUp: takes("n1") });
+    await wait(60_000);
+    expect(sent).toEqual([]);
+    expect(db.setRecordingNoticeMessage).toHaveBeenCalledExactlyOnceWith("run-1", "n1", undefined);
+    expect(recordingNotice.closeRecordingNotice).not.toHaveBeenCalled();
+  });
+
+  it("goes on trying the channel while Discord is down", async () => {
+    const send = vi.fn(takes("n2")).mockRejectedValueOnce(down()).mockRejectedValueOnce(down());
+    sends = { "text-1": send, "voice-1": takes("n3") };
+    await start();
+    await wait(60_000);
+    expect(sent).toEqual(["text-1", "text-1", "text-1"]);
+    expect(db.setRecordingNoticeMessage).toHaveBeenCalledExactlyOnceWith("run-1", "n2", undefined);
+    expect(postTo).not.toHaveBeenCalled();
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it("stops trying once the recording has ended", async () => {
+    sends = { "text-1": vi.fn(takes("n2")).mockRejectedValueOnce(down()) };
+    await start();
+    setActiveSession("guild-1", null);
+    await wait(60_000);
+    expect(sent).toEqual(["text-1"]);
+  });
+
+  it.each([
+    ["refuses it", { "text-1": refuses() }],
+    ["was deleted", { "text-1": refuses(404) }],
+    ["can't be found", {}],
+  ])("uses the voice channel's chat when the channel %s", async (_why, channels) => {
+    sends = { ...channels, "voice-1": takes("n3") };
+    await start({ answers: true });
+    await wait(60_000);
+    expect(sent.filter((id) => id === "voice-1")).toHaveLength(1);
+    // So that it can be edited, and the recap's link is seen.
+    expect(db.setRecordingNoticeMessage).toHaveBeenCalledExactlyOnceWith("run-1", "n3", "voice-1");
+    expect(postTo).toHaveBeenCalledExactlyOnceWith("voice-1");
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it("goes on trying the voice channel's chat while only that is down", async () => {
+    sends = {
+      "text-1": refuses(),
+      "voice-1": vi.fn(takes("n3")).mockRejectedValueOnce(down()),
+    };
+    await start();
+    await wait(10_000);
+    expect(db.setRecordingNoticeMessage).toHaveBeenCalledExactlyOnceWith("run-1", "n3", "voice-1");
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it("records on when both refuse but the person who ran /start was told", async () => {
+    sends = { "text-1": refuses(), "voice-1": refuses() };
+    await start({ answers: true });
+    await wait(24 * 60 * 60_000);
+    // It doesn't keep asking.
+    expect(sent).toEqual(["text-1", "voice-1"]);
+    expect(end).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("only the person"),
+    );
+  });
+
+  it("ends the recording when nobody at all could be told", async () => {
+    sends = { "text-1": refuses() };
+    end.mockRejectedValueOnce(new Error("database down"));
+    await start();
+    await wait();
+    expect(end).toHaveBeenCalledOnce();
+  });
+
+  it("never ends another recording of the server", async () => {
+    sends = {
+      "text-1": async () => {
+        setActiveSession("guild-1", { sessionId: "s2", end } as never);
+        throw refusal();
+      },
+      "voice-1": refuses(),
+    };
+    await start();
+    await wait(60_000);
+    expect(end).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the channel", false],
+    ["the answer", true],
+  ])("says it stopped when /stop came while %s was being posted", async (_where, answers) => {
+    const post = async () => {
+      setActiveSession("guild-1", null);
+      return { id: "n2" };
+    };
+    sends = { "text-1": post };
+    await start({ answers, followUp: post });
+    await wait();
+    expect(recordingNotice.closeRecordingNotice).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      "run-1",
+      "Libby is saving the audio.",
+      { onlyIfSaying: [] },
+    );
+    expect(stopReport.reportOutcome).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      { runId: "run-1", sessionId: "s1" },
+      "recap",
+    );
+  });
+});

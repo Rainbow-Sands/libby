@@ -126,8 +126,8 @@ export function closeFailedStart(start: FailedStart): void {
       // It got as far as registering itself: its own shutdown leaves voice.
       const active = getActiveSession(guildId);
       if (active?.sessionId === sessionId) {
-        // Closing it queues the notice. Below, it is tried again.
-        await settleNoSpeechNotice(sessionId).catch(() => undefined);
+        // First of all, whatever the database does: she must not go on
+        // recording when people were told that it didn't work.
         await active
           .end()
           .catch((error: unknown) =>

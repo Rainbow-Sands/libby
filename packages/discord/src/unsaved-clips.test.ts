@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ vi.mock("@rainbot/worker", () => ({}));
 const db = vi.hoisted(() => ({
   getClosedSessionDirs: vi.fn(),
   getDeletedSessionIds: vi.fn(),
+  getProcessingRun: vi.fn(),
   getSessionsMissingOnlyLateClips: vi.fn(),
   startLateClipTranscription: vi.fn(),
 }));
@@ -62,6 +63,7 @@ function recordHere(sessionId: string) {
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
     suspend: async () => {},
+    postTo: () => {},
   });
 }
 
@@ -117,6 +119,21 @@ describe("retryUnsavedClips", () => {
     await retryUnsavedClips(root);
 
     expect(saved()).toEqual(["session-guild-2"]);
+  });
+
+  it("clears what a failed /start left when its session was never saved", async () => {
+    const sessionDir = path.join(root, "guild-1", "session-guild-1");
+    const note = path.join(sessionDir, "failed-start.json");
+    await writeFile(note, JSON.stringify({ runId: "run-1" }));
+    const anHourAgo = new Date(Date.now() - 60 * 60_000);
+    await utimes(note, anHourAgo, anHourAgo);
+    db.getClosedSessionDirs.mockResolvedValue([]);
+    db.getProcessingRun.mockResolvedValue(null);
+
+    await retryUnsavedClips(root);
+
+    expect(db.getProcessingRun).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(existsSync(sessionDir)).toBe(false);
   });
 
   it("never touches a session that is still recording or closing", async () => {

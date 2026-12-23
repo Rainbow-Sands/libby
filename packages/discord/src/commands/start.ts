@@ -9,17 +9,16 @@ import {
   getCampaignsForGuild,
   hasOpenRecordingForGuild,
   RecordingAlreadyOpenError,
-  setRecordingNoticeMessage,
 } from "@rainbot/db";
 import { startRecordingSession } from "@rainbot/worker";
 import { tryRecoveryNow } from "../pending-recovery.ts";
 import { getActiveSession, noteStartedHere } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
 import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, campaignAutocomplete } from "./autocomplete.ts";
-import { announce, privately } from "./replies.ts";
+import { privately } from "./replies.ts";
 import { checkRecordingControl } from "./recording-control.ts";
-import { isRefusedByDiscord, postUntilSent } from "../post-retry.ts";
 import { recordingNotice } from "../recording-notice.ts";
+import { postStartNotice } from "../start-notice.ts";
 import { WEB_URL } from "../env.ts";
 import { readStartNote } from "./dm-access.ts";
 import { closeFailedStart, finishFailedStarts } from "../failed-start.ts";
@@ -93,7 +92,7 @@ export const start = {
       await interaction.editReply("That campaign does not exist in this server.");
       return;
     }
-    // Still private: the deferred reply is ephemeral until announce() below.
+    // Still private: the deferred reply is ephemeral until postStartNotice() below.
     // Only for a campaign of this server: a typed value may be anything.
     const control = await checkRecordingControl(interaction.user.id, campaignId, "start");
     if (!control.allowed) {
@@ -172,32 +171,12 @@ export const start = {
       note,
       waits,
     });
-    // Remembered so the notice can say the recording stopped, even after a restart.
-    const remember = (noticeId: string) =>
-      setRecordingNoticeMessage(runId, noticeId).catch((error: unknown) =>
-        console.error(`Could not save the recording notice for session ${sessionId}:`, error),
-      );
-    // Libby is recording: from here on nothing may say that /start failed.
-    const noticeId = await announce(interaction, notice).catch((error: unknown) => {
-      console.error(`Could not answer the /start of session ${sessionId}:`, error);
-      return null;
+    await postStartNotice(interaction, notice, {
+      guildId,
+      sessionId,
+      runId,
+      channelId: interaction.channelId,
+      voiceChannelId: channelId,
     });
-    if (noticeId) {
-      await remember(noticeId);
-      return;
-    }
-    // Nobody may be recorded without being told, so the notice goes to the
-    // channel itself, for as long as it takes while Libby records.
-    void postUntilSent(
-      `the notice of ${sessionId}`,
-      async () => {
-        const channel = await interaction.client.channels.fetch(interaction.channelId);
-        if (channel?.isSendable()) await remember((await channel.send(notice)).id);
-      },
-      {
-        wanted: () => getActiveSession(guildId)?.sessionId === sessionId,
-        hopeless: isRefusedByDiscord,
-      },
-    );
   },
 };

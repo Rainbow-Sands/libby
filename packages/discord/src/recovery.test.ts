@@ -137,6 +137,7 @@ function recordHere(sessionId: string) {
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
     suspend: async () => {},
+    postTo: () => {},
   });
 }
 
@@ -478,6 +479,7 @@ describe("recoverSessions", () => {
         closed: Promise.resolve("recap" as const),
         settled: Promise.resolve(null),
         suspend: async () => {},
+        postTo: () => {},
       });
       throw new Error("voice adapter error");
     });
@@ -1144,6 +1146,16 @@ describe("a session whose /start reported a problem before the restart", () => {
     expect(db.settleNoSpeechNotice).toHaveBeenCalledWith("s1");
     expect(posted()).toEqual([]);
     expect(existsSync(sessionDir)).toBe(false);
+  });
+
+  it("is closed without a word when its server couldn't be loaded for long", async () => {
+    await note("run-s1");
+    db.getRecoverableSessionsForGuild.mockRejectedValueOnce(new Error("database down"));
+    const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+    await recoverSessions(bot, { retryDelaysMs: [] });
+    await getUnfinishedShutdown("guild-1")!();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1");
+    expect(posted()).toEqual([]);
   });
 
   it("is resumed when the note is about another start", async () => {
