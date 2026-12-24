@@ -56,7 +56,8 @@ conventions.
   SIGKILL, since ffmpeg can put off SIGTERM. A crash in ffmpeg's own code or a run
   into the limit makes the file suspect (`isFileSuspect`), and is retried like any
   other failure. When the last attempt at a track ends so too, that track alone is a
-  gap (`TRACK_BREAKS_FFMPEG`), which "Run again" tries once more. What the machine does (the OOM killer, a full disk, a failing disk, a
+  gap (`TRACK_BREAKS_FFMPEG`), which "Run again" tries once more. So it is after the second run into
+  the limit (`noteTrackOverTime`), whatever the other attempts ended with: each can take hours. What the machine does (the OOM killer, a full disk, a failing disk, a
   shutdown) never makes a file suspect, and neither does a crash or the limit while
   ffmpeg fails on `src/known-good/` too, as after a bad deploy: `toWav` converts
   those the same way before it blames a file. A file cut off in its first few hundred bytes

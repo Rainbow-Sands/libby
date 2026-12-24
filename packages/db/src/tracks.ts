@@ -9,6 +9,7 @@ import { failRun } from "./run-failure.ts";
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
 import {
+  TRACK_OVER_TIME,
   TRACK_SPLIT_EXHAUSTED,
   breakingTrackSql,
   goneTrackSql,
@@ -240,6 +241,26 @@ export async function waitTrackSplit(
     }
     return wait;
   });
+}
+
+// Notes that ffmpeg ran into its time limit on a track, and says whether it had
+// before in the same run. The job's own count of attempts can't tell, since a
+// crash or a worker that went away spends them too.
+export async function noteTrackOverTime(job: SplitTrackJob): Promise<boolean> {
+  const first = await db
+    .update(sessionSegments)
+    .set({ error: TRACK_OVER_TIME, updatedAt: new Date() })
+    .where(
+      and(
+        eq(sessionSegments.sessionId, job.sessionId),
+        eq(sessionSegments.segmentId, job.segmentId),
+        eq(sessionSegments.transcriptionRunId, job.runId),
+        eq(sessionSegments.audioStatus, "recording"),
+        sql`${sessionSegments.error} is distinct from ${TRACK_OVER_TIME}`,
+      ),
+    )
+    .returning({ segmentId: sessionSegments.segmentId });
+  return first.length === 0;
 }
 
 // A track Libby couldn't split is a gap, like a clip whose audio was lost; the

@@ -26,6 +26,8 @@ import {
   createTrackUploadSession,
   exhaustTrackSplit,
   failTrackSplit,
+  noteTrackOverTime,
+  waitTrackSplit,
   getTrackSplitTarget,
   listUnsplitTracks,
   type TrackClip,
@@ -563,6 +565,30 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       gaps: { lost: 1, breaking: 2, failed: 0 },
       clipFailures: { breakingTracks },
     });
+  });
+
+  it("counts runs into the time limit anew for each run and track", async () => {
+    const { sessionId, runId, job } = await upload(["lyra", "pip"]);
+    const pip = job("track-02");
+    expect(await noteTrackOverTime(pip)).toBe(false);
+    expect(await noteTrackOverTime(job("track-01"))).toBe(false);
+    // Held for the storage in between: a new job of the same run.
+    await waitTrackSplit(pip, randomUUID(), "S3 is away", 60);
+    expect(await getTrackSplitTarget(pip)).not.toBeNull();
+    expect(await noteTrackOverTime(pip)).toBe(true);
+    await failTrackSplit(pip, TRACK_BREAKS_FFMPEG);
+    // The other one got through after all.
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
+    expect((await segment(sessionId, "track-01"))!.error).toBeNull();
+    await transcribeClip(sessionId, "track-01-00001");
+    await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+    await finishRun(sessionId, runId);
+
+    const again = { ...pip, runId: await startFailedTranscriptionRetry(sessionId) };
+    // A late job of the run before changes nothing.
+    await noteTrackOverTime(pip);
+    expect(await noteTrackOverTime(again)).toBe(false);
+    expect(await noteTrackOverTime(again)).toBe(true);
   });
 
   it("finishes a session that never finished without a track that breaks ffmpeg again", async () => {

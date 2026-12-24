@@ -20,6 +20,10 @@ export const TRACK_RECORDING_GONE =
 export const TRACK_BREAKS_FFMPEG =
   "Libby couldn't prepare this recording for transcribing in several tries, so it is missing from the transcript.";
 
+// Kept on a track that still waits to be cut, once ffmpeg ran into its time limit
+// on it (noteTrackOverTime). No page shows it, and a new run clears it.
+export const TRACK_OVER_TIME = "The conversion of this recording ran into its time limit once.";
+
 export function breakingTrackSql(): SQL<boolean> {
   const seg = sessionSegments;
   return sql<boolean>`(${seg.audioStatus} = 'failed'

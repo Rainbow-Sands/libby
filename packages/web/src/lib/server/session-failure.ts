@@ -154,7 +154,7 @@ export function breakingTracksFix(
   return {
     ...noLink(
       [
-        `Libby tried several times to convert ${one ? "this recording" : "these recordings"} (${whichTracks(tracks)}), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more.`,
+        `Libby tried more than once to convert ${one ? "this recording" : "these recordings"} (${whichTracks(tracks)}), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more.`,
         keeps && "If that fails too, what she has already written stays.",
       ]
         .filter(Boolean)
