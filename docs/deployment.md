@@ -184,7 +184,10 @@ She doesn't use a fallback folder that another user of the computer made in a di
 everyone may make some, such as `/tmp`, nor a link of theirs. The log says so. There may still be audio in it
 that isn't uploaded yet, for example when you copied the folder back as another user than the one Libby runs
 as, so don't delete it: give it to her user with `chown`, as in step 2 below. She makes her own so that nobody else
-can read it, and takes the rights of others away from one of hers that was there before.
+can read it, and takes the rights of others away from the default one if it was there before. She never changes the
+rights of a folder that you set in `RECORDINGS_FALLBACK_DIR`: give her one that nothing else uses and that only
+her user can open (`chmod 700`), never a shared one such as `/tmp` itself. The log warns when others can
+read or change what is in it.
 
 **By default the fallback folder is inside the container, and a new container
 starts without it.** A deploy, `docker compose up` after a change, and

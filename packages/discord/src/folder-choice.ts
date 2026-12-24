@@ -168,11 +168,11 @@ async function takesIt({ why, written }: Test, root: string): Promise<boolean> {
 // It may still take one.
 const isLate = ({ why }: Test) => why instanceof SilentDiskError || why instanceof SlowFolderError;
 
-// A disk that took nothing in that time may have begun to hang since the last look. That is known
+// A disk that isn't done in that time may have begun to hang since the last look. That is known
 // before anyone goes on, as one synchronous call there, such as for a note, would stop the bot.
 async function testInTime(root: string, within: string): Promise<Test> {
   const answer = await test(root, within);
-  if (answer.why instanceof SlowFolderError && !answer.written) await lookAtDisks();
+  if (answer.why instanceof SlowFolderError) await lookAtDisks();
   return answer;
 }
 
@@ -258,38 +258,45 @@ export async function pickRecordingsDir(guildId: string): Promise<string> {
   return dir;
 }
 
-// Folders already warned about.
-const warned = new Set<string>();
+// What was warned about already.
+const warnings = new Set<string>();
 
-function warnOnce(dir: string, ...what: unknown[]): void {
-  if (!warned.has(dir)) console.error(...what);
-  warned.add(dir);
+function warnOnce(what: string): void {
+  if (!warnings.has(what)) console.error(`[recordings] ${what}`);
+  warnings.add(what);
 }
 
-// One of her own that was there before may be open to others. Runs within a call to the
-// disk. Never keeps her from using it.
-async function keepToHerself(dir: string): Promise<void> {
-  const { uid, mode } = await fsp.stat(dir);
-  if (uid === process.getuid?.() && (mode & 0o077) !== 0) {
-    await fsp
-      .chmod(dir, 0o700)
-      .catch((error: unknown) =>
-        warnOnce(
-          dir,
-          `[recordings] other users of this computer may be able to read the fallback folder ${dir}, and Libby can't change that:`,
-          error,
-        ),
-      );
+// Audio in it is only hers to read. Runs within a call to the disk. Never keeps her
+// from using it.
+async function checkRights(dir: string): Promise<void> {
+  // A folder that somebody set may be there for others too, such as /tmp itself.
+  if (!process.env.RECORDINGS_FALLBACK_DIR) await keepToHerself(dir).catch(() => undefined);
+  if (((await fsp.stat(dir)).mode & 0o066) !== 0) {
+    warnOnce(
+      `other users of this computer may be able to read or change what is in the fallback folder ${dir}. Set RECORDINGS_FALLBACK_DIR to a folder of its own that only Libby's user can open`,
+    );
   }
   for (let at = await fsp.realpath(dir); at !== path.dirname(at); ) {
     at = path.dirname(at);
     const above = await fsp.stat(at);
     if (above.uid === 0 || above.uid === process.getuid?.()) continue;
     warnOnce(
-      dir,
-      `[recordings] the fallback folder ${dir} is inside ${at}, which belongs to another user of this computer. They could replace it`,
+      `the fallback folder ${dir} is inside ${at}, which belongs to another user of this computer. They could replace it`,
     );
     return;
+  }
+}
+
+// The default folder, when she made it but it is open to others. Never through a link, also one
+// that is put there meanwhile.
+async function keepToHerself(dir: string): Promise<void> {
+  const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fsp.constants;
+  const folder = await fsp.open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  try {
+    const { uid, mode } = await folder.stat();
+    if (uid === process.getuid?.() && (mode & 0o077) !== 0) await folder.chmod(0o700);
+  } finally {
+    await folder.close();
   }
 }
 
@@ -316,7 +323,7 @@ async function lookAtFallback(): Promise<void> {
         const mine = uid === 0 || uid === process.getuid?.();
         if (!mine && (parent.mode & 0o002) !== 0) return place;
       }
-      await keepToHerself(dir);
+      await checkRights(dir);
       return null;
     });
   } catch (error) {

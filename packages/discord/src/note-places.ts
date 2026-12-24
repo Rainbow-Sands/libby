@@ -1,5 +1,15 @@
 import path from "node:path";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "./disk.ts";
+import {
+  lookAtDisks,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rm,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeFlushed,
+} from "./disk.ts";
 import { configuredDirs, otherSessionDir } from "./recordings-dir.ts";
 
 // A session's notes lie beside its clips. When its own folder doesn't take one, it goes to the
@@ -21,21 +31,80 @@ const combines = new Map<string, Combine>();
 // again: after a restart, only what is there is certain to be found.
 export const comesHome = (name: string, combine: Combine): void => void combines.set(name, combine);
 
-function bringHome(sessionDir: string, name: string): void {
-  const combine = combines.get(name);
-  const other = otherSessionDir(sessionDir);
-  if (!combine || !other) return;
-  const file = path.join(sessionDir, name);
+// Notes in the other folder that the session's own may not have yet, like `elsewhere`: those,
+// and what an earlier process wrote there, once somebody reads it.
+const toBring = new Set<string>();
+
+function bringLater(file: string): void {
+  if (combines.has(path.basename(file))) toBring.add(file);
+}
+
+const HOME_INTERVAL_MS = 10_000;
+// While a copy isn't flushed yet. A crash may leave it.
+const COPY_EXTENSION = ".home.tmp";
+
+// For as long as the process runs. Rounds never overlap.
+export function keepBringingNotesHome(signal?: AbortSignal): void {
+  let underWay = false;
+  const timer = setInterval(() => {
+    if (underWay || !toBring.size) return;
+    underWay = true;
+    void bringAllHome(signal).finally(() => (underWay = false));
+  }, HOME_INTERVAL_MS);
+  timer.unref();
+  signal?.addEventListener("abort", () => clearInterval(timer), { once: true });
+}
+
+async function bringAllHome(signal?: AbortSignal): Promise<void> {
+  // One that refuses a note most likely refuses them all, and may take long for each.
+  const refusing = new Set<string>();
+  for (const file of Array.from(toBring)) {
+    if (signal?.aborted) return;
+    const root = path.dirname(path.dirname(path.dirname(file)));
+    if (refusing.has(root) || (await bringHome(file)) !== "refused") continue;
+    refusing.add(root);
+    // The others go first next time, as it may be only this one that it refuses.
+    if (toBring.delete(file)) toBring.add(file);
+  }
+}
+
+// Never rejects.
+async function bringHome(file: string): Promise<"done" | "later" | "refused"> {
+  const name = path.basename(file);
+  const other = otherSessionDir(path.dirname(file));
+  if (!other) return "later";
+  // What the note has to say now, asked only once it is known that both disks answer: these are
+  // synchronous calls.
+  const findText = () =>
+    combines.get(name)!(readIfThere(file), readFileSync(path.join(other, name), "utf8"));
+  const copy = `${file}${COPY_EXTENSION}`;
   try {
-    const text = combine(readIfThere(file), readFileSync(path.join(other, name), "utf8"));
+    await lookAtDisks();
+    const text = findText();
     if (text !== null) {
-      // Not flushed, as the other one stays until both are removed.
-      writeFileSync(`${file}.tmp`, text);
-      renameSync(`${file}.tmp`, file);
+      try {
+        // Flushed before it takes the note's name: a power cut must not leave half of one.
+        await writeFlushed(copy, text);
+      } catch (error) {
+        await rm(copy, { force: true }).catch(() => undefined);
+        // The session's directory is gone, which says nothing about the disk.
+        return (error as NodeJS.ErrnoException).code === "ENOENT" ? "later" : "refused";
+      }
+      await lookAtDisks();
+      // Either note may have changed or been removed meanwhile. From here on nothing can.
+      if (!toBring.has(file) || findText() !== text) {
+        await rm(copy, { force: true });
+        return "later";
+      }
+      renameSync(copy, file);
     }
+    toBring.delete(file);
     elsewhere.delete(file);
+    return "done";
   } catch {
     // Not yet, which was said when it went to the other folder.
+    await rm(copy, { force: true }).catch(() => undefined);
+    return "later";
   }
 }
 
@@ -46,17 +115,6 @@ function readIfThere(file: string): string | null {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
-}
-
-const HOME_INTERVAL_MS = 10_000;
-
-// For as long as the process runs.
-export function keepBringingNotesHome(signal?: AbortSignal): void {
-  const timer = setInterval(() => {
-    for (const file of elsewhere) bringHome(path.dirname(file), path.basename(file));
-  }, HOME_INTERVAL_MS);
-  timer.unref();
-  signal?.addEventListener("abort", () => clearInterval(timer), { once: true });
 }
 
 // In the root of each folder: which two were in use (folder-choice.ts).
@@ -104,7 +162,10 @@ export function writeSomewhere(
     mkdirSync(other, { recursive: true });
     noteRecordingsDirs(path.dirname(path.dirname(other)));
     // First, as part of it may be there after a failure.
-    for (const name of names) elsewhere.add(path.join(sessionDir, name));
+    for (const file of names.map((name) => path.join(sessionDir, name))) {
+      elsewhere.add(file);
+      bringLater(file);
+    }
     write(other);
   }
 }
@@ -133,7 +194,7 @@ export function readPlaces<T>(
       const theirs = read(path.join(other, name));
       if (theirs !== null) {
         found.push(theirs);
-        if (!failure) bringHome(sessionDir, name);
+        bringLater(path.join(sessionDir, name));
       }
       works(other);
     } catch (error) {
@@ -175,9 +236,12 @@ export function removeFromPlaces(
 ): void {
   const own = path.join(sessionDir, name);
   const other = otherSessionDir(sessionDir);
+  toBring.delete(own);
   for (const directory of other ? [sessionDir, other] : [sessionDir]) {
     try {
-      for (const file of [`${name}.tmp`, name]) rmSync(path.join(directory, file), { force: true });
+      for (const file of [`${name}.tmp`, `${name}${COPY_EXTENSION}`, name]) {
+        rmSync(path.join(directory, file), { force: true });
+      }
       if (directory === other) elsewhere.delete(own);
     } catch (error) {
       if (directory === sessionDir || elsewhere.has(own)) failed(directory, error);

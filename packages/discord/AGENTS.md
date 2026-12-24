@@ -338,13 +338,14 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   place in the other folder, and a note in either counts (`note-places.ts`). Only the session's own folder may
   hold things up: when just the other one can't be read, it has no note, unless this process wrote one there
   or the own folder takes none. `stopped.json` and the two lists about strangers' clips are copied into the own folder as
-  soon as that takes them again (`comesHome`), as only this process knows where they went.
+  soon as that takes them again (`comesHome`), as only this process knows where they went. Only a timer does that
+  (`keepBringingNotesHome`), after a look at the disks and with a flush, so that it never stops the bot.
   `checkRecordingsFolder` keeps the entry on the failures page until no clip waits in the
   fallback folder any more, and never takes it away because a check failed to run.
 - Never import `node:fs` for anything in a recordings folder: use `disk.ts`, also through
   `saveClip` for what the worker package does with a clip. It looks at each folder every 10 seconds. While a look has
   had no answer for 2 seconds, every call there fails at once, so a disk that hangs reads like one that fails to say.
-  `/start` looks too, before it goes on, when its test file wasn't written within 5 seconds.
+  `/start` looks too, before it goes on, when its test file wasn't written and flushed within 5 seconds.
   Only the look may decide that, never a call that writes something out: on a slow disk a flush can take a minute while all
   else works, and refusing that would lose clips. Flushes have a place of their own beside the few other calls at once.
 - A sidecar that the disk refuses is kept in memory (`unwritten` in `clip-files.ts`), counts like one on the disk

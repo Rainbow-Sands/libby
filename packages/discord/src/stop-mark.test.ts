@@ -16,12 +16,7 @@ import * as fsPromises from "node:fs/promises";
 import { noteFailedStart } from "./failed-start.ts";
 import { closedSessions, noteStartedHere } from "./recording.ts";
 import { keepBringingNotesHome } from "./note-places.ts";
-import {
-  forgetRemovedClips,
-  noteRemovedClips,
-  readRemovedClips,
-  readSessionPeople,
-} from "./removed-clips.ts";
+import { forgetRemovedClips, noteRemovedClips, readRemovedClips } from "./removed-clips.ts";
 import {
   forgetStopAskers,
   keepStopAskers,
@@ -120,7 +115,13 @@ describe("a note that the session's own disk refuses", () => {
   });
 });
 
+const round = async () => {
+  vi.advanceTimersByTime(10_000);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+};
+
 describe("a note in the other folder, once the session's own takes it again", () => {
+  let stopping: AbortController;
   const files = ["stopped.json", "removed-clips.json", "session-people.json"];
   const read = (name: string) => JSON.parse(readFileSync(path.join(dir("s1"), name), "utf8"));
   beforeEach(() => {
@@ -131,8 +132,12 @@ describe("a note in the other folder, once the session's own takes it again", ()
     noteRemovedClips(dir("s1"), ["c1", "c2"], ["al", "bo"]);
     expect(readdirSync(other()).toSorted()).toEqual(files.toSorted());
     expect(existsSync(path.join(dir("s1"), "stopped.json"))).toBe(false);
+    stopping = new AbortController();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    keepBringingNotesHome(stopping.signal);
   });
   afterEach(() => {
+    stopping.abort();
     vi.useRealTimers();
     chmodSync(dir("s1"), 0o700);
     if (existsSync(other())) chmodSync(other(), 0o700);
@@ -147,41 +152,23 @@ describe("a note in the other folder, once the session's own takes it again", ()
     expect(readRemovedClips(dir("s1"))).toEqual(["c1", "c2"]);
   };
 
-  it("is copied there within seconds", () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const stopping = new AbortController();
-    keepBringingNotesHome(stopping.signal);
-    vi.advanceTimersByTime(10_000);
+  it("is copied there within seconds", async () => {
+    await round();
     chmodSync(dir("s1"), 0o700);
     expect(readdirSync(dir("s1"))).not.toContain("stopped.json");
-    vi.advanceTimersByTime(10_000);
-    stopping.abort();
+    await round();
     isHome();
   });
 
-  it("is copied there when it is read, as after a restart", () => {
-    recordingHadEnded(dir("s1"), "run-1");
+  it("goes from both once the session is closed", async () => {
     chmodSync(dir("s1"), 0o700);
-    recordingHadEnded(dir("s1"), "run-1");
-    readRemovedClips(dir("s1"));
-    readSessionPeople(dir("s1"));
-    isHome();
-  });
-
-  it("goes from both once the session is closed", () => {
-    chmodSync(dir("s1"), 0o700);
-    recordingHadEnded(dir("s1"), "run-1");
+    await round();
+    expect(readdirSync(dir("s1"))).toContain("stopped.json");
     removeStopNotes(dir("s1"));
     forgetRemovedClips(dir("s1"));
+    await round();
     expect(readdirSync(dir("s1"))).toEqual([]);
     expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
-  });
-
-  it("never replaces a whole list with a damaged one", () => {
-    chmodSync(dir("s1"), 0o700);
-    writeFileSync(path.join(other(), "removed-clips.json"), "[");
-    expect(readRemovedClips(dir("s1"))).toBe("damaged");
-    expect(read("removed-clips.json")).toEqual(["c1"]);
   });
 });
 

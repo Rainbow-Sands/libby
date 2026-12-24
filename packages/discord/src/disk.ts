@@ -225,5 +225,21 @@ export const flushToDisk = (file: string): Promise<void> =>
     "flush",
   );
 
+// Like writeFile, but the disk has it afterwards.
+export const writeFlushed = (file: string, text: string): Promise<void> =>
+  ask(
+    file,
+    async () => {
+      const handle = await fsp.open(file, "w");
+      try {
+        await handle.writeFile(text);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    },
+    "flush",
+  );
+
 // The rights of a folder that is made while such a call of its own is under way (ask).
 export const makeFolder = (dir: string) => fsp.mkdir(dir, { recursive: true, ...modeIn(dir) });
