@@ -198,7 +198,10 @@ describe("toProblemView", () => {
       "Libby finished this session with 2 gaps in the transcript: 1 clip Libby couldn't transcribe and 1 clip not in the transcript yet.";
     // One that is held or stuck has an entry that says so.
     for (const [running, said] of [
-      ["working", `${reason} Libby is working on it again now.`],
+      [
+        "working",
+        `${reason} Libby is already set to run it again. It can take a while if other recordings are ahead of it.`,
+      ],
       ["waiting", reason],
     ] as const) {
       const view = toProblemView(

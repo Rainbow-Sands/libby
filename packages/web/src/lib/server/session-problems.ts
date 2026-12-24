@@ -179,7 +179,8 @@ function namesReason(leftOut: number): string {
   return `${who} left out in Who's who after Libby wrote this recap, so it may still contain ${said}. She couldn't finish rewriting it.`;
 }
 
-const RUNNING_AGAIN = " Libby is working on it again now.";
+const RUNNING_AGAIN =
+  " Libby is already set to run it again. It can take a while if other recordings are ahead of it.";
 
 const PARTS = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
