@@ -807,7 +807,7 @@ describe("clips whose folder is missing", () => {
   it("may be someone's nobody knows of", async () => {
     db.getAudioSegmentsForRecovery.mockResolvedValue([]);
     await unmount();
-    const speakers = () => listSidecarSpeakers(sessionDir, new Date("2026-01-02"));
+    const speakers = () => listSidecarSpeakers(sessionDir);
     expect((await speakers()).complete).toBe(false);
     makeClipFolder(sessionDir, true);
     expect((await speakers()).complete).toBe(false);
@@ -889,12 +889,10 @@ describe("saving earlier clips while the session records again", () => {
 });
 
 describe("listSidecarSpeakers", () => {
-  const later = new Date("2026-01-02");
-
   it("names everyone with a clip Postgres doesn't have, and when the last one ended", async () => {
     await writeUnregisteredClip("unregistered");
     await writeClip("registered");
-    expect(await listSidecarSpeakers(sessionDir, later)).toEqual({
+    expect(await listSidecarSpeakers(sessionDir)).toEqual({
       userIds: new Set(["user-1"]),
       lastClipAt: new Date("2026-01-01T00:00:05.000Z"),
       complete: true,
@@ -905,7 +903,7 @@ describe("listSidecarSpeakers", () => {
     const { sidecar } = await writeUnregisteredClip("one");
     const ref = JSON.parse(readFileSync(sidecar, "utf8"));
     await writeFile(sidecar, JSON.stringify({ ...ref, endedAt: "2025-12-31T23:59:59.000Z" }));
-    expect(await listSidecarSpeakers(sessionDir, later)).toMatchObject({
+    expect(await listSidecarSpeakers(sessionDir)).toMatchObject({
       lastClipAt: new Date("2026-01-01T00:00:00.000Z"),
     });
   });
@@ -914,19 +912,18 @@ describe("listSidecarSpeakers", () => {
     const { sidecar } = await writeUnregisteredClip("damaged");
     await writeFile(sidecar, "{");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect(await listSidecarSpeakers(sessionDir, later)).toMatchObject({ complete: false });
+    expect(await listSidecarSpeakers(sessionDir)).toMatchObject({ complete: false });
   });
 
   it("says when the disk can't list the clips", async () => {
     await writeUnregisteredClip("one");
     unreadable.add(path.join(sessionDir, "clips"));
-    expect(await listSidecarSpeakers(sessionDir, later)).toMatchObject({ complete: false });
+    expect(await listSidecarSpeakers(sessionDir)).toMatchObject({ complete: false });
   });
 
-  it("leaves out clips from then on", async () => {
-    await writeUnregisteredClip("one");
-    const before = new Date("2026-01-01T00:00:00.000Z");
-    expect(await listSidecarSpeakers(sessionDir, before)).toEqual({
+  it("leaves out the clips this process began, whatever the clock said", async () => {
+    await writeUnregisteredClip("own");
+    expect(await listSidecarSpeakers(sessionDir, new Set(["own"]))).toEqual({
       userIds: new Set(),
       lastClipAt: null,
       complete: true,

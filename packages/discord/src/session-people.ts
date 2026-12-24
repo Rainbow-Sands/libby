@@ -23,16 +23,17 @@ export interface EarlierPeople {
 }
 
 // The people of a session from before this process: everyone who has a clip,
-// in Postgres or only on disk so far, and the campaign's members. Clips from
-// `before` on are this process's own and may be a stranger's.
+// in Postgres or only on disk so far, and the campaign's members. `own` are the
+// clips this process began, which may be a stranger's. Their times can't tell, as
+// the clock may have been set since.
 export async function listEarlierPeople(
   sessionId: string,
   sessionDir: string,
-  before = new Date(),
+  own: ReadonlySet<string> = new Set(),
 ): Promise<EarlierPeople> {
   // The files first: a clip registered meanwhile is then in the database.
-  const unregistered = await listSidecarSpeakers(sessionDir, before);
-  const { userIds, lastClipAt, recordingsDisk } = await getSessionPeople(sessionId, before);
+  const unregistered = await listSidecarSpeakers(sessionDir, own);
+  const { userIds, lastClipAt, recordingsDisk } = await getSessionPeople(sessionId, own);
   return {
     people: new Set([...userIds, ...unregistered.userIds]),
     complete: unregistered.complete && !lacksDisk(sessionDir, recordingsDisk),

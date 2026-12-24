@@ -33,7 +33,7 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(async () => null),
   getCampaignRoleHolders: vi.fn(async () => ({ memberIds: [], adminIds: [] })),
   getProcessingRun: vi.fn(),
-  getSessionPeople: vi.fn(async (_id: string, _before: Date) => ({
+  getSessionPeople: vi.fn(async (_id: string, _own?: ReadonlySet<string>) => ({
     userIds: ["alice"],
     lastClipAt: null,
   })),
@@ -1100,6 +1100,24 @@ describe("a speaker whose packets can't all be read", () => {
     expect(vi.mocked(console.error).mock.calls.length).toBeLessThanOrEqual(3);
   });
 
+  it.each([
+    ["back", -3_600_000],
+    ["forward", 3_600_000],
+  ])("keeps its clip open for 2 s, no more, with the clock set %s", async (_way, ms) => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+    vi.setSystemTime(Date.now() + ms);
+    receiver.fail("alice");
+    await settle();
+    receiver.pause("alice");
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    await settle();
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
   it("is not recorded again once the session ends", async () => {
     const { receiver, session } = attach();
     receiver.speak("alice", packet("words"));
@@ -2012,20 +2030,20 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
       clipFiles.listSidecarSpeakers
         .mockResolvedValueOnce({ ...answer, complete: false })
         .mockResolvedValue({ ...answer, complete: true });
-      const attachedAt = new Date();
       const { watch, supervisor } = await gap(["mallory"], {
         people: ["alice"],
         peopleComplete: false,
       });
+      const own = refs()[0]!.segmentId;
       // Asked again while she records, but not about her own clips.
       await vi.advanceTimersByTimeAsync(60_000);
       expect(clipFiles.listSidecarSpeakers).toHaveBeenCalledTimes(2);
-      expect(clipFiles.listSidecarSpeakers).toHaveBeenLastCalledWith(sessionDir, attachedAt);
-      expect(db.getSessionPeople).toHaveBeenLastCalledWith(SESSION, attachedAt);
+      expect(clipFiles.listSidecarSpeakers).toHaveBeenLastCalledWith(sessionDir, new Set([own]));
+      expect(db.getSessionPeople).toHaveBeenLastCalledWith(SESSION, new Set([own]));
       supervisor.mayRecord.mockReturnValue(false);
       watch.options.onEmpty();
       await settle();
-      expect(new Set(removedClips())).toEqual(new Set([refs()[0]!.segmentId]));
+      expect(new Set(removedClips())).toEqual(new Set([own]));
 
       await vi.advanceTimersByTimeAsync(120_000);
       expect(clipFiles.listSidecarSpeakers).toHaveBeenCalledTimes(2);

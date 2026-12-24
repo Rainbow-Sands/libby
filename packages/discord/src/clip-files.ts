@@ -272,10 +272,10 @@ export interface SidecarSpeakers {
   complete: boolean;
 }
 
-// Everyone who has a clip from before then that isn't in Postgres yet.
+// Everyone who has a clip that isn't in Postgres yet, and isn't one of `own`.
 export async function listSidecarSpeakers(
   sessionDir: string,
-  before: Date,
+  own: ReadonlySet<string> = new Set(),
 ): Promise<SidecarSpeakers> {
   const userIds = new Set<string>();
   let last = 0;
@@ -287,10 +287,9 @@ export async function listSidecarSpeakers(
   });
   for (const file of files) {
     const { name: segmentId, ext } = path.parse(file);
-    if (ext !== SIDECAR_EXTENSION) continue;
+    if (ext !== SIDECAR_EXTENSION || own.has(segmentId)) continue;
     const sidecar = await readSidecar(sessionDir, segmentId);
     if (typeof sidecar !== "string") {
-      if (Date.parse(sidecar.timestamp) >= before.getTime()) continue;
       userIds.add(sidecar.userId);
       // The end can be before the start when the clock was set back.
       last = Math.max(last, Date.parse(sidecar.timestamp), Date.parse(sidecar.endedAt ?? "") || 0);

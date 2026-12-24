@@ -91,7 +91,7 @@ export function joinRecordingVoiceChannel(
   let libraryJoinedAt: number | null = null;
   const mayJoin = () => {
     if (joiningHere) return true;
-    const now = Date.now();
+    const now = performance.now();
     if (libraryJoinedAt !== null && now - libraryJoinedAt < LIBRARY_REJOIN_EVERY_MS) return false;
     libraryJoinedAt = now;
     return true;
@@ -375,6 +375,11 @@ export function superviseVoiceConnection(
 
   // When the connection was found not Ready, until the bot records again.
   let outageSince: number | null = restart?.awaySince.getTime() ?? null;
+  // The same for how long ago it was. The clock may be set meanwhile, in either
+  // direction, so only `awaySince` tells the time of day. All others are from
+  // performance.now().
+  let outageBegan =
+    performance.now() - (restart ? Math.max(0, Date.now() - restart.awaySince.getTime()) : 0);
   // After a long outage, or when the bot may have been removed unseen, until
   // someone from the session is in the channel.
   let unconfirmed = restart !== undefined;
@@ -387,6 +392,8 @@ export function superviseVoiceConnection(
   let restarting = restart !== undefined;
   // When Discord last began a new gateway session.
   let newGatewaySessionAt: number | null = null;
+  // The same as a time of day.
+  let newGatewaySessionSince: number | null = null;
   // Whether the connection was Ready before, and when it last came back.
   let wasReady = connection.state.status === VoiceConnectionStatus.Ready;
   let backAt: number | null = null;
@@ -475,10 +482,16 @@ export function superviseVoiceConnection(
     unconfirmed = true;
     onUnconfirmed();
   };
-  const outageIsTooLong = () => outageSince !== null && Date.now() - outageSince >= t.maxOutageMs;
+  const outageIsTooLong = () =>
+    outageSince !== null && performance.now() - outageBegan >= t.maxOutageMs;
+  // Goes by the clock too, which counts what a sleeping computer missed. If it was
+  // set forward, one check too many does no harm.
+  const outageIsLong = () =>
+    outageSince !== null &&
+    Math.max(performance.now() - outageBegan, Date.now() - outageSince) >= t.longOutageMs;
   // Checked while the bot is away and again the moment it is back.
   const noteLongOutage = () => {
-    if (outageSince !== null && Date.now() - outageSince >= t.longOutageMs) unconfirm();
+    if (outageIsLong()) unconfirm();
   };
   const mayRecord = () => {
     if (stopped) return false;
@@ -514,7 +527,7 @@ export function superviseVoiceConnection(
     const silent =
       onlyRestarted &&
       warning === "none" &&
-      (outageSince === null || Date.now() - outageSince < t.longOutageMs) &&
+      !outageIsLong() &&
       restart?.alreadyAnnounced() === true;
     if (!silent) {
       owed = missed || owed === "note" ? "note" : "plain";
@@ -575,10 +588,10 @@ export function superviseVoiceConnection(
 
   // Runs before anything heard on the connection can be recorded.
   const onReady = () => {
-    if (wasReady) backAt = Date.now();
+    if (wasReady) backAt = performance.now();
     wasReady = true;
     droppedHere = false;
-    readyAt = Date.now();
+    readyAt = performance.now();
     if (stopped || outageSince === null) return;
     noteLongOutage();
     if (outageIsTooLong()) {
@@ -601,8 +614,8 @@ export function superviseVoiceConnection(
   // Waits before the next attempt, less if there is news: the connection came
   // back by itself, or the gateway went down.
   const pause = async (ms: number) => {
-    const until = Date.now() + ms;
-    for (let left = ms; left > 0; left = until - Date.now()) {
+    const until = performance.now() + ms;
+    for (let left = ms; left > 0; left = until - performance.now()) {
       await sleep(Math.min(left, t.gatewayPollMs));
       if (stopped || isReady() || !gatewayUp()) return;
     }
@@ -646,7 +659,8 @@ export function superviseVoiceConnection(
       return pause(ms * (0.75 + Math.random() / 2));
     };
     // One that comes back only to close again must not start over each time.
-    if (readyAt === null || (outageSince ?? Date.now()) - readyAt >= SETTLED_MS) attempt = 0;
+    const notReadySince = outageSince === null ? performance.now() : outageBegan;
+    if (readyAt === null || notReadySince - readyAt >= SETTLED_MS) attempt = 0;
     if (attempt > 0) await backoff();
     while (!stopped && !isDestroyed() && !isReady()) {
       if (outageIsTooLong()) {
@@ -742,11 +756,12 @@ export function superviseVoiceConnection(
     if (stopped) return;
     if (outageSince === null) {
       outageSince = Date.now();
+      outageBegan = performance.now();
       outage++;
       // The drop that ended the gateway session, only noticed now.
       if (
         newGatewaySessionAt !== null &&
-        outageSince - newGatewaySessionAt <= NEW_GATEWAY_SESSION_LEAD_MS
+        outageBegan - newGatewaySessionAt <= NEW_GATEWAY_SESSION_LEAD_MS
       ) {
         mayHaveMissed();
       }
@@ -785,20 +800,21 @@ export function superviseVoiceConnection(
     const since = newGatewaySessionAt;
     if (since === null || !presence) return;
     const done = () => stopped || presence.isCurrent() || newGatewaySessionAt !== since;
-    while (!done() && Date.now() - since < OLD_PLACE_LIMIT_MS) {
+    while (!done() && performance.now() - since < OLD_PLACE_LIMIT_MS) {
       const channel = connection.joinConfig.channelId;
       let waitMs = t.gatewayPollMs;
       // While it isn't Ready, rejoining does the same.
       if (channel && isReady() && gatewayUp() && rejoin(channel)) waitMs = t.renewTimeoutMs;
-      const until = Date.now() + waitMs;
-      while (!done() && Date.now() < until) await sleep(t.gatewayPollMs);
+      const until = performance.now() + waitMs;
+      while (!done() && performance.now() < until) await sleep(t.gatewayPollMs);
     }
   };
   const voiceReplaced = (channelId: string | null, lostAt: number | null = null) => {
     if (stopped || isDestroyed()) return;
-    const now = Date.now();
+    const now = performance.now();
     newGatewaySessionAt = now;
-    if (presence && !presence.isCurrent()) presence.place.outlivedSession(now);
+    newGatewaySessionSince = Date.now();
+    if (presence && !presence.isCurrent()) presence.place.outlivedSession();
     if (channelId === null) {
       dropOut();
       return;
@@ -862,7 +878,7 @@ export function superviseVoiceConnection(
   const unsureForGood = () => giveUp(restarting ? NOT_RESUMED_REASON : CLOSED_REASON);
 
   const awaySince = () =>
-    away ? new Date(outageSince ?? newGatewaySessionAt ?? Date.now()) : null;
+    away ? new Date(outageSince ?? newGatewaySessionSince ?? Date.now()) : null;
 
   return {
     stop,

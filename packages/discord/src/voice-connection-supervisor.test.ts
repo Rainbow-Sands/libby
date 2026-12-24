@@ -757,10 +757,72 @@ describe("superviseVoiceConnection", () => {
       const { connection } = connect();
       const { onLost, mayRecord } = supervise(connection, { timings: undefined });
       disconnect(connection);
-      vi.setSystemTime(Date.now() + 6 * HOUR);
+      const later = performance.now() + 6 * HOUR;
+      const clock = vi.spyOn(performance, "now").mockReturnValue(later);
       becomeReady(connection);
+      clock.mockRestore();
       expect(onLost).toHaveBeenCalledExactlyOnceWith(TOO_LONG);
       expect(mayRecord()).toBe(false);
+    });
+
+    it.each([
+      ["back", -HOUR],
+      ["forward", 24 * HOUR],
+    ])(
+      "checks who is there, and nothing else, with the clock set %s meanwhile",
+      async (_way, ms) => {
+        for (const who of ["strangers", "known"] as const) {
+          let up = true;
+          const { connection, joins } = connect({ adapterUp: () => up, readyOnJoin: () => true });
+          const voice = supervise(connection, {
+            gatewayUp: () => up,
+            company: () => who,
+            timings: undefined,
+          });
+          up = false;
+          disconnect(connection);
+          vi.setSystemTime(Date.now() + ms);
+          await vi.advanceTimersByTimeAsync(3 * 60_000);
+          expect(voice.onLost).not.toHaveBeenCalled();
+          up = true;
+          await vi.advanceTimersByTimeAsync(3_000);
+          expect(voice.onUnconfirmed).toHaveBeenCalledTimes(1);
+          expect(joins).toEqual(who === "known" ? ["channel-1"] : []);
+          expect(vi.mocked(voice.onLost).mock.calls).toEqual(who === "known" ? [] : [[STRANGERS]]);
+          voice.stop();
+          if (connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+        }
+      },
+    );
+
+    it("goes on trying to rejoin with the clock set back during a wait", async () => {
+      let answers = false;
+      const { connection } = connect({ adapterUp: () => answers, readyOnJoin: () => true });
+      supervise(connection, { timings: undefined });
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(60_000);
+      vi.setSystemTime(Date.now() - 24 * HOUR);
+      answers = true;
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+    });
+
+    it.each([
+      ["back", -HOUR],
+      ["forward", HOUR],
+    ])("checks after a new gateway session with the clock set %s since", async (_way, ms) => {
+      const { connection } = connect({ readyOnJoin: () => true });
+      const { onLost, voiceReplaced } = supervise(connection, {
+        company: () => "strangers",
+        timings: undefined,
+      });
+      voiceReplaced("channel-1");
+      vi.setSystemTime(Date.now() + ms);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(onLost).not.toHaveBeenCalled();
+      disconnect(connection);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(onLost).toHaveBeenCalledExactlyOnceWith(STRANGERS);
     });
 
     it("keeps recording and tries again when its return can't be posted", async () => {

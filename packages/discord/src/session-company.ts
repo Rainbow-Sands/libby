@@ -72,7 +72,7 @@ export function trackSessionCompany(
   // Admits a newcomer along with those there.
   const meet = () => {
     if (!recording()) return;
-    if (Date.now() >= doubtUntil) admit();
+    if (performance.now() >= doubtUntil) admit();
     else if (who() === "known") for (const id of present()) known.add(id);
   };
 
@@ -94,12 +94,13 @@ export function trackSessionCompany(
     },
     admit,
     doubt: (ms) => {
-      doubtUntil = Date.now() + ms;
+      // Not by the clock: set forward, it would admit a stranger at once.
+      doubtUntil = performance.now() + ms;
       meet();
       // Those who came meanwhile may stay without another voice state from anyone.
       clearTimeout(doubtTimer);
       doubtTimer = setTimeout(() => {
-        // The clock may still be a little short of it.
+        // It may still be a little short of it.
         doubtUntil = 0;
         meet();
       }, ms);

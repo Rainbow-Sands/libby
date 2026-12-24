@@ -125,13 +125,28 @@ describe("trackSessionCompany", () => {
       expect(company.knows("bob")).toBe(true);
     });
 
-    // Node's timers and Date don't run on the same clock.
+    it("admits nobody early with the clock set forward, nor late with it set back", () => {
+      for (const ms of [3_600_000, -3_600_000]) {
+        const { company, set } = setup({ "voice-1": ["alice"] });
+        company.doubt(1_000);
+        vi.setSystemTime(Date.now() + ms);
+        vi.advanceTimersByTime(999);
+        set("voice-1", ["mallory"]);
+        expect(company.who()).toBe("strangers");
+        vi.advanceTimersByTime(1);
+        expect(company.who()).toBe("known");
+      }
+    });
+
+    // Node's timers and performance.now() don't run on the same clock.
     it("admits whoever is there though the timer fires a moment early", () => {
       const { company, set } = setup({ "voice-1": ["alice"] });
       company.doubt(1_000);
       set("voice-1", ["bob"]);
-      vi.setSystemTime(Date.now() - 1);
+      const now = performance.now.bind(performance);
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now() - 1);
       vi.advanceTimersByTime(1_000);
+      clock.mockRestore();
       expect(company.knows("bob")).toBe(true);
     });
 

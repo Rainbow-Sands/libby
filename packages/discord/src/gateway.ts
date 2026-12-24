@@ -37,7 +37,8 @@ export interface GatewayWatch {
   // Discord sent who is in voice afresh instead of each change: a new gateway
   // session, or the server back after a Discord outage. `channelId` is the
   // voice channel the bot is still in, which proves nobody removed it, or null.
-  // `lostAt` is when the gateway connection dropped, if it did.
+  // `lostAt` is when the gateway connection dropped, if it did, from
+  // performance.now(): the clock may be set before it is compared.
   onVoiceReplaced: (channelId: string | null, lostAt: number | null) => void;
 }
 
@@ -52,7 +53,7 @@ export function watchGatewaySessions(
   const isItsShard = (shardId: number) => client.guilds.cache.get(guildId)?.shardId === shardId;
   const onReconnecting = (shardId: number) => {
     if (!isItsShard(shardId)) return;
-    lostAt ??= Date.now();
+    lostAt ??= performance.now();
     onLost();
   };
   const onResume = (shardId: number) => {
