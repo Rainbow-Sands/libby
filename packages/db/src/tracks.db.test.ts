@@ -697,7 +697,11 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     expect(await requeueTrackOverTime(pip, attempt())).toBe(true);
     expect(await requeueTrackOverTime(job("track-01"), attempt())).toBe(true);
     // Held for the storage in between: a new job of the same run.
-    await waitTrackSplit(pip, randomUUID(), "S3 is away", 60);
+    await db.execute(sql`update pgboss.job set state = 'active'`);
+    const [held] = await jobsOf(pip);
+    expect(await waitTrackSplit(pip, { id: held!.id, retryCount: 0 }, "S3 is away", 60)).toBe(
+      "began",
+    );
     expect(await getTrackSplitTarget(pip)).not.toBeNull();
     expect(await requeueTrackOverTime(pip, attempt())).toBe(false);
     await failTrackSplit(pip, TRACK_BREAKS_FFMPEG);

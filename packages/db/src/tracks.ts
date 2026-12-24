@@ -210,11 +210,13 @@ export async function completeTrackSplit(job: SplitTrackJob, clips: TrackClip[])
 }
 
 // Holds a track whose split can't reach the storage, and tries it again after
-// a delay without spending the job's attempts. Null when it no longer waits to
-// be split, else whether it began the run's wait.
+// a delay without spending the job's attempts: the attempt ends along with
+// queueing the new job, so the track always has exactly one. Null when it no
+// longer waits to be split or the queue has the job back already, else whether it
+// began the run's wait.
 export async function waitTrackSplit(
   job: SplitTrackJob,
-  jobId: string,
+  attempt: { id: string; retryCount: number },
   message: string,
   delaySeconds: number,
 ): Promise<WaitResult> {
@@ -233,6 +235,7 @@ export async function waitTrackSplit(
         ),
       );
     if (!track) return null;
+    if (!(await endJobAttempt(tx, JOB_QUEUES.splitTrack, attempt))) return null;
     const wait = await markProcessingRunWaiting(
       tx,
       job.runId,
@@ -246,7 +249,7 @@ export async function waitTrackSplit(
         tx,
         JOB_QUEUES.splitTrack,
         { sessionId, runId, segmentId },
-        waitingTrackSplitJobId(jobId),
+        waitingTrackSplitJobId(attempt.id),
         delaySeconds,
       );
     }

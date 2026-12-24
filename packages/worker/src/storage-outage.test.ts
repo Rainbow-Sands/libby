@@ -456,7 +456,7 @@ describe("an upload", () => {
     await splitTrackOne("job-1", track);
     expect(db.waitTrackSplit).toHaveBeenCalledWith(
       track,
-      "job-1",
+      { id: "job-1", retryCount: 0 },
       "audio/room.flac: no answer",
       aHold,
     );

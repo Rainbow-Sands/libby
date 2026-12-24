@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { db } from "./client.ts";
 import { STORAGE_WAIT_REASON } from "./domain.ts";
-import { JOB_QUEUES } from "./jobs.ts";
+import { JOB_QUEUES, startJobQueue, type SplitTrackJob } from "./jobs.ts";
 import { getKeptAnswer, keepAnswer, type KeptAnswer } from "./kept-answers.ts";
 import {
   completeProcessingRun,
@@ -401,28 +401,86 @@ async function upload() {
   return { runId, job: (segmentId: string) => ({ sessionId, runId, segmentId }) };
 }
 
+// Takes a track's job, as a worker does.
+async function take(track: SplitTrackJob) {
+  const [taken] = await db.execute<{ id: string; retryCount: number }>(
+    sql`update pgboss.job set state = 'active', started_on = now(), heartbeat_on = now()
+      where name = ${JOB_QUEUES.splitTrack} and state < 'active'
+        and data->>'runId' = ${track.runId} and data->>'segmentId' = ${track.segmentId}
+      returning id, retry_count as "retryCount"`,
+  );
+  return taken!;
+}
+
+const jobsOf = (track: SplitTrackJob) =>
+  db.execute<{ id: string; state: string }>(
+    sql`select id, state from pgboss.job where name = ${JOB_QUEUES.splitTrack}
+      and data->>'runId' = ${track.runId} and data->>'segmentId' = ${track.segmentId}
+      order by created_on`,
+  );
+
 describe("a track held for the storage", () => {
   it("waits under a new job, sent once however often it is delivered", async () => {
     const { runId, job } = await upload();
-    const [first] = await jobs(JOB_QUEUES.splitTrack);
-    const track = job(String(first!.data.segmentId));
-    const waits = await Promise.all(
-      [1, 2, 3].map(() => waitTrackSplit(track, first!.id, DOWN, 180)),
-    );
-    expect(waits.toSorted()).toEqual(["began", "continued", "continued"]);
-    const queued = await jobs(JOB_QUEUES.splitTrack);
-    expect(queued).toHaveLength(3);
-    const next = queued.at(-1)!;
+    const track = job("track-01");
+    const first = await take(track);
+    const waits = await Promise.all([1, 2, 3].map(() => waitTrackSplit(track, first, DOWN, 180)));
+    expect(waits.filter(Boolean)).toEqual(["began"]);
+    const next = (await jobs(JOB_QUEUES.splitTrack)).at(-1)!;
     expect(next.data).toEqual(track);
     expect(next.startAfter.getTime() - Date.now()).toBeGreaterThan(170_000);
+    // A worker that dies here leaves one job: the old one has ended.
+    expect(await jobsOf(track)).toEqual([
+      { id: first.id, state: "completed" },
+      { id: next.id, state: "created" },
+    ]);
     expect(await run(runId)).toMatchObject({
       status: "transcribing",
       waitingFor: STORAGE_WAIT_REASON,
       error: DOWN,
     });
     // Held again, it goes on under yet another.
-    expect(await waitTrackSplit(track, next.id, DOWN, 180)).toBe("continued");
-    expect(await jobs(JOB_QUEUES.splitTrack)).toHaveLength(4);
+    expect(await waitTrackSplit(track, await take(track), DOWN, 180)).toBe("continued");
+    expect((await jobsOf(track)).map(({ state }) => state)).toEqual([
+      "completed",
+      "completed",
+      "created",
+    ]);
+  });
+
+  it("gets no second job from a worker that had lost it", async () => {
+    const { runId, job } = await upload();
+    const track = job("track-01");
+    const lost = await take(track);
+    const boss = await startJobQueue();
+    await boss.fail(JOB_QUEUES.splitTrack, lost, { message: "no heartbeat" });
+    expect(await waitTrackSplit(track, lost, DOWN, 180)).toBeNull();
+    expect(await jobsOf(track)).toEqual([{ id: lost.id, state: "retry" }]);
+    // Nor once another worker has it.
+    const other = await take(track);
+    await db.execute(sql`update pgboss.job set retry_count = 1 where id = ${other.id}::uuid`);
+    expect(await waitTrackSplit(track, lost, DOWN, 180)).toBeNull();
+    expect(await jobsOf(track)).toEqual([{ id: lost.id, state: "active" }]);
+    expect((await run(runId)).waitingFor).toBeNull();
+  });
+
+  it("keeps its job when the new one can't be queued", async () => {
+    const { runId, job } = await upload();
+    const track = job("track-01");
+    const taken = await take(track);
+    await db.execute(sql`create function pg_temp.die() returns trigger language plpgsql
+      as $$ begin raise exception 'worker gone'; end $$`);
+    await db.execute(sql`create trigger die before insert on pgboss.job
+      for each row execute function pg_temp.die()`);
+    try {
+      await expect(waitTrackSplit(track, taken, DOWN, 180)).rejects.toMatchObject({
+        cause: { message: "worker gone" },
+      });
+    } finally {
+      await db.execute(sql`drop trigger die on pgboss.job`);
+    }
+    expect(await jobsOf(track)).toEqual([{ id: taken.id, state: "active" }]);
+    expect((await run(runId)).waitingFor).toBeNull();
   });
 
   it("ends the wait once it is cut, and waits no more after that", async () => {
@@ -433,17 +491,20 @@ describe("a track held for the storage", () => {
     expect((await run(runId)).waitingFor).toBe("transcription_no_model");
     await db.update(processingRuns).set({ waitingFor: null });
 
-    await waitTrackSplit(job("track-01"), randomUUID(), DOWN, 180);
-    expect(await completeTrackSplit(job("track-01"), [clipOf("track-01-1")])).toBe(true);
+    const track = job("track-01");
+    expect(await waitTrackSplit(track, await take(track), DOWN, 180)).toBe("began");
+    expect(await completeTrackSplit(track, [clipOf("track-01-1")])).toBe(true);
     expect(await run(runId)).toMatchObject({ waitingFor: null, waitingSince: null });
-    expect(await waitTrackSplit(job("track-01"), randomUUID(), DOWN, 180)).toBeNull();
+    expect(await waitTrackSplit(track, await take(track), DOWN, 180)).toBeNull();
     expect((await run(runId)).waitingFor).toBeNull();
   });
 
   it("waits no more once its run is over", async () => {
     const { runId, job } = await upload();
+    const track = job("track-01");
+    const taken = await take(track);
     await failProcessingRun(runId, "stopped by an admin");
-    expect(await waitTrackSplit(job("track-01"), randomUUID(), DOWN, 180)).toBeNull();
+    expect(await waitTrackSplit(track, taken, DOWN, 180)).toBeNull();
     expect(await jobs(JOB_QUEUES.splitTrack)).toHaveLength(2);
   });
 });
