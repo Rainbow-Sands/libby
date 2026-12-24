@@ -622,6 +622,9 @@ Which clips are there is saved for the failures page and the session page
 read, or a missing session directory, leaves the last count as it is. So does an
 empty one while the session's disk is missing (`findRecordingsDisk`); clips found then
 are added to the count.
+Strangers' clips the disk refuses to delete (`refusedRemovals`) are saved for the failures
+page after every pass (`undeleted-clips.ts`), until nothing of them is left. An entry
+stays as it is while the session's disk is missing or can't be read.
 A file that can't be read, moved or deleted is logged and never stops the
 other clips or the session, except while clips are being removed: if the disk
 can't read that list (`removed-clips.json`) nothing is saved or closed, and with

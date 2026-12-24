@@ -549,6 +549,7 @@
   }
   .problem.kind-names,
   .problem.kind-unused,
+  .problem.kind-undeleted,
   .problem.kind-partial {
     border-left-color: var(--warn);
   }
@@ -641,6 +642,7 @@
   }
   .kind-names .kind,
   .kind-unused .kind,
+  .kind-undeleted .kind,
   .kind-partial .kind {
     color: var(--warn);
     background: var(--warn-soft);

@@ -346,6 +346,10 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
 - `discord-ask-answers.ts` — the Discord message ids of Libby's Ask Libby
   answers (`discord_ask_answers`), so the bot answers replies to them and
   nothing else of hers; pruned after 30 days whenever answers are recorded.
+- `undeleted-clips.ts` — strangers' clips the Discord bot can't delete from its disk
+  (`undeleted_clips`, one row per clip until its files are gone), for the failures
+  page alone, an hour after the first refusal. An entry is handled once all its
+  listed clips are, so a clip not listed before opens it again.
 - `unused-clips.ts` — how many clips of a session the Discord bot couldn't put
   in it and keeps on its own disk (`unused_clips`, one row per session that ever had
   any; `saveUnusedClips`), for the failures page (`listUnusedClips`) and the
