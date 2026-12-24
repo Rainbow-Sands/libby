@@ -403,7 +403,7 @@ describe.each(adminActions)("action $name", ({ name, requested }) => {
   it("runs for a site admin", async () => {
     const result = await call(action, ADMIN);
     expect(result).toMatchObject({ kind: "redirect", status: 303 });
-    expect(requested()).toHaveBeenCalledWith(SESSION);
+    expect(vi.mocked<(id: string) => unknown>(requested()).mock.calls[0]![0]).toBe(SESSION);
   });
 
   it.each([DM, PLAYER, OUTSIDER])("refuses %s", async (user) => {

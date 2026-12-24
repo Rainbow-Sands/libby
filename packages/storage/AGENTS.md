@@ -26,6 +26,10 @@ Shared S3-compatible object storage and durable artifact loading. See the root
   service: that would stop recordings. Keep all audio, and only audio, under the
   top-level `sessions/` prefix, and everything else under `campaigns/`: the
   warning tells admins that a rule for `sessions/` deletes only audio.
+- `ObjectStorage.findMissing` says which of a session's audio keys aren't in the
+  bucket, by listing the session's prefix (`audioObjectPrefix`). It throws when
+  storage can't say, also when the bucket itself doesn't exist: that is never an
+  answer that audio is gone.
 - `artifacts.ts` owns checksum verification and typed transcript/detailed-record
   loading.
 - Keep storage independent of worker and web internals. Artifact types and

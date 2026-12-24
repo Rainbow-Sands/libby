@@ -53,7 +53,13 @@ import {
   runActivitySql,
   runJobAliveSql,
 } from "./stuck-run-check.ts";
-import { clipFailuresSql, publishedGapSql, type ClipFailures } from "./transcription.ts";
+import {
+  audioBucketSql,
+  clipAudioNotFoundSql,
+  clipFailuresSql,
+  publishedGapSql,
+  type ClipFailures,
+} from "./transcription.ts";
 import { goneTrackSql, unsplitTrackSql } from "./unsplit-tracks.ts";
 
 // When a run counts as stuck (STUCK_PROCESSING_MS, and the exceptions for
@@ -91,6 +97,9 @@ export interface SessionProblem {
   unsplitTracks: number;
   // Saved clips without a transcript: a failed-clip retry can fill them.
   failedClips: number;
+  // Those of them whose audio storage didn't have, and the bucket it looked in.
+  notFoundClips: number;
+  audioBucket: string | null;
   // Clips transcribed: with lost audio and nothing to retry, a failed session
   // can still be finished from these, its lost clips left as gaps.
   transcribedClips: number;
@@ -133,6 +142,8 @@ interface ProblemRow extends Record<string, unknown> {
   unsplit_tracks: number;
   failed_clips: number;
   transcribed_clips: number;
+  not_found_clips: number;
+  audio_bucket: string | null;
   gaps_lost: number;
   gaps_failed: number;
   gaps_seconds: number;
@@ -252,6 +263,7 @@ function problemsQuery(options: { openOnly: boolean }) {
       ) as has_transcript,
       (${s.recap} is not null or ${s.recapSections} is not null) as has_recap,
       clips.lost_clips, clips.unsplit_tracks, clips.failed_clips, clips.transcribed_clips,
+      clips.not_found_clips, clips.audio_bucket,
       clips.gaps_lost, clips.gaps_failed, clips.gaps_seconds,
       clips.clip_failures,
       case when p.kind = 'names' then ${recapLeftOutSql()} else 0 end as left_out,
@@ -284,6 +296,13 @@ function problemsQuery(options: { openOnly: boolean }) {
           and ${seg.transcriptionStatus} is distinct from 'completed'))::int as failed_clips,
         (count(*) filter (where ${seg.audioStatus} = 'ready'
           and ${seg.transcriptionStatus} = 'completed'))::int as transcribed_clips,
+        (count(*) filter (where ${seg.audioStatus} = 'ready'
+          and ${seg.transcriptionStatus} is distinct from 'completed'
+          and ${clipAudioNotFoundSql()}))::int as not_found_clips,
+        (array_agg(${audioBucketSql()} order by ${seg.updatedAt} desc)
+          filter (where ${seg.audioStatus} = 'ready'
+            and ${seg.transcriptionStatus} is distinct from 'completed'
+            and ${clipAudioNotFoundSql()}))[1] as audio_bucket,
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'failed'
           and not gone.is_gone))::int as gaps_lost,
         (count(*) filter (where gap.counts and ${seg.audioStatus} = 'ready'))::int as gaps_failed,
@@ -337,6 +356,8 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
     unsplitTracks: row.unsplit_tracks,
     failedClips: row.failed_clips,
     transcribedClips: row.transcribed_clips,
+    notFoundClips: row.not_found_clips,
+    audioBucket: row.audio_bucket,
     gaps: { lost: row.gaps_lost, failed: row.gaps_failed, seconds: row.gaps_seconds },
     clipFailures: row.clip_failures,
     leftOut: row.left_out,

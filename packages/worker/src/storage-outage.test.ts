@@ -98,6 +98,7 @@ vi.mock("@rainbot/db", async () => ({
 const storage = vi.hoisted(() => ({
   request: vi.fn(),
   isAnswering: vi.fn(),
+  isMissing: async (error: Error) => error.name === "NoSuchKey",
 }));
 vi.mock("@rainbot/storage", async () => ({
   ...(await import("./testing/storage-mocks.ts")).storageMock,
@@ -105,6 +106,7 @@ vi.mock("@rainbot/storage", async () => ({
   artifactContentHash: () => "hash",
   artifactObjectKey: (...parts: string[]) => parts.join("/"),
   getAudioStorage: () => ({
+    isMissing: storage.isMissing,
     bucket: "audio",
     isAnswering: storage.isAnswering,
     downloadFile: async (_key: string, file: string) => {
@@ -296,6 +298,23 @@ describe("a clip", () => {
       });
     });
     await expect(transcribeOne("job-1", clip)).rejects.toThrow("Access Denied");
+    expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
+    expect(state.outages.size).toBe(0);
+  });
+
+  it("is given up at once when its audio isn't in the bucket, saying so", async () => {
+    storage.request.mockImplementation(() => {
+      throw Object.assign(new Error("The specified key does not exist."), { name: "NoSuchKey" });
+    });
+    await transcribeOne("job-1", clip);
+    expect(db.failSegmentTranscription).toHaveBeenCalledExactlyOnceWith(
+      "job-1",
+      clip.runId,
+      clip.sessionId,
+      clip.segmentId,
+      "not in audio",
+    );
+    expect(tasks.transcribeSegment).not.toHaveBeenCalled();
     expect(db.waitSegmentTranscription).not.toHaveBeenCalled();
     expect(state.outages.size).toBe(0);
   });

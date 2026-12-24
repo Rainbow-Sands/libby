@@ -5,6 +5,7 @@ export const storageDbMock = {
   ...(await import("../../../db/src/hold-limit.ts")),
   STORAGE_GAVE_UP_PREFIX,
   STORAGE_WAIT_REASON,
+  clipAudioNotFound: (bucket: string) => `not in ${bucket}`,
   getStorageOutage: async () => null,
   recordStorageOutage: async () => "began",
   listStorageOutagesToCheck: async () => [],
@@ -21,5 +22,9 @@ export const storageDbMock = {
   clearStoppedWork: async () => undefined,
   recordStoppedWork: async () => undefined,
 };
+
+// ObjectStorage's isMissing, with a bucket that is there.
+export const isMissing = async (error: unknown) =>
+  error instanceof Error && error.name === "NoSuchKey";
 
 export const storageMock = await import("../../../storage/src/unavailable.ts");

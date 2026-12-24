@@ -76,6 +76,25 @@ export function clipFailureFix({
   return { ...CLIP_TRANSCRIPTION_FIX, also: storage };
 }
 
+// Clips, or a whole session's audio, that weren't in the bucket. Libby doesn't
+// know why, and looks again at each run.
+export function audioNotFoundFix(bucket: string | null): FailureFix {
+  const where = bucket ? `the bucket "${bucket}"` : "the audio bucket";
+  return noLink(
+    `The storage answered, but the audio isn't in ${where}. Check that S3_BUCKET_AUDIO names the right bucket. If it does, a rule there may have deleted the audio because of its age, and then it can't be brought back. If the name was wrong, correct it and run this again.`,
+  );
+}
+
+// The same beside another fix, for players whose track storage didn't have.
+export function alsoFindTracks(
+  fix: FailureFix,
+  goneTracks: ClipFailures["goneTracks"],
+): FailureFix {
+  const find = audioNotFoundFix(null);
+  if (goneTracks.length === 0 || fix.text.startsWith("The storage answered")) return fix;
+  return { ...fix, also: [fix.also, find.text].filter(Boolean).join(" ") };
+}
+
 interface KnownFailure {
   pattern: RegExp;
   reason: (match: RegExpMatchArray) => string;
@@ -128,14 +147,18 @@ function contextOverflowFix(model: string, sizes: string): string {
 }
 
 const GONE_NEXT = "If you still have the file, upload it as a new session.";
-const GONE_FIX = noLink(
-  "Running this again won't help, because the recording isn't in the audio bucket any more. Once it's uploaded again, delete this session from its page.",
-);
-
 // Matched in order against the whole error. A run that used up its retries
 // keeps the last error after "Processing exhausted its retry limit: ", so the
 // underlying cause is tested before the generic retry-limit entry.
 const KNOWN_FAILURES: KnownFailure[] = [
+  {
+    // db/src/transcription.ts noClipMessage: no clip's audio was in the bucket.
+    // Tested first, since the bucket's name can be anything.
+    pattern: /couldn't find this session's audio: it isn't in the bucket "(.*)"$/,
+    reason: () => "Libby couldn't find this session's audio.",
+    summary: () => "Libby couldn't find this session's audio",
+    fix: ([, bucket]) => audioNotFoundFix(bucket!),
+  },
   // worker/src/storage-outage.ts storageGaveUpMessage: work held for the object
   // storage for as long as a hold may last fails with this. It carries the
   // storage's own error, which can say anything the entries below look for, so
@@ -256,8 +279,7 @@ const KNOWN_FAILURES: KnownFailure[] = [
     reason: () => "Libby no longer has the recording uploaded for this session.",
     summary: () => "Libby no longer has the uploaded recording",
     next: GONE_NEXT,
-    fix: () => GONE_FIX,
-    recoverable: false,
+    fix: () => audioNotFoundFix(null),
   },
   {
     // db/src/transcription.ts: every clip is a gap.
@@ -320,16 +342,23 @@ const KNOWN_FAILURES: KnownFailure[] = [
 ];
 
 // Why the session page won't run a recording of the whole table again when it
-// can't be read or is gone, from the session's last error. Null when a run may
-// help.
+// can't be read, from the session's last error. Null when a run may help. One
+// that wasn't in the bucket may be back, and the run looks for it.
 export function roomRecordingRefusal(error: string | null): string | null {
   if (/couldn't read the recording uploaded for this session/.test(error ?? "")) {
     return "Libby can't read the recording uploaded for this session, so running it again won't help.";
   }
-  if (/no longer has the recording uploaded for this session/.test(error ?? "")) {
-    return "Libby no longer has the recording uploaded for this session, so running it again won't help.";
-  }
   return null;
+}
+
+// Why a transcript isn't replaced while some of the audio isn't in the bucket.
+export const AUDIO_MISSING_REFUSAL =
+  "Libby no longer has all of this session's audio, so she can't transcribe it again. The transcript and recap stay as they are.";
+
+// The same when the transcript's own file is lost as well, and so is what some
+// clips said.
+export function transcriptLostRefusal(hasRecap: boolean): string {
+  return `This session's transcript file is damaged or missing. For some clips Libby has neither the audio nor the text any more, so she can't put it together again.${hasRecap ? " The recap stays as it is." : ""}`;
 }
 
 // Every failure says this: only a site admin can retry a failed session, and
@@ -360,12 +389,8 @@ function tracksGone(goneTracks: ClipFailures["goneTracks"]): SessionFailureReaso
     reason: nothingLeftReason(goneTracks),
     next: several ? "If you still have the files, upload them as a new session." : GONE_NEXT,
     summary: "Libby couldn't transcribe any of the audio",
-    fix: several
-      ? noLink(
-          "Running this again won't help, because the recordings aren't in the audio bucket any more. Once they're uploaded again, delete this session from its page.",
-        )
-      : GONE_FIX,
-    recoverable: false,
+    fix: audioNotFoundFix(null),
+    recoverable: true,
   };
 }
 
@@ -388,9 +413,13 @@ export function describeSessionFailure(
     return tracksGone(goneTracks);
   }
   const failure = describeError(error, context);
-  // Running it again brings them back no more than fixing the rest does.
   const gone = goneTracksNote(goneTracks, { hasTranscript, hasRecap });
-  return gone ? { ...failure, reason: `${failure.reason} ${gone}` } : failure;
+  if (!gone) return failure;
+  return {
+    ...failure,
+    reason: `${failure.reason} ${gone}`,
+    fix: alsoFindTracks(failure.fix, goneTracks),
+  };
 }
 
 function describeError(error: string | null, context: SessionFailureContext): SessionFailureReason {

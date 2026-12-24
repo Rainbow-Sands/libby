@@ -40,7 +40,9 @@ function clipsNote(
   const clips = `${unusedClips} ${unusedClips === 1 ? "clip" : "clips"}`;
   const missing = !gaps?.clips
     ? `Libby couldn't use ${clips} from this session`
-    : `Libby couldn't transcribe ${describeGaps(gaps)}` +
+    : (gaps.notFound === gaps.clips
+        ? `Libby couldn't find the audio of ${describeGaps(gaps)}`
+        : `Libby couldn't transcribe ${describeGaps(gaps)}`) +
       (unusedClips ? ` and couldn't use ${others}` : "");
   if (kept.hasTranscript) {
     return `${missing}, so ${whatIsKept(kept)} may miss what was said then.`;
@@ -130,33 +132,12 @@ function partlyGoneRecordings(tracks: GoneTrack[]): GoneRecordings[] {
 // named, and so is what of the session misses them. One that failed may have no
 // transcript or recap for that.
 export function goneTracksNote(tracks: GoneTrack[], kept: KeptResults): string | null {
-  return joinGone(
-    tracks,
-    ({ who }) => `what ${who} said is missing from ${whatIsKept(kept)}`,
-    kept,
-  );
-}
-
-// The same before a transcript and recap are written without them.
-export function willMissTracksNote(tracks: GoneTrack[]): string | null {
-  return joinGone(
-    tracks,
-    ({ who }) => `what ${who} said will be missing from the transcript and recap`,
-    { hasTranscript: true, hasRecap: true },
-  );
-}
-
-function joinGone(
-  tracks: GoneTrack[],
-  missing: (gone: GoneRecordings) => string,
-  kept: KeptResults,
-): string | null {
-  const sentences = goneRecordings(tracks).map((gone) => {
-    if (!kept.hasTranscript) return `Libby no longer has ${gone.what}.`;
-    const effect = gone.partly
-      ? `${whatIsKept(kept)} may miss some of what ${gone.who} said`
-      : missing(gone);
-    return `Libby no longer has ${gone.what}, so ${effect}.`;
+  const sentences = goneRecordings(tracks).map(({ what, who, partly }) => {
+    if (!kept.hasTranscript) return `Libby no longer has ${what}.`;
+    const effect = partly
+      ? `${whatIsKept(kept)} may miss some of what ${who} said`
+      : `what ${who} said is missing from ${whatIsKept(kept)}`;
+    return `Libby no longer has ${what}, so ${effect}.`;
   });
   return sentences.join(" ") || null;
 }

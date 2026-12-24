@@ -118,6 +118,11 @@ export function audioObjectKey(sessionId: string, segmentId: string, filename: s
   return `sessions/${encodeURIComponent(sessionId)}/activations/${encodeURIComponent(segmentId)}${extension}`;
 }
 
+// Where all of a session's audio is.
+export function audioObjectPrefix(sessionId: string): string {
+  return `sessions/${encodeURIComponent(sessionId)}/`;
+}
+
 // The whole recording of a room session, before it is cut into turns.
 export function recordingObjectKey(sessionId: string, filename: string): string {
   const extension = path.extname(filename).toLowerCase() || ".audio";
@@ -256,13 +261,42 @@ export class ObjectStorage {
   // Whether a download failed because storage has no such object. A bucket that
   // is missing or refuses, or storage that is down, says nothing about it. Some
   // servers (SeaweedFS) call the object missing when the bucket is, so that is
-  // asked too.
-  async isMissing(downloadError: unknown): Promise<boolean> {
+  // asked too: `bucket` is the one the download was from.
+  async isMissing(
+    downloadError: unknown,
+    bucket = this.#bucket,
+    abortSignal?: AbortSignal,
+  ): Promise<boolean> {
     if (!(downloadError instanceof Error) || downloadError.name !== "NoSuchKey") return false;
-    return this.#client.send(new HeadBucketCommand({ Bucket: this.#bucket })).then(
+    return this.#client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal }).then(
       () => true,
       () => false,
     );
+  }
+
+  // Which of these objects, all under `prefix`, storage doesn't have. One request
+  // per 1000 objects there. Throws when storage can't say: a missing bucket,
+  // which some servers list as empty (see isMissing), or no answer in time.
+  async findMissing(prefix: string, objectKeys: string[], timeoutMs: number): Promise<string[]> {
+    const abortSignal = AbortSignal.timeout(timeoutMs);
+    const missing = new Set(objectKeys);
+    let token: string | undefined;
+    do {
+      const page = await this.#client.send(
+        new ListObjectsV2Command({
+          Bucket: this.#bucket,
+          Prefix: prefix,
+          ...(token ? { ContinuationToken: token } : {}),
+        }),
+        { abortSignal },
+      );
+      for (const { Key } of page.Contents ?? []) if (Key) missing.delete(Key);
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token && missing.size > 0);
+    if (missing.size > 0) {
+      await this.#client.send(new HeadBucketCommand({ Bucket: this.#bucket }), { abortSignal });
+    }
+    return [...missing];
   }
 
   // Creates the bucket unless it already exists. For local development
@@ -321,12 +355,14 @@ export class ObjectStorage {
   }
 
   // An object's body, which fails once no byte has come for the idle limit.
-  async #download(objectKey: string, bucket: string): Promise<Readable> {
+  async #download(objectKey: string, bucket: string, abortSignal?: AbortSignal): Promise<Readable> {
     const response = await this.#client.send(
       new GetObjectCommand({ Bucket: bucket, Key: objectKey }),
+      { abortSignal },
     );
     if (!response.Body) throw new Error(`Object has no body: ${objectKey}`);
     const body = response.Body as Readable;
+    if (abortSignal) addAbortSignal(abortSignal, body);
     const stalled = () =>
       body.destroy(
         Object.assign(new Error(`Download of ${objectKey} stalled for ${this.#idleMs}ms`), {
@@ -427,7 +463,12 @@ export class ObjectStorage {
     return refused;
   }
 
-  async downloadText(objectKey: string, bucket = this.#bucket): Promise<string> {
-    return (await buffer(await this.#download(objectKey, bucket))).toString("utf-8");
+  async downloadText(
+    objectKey: string,
+    bucket = this.#bucket,
+    abortSignal?: AbortSignal,
+  ): Promise<string> {
+    const body = await this.#download(objectKey, bucket, abortSignal);
+    return (await buffer(body)).toString("utf-8");
   }
 }

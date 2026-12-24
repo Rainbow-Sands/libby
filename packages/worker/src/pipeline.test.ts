@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   getAudioSegmentRefs: vi.fn(),
   startSpeakerDetectionAgain: vi.fn(),
-  countUnsplitTracks: vi.fn(async () => 0),
+  listUnsplitTracks: vi.fn(async (): Promise<{ audioObjectKey: string; gone: boolean }[]> => []),
   startFailedTranscriptionRetry: vi.fn(),
+  startTranscriptRebuild: vi.fn(),
   startTranscriptRegeneration: vi.fn(),
   getRecordingStoppedAt: vi.fn(),
   LOST_CLIP_MESSAGE: "lost",
@@ -19,7 +20,15 @@ const db = vi.hoisted(() => ({
   listOrphanedAudioObject: vi.fn(),
   retryWorldUpdate: vi.fn(),
 }));
-const storage = vi.hoisted(() => ({ uploadFile: vi.fn(), deleteObjects: vi.fn() }));
+const storage = vi.hoisted(() => ({
+  uploadFile: vi.fn(),
+  deleteObjects: vi.fn(),
+  findMissing: vi.fn(),
+}));
+const artifacts = vi.hoisted(() => ({
+  loadTranscriptArtifact: vi.fn(),
+  ArtifactIntegrityError: class extends Error {},
+}));
 
 const audio = vi.hoisted(() => ({
   truncateClip: vi.fn(),
@@ -30,7 +39,10 @@ vi.mock("./clip-cut.ts", () => audio);
 vi.mock("@rainbot/storage", () => ({
   audioObjectKey: (sessionId: string, segmentId: string, file: string) =>
     `audio/${sessionId}/${segmentId}${path.extname(file).toLowerCase() || ".ogg"}`,
+  audioObjectPrefix: (sessionId: string) => `audio/${sessionId}/`,
   getAudioStorage: () => storage,
+  getArtifactStorage: () => ({ isMissing: async (error: Error) => error.name === "NoSuchKey" }),
+  ...artifacts,
 }));
 
 const {
@@ -462,28 +474,105 @@ describe("requestTranscriptRegeneration", () => {
 
   it("transcribes the clips there are", async () => {
     db.getAudioSegmentRefs.mockResolvedValue([ref]);
-    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("transcribing-run");
+    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("started");
     expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", [ref]);
     expect(db.startSpeakerDetectionAgain).not.toHaveBeenCalled();
   });
 
   it("cuts the tracks that were never cut, and keeps the clips there are", async () => {
-    db.countUnsplitTracks.mockResolvedValueOnce(1);
+    db.listUnsplitTracks.mockResolvedValueOnce([{ audioObjectKey: "audio/s1/t.ogg", gone: false }]);
     db.startFailedTranscriptionRetry.mockResolvedValue("splitting-run");
     db.startTranscriptRegeneration.mockClear();
-    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("splitting-run");
+    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("started");
     expect(db.startFailedTranscriptionRetry).toHaveBeenCalledWith("s1");
     expect(db.startTranscriptRegeneration).not.toHaveBeenCalled();
   });
 
   it("finds the voices again when there are none", async () => {
     db.getAudioSegmentRefs.mockResolvedValue([]);
-    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("detecting-run");
+    await expect(requestTranscriptRegeneration("s1")).resolves.toBe("started");
     expect(db.startTranscriptRegeneration).not.toHaveBeenCalled();
 
     // Not a recording of the table: refused as before.
     db.startSpeakerDetectionAgain.mockResolvedValue(null);
     await requestTranscriptRegeneration("s1");
     expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", []);
+  });
+
+  describe("of a session with a transcript", () => {
+    const refs = [1, 2].map((n) => ({ segmentId: `${n}`, audioObjectKey: `audio/s1/${n}.ogg` }));
+    const transcript = { id: "t1", kind: "transcript" } as never;
+    const missingFile = Object.assign(new Error("no such key"), { name: "NoSuchKey" });
+    beforeEach(() => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      db.getAudioSegmentRefs.mockResolvedValue(refs);
+      db.startTranscriptRebuild.mockResolvedValue({ kind: "started", runId: "rebuild" });
+      storage.findMissing.mockResolvedValue(["audio/s1/2.ogg"]);
+      artifacts.loadTranscriptArtifact.mockResolvedValue({ version: 1, segments: [] });
+    });
+
+    it("starts nothing while any audio is missing, and asks again each time", async () => {
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("audio-missing");
+      expect(storage.findMissing).toHaveBeenCalledWith(
+        "audio/s1/",
+        ["audio/s1/1.ogg", "audio/s1/2.ogg"],
+        10_000,
+      );
+      expect(db.startTranscriptRegeneration).not.toHaveBeenCalled();
+      expect(db.startTranscriptRebuild).not.toHaveBeenCalled();
+
+      storage.findMissing.mockResolvedValue([]);
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
+      expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", refs);
+    });
+
+    it("refuses nothing when the storage can't say", async () => {
+      storage.findMissing.mockRejectedValue(new Error("ECONNREFUSED"));
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
+      expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", refs);
+    });
+
+    it.each([
+      ["damaged", new artifacts.ArtifactIntegrityError("checksum")],
+      ["missing", missingFile],
+    ])("puts it together again from the clips' text when its file is %s", async (_, error) => {
+      artifacts.loadTranscriptArtifact.mockRejectedValue(error);
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
+      expect(db.startTranscriptRebuild).toHaveBeenCalledWith("s1", ["audio/s1/2.ogg"]);
+      expect(db.startTranscriptRegeneration).not.toHaveBeenCalled();
+
+      // What some clips said was only in the lost file.
+      db.startTranscriptRebuild.mockResolvedValue({ kind: "text-lost" });
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe(
+        "transcript-lost",
+      );
+      expect(db.startTranscriptRegeneration).not.toHaveBeenCalled();
+
+      // The clips without text still have their audio.
+      db.startTranscriptRebuild.mockResolvedValue({ kind: "needs-transcribing" });
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
+      expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", refs);
+    });
+
+    it("cuts a player's track that was gone only once it is back", async () => {
+      storage.findMissing.mockImplementation(async (_prefix: string, keys: string[]) =>
+        keys.filter((key) => key === "audio/s1/track.ogg"),
+      );
+      const gone = [{ audioObjectKey: "audio/s1/track.ogg", gone: true }];
+      db.listUnsplitTracks.mockResolvedValueOnce(gone);
+      await requestTranscriptRegeneration("s1", transcript);
+      expect(db.startTranscriptRegeneration).toHaveBeenCalledWith("s1", refs);
+      expect(db.startFailedTranscriptionRetry).not.toHaveBeenCalled();
+
+      storage.findMissing.mockResolvedValue([]);
+      db.listUnsplitTracks.mockResolvedValueOnce(gone);
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("started");
+      expect(db.startFailedTranscriptionRetry).toHaveBeenCalledWith("s1");
+    });
+
+    it("doesn't take a transcript it can't get to for a lost one", async () => {
+      artifacts.loadTranscriptArtifact.mockRejectedValue(new Error("ECONNREFUSED"));
+      await expect(requestTranscriptRegeneration("s1", transcript)).resolves.toBe("audio-missing");
+    });
   });
 });
