@@ -61,10 +61,12 @@ function supervise(
   return { ...handlers, ...superviseVoiceConnection(connection, "test", handlers) };
 }
 
-// Asleep, the computer's performance.now() stands still, unlike its uptime.
+// Asleep, the computer's performance.now() stands still, unlike its uptime. A
+// little longer than asked, as rounding can make it less than a limit it is
+// meant to reach.
 function sleepFor(ms: number) {
   const uptime = os.uptime();
-  vi.spyOn(os, "uptime").mockReturnValue(uptime + ms / 1_000);
+  vi.spyOn(os, "uptime").mockReturnValue(uptime + (ms + 10) / 1_000);
 }
 
 function restarted(alreadyAnnounced = false) {

@@ -23,6 +23,7 @@ import { utcClockTimestamp } from "./clock.ts";
 import {
   campaignBillingWaits,
   handledSessionProblems,
+  handledWorldHeads,
   processingRuns,
   sessionSegments,
   sessions,
@@ -431,6 +432,8 @@ async function restartWorldHead(
   // As in restartStuckWorldUpdate: a duplicate means a job is waiting after all.
   if (head.needs_recap) {
     if (!(await enqueueCampaignBackfill({ campaignId }, 0, tx))) return { kind: "live-job" };
+    // Should the rewriting be lost, a "Mark handled" from before must not hide it.
+    await tx.delete(handledWorldHeads).where(eq(handledWorldHeads.campaignId, campaignId));
     return { kind: "backfill-started", campaignId };
   }
   if (!(await enqueueWorldUpdate({ campaignId }, 0, tx))) return { kind: "live-job" };

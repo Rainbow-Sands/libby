@@ -35,6 +35,7 @@ import { laterRunSession, laterRunSessionStatus } from "./run-session-status.ts"
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { namesChangedSql, notesHoldLeftOutSql, sessionNamingSql } from "./speaker-naming.ts";
 import { nothingToRecapSql } from "./silent-transcript.ts";
+import { runJobAliveSql } from "./stuck-run-check.ts";
 import { useNewNames } from "./speakers.ts";
 import { waitingTracks } from "./tracks.ts";
 import {
@@ -691,6 +692,18 @@ export async function reconcilePendingJobs(): Promise<void> {
   await startJobQueue();
   await putAwayNotesLeftBehind();
   await db.transaction(async (tx) => {
+    // Held runs and speaker detection that lost their job.
+    const withoutJob = await tx
+      .select({ id: processingRuns.id })
+      .from(processingRuns)
+      .innerJoin(sessions, eq(sessions.activeRunId, processingRuns.id))
+      .where(
+        and(
+          or(eq(processingRuns.status, "detecting"), isNotNull(processingRuns.waitingFor)),
+          sql`not ${runJobAliveSql()}`,
+        ),
+      );
+
     const segments = await tx
       .select({
         sessionId: sessionSegments.sessionId,
@@ -773,9 +786,26 @@ export async function reconcilePendingJobs(): Promise<void> {
       tx,
       detectingRuns.map((run) => ({ sessionId: run.sessionId, runId: run.id })),
     );
-
     // Per-player tracks still waiting to be cut into clips.
     await enqueueMissingTrackSplitJobs(tx, await waitingTracks(tx));
+
+    // These are off the failures page as soon as they have a job, and write
+    // nothing while they wait, so the new job is their newest change: losing it
+    // too is a new stall. Other runs stay listed until they move.
+    if (withoutJob.length > 0) {
+      await tx
+        .update(processingRuns)
+        .set({ updatedAt: new Date() })
+        .where(
+          and(
+            inArray(
+              processingRuns.id,
+              withoutJob.map((run) => run.id),
+            ),
+            runJobAliveSql(),
+          ),
+        );
+    }
 
     const transcribingRuns = await tx
       .select({ id: processingRuns.id })

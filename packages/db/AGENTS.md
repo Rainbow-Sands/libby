@@ -382,7 +382,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   `needs-recap` stop can be marked handled (`markWorldHeadHandled`,
   `handled_world_heads`: one row per campaign naming the session), so a
   dormant old campaign comes off the badge without rewriting its recaps; it
-  is open again once the chain stops at another session. Other stages are
+  is open again once the chain stops at another session, or the rewriting is
+  started from the failures page and then lost. Other stages are
   never handled.
   The live-job checks (`liveRunJobSql`, `liveWorldJobSql`) test the run or
   campaign against an uncorrelated subquery, so the job table (which keeps
@@ -969,7 +970,10 @@ pnpm --filter @rainbot/db db:migrate    # applies to the DB in DATABASE_URL
 - `processing_runs.failed_step` keeps the status a run was in when `failRun`
   failed it. `handled_session_problems` holds the problems an admin marked
   handled, keyed by run and kind (`failed`, `partial`, `stuck`, `names`), so a later
-  run that fails again is a new problem. `handled_world_updates` does the
+  run that fails again is a new problem. A mark also stops counting when the
+  trouble comes back under the same run: a stall counts as the one that was
+  marked only while the run hasn't moved since, and gaps only while none of them
+  came in, was saved or was tried again since (`gapsChangedSinceMarkSql`). `handled_world_updates` does the
   same for failed world updates, keyed by session with the update's
   `updated_at` at the time (`failed_at`): a retry that fails again moves
   `updated_at`, so it is open again. `handled_world_heads` holds the world

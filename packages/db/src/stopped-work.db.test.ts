@@ -119,6 +119,11 @@ describe("a recap rewrite that gave up", () => {
     expect(await restartStoppedWork(campaignId, "backfill")).toBe(true);
     expect(await queued(JOB_QUEUES.backfillCampaignRecaps, campaignId)).toBe(1);
     expect(await countOpenSessionProblems()).toBe(0);
+
+    // Lost, it isn't put aside any more.
+    await db.execute(sql`
+      delete from pgboss.job where name = ${JOB_QUEUES.backfillCampaignRecaps}`);
+    expect(await listStuckWorldUpdates()).toMatchObject([{ sessionId, handledAt: null }]);
   });
 
   it("goes away by itself when the sessions were rewritten one by one, or deleted", async () => {
