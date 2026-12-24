@@ -1,11 +1,19 @@
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import postgres from "postgres";
 
+// What a database says that takes nobody's work, whatever it is: it is read
+// only (a failover can end on such a server, and a full disk can make one of
+// it), refuses the user or the password, doesn't have Libby's database or
+// dropped it, has no connection left, or is starting or stopping. No query of
+// Libby's brings one of these about.
+const REFUSING_CODES = new Set(["25006", "28000", "28P01", "3D000", "53300", "57P03", "57P04"]);
+
 // Error codes that mean the database could not be asked, or was cut off
 // before it answered: postgres.js's own, the network's, and Postgres's while
-// it starts, stops, has no connection left, or ended a transaction it heard
-// nothing more of (25P03).
+// it refuses everyone, stops, or ended a transaction it heard nothing more of
+// (25P03).
 const UNREACHABLE_CODES = new Set([
+  ...REFUSING_CODES,
   "CONNECTION_CLOSED",
   "CONNECTION_DESTROYED",
   "CONNECTION_ENDED",
@@ -19,10 +27,8 @@ const UNREACHABLE_CODES = new Set([
   "EPIPE",
   "ETIMEDOUT",
   "25P03",
-  "53300",
   "57P01",
   "57P02",
-  "57P03",
 ]);
 
 // What pg, which pg-boss uses, says of the same without a code. Its time limit
@@ -56,6 +62,25 @@ export function isDatabaseUnreachable(error: unknown): boolean {
   return isDatabaseUnreachable(error.cause);
 }
 
+// Whether the connection it runs on takes no changes, for readOnlyError.
+export const READ_ONLY_QUERY =
+  "select current_setting('transaction_read_only') = 'on' as read_only";
+
+export function readOnlyError(): Error {
+  return Object.assign(new Error("the database is read only"), { code: "25006" });
+}
+
+// Whether the database answered that it takes nobody's work now. Unlike a lost
+// connection, that is never the work's own doing.
+export function isDatabaseRefusing(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    REFUSING_CODES.has((error as { code?: string }).code ?? "") ||
+    (error instanceof AggregateError && error.errors.some(isDatabaseRefusing)) ||
+    isDatabaseRefusing(error.cause)
+  );
+}
+
 // Whether an error says itself that it came from the database. Not every one
 // does: one whose address couldn't be looked up when a transaction began looks
 // like that of any other server (isDatabaseUnreachable is true of those too).
@@ -69,6 +94,8 @@ export function isFromDatabase(error: unknown): boolean {
     (error instanceof AggregateError && error.errors.some(isFromDatabase)) ||
     error instanceof DrizzleQueryError ||
     error instanceof postgres.PostgresError ||
+    // Postgres's own, as pg reports them.
+    isDatabaseRefusing(error) ||
     (typeof code === "string" && /^(CONNECTION_|CONNECT_TIMEOUT$|QUERY_TIMEOUT$)/.test(code)) ||
     isFromDatabase(error.cause)
   );

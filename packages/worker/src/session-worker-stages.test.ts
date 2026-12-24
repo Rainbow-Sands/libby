@@ -39,6 +39,7 @@ const db = vi.hoisted(() => ({
   recordWorldUpdateFailure: vi.fn(),
   recordStoppedWork: vi.fn(async () => undefined),
   clearStoppedWork: vi.fn(async () => undefined),
+  endStorageHold: vi.fn(async () => undefined),
   claimInference: vi.fn(),
   parkRun: vi.fn(),
   parkSegment: vi.fn(),
@@ -1008,6 +1009,18 @@ describe("runSessionWorker", () => {
     expect(db.clearStoppedWork).toHaveBeenCalledOnce();
   });
 
+  it("does so for a recap rewrite too", async () => {
+    await startWorker();
+    db.nextBackfillStep.mockResolvedValue({ kind: "finished" });
+    const job = { id: "job-1", data: { campaignId: "campaign-1" } };
+    await handlers.get(JOB_QUEUES.backfillCampaignRecaps)!([job]);
+    expect(db.clearStoppedWork.mock.calls).toEqual([["campaign-1", "backfill"]]);
+
+    db.nextBackfillStep.mockRejectedValue(new Error("no such column"));
+    await expect(handlers.get(JOB_QUEUES.backfillCampaignRecaps)!([job])).rejects.toThrow("column");
+    expect(db.clearStoppedWork).toHaveBeenCalledOnce();
+  });
+
   it("gives nothing up whose last attempt only lapsed", async () => {
     await startWorker();
     db.putBackLapsedJob.mockResolvedValue(true);
@@ -1180,9 +1193,20 @@ describe("a database that goes away", () => {
       message: "Failed query",
     });
 
+    db.claimSegmentForTranscription.mockResolvedValue({ ...job, jobId: "job-1", runWaiting: true });
+    tasks.transcriptionModel.mockRejectedValue(gone());
+    const clip = { ...job, jobId: "job-1", segmentId: "segment-1" };
+    expect(await runToEnd(transcribeOne("job-1", clip))).toMatchObject({ message: "Failed query" });
+
+    tracks.splitTrack.mockRejectedValue(gone());
+    expect(await runToEnd(splitTrackOne("job-1", clip))).toMatchObject({
+      message: "Failed query",
+    });
+
     for (const effect of [
       db.recordProcessingRunError,
       db.failProcessingRun,
+      db.endStorageHold,
       db.waitProcessingRun,
       db.recordWorldUpdateFailure,
       db.enqueueWorldUpdate,

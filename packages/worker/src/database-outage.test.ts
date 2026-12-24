@@ -20,6 +20,13 @@ const failedQuery = () => {
   return new Error("Failed query: select 1", { cause });
 };
 
+const readOnly = () => {
+  const cause = Object.assign(new Error("cannot execute UPDATE in a read-only transaction"), {
+    code: "25006",
+  });
+  return new Error("Failed query: update", { cause });
+};
+
 let away: boolean;
 let outage: typeof import("./database-outage.ts");
 let jobs: InstanceType<typeof import("./job-shutdown.ts").ActiveJobs>;
@@ -195,6 +202,35 @@ describe("work that breaks its own connection while the database answers", () =>
   });
 });
 
+// New connections work again, while an old one still leads to a server that is
+// read only.
+describe("work that a connection still refuses while the database answers", () => {
+  it("keeps the answer until it can be stored", async () => {
+    let refusing = true;
+    const store = vi.fn(async () => {
+      if (refusing) throw readOnly();
+      return "stored";
+    });
+    const saved = outage.onceDatabaseAnswers(store);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    refusing = false;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await saved).toBe("stored");
+  });
+
+  it("goes back uncounted however often, but not over and over at once", async () => {
+    for (let time = 0; time < 20; time++) {
+      const running = outage.runJob(jobs, "queue", job, () => Promise.reject(readOnly()));
+      const state = settled(running);
+      await vi.advanceTimersByTimeAsync(900);
+      expect(state.done).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      await running;
+    }
+    expect(db.releaseActiveJobs).toHaveBeenCalledTimes(20);
+  });
+});
+
 describe("jobs fetched together", () => {
   it("go back only once none of them is still running", async () => {
     const batch = new outage.JobBatch(2);
@@ -218,6 +254,27 @@ describe("jobs fetched together", () => {
     slow.resolve();
     await Promise.all([failing, other]);
     expect(db.releaseActiveJobs).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a job that finished before the others it was fetched with", () => {
+  it("has its claim renewed too, as pg-boss doesn't know yet that it is done", async () => {
+    const batch = new outage.JobBatch(2);
+    const slow = Promise.withResolvers<void>();
+    const run = (id: string, handler: () => Promise<void>) =>
+      outage.runJob(jobs, "queue", { id, retryCount: 0 }, () => batch.run(handler), batch.over);
+    const both = Promise.all([run("done", async () => undefined), run("slow", () => slow.promise)]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    away = true;
+    await vi.advanceTimersByTimeAsync(HOUR);
+    away = false;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(db.renewJobClaims).toHaveBeenCalledExactlyOnceWith([
+      { name: "queue", id: "done", retryCount: 0 },
+      { name: "queue", id: "slow", retryCount: 0 },
+    ]);
+    slow.resolve();
+    await both;
   });
 });
 

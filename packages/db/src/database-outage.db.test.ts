@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { PgBoss } from "pg-boss";
+import postgres from "postgres";
+import { afterEach, describe, expect, it } from "vitest";
 import { db } from "./client.ts";
-import { LAPSED_PUT_BACKS, putBackLapsedJob, renewJobClaims } from "./database-outage.ts";
-import { JOB_QUEUES, releaseActiveJobs, startJobQueue } from "./jobs.ts";
+import { isDatabaseRefusing, isFromDatabase } from "./connection-errors.ts";
+import {
+  LAPSED_PUT_BACKS,
+  pingDatabase,
+  putBackLapsedJob,
+  renewJobClaims,
+} from "./database-outage.ts";
+import { JOB_QUEUES, releaseActiveJobs, startJobQueue, stopJobQueue } from "./jobs.ts";
 
 // What pg-boss does to the jobs of a worker that couldn't reach the database,
 // and how they get out of it, against a real Postgres and pg-boss's own
@@ -65,6 +73,68 @@ const fail = async (id: string) => {
   await boss.fail((await jobRow(id)).name, id, new Error("the model answered 500"));
 };
 
+const setReadOnly = (on: boolean) =>
+  db.execute(
+    sql.raw(
+      `do $$ begin execute format('alter database %I ${
+        on ? "set default_transaction_read_only = on" : "reset default_transaction_read_only"
+      }', current_database()); end $$`,
+    ),
+  );
+
+describe("a database that refuses", () => {
+  afterEach(() => setReadOnly(false));
+
+  it("is told by the ping when it is read only, and when it no longer is", async () => {
+    await expect(pingDatabase()).resolves.toBeUndefined();
+    await setReadOnly(true);
+    // The ping's connection from before may still take changes.
+    await db.execute(sql`select pg_terminate_backend(pid) from pg_stat_activity
+      where datname = current_database() and pid <> pg_backend_pid()`);
+    await expect.poll(() => pingDatabase().then(() => null, isDatabaseRefusing)).toBe(true);
+    await setReadOnly(false);
+    await expect(pingDatabase()).resolves.toBeUndefined();
+  });
+
+  it("never has the worker's queue keep a connection that stays read only", async () => {
+    await setReadOnly(true);
+    await expect(startJobQueue({ worker: true })).rejects.toSatisfy(isDatabaseRefusing);
+    await setReadOnly(false);
+    const boss = await startJobQueue({ worker: true });
+    await expect(boss.send(RUNS, { runId: randomUUID() })).resolves.toEqual(expect.any(String));
+    await stopJobQueue({ graceful: false });
+  });
+
+  it.each([
+    ["the user", (url: URL) => void (url.username = "nobody")],
+    ["the password", (url: URL) => void (url.password = "wrong")],
+    ["a missing database", (url: URL) => void (url.pathname = "/libby_no_such_database")],
+  ])("is known when it refuses %s, from either driver", async (what, change) => {
+    const url = new URL(process.env.DATABASE_URL!);
+    change(url);
+    const client = postgres(url.href, { max: 1 });
+    const boss = new PgBoss({ connectionString: url.href, migrate: false });
+    boss.on("error", () => {});
+    const errors = await Promise.all([
+      client`select 1`.then(
+        () => null,
+        (error: unknown) => error,
+      ),
+      boss.start().then(
+        () => null,
+        (error: unknown) => error,
+      ),
+    ]);
+    await client.end();
+    for (const error of errors) {
+      // A server that trusts everyone takes any password.
+      if (what === "the password" && error === null) continue;
+      expect(error).toSatisfy(isDatabaseRefusing);
+      expect(error).toSatisfy(isFromDatabase);
+    }
+  });
+});
+
 describe("renewJobClaims", () => {
   it("keeps the supervisor from failing a job whose heartbeat stopped in the outage", async () => {
     const id = await takenJob();
@@ -98,22 +168,31 @@ describe("renewJobClaims", () => {
     await lapse(taken);
     await take(JOB_QUEUES.transcribeSegment);
 
+    const beat = () =>
+      db.execute(sql`select heartbeat_on::text as at from pgboss.job where id = ${taken}`);
+    const before = await beat();
+
     await renewJobClaims([failedClaim, takenClaim]);
     expect(await jobRow(failed)).toMatchObject({ state: "retry" });
     expect(await jobRow(taken)).toMatchObject({ state: "active", retry_count: 1 });
+    // The other worker's own heartbeats show whether it is alive.
+    expect(await beat()).toEqual(before);
   });
 
-  it("doesn't trip over a campaign's other world job", async () => {
-    const first = await takenJob(WORLD, false, "campaign");
-    const held = await claim(first);
-    await lapse(first);
-    const second = await takenJob(WORLD, false, "campaign");
-    const states = async () =>
-      (await rowsOf(WORLD)).map((row) => row.state).toSorted((a, b) => a.localeCompare(b));
-    const before = await states();
-    expect(before).toContain("active");
-    await renewJobClaims([held, await claim(second)]);
-    expect(await states()).toEqual(before);
+  it("leaves a lapsed world job to the campaign's other one, which is running", async () => {
+    const lapsed = await takenJob(WORLD, false, "campaign");
+    const held = await claim(lapsed);
+    await lapse(lapsed);
+    expect((await jobRow(lapsed)).state).toBe("retry");
+    const boss = await startJobQueue();
+    const running = await boss.send(WORLD, {}, { singletonKey: "campaign" });
+    await db.execute(
+      sql`update pgboss.job set state = 'active', started_on = now() where id = ${running}`,
+    );
+
+    await renewJobClaims([held]);
+    expect((await jobRow(lapsed)).state).toBe("retry");
+    expect((await jobRow(running!)).state).toBe("active");
   });
 });
 

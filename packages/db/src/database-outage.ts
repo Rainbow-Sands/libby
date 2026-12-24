@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { db, TimeLimitedDb } from "./client.ts";
+import { READ_ONLY_QUERY, readOnlyError } from "./connection-errors.ts";
 import { PG_BOSS_SCHEMA, type ActiveJob } from "./jobs.ts";
 
 // What the worker needs to sit out a database outage without spending its
@@ -8,9 +9,16 @@ import { PG_BOSS_SCHEMA, type ActiveJob } from "./jobs.ts";
 // A connection of its own: the others may be waiting on one that died.
 const watchDb = new TimeLimitedDb({ timeoutMs: 10_000, connections: 1 });
 
-// Rejects unless the database answers within ten seconds.
+// Rejects unless the database answers within ten seconds and takes changes.
 export async function pingDatabase(): Promise<void> {
-  await watchDb.run((watch) => watch.execute(sql`select 1`));
+  const [row] = await watchDb.run((watch) =>
+    watch.execute<{ read_only: boolean }>(sql.raw(READ_ONLY_QUERY)),
+  );
+  if (!row?.read_only) return;
+  // The next try connects anew: this connection may stay read only, and the
+  // address lead to another server by then.
+  await watchDb.close();
+  throw readOnlyError();
 }
 
 const pgBoss = sql.raw(PG_BOSS_SCHEMA);

@@ -728,7 +728,7 @@ export {
   type PlannedClip,
   type SpeakerAssignment,
 } from "./speaker-turns.ts";
-export { isDatabaseUnreachable, isFromDatabase } from "./connection-errors.ts";
+export { isDatabaseRefusing, isDatabaseUnreachable, isFromDatabase } from "./connection-errors.ts";
 export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";
 export { type KeptResults } from "./silent-transcript.ts";
 export { pingDatabase, putBackLapsedJob, renewJobClaims } from "./database-outage.ts";

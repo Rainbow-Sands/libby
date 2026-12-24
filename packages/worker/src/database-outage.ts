@@ -1,4 +1,5 @@
 import {
+  isDatabaseRefusing,
   isDatabaseUnreachable,
   isFromDatabase,
   pingDatabase,
@@ -27,7 +28,7 @@ const RETRY_MS = 1_000;
 // How often in a row the same work may lose its connection while the database
 // answers otherwise. After that the work itself is what breaks it, such as a
 // statement too big for the server's memory, and it spends attempts like any
-// other failure.
+// other failure. A database that refuses everyone doesn't count.
 const MAX_BREAKS = 5;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -118,7 +119,7 @@ export async function onceDatabaseAnswers<T>(work: () => Promise<T>): Promise<T>
     } catch (error) {
       // Whatever server it names, `work` only asks the database.
       if (!isDatabaseUnreachable(error) || spent.has(error as object)) throw error;
-      broken = (await checkDatabase()) ? broken + 1 : 0;
+      broken = (await checkDatabase()) && !isDatabaseRefusing(error) ? broken + 1 : 0;
       if (broken > MAX_BREAKS) {
         spent.add(error as object);
         throw error;
@@ -131,29 +132,33 @@ export async function onceDatabaseAnswers<T>(work: () => Promise<T>): Promise<T>
 
 // Runs a job's handler. When it fails because the database is away, the job
 // goes back to its queue, spending no attempt, once the database answers.
-// `beforeRelease` is waited for first (JobBatch).
+// A job fetched together with others is through only when they are, `batchOver`
+// (JobBatch): until then its claim is renewed with theirs.
 export async function runJob(
   active: ActiveJobs,
   name: string,
   job: { id: string; retryCount: number },
   handler: () => Promise<unknown>,
-  beforeRelease?: Promise<void>,
+  batchOver?: Promise<void>,
 ): Promise<void> {
   const key = `${name}:${job.id}`;
   await active.run(name, job, async () => {
     try {
       await handler();
       breaks.delete(key);
+      await batchOver;
       // pg-boss can only take the job as done while the database answers.
       await databaseAnswers();
     } catch (error) {
-      const broken = (await isDatabaseAway(error)) ? await countBreak(key) : null;
+      const broken = (await isDatabaseAway(error)) ? await countBreak(key, error) : null;
       if (broken === null || broken > MAX_BREAKS) {
         breaks.delete(key);
         throw error;
       }
       await databaseAnswers();
-      await beforeRelease;
+      // An older connection may be refused still, so not at once again.
+      if (isDatabaseRefusing(error)) await pause(RETRY_MS);
+      await batchOver;
       // A shutdown may have handed it back already.
       if (active.released(name, job.id)) return;
       const held = [{ name, id: job.id, retryCount: job.retryCount }];
@@ -168,9 +173,10 @@ export async function runJob(
   });
 }
 
-async function countBreak(key: string): Promise<number> {
+async function countBreak(key: string, error: unknown): Promise<number> {
   const recently = Date.now() - lastAway < 2 * WATCH_MS;
-  const broken = (await checkDatabase()) && !recently ? (breaks.get(key) ?? 0) + 1 : 0;
+  const counts = (await checkDatabase()) && !recently && !isDatabaseRefusing(error);
+  const broken = counts ? (breaks.get(key) ?? 0) + 1 : 0;
   breaks.set(key, broken);
   return broken;
 }

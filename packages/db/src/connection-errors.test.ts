@@ -2,7 +2,7 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { PgBoss } from "pg-boss";
 import postgres from "postgres";
 import { describe, expect, it, vi } from "vitest";
-import { isDatabaseUnreachable, isFromDatabase } from "./connection-errors.ts";
+import { isDatabaseRefusing, isDatabaseUnreachable, isFromDatabase } from "./connection-errors.ts";
 
 const withCode = (code: string) => Object.assign(new Error(code), { code });
 
@@ -51,6 +51,25 @@ describe("isDatabaseUnreachable", () => {
     expect(error).toMatchObject({ message: expect.stringContaining("Connection terminated") });
     expect(isDatabaseUnreachable(error)).toBe(true);
   });
+});
+
+describe("isDatabaseRefusing", () => {
+  it.each(["25006", "28000", "28P01", "3D000", "53300", "57P03", "57P04"])("knows %s", (code) => {
+    for (const error of [
+      withCode(code),
+      new Error("Failed query", { cause: withCode(code) }),
+      new AggregateError([withCode(code)]),
+    ]) {
+      expect(isDatabaseRefusing(error)).toBe(true);
+      expect(isDatabaseUnreachable(error)).toBe(true);
+      expect(isFromDatabase(error)).toBe(true);
+    }
+  });
+
+  it.each(["CONNECTION_CLOSED", "57P01", "42501", "EPIPE"])(
+    "leaves %s, which the work may have brought about itself",
+    (code) => expect(isDatabaseRefusing(withCode(code))).toBe(false),
+  );
 });
 
 const refused = (port: number) =>

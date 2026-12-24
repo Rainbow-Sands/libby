@@ -45,7 +45,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) process.on(signal, () => st
 void startJobQueue().catch((error: unknown) => {
   console.error(
     isDatabaseUnreachable(error)
-      ? "The database is away, starting without it:"
+      ? "The database is away or refuses Libby, starting without it:"
       : "The job queue could not be started, so nothing is transcribed until it can:",
     error,
   );

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { PgBoss, fromDrizzle, type DrizzleTransactionLike, type Queue } from "pg-boss";
 import { AI_JOB_EXPIRY_SECONDS } from "./ai-timeouts.ts";
-import { getQueryLimits } from "./client.ts";
+import { CONNECTION_LIFE_SECONDS, getQueryLimits } from "./client.ts";
+import { READ_ONLY_QUERY, readOnlyError } from "./connection-errors.ts";
 import { pgConnectionString } from "./connection.ts";
 
 export const JOB_QUEUES = {
@@ -252,6 +253,19 @@ async function ensureQueues(instance: PgBoss): Promise<void> {
   );
 }
 
+interface PgClient {
+  query(
+    text: string,
+    done: (error: Error | null, result?: { rows: { read_only: boolean }[] }) => void,
+  ): void;
+}
+
+function refuseReadOnly(client: PgClient, done: (error?: Error) => void): void {
+  client.query(READ_ONLY_QUERY, (error, result) =>
+    done(error ?? (result?.rows[0]?.read_only ? readOnlyError() : undefined)),
+  );
+}
+
 export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBoss> {
   if (starting) {
     if (options.worker && !workerMode) {
@@ -283,8 +297,15 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
     idleTimeoutMillis: limits.idleSeconds * 1000,
     idle_in_transaction_session_timeout: limits.idleTransactionSeconds * 1000,
   };
+  const poolLife = {
+    maxLifetimeSeconds: CONNECTION_LIFE_SECONDS,
+    // pg's pool asks this of each new connection. On one that is read only the
+    // worker couldn't report a finished job, which would then count as lapsed.
+    ...(workerMode && { verify: refuseReadOnly }),
+  };
   boss = new PgBoss({
     ...poolLimits,
+    ...poolLife,
     connectionString: pgConnectionString(connectionString),
     migrate: false,
     schedule: false,

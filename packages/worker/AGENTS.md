@@ -511,6 +511,12 @@ long it takes.
 - A refused connection looks the same from any server. An error that doesn't
   say it is from the database (`isFromDatabase`) counts only when the database
   is, or was seconds ago, away: a Discord outage must spend attempts.
+- A database that refuses everyone is away too (`isDatabaseRefusing`: a wrong
+  password, a missing database, no connection left), also one that is read only,
+  as a server can be after a failover. `pingDatabase` asks whether it takes
+  changes. Such an error never counts as a break below. A connection can stay
+  read only after others work again, so each lives a minute at most
+  (`CONNECTION_LIFE_SECONDS`), and the worker's queue takes none that is.
 - Work that loses its connection 6 times in a row while the database answers
   otherwise breaks it itself (a statement too big for the server, say), and
   spends an attempt like any other failure.
