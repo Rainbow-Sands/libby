@@ -42,6 +42,7 @@ import {
   recordProcessingRunError,
   failSpeakerDetection,
   failTrackSplit,
+  noteTrackOverTime,
   getSpeakerDetectionTarget,
   waitSpeakerDetection,
   failSegmentTranscription,
@@ -1302,11 +1303,13 @@ export async function splitTrackOne(
     // last attempt ends so too, minutes after the others and with the whole file
     // in reach, it is the file, and it doesn't cost the other tracks. "Run again"
     // still tries it, since a newer ffmpeg may get through it. Anything the machine did, such as running out of memory or disk, never counts.
-    if (retryCount >= SPLIT_TRACK_RETRIES && !signal?.aborted && isBreakingFile(failure)) {
-      console.error(
-        `[tracks] session ${job.sessionId} track ${job.segmentId} breaks ffmpeg every time:`,
-        failure,
-      );
+    // The second run into the time limit is enough: each takes up to hours, in
+    // which other people's tracks wait.
+    const suspect = signal?.aborted ? null : fileSuspect(failure);
+    const overTimeAgain = suspect === "too slow" && (await noteTrackOverTime(job));
+    if (overTimeAgain || (suspect && retryCount >= SPLIT_TRACK_RETRIES)) {
+      const how = overTimeAgain ? "ran into the time limit twice" : "breaks ffmpeg every time";
+      console.error(`[tracks] session ${job.sessionId} track ${job.segmentId} ${how}:`, failure);
       await failTrackSplit(job, TRACK_BREAKS_FFMPEG);
       return;
     }
@@ -1324,9 +1327,10 @@ export async function splitTrackOne(
   }
 }
 
-function isBreakingFile(failure: Error): boolean {
-  if (!(failure instanceof FfmpegStepError) || failure.step !== "decode") return false;
-  return failure.cause instanceof FfmpegError && failure.cause.suspect !== null;
+// How the file itself may have broken ffmpeg, if it did.
+function fileSuspect(failure: Error): FfmpegError["suspect"] {
+  if (!(failure instanceof FfmpegStepError) || failure.step !== "decode") return null;
+  return failure.cause instanceof FfmpegError ? failure.cause.suspect : null;
 }
 
 // A track's split jobs all failed: its run fails, saying so in Libby's words.

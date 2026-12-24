@@ -546,7 +546,7 @@ describe("formatDuration", () => {
       "Libby finished this session with 1 gap in the transcript: 1 recording she couldn't prepare for transcribing.",
     );
     const text =
-      "Libby tried several times to convert this recording (Pip's), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more. If that fails too, what she has already written stays.";
+      "Libby tried more than once to convert this recording (Pip's), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more. If that fails too, what she has already written stays.";
     const also =
       "If it keeps failing, first make sure you have all of this session's recordings. Save this one again as MP3 or WAV, delete this session from its page, then upload all the recordings again.";
     expect(one.fix).toEqual({ text, also, href: null, label: null });

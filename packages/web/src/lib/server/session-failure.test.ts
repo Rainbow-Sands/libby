@@ -433,7 +433,7 @@ describe("describeSessionFailure", () => {
       summary: "Libby couldn't transcribe any of the audio",
       next: FAILURE_NEXT,
       fix: {
-        text: "Libby tried several times to convert these recordings (Pip's and from a player without a name), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more.",
+        text: "Libby tried more than once to convert these recordings (Pip's and from a player without a name), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more.",
         href: null,
         label: null,
         also: "If it keeps failing, first make sure you have all of this session's recordings. Save these again as MP3 or WAV, delete this session from its page, then upload all the recordings again.",
@@ -447,10 +447,10 @@ describe("describeSessionFailure", () => {
       describeSessionFailure(error, { retryableClips, goneTracks, breakingTracks: [pip] });
     const cut = failed("Libby couldn't cut a player's recording into lines", 0);
     expect(cut.reason).toMatch(/^Libby couldn't cut one player's .* She couldn't prepare 1 of/);
-    expect(cut.fix.also).toMatch(/^Libby tried several times .*\n\nIf it keeps failing/);
+    expect(cut.fix.also).toMatch(/^Libby tried more than once .*\n\nIf it keeps failing/);
     const clips = failed(NO_CLIP, 2);
     expect(clips.fix.text).toMatch(/^Check that the transcription provider/);
-    expect(clips.fix.also).toMatch(/^Libby tried several times/);
+    expect(clips.fix.also).toMatch(/^Libby tried more than once/);
     const gone = failed(NO_CLIP, 0, [{ username: "Morgan", player: "track-02", hasMore: false }]);
     expect(gone.reason).toMatch(/no longer has Morgan's recording\. She couldn't prepare 1 of/);
     expect(gone.fix.text).toMatch(/^The storage answered/);

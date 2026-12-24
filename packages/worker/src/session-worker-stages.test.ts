@@ -87,6 +87,7 @@ const db = vi.hoisted(() => ({
   waitSpeakerDetection: vi.fn(),
   getSpeakerDetectionTarget: vi.fn(),
   failTrackSplit: vi.fn(),
+  noteTrackOverTime: vi.fn(),
   exhaustTrackSplit: vi.fn(),
 }));
 const speakers = vi.hoisted(() => ({ detectSpeakers: vi.fn() }));
@@ -1499,6 +1500,12 @@ describe("speaker detection", () => {
   });
 });
 
+const broke = (suspect: "crashed" | "too slow") =>
+  new FfmpegStepError(
+    "decode",
+    new FfmpegError(`ffmpeg failed (${suspect})`, false, null, suspect),
+  );
+
 describe("splitTrackOne", () => {
   const job = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
 
@@ -1552,10 +1559,8 @@ describe("splitTrackOne", () => {
   it.each(["crashed", "too slow"] as const)(
     "gives up only the track when the last attempt ends as the others did: ffmpeg %s",
     async (suspect) => {
-      const broken = new FfmpegStepError(
-        "decode",
-        new FfmpegError(`ffmpeg failed (${suspect})`, false, null, suspect),
-      );
+      const broken = broke(suspect);
+      db.noteTrackOverTime.mockResolvedValue(false);
       tracks.splitTrack.mockRejectedValue(broken);
       for (const retry of [0, 1, 2]) {
         await expect(splitTrackOne("job-1", job, undefined, retry)).rejects.toBe(broken);
@@ -1566,6 +1571,42 @@ describe("splitTrackOne", () => {
       tracks.splitTrack.mockReset();
     },
   );
+
+  it("gives a track up at its second run into the time limit, whatever came between", async () => {
+    let over = false;
+    db.noteTrackOverTime.mockReset().mockImplementation(async () => {
+      const before = over;
+      over = true;
+      return before;
+    });
+    for (const [retry, suspect] of [
+      [0, "crashed"],
+      [1, "too slow"],
+      [2, "crashed"],
+    ] as const) {
+      tracks.splitTrack.mockRejectedValueOnce(broke(suspect));
+      await expect(splitTrackOne("job-1", job, undefined, retry)).rejects.toThrow(suspect);
+    }
+    // A worker that was stopped says nothing about the file.
+    const stop = new AbortController();
+    stop.abort();
+    tracks.splitTrack.mockRejectedValueOnce(broke("too slow"));
+    await expect(splitTrackOne("job-1", job, stop.signal, 2)).rejects.toThrow("too slow");
+    expect(db.noteTrackOverTime).toHaveBeenCalledOnce();
+    expect(db.failTrackSplit).not.toHaveBeenCalled();
+
+    tracks.splitTrack.mockRejectedValueOnce(broke("too slow"));
+    await splitTrackOne("job-1", job, undefined, 2);
+    expect(db.failTrackSplit).toHaveBeenCalledExactlyOnceWith(job, TRACK_BREAKS_FFMPEG);
+  });
+
+  it("lets a slow recording that gets through the second time become clips", async () => {
+    db.noteTrackOverTime.mockReset().mockResolvedValue(false);
+    tracks.splitTrack.mockRejectedValueOnce(broke("too slow")).mockResolvedValueOnce(undefined);
+    await expect(splitTrackOne("job-1", job)).rejects.toThrow("too slow");
+    await splitTrackOne("job-1", job, undefined, 1);
+    expect(db.failTrackSplit).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["the machine stopped ffmpeg", "decode", null],

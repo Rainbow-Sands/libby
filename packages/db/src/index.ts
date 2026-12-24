@@ -750,6 +750,7 @@ export {
   createTrackUploadSession,
   exhaustTrackSplit,
   failTrackSplit,
+  noteTrackOverTime,
   getTrackSplitTarget,
   countUnsplitTracks,
   listUnsplitTracks,
