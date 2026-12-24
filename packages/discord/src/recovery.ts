@@ -14,6 +14,7 @@ import {
   getProcessingRun,
   getRecoverableSessionsForGuild,
   isDatabaseUnreachable,
+  isRecordedElsewhere,
   settleNoSpeechNotice,
   recordRecordingHeartbeat,
   type RecoverableSession,
@@ -25,10 +26,15 @@ import {
   type FinishShutdown,
   getActiveSession,
   getActiveSessions,
+  getTakenOver,
+  noteBeatHere,
   removeUnfinishedShutdown,
   type ShutdownResult,
+  wasRecordedHere,
+  wasReplaced,
   wasStartedHere,
 } from "./recording.ts";
+import { startsSettled } from "./open-recording.ts";
 import {
   beginRecovery,
   endRecovery,
@@ -37,6 +43,7 @@ import {
   lastShownIn,
   noteClosed,
   noteClosing,
+  nothingToResume,
   rememberStops,
   requestsMade,
   tryRecoveryNow,
@@ -83,7 +90,7 @@ import {
 // guild. If the database is down for that, the session is closed later
 // (closeLater). A guild whose sessions can't be listed is tried again on the
 // same schedule.
-// Close together, since nothing records and /start is refused meanwhile, and
+// Close together, since nothing records meanwhile, and
 // for about 13 minutes in all. Tries that fail because the database is away
 // or a note of a stop can't be read don't count: people may still be playing, so
 // it is tried again until that is over, and MAX_AWAY_MS then decides whether the session goes on.
@@ -228,6 +235,12 @@ async function explainEnd(
   session: RecoverableSession,
   state: RecoveryState,
 ): Promise<void> {
+  // A /start took over from it. When that one recorded, people know; when it
+  // failed, nothing records.
+  if (getTakenOver(session.id)) {
+    await startsSettled(guildId);
+    if (wasReplaced(session.id)) return;
+  }
   // Nothing is left to say, so nobody waits for the database.
   if (state.told.stop && state.stopAsked) return;
   try {
@@ -326,20 +339,29 @@ async function closeRecoveredSession(
 // yet whose it is, so they may be the session's.
 class UnsurePeopleError extends Error {}
 
-// Neither is the session's own trouble, so such a try doesn't count: MAX_AWAY_MS
+// Whether a /start takes over from the session isn't known yet.
+class TakeoverError extends Error {}
+
+// None is the session's own trouble, so such a try doesn't count: MAX_AWAY_MS
 // ends the session if it goes on.
 function mayPass(error: unknown): boolean {
-  return isDatabaseUnreachable(error) || error instanceof UnreadableNoteError;
+  return (
+    isDatabaseUnreachable(error) ||
+    error instanceof UnreadableNoteError ||
+    error instanceof TakeoverError
+  );
 }
 
 // Tells whoever waits there that nobody is recorded meanwhile. The next return
-// answers it, whatever was said after an earlier restart. Never rejects.
+// answers it, whatever was said after an earlier restart. Resolves to what takes
+// it back. Never rejects.
 async function sayUnsure(
   bot: Client,
   session: RecoverableSession,
   waiting: () => boolean,
-): Promise<void> {
+): Promise<(() => Promise<unknown>) | null> {
   removeRestartNote(session.sessionDir);
+  let posted: (() => Promise<unknown>) | null = null;
   await postUntilSent(
     `that it isn't known who is there — ${session.id}`,
     async () => {
@@ -348,9 +370,11 @@ async function sayUnsure(
       const takeBack = await postToChannel(bot, channelId, unsureMessage(session.campaignName));
       // Posted so slowly that this is settled, and what came of it was said.
       if (!waiting()) await takeBack?.();
+      else posted = takeBack ?? null;
     },
     { wanted: waiting, hopeless: isRefusedByDiscord },
   );
+  return posted;
 }
 
 // Says why a session ended when only people from outside it were in the channel.
@@ -376,7 +400,7 @@ async function recoverSession(
   // On a retry she may have been moved since the session was listed.
   session.channelId = lastShownIn(guild.id) ?? session.channelId;
   const close = async () => {
-    const closed = noteClosing(guild.id);
+    const closed = noteClosing(guild.id, session.id);
     try {
       ifReadable(state, () => rememberAskers(session, state));
       markEnded(session, state);
@@ -387,9 +411,11 @@ async function recoverSession(
     }
   };
 
-  if (session.status === "closing") {
+  // Taken over since it was listed: a new recording has begun.
+  if (session.status === "closing" || getTakenOver(session.id) === "done") {
     console.log(`[recovery] completing shutdown for session ${session.id}`);
     await close();
+    if (getTakenOver(session.id)) await explainEnd(bot, guild.id, session, state);
     return;
   }
   if (state.endInsteadOfResume) {
@@ -441,6 +467,7 @@ async function recoverSession(
   if (current.status !== "recording") {
     console.log(`[recovery] completing shutdown for session ${session.id}`);
     await close();
+    if (getTakenOver(session.id)) await explainEnd(bot, guild.id, session, state);
     return;
   }
 
@@ -473,6 +500,10 @@ async function recoverSession(
     return;
   }
 
+  if (getTakenOver(session.id)) {
+    // By the next try it is known whether that worked.
+    throw new TakeoverError("a /start is taking over from this session");
+  }
   if (unreadable) throw unreadable;
 
   const live = getActiveSession(guild.id);
@@ -489,7 +520,14 @@ async function recoverSession(
   if (companyOf(humansIn(voiceChannel), people) === "strangers") {
     if (!complete) {
       // For the pages: nothing is recorded, and Libby is still at it.
-      await recordRecordingHeartbeat(session.id, session.runId, { voiceLostAt: awaySince });
+      // Unless another process beats for it: then that one records it.
+      if (
+        wasRecordedHere(session.id) ||
+        !(await isRecordedElsewhere(session.id, process.uptime()))
+      ) {
+        noteBeatHere(session.id);
+        await recordRecordingHeartbeat(session.id, session.runId, { voiceLostAt: awaySince });
+      }
       throw new UnsurePeopleError("can't tell yet who was in the session");
     }
     console.log(`[recovery] ending session ${session.id}: only other people are there`);
@@ -677,7 +715,8 @@ async function retrySession(
   let lastError = firstError;
   let failed = false;
   let waiting = true;
-  let toldUnsure = false;
+  let toldUnsure: Promise<(() => Promise<unknown>) | null> | null = null;
+  const stillWaiting = () => waiting && !getTakenOver(session.id);
   const unsureSince = Date.now();
   const unsure = () => lastError instanceof UnsurePeopleError;
   // Whoever comes now may be from the session, and is then recorded at once.
@@ -695,8 +734,7 @@ async function retrySession(
       lastError = error;
       logFailure(session, guild.id, error);
       if (unsure() && !toldUnsure && Date.now() - unsureSince >= TELL_UNSURE_AFTER_MS) {
-        toldUnsure = true;
-        void sayUnsure(bot, session, () => waiting);
+        toldUnsure = sayUnsure(bot, session, stillWaiting);
       }
       return mayPass(error) ? "not-counted" : false;
     }
@@ -728,6 +766,15 @@ async function retrySession(
     waiting = false;
     void noticeUpdated(session.id);
     bot.off(Events.VoiceStateUpdate, onVoiceState);
+    // The new recording has a notice of its own, and "nothing is being recorded"
+    // would be untrue beside it.
+    if (getTakenOver(session.id)) {
+      void toldUnsure
+        ?.then((takeBack) => takeBack?.())
+        .catch((error: unknown) =>
+          console.error(`[recovery] could not take back a message of ${session.id}:`, error),
+        );
+    }
   });
   if (!failed) return;
   state.outcome = "failed";
@@ -779,7 +826,7 @@ async function recoverGuildSessions(
 ): Promise<Promise<void>[]> {
   const retries: Promise<void>[] = [];
   warnAboutMissingFolders(sessions.map(({ sessionDir }) => sessionDir));
-  for (const session of sessions) {
+  const recover = async (session: RecoverableSession) => {
     const state = newRecoveryState(guild.id);
     try {
       await recoverSession(bot, guild, session, state);
@@ -787,7 +834,12 @@ async function recoverGuildSessions(
       logFailure(session, guild.id, error);
       retries.push(retrySession(bot, guild, session, state, error, retryDelaysMs));
     }
-  }
+  };
+  // Those Libby may have to get back into voice for come first: closing the
+  // others can take minutes.
+  for (const session of sessions) if (session.status === "recording") await recover(session);
+  if (!retries.length) nothingToResume(guild.id);
+  for (const session of sessions) if (session.status !== "recording") await recover(session);
   return retries;
 }
 

@@ -456,6 +456,13 @@
       "when": 1798073091152,
       "tag": "0064_stopped_campaign_work",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798073615229,
+      "tag": "0065_one_recording_per_guild",
+      "breakpoints": true
     }
   ]
 }

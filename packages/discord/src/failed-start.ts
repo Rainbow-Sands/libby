@@ -19,6 +19,7 @@ import {
   getUnfinishedShutdowns,
   removeUnfinishedShutdown,
   type ShutdownResult,
+  wasStartedHere,
 } from "./recording.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
 
@@ -36,10 +37,11 @@ export interface FailedStart {
   sessionDir: string;
 }
 
-// Tells recovery after a restart not to resume the session: people were told
-// that /start didn't work. Synchronous, so it is there before they are. It
-// names the run, so it can only ever stand for this one start.
-function noteFailedStart({ sessionId, runId, sessionDir }: FailedStart): void {
+// Tells recovery after a restart not to resume the session: Libby hadn't begun
+// to record yet, or people were told that /start didn't work. Synchronous, so it
+// is there before they are. It names the run, so it can only ever stand for this
+// one start.
+export function noteFailedStart({ sessionId, runId, sessionDir }: FailedStart): void {
   const file = noteFile(sessionDir);
   try {
     mkdirSync(sessionDir, { recursive: true });
@@ -80,6 +82,8 @@ function readNote(sessionDir: string): string | "damaged" | null {
 export async function forgetUnsavedStart(sessionDir: string): Promise<void> {
   const runId = readNote(sessionDir);
   if (runId === null || runId === "damaged") return;
+  // This process wrote it, and takes it away itself once it is done with that.
+  if (wasStartedHere(path.basename(sessionDir))) return;
   if (Date.now() - statSync(noteFile(sessionDir)).mtimeMs < LATE_COMMIT_MS) return;
   if (!(await getProcessingRun(runId))) forgetFailedStart(sessionDir);
 }
@@ -172,12 +176,8 @@ export function closeFailedStart(start: FailedStart): void {
   void finish();
 }
 
-// Before a new /start, so that an earlier one that failed isn't in its way.
-// Rejects while it still is.
-export async function finishFailedStarts(guildId: string): Promise<void> {
-  const failed = getUnfinishedShutdowns(guildId).filter((finish) => finish.failedStart);
-  const results = await Promise.all(failed.map((finish) => finish()));
-  if (results.some(({ outcome }) => outcome === "unlisted")) {
-    throw new Error(`An earlier /start in ${guildId} that failed could not be closed yet`);
-  }
+// The database may be back by now. A failed start is in no one's way while it
+// waits (open-recording.ts), so a new /start doesn't wait for it.
+export function retryFailedStarts(guildId: string): void {
+  for (const finish of getUnfinishedShutdowns(guildId)) if (finish.failedStart) void finish();
 }

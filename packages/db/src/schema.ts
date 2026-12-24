@@ -355,9 +355,10 @@ export const sessions = pgTable(
     // per row on the admin failures page and the campaign pages, and the
     // world chain looks for earlier sessions of a campaign the same way.
     index("sessions_campaign_started_idx").on(t.campaignId, t.startedAt, t.id),
-    uniqueIndex("sessions_open_guild_unique")
+    // One recording per server. Any number of earlier ones may still be closing.
+    uniqueIndex("sessions_recording_guild_unique")
       .on(t.guildId)
-      .where(sql`${t.guildId} is not null and ${t.status} in ('recording', 'closing')`),
+      .where(sql`${t.guildId} is not null and ${t.status} = 'recording'`),
     check("sessions_status_check", oneOf(t.status, SESSION_STATUSES)),
     check("sessions_source_check", oneOf(t.source, SESSION_SOURCES)),
     check("sessions_billing_basis_check", oneOf(t.billingBasis, BILLING_BASES)),

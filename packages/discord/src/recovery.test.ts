@@ -16,12 +16,14 @@ const db = vi.hoisted(() => ({
   getDeletedSessionIds: vi.fn(),
   getRecoverableSessionsForGuild: vi.fn(),
   getSessionPeople: vi.fn(),
+  isRecordedElsewhere: vi.fn(),
   recordRecordingHeartbeat: vi.fn(),
   getStoppedSessionWait: vi.fn(),
   settleNoSpeechNotice: vi.fn(),
   getProcessingRun: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({
+  startRecordingSession: vi.fn(),
   beginSessionShutdown: vi.fn(),
   finishSessionShutdown: vi.fn(),
 }));
@@ -36,9 +38,9 @@ const clipFiles = vi.hoisted(() => ({
 }));
 
 vi.mock("@rainbot/db", async (importOriginal) => {
-  const { canManageCampaign, isDatabaseUnreachable } =
+  const { canManageCampaign, isDatabaseUnreachable, RecordingAlreadyOpenError } =
     await importOriginal<typeof import("@rainbot/db")>();
-  return { ...db, canManageCampaign, isDatabaseUnreachable };
+  return { ...db, canManageCampaign, isDatabaseUnreachable, RecordingAlreadyOpenError };
 });
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("./session.ts", () => session);
@@ -92,15 +94,19 @@ const { recoverSessions } = await import("./recovery.ts");
 const {
   getUnfinishedShutdown,
   getUnfinishedShutdowns,
+  noteReplaced,
   noteStartedHere,
   removeUnfinishedShutdown,
   getActiveSession,
   setActiveSession,
+  setTakenOver,
+  wasRecordedHere,
 } = await import("./recording.ts");
 const { trackUpload } = await import("./clip-files.ts");
 const { stoppedWaitNote } = await import("./commands/dm-access.ts");
 const { noteRemovedClips } = await import("./removed-clips.ts");
-const { requestStop, tryRecoveryNow } = await import("./pending-recovery.ts");
+const { openRecording } = await import("./open-recording.ts");
+const { requestStop, tryRecoveryNow, tryResumeNow } = await import("./pending-recovery.ts");
 const stopMark = await import("./stop-mark.ts");
 const { unsureMessage } = await import("./recovery-notice.ts");
 const { STRANGERS_REASON, voiceLostNotice } = await import("./voice-connection.ts");
@@ -1044,7 +1050,79 @@ describe("recoverSessions", () => {
         expect(posted()).toEqual([UNSURE, NOT_RESUMED]);
       });
 
+      it("takes that back when a /start takes over", async () => {
+        const takenBack = vi.fn();
+        send.mockResolvedValue({ delete: takenBack });
+        const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1", guest)]);
+        const { retries } = await recoverSessions(bot);
+        await vi.advanceTimersByTimeAsync(70_000);
+        expect(posted()).toEqual([UNSURE]);
+        setTakenOver("s1", "done");
+        recordHere("newer");
+        noteReplaced("s1");
+        await vi.advanceTimersByTimeAsync(30_000);
+        await retries;
+        setTakenOver("s1", null);
+        expect(takenBack).toHaveBeenCalledOnce();
+        expect(posted()).toEqual([UNSURE]);
+      });
+
+      it("doesn't keep a /start from recording by the beats it sends meanwhile", async () => {
+        const { RecordingAlreadyOpenError } = await import("@rainbot/db");
+        const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1", guest)]);
+        const { retries } = await recoverSessions(bot);
+        expect(db.recordRecordingHeartbeat).toHaveBeenCalled();
+        // As the database sees it: it beat lately, after this process started.
+        db.isRecordedElsewhere.mockResolvedValue(true);
+        worker.startRecordingSession
+          .mockRejectedValueOnce(new RecordingAlreadyOpenError("guild-1"))
+          .mockResolvedValue("run-newer");
+        const attach = vi.fn(() => recordHere("newer"));
+        const input = { id: "newer", runId: "run-newer", guildId: "guild-1", channelId: "v" };
+        await expect(
+          openRecording(bot, { ...input, campaignId: "c", sessionDir: "/media/newer" }, attach),
+        ).resolves.toBe(true);
+        expect(attach).toHaveBeenCalledOnce();
+        expect(worker.beginSessionShutdown).toHaveBeenCalledWith("s1", "run-s1");
+        await vi.advanceTimersByTimeAsync(60_000);
+        await retries;
+        setTakenOver("s1", null);
+        expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
+      });
+
+      it("doesn't beat for a session that another process records", async () => {
+        // One no other test here has seen.
+        db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s9", "recording")]);
+        db.isRecordedElsewhere.mockResolvedValue(true);
+        const bot = fakeBot(["guild-1"], [voiceChannel("channel-s9", guest)]);
+        const { retries } = await recoverSessions(bot);
+        expect(db.recordRecordingHeartbeat).not.toHaveBeenCalled();
+        expect(wasRecordedHere("s9")).toBe(false);
+        // Once that one is gone, she does.
+        db.isRecordedElsewhere.mockResolvedValue(false);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(db.recordRecordingHeartbeat).toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(15 * 60_000);
+        await retries;
+      });
+
+      it("isn't told any more once a /start takes over", async () => {
+        send.mockRejectedValueOnce(new Error("Discord is away"));
+        const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1", guest)]);
+        const { retries } = await recoverSessions(bot);
+        while (!send.mock.calls.length) await vi.advanceTimersByTimeAsync(1_000);
+        setTakenOver("s1", "done");
+        recordHere("newer");
+        noteReplaced("s1");
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        await retries;
+        setTakenOver("s1", null);
+        expect(send).toHaveBeenCalledOnce();
+      });
+
       it("records again as soon as someone from the session joins", async () => {
+        const takenBack = vi.fn();
+        send.mockResolvedValue({ delete: takenBack });
         const channel = voiceChannel("channel-s1", guest);
         const bot = fakeBot(["guild-1"], [channel]);
         const { retries } = await recoverSessions(bot);
@@ -1060,6 +1138,8 @@ describe("recoverSessions", () => {
         expect(session.attachRecordingSession).toHaveBeenCalledOnce();
         await retries;
         expect(bot.listenerCount("voiceStateUpdate")).toBe(0);
+        // Her return answers it.
+        expect(takenBack).not.toHaveBeenCalled();
       });
     });
 
@@ -1712,6 +1792,166 @@ describe("a session whose recovery is tried again", () => {
   });
 });
 
+describe("a server with an old session to close and a newer one to resume", () => {
+  it("resumes first, and doesn't hold up a /start while it closes", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      recoverable("old", "closing"),
+      recoverable("s1", "recording"),
+    ]);
+    let finish!: () => void;
+    worker.finishSessionShutdown.mockReturnValue(new Promise<void>((r) => (finish = r)));
+    const recovering = recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    // Though the old one is still closing.
+    await vi.waitFor(() => expect(worker.finishSessionShutdown).toHaveBeenCalledOnce());
+    await tryResumeNow("guild-1");
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(session.attachRecordingSession.mock.calls[0]![4]).toBe("s1");
+    finish();
+    await (
+      await recovering
+    ).retries;
+    expect(worker.finishSessionShutdown.mock.calls.map(([id]) => id)).toEqual(["old"]);
+  });
+
+  it("has a /start wait for the next try of one that couldn't be resumed yet", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      recoverable("old", "closing"),
+      recoverable("s1", "recording"),
+    ]);
+    db.getSessionPeople.mockRejectedValueOnce(dropped());
+    const { retries } = await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    const people = Promise.withResolvers<{ userIds: string[]; lastClipAt: null }>();
+    db.getSessionPeople.mockReturnValueOnce(people.promise);
+    const waited = vi.fn();
+    const waiting = tryResumeNow("guild-1").then(waited);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(waited).not.toHaveBeenCalled();
+    people.resolve({ userIds: ["user-1"], lastClipAt: null });
+    await waiting;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    await retries;
+  });
+
+  it("has a /start wait while the newer one can still be resumed", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    const people = Promise.withResolvers<{ userIds: string[]; lastClipAt: null }>();
+    db.getSessionPeople.mockReturnValueOnce(people.promise);
+    const recovering = recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s1")]));
+    await vi.waitFor(() => expect(db.getSessionPeople).toHaveBeenCalled());
+    const waited = vi.fn();
+    const waiting = tryResumeNow("guild-1").then(waited);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(waited).not.toHaveBeenCalled();
+    people.resolve({ userIds: ["user-1"], lastClipAt: null });
+    await waiting;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    await recovering;
+  });
+});
+
+describe("a session that a /start took over from", () => {
+  afterEach(() => {
+    for (const id of ["s1", "s2", "s3", "s4"]) setTakenOver(id, null);
+  });
+
+  async function recoverWhile(state: "starting" | "done") {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    // Right before Libby would rejoin.
+    db.getRecoverableSessionsForGuild.mockImplementationOnce(async () => [
+      recoverable("s1", "recording"),
+    ]);
+    db.getRecoverableSessionsForGuild.mockImplementationOnce(async () => {
+      setTakenOver("s1", state);
+      return [recoverable("s1", "recording")];
+    });
+    const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+    return recoverSessions(bot, { retryDelaysMs: [0] });
+  }
+
+  it("is only closed, even while the disk can't read its notes", async () => {
+    const { retries } = await recoverWhile("done");
+    vi.mocked(stopMark.recordingHadEnded).mockImplementation(EIO);
+    recordHere("newer");
+    noteReplaced("s1");
+    await retries;
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", undefined);
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(posted()).toEqual([]);
+  });
+
+  it("never has Libby say that nothing was recorded, also once the new one is over", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s2", "recording")]);
+    vi.mocked(stopMark.recordingHadEnded).mockImplementation(EIO);
+    worker.finishSessionShutdown.mockRejectedValue(new Error("no answer"));
+    const bot = fakeBot(["guild-1"], [voiceChannel("channel-s2")]);
+    const recovering = recoverSessions(bot, { retryDelaysMs: [0] });
+    setTakenOver("s2", "done");
+    noteReplaced("s2");
+    const { retries } = await recovering;
+    worker.finishSessionShutdown.mockResolvedValue(undefined);
+    await retries;
+    expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(2);
+    expect(posted()).toEqual([]);
+  });
+
+  it("has Libby say that nothing records when that /start failed after all", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s3", "recording")]);
+    setTakenOver("s3", "done");
+    await (
+      await recoverSessions(fakeBot(["guild-1"], [voiceChannel("channel-s3")]))
+    ).retries;
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(posted()).toEqual([NOT_RESUMED]);
+  });
+
+  it("is resumed after all when that /start fails", async () => {
+    const { retries } = await recoverWhile("starting");
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    setTakenOver("s1", null);
+    await retries;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't use up its tries while it isn't known whether that /start works", async () => {
+    // One try, had it been the session's own trouble.
+    const { retries } = await recoverWhile("starting");
+    const listed = db.getRecoverableSessionsForGuild;
+    await vi.waitFor(() => expect(listed.mock.calls.length).toBeGreaterThan(6));
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    setTakenOver("s1", null);
+    await retries;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("has Libby say nothing before it is known whether that /start works", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s4", "recording")]);
+    let answer!: () => void;
+    worker.startRecordingSession.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
+    const bot = fakeBot(["guild-1"], [voiceChannel("channel-s4")]);
+    const input = { id: "newer", runId: "run-newer", guildId: "guild-1", channelId: "channel-s4" };
+    const starting = openRecording(
+      bot,
+      { ...input, campaignId: "campaign-1", sessionDir: "/media/newer" },
+      // The new recording may be over again before recovery looks.
+      () => noteReplaced("s4"),
+    );
+    setTakenOver("s4", "done");
+    const recovering = recoverSessions(bot);
+    await vi.waitFor(() => expect(worker.finishSessionShutdown).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(posted()).toEqual([]);
+    answer();
+    await starting;
+    await (
+      await recovering
+    ).retries;
+    expect(posted()).toEqual([]);
+  });
+});
+
 describe("a session closed in spite of trouble with its files", () => {
   it("is never marked failed for them", async () => {
     db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1")]);
@@ -1813,7 +2053,7 @@ describe("trying again sooner", () => {
     const { retries } = await recoverSessions(bot());
     await expect(tryRecoveryNow("guild-1")).resolves.toEqual({
       settled: true,
-      closing: false,
+      closing: [],
       closed: [{ sessionId: "s1", outcome: "unsaved" }],
     });
 
@@ -1828,7 +2068,7 @@ describe("trying again sooner", () => {
     for (let i = 0; i < 10; i++) {
       await expect(tryRecoveryNow("guild-1")).resolves.toEqual({
         settled: false,
-        closing: false,
+        closing: [],
         closed: [],
       });
     }
@@ -1857,7 +2097,7 @@ describe("trying again sooner", () => {
     marked();
     await expect(joined).resolves.toEqual({
       settled: true,
-      closing: false,
+      closing: [],
       closed: [{ sessionId: "s1", outcome: "failed" }],
     });
     await retries;
@@ -1873,11 +2113,11 @@ describe("trying again sooner", () => {
     await vi.advanceTimersByTimeAsync(0);
     const early = tryRecoveryNow("guild-1");
     await vi.advanceTimersByTimeAsync(30_000);
-    await expect(early).resolves.toEqual({ settled: false, closing: false, closed: [] });
+    await expect(early).resolves.toEqual({ settled: false, closing: [], closed: [] });
 
     const late = tryRecoveryNow("guild-1");
     answer([]);
-    await expect(late).resolves.toEqual({ settled: true, closing: false, closed: [] });
+    await expect(late).resolves.toEqual({ settled: true, closing: [], closed: [] });
     await recovering;
     expect(tries()).toBe(1);
   });
@@ -1890,12 +2130,12 @@ describe("trying again sooner", () => {
     await vi.waitFor(() => expect(worker.finishSessionShutdown).toHaveBeenCalled());
     const tried = tryRecoveryNow("guild-1");
     await vi.advanceTimersByTimeAsync(30_000);
-    await expect(tried).resolves.toEqual({ settled: false, closing: true, closed: [] });
+    await expect(tried).resolves.toEqual({ settled: false, closing: ["s1"], closed: [] });
 
     const again = tryRecoveryNow("guild-1");
     saved.reject(dropped());
     await recovering;
-    await expect(again).resolves.toMatchObject({ settled: false, closing: false });
+    await expect(again).resolves.toMatchObject({ settled: false, closing: [] });
     await vi.advanceTimersByTimeAsync(5_000);
     await (
       await recovering

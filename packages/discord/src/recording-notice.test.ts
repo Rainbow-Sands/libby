@@ -273,6 +273,50 @@ describe("closeRecordingNotice", () => {
     expect(client.channels.fetch).not.toHaveBeenCalled();
   });
 
+  it("ends with what became of it, though Discord is slow with an earlier edit", async () => {
+    const { client, message } = fakeClient();
+    let land!: () => void;
+    const shown: string[] = [];
+    message.edit.mockImplementation((async (edit: { embeds: { description: string }[] }) => {
+      if (!shown.length && !land) await new Promise<void>((resolve) => (land = resolve));
+      shown.push(edit.embeds[0]!.description);
+    }) as never);
+    const saving = closeRecordingNotice(client, "run-1", "Libby is saving the audio.");
+    const final = closeRecordingNotice(client, "run-1", RECAP);
+    await vi.waitFor(() => expect(message.edit).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    land();
+    await Promise.all([saving, final]);
+    expect(shown).toEqual(["Libby is saving the audio.", RECAP]);
+  });
+
+  it("isn't made live again by a slow edit that says nothing is recorded", async () => {
+    const { client, message } = fakeClient();
+    let land!: () => void;
+    const titles: string[] = [];
+    message.edit.mockImplementation((async (edit: { embeds: { title: string }[] }) => {
+      if (!land) await new Promise<void>((resolve) => (land = resolve));
+      titles.push(edit.embeds[0]!.title);
+    }) as never);
+    const away = showRecording(client, "run-1", false, () => true);
+    const final = closeRecordingNotice(client, "run-1", RECAP);
+    await vi.waitFor(() => expect(message.edit).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    land();
+    await Promise.all([away, final]);
+    expect(titles).toHaveLength(2);
+    expect(titles[1]).toMatch(/^Recording stopped/);
+  });
+
+  it("still closes the notice after an edit that failed", async () => {
+    const { client, message } = fakeClient();
+    message.edit.mockRejectedValueOnce(new Error("Discord is away"));
+    const away = showRecording(client, "run-1", false, () => true);
+    const final = closeRecordingNotice(client, "run-1", RECAP);
+    await expect(away).rejects.toThrow("Discord is away");
+    await expect(final).resolves.toBe(true);
+  });
+
   it("never rejects when Discord refuses the edit", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { client, message } = fakeClient();

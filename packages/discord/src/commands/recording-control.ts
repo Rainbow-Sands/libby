@@ -77,7 +77,8 @@ export async function loadRecordingControl(
   };
 }
 
-function allows(record: RecordingControlRecord, userId: string): boolean {
+// Whether that record lets them start and stop the recording.
+export function allows(record: RecordingControlRecord, userId: string): boolean {
   return canControlRecording({
     control: record.control,
     userId,

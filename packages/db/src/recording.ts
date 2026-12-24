@@ -46,7 +46,8 @@ export interface CreateRecordingSessionInput {
   startedAt?: Date;
 }
 
-// The guild has an open recording already (sessions_open_guild_unique).
+// The guild has a session that records already (sessions_recording_guild_unique).
+// One that is only closing is in nobody's way.
 export class RecordingAlreadyOpenError extends Error {
   constructor(guildId: string | undefined, options?: ErrorOptions) {
     super(`Guild ${guildId} already has an open recording`, options);
@@ -59,7 +60,7 @@ function breaksOpenGuildRule(error: unknown): boolean {
     code?: string;
     constraint_name?: string;
   };
-  return code === "23505" && constraint === "sessions_open_guild_unique";
+  return code === "23505" && constraint === "sessions_recording_guild_unique";
 }
 
 // Throws RecordingAlreadyOpenError, having written nothing, when the guild is
@@ -213,20 +214,6 @@ export async function getRecordingNotice(runId: string): Promise<RecordingNotice
     .limit(1);
   if (!row?.channelId || !row.messageId) return null;
   return { ...row, channelId: row.channelId, messageId: row.messageId };
-}
-
-export async function hasOpenRecordingForGuild(guildId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ id: sessions.id })
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.guildId, guildId),
-        inArray(sessions.status, [...RECOVERABLE_SESSION_STATUSES]),
-      ),
-    )
-    .limit(1);
-  return row !== undefined;
 }
 
 // The database's answer that a session no longer records under this run, as
@@ -969,3 +956,28 @@ export async function getClosedSessionDirs(
       ),
     );
 }
+
+// Whether another bot process is recording the session: it beat after this
+// process started, and lately. Both times are the database's, as the clocks of
+// two machines may differ. A recording that hasn't beaten since then isn't seen.
+export async function isRecordedElsewhere(
+  sessionId: string,
+  uptimeSeconds: number,
+): Promise<boolean> {
+  const since = Math.min(uptimeSeconds, LIVE_BEAT_SECONDS);
+  const [row] = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.status, "recording"),
+        sql`${sessions.lastHeartbeatAt} > now() - make_interval(secs => ${since})`,
+      ),
+    );
+  return row !== undefined;
+}
+
+// Beats come once a minute. One that is older says nothing about now, and must
+// not refuse a /start for ever.
+const LIVE_BEAT_SECONDS = 3 * 60;

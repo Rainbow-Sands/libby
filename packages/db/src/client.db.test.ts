@@ -12,7 +12,7 @@ import {
 } from "./client.ts";
 import { isDatabaseUnreachable, isQueryCanceled } from "./connection-errors.ts";
 import { enqueueJob, JOB_QUEUES, startJobQueue, stopJobQueue } from "./jobs.ts";
-import { createRecordingSession, hasOpenRecordingForGuild } from "./recording.ts";
+import { createRecordingSession, getRecoverableSessionsForGuild } from "./recording.ts";
 import { sessions } from "./schema.ts";
 import { createCampaign } from "./testing/fixtures.ts";
 
@@ -306,7 +306,7 @@ describe("limitQueries", () => {
       await unreachable(others.run(cutOff as never));
       proxy.state.hanging = false;
 
-      // Both held a place in sessions_open_guild_unique.
+      // Both held a place in sessions_recording_guild_unique.
       await vi.waitFor(async () => {
         const [held] = await db.execute<{ count: number }>(
           sql`select count(*)::int from pg_stat_activity
@@ -315,7 +315,7 @@ describe("limitQueries", () => {
         expect(held!.count).toBe(0);
       }, 10_000);
       await open("alive");
-      expect(await hasOpenRecordingForGuild("g1")).toBe(true);
+      expect(await getRecoverableSessionsForGuild("g1")).toMatchObject([{ id: "alive" }]);
     } finally {
       await others.close();
       proxy.close();

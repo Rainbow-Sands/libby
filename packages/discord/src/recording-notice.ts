@@ -193,6 +193,24 @@ export interface CloseNoticeOptions {
   onlyIfSaying?: readonly (string | null)[];
 }
 
+// The edits of a notice are made one after the other, by run: a slow one that
+// says Libby is saving the audio must not land after what became of it.
+const lastEdits = new Map<string, Promise<unknown>>();
+
+function inTurn<T>(runId: string, edit: () => Promise<T>): Promise<T> {
+  const before = lastEdits.get(runId);
+  const edited = before ? before.then(edit) : edit();
+  const over = edited.then(
+    () => undefined,
+    () => undefined,
+  );
+  lastEdits.set(runId, over);
+  void over.then(() => {
+    if (lastEdits.get(runId) === over) lastEdits.delete(runId);
+  });
+  return edited;
+}
+
 async function fetchNotice(client: Client, runId: string) {
   const notice = await getRecordingNotice(runId);
   if (!notice) return null;
@@ -205,7 +223,16 @@ async function fetchNotice(client: Client, runId: string) {
 // it stays up through an outage. Everything else stays, so the button still
 // ends the session. `wanted` is asked last: the bot may be back, or the session
 // over, by the time Discord has answered. Rejects if Discord fails.
-export async function showRecording(
+export function showRecording(
+  client: Client,
+  runId: string,
+  recording: boolean,
+  wanted: () => boolean,
+): Promise<void> {
+  return inTurn(runId, () => editTitle(client, runId, recording, wanted));
+}
+
+async function editTitle(
   client: Client,
   runId: string,
   recording: boolean,
@@ -226,11 +253,20 @@ export async function showRecording(
 // call more than once, and for sessions without a notice. Returns whether the
 // notice was edited. Never rejects: the notice is a courtesy, and a failure to
 // edit it must not get in the way of ending the session.
-export async function closeRecordingNotice(
+export function closeRecordingNotice(
   client: Client,
   runId: string,
   note: string | null,
-  { durationMs, noTranscript, onlyIfSaying }: CloseNoticeOptions = {},
+  options: CloseNoticeOptions = {},
+): Promise<boolean> {
+  return inTurn(runId, () => editNotice(client, runId, note, options));
+}
+
+async function editNotice(
+  client: Client,
+  runId: string,
+  note: string | null,
+  { durationMs, noTranscript, onlyIfSaying }: CloseNoticeOptions,
 ): Promise<boolean> {
   try {
     const notice = await fetchNotice(client, runId);

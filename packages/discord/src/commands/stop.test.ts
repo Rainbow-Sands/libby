@@ -6,6 +6,7 @@ import type { StopOutcome } from "../stop-outcome.ts";
 const recording = vi.hoisted(() => ({
   getActiveSession: vi.fn(),
   getUnfinishedShutdown: vi.fn(),
+  wasStartedHere: vi.fn(() => false),
 }));
 vi.mock("../recording.ts", () => recording);
 const stopMark = vi.hoisted(() => ({
@@ -37,6 +38,8 @@ const {
   noteClosing,
   stopWasAsked,
 } = await import("../pending-recovery.ts");
+
+const { StartUnderWay } = await import("../start-under-way.ts");
 
 type StopInteraction = Parameters<typeof stop.handler>[0];
 
@@ -657,6 +660,21 @@ describe("/stop", () => {
     );
   });
 
+  it("says how to retry when the one it ended couldn't be saved, also one begun since a restart", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    recording.wasStartedHere.mockReturnValue(true);
+    activeSession(async () => {
+      throw new Error("boom");
+    });
+    const interaction = fakeInteraction();
+    await stop.handler(interaction as unknown as StopInteraction);
+    recording.wasStartedHere.mockReturnValue(false);
+    expect(interaction.followUp).toHaveBeenLastCalledWith({
+      content: UNFINISHED,
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
   it.each([
     ["nothing-open", "No recording is currently in progress."],
     [
@@ -770,6 +788,36 @@ describe("/stop", () => {
       expect(end).not.toHaveBeenCalled();
     });
 
+    it("never ends a recording that a /start began since", async () => {
+      const end = vi.fn(async () => "recap" as const);
+      recording.wasStartedHere.mockReturnValue(true);
+      const interaction = await stopDuring(() => activeSession(end));
+      recording.wasStartedHere.mockReturnValue(false);
+      expect(end).not.toHaveBeenCalled();
+      // Not that nothing is recorded.
+      expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
+        "There's no earlier recording left to stop, but a new one has started since. If you meant the new one, use `/stop` again.",
+      );
+    });
+
+    it("doesn't have people retry with what would end a newer recording", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const end = vi.fn(async () => "recap" as const);
+      const retry = vi.fn(async () => {
+        activeSession(end);
+        recording.wasStartedHere.mockReturnValue(true);
+        throw new Error("no answer");
+      });
+      const interaction = await stopDuring(() =>
+        recording.getUnfinishedShutdown.mockReturnValue(retry),
+      );
+      recording.wasStartedHere.mockReturnValue(false);
+      expect(end).not.toHaveBeenCalled();
+      expect(interaction.editReply).toHaveBeenLastCalledWith(
+        "Libby couldn't save the earlier recording yet, but she'll keep trying. A new recording has started since. If you meant the new one, use `/stop` again.",
+      );
+    });
+
     it("retries the shutdown when it was given up on", async () => {
       const retry = vi.fn(async () => ({ outcome: "failed", sessionId: "session-9" }));
       await stopDuring(() => recording.getUnfinishedShutdown.mockReturnValue(retry));
@@ -862,7 +910,7 @@ describe("/stop", () => {
 
     it("says after half a minute that she found it and is still saving it", async () => {
       beginRecovery(recoveringBot());
-      const closed = noteClosing("guild-1");
+      const closed = noteClosing("guild-1", "session-9");
       const interaction = fakeInteraction();
       try {
         await stopAll([interaction], 30_000);
@@ -875,6 +923,56 @@ describe("/stop", () => {
         ["Recording has already stopped. Libby is still saving it."],
       ]);
       expect(interaction.followUp).not.toHaveBeenCalled();
+    });
+
+    it("doesn't say that recording has stopped once a new one has begun meanwhile", async () => {
+      beginRecovery(recoveringBot());
+      const closed = noteClosing("guild-1", "session-9");
+      const end = vi.fn(async () => "recap" as const);
+      const interaction = fakeInteraction();
+      recording.getActiveSession.mockReturnValue(null);
+      try {
+        const handled = stop.handler(interaction as unknown as StopInteraction);
+        await vi.advanceTimersByTimeAsync(10_000);
+        activeSession(end);
+        recording.wasStartedHere.mockReturnValue(true);
+        await vi.advanceTimersByTimeAsync(20_000);
+        await handled;
+      } finally {
+        closed();
+        endRecovery("guild-1");
+        recording.wasStartedHere.mockReturnValue(false);
+      }
+      expect(interaction.editReply.mock.calls).toEqual([
+        [CHECKING_REPLY],
+        [
+          "There's no earlier recording left to stop, but a new one has started since. If you meant the new one, use `/stop` again.",
+        ],
+      ]);
+      expect(end).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["when that is what it is about", null, true],
+      ["unless it retries a shutdown", "shutdown", false],
+      ["unless it is about a /start", "start", false],
+    ])("takes on telling everyone what recovery closes, %s", async (_when, other, tells) => {
+      beginRecovery(recoveringBot());
+      const start = other === "start" ? new StartUnderWay("guild-1") : null;
+      if (other === "shutdown") {
+        recording.getUnfinishedShutdown.mockReturnValue(shutdownOf(async () => "recap"));
+      }
+      recording.getActiveSession.mockReturnValue(null);
+      try {
+        const handled = stop.handler(fakeInteraction() as unknown as StopInteraction);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(noteClosed("guild-1", { sessionId: "session-9", outcome: "recap" })).toBe(tells);
+        start?.close(null);
+        await vi.advanceTimersByTimeAsync(30_000);
+        await handled;
+      } finally {
+        endRecovery("guild-1");
+      }
     });
 
     it("tells everyone what became of it when only what follows takes longer", async () => {

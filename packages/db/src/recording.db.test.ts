@@ -11,10 +11,10 @@ import {
   getDeletedSessionIds,
   getRecoverableSessionsForGuild,
   createRecordingSession,
-  hasOpenRecordingForGuild,
   getClosedSessionDirs,
   getSessionPeople,
   isRecordingOpen,
+  isRecordedElsewhere,
   RecordingAlreadyOpenError,
   saveRecordingChannel,
   markSegmentAudioFailed,
@@ -83,6 +83,25 @@ describe("starting a recording", () => {
     expect(refused).toHaveLength(3);
     for (const reason of refused) expect(reason).toBeInstanceOf(RecordingAlreadyOpenError);
     expect(await getRecoverableSessionsForGuild("guild-1")).toHaveLength(1);
+  });
+
+  it("opens one while earlier ones are still closing, which each finish by themselves", async () => {
+    const campaignId = await createCampaign();
+    const runs = new Map<string, string>();
+    for (const id of ["a", "b"]) {
+      runs.set(id, await createRecordingSession(input(id, campaignId)));
+      await beginClosingSession(id, runs.get(id)!);
+    }
+    await createRecordingSession(input("c", campaignId));
+    await expect(createRecordingSession(input("d", campaignId))).rejects.toBeInstanceOf(
+      RecordingAlreadyOpenError,
+    );
+    await finishClosingSession("a", runs.get("a")!);
+    const open = await getRecoverableSessionsForGuild("guild-1");
+    expect(open.map(({ id, status }) => [id, status]).toSorted()).toEqual([
+      ["b", "closing"],
+      ["c", "recording"],
+    ]);
   });
 
   it("doesn't take another conflict for an open recording", async () => {
@@ -819,8 +838,7 @@ describe("recovery after a crash", () => {
     const other = await startRecording({ guildId: "guild-2" });
     await closeSession(other.sessionId, other.runId);
 
-    expect(await hasOpenRecordingForGuild("guild-1")).toBe(true);
-    expect(await hasOpenRecordingForGuild("guild-2")).toBe(false);
+    expect(await getRecoverableSessionsForGuild("guild-2")).toEqual([]);
     const voiceLostAt = new Date("2026-06-01T20:00:00Z");
     await recordRecordingHeartbeat(recording.sessionId, recording.runId, { voiceLostAt });
     expect(await getRecoverableSessionsForGuild("guild-1")).toEqual([
@@ -1016,5 +1034,26 @@ describe("races", () => {
       expect((await run(recording.runId)).status).toBe("aggregating");
     }
     expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toHaveLength(10);
+  });
+});
+
+const beat = (sessionId: string, ago: string) =>
+  db.execute(
+    sql`update sessions set last_heartbeat_at = now() - ${ago}::interval where id = ${sessionId}`,
+  );
+
+describe("whether another process records a session", () => {
+  it("goes by a beat since this process started, and only a recent one", async () => {
+    const { sessionId, runId } = await startRecording();
+    expect(await isRecordedElsewhere(sessionId, 600)).toBe(false);
+    await beat(sessionId, "30 seconds");
+    expect(await isRecordedElsewhere(sessionId, 600)).toBe(true);
+    // The last beat of the process before this one.
+    expect(await isRecordedElsewhere(sessionId, 20.5)).toBe(false);
+    await beat(sessionId, "4 minutes");
+    expect(await isRecordedElsewhere(sessionId, 600)).toBe(false);
+    await beat(sessionId, "1 second");
+    await beginClosingSession(sessionId, runId);
+    expect(await isRecordedElsewhere(sessionId, 600)).toBe(false);
   });
 });
