@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parkRun, releaseRun } from "./billing-waits.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
+import { listOrphanedObjects } from "./orphaned-objects.ts";
 import {
   completeProcessingRun,
   failProcessingRun,
@@ -58,6 +59,7 @@ import {
   named,
   namedRoom,
   uploadRoom,
+  clip,
 } from "./testing/room-fixtures.ts";
 import {
   countFailedTranscriptions,
@@ -75,6 +77,12 @@ import {
   startTranscriptRegeneration,
 } from "./transcription.ts";
 import type { TranscriptSegment } from "./transcript.ts";
+
+// The files the sweep is to remove from storage.
+const toRemove = async () =>
+  (await listOrphanedObjects())
+    .map(({ kind, bucket, objectKey }) => [kind, bucket, objectKey])
+    .toSorted((one, two) => String(one[2]).localeCompare(String(two[2])));
 
 describe("room recordings", () => {
   it("start by finding voices, with one detection job", async () => {
@@ -117,6 +125,50 @@ describe("room recordings", () => {
     expect(await completeSpeakerDetection(room.sessionId, room.runId, SPEAKERS, CLIPS)).toBe(false);
     expect(await getSpeakerDetectionTarget(room.sessionId, room.runId)).toBeNull();
     expect(await jobs(JOB_QUEUES.transcribeSegment)).toHaveLength(3);
+  });
+
+  // Another worker found other turns in the same recording.
+  const others = {
+    clips: [CLIPS[0]!, clip(12, "speaker:1", 19, 31), clip(13, "speaker:2", 31, 34)],
+    speakers: [
+      { ...SPEAKERS[0]!, samples: ["turn-00001", "turn-00012"] },
+      { ...SPEAKERS[1]!, samples: ["turn-00013"] },
+    ],
+  };
+  it("have the files of a detection that lost to another removed", async () => {
+    const room = await uploadRoom();
+    await detected(room);
+    // Told twice, the one that is stored loses nothing.
+    await detected(room);
+    expect(await toRemove()).toEqual([]);
+
+    const lost = await completeSpeakerDetection(
+      room.sessionId,
+      room.runId,
+      others.speakers,
+      others.clips,
+    );
+    expect(lost).toBe(false);
+    const samples = `campaigns/${room.campaignId}/sessions/${room.sessionId}/speakers`;
+    expect(await toRemove()).toEqual([
+      ["audio", null, "audio/turn-00012.ogg"],
+      ["audio", null, "audio/turn-00013.ogg"],
+      ["artifact", null, `${samples}/turn-00012.ogg`],
+      ["artifact", null, `${samples}/turn-00013.ogg`],
+    ]);
+    expect(await getRoomProgress(room.sessionId)).toMatchObject({ turns: 3, speakers: 3 });
+  });
+
+  it("keep the files of a failed run while another may be storing the same ones", async () => {
+    const room = await uploadRoom();
+    await failSpeakerDetection(room.sessionId, room.runId, "worker was killed");
+    const runId = (await startSpeakerDetectionAgain(room.sessionId))!;
+    await detected(room);
+    expect(await toRemove()).toEqual([]);
+    await detected({ ...room, runId });
+    // Late once more, now that it is known what is stored.
+    await completeSpeakerDetection(room.sessionId, room.runId, others.speakers, others.clips);
+    expect(await toRemove()).toHaveLength(4);
   });
 
   it("hold the recap until every voice is named", async () => {

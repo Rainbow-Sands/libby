@@ -3,11 +3,13 @@ import { and, asc, eq, getTableColumns, inArray, isNotNull, ne, sql, type SQL } 
 import { alias } from "drizzle-orm/pg-core";
 import { audioKeptFromSql, audioLimit, hasExpired } from "./audio-limit.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
-import type { HoldReason, SessionSource } from "./domain.ts";
+import type { HoldReason, ProcessingRunStatus, SessionSource } from "./domain.ts";
 import { JOB_QUEUES, endJobAttempt, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
+import { listOrphanedAudioObjects } from "./orphaned-objects.ts";
 import { waitingSpeakerDetectionJobId } from "./processing-state.ts";
 import {
   campaignMembers,
+  orphanedObjects,
   processingRuns,
   sessionArtifacts,
   sessionSegments,
@@ -218,7 +220,10 @@ export async function completeSpeakerDetection(
       .from(processingRuns)
       .where(and(eq(processingRuns.id, runId), eq(processingRuns.sessionId, sessionId)))
       .for("update");
-    if (run?.status !== "detecting") return false;
+    if (run?.status !== "detecting") {
+      if (run) await removeUnstoredClips(tx, sessionId, run.status, speakers, clips);
+      return false;
+    }
 
     await tx.delete(sessionSpeakers).where(eq(sessionSpeakers.sessionId, sessionId));
     if (speakers.length > 0) {
@@ -289,6 +294,40 @@ export async function completeSpeakerDetection(
     await advanceTranscriptionBarrier(tx, runId);
     return true;
   });
+}
+
+// Lists the files of a detection that found another one stored, for the sweep to
+// remove (orphaned_objects): deleting the session goes by the clips it has. Those
+// that are stored stay, since a detection told twice that it is done gets here too.
+// A failed run without clips may be detecting again under another run, whose files
+// may have the same names.
+async function removeUnstoredClips(
+  tx: DatabaseTransaction,
+  sessionId: string,
+  status: ProcessingRunStatus,
+  speakers: DetectedSpeaker[],
+  clips: DetectedClip[],
+): Promise<void> {
+  const rows = await tx
+    .select({ segmentId: sessionSegments.segmentId })
+    .from(sessionSegments)
+    .where(eq(sessionSegments.sessionId, sessionId));
+  if (status === "failed" && rows.length === 0) return;
+  const stored = new Set(rows.map((row) => row.segmentId));
+  const unstored = clips.filter((clip) => !stored.has(clip.segmentId));
+  await listOrphanedAudioObjects(
+    unstored.map((clip) => clip.audioObjectKey),
+    tx,
+  );
+  const samples = speakers.flatMap((speaker) => speaker.samples).filter((id) => !stored.has(id));
+  if (samples.length === 0) return;
+  // speakerSampleObjectKey, as in deleteSession.
+  await tx.execute(sql`
+    insert into ${orphanedObjects} (kind, object_key)
+    select 'artifact', 'campaigns/' || ${sessions.campaignId} || '/sessions/' || ${sessions.id}
+      || '/speakers/' || sample || '.ogg'
+    from ${sessions}, jsonb_array_elements_text(${JSON.stringify(samples)}::jsonb) as sample
+    where ${sessions.id} = ${sessionId}`);
 }
 
 // Holds speaker detection that needs the AI settings fixed, or a provider
