@@ -291,6 +291,7 @@ function fakeClient() {
     shard: { status: Status.Ready as Status },
     shardId: 0,
     id: GUILD,
+    voiceStates: { cache: new Map() },
     channels: {
       cache: new Map([
         [

@@ -71,6 +71,9 @@ const RUN = "run-1";
 export const OTHER_CAMPAIGN = "campaign-2";
 const isOpen = () => database.status === "recording" || database.status === "closing";
 
+const statusOf = (id: string) =>
+  id === database.session?.id ? database.status : database.others.get(id);
+
 const rowsBut = (...statuses: Row["audioStatus"][]) =>
   [...database.rows.values()].filter((row) => !statuses.includes(row.audioStatus));
 
@@ -135,6 +138,7 @@ export const fakeWorker = {
 export const fakeDb = {
   SessionNotRecordingError: class extends Error {},
   RecordingAlreadyOpenError: class extends Error {},
+  RecordingIdUsedError: class extends Error {},
   isDataError: () => false,
   isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
   getAudioSegmentsForRecovery: () =>
@@ -194,8 +198,7 @@ export const fakeDb = {
       recordingsDisk: database.recordingsDisk,
     }),
   saveRecordingChannel: () => answer(undefined),
-  isRecordingOpen: (id: string) =>
-    answer((database.others.get(id) ?? database.status) === "recording"),
+  isRecordingOpen: (id: string) => answer(statusOf(id) === "recording"),
   isRecordedElsewhere: () => answer(false),
   setRecordingNoticeMessage: () => answer(undefined),
   getCampaignDmState: () => answer(null),
@@ -216,6 +219,5 @@ export const fakeDb = {
       memberIds: id === OTHER_CAMPAIGN ? database.otherMembers : database.members,
       adminIds: database.admins,
     }),
-  recordRecordingHeartbeat: (id: string) =>
-    answer((database.others.get(id) ?? database.status) === "recording"),
+  recordRecordingHeartbeat: (id: string) => answer(statusOf(id) === "recording"),
 };

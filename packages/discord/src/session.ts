@@ -1004,6 +1004,11 @@ export function attachRecordingSession(
     // heartbeat saves it. Not one itself: she may not be back in voice yet.
     onMoved: (movedTo) => {
       wantedChannel = null;
+      // Those who stay behind aren't with her any more.
+      for (const [userId, activation] of listening) {
+        if (isElsewhere(userId)) void activation.finish();
+      }
+      for (const [userId, stream] of awaitingPacket) if (isElsewhere(userId)) stream.destroy();
       saveRecordingChannel(sessionId, runId, movedTo).catch((err: unknown) =>
         console.error("[session] could not save the new voice channel:", err),
       );
@@ -1048,6 +1053,17 @@ export function attachRecordingSession(
   // the cache is recorded, since we can't tell.
   const isBot = (userId: string) => voiceChannel.guild.members.cache.get(userId)?.user.bot === true;
 
+  // Whether Discord shows them in another voice channel than Libby. When she is
+  // moved, it says so before her voice connection changes, which still carries
+  // what is said in the channel she left. While the gateway is down nobody's coming is
+  // heard, so what it last said doesn't count.
+  const isElsewhere = (userId: string): boolean => {
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild || !isGatewayUp(guild)) return false;
+    const at = guild.voiceStates.cache.get(userId)?.channelId ?? null;
+    return at !== null && at !== channelWatch.channelId;
+  };
+
   // The receiver emits "start" while handling the user's first packet, before
   // it hands that packet to subscribers, so subscribing here synchronously
   // records from the first packet. The clip is registered in Postgres
@@ -1055,7 +1071,7 @@ export function attachRecordingSession(
   const speakingStartHandler = (userId: string) => {
     // Checked before anything else, a split included. When it settles who is
     // there, it resumes those already talking itself.
-    if (stopping) return;
+    if (stopping || isElsewhere(userId)) return;
     if (!voice.mayRecord() && !heardFrom(userId)) return;
     if (heardBack) stillHeard();
     const current = listening.get(userId);
@@ -1073,7 +1089,7 @@ export function attachRecordingSession(
   // clip waits for their next packet, so it is dated by when they speak, and
   // none is left open when they had just finished.
   const resumeSpeaker = (userId: string) => {
-    if (stopping || !voice.mayRecord()) return;
+    if (stopping || !voice.mayRecord() || isElsewhere(userId)) return;
     if (isBot(userId) || listening.has(userId) || awaitingPacket.has(userId)) return;
     if (!connection.receiver.speaking.users.has(userId) || restarts.mustWait(userId)) return;
     const stream = subscribe(connection, userId);
@@ -1094,6 +1110,9 @@ export function attachRecordingSession(
       awaitingPacket.delete(userId);
       resumeSpeaker(userId);
     });
+  };
+  const resumeSpeakers = () => {
+    for (const userId of connection.receiver.speaking.users.keys()) resumeSpeaker(userId);
   };
   const restarts = new ClipRestarts(resumeSpeaker);
   const logStreamError = createStreamErrorLog();
@@ -1117,7 +1136,8 @@ export function attachRecordingSession(
   };
 
   const splitClip = (userId: string, activation: ActiveActivation) => {
-    if (stopping || !voice.mayRecord() || !activation.receiving()) return;
+    if (stopping || !voice.mayRecord() || isElsewhere(userId)) return;
+    if (!activation.receiving()) return;
     const segmentId = randomUUID();
     // Before the old clip ends, which goes on if there is no new one.
     const encoder = startEncoder(userId, segmentId);
@@ -1201,7 +1221,7 @@ export function attachRecordingSession(
       ref,
       encoder,
       stream,
-      () => (voice.mayRecord() ? subscribe(connection, userId) : null),
+      () => (voice.mayRecord() && !isElsewhere(userId) ? subscribe(connection, userId) : null),
       (error) => {
         // The clip goes on, but without the packet that couldn't be read.
         heardAll = false;
@@ -1315,7 +1335,10 @@ export function attachRecordingSession(
     channelId: () => channelWatch.channelId,
     recording: () => connection.state.status === VoiceConnectionStatus.Ready && voice.mayRecord(),
     // Whoever arrives first after a long outage decides whether it goes on.
-    onChange: () => void voice.mayRecord(),
+    onChange: () => {
+      // They may have been heard before Discord said that they came.
+      if (voice.mayRecord()) resumeSpeakers();
+    },
   });
   // The campaign's members belong to the session whether or not they were there.
   let metRecord: RecordingControlRecord | null = null;
@@ -1456,7 +1479,7 @@ export function attachRecordingSession(
       heartbeat.beatNow();
       showWhetherRecording(true);
       // The receiver doesn't announce anyone again who was already talking.
-      for (const userId of connection.receiver.speaking.users.keys()) resumeSpeaker(userId);
+      resumeSpeakers();
     },
     onAway: () => {
       heartbeat.beatNow();

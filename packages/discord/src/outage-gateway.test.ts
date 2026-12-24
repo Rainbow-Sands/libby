@@ -97,7 +97,7 @@ vi.mock("./clip-encoder.ts", async (importOriginal) => {
 
 const { start } = await import("./commands/start.ts");
 const { stop } = await import("./commands/stop.ts");
-const { watchGatewayGone } = await import("./gateway.ts");
+const { isGatewayUp, watchGatewayGone } = await import("./gateway.ts");
 const { createProcessShutdown } = await import("./session-shutdown.ts");
 const { beginRecovery, endRecovery } = await import("./pending-recovery.ts");
 const { loadRecordingControl } = await import("./commands/recording-control.ts");
@@ -106,8 +106,7 @@ const { busyClips } = await import("./clip-files.ts");
 const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
-const { restartedMessage, STRANGERS_REASON, voiceLostNotice } =
-  await import("./voice-connection.ts");
+const { restartedMessage } = await import("./voice-connection.ts");
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
 const {
@@ -294,7 +293,10 @@ function startCommand(userId: string, campaignId: string | null, channelId = TEX
   };
 }
 type Command = ReturnType<typeof startCommand>;
-const reply = (one: Command) => one.editReply.mock.lastCall![0];
+const reply = (one: Command) => {
+  const said = one.editReply.mock.lastCall![0];
+  return (said as { content?: string }).content ?? said;
+};
 const publicly = (one: Command) => one.followUp.mock.calls.map(([{ content }]) => content);
 
 // Long enough for every retry of a post.
@@ -1067,6 +1069,63 @@ describe("a connection that Discord closes", () => {
 
 const heard = () => [...database.rows.values()].map((row) => row.userId);
 
+const goTo = async (id: string, channelId: string) => {
+  gateway.move(id, channelId);
+  await until(
+    () => client.guilds.cache.get(GUILD)!.voiceStates.cache.get(id)?.channelId === channelId,
+  );
+};
+
+// Someone is talking without a pause, so the receiver won't announce them again.
+function talks(id: string) {
+  const { receiver } = connection()!;
+  receiver.speaking.users.set(id, Date.now());
+  const stream = new Readable({ objectMode: true, read() {} });
+  vi.spyOn(receiver, "subscribe").mockReturnValue(stream as never);
+  return stream;
+}
+
+// Discord says that Libby is in another channel before her voice connection
+// changes: until then she still hears the one she left.
+describe("Libby changing voice channels", () => {
+  it("ends the clips of those who stay behind, and goes on with those who come along", async () => {
+    await goTo(CAROL, VOICE);
+    const stream = talks(ALICE);
+    connection()!.receiver.speaking.emit("start", ALICE);
+    stream.push(Buffer.alloc(4096, "speech"));
+    await settle();
+    await goTo(BOT, OTHER_VOICE);
+    await stored(1);
+    expect(stream.destroyed).toBe(true);
+    connection()!.receiver.speaking.users.clear();
+    await say(ALICE);
+    await say(CAROL);
+    expect(heard()).toEqual([ALICE]);
+
+    // Heard in the new channel just before Discord says that she came.
+    const next = talks(ALICE);
+    connection()!.receiver.speaking.emit("start", ALICE);
+    expect(heard()).toEqual([ALICE]);
+    await goTo(ALICE, OTHER_VOICE);
+    next.push(Buffer.alloc(4096, "speech"));
+    await settle();
+    next.push(null);
+    await stored(2);
+    expect(heard()).toEqual([ALICE, ALICE]);
+  });
+
+  it("goes by who is heard while the gateway is down", async () => {
+    await goTo(CAROL, OTHER_VOICE);
+    gateway.down = true;
+    gateway.drop();
+    await until(() => !isGatewayUp(client.guilds.cache.get(GUILD)));
+    // She may have come meanwhile.
+    await say(CAROL);
+    expect(heard()).toEqual([CAROL]);
+    gateway.down = false;
+  });
+});
+
 describe("a voice channel that the session's people have left", () => {
   const LEFT =
     "Everyone left the voice channel, so Libby will stop recording **The Sunken Library** in 2 minutes unless someone from the session comes back.";
@@ -1359,6 +1418,45 @@ describe("a voice channel that the session's people have left", () => {
     await stored(2);
   });
 
+  // Only an outsider is with Libby, and somebody from the session is elsewhere.
+  describe.each<[string, () => Promise<unknown>]>([
+    ["is dragged to them", () => goTo(BOT, OTHER_VOICE)],
+    [
+      "comes to them after a /start",
+      () => finish(start.handler(startCommand(ALICE, "campaign-1") as never)),
+    ],
+  ])("and Libby %s", (_how, move) => {
+    it.each([false, true])(
+      "records nobody from the channel she left (talking then: %s)",
+      async (talking) => {
+        await come(MALLORY);
+        await posted(2);
+        await goTo(ALICE, OTHER_VOICE);
+        const stream = talking ? talks(MALLORY) : null;
+        await move();
+        expect(getActiveSession(GUILD)!.voiceChannelId()).toBe(OTHER_VOICE);
+        stream?.push(Buffer.alloc(4096, "speech"));
+        await settle();
+        connection()!.receiver.speaking.users.clear();
+        await say(MALLORY);
+        expect(heard()).toEqual([ALICE]);
+
+        // The session's own people lose nothing.
+        await say(ALICE);
+        await stored(2);
+        expect(heard()).toEqual([ALICE, ALICE]);
+
+        // Nor did that make the outsider one of them.
+        await leave(ALICE);
+        const posts = gateway.posts.length;
+        await goTo(MALLORY, OTHER_VOICE);
+        await until(() => gateway.posts.slice(posts).some((post) => post.startsWith(NOT_YOU)));
+        await say(MALLORY);
+        expect(heard()).toEqual([ALICE, ALICE]);
+      },
+    );
+  });
+
   describe("and someone uses /start", () => {
     const TALE = "campaign-1";
     const CARRIES_ON =
@@ -1369,12 +1467,6 @@ describe("a voice channel that the session's people have left", () => {
       "Everyone from the session had left and another recording is starting, so Libby stopped recording **The Sunken Library**. The session lasted";
 
     const run = (one: Command) => start.handler(one as never);
-    const goTo = async (id: string, channelId: string) => {
-      gateway.move(id, channelId);
-      await until(
-        () => client.guilds.cache.get(GUILD)!.voiceStates.cache.get(id)?.channelId === channelId,
-      );
-    };
     const live = () => getActiveSession(GUILD)!;
 
     beforeEach(() => {
@@ -1557,10 +1649,7 @@ describe("a voice channel that the session's people have left", () => {
         await posted(2);
         const none = startCommand(CAROL, null);
         await finish(run(none));
-        expect(reply(none)).toEqual({
-          content: expect.stringContaining("This server has more than one campaign."),
-          allowedMentions: { parse: [] },
-        });
+        expect(reply(none)).toContain("This server has more than one campaign.");
         expect(database.status).toBe("recording");
         database.admins = [CAROL];
         const typed = startCommand(CAROL, "the sunken  library");

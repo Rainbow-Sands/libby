@@ -727,7 +727,12 @@ describe("/start while the database is away", () => {
   it("tells a second /start the same while the first one waits, and starts one", async () => {
     const first = await wait();
     const second = await wait();
-    const running = { sessionId: "1", lastedMs: () => 0 } as never;
+    const running = {
+      sessionId: "1",
+      lastedMs: () => 0,
+      isWaiting: () => false,
+      control: { record: () => null },
+    } as never;
     session.attachRecordingSession.mockImplementation(() => setActiveSession("guild-1", running));
     back();
     await vi.advanceTimersByTimeAsync(10_000);
@@ -780,6 +785,7 @@ describe("/start while the database is away", () => {
     expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ENDED_REPLIES.stopped);
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
+});
 
 const ask = (people: string) =>
   `Libby is already recording **Tale** in this server. To record **Storm**, ask ${people} of **Tale** to use \`/stop\` first.`;
@@ -801,7 +807,8 @@ describe("/start while another campaign is being recorded", () => {
     await start.handler(interaction as unknown as StartInteraction);
     expect(worker.startRecordingSession).not.toHaveBeenCalled();
     expect(interaction.followUp).not.toHaveBeenCalled();
-    return interaction.editReply.mock.calls.at(-1)![0];
+    const reply: unknown = interaction.editReply.mock.calls.at(-1)![0];
+    return (reply as { content?: string }).content ?? reply;
   }
 
   beforeEach(() => {
