@@ -300,9 +300,7 @@ async function closeRecoveredSession(
   // someone stopped it before. One that never began has no length to tell.
   const lastedUntil = ended?.recordedUntil ?? stoppedAt;
   const durationMs =
-    lastedUntil && !neverStarted
-      ? lastedUntil.getTime() - session.startedAt.getTime()
-      : undefined;
+    lastedUntil && !neverStarted ? lastedUntil.getTime() - session.startedAt.getTime() : undefined;
   const left = uploadsLeft(sessionId);
   const heard = { restarted: true, doubtful: doubtful.delete(sessionId) };
   const outcome = await readStopOutcome(sessionId, sessionDir, heard);
