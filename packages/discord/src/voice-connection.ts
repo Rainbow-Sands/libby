@@ -370,6 +370,13 @@ export interface SupervisedVoice {
   // bot isn't among them, it has to rejoin, and whether someone removed it
   // isn't known.
   voiceReplaced: (channelId: string | null, lostAt?: number | null) => void;
+  // Whether it is recording. Unlike mayRecord, asking changes nothing.
+  isRecording: () => boolean;
+  // Asks for a new connection to voice, for one that brings no audio. The one there
+  // is stays until Discord answers with another voice server, as it may work after
+  // all. Nobody is told unless Libby isn't back soon. Returns false if this isn't the
+  // moment for it.
+  reconnect: () => boolean;
   // The bot was removed from the server.
   guildGone: () => void;
   // Whether the people there belong to the session can't be found out: ends it.
@@ -949,6 +956,23 @@ export function superviseVoiceConnection(
       subscription,
     };
   };
+  const reconnect = () => {
+    if (!isRecording() || !isReady() || !gatewayUp()) return false;
+    // A drop now would count as one in which something may have been missed.
+    if (
+      newGatewaySessionAt !== null &&
+      performance.now() - newGatewaySessionAt <= NEW_GATEWAY_SESSION_LEAD_MS
+    ) {
+      return false;
+    }
+    // She may not come in any more, so asking could only put her out. People still
+    // have to be told that she hears nobody.
+    if ("lost" in rejoinable()) return true;
+    const { channelId } = connection.joinConfig;
+    if (!channelId) return false;
+    console.warn(`[session] asking for a new voice connection — ${label}`);
+    return rejoin(channelId);
+  };
   // A bot whose voice connection outlived the gateway session is in voice
   // under the old one, and a removal would look like Discord dropping that
   // session. Asking to join the channel it is in puts it there under the new. It
@@ -1059,6 +1083,8 @@ export function superviseVoiceConnection(
     mayRecord,
     awaySince,
     voiceReplaced,
+    isRecording,
+    reconnect,
     guildGone: () => giveUp(REMOVED_REASON),
     unsureForGood,
     awaitPeople,

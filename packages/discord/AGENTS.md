@@ -13,6 +13,7 @@ root `AGENTS.md` for workspace-wide conventions.
 - `recovery.ts` — rejoin/resume running sessions after a restart.
 - `open-recording.ts` — opens the session of a `/start`, past earlier ones that
   are still closing.
+- `audio-watch.ts` — notices that Libby hears nobody.
 - `failed-start.ts` — closes the session of a `/start` that failed.
 - `stop-outcome.ts` / `stop-report.ts` — what became of a stopped recording, and
   saying so in its notice.
@@ -333,6 +334,18 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   there is no empty one on the web app and no "nobody spoke". `failed-start.json`
   says `"underway": true` meanwhile: after a restart, recovery doesn't join, and
   tells the channel that nothing was recorded.
+- Libby in voice without getting audio shows nowhere else, so `audio-watch.ts` looks
+  every 10 seconds. While someone unmuted is there and no packet could be read from
+  anybody for 5 minutes (15 once she heard someone on this connection), she asks Discord
+  to join the channel she is in (`reconnect` in `voice-connection.ts`), once until she
+  hears somebody. Never drop the connection for that: it may work, with a table that
+  is only quiet, and nothing promises that Discord answers with a new voice server.
+  When it does, @discordjs/voice replaces the connection by itself. Nobody is told,
+  unless she isn't back after 15 seconds: then it is a lost connection like any other. After 2 more minutes
+  she posts that she hears nobody, which a quiet table reads too: it must not claim a
+  fault. The watch goes by `isRecording()`, never by `mayRecord()`, which can end a wait
+  for people. So it does nothing before she is in voice, during such a wait or while it
+  is checked who is there, nor for 2 minutes after a new gateway session. A server-deafened Libby says so at once.
 - No failed Discord reply keeps `/start` from recording. What a session has to say
   goes to the channel `/start` was run in, then to the voice channel's chat when
   that one refuses it, then in a DM to whoever ran `/start`.

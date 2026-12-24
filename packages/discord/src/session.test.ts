@@ -91,6 +91,8 @@ const voice = vi.hoisted(() => ({
     stop: ReturnType<typeof vi.fn>;
     mayRecord: ReturnType<typeof vi.fn>;
     voiceReplaced: ReturnType<typeof vi.fn>;
+    isRecording: ReturnType<typeof vi.fn>;
+    reconnect: ReturnType<typeof vi.fn>;
     guildGone: ReturnType<typeof vi.fn>;
     unsureForGood: ReturnType<typeof vi.fn>;
   }[],
@@ -193,6 +195,8 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
         | "mayRecord"
         | "awaySince"
         | "voiceReplaced"
+        | "isRecording"
+        | "reconnect"
         | "guildGone"
         | "unsureForGood"
         | "awaitPeople"
@@ -214,6 +218,8 @@ vi.mock("./voice-connection.ts", async (importOriginal) => {
         mayRecord,
         awaySince: vi.fn((): Date | null => null),
         voiceReplaced: vi.fn(),
+        isRecording: vi.fn(() => mayRecord()),
+        reconnect: vi.fn(() => true),
         guildGone: vi.fn(),
         unsureForGood: vi.fn(),
         awaitPeople: vi.fn(),
@@ -265,6 +271,7 @@ const { readRemovedClips } = await import("./removed-clips.ts");
 const { hasNoClips, noteFailedStart, retryFailedStarts, startFailed, startWasUnderway } =
   await import("./failed-start.ts");
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
+const { DEAFENED_WARNING, LOOK_EVERY_MS, unheardWarning } = await import("./audio-watch.ts");
 const { readStopMark } = await import("./stop-mark.ts");
 const { openRestartNote } = await import("./restart-note.ts");
 const { noteWaiting, readWaiting } = await import("./waiting-note.ts");
@@ -327,7 +334,7 @@ function fakeClient() {
           {
             id: "voice-1",
             isVoiceBased: () => true,
-            members: new Map([["alice", { user: { bot: false } }]]),
+            members: new Map([["alice", { user: { bot: false }, voice: {} }]]),
           },
         ],
       ]),
@@ -1928,7 +1935,7 @@ describe("ending a session", () => {
     const { supervisor, guild, client, connection } = attach();
     const present = guild.channels.cache.get("voice-1")!.members;
     const arrive = (id: string) => {
-      present.set(id, { user: { bot: false } });
+      present.set(id, { user: { bot: false }, voice: {} });
       client.emit(Events.VoiceStateUpdate, {} as never, { guild, id } as never);
     };
     arrive("bob"); // never says a word
@@ -2963,7 +2970,7 @@ describe("someone nobody knows, while a clip doesn't say yet whose it is", () =>
     const attached = attach(true, { people: ["alice"], peopleComplete: false });
     const { members: present } = attached.guild.channels.cache.get("voice-1")!;
     present.clear();
-    present.set("guest", { user: { bot: false } });
+    present.set("guest", { user: { bot: false }, voice: {} });
     attached.supervisor.mayRecord.mockReturnValue(false);
     return attached;
   }
@@ -2999,7 +3006,7 @@ describe("someone nobody knows, while a clip doesn't say yet whose it is", () =>
     supervisor.onResumed(true);
     const { members: present } = guild.channels.cache.get("voice-1")!;
     present.clear();
-    present.set("another", { user: { bot: false } });
+    present.set("another", { user: { bot: false }, voice: {} });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sent).toEqual([UNSURE, UNSURE]);
   });
@@ -3890,5 +3897,88 @@ describe("where a session posts", () => {
     channel.send.mockRejectedValueOnce(new Error("socket hang up"));
     await expect(session.post("hello")).rejects.toThrow("socket hang up");
     expect(channel.send).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a recording that gets no audio", () => {
+  beforeEach(() => {
+    db.recordRecordingHeartbeat.mockResolvedValue(true);
+    db.getProcessingRun.mockResolvedValue({ notificationChannelId: "text-1" });
+  });
+
+  it.each([
+    ["new", false],
+    ["resumed after a restart", true],
+  ])("connects again by itself, then says so in the channel: %s", async (_what, resumed) => {
+    const { supervisor, session } = attach(resumed);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(supervisor.reconnect).toHaveBeenCalledOnce();
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(sent).toEqual([unheardWarning(7)]);
+    expect(getActiveSession(GUILD)).toBe(session);
+    await runUntilSettled(session.end());
+  });
+
+  it("goes by audio that can be read, not by who seems to speak", async () => {
+    const { receiver, supervisor, session } = attach();
+    for (let i = 0; i < 6; i++) {
+      receiver.speak("alice", packet("hello"));
+      await settle();
+      receiver.fallSilent("alice");
+      await vi.advanceTimersByTimeAsync(4 * MINUTE);
+    }
+    expect(supervisor.reconnect).not.toHaveBeenCalled();
+    // From now on nothing she says can be read.
+    for (let i = 0; i < 12; i++) {
+      receiver.speak("alice");
+      receiver.fail("alice");
+      await settle();
+      receiver.pause("alice");
+      await vi.advanceTimersByTimeAsync(MINUTE);
+    }
+    expect(supervisor.reconnect).toHaveBeenCalledOnce();
+    await runUntilSettled(session.end());
+  });
+
+  it("doesn't connect again for audio that only the encoder doesn't take", async () => {
+    const { receiver, supervisor, session } = attach();
+    voice.cannotSpawn = true;
+    for (let i = 0; i < 20; i++) {
+      receiver.speak("alice");
+      await vi.advanceTimersByTimeAsync(10_000);
+      receiver.speak("alice", packet("lost"));
+      await settle();
+      receiver.fallSilent("alice");
+      await vi.advanceTimersByTimeAsync(MINUTE);
+    }
+    expect(supervisor.reconnect).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+    await runUntilSettled(session.end());
+  });
+
+  it("only looks: whether she may record is asked by nobody", async () => {
+    const { supervisor, session } = attach();
+    supervisor.isRecording.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    supervisor.mayRecord.mockClear();
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    expect(supervisor.mayRecord).not.toHaveBeenCalled();
+    expect(supervisor.reconnect).not.toHaveBeenCalled();
+    await runUntilSettled(session.end());
+  });
+
+  it("says when somebody server-deafened her, and nothing after the end", async () => {
+    const { client, guild, session, supervisor } = attach();
+    Object.assign(client, { user: { id: "libby" } });
+    const libby = { serverDeaf: true, channelId: "voice-1" };
+    Object.assign(guild, { voiceStates: { cache: new Map([["libby", libby]]) } });
+    await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS);
+    expect(sent).toEqual([DEAFENED_WARNING]);
+    await runUntilSettled(session.end());
+    libby.serverDeaf = false;
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    expect(sent).toEqual([DEAFENED_WARNING]);
+    expect(supervisor.reconnect).not.toHaveBeenCalled();
   });
 });

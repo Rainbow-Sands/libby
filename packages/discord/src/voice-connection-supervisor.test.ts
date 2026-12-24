@@ -131,6 +131,9 @@ function connect({
   // The bot's own voice state, as Discord sends it on a move or a kick.
   const voiceState = (channelId: string | null) =>
     gateway!.onVoiceStateUpdate({ guild_id: guildId, channel_id: channelId } as any);
+  // Discord's other answer to a request to join. The library then connects anew.
+  const voiceServer = () =>
+    gateway!.onVoiceServerUpdate({ guild_id: guildId, token: "t", endpoint: "127.0.0.1:1" } as any);
   connection = joinRecordingVoiceChannel(
     { channelId: "channel-1", guildId, adapterCreator, selfDeaf: false },
     "session-1",
@@ -138,7 +141,7 @@ function connect({
   voiceState("channel-1");
   becomeReady(connection);
   joins.length = 0;
-  return { connection, joins, voiceState };
+  return { connection, joins, voiceState, voiceServer };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1365,5 +1368,126 @@ describe("a voice connection nobody was recorded on yet", () => {
     const { onJoined, onLost } = joining({ rejoinable: () => ({ lost: DENIED_REASON }) });
     await vi.waitFor(() => expect(onLost).toHaveBeenCalledExactlyOnceWith(DENIED_REASON));
     expect(onJoined).not.toHaveBeenCalled();
+  });
+});
+
+describe("connecting again for a connection that brings no audio", () => {
+  const start = (options: Partial<VoiceConnectionSupervisor> = {}) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const fake = connect();
+    return { ...fake, ...supervise(fake.connection, options) };
+  };
+
+  it.each([
+    ["no answer", () => {}],
+    ["only a voice state", (voiceState: (channelId: string) => void) => voiceState("channel-1")],
+  ])("keeps the connection when it gets %s, as it may work", async (_what, answer) => {
+    const all = start();
+    const { connection, joins, notify, onLost, onUnconfirmed, reconnect, voiceState } = all;
+    const { networking } = connection.state as { networking?: unknown };
+    const states: string[] = [];
+    connection.on("stateChange", (_old, { status }) => states.push(status));
+    expect(reconnect()).toBe(true);
+    answer(voiceState);
+    await sleep(100);
+    expect(joins).toEqual(["channel-1"]);
+    expect(states).toEqual([]);
+    expect((connection.state as { networking?: unknown }).networking).toBe(networking);
+    expect(all.isRecording()).toBe(true);
+    expect(all.mayRecord()).toBe(true);
+    for (const handler of [notify, onLost, onUnconfirmed]) expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("takes a new voice server, and tells nobody", async () => {
+    const all = start();
+    const { connection, joins, notify, onLost, onUnconfirmed, voiceState, voiceServer } = all;
+    all.reconnect();
+    voiceState("channel-1");
+    voiceServer();
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Connecting);
+    expect(all.isRecording()).toBe(false);
+    becomeReady(connection);
+    await sleep(50);
+    expect(all.isRecording()).toBe(true);
+    // It never leaves, which would look like a removal.
+    expect(joins).toEqual(["channel-1"]);
+    for (const handler of [notify, onLost, onUnconfirmed]) expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("is a lost connection like any other when she doesn't get to the new server", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { connection, notify, reconnect, voiceServer } = start();
+    reconnect();
+    voiceServer();
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING));
+    becomeReady(connection);
+    await vi.waitFor(() =>
+      expect(vi.mocked(notify).mock.calls).toEqual([
+        [VOICE_LOST_WARNING],
+        [VOICE_REJOINED_MESSAGE],
+      ]),
+    );
+  });
+
+  it("doesn't ask when she may not join any more, but has people told", async () => {
+    const { connection, joins, onLost, reconnect } = start({
+      rejoinable: () => ({ lost: DENIED_REASON }),
+    });
+    // Asking counts as done, so that the message comes.
+    expect(reconnect()).toBe(true);
+    await sleep(20);
+    expect(joins).toEqual([]);
+    expect(onLost).not.toHaveBeenCalled();
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+  });
+
+  it("asks once, and takes only the leave of a real removal for one", async () => {
+    const { joins, voiceState, onLost, reconnect } = start();
+    reconnect();
+    voiceState("channel-1");
+    await sleep(50);
+    expect(joins).toEqual(["channel-1"]);
+    expect(onLost).not.toHaveBeenCalled();
+    voiceState(null);
+    expect(onLost).toHaveBeenCalledExactlyOnceWith(REMOVED_REASON);
+  });
+
+  it("leaves a wait for people alone, and never ends it by looking", async () => {
+    const { connection, joins, awaitPeople, isRecording, onResumed, reconnect } = start();
+    awaitPeople();
+    expect(isRecording()).toBe(false);
+    expect(reconnect()).toBe(false);
+    await sleep(20);
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+    expect(joins).toEqual([]);
+    expect(onResumed).not.toHaveBeenCalled();
+  });
+
+  it("isn't done before she could record anyone", () => {
+    const { joins, isRecording, reconnect } = start({ onJoined: vi.fn() });
+    expect(isRecording()).toBe(false);
+    expect(reconnect()).toBe(false);
+    expect(joins).toEqual([]);
+  });
+
+  it("isn't done right after a new gateway session, when a drop would have to be checked", () => {
+    const { connection, isRecording, voiceReplaced, reconnect } = start();
+    voiceReplaced("channel-1");
+    expect(isRecording()).toBe(true);
+    expect(reconnect()).toBe(false);
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+  });
+
+  it("does nothing once the session has ended, or without Discord", async () => {
+    let up = false;
+    const { connection, joins, stop, reconnect } = start({ gatewayUp: () => up });
+    reconnect();
+    up = true;
+    stop();
+    reconnect();
+    await sleep(20);
+    expect(connection.state.status).toBe(VoiceConnectionStatus.Ready);
+    expect(joins).toEqual([]);
   });
 });

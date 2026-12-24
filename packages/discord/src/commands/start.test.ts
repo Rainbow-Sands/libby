@@ -15,7 +15,6 @@ const db = vi.hoisted(() => ({
   RecordingAlreadyOpenError: class extends Error {},
   RecordingIdUsedError: class extends Error {},
   isRecordingOpen: vi.fn(async () => false),
-  isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
   getCampaignsForGuild: vi.fn(),
   getCampaignMeta: vi.fn(),
   getCampaignRoleHolders: vi.fn(),
@@ -36,6 +35,8 @@ const session = vi.hoisted(() => ({ attachRecordingSession: vi.fn() }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
   ...db,
   canManageCampaign: (await importOriginal<typeof import("@rainbot/db")>()).canManageCampaign,
+  isDatabaseUnreachable: (await importOriginal<typeof import("@rainbot/db")>())
+    .isDatabaseUnreachable,
 }));
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("../session.ts", () => session);
@@ -870,6 +871,24 @@ describe("/start while another campaign is being recorded", () => {
     } as never);
   });
   afterEach(() => setActiveSession("guild-1", null));
+
+  it("waits for the database like any other when that recording ends meanwhile", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const campaigns = [{ id: STORM, name: "Storm" }];
+    db.getCampaignsForGuild.mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(campaigns), 8_000)),
+    );
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => STORM;
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(1_000);
+    setActiveSession("guild-1", null);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await running;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
 
   it("says which one, and that they can stop it, whether or not they see the channel", async () => {
     holders["campaign-1"]!.push("user-1");
