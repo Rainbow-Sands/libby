@@ -34,12 +34,17 @@ const db = vi.hoisted(() => ({
   stopLostRecording: vi.fn(),
   recordingStallMs: vi.fn(() => 30 * 60_000),
 }));
-const storage = vi.hoisted(() => ({ sharedBucketName: vi.fn((): string | null => null) }));
+const storage = vi.hoisted(() => ({
+  sharedBucketName: vi.fn((): string | null => null),
+  audioBucketName: () => "audio",
+}));
 const worker = vi.hoisted(() => ({ requestWorldUpdateRetry: vi.fn() }));
 
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/worker", () => worker);
 vi.mock("@rainbot/storage", () => storage);
+const uploads = vi.hoisted(() => ({ listStuckUploads: vi.fn() }));
+vi.mock("$lib/server/keep-upload", () => uploads);
 
 const { actions, load } = await import("./+page.server.ts");
 
@@ -73,6 +78,7 @@ beforeEach(() => {
   // Site admin is the only thing that counts; campaign roles never do.
   db.isAdmin.mockImplementation(async (userId: string) => userId === ADMIN);
   db.getSessionDetail.mockResolvedValue({ recap: "They walked.", transcriptHasLines: true });
+  uploads.listStuckUploads.mockResolvedValue({ uploads: [], error: null });
   db.listSessionProblems.mockResolvedValue([]);
   db.listAiSettingsWaits.mockResolvedValue([]);
   db.listAiOutages.mockResolvedValue([]);
@@ -1204,4 +1210,39 @@ describe("clips Libby couldn't use", () => {
       counts: { open: 0, handled: 1, all: 1 },
     });
   });
+});
+
+it("lists and counts uploads that still have no session, which nobody can mark handled", async () => {
+  const waiting = [{ sessionId: "room-abc", since: new Date("2026-12-23T10:00:00Z") }];
+  uploads.listStuckUploads.mockResolvedValue({ uploads: waiting, error: null });
+  expect(await load(event(ADMIN))).toMatchObject({
+    uploads: waiting,
+    counts: { open: 1, handled: 0, all: 1 },
+  });
+  expect(await load(event(ADMIN, {}, "?show=handled"))).toMatchObject({ uploads: [] });
+});
+
+it("says when storage won't list the uploads, unless it is known to be away", async () => {
+  const error = { kind: "refused", said: "AccessDenied" };
+  uploads.listStuckUploads.mockResolvedValue({ uploads: [], error });
+  expect(await load(event(ADMIN))).toMatchObject({
+    uploadsError: error,
+    counts: { open: 1, all: 1 },
+  });
+  expect(await load(event(ADMIN, {}, "?show=handled"))).toMatchObject({ uploadsError: null });
+  const since = new Date();
+  const outage = { error: "x", startedAt: since, checkedAt: since, endedAt: null };
+  // Only an outage of reading that very bucket says the same.
+  for (const [bucket, operation, shown] of [
+    ["audio", "read", null],
+    ["audio", "write", error],
+    ["artifacts", "read", error],
+    ["artifacts", "write", error],
+  ] as const) {
+    db.listStorageOutages.mockResolvedValue([{ ...outage, bucket, operation }]);
+    expect(await load(event(ADMIN))).toMatchObject({
+      uploadsError: shown,
+      counts: { open: shown ? 2 : 1 },
+    });
+  }
 });

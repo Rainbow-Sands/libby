@@ -171,7 +171,9 @@ for workspace-wide conventions.
   for site admins only, plus sessions held for the AI settings
   (`listAiSettingsWaits`) as "Waiting on AI settings", each once, never
   beside the same session's failure, with "Fix in AI providers". Holds clear
-  themselves and can't be marked handled. Sessions are named with
+  themselves and can't be marked handled. Uploads still without a session
+  after an hour (`listStuckUploads`) have a section of their own, read from
+  storage, so the header's badge leaves them out. Sessions are named with
   `sessionTitle`, like everywhere else. Nothing Libby resumes by herself
   (holds, outages, world updates within their attempts) gets an action. A
   failed run, gaps Libby couldn't transcribe and a failed world update are
@@ -268,8 +270,17 @@ for workspace-wide conventions.
   Its action reads the form a part at a time (`multipartParts` in
   `$lib/server/audio-upload`, never `request.formData()`, which would hold
   the whole upload in memory) and streams each file to the audio bucket as
-  it arrives, then registers the tracks with `createTrackUploadSession`; the
-  worker cuts each into clips. Neither goes by a file's name: `fileProblem`
+  it arrives; the worker cuts each into clips. Both routes then call `keepUpload`
+  (`$lib/server/keep-upload`), which leaves a note beside the stored audio,
+  makes the session, and tells the person what was saved: when the database is
+  away the note stays, the worker makes the session from it, and the answer is
+  `pending`. "Nothing was added" is said only when nothing was kept. The browser
+  names each upload (`$lib/upload-ticket`, in localStorage until the answer has
+  come; it goes by the files alone) and the session's id is a hash of that name with the
+  person and the campaign, so an upload sent twice is one session and nobody
+  reaches another's. The details of the try that arrived first count, and the page
+  says so when the form has others now (`EARLIER_DETAILS_KEPT`). When
+  the answer is lost, the page asks `ingest/uploads/[uploadId]` what became of it. Neither goes by a file's name: `fileProblem`
   (`$lib/audio-file`) looks at its first bytes and refuses only what surely
   holds no sound, since the worker's ffmpeg reads far more than a list of
   endings would hold. The page asks it before sending anything, the server

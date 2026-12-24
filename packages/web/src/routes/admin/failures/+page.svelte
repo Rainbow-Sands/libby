@@ -118,10 +118,10 @@
       <ol class="steps">
         <li>Remove any such rule now, or limit it to <code class="url">sessions/</code>, where the audio is.</li>
         <li>Make a second bucket for the audio.</li>
-        <li>When nobody is recording, copy everything under <code class="url">sessions/</code> into it.</li>
+        <li>When nobody is recording or uploading, copy everything under <code class="url">sessions/</code> and <code class="url">uploads/</code> into it.</li>
         <li>Set <code class="url">S3_BUCKET_AUDIO</code> to the new bucket and restart Libby's services. This warning goes away then, but steps 5 and 6 are still needed.</li>
-        <li>Copy <code class="url">sessions/</code> once more, for anything saved in between.</li>
-        <li>Check that the copy to the new bucket finished without errors, then delete <code class="url">sessions/</code> from the old one, and nothing else there. Libby no longer uses that copy, so she won't delete its audio when a session is deleted.</li>
+        <li>Copy <code class="url">sessions/</code> and <code class="url">uploads/</code> once more, for anything saved in between.</li>
+        <li>Check that the copy to the new bucket finished without errors, then delete <code class="url">sessions/</code> and <code class="url">uploads/</code> from the old one, and nothing else there. Libby no longer uses that copy, so she won't delete its audio when a session is deleted.</li>
       </ol>
     </section>
   {/if}
@@ -150,6 +150,53 @@
       {#if data.storage.held.length > 0}
         {@render heldSessions(data.storage.held)}
       {/if}
+    </section>
+  {/if}
+
+  {#if data.uploadsError}
+    <section class="outages" aria-labelledby="unlisted-heading">
+      <h2 id="unlisted-heading">Uploads without a session</h2>
+      <div class="problem kind-outage">
+        <p class="reason first">
+          {#if data.uploadsError.kind === "slow"}
+            Storage took too long to list the audio bucket, so Libby can't tell whether any uploads
+            are still waiting for their session. Reload this page to check again. If it keeps
+            happening, check that storage isn't overloaded.
+          {:else if data.uploadsError.kind === "refused"}
+            Libby can't list the audio bucket, so she can't tell whether any uploads are still
+            waiting for their session. Check that the web app and the worker are allowed to list it.
+          {:else}
+            Libby couldn't list the audio bucket, so she can't tell whether any uploads are still
+            waiting for their session. Check that the web app can reach the storage and that
+            <code class="url">S3_BUCKET_AUDIO</code> names the right bucket.
+          {/if}
+        </p>
+        <details class="raw">
+          <summary>Raw error</summary>
+          <code>{data.uploadsError.said}</code>
+        </details>
+      </div>
+    </section>
+  {/if}
+
+  {#if data.uploads.length > 0}
+    <section class="outages" aria-labelledby="uploads-heading">
+      <h2 id="uploads-heading">Uploads without a session</h2>
+      <div class="problem kind-outage">
+        <p class="reason first">
+          Libby saved these uploads, but hasn't been able to add their sessions. She tries again
+          every minute, and the worker's log says what is stopping her.
+        </p>
+        <ul class="uploads">
+          {#each data.uploads as upload (upload.sessionId)}
+            <li>
+              {#if upload.campaign}<a href={`/campaigns/${upload.campaign.id}`}>{upload.campaign.name}</a>, uploaded{:else}Uploaded{/if}
+              <LocalTime value={upload.since} />
+              <small class="muted">In the log: {upload.sessionId}</small>
+            </li>
+          {/each}
+        </ul>
+      </div>
     </section>
   {/if}
 
@@ -326,8 +373,8 @@
     </section>
   {/if}
 
-  {#if data.problems.length === 0 && (data.sharedBucket || data.storage || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
-    <!-- The warning, the storage, or the outage, busy or slow service above, is everything that needs a look. -->
+  {#if data.problems.length === 0 && (data.sharedBucket || data.storage || data.uploads.length > 0 || data.uploadsError || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
+    <!-- The warning, the storage, the uploads, or the outage, busy or slow service above, is everything that needs a look. -->
   {:else if data.problems.length === 0}
     <p class="empty">
       {data.view === "handled"
@@ -617,6 +664,10 @@
   }
   .fix {
     margin: 0.4rem 0 0;
+  }
+  .uploads small {
+    display: block;
+    overflow-wrap: anywhere;
   }
   .raw {
     margin-top: 0.5rem;

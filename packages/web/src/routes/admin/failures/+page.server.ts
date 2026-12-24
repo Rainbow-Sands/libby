@@ -30,7 +30,7 @@ import {
   type KeptResults,
   type SessionProblemKind,
 } from "@rainbot/db";
-import { sharedBucketName } from "@rainbot/storage";
+import { audioBucketName, sharedBucketName } from "@rainbot/storage";
 import { requestWorldUpdateRetry } from "@rainbot/worker";
 import { requireAdmin, requireAdminPage } from "$lib/server/admin";
 import { describeAiBusy, describeAiOutages, describeAiSlow } from "$lib/server/ai-outages";
@@ -41,6 +41,7 @@ import {
   toOutageViews,
   toStorageOutageView,
 } from "$lib/server/session-problems";
+import { listStuckUploads } from "$lib/server/keep-upload";
 import { worldNotesWithheldMessage, worldPassedMessage } from "$lib/sessions";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -64,6 +65,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     unusedClips,
     storageOutages,
     stoppedWork,
+    stuckUploads,
   ] = await Promise.all([
     listSessionProblems(),
     listAiSettingsWaits(),
@@ -76,6 +78,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     listUnusedClips(),
     listStorageOutages(),
     listStoppedWork(),
+    listStuckUploads(now),
   ]);
   const maxHold = maxHoldText();
   const problems = toFailureViews(
@@ -119,8 +122,20 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     stuckWorldUpdates,
     maxHold,
   );
+  const { uploads } = stuckUploads;
+  // The section about storage says it already, but only of this bucket and of
+  // reading.
+  const audioUnreadable = storageOutages.some(
+    ({ bucket, operation }) => operation === "read" && bucket === audioBucketName(),
+  );
+  const uploadsError = audioUnreadable ? null : stuckUploads.error;
   const services =
-    outages.outages.length + outages.busy.length + outages.slow.length + (storage ? 1 : 0);
+    outages.outages.length +
+    outages.busy.length +
+    outages.slow.length +
+    (storage ? 1 : 0) +
+    uploads.length +
+    (uploadsError ? 1 : 0);
   // Audio and artifacts in one bucket: a warning until the setting is changed,
   // so it is never handled either. The badge counts it too.
   const sharedBucket = sharedBucketName();
@@ -138,6 +153,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     outages: view === "handled" ? NO_OUTAGES : outages,
     storage: view === "handled" ? null : storage,
     sharedBucket: view === "handled" ? null : sharedBucket,
+    uploads: view === "handled" ? [] : uploads,
+    uploadsError: view === "handled" ? null : uploadsError,
     recordingStallMinutes: recordingStallMs() / 60_000,
   };
 };

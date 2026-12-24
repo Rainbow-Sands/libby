@@ -1,5 +1,6 @@
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
+import type { StuckUpload, StuckUploads } from "$lib/server/keep-upload";
 import { NO_OUTAGES, toFailureViews, toStorageOutageView } from "$lib/server/session-problems";
 
 vi.mock("$app/forms", () => ({ enhance: () => {} }));
@@ -34,7 +35,12 @@ const outage = {
   endedAt: null,
 };
 
-function shown(waits: (typeof wait)[], outages: (typeof outage)[]): string {
+function shown(
+  waits: (typeof wait)[],
+  outages: (typeof outage)[],
+  uploads: StuckUpload[] = [],
+  uploadsError: StuckUploads["error"] = null,
+): string {
   const { body } = render(Page, {
     props: {
       form: null,
@@ -44,6 +50,8 @@ function shown(waits: (typeof wait)[], outages: (typeof outage)[]): string {
         problems: toFailureViews([], waits, NOW, { failed: [], handled: [] }, "7 days"),
         outages: NO_OUTAGES,
         storage: toStorageOutageView(outages, [], waits, NOW, [], "7 days"),
+        uploads,
+        uploadsError,
         recordingStallMinutes: 30,
       } as never,
     },
@@ -96,4 +104,34 @@ describe("the failures page while the storage is away", () => {
       /Fix in AI providers|Mark handled|Run again|once the AI setting is fixed/,
     );
   });
+});
+
+it("lists stored uploads that still have no session", () => {
+  const campaign = { id: "c1", name: "The Drowned Index" };
+  const text = shown(
+    [],
+    [],
+    [
+      { sessionId: "room-abc", since: NOW, campaign },
+      { sessionId: "room-def", since: NOW, campaign: null },
+    ],
+  );
+  expect(text).toMatch(
+    /what is stopping her\. .*The Drowned Index, uploaded \S.*2026.* In the log: room-abc.*Uploaded \S.*2026.* In the log: room-def/,
+  );
+  expect(text).not.toContain("Nothing needs a look.");
+  expect(shown([], [])).not.toContain("Uploads without a session");
+});
+
+it.each([
+  ["refused", "Libby can't list the audio bucket, .* are allowed to list it\\."],
+  ["slow", "Storage took too long to list .* Reload this page to check again\\. .* overloaded\\."],
+  [
+    "other",
+    "Libby couldn't list the audio bucket, so she can't tell whether any uploads are still waiting for their session\\. Check that the web app can reach the storage and that S3_BUCKET_AUDIO names the right bucket\\.",
+  ],
+] as const)("says that nobody knows of waiting uploads: %s", (kind, words) => {
+  const text = shown([], [], [], { kind, said: "what storage said" });
+  expect(text).toMatch(new RegExp(`Uploads without a session ${words}.*what storage said`));
+  expect(text).not.toContain("Nothing needs a look.");
 });

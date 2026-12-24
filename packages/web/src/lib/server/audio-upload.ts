@@ -17,6 +17,12 @@ export function storedExtension(filename: string): string {
 
 type WebStream = Parameters<typeof Readable.fromWeb>[0];
 
+// Reads past a body nobody will use, since a browser reads no answer before it
+// has sent everything.
+export async function readPast(body: ReadableStream<Uint8Array> | null): Promise<void> {
+  await body?.pipeTo(new WritableStream()).catch(() => undefined);
+}
+
 // Streams a body into the audio bucket, unless its first bytes show that it is
 // no recording (fileProblem): then it stores nothing and says why.
 export async function streamToAudioBucket(
@@ -64,7 +70,14 @@ export async function streamToAudioBucket(
     source.resume();
     return problem;
   }
-  await getAudioStorage().uploadStream(objectKey, file, contentType);
+  try {
+    await getAudioStorage().uploadStream(objectKey, file, contentType);
+  } catch (error) {
+    // As above: a browser reads no answer before it has sent everything.
+    source.unpipe(file);
+    source.resume();
+    throw error;
+  }
   return null;
 }
 

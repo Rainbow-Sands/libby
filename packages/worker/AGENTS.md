@@ -172,6 +172,9 @@ of truth for workflow state:
 - On startup, and hourly, the worker removes stored objects whose rows were
   deleted (`orphaned_objects`; `sweepOrphanedObjects` in `@rainbot/storage`),
   which the web app could not remove itself when a session was deleted.
+- On startup, and every minute, `sweepUploads` makes the sessions of uploads the
+  web app stored but couldn't finish (`sweepStoredUploads` in
+  `@rainbot/storage`). It goes through `useStorage`, so it finds outages too.
 - On startup, `reconcilePendingJobs` gives a run in progress with no live
   job a new `advance-processing-run` job under a fresh id: the run id is
   its first job's id, and pg-boss keeps that row after it finishes, so

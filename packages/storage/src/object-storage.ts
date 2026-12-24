@@ -299,6 +299,20 @@ export class ObjectStorage {
     return [...missing];
   }
 
+  // Whether storage says for sure that it has no such object: the bucket is there
+  // and the object isn't. Throws when that can't be told.
+  async isGone(objectKey: string): Promise<boolean> {
+    try {
+      await this.#client.send(new HeadObjectCommand({ Bucket: this.#bucket, Key: objectKey }));
+      return false;
+    } catch (error) {
+      const { $metadata } = error as { $metadata?: { httpStatusCode?: number } };
+      if ($metadata?.httpStatusCode !== 404) throw error;
+    }
+    await this.#client.send(new HeadBucketCommand({ Bucket: this.#bucket }));
+    return true;
+  }
+
   // Creates the bucket unless it already exists. For local development
   // (`pnpm dev:setup`); production buckets are made by whoever runs the store.
   async ensureBucket(): Promise<"created" | "exists"> {
@@ -461,6 +475,22 @@ export class ObjectStorage {
       }
     }
     return refused;
+  }
+
+  // Every object under a prefix.
+  async listObjects(prefix: string): Promise<{ objectKey: string; modifiedAt: Date }[]> {
+    const objects: { objectKey: string; modifiedAt: Date }[] = [];
+    let ContinuationToken: string | undefined;
+    do {
+      const page = await this.#client.send(
+        new ListObjectsV2Command({ Bucket: this.#bucket, Prefix: prefix, ContinuationToken }),
+      );
+      for (const { Key, LastModified } of page.Contents ?? []) {
+        if (Key) objects.push({ objectKey: Key, modifiedAt: LastModified ?? new Date() });
+      }
+      ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (ContinuationToken);
+    return objects;
   }
 
   async downloadText(

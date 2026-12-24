@@ -45,6 +45,8 @@ function shown(work: typeof stopped) {
         problems,
         outages: NO_OUTAGES,
         storage: null,
+        uploads: [],
+        uploadsError: null,
         recordingStallMinutes: 30,
       } as never,
     },

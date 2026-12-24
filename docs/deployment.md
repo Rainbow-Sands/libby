@@ -83,13 +83,14 @@ service's log until it's fixed. To move to two buckets:
    are under `campaigns/<id>/sessions/`, so one that matches `sessions/`
    anywhere would delete them.
 2. Make a second bucket for the audio, with the same access for Libby.
-3. When nobody is recording, copy everything under `sessions/` into it, keeping
-   the keys.
+3. When nobody is recording or uploading, copy everything under `sessions/` and
+   `uploads/` into it, keeping the keys. `uploads/` has notes about uploads that
+   have no session yet: without its note, an upload never gets one.
 4. Set `S3_BUCKET_AUDIO` to the new bucket and restart Libby's services. The
    warning goes away then, but steps 5 and 6 are still needed.
-5. Copy `sessions/` once more, for anything saved in between.
+5. Copy `sessions/` and `uploads/` once more, for anything saved in between.
 6. Check that the copy to the new bucket finished without errors, then delete
-   `sessions/` from the old one, and nothing else there. Libby no longer uses
+   `sessions/` and `uploads/` from the old one, and nothing else there. Libby no longer uses
    that copy, so she won't delete its audio when a session is deleted.
 
 Move the audio, not the rest: Libby looks for voice samples only in the bucket
@@ -102,6 +103,11 @@ clips wait for a retry. Storage that deletes by age would lose those
 recordings for good. Libby removes a session's audio only when the session is
 deleted (and an uploaded per-player file once it is cut into clips, which hold
 all of its speech).
+
+The worker and the web app must be allowed to list the audio bucket. The worker
+looks there for uploads the web app stored while the database was away, and makes
+their sessions; the web app shows admins those that still wait on
+`/admin/failures`, and says there when it can't list them.
 
 No filesystem is shared between services. The bot needs a lasting folder of its
 own (see [The recordings folder](#the-recordings-folder)); the worker only has

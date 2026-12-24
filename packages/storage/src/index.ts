@@ -29,4 +29,15 @@ export {
   type OrphanStores,
 } from "./orphaned-objects.ts";
 export { isStorageUnavailable } from "./unavailable.ts";
-export { sharedBucketName, warnAboutSharedBucket } from "./shared-bucket.ts";
+export { audioBucketName, sharedBucketName, warnAboutSharedBucket } from "./shared-bucket.ts";
+export {
+  discardAudio,
+  isUploadNoted,
+  listStoredUploads,
+  noteStoredUpload,
+  readStoredUpload,
+  settleStoredUpload,
+  sweepStoredUploads,
+  uploadObjectKey,
+  type WaitingUpload,
+} from "./stored-uploads.ts";

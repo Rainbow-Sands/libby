@@ -15,7 +15,10 @@ class FakeRequest extends EventTarget {
   responseType = "";
   upload = new EventTarget();
   body: unknown;
-  open() {}
+  url = "";
+  open(_method: string, url: string) {
+    this.url = url;
+  }
   setRequestHeader() {}
   send(body: unknown) {
     this.body = body;
@@ -24,15 +27,26 @@ class FakeRequest extends EventTarget {
 }
 
 let page: object | undefined;
+let open: (canDelete?: boolean) => void;
 const MAE = { id: "u1", username: "Mae", characterName: null };
 const TOBIN = { id: "u2", username: "Tobin", characterName: null };
+// What the server says became of an upload, and which it was asked about.
+let fate: () => Promise<Response>;
+let asked: string[] = [];
 // What the server says about who is in the campaign now.
 let answerSpeakers: () => Promise<Response>;
 
 beforeEach(() => {
   FakeRequest.sent = [];
   answerSpeakers = async () => Response.json({ members: [MAE, TOBIN] });
-  vi.stubGlobal("fetch", () => answerSpeakers());
+  localStorage.clear();
+  asked = [];
+  fate = async () => Response.json({ state: "none" });
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.endsWith("/speakers")) return answerSpeakers();
+    asked.push(url);
+    return fate();
+  });
   vi.stubGlobal("XMLHttpRequest", FakeRequest);
   const data = {
     campaign: {
@@ -43,12 +57,20 @@ beforeEach(() => {
     waits: false,
     trialRemaining: null,
   };
-  page = mount(IngestPage, {
-    target: document.body,
-    props: { data: data as never, form: null },
-  });
-  flushSync();
+  open = (canDelete = true) => {
+    page = mount(IngestPage, {
+      target: document.body,
+      props: { data: { ...data, canDelete } as never, form: null },
+    });
+    flushSync();
+  };
+  open();
 });
+// What a reload does, but for the names this page keeps in memory.
+async function reopen(canDelete?: boolean) {
+  await unmount(page!);
+  open(canDelete);
+}
 
 afterEach(async () => {
   if (page) await unmount(page);
@@ -115,10 +137,10 @@ it("announces the files a saved session is missing, also two of one name", async
     data: { saved: { url, unused: ["1.ogg is empty.", "1.ogg is empty."] } },
   });
   request.dispatchEvent(new Event("load"));
-  flushSync();
-
-  expect(alertText()).toBe(
-    "Libby saved the session without these files: 1.ogg is empty.1.ogg is empty. Open the session",
+  await vi.waitFor(() =>
+    expect(alertText()).toBe(
+      "Libby saved the session without these files: 1.ogg is empty.1.ogg is empty. Open the session",
+    ),
   );
   expect(document.querySelector('[role="alert"] a')!.getAttribute("href")).toBe(url);
   expect(document.querySelector("form")).toBeNull();
@@ -164,12 +186,245 @@ it.each(["room", "tracks"])(
 
 it.each([
   ["doesn't answer", () => Promise.reject(new TypeError("Failed to fetch"))],
-  ["fails", async () => Response.json({ message: "Internal Error" }, { status: 500 })],
-])("sends the recordings when the server %s about the speakers", async (_how, answer) => {
+  ["isn't sure", async () => Response.json({ message: "Not Found" }, { status: 404 })],
+])("sends the recordings when the server %s about the speakers", async (_how, speakersAnswer) => {
   openTracks();
   choose("1.ogg", "OggS\0sound");
-  answerSpeakers = answer;
+  answerSpeakers = speakersAnswer;
   submit();
   await vi.waitFor(() => expect(FakeRequest.sent).toHaveLength(1));
   expect((FakeRequest.sent[0]!.body as FormData).get("userId")).toBe("u1");
+});
+
+const PENDING =
+  "Libby saved the upload, but can't add the session yet. It will appear in the campaign once she can, so you don't need to upload it again.";
+const INTERRUPTED =
+  "The upload was interrupted before Libby had all of it. Check your connection and try again.";
+const NOT_SAVED =
+  "Libby couldn't save the upload and is looking into it. Nothing was added to the campaign, so please try again in a moment.";
+
+// Sends the chosen file, and resolves with the request.
+async function sending(count = 1): Promise<FakeRequest> {
+  submit();
+  await vi.waitFor(() => expect(FakeRequest.sent).toHaveLength(count));
+  return FakeRequest.sent.at(-1)!;
+}
+function answer(request: FakeRequest, status: number, body: unknown) {
+  request.status = status;
+  request.responseText = typeof body === "string" ? body : JSON.stringify(body);
+  request.dispatchEvent(new Event("load"));
+}
+const uploadName = ({ url }: FakeRequest) =>
+  new URL(url, "http://localhost").searchParams.get("upload");
+const fileKept = () => document.querySelector(".drop b")?.textContent;
+
+it("says that the session follows when it can't be added yet", async () => {
+  choose("table.ogg", "OggS\0sound");
+  answer(await sending(), 202, { pending: true });
+  await vi.waitFor(() => expect(alertText()).toBe(`${PENDING} Back to The Drowned Index`));
+  expect(document.querySelector('[role="alert"] a')!.getAttribute("href")).toBe("/campaigns/c1");
+  expect(document.querySelector("form")).toBeNull();
+});
+
+it("says that the session of several files follows, and what it won't have", async () => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  const data = { pending: { unused: ["2.ogg is empty."] } };
+  answer(await sending(), 200, { type: "success", status: 200, data });
+  await vi.waitFor(() => expect(alertText()).toContain(`${PENDING} 2.ogg is empty.`));
+});
+
+it.each([
+  [
+    "the connection was cut",
+    INTERRUPTED,
+    (request: FakeRequest) => request.dispatchEvent(new Event("error")),
+  ],
+  [
+    "Libby failed in a way she didn't expect",
+    NOT_SAVED,
+    (request: FakeRequest) => answer(request, 500, { message: "Internal Error" }),
+  ],
+  ["a proxy answered", NOT_SAVED, (request: FakeRequest) => answer(request, 502, "<html>")],
+])("asks what became of the upload when %s, and keeps the file", async (_how, message, end) => {
+  choose("table.ogg", "OggS\0sound");
+  const request = await sending();
+  end(request);
+  await vi.waitFor(() => expect(alertText()).toBe(message));
+  expect(asked).toEqual([`/campaigns/c1/ingest/uploads/${uploadName(request)}?kind=room`]);
+  expect(fileKept()).toBe("table.ogg");
+});
+
+it("shows an upload that arrived though its answer was lost, without sending it again", async () => {
+  choose("table.ogg", "OggS\0sound");
+  const request = await sending();
+  request.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+
+  fate = async () => Response.json({ state: "pending" });
+  submit();
+  await vi.waitFor(() => expect(alertText()).toContain(PENDING));
+  expect(FakeRequest.sent).toHaveLength(1);
+});
+
+it("sends an upload again under the same name, so that it becomes one session", async () => {
+  choose("table.ogg", "OggS\0sound");
+  const first = await sending();
+  first.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  const again = await sending(2);
+  expect(uploadName(again)).toMatch(/^[0-9a-f]{32}$/);
+  expect(uploadName(again)).toBe(uploadName(first));
+});
+
+const EARLIER =
+  "Your earlier try had already arrived, so Libby used the details you gave then, not the ones you gave this time.";
+const setSpeaker = (id: string) => {
+  const select = document.querySelector("select")!;
+  select.value = id;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  flushSync();
+};
+
+it("keeps the name of an upload sent again with another speaker", async () => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  const first = await sending();
+  first.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  setSpeaker("u2");
+  const again = await sending(2);
+  expect((again.body as FormData).get("userId")).toBe("u2");
+  expect(uploadName(again)).toBe(uploadName(first));
+});
+
+const WRONG = "If those details were wrong, delete the session and upload it again.";
+const ASK = "If those details were wrong, ask the DM to delete the session, then upload it again.";
+const SAVED = { state: "saved", url: "/campaigns/c1/sessions/s1" };
+it.each([
+  [SAVED, true, `${EARLIER} ${WRONG} Open the session`],
+  // Players can't delete a session.
+  [SAVED, false, `${EARLIER} ${ASK} Open the session`],
+  [{ state: "pending" }, true, `${PENDING} ${EARLIER} Back to The Drowned Index`],
+])("says that an earlier try arrived with other details (%j, %s)", async (state, may, text) => {
+  await reopen(may);
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  (await sending()).dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  setSpeaker("u2");
+  fate = async () => Response.json(state);
+  submit();
+  await vi.waitFor(() => expect(alertText()).toBe(text));
+  expect(FakeRequest.sent).toHaveLength(1);
+  // It is settled, so the same files are a new upload from now on.
+  expect(localStorage).toHaveLength(0);
+  fate = async () => Response.json({ state: "none" });
+  await reopen();
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  setSpeaker("u2");
+  const again = await sending(2);
+  expect(uploadName(again)).not.toBe(uploadName(FakeRequest.sent[0]!));
+});
+
+it("sends other details as a new upload where the name of a deleted one is remembered", async () => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  const first = await sending();
+  first.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  fate = async () => Response.json({ state: "deleted" });
+  setSpeaker("u2");
+  const again = await sending(2);
+  expect(uploadName(again)).not.toBe(uploadName(first));
+  // The new name is the one remembered now.
+  expect(Object.values({ ...localStorage }).join()).toContain(uploadName(again)!);
+});
+
+it("sends other details only once it is known what became of the first try", async () => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  (await sending()).dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  setSpeaker("u2");
+  fate = async () => Response.json({ message: "Unknown" }, { status: 503 });
+  submit();
+  await vi.waitFor(() => expect(alertText()).toContain("Libby can't tell you yet"));
+  expect(FakeRequest.sent).toHaveLength(1);
+  fate = async () => Response.json({ state: "none" });
+  await sending(2);
+});
+
+it("forgets the name once the session is there", async () => {
+  const went = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
+  choose("table.ogg", "OggS\0sound");
+  const request = await sending();
+  expect(localStorage).toHaveLength(1);
+  answer(request, 200, { sessionId: "s1", url: "/campaigns/c1/sessions/s1" });
+  await vi.waitFor(() => expect(went).toHaveBeenCalledWith("/campaigns/c1/sessions/s1"));
+  expect(localStorage).toHaveLength(0);
+  went.mockRestore();
+});
+
+it("sends an upload whose session was deleted as a new one", async () => {
+  choose("table.ogg", "OggS\0sound");
+  const first = await sending();
+  first.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  fate = async () => Response.json({ state: "deleted" });
+  expect(uploadName(await sending(2))).not.toBe(uploadName(first));
+});
+
+it.each([
+  [true, "Try again in a moment. She won't add the session twice."],
+  [false, "Keep this page open and try again in a moment. She won't add the session twice."],
+])(
+  "doesn't claim to know what it can't find out (browser keeps things: %s)",
+  async (keeps, end) => {
+    if (!keeps) {
+      vi.stubGlobal("localStorage", {
+        getItem: () => null,
+        setItem() {
+          throw new Error("full");
+        },
+        removeItem() {},
+      });
+    }
+    choose("table.ogg", "OggS\0sound");
+    const request = await sending();
+    vi.useFakeTimers();
+    try {
+      fate = () => Promise.reject(new TypeError("Failed to fetch"));
+      request.dispatchEvent(new Event("error"));
+      await vi.advanceTimersByTimeAsync(61_000);
+      flushSync();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(alertText()).toBe(
+      `The connection was lost, so Libby can't tell you yet whether the upload arrived. ${end}`,
+    );
+    expect(asked.length).toBeGreaterThan(10);
+    expect(fileKept()).toBe("table.ogg");
+  },
+);
+
+it("sends nothing while the server fails, which would take no upload either", async () => {
+  choose("table.ogg", "OggS\0sound");
+  answerSpeakers = async () => Response.json({ message: "Internal Error" }, { status: 500 });
+  submit();
+  await vi.waitFor(() => expect(alertText()).toBe(NOT_SAVED));
+  expect(FakeRequest.sent).toHaveLength(0);
+  expect(fileKept()).toBe("table.ogg");
+});
+
+it("doesn't say that nothing was added when an earlier try may have been", async () => {
+  choose("table.ogg", "OggS\0sound");
+  const first = await sending();
+  first.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  fate = async () => Response.json({ message: "Unknown" }, { status: 503 });
+  answer(await sending(2), 503, { message: NOT_SAVED });
+  await vi.waitFor(() => expect(alertText()).toContain("Libby can't tell you yet"));
 });

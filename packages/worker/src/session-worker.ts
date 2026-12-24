@@ -99,6 +99,7 @@ import {
   loadSessionLedgerArtifact,
   loadTranscriptArtifact,
   sweepOrphanedObjects,
+  sweepStoredUploads,
 } from "@rainbot/storage";
 import { billingStartupLine, inferenceAllowed } from "./billing.ts";
 import { FfmpegError } from "./clip-audio.ts";
@@ -1378,6 +1379,27 @@ export async function sweepOrphans(sweep?: typeof sweepOrphanedObjects): Promise
   }
 }
 
+// How often the worker makes the sessions of uploads that are stored and have
+// none, because the database was away or the web app stopped just then. People
+// were told that theirs appears, so soon.
+const UPLOAD_SWEEP_MS = 60 * 1000;
+
+// Never throws or overlaps: the next sweep tries again.
+let sweepingUploads = false;
+export async function sweepUploads(sweep = sweepStoredUploads): Promise<void> {
+  if (sweepingUploads) return;
+  sweepingUploads = true;
+  try {
+    await useStorage(getAudioStorage(), "read", "uploads/", () => sweep());
+  } catch (error) {
+    // useStorage told of an outage once; this would each minute.
+    if (error instanceof StorageUnavailableError && error.outage) return;
+    console.error("[worker] could not look for uploads without a session:", error);
+  } finally {
+    sweepingUploads = false;
+  }
+}
+
 // How often the worker looks for sessions whose billing wait is over. A DM's
 // payment starts them at once (billingChanged in @rainbot/db); this catches
 // whatever that missed, and starts the next session of a campaign once the
@@ -1606,11 +1628,15 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   void sweepOrphans();
   const orphanSweep = setInterval(() => void sweepOrphans(), ORPHAN_SWEEP_MS);
   orphanSweep.unref();
+  void sweepUploads();
+  const uploadSweep = setInterval(() => void sweepUploads(), UPLOAD_SWEEP_MS);
+  uploadSweep.unref();
   void sweepBillingWaits();
   const billingSweep = setInterval(() => void sweepBillingWaits(), BILLING_SWEEP_MS);
   billingSweep.unref();
   await abortPromise(signal);
   clearInterval(orphanSweep);
+  clearInterval(uploadSweep);
   clearInterval(billingSweep);
   endStorageWatch();
   await drainAndStop({

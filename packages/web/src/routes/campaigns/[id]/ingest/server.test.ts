@@ -1,3 +1,4 @@
+import type { StoredUpload } from "@rainbot/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CAMPAIGN,
@@ -8,42 +9,31 @@ import {
   resetAccess,
   resetAccessQueries,
 } from "../../../../test/campaign-access.ts";
+import { UPLOAD_NOT_SAVED } from "$lib/upload-result";
 import { outcome, routeEvent } from "../../../../test/route.ts";
+import { resetUploadStorage, uploadStorage as storage } from "../../../../test/upload-storage.ts";
 
 // "A file per player": any member uploads one recording per speaker, and
 // each file streams to the audio bucket as the form arrives.
 
 const db = vi.hoisted(() => ({
-  createTrackUploadSession: vi.fn(async (_input: unknown) => "run-1"),
+  getUploadedSessionState: vi.fn(async (_id: string): Promise<string | null> => null),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@rainbot/db")>();
   const { accessQueries } = await import("../../../../test/campaign-access.ts");
   return { ...actual, ...accessQueries, ...db };
 });
+vi.mock(
+  "@rainbot/storage",
+  async () => (await import("../../../../test/upload-storage.ts")).uploadStorageModule,
+);
 
-interface CreatedSession {
-  id: string;
-  campaignId: string;
-  startedAt: Date;
-  tracks: { segmentId: string; audioObjectKey: string; userId: string; username: string }[];
+type TrackUpload = StoredUpload & { kind: "tracks" };
+function created(): (TrackUpload & { id: string }) | undefined {
+  const made = storage.settleStoredUpload.mock.calls[0]?.[0] as TrackUpload | undefined;
+  return made && { ...made, id: made.sessionId };
 }
-function created(): CreatedSession | undefined {
-  return db.createTrackUploadSession.mock.calls[0]?.[0] as CreatedSession | undefined;
-}
-
-const storage = vi.hoisted(() => ({
-  // What each upload received, by object key.
-  received: new Map<string, string>(),
-  onChunk: null as (() => void) | null,
-  uploadStream: vi.fn(),
-  deleteObjects: vi.fn(async () => []),
-}));
-vi.mock("@rainbot/storage", () => ({
-  getAudioStorage: () => storage,
-  audioObjectKey: (sessionId: string, segmentId: string, file: string) =>
-    `audio/${sessionId}/${segmentId}/${file}`,
-}));
 
 const route = await import("./+page.server.ts");
 const speakers = await import("./speakers/+server.ts");
@@ -102,17 +92,14 @@ beforeEach(() => {
   resetAccess();
   resetAccessQueries();
   vi.clearAllMocks();
-  storage.received.clear();
-  storage.onChunk = null;
-  storage.uploadStream.mockImplementation(async (key: string, body: AsyncIterable<Buffer>) => {
-    let text = "";
-    for await (const chunk of body) {
-      text += chunk.toString();
-      storage.onChunk?.();
-    }
-    storage.received.set(key, text);
-  });
+  resetUploadStorage();
 });
+
+const NOT_SAVED = {
+  kind: "fail",
+  status: 503,
+  data: { message: UPLOAD_NOT_SAVED, playedAt: PLAYED_AT },
+};
 
 describe("ingest action (a file per player)", () => {
   it.each([DM, PLAYER])("streams every file from %s and starts the session", async (user) => {
@@ -137,6 +124,39 @@ describe("ingest action (a file per player)", () => {
     );
   });
 
+  it("says that nothing was saved when the database is away from the start", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+    vi.mocked((await import("@rainbot/db")).getCampaignDetail).mockRejectedValueOnce(
+      new Error("database down"),
+    );
+    const data = { message: UPLOAD_NOT_SAVED };
+    expect(await upload(DM, TRACKS)).toMatchObject({ kind: "fail", status: 503, data });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+  });
+
+  it("stores another try under other keys", async () => {
+    await upload(DM, TRACKS);
+    await upload(DM, TRACKS);
+    expect(storage.received.size).toBe(4);
+  });
+
+  it("refuses an upload while it can't tell whether that name's session was deleted", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+    db.getUploadedSessionState.mockRejectedValueOnce(new Error("database down"));
+    expect(await upload(DM, TRACKS)).toMatchObject({ kind: "fail", status: 503 });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [DM, true],
+    [PLAYER, false],
+  ])("tells the page whether %s may delete a session: %s", async (user, canDelete) => {
+    const result = await outcome(() =>
+      route.load(routeEvent(route.load as never, { user, params: { id: CAMPAIGN } }) as never),
+    );
+    expect(result).toMatchObject({ kind: "ok", value: { canDelete } });
+  });
+
   it("starts the session when it was played, not when it was uploaded", async () => {
     await upload(DM, TRACKS);
 
@@ -157,7 +177,7 @@ describe("ingest action (a file per player)", () => {
       data: { message: "Choose when the session was played." },
     });
     expect(storage.uploadStream).not.toHaveBeenCalled();
-    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
+    expect(storage.settleStoredUpload).not.toHaveBeenCalled();
   });
 
   it("starts storing the first file before the rest of the form has arrived", async () => {
@@ -224,23 +244,23 @@ describe("ingest action (a file per player)", () => {
     });
     const uploads = storage.uploadStream.mock.results;
 
-    await expect(
-      submit(
-        PLAYER,
-        new Request("http://localhost/", {
-          method: "POST",
-          headers: { "content-type": contentType },
-          body: stream,
-          duplex: "half",
-        } as RequestInit),
-      ),
-    ).rejects.toBe(cause);
+    const answer = submit(
+      PLAYER,
+      new Request("http://localhost/", {
+        method: "POST",
+        headers: { "content-type": contentType },
+        body: stream,
+        duplex: "half",
+      } as RequestInit),
+    );
+    if ("status" in cause) await expect(answer).rejects.toBe(cause);
+    else await expect(answer).resolves.toMatchObject(NOT_SAVED);
     // The second upload saw the failure (a real upload aborts on it).
     await expect(uploads[1]!.value).rejects.toBe(cause);
-    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
+    expect(storage.settleStoredUpload).not.toHaveBeenCalled();
     const keys = storage.uploadStream.mock.calls.map((call) => (call as unknown[])[0]);
     expect(keys).toHaveLength(2);
-    expect(storage.deleteObjects).toHaveBeenCalledWith(keys);
+    expect(storage.deleted).toEqual(keys);
   });
 
   it("turns down more recordings than Libby takes, rather than dropping some", async () => {
@@ -256,10 +276,9 @@ describe("ingest action (a file per player)", () => {
       status: 400,
       data: { message: "Libby can take up to 50 recordings in one upload." },
     });
-    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
+    expect(storage.settleStoredUpload).not.toHaveBeenCalled();
     // Whatever was stored before Libby saw the 51st file is removed.
-    const removed = storage.deleteObjects.mock.calls.flat(2);
-    expect(removed).toEqual(expect.arrayContaining([...storage.received.keys()]));
+    expect(storage.deleted).toEqual(expect.arrayContaining([...storage.received.keys()]));
   });
 
   it("turns down a field too long to read, rather than cutting it short", async () => {
@@ -282,12 +301,28 @@ describe("ingest action (a file per player)", () => {
     expect(result).toMatchObject({ kind: "fail", status: 400, data: { message: /couldn't read/ } });
   });
 
-  it("removes the stored audio when the session can't be saved", async () => {
-    db.createTrackUploadSession.mockRejectedValueOnce(new Error("database down"));
+  it("says that nothing was saved when storage fails, and keeps nothing", async () => {
+    storage.uploadStream.mockImplementationOnce(storage.uploadStream.getMockImplementation()!);
+    storage.uploadStream.mockRejectedValueOnce(new Error("storage down"));
+    expect(await upload(DM, TRACKS)).toMatchObject(NOT_SAVED);
+    expect(storage.settleStoredUpload).not.toHaveBeenCalled();
+    expect(storage.deleted).toEqual(expect.arrayContaining([...storage.received.keys()]));
+  });
 
-    await expect(upload(DM, TRACKS)).rejects.toThrow("database down");
-    expect(storage.deleteObjects).toHaveBeenCalledWith([...storage.received.keys()]);
-    expect(storage.received.size).toBe(2);
+  it("says that the session follows, and what is left out, when it can't be made yet", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    storage.settleStoredUpload.mockRejectedValue(new Error("database down"));
+    const notes = { userId: DM, name: "notes.txt", audio: "hello" };
+    const answer = upload(DM, [...TRACKS, notes]);
+    for (let i = 0; i < 50; i++) await vi.advanceTimersByTimeAsync(100);
+    const result = await answer;
+    vi.useRealTimers();
+    expect(result).toEqual({
+      kind: "ok",
+      value: { pending: { unused: ["notes.txt isn't a recording Libby can read."] } },
+    });
+    expect(storage.noted.size).toBe(1);
+    expect(storage.deleted).toEqual([]);
   });
 
   it.each([
@@ -321,7 +356,7 @@ describe("ingest action (a file per player)", () => {
     // Nothing of the other one was stored, so nothing is left behind.
     expect([...storage.received.keys()]).toEqual(session.tracks.map((t) => t.audioObjectKey));
     expect([...storage.received.values()]).toEqual(TRACKS.map((track) => track.audio));
-    expect(storage.deleteObjects).not.toHaveBeenCalled();
+    expect(storage.deleted).toEqual([]);
   });
 
   it("goes by content, not by name", async () => {
@@ -345,13 +380,13 @@ describe("ingest action (a file per player)", () => {
       },
     });
     expect(storage.uploadStream).not.toHaveBeenCalled();
-    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
+    expect(storage.settleStoredUpload).not.toHaveBeenCalled();
   });
 
   it("turns down a form with no recordings", async () => {
     const result = await upload(DM, []);
     expect(result).toMatchObject({ kind: "fail", status: 400 });
-    expect(db.createTrackUploadSession).not.toHaveBeenCalled();
+    expect(storage.settleStoredUpload).not.toHaveBeenCalled();
   });
 
   it("asks for other speakers when nobody chosen is in the campaign any more", async () => {
