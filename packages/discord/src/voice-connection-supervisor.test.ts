@@ -9,6 +9,7 @@ import {
 } from "@discordjs/voice";
 import {
   DENIED_REASON,
+  forgetOwnLeaves,
   joinRecordingVoiceChannel,
   NOT_RESUMED_REASON,
   REMOVED_REASON,
@@ -141,6 +142,8 @@ function connect({
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+beforeEach(forgetOwnLeaves);
 
 afterEach(() => {
   // Destroying a still-supervised connection logs that it was lost.
@@ -1005,6 +1008,78 @@ describe("superviseVoiceConnection", () => {
     await sleep(80);
     expect(onLost).not.toHaveBeenCalled();
     stop();
+  });
+
+  describe("not sure whether the bot was removed", () => {
+    // The recording before had just asked to join, and this one took over.
+    const unsure = (options: Partial<VoiceConnectionSupervisor> = {}) => {
+      connect().connection.rejoin();
+      getVoiceConnection(guildId)!.destroy();
+      const one = connect();
+      const voice = supervise(one.connection, options);
+      one.voiceState(null);
+      expect(voice.mayRecord()).toBe(false);
+      expect(voice.onUnconfirmed).toHaveBeenCalledOnce();
+      return { ...one, ...voice };
+    };
+    beforeEach(() => {
+      for (const method of ["log", "warn", "error"] as const) {
+        vi.spyOn(console, method).mockImplementation(() => {});
+      }
+    });
+
+    it("doesn't say that it records again until it is", async () => {
+      const { connection, voiceState, notify, mayRecord, onLost } = unsure();
+      disconnect(connection);
+      await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING));
+      becomeReady(connection);
+      await sleep(50);
+      expect(notify).toHaveBeenCalledOnce();
+      voiceState("channel-1");
+      expect(mayRecord()).toBe(true);
+      await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith(VOICE_REJOINED_MESSAGE));
+      expect(onLost).not.toHaveBeenCalled();
+    });
+
+    describe("for a while", () => {
+      beforeEach(() => {
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("takes it for a removal once no answer came, but not while the gateway is down", () => {
+        let up = false;
+        const { onLost } = unsure({ gatewayUp: () => up });
+        vi.advanceTimersByTime(20_000);
+        expect(onLost).not.toHaveBeenCalled();
+        up = true;
+        vi.advanceTimersByTime(5_000);
+        expect(onLost).toHaveBeenCalledExactlyOnceWith(REMOVED_REASON);
+      });
+
+      it("goes on when a new gateway session has it in the channel", () => {
+        let up = false;
+        const { onLost, onResumed, voiceReplaced, mayRecord } = unsure({ gatewayUp: () => up });
+        vi.advanceTimersByTime(20_000);
+        up = true;
+        voiceReplaced("channel-1");
+        expect(mayRecord()).toBe(true);
+        // So that those already talking are recorded too.
+        expect(onResumed).toHaveBeenCalledOnce();
+        vi.advanceTimersByTime(20_000);
+        expect(onLost).not.toHaveBeenCalled();
+      });
+
+      it("doesn't wait any longer once the connection is gone", () => {
+        const { connection, stop } = unsure();
+        stop();
+        const waiting = vi.getTimerCount();
+        connection.destroy();
+        expect(vi.getTimerCount()).toBe(waiting - 1);
+      });
+    });
   });
 
   it("does not rejoin a channel someone disconnected it from", async () => {

@@ -374,7 +374,12 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   from the channel or deleted it, or the connection is destroyed by something
   else, the session ends through the normal shutdown. A removal is remembered
   for the connection (`joinRecordingVoiceChannel`), so a rejoin already on its
-  way can't bring a removed bot back to recording. A removal
+  way can't bring a removed bot back to recording. A recording that takes over while
+  Discord still owes an answer to the last one's request to join hears that answer and her own
+  leave as if they were its own (`ownLeaves`). It then records nobody and doesn't ask to
+  join until Discord puts her in a channel again; if it doesn't within 5s, not
+  counting a gateway outage, or the new recording has asked twice already, it was a removal.
+  Discord most likely answers in that order but doesn't promise it; in another one the recording ends. A removal
   during a gateway outage is heard only if the gateway resumes its session.
   Even a drop of seconds can start a new session instead, which lists who is in
   voice but not what was missed (`watchGatewaySessions`). If the server isn't
@@ -467,9 +472,12 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   waiting session alone. Going on with the waiting one doesn't need the database when its
   suggestion was picked (`findWaiting`). A `/start` that still waits for the
   database looks at what Libby records on every try.
-  When she changes channels, Discord says so before her voice connection changes, which
+  When she changes channels, Discord usually says so before her voice connection changes, which
   still carries the channel she left. So nobody whom Discord shows in another channel is
   recorded (`isElsewhere`), except while the gateway is down, as that may be out of date.
+  Until the connection has changed (its `networking`, not its status), whoever is heard and
+  isn't shown in her channel is still in the old one, whatever the gateway does. That ends
+  after a minute, and doesn't begin when the connection changed within the second before.
   A grace period that runs out while the gateway is down ends nothing; once the
   gateway is back an empty channel gets a new one. A session that ends while the
   channel is empty, `/stop` included, ended when it emptied (`emptySince`): that is
