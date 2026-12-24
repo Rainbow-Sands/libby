@@ -206,6 +206,27 @@ describe("/start", () => {
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["its name", "mirrorways"],
+    ["none at all", null],
+  ])("records the campaign it is given %s for", async (_what, asked) => {
+    const interaction = fakeInteraction();
+    // As discord.js does it: an option that is asked for as required throws
+    // when it was left out.
+    interaction.options = {
+      getString: (_name: string, required = false) => {
+        if (asked === null && required) throw new TypeError("Required option not found");
+        return asked;
+      },
+    } as never;
+    await start.handler(interaction as unknown as StartInteraction);
+    expect(worker.startRecordingSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ campaignId: "campaign-1" }),
+    );
+    // Who may start is checked for that campaign.
+    expect(db.getCampaignRoleHolders).toHaveBeenCalledWith("campaign-1");
+  });
+
   it("refuses a player privately when only the DM may record", async () => {
     recordingControl = "dm";
     const interaction = fakeInteraction();
@@ -241,9 +262,11 @@ describe("/start", () => {
     await start.handler(interaction as unknown as StartInteraction);
 
     expect(calls[0]).toBe("deferReply");
-    expect(interaction.editReply).toHaveBeenCalledWith(
-      "That campaign does not exist in this server.",
-    );
+    expect(interaction.editReply).toHaveBeenCalledWith({
+      content:
+        "No campaign is linked to this server yet. A DM can link theirs with `/link-campaign`, and then Libby can record it.",
+      allowedMentions: { parse: [] },
+    });
     expect(interaction.followUp).not.toHaveBeenCalled();
     expect(interaction.reply).not.toHaveBeenCalled();
     expect(worker.startRecordingSession).not.toHaveBeenCalled();

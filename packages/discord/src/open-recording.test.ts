@@ -140,6 +140,20 @@ it("goes by time passed, not the clock, for how long a /start may take", async (
   expect(worker.startRecordingSession).toHaveBeenCalledOnce();
 });
 
+it("goes by time passed, not the clock, for how fast the database answers", async () => {
+  vi.useFakeTimers();
+  worker.startRecordingSession.mockReturnValueOnce(new Promise(() => {}));
+  db.getRecoverableSessionsForGuild.mockImplementation(() => answersAfter(100, []));
+  void openRecording(client, input, vi.fn());
+  const next = vi.fn();
+  void openRecording(client, { ...input, id: "3", runId: "run-3" }, attach).then(next);
+  await vi.advanceTimersByTimeAsync(50);
+  // While the database is answering.
+  vi.setSystemTime(Date.now() + 3_600_000);
+  await vi.advanceTimersByTimeAsync(TURN_LIMIT_MS + 1_000);
+  expect(next).toHaveBeenCalledExactlyOnceWith(true);
+});
+
 it("never takes over from the /start that went ahead", async () => {
   vi.useFakeTimers();
   let list!: (rows: unknown[]) => void;

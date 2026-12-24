@@ -10,7 +10,8 @@ import { openRecording } from "../open-recording.ts";
 import { tryResumeNow } from "../pending-recovery.ts";
 import { getActiveSession, noteStartedHere, type RecordingSession } from "../recording.ts";
 import { attachRecordingSession } from "../session.ts";
-import { NO_CAMPAIGN_REPLY, NO_CAMPAIGN_VALUE, campaignAutocomplete } from "./autocomplete.ts";
+import { campaignAutocomplete } from "./autocomplete.ts";
+import { pickCampaign } from "./pick-campaign.ts";
 import { privately } from "./replies.ts";
 import { allows, checkRecordingControl } from "./recording-control.ts";
 import { StartStoppedError, StartUnderWay } from "../start-under-way.ts";
@@ -49,8 +50,8 @@ export const start = {
     .addStringOption((option) =>
       option
         .setName("campaign")
-        .setDescription("Which campaign this session belongs to")
-        .setRequired(true)
+        .setDescription("Which campaign to record. Not needed if this server has only one")
+        .setRequired(false)
         .setAutocomplete(true),
     ),
   autocomplete: campaignAutocomplete,
@@ -99,19 +100,17 @@ async function startRecording(
     return;
   }
 
-  const campaignId = interaction.options.getString("campaign", true);
-  if (campaignId === NO_CAMPAIGN_VALUE) {
-    await interaction.editReply(NO_CAMPAIGN_REPLY);
+  const picked = pickCampaign(
+    await getCampaignsForGuild(guildId),
+    interaction.options.getString("campaign"),
+  );
+  if ("reply" in picked) {
+    // It may name campaigns, whose names can hold a mention.
+    await interaction.editReply({ content: picked.reply, allowedMentions: { parse: [] } });
     return;
   }
-  const guildCampaigns = await getCampaignsForGuild(guildId);
-  const campaign = guildCampaigns.find((c) => c.id === campaignId);
-  if (!campaign) {
-    await interaction.editReply("That campaign does not exist in this server.");
-    return;
-  }
+  const campaignId = picked.campaign.id;
   // Still private: the deferred reply is ephemeral until postStartNotice() below.
-  // Only for a campaign of this server: a typed value may be anything.
   const control = await checkRecordingControl(interaction.user.id, campaignId, "start");
   if (!control.allowed) {
     await interaction.editReply(control.reply);
