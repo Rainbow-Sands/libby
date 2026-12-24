@@ -393,6 +393,12 @@ describe("the session page", () => {
     expect(admin.unsplitTracksConfirm).toMatch(
       /^Libby tries to convert Pip's recording again\. .* writes the recap and title\. What/,
     );
+    const detail = await db.getSessionDetail(SESSION);
+    db.getSessionDetail.mockResolvedValue({ ...detail, recap: "The bell rang." });
+    expect((await loaded(ADMIN)).unsplitTracksConfirm).toMatch(
+      /^Libby tries to convert Pip's recording again\. .* writes the recap and title again\. What/,
+    );
+    db.getSessionDetail.mockResolvedValue(detail);
     // Whose recording it is, is for the admin.
     expect((await loaded(PLAYER)).failure).toMatchObject({ reason, fix: null });
   });

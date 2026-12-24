@@ -555,6 +555,11 @@ describe("formatDuration", () => {
       "Run \"The Drowned Bell\" again? Libby tries to convert Pip's recording again. If it works, she transcribes it and writes the recap and title again. If it doesn't, nothing changes. What she has already transcribed stays.",
     );
 
+    // Nobody spoke in what she had, so there is no recap to write again.
+    expect(partial([pip], { hasRecap: false }).retry?.confirm).toContain(
+      "she transcribes it and writes the recap and title. If it doesn't",
+    );
+
     const several = partial([pip, { username: "Quill", place: 2, of: 3 }]);
     expect(several.fix?.text).toMatch(
       /convert these recordings \(Pip's and number 2 of Quill's 3 recordings, in the order they were uploaded\), but/,

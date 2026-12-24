@@ -268,6 +268,17 @@ describe("the question before recordings are converted again", () => {
     expect(ask([broke("Pip")], null, { hasRecap: true })).toContain("recap and title again.");
   });
 
+  test("counts a player's recordings in words up to ten", () => {
+    const pips = (count: number) =>
+      ask(
+        Array.from({ length: count }, (_, i) => broke("Pip", i + 1, count)),
+        "nothing",
+      );
+    expect(pips(10)).toContain("convert ten of Pip's recordings again.");
+    expect(pips(11)).toContain("convert 11 of Pip's recordings again.");
+    expect(pips(12)).toContain("convert 12 of Pip's recordings again.");
+  });
+
   test("beside recordings she no longer has", () => {
     const goneTracks = gone("Morgan");
     expect(ask([broke("Pip")], "nothing", { goneTracks })).toBe(
@@ -278,6 +289,9 @@ describe("the question before recordings are converted again", () => {
     );
     expect(ask([broke("Pip")], null, { goneTracks })).toBe(
       `Libby tries the recordings of Morgan and Pip again. If any of them work this time, she transcribes those and writes the recap and title. ${stays}`,
+    );
+    expect(ask([broke("Pip")], "nothing", { goneTracks: partly("Morgan") })).toContain(
+      "Libby tries Pip's recording and one of Morgan's recordings again. If any",
     );
     expect(ask([broke("Pip", 2, 2)], "nothing", { goneTracks: partly("Pip") })).toContain(
       "Libby tries two of Pip's recordings again. If any",
