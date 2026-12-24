@@ -63,6 +63,12 @@ export function readRemovedClips(sessionDir: string): string[] | "damaged" | nul
   return readList(sessionDir, CLIPS_FILE);
 }
 
+// Whether a file in unusable/ is of that clip: the clip itself (setAside in
+// clip-files.ts), or what a cut left out of it, named after it (truncateClip in
+// @rainbot/worker).
+export const isSetAsideOf = (file: string, segmentId: string) =>
+  file.startsWith(segmentId) && /^[-.]/.test(file.slice(segmentId.length));
+
 // Everyone who was in the session when the list was made, null when nothing
 // says so. Throws like readRemovedClips.
 export function readSessionPeople(sessionDir: string): string[] | null {

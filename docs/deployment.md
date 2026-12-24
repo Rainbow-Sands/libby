@@ -170,9 +170,10 @@ docker compose exec worker node packages/worker/src/scripts/link-recaps.ts --all
 docker compose exec worker node packages/worker/src/scripts/backfill-recaps.ts --all
 ```
 
-Both skip recaps that are done. The second rewrites every recap from before
-sectioned recaps, in all campaigns, which asks the model for each. Name campaign
-ids instead of `--all` to do only those.
+Both ask the model, and both skip what is done. The first asks once for each recap
+without links. The second rewrites every recap from before sectioned recaps, and
+then goes on with the campaign's world, which asks for each session that isn't in
+it yet. Name campaign ids instead of `--all` to do only those.
 
 ## Environment variables
 

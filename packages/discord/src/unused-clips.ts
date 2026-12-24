@@ -4,6 +4,7 @@ import { getClosedSessionDirs, saveUnusedClips, type FoundUnusedClips } from "@r
 import { checkClipAudio } from "./clip-files.ts";
 import { findRecordingsDisk } from "./clip-folder.ts";
 import { getActiveSessions } from "./recording.ts";
+import { isSetAsideOf, readRemovedClips } from "./removed-clips.ts";
 
 // Clips that can't be put in their session are kept in unusable/ in its
 // directory (setAside in clip-files.ts). How many there are is saved for the
@@ -29,9 +30,8 @@ export async function noteAllUnusedClips(root: string): Promise<void> {
   }
 }
 
-// To be called after finishRemovingClips, which deletes some, and before anything
-// removes the sessions' directories: once one is gone, nothing says any more that
-// its folder was empty. Never rejects.
+// To be called before anything removes the sessions' directories: once one is
+// gone, nothing says any more that its folder was empty. Never rejects.
 export async function noteUnusedClips(closed: readonly ClosedSessionDir[]): Promise<void> {
   const live = new Set(getActiveSessions().map(({ sessionId }) => sessionId));
   const found: FoundUnusedClips[] = [];
@@ -71,7 +71,14 @@ function isOnAnotherDisk(sessionDir: string, recordingsDisk: string | null): boo
 async function listUnused(sessionDir: string): Promise<string[] | null> {
   const folder = path.join(sessionDir, "unusable");
   try {
-    const clips = (await readdir(folder)).filter((file) => path.extname(file) === ".ogg");
+    // A stranger's that still has to be deleted is none (finishRemovingClips):
+    // the session page never takes back a clip it was told of. A damaged list
+    // names none, and what is set aside for that is kept.
+    const removed = readRemovedClips(sessionDir);
+    const strangers = Array.isArray(removed) ? removed : [];
+    const clips = (await readdir(folder)).filter(
+      (file) => path.extname(file) === ".ogg" && !strangers.some((id) => isSetAsideOf(file, id)),
+    );
     const audio = clips.map((file) => checkClipAudio(path.join(folder, file)));
     if (audio.includes("unreadable")) return null;
     // A file too short to hold any audio is no clip.

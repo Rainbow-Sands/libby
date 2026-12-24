@@ -755,10 +755,10 @@ async function listClosedSessionDirs(guildId: string, root: string): Promise<Clo
 // deleted with its upload; the session's directory goes once it is empty.
 // Never rejects.
 async function clearClosedSessionClips(sessions: readonly ClosedSessionDir[]): Promise<void> {
+  await noteUnusedClips(sessions);
   for (const session of sessions) {
     try {
       await finishRemovingClips(session.id, session.sessionDir);
-      await noteUnusedClips([session]);
       removeStopNotes(session.sessionDir);
       await saveUnsavedClips(session.id, null, session.sessionDir);
       await removeSavedClips(session.id, session.sessionDir);

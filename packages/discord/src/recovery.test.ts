@@ -2355,10 +2355,6 @@ describe("a session that died while removing strangers' clips", () => {
     const { retries } = await recoverSessions(fakeBot(["guild-1"]));
     await retries;
     expect(clipFiles.finishRemovingClips).toHaveBeenCalledExactlyOnceWith("s1", sessionDir);
-    // What it deletes doesn't count as unused.
-    expect(db.saveUnusedClips.mock.invocationCallOrder[0]).toBeGreaterThan(
-      clipFiles.finishRemovingClips.mock.invocationCallOrder[0]!,
-    );
   });
 });
 
