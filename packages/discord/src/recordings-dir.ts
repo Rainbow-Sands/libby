@@ -51,9 +51,10 @@ const TRIES = 3;
 const PAUSE_MS = 300;
 export const PROBE_LIMIT_MS = 5_000;
 
-// Writes that a disk hasn't answered yet. No other one is begun there: they share
-// a few threads with everything else that reads a file.
-const hanging = new Map<string, Promise<unknown>>();
+// What becomes of the writes that a disk hasn't answered yet. Whoever asks meanwhile
+// gets the same answer: a second write would tell nothing new, and they share a few
+// threads with everything else that reads a file.
+const underWay = new Map<string, Promise<unknown>>();
 
 // Permissions, a read-only disk, a quota and a full disk show only when a file is
 // really written.
@@ -74,14 +75,20 @@ async function write(dir: string): Promise<void> {
 }
 
 // Why the directory can't take a file, null when it can. Never rejects.
-async function tryWriting(dir: string): Promise<unknown> {
-  if (hanging.has(dir)) return new Error("an earlier write has no answer yet");
+function tryWriting(dir: string): Promise<unknown> {
+  const earlier = underWay.get(dir);
+  if (earlier) return earlier;
   const writing = write(dir).then(
     () => null,
     (error: unknown) => error,
   );
-  hanging.set(dir, writing);
-  void writing.then(() => hanging.delete(dir));
+  const answer = withinLimit(writing);
+  underWay.set(dir, answer);
+  void writing.then(() => underWay.delete(dir));
+  return answer;
+}
+
+async function withinLimit(writing: Promise<unknown>): Promise<unknown> {
   const limit = new AbortController();
   try {
     return await Promise.race([
@@ -100,7 +107,7 @@ async function whyUnwritable(dir: string): Promise<unknown> {
   for (let tries = 0; tries < TRIES; tries++) {
     if (tries) await sleep(PAUSE_MS);
     why = await tryWriting(dir);
-    if (why === null || hanging.has(dir)) return why;
+    if (why === null || underWay.has(dir)) return why;
   }
   return why;
 }

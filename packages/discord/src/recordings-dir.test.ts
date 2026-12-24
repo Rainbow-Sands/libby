@@ -72,6 +72,22 @@ describe("the place for a new recording", () => {
     expect(await readdir(base)).toEqual(["usual"]);
   });
 
+  it("is the same for two who ask at once, in the order they asked", async () => {
+    const order: string[] = [];
+    const ask = async (who: string) => {
+      const dir = await pickRecordingsDir("guild-1");
+      order.push(who);
+      return dir;
+    };
+    expect(await Promise.all([ask("first"), ask("second")])).toEqual([usual, usual]);
+    expect(order).toEqual(["first", "second"]);
+    expect(fs.open).toHaveBeenCalledOnce();
+
+    vi.mocked(fs.open).mockRejectedValueOnce(new Error("EIO"));
+    expect(await Promise.all([ask("third"), ask("fourth")])).toEqual([usual, usual]);
+    expect(order.slice(2)).toEqual(["third", "fourth"]);
+  });
+
   it("isn't another one after a single failed write", async () => {
     vi.mocked(fs.open).mockRejectedValueOnce(new Error("EIO"));
     expect(await pickRecordingsDir("guild-1")).toBe(usual);
