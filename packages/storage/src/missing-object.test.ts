@@ -57,6 +57,19 @@ it("asks about the bucket that the download was from", async () => {
   expect(await storage.isMissing(error)).toBe(true);
 });
 
+it("tells when an object was stored, and throws for one that isn't there", async () => {
+  server = createServer((request, response) => {
+    if (!request.url!.startsWith("/audio/uploads/room-1.json")) response.statusCode = 404;
+    response.setHeader("last-modified", "Mon, 14 Dec 2026 01:00:00 GMT");
+    response.end();
+  });
+  const storage = await storageAt(server);
+  expect(await storage.modifiedAt("uploads/room-1.json")).toEqual(
+    new Date("2026-12-14T01:00:00.000Z"),
+  );
+  await expect(storage.modifiedAt("uploads/room-2.json")).rejects.toThrow();
+});
+
 it("gives up on contents that never come", async () => {
   server = createServer((_request, response) => {
     response.writeHead(200, { "content-length": "10" });

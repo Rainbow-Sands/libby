@@ -109,10 +109,20 @@ function notedSession(objectKey: string): string | null {
   }
 }
 
-// Throws when the note is gone or can't be read.
-export async function readStoredUpload(sessionId: string): Promise<StoredUpload> {
-  const note = await getAudioStorage().downloadText(noteKey(sessionId));
-  return storedUploadSchema.parse(JSON.parse(note));
+// The upload a note is about. Its `storedAt` is the note's own date in storage
+// (`since`, asked for unless given) if that is earlier, or the only one: a copied
+// note is newer than its audio, and the web app's clock may have been ahead. Throws
+// when the note is gone or can't be read.
+export async function readStoredUpload(
+  sessionId: string,
+  since?: Date,
+): Promise<StoredUpload & { storedAt: Date }> {
+  const storage = getAudioStorage();
+  const note = await storage.downloadText(noteKey(sessionId));
+  const upload = storedUploadSchema.parse(JSON.parse(note));
+  const noted = since ?? (await storage.modifiedAt(noteKey(sessionId)));
+  const { storedAt = noted } = upload;
+  return { ...upload, storedAt: storedAt < noted ? storedAt : noted };
 }
 
 // Makes the sessions of uploads the web app stored and couldn't finish. One that
@@ -120,14 +130,8 @@ export async function readStoredUpload(sessionId: string): Promise<StoredUpload>
 export async function sweepStoredUploads(): Promise<void> {
   for (const { sessionId, since } of await listStoredUploads()) {
     try {
-      const upload = await readStoredUpload(sessionId);
-      // The earlier one: a copied note is newer than its audio, and the web app's
-      // clock may have been ahead.
-      const { storedAt = since } = upload;
-      const result = await settleStoredUpload({
-        ...upload,
-        storedAt: storedAt < since ? storedAt : since,
-      });
+      const upload = await readStoredUpload(sessionId, since);
+      const result = await settleStoredUpload(upload);
       const { campaignId, userId } = upload;
       if (result === "created") {
         console.log(`[uploads] made session ${sessionId}, uploaded at ${since.toISOString()}`);
