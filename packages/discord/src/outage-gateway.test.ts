@@ -1286,6 +1286,52 @@ describe("Libby changing voice channels", () => {
     gateway.down = false;
   });
 
+  const staysUnheard = async (id = ALICE) => {
+    await loseGateway();
+    await say(id);
+    expect(heard()).toEqual([]);
+    gateway.down = false;
+  };
+
+  it("takes a change for another one's when it came more than a second before the move", async () => {
+    followTimers(10_000);
+    await goTo(CAROL, OTHER_VOICE);
+    changeVoice();
+    followTimers(12_000);
+    await goTo(BOT, OTHER_VOICE);
+    await staysUnheard();
+  });
+
+  it("goes by a change for one move only", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(realNow());
+    await goTo(CAROL, OTHER_VOICE);
+    changeVoice();
+    await goTo(BOT, OTHER_VOICE);
+    await goTo(BOT, VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    await staysUnheard();
+  });
+
+  it("doesn't take the change of one move for that of the next", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(realNow());
+    await goTo(CAROL, OTHER_VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    changeVoice();
+    await goTo(BOT, VOICE);
+    await staysUnheard(CAROL);
+  });
+
+  it("doesn't take a connection that mends itself for a change", async () => {
+    followTimers(10_000);
+    await goTo(CAROL, OTHER_VOICE);
+    changeVoice();
+    followTimers(12_000);
+    setVoice(VoiceConnectionStatus.Signalling);
+    setVoice(VoiceConnectionStatus.Ready);
+    await goTo(BOT, OTHER_VOICE);
+    await staysUnheard();
+  });
+
   it("leaves nobody out for good when her voice connection never changes, nor the gateway comes back", async () => {
     followTimers(10_000);
     await goTo(CAROL, OTHER_VOICE);

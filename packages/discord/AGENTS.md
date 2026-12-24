@@ -394,8 +394,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   way can't bring a removed bot back to recording. A recording that takes over while
   Discord still owes an answer to the last one's request to join hears that answer and her own
   leave as if they were its own (`ownLeaves`). It then records nobody and doesn't ask to
-  join until Discord puts her in a channel again; if it doesn't within 5s, not
-  counting a gateway outage, or the new recording has asked twice already, it was a removal.
+  join until Discord puts her in a channel again; if it doesn't within 5s, all
+  of them after a gateway outage, or the new recording has asked twice already, it was a removal.
   Discord most likely answers in that order but doesn't promise it; in another one the recording ends.
   Until she is in voice she asks a second time only once the old answers are in or 5s have
   passed. Once her own leave was heard, `join()`, after which people are told that she
