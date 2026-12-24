@@ -3416,3 +3416,13 @@ describe("the recording heartbeat", () => {
     expect(getActiveSession(GUILD)).toBeNull();
   });
 });
+
+it("has left voice before another recording takes over", async () => {
+  const { session, watch, guild } = attach();
+  guild.channels.cache.get("voice-1")!.members.clear();
+  watch.emptySince = Date.now();
+  await expect(session.makeWay(() => {})).resolves.toBe(true);
+  expect(events).toContain("left voice");
+  // Or it would still be in the way.
+  expect(getActiveSession(GUILD)).toBeNull();
+});

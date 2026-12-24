@@ -899,3 +899,109 @@ describe("/start while another campaign is being recorded", () => {
     },
   );
 });
+
+const lastReply = (interaction: ReturnType<typeof fakeInteraction>) => {
+  const reply = interaction.editReply.mock.lastCall![0];
+  return (reply as { content?: string }).content ?? reply;
+};
+
+describe("/start while Libby waits for a session's people", () => {
+  const ALREADY =
+    "A recording has already started in this server. To record something else, use `/stop` first.";
+  const waiting = {
+    sessionId: "s1",
+    campaignId: "campaign-1",
+    voiceChannelId: () => "voice-1",
+    isWaiting: vi.fn(() => true),
+    carryOn: vi.fn(async () => ({ outcome: "unseen" })),
+    makeWay: vi.fn(async (_check: () => void) => true),
+    control: { record: vi.fn(), refresh: vi.fn(async () => {}) },
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    waiting.isWaiting.mockReturnValue(true);
+    waiting.makeWay.mockResolvedValue(true);
+    waiting.control.refresh.mockResolvedValue(undefined);
+    waiting.control.record.mockReturnValue({
+      campaignName: "Tale",
+      control: "members",
+      dmId: null,
+      memberIds: new Set(["user-1"]),
+      adminIds: new Set(),
+    });
+    setActiveSession("guild-1", waiting as never);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    failedStart.noteFailedStart.mockReset();
+    setActiveSession("guild-1", null);
+  });
+
+  const run = (interaction: ReturnType<typeof fakeInteraction>) =>
+    start.handler(interaction as unknown as StartInteraction);
+
+  it("goes on without the database only for someone the last list allows", async () => {
+    vi.useFakeTimers();
+    const away = Object.assign(new Error("connect"), { code: "ECONNREFUSED" });
+    waiting.control.refresh.mockRejectedValue(away);
+    db.getCampaignsForGuild.mockRejectedValue(away);
+    const allowed = fakeInteraction();
+    await run(allowed);
+    expect(waiting.carryOn).toHaveBeenCalledOnce();
+
+    waiting.carryOn.mockClear();
+    const stranger = fakeInteraction();
+    stranger.user.id = "stranger";
+    stranger.guild.voiceStates.cache.set("stranger", { channelId: "voice-1" });
+    const refused = run(stranger);
+    await vi.advanceTimersByTimeAsync(START_WAIT_MS);
+    await refused;
+    expect(waiting.carryOn).not.toHaveBeenCalled();
+    expect(stranger.followUp).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: ENDED_REPLIES.away }),
+    );
+  });
+
+  it("looks again whether she still waits once it is known who may", async () => {
+    waiting.control.refresh.mockImplementation(
+      async () => void waiting.isWaiting.mockReturnValue(false),
+    );
+    const interaction = fakeInteraction();
+    await run(interaction);
+    expect(waiting.carryOn).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toBe(ALREADY);
+  });
+
+  it("never ends a session of the same campaign for a new one", async () => {
+    // Another /start began it, and everyone left again, before this one's turn.
+    setActiveSession("guild-1", null);
+    failedStart.noteFailedStart.mockImplementation(() =>
+      setActiveSession("guild-1", waiting as never),
+    );
+    const interaction = fakeInteraction();
+    await run(interaction);
+    expect(waiting.makeWay).not.toHaveBeenCalled();
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toBe(ALREADY);
+  });
+
+  it("doesn't end the waiting session when the new one was stopped just before", async () => {
+    db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-2", name: "Storm" }]);
+    const ended = vi.fn();
+    waiting.makeWay.mockImplementation(async (check) => {
+      endStarts("guild-1", "stopped");
+      check();
+      ended();
+      return true;
+    });
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => "campaign-2";
+    await run(interaction);
+    expect(waiting.makeWay).toHaveBeenCalledOnce();
+    // The handler answers before the step that asked is over.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ended).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toBe(ENDED_REPLIES.stopped);
+  });
+});
