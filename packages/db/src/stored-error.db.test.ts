@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { db } from "./client.ts";
 import { getFailedRegeneration, getLatestRunError, getLatestRunErrors } from "./queries.ts";
-import { listSessionProblems } from "./session-problems.ts";
+import { listSessionProblems, listStuckWorldUpdates } from "./session-problems.ts";
+import { listFailedWorldUpdates } from "./world-store.ts";
 import { campaign, session } from "./testing/world-fixtures.ts";
 import { JOB_QUEUES, startJobQueue } from "./jobs.ts";
 import {
@@ -101,4 +102,33 @@ it("shows a run that failed earlier without the parameters its error still has",
   expect(await listSessionProblems()).toEqual([
     expect.objectContaining({ sessionId, error: shown }),
   ]);
+});
+
+it("shows a world update that failed or is stuck without them too", async () => {
+  const campaignId = await campaign();
+  const sessionId = await session(campaignId, 1);
+  const stored = `Failed query: insert $1\nparams: ${SECRET}`;
+  const row = (status: string) => sql`insert into world_updates
+    (session_id, campaign_id, status, error, attempts, updated_at)
+    values (${sessionId}, ${campaignId}, ${status}, ${stored}, 1, now() - interval '3 days')
+    on conflict (session_id) do update set status = excluded.status`;
+  await db.execute(row("failed"));
+  expect(await listFailedWorldUpdates()).toEqual([
+    expect.objectContaining({ sessionId, error: "Failed query: insert $1" }),
+  ]);
+  await db.execute(sql`update sessions set status = 'done' where id = ${sessionId}`);
+  await db.execute(row("pending"));
+  expect(await listStuckWorldUpdates()).toEqual([
+    expect.objectContaining({ sessionId, error: "Failed query: insert $1" }),
+  ]);
+});
+
+it("logs what pg-boss reports without its other fields", async () => {
+  const boss = await startJobQueue();
+  const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+  boss.emit("error", { message: "no", code: "22P05", severity: "ERROR", where: SECRET } as never);
+  const [[line, error]] = printed.mock.calls as [[string, Error]];
+  printed.mockRestore();
+  expect([line, error.message]).toEqual(["[pg-boss]", "no"]);
+  expect(JSON.stringify({ ...error })).not.toContain(SECRET);
 });

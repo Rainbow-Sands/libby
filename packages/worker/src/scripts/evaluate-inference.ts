@@ -27,12 +27,19 @@ import {
   titlePrompt,
   type SessionMaterial,
 } from "../record-pipeline.ts";
-import { resolveAiModel, type ResolvedAiModel } from "@rainbot/db";
+import {
+  keepLogPrivate,
+  resolveAiModel,
+  storedErrorMessage,
+  type ResolvedAiModel,
+} from "@rainbot/db";
 import {
   completeObject,
   completeText,
   type SummarizationCompletion,
 } from "../summarization-inference.ts";
+
+keepLogPrivate();
 
 const args = process.argv.slice(2);
 const campaignFlag = args.indexOf("--campaign");
@@ -140,7 +147,7 @@ try {
       `${base}.world.json`,
   );
 } catch (err) {
-  console.error(`\nFailed: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`\nFailed: ${storedErrorMessage(err)}`);
   process.exit(1);
 }
 

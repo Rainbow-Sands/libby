@@ -48,3 +48,57 @@ it.each([
   expect(log).toContain(`Uncaught error, exiting: ${SAID}`);
   expect(log).not.toContain("SECRET");
 });
+
+// None of these is known to happen, but a line in a catch must never throw.
+const ODD = `
+  const own = (fields, error = new Error("odd")) => Object.defineProperties(error, fields);
+  const fails = { get() { throw new Error("SECRET getter"); } };
+  const itself = new Error("its own cause"); itself.cause = itself;
+  const [a, b] = [new Error("a"), new Error("b")]; a.cause = b; b.cause = a;
+  const holdsItself = new AggregateError([], "holds itself"); holdsItself.errors.push(holdsItself);
+  let long = new Error("the first"); for (let i = 0; i < 12_000; i++) long = new Error("n" + i, { cause: long });
+  const odd = {
+    itself, a, holdsItself, long,
+    noErrors: own({ errors: { value: undefined } }, new AggregateError([], "none")),
+    message: own({ message: fails }), cause: own({ cause: fails }), stack: own({ stack: fails }),
+    noStack: own({ stack: { value: null } }), symbol: own({ name: { value: Symbol("name") } }),
+    object: own({ message: { value: { a: "SECRET" } } }),
+    noMessage: own({ message: { value: undefined }, code: { value: "42P01" }, severity: { value: "ERROR" } }),
+    proxy: new Proxy(new Error("SECRET"), { get() { throw new Error("no"); }, getPrototypeOf() { throw new Error("no"); } }),
+  };
+`;
+
+it("prints a line for any error, and goes on", () => {
+  const began = performance.now();
+  const { status, log } = run(`${ODD}
+    for (const [name, error] of Object.entries(odd)) {
+      console.error("line of " + name + ":", error);
+      console.error(error);
+    }
+    console.log("went on");`);
+  expect(log).toMatch(/^went on\n/);
+  expect(status).toBe(0);
+  expect(log.match(/^line of /gm)).toHaveLength(13);
+  expect(log).toContain("line of itself: Error: its own cause\n");
+  expect(log).toContain("line of message: an error that Libby can't print\n");
+  expect(log).not.toContain("SECRET");
+  expect(performance.now() - began).toBeLessThan(5_000);
+});
+
+it.each(["itself", "message", "noStack", "noMessage", "proxy"])(
+  "ends the process as any other error does: %s",
+  (name) => {
+    for (const how of [
+      `setTimeout(() => { throw odd.${name}; });`,
+      `void Promise.reject(odd.${name});`,
+    ]) {
+      const { status, log } = run(`${ODD}
+        process.on("exit", () => console.log("cleaned up"));
+        ${how}
+        setTimeout(() => {}, 5000);`);
+      expect(log).toMatch(/^cleaned up\nUncaught error, exiting: /);
+      expect(log).not.toContain("SECRET");
+      expect(status).toBe(1);
+    }
+  },
+);

@@ -5,6 +5,7 @@ import {
   describeDatabaseError,
   describeKeptError,
   errorForLog,
+  errorFromFields,
   storedErrorMessage,
   withoutParams,
 } from "./stored-error.ts";
@@ -109,4 +110,45 @@ it("logs what a wrapper adds, a code, and each of several errors", () => {
   expect(both).toContain("of: Error: one");
   expect(both).toContain("Database error: disk full (53100)");
   expect(both).not.toContain("a secret");
+});
+
+it("logs which request to Discord or to the storage failed, without a token", () => {
+  const discord = Object.assign(new Error("Missing Access"), {
+    code: 50001,
+    status: 403,
+    method: "POST",
+    url: "https://discord.com/api/v10/channels/123456789012345678/messages?limit=1",
+    requestBody: { json: { content: "a secret" } },
+  });
+  expect(errorForLog(discord)).toMatch(
+    /^Error: Missing Access \{ code: 50001, status: 403, method: POST, path: \/api\/v10\/channels\/123456789012345678\/messages \}\n/,
+  );
+  const token = "aW50ZXJhY3Rpb246MTIzNDU2Nzg5MDEyMzQ1Njc4";
+  const url = `https://discord.com/api/v10/webhooks/123456789012345678/${token}/messages/@original`;
+  expect(errorForLog(Object.assign(new Error("Unknown"), { url }))).toContain(
+    "{ path: /api/v10/webhooks/123456789012345678/…/messages/@original }",
+  );
+  const elsewhere = Object.assign(new Error("no"), { url: "https://ai.example/v1?key=secret" });
+  expect(errorForLog(elsewhere)).not.toContain("ai.example");
+  const storage = Object.assign(new Error("Access Denied"), { $metadata: { httpStatusCode: 403 } });
+  expect(errorForLog(storage)).toMatch(/^Error: Access Denied \{ http: 403 \}\n/);
+});
+
+it("makes an error of what pg-boss hands over, without its other fields", () => {
+  const real = new Error("real");
+  expect(errorFromFields(real)).toBe(real);
+  const given = {
+    message: "unsupported Unicode escape sequence",
+    stack: "error: unsupported Unicode escape sequence\n    at one (file.ts:1:1)",
+    code: "22P05",
+    severity: "ERROR",
+    detail: "a secret",
+    where: "JSON data, line 1: a secret",
+    queue: "transcribe",
+  };
+  const logged = errorForLog(errorFromFields(given));
+  expect(logged).toContain("Database error: unsupported Unicode escape sequence (22P05)");
+  expect(logged).toContain("at one (file.ts:1:1)");
+  expect(logged).not.toContain("a secret");
+  expect(errorForLog(errorFromFields(undefined))).toContain("pg-boss gave no reason");
 });

@@ -13,7 +13,15 @@
 // In the deployed worker container (working directory /app):
 //   docker compose exec worker node packages/worker/src/scripts/backfill-recaps.ts --all
 
-import { enqueueCampaignBackfill, listCampaigns, stopJobQueue } from "@rainbot/db";
+import {
+  enqueueCampaignBackfill,
+  keepLogPrivate,
+  listCampaigns,
+  stopJobQueue,
+  storedErrorMessage,
+} from "@rainbot/db";
+
+keepLogPrivate();
 
 const args = process.argv.slice(2);
 if (args.length === 0) {
@@ -44,7 +52,7 @@ try {
     );
   }
 } catch (err) {
-  console.error(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`Failed: ${storedErrorMessage(err)}`);
   process.exitCode = 1;
 } finally {
   await stopJobQueue();

@@ -5,6 +5,7 @@ import { AI_JOB_EXPIRY_SECONDS } from "./ai-timeouts.ts";
 import { CONNECTION_LIFE_SECONDS, connectionSettings, getQueryLimits } from "./client.ts";
 import { READ_ONLY_QUERY, readOnlyError } from "./connection-errors.ts";
 import { pgConnectionString } from "./connection.ts";
+import { errorFromFields } from "./stored-error.ts";
 
 export const JOB_QUEUES = {
   transcribeSegment: "transcribe-segment",
@@ -314,7 +315,7 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
     useListenNotify: workerMode,
     max: workerMode ? 10 : 2,
   });
-  boss.on("error", (error) => console.error("[pg-boss]", error));
+  boss.on("error", (error) => console.error("[pg-boss]", errorFromFields(error)));
   boss.on("warning", (warning) => console.warn("[pg-boss]", warning));
 
   starting = (async () => {
