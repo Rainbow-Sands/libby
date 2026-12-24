@@ -54,7 +54,9 @@ channel. Only state changes the table should see are public: recording
 started/stopped, player added, recapper skipped. A deferred reply can't change
 visibility, so `/start` and `/stop` defer ephemerally and post success with
 `announce()` (a public follow-up that replaces the private reply). Of several /stops
-for one recording, only the first does that (`announceOnce`).
+for one recording, the first does that and the others are answered privately with a
+link to it (`announceOnce`), in words nobody has to edit later. If Discord refuses the
+first, the next one posts. What was announced is kept by session, never by server.
 
 Campaign selection uses the shared `commands/autocomplete.ts` helper; DM-only
 management commands use `commands/guard.ts` (`requireDmOfCampaign`), which

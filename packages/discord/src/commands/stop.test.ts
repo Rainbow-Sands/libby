@@ -27,7 +27,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 }));
 
 const { checkRecordingControl } = await import("./recording-control.ts");
-const { CHECKING_REPLY, stop, unknownRecordingReply } = await import("./stop.ts");
+const { announced, CHECKING_REPLY, stop, unknownRecordingReply } = await import("./stop.ts");
 const {
   beginRecovery,
   endRecovery,
@@ -54,6 +54,16 @@ function fakeInteraction(guildId: string | null = "guild-1") {
     client: { channels: { fetch: vi.fn(async () => channel) } },
   };
 }
+
+// What they posted for everyone.
+const publicly = (...all: ReturnType<typeof fakeInteraction>[]) =>
+  all.flatMap(({ followUp }) => followUp.mock.calls as unknown[][]);
+
+// A shutdown that goes on after Libby left voice.
+const shutdownOf = (work: () => Promise<StopOutcome>) =>
+  Object.assign(async () => ({ outcome: await work(), sessionId: "1766088000000" }), {
+    sessionId: "1766088000000",
+  });
 
 function recoveringBot(): Client {
   const guilds = { cache: new Map([["guild-1", { id: "guild-1" }]]) };
@@ -100,11 +110,17 @@ const CONTROL = {
   stop: () => {},
 };
 const SAVING = "Recording stopped. The session lasted 3h 02m. Libby is saving the audio.";
+const STOPPED = "Recording stopped. The session lasted 3h 02m.";
+const PAGE = "https://libby.example/campaigns/campaign-1/sessions/1766088000000";
+const FOLLOW = `${STOPPED} You can follow it here: <${PAGE}>`;
+const LINKED = `${STOPPED} Libby posts what happens next here: https://discord.com/channels/guild-1/text-1/public-1`;
+const RECAP_COMES = `${STOPPED} The recap will be posted here when it's ready.`;
 const UNFINISHED =
   "Libby stopped recording but couldn't save the session yet. She'll keep trying, or you can run `/stop` again to retry now.";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  announced.clear();
   recording.getUnfinishedShutdown.mockReturnValue(null);
   db.getCampaignMeta.mockResolvedValue({
     guildId: "guild-1",
@@ -118,6 +134,7 @@ beforeEach(() => {
     waits: false,
     transcribed: false,
   });
+  vi.stubEnv("WEB_URL", "https://libby.example/");
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-18T23:02:30Z"));
 });
@@ -156,43 +173,186 @@ describe("/stop", () => {
     expect(interaction.followUp).not.toHaveBeenCalled();
     expect(interaction.deleteReply).not.toHaveBeenCalled();
     expect(interaction.editReply.mock.calls).toEqual([
-      [SAVING],
+      [FOLLOW],
       [
         "Recording stopped. The session lasted 3h 02m. The recap will be posted here when it's ready.",
       ],
     ]);
   });
 
-  it("tells everyone only once when several ask at the same time", async () => {
-    const end = Promise.withResolvers<StopOutcome>();
-    activeSession(() => end.promise);
-    const interactions = [fakeInteraction(), fakeInteraction(), fakeInteraction()];
-    const handled = interactions.map((one) => stop.handler(one as unknown as StopInteraction));
-    const [first, ...others] = interactions;
-    await vi.waitFor(() => {
-      expect(first!.deleteReply).toHaveBeenCalledOnce();
-      for (const other of others) expect(other.editReply).toHaveBeenCalledWith(SAVING);
-    });
-    end.resolve("recap");
-    await Promise.all(handled);
-    const done =
-      "Recording stopped. The session lasted 3h 02m. The recap will be posted here when it's ready.";
-    expect(first!.followUp).toHaveBeenCalledExactlyOnceWith({ content: SAVING });
-    expect(first!.editReply).toHaveBeenLastCalledWith({ message: "public-1", content: done });
-    for (const other of others) {
-      expect(other.followUp).not.toHaveBeenCalled();
-      expect(other.deleteReply).not.toHaveBeenCalled();
-      expect(other.editReply.mock.calls).toEqual([[SAVING], [done]]);
-    }
-  });
+  describe("used by several people", () => {
+    const run = (one: ReturnType<typeof fakeInteraction>) =>
+      stop.handler(one as unknown as StopInteraction);
 
-  it("lets the next /stop tell everyone when Discord refuses the first one's message", async () => {
-    activeSession(async () => "recap");
-    const [first, second] = [fakeInteraction(), fakeInteraction()];
-    first.followUp.mockRejectedValue(new Error("Unknown Webhook"));
-    await stop.handler(first as unknown as StopInteraction);
-    await stop.handler(second as unknown as StopInteraction);
-    expect(second.followUp).toHaveBeenCalledExactlyOnceWith({ content: SAVING });
+    it("tells everyone once, and the others where that is", async () => {
+      const end = Promise.withResolvers<StopOutcome>();
+      activeSession(() => end.promise);
+      const [first, ...others] = [fakeInteraction(), fakeInteraction(), fakeInteraction()];
+      const post = Promise.withResolvers<{ id: string }>();
+      first!.followUp.mockReturnValue(post.promise);
+      const handled = [first!, ...others].map(run);
+      await vi.waitFor(() => {
+        for (const other of others) expect(other.editReply.mock.calls).toEqual([[FOLLOW]]);
+      });
+      post.resolve({ id: "public-1" });
+      await vi.waitFor(() => {
+        for (const other of others) expect(other.editReply).toHaveBeenLastCalledWith(LINKED);
+      });
+      end.resolve("recap");
+      await Promise.all(handled);
+      expect(publicly(first!, ...others)).toEqual([[{ content: SAVING }]]);
+      expect(first!.editReply).toHaveBeenLastCalledWith({
+        message: "public-1",
+        content: RECAP_COMES,
+      });
+      // Nothing that would have to be edited later.
+      for (const other of others) {
+        expect(other.editReply.mock.calls).toEqual([[FOLLOW], [LINKED]]);
+        expect(other.deleteReply).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each([
+      ["at once", 0, false],
+      ["after 2 seconds", 2_000, false],
+      ["and takes no edits either", 0, true],
+    ])("lets the next one tell everyone when Discord refuses the first %s", async (_, ms, dead) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const end = Promise.withResolvers<StopOutcome>();
+      activeSession(() => end.promise);
+      const [first, second, third] = [fakeInteraction(), fakeInteraction(), fakeInteraction()];
+      const refuse = async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        throw new Error("Unknown Webhook");
+      };
+      first.followUp.mockImplementation(refuse);
+      if (dead) first.editReply.mockRejectedValue(new Error("Unknown Webhook"));
+      const handled = [first, second, third].map(run);
+      await vi.advanceTimersByTimeAsync(ms);
+      end.resolve("recap");
+      await Promise.all(handled);
+      expect(publicly(second, third)).toEqual([[{ content: SAVING }]]);
+      expect(second.editReply).toHaveBeenLastCalledWith({
+        message: "public-1",
+        content: RECAP_COMES,
+      });
+      expect(third.editReply).toHaveBeenLastCalledWith(LINKED);
+    });
+
+    it("lets each of them try when one takes no edits and Discord refuses the others", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      activeSession(async () => {
+        throw new Error("boom");
+      });
+      const all = [fakeInteraction(), fakeInteraction(), fakeInteraction()];
+      for (const one of all) one.followUp.mockRejectedValue(new Error("Missing Access"));
+      all[1]!.editReply.mockRejectedValue(new Error("Unknown Webhook"));
+      await Promise.all(all.map(run));
+      expect(publicly(all[0]!)).toContainEqual([{ content: SAVING }]);
+      expect(publicly(all[2]!)).toContainEqual([{ content: SAVING }]);
+      // Not that she couldn't save it, which won't stay true.
+      expect(all[0]!.editReply).toHaveBeenLastCalledWith(FOLLOW);
+      expect(all[2]!.editReply).toHaveBeenLastCalledWith(FOLLOW);
+    });
+
+    it("gives no link when it knows none", async () => {
+      vi.stubEnv("WEB_URL", "");
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      activeSession(() => new Promise(() => {}));
+      const interaction = fakeInteraction();
+      interaction.followUp.mockRejectedValue(new Error("Missing Access"));
+      void run(interaction);
+      await vi.waitFor(() => expect(interaction.followUp).toHaveBeenCalled());
+      expect(interaction.editReply.mock.calls).toEqual([[STOPPED]]);
+    });
+
+    describe("one of them just after Libby left voice", () => {
+      async function lateStop(
+        first: ReturnType<typeof fakeInteraction>,
+        work: () => Promise<StopOutcome>,
+      ) {
+        const late = fakeInteraction();
+        activeSession(work);
+        const handled = run(first);
+        await vi.advanceTimersByTimeAsync(15);
+        recording.getActiveSession.mockReturnValue(null);
+        recording.getUnfinishedShutdown.mockReturnValue(shutdownOf(work));
+        const handledLate = run(late);
+        await vi.advanceTimersByTimeAsync(15);
+        return { late, done: Promise.all([handled, handledLate]) };
+      }
+
+      it("is told where everyone is", async () => {
+        const end = Promise.withResolvers<StopOutcome>();
+        const first = fakeInteraction();
+        const { late, done } = await lateStop(first, () => end.promise);
+        expect(late.editReply.mock.calls).toEqual([[LINKED]]);
+        end.resolve("recap");
+        await done;
+        expect(late.editReply.mock.calls).toEqual([[LINKED]]);
+        expect(publicly(first, late)).toEqual([[{ content: SAVING }]]);
+      });
+
+      it("is told as well when it can't be saved yet", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const end = Promise.withResolvers<StopOutcome>();
+        const { late, done } = await lateStop(fakeInteraction(), () => end.promise);
+        end.reject(new Error("boom"));
+        await done;
+        expect(late.editReply.mock.calls).toEqual([[LINKED]]);
+        expect(publicly(late)).toEqual([[{ content: UNFINISHED, flags: MessageFlags.Ephemeral }]]);
+      });
+
+      it("tells everyone when Discord refused the first one's message", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const end = Promise.withResolvers<StopOutcome>();
+        const first = fakeInteraction();
+        first.followUp.mockRejectedValue(new Error("Unknown Webhook"));
+        const { late, done } = await lateStop(first, () => end.promise);
+        end.resolve("recap");
+        await done;
+        expect(publicly(late)).toEqual([
+          [
+            {
+              content:
+                "Libby has saved the previous recording. The recap will be posted here when it's ready.",
+            },
+          ],
+        ]);
+      });
+
+      it("tells everyone anew when that message is gone", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const first = fakeInteraction();
+        first.editReply.mockImplementation((async (reply: unknown) => {
+          if (typeof reply === "object") throw new Error("Unknown Message");
+        }) as never);
+        channel.messages.edit.mockRejectedValueOnce(new Error("Unknown Message"));
+        activeSession(async () => {
+          throw new Error("boom");
+        });
+        await run(first);
+        recording.getActiveSession.mockReturnValue(null);
+        recording.getUnfinishedShutdown.mockReturnValue(shutdownOf(async () => "recap"));
+        const late = fakeInteraction();
+        await run(late);
+        expect(publicly(late)).toHaveLength(1);
+      });
+
+      it("isn't answered by the message about another session", async () => {
+        activeSession(() => new Promise(() => {}));
+        void run(fakeInteraction());
+        await vi.advanceTimersByTimeAsync(15);
+        recording.getActiveSession.mockReturnValue({
+          ...recording.getActiveSession(),
+          sessionId: "1766099000000",
+        });
+        const next = fakeInteraction();
+        void run(next);
+        await vi.advanceTimersByTimeAsync(15);
+        expect(publicly(next)).toEqual([[{ content: SAVING }]]);
+      });
+    });
   });
 
   it("says at once that recording stopped, and edits in the rest once it is known", async () => {

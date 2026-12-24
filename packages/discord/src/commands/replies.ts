@@ -92,6 +92,10 @@ function messageId(message: unknown): string | null {
   return typeof message.id === "string" ? message.id : null;
 }
 
+export function sessionPageUrl(webUrl: string, campaignId: string, sessionId: string): string {
+  return `${webUrl.replace(/\/$/, "")}/campaigns/${encodeURIComponent(campaignId)}/sessions/${encodeURIComponent(sessionId)}`;
+}
+
 // "3h 02m", "42m" or "35s".
 export function formatDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
