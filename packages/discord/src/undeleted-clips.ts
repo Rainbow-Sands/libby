@@ -26,6 +26,8 @@ export async function noteUndeletedClips(root: string): Promise<void> {
     for (const session of sessions.values()) {
       const segmentIds = await listUndeleted(session);
       if (segmentIds === null) continue;
+      // An admin may have deleted them, or the whole folder.
+      if (!segmentIds.length) refusedRemovals.delete(session.sessionDir);
       const refused = refusedRemovals.has(session.sessionDir);
       found.push({ sessionId: session.id, segmentIds, refused });
     }

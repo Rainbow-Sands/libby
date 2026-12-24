@@ -25,6 +25,7 @@ for (const name of ["DISCORD_TOKEN", "WEB_URL", "S3_BUCKET_ARTIFACT", "S3_BUCKET
 vi.stubEnv("S3_REGION", "test");
 vi.stubEnv("SECRETS_KEY", "0".repeat(64));
 const { retryUnsavedClips } = await import("../../discord/src/unsaved-clips.ts");
+const { refusedRemovals } = await import("../../discord/src/clip-files.ts");
 const { nameRecordingsDisk } = await import("../../discord/src/clip-folder.ts");
 
 let root: string;
@@ -51,6 +52,7 @@ beforeEach(async () => {
   await db.insert(users).values({ id: "admin", username: "Ada" }).onConflictDoNothing();
 });
 afterEach(async () => {
+  refusedRemovals.clear();
   await chmod(folder, 0o755).catch(() => undefined);
   await rm(root, { recursive: true, force: true });
 });
@@ -100,6 +102,7 @@ it("goes when an admin deletes the files, one by one, or the whole folder", asyn
   await rm(sessionDir, { recursive: true });
   await pass();
   expect(await entry()).toBeUndefined();
+  expect(refusedRemovals.size).toBe(0);
 });
 
 it("stays while the disk is missing, or can't be read", async () => {
