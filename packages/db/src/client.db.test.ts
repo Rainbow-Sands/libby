@@ -2,8 +2,15 @@ import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { closeDb, db, limitQueries, TimeLimitedDb, type DatabaseTransaction } from "./client.ts";
-import { isDatabaseUnreachable } from "./connection-errors.ts";
+import {
+  closeDb,
+  db,
+  limitIdleTransactions,
+  limitQueries,
+  TimeLimitedDb,
+  type DatabaseTransaction,
+} from "./client.ts";
+import { isDatabaseUnreachable, isQueryCanceled } from "./connection-errors.ts";
 import { enqueueJob, JOB_QUEUES, startJobQueue, stopJobQueue } from "./jobs.ts";
 import { createRecordingSession, hasOpenRecordingForGuild } from "./recording.ts";
 import { sessions } from "./schema.ts";
@@ -216,6 +223,7 @@ describe("limitQueries", () => {
         expect(error).toMatchObject({ cause: { code: "QUERY_TIMEOUT" } });
         // Postgres answered, so this is no outage.
         expect(isDatabaseUnreachable(error)).toBe(false);
+        expect(isQueryCanceled(error)).toBe(true);
         // It let go of the lock it had.
         const [free] = await db.execute<{ free: boolean }>(
           sql`select pg_try_advisory_xact_lock(43) as free`,
@@ -330,36 +338,67 @@ describe("limitQueries", () => {
     });
   }, 15_000);
 
-  it("has Postgres end a silent transaction after a minute, on every connection", async () => {
-    await stopJobQueue();
-    await closeDb();
-    const proxy = await flakyProxy();
-    process.env.DATABASE_URL = proxy.url;
-    const others = new TimeLimitedDb({ timeoutMs: 5_000, connections: 1 });
-    const setting = "idle_in_transaction_session_timeout\u000060000\u0000";
-    // The connections opened by this work all ask for it.
-    const asks = async (work: () => Promise<unknown>) => {
-      const before = proxy.greetings.length;
-      await work();
-      const opened = proxy.greetings.slice(before);
-      expect(opened.length).toBeGreaterThan(0);
-      for (const greeting of opened) expect(greeting).toContain(setting);
-    };
-    try {
-      limitQueries();
-      await asks(startJobQueue);
-      await asks(one);
-      await asks(() => others.run((own) => own.execute(sql`select 1`)));
-    } finally {
-      await others.close();
+  it.each([
+    ["limitQueries", limitQueries],
+    ["limitIdleTransactions", limitIdleTransactions],
+  ])(
+    "has Postgres end a silent transaction after a minute, on every connection (%s)",
+    async (_name, limit) => {
       await stopJobQueue();
       await closeDb();
-      proxy.close();
-    }
-  }, 15_000);
+      const proxy = await flakyProxy();
+      process.env.DATABASE_URL = proxy.url;
+      const others = new TimeLimitedDb({ timeoutMs: 5_000, connections: 1 });
+      const setting = "idle_in_transaction_session_timeout\u000060000\u0000";
+      // The connections opened by this work all ask for it.
+      const asks = async (work: () => Promise<unknown>) => {
+        const before = proxy.greetings.length;
+        await work();
+        const opened = proxy.greetings.slice(before);
+        expect(opened.length).toBeGreaterThan(0);
+        for (const greeting of opened) expect(greeting).toContain(setting);
+      };
+      try {
+        limit();
+        await asks(startJobQueue);
+        await asks(one);
+        await asks(() => others.run((own) => own.execute(sql`select 1`)));
+      } finally {
+        await others.close();
+        await stopJobQueue();
+        await closeDb();
+        proxy.close();
+      }
+    },
+    15_000,
+  );
 
   it("refuses to be called once queries run, when it would limit nothing", async () => {
     await one();
     expect(() => limitQueries()).toThrow("before the first query");
+    expect(() => limitIdleTransactions()).toThrow("before the first query");
   });
+});
+
+describe("limitIdleTransactions", () => {
+  it("ends a transaction that says nothing, and leaves a slow query alone", async () => {
+    await closeDb();
+    limitIdleTransactions(1);
+    try {
+      const slow = db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_sleep(2.5)`);
+        return "done";
+      });
+      const silent = db.transaction(async (tx) => {
+        await tx.execute(sql`select 1`);
+        await new Promise((resolve) => setTimeout(resolve, 2_500));
+        await tx.execute(sql`select 1`);
+      });
+      await Promise.all([expect(slow).resolves.toBe("done"), unreachable(silent)]);
+      // The dev server calls it each time the module that does is loaded.
+      limitIdleTransactions(1);
+    } finally {
+      await closeDb();
+    }
+  }, 15_000);
 });

@@ -101,7 +101,17 @@ describe("a database that refuses", () => {
     await expect(startJobQueue({ worker: true })).rejects.toSatisfy(isDatabaseRefusing);
     await setReadOnly(false);
     const boss = await startJobQueue({ worker: true });
-    await expect(boss.send(RUNS, { runId: randomUUID() })).resolves.toEqual(expect.any(String));
+    const send = () => boss.send(RUNS, { runId: randomUUID() });
+    await expect(send()).resolves.toEqual(expect.any(String));
+
+    // A failover: the connections are gone, and new ones are read only at first.
+    await setReadOnly(true);
+    await db.execute(sql`select pg_terminate_backend(pid) from pg_stat_activity
+      where datname = current_database() and pid <> pg_backend_pid()`);
+    // Not even by what only reads, or the next save would fail on that connection.
+    await expect.poll(() => boss.getQueues().then(() => null, isDatabaseRefusing)).toBe(true);
+    await setReadOnly(false);
+    await expect(send()).resolves.toEqual(expect.any(String));
     await stopJobQueue({ graceful: false });
   });
 

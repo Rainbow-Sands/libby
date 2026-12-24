@@ -36,6 +36,7 @@ const JOB_QUEUES = vi.hoisted(() => ({
 
 const db = vi.hoisted(() => ({
   putBackLapsedJob: vi.fn(async () => false),
+  recordWorldUpdate: vi.fn(),
   recordWorldUpdateFailure: vi.fn(),
   recordStoppedWork: vi.fn(async () => undefined),
   clearStoppedWork: vi.fn(async () => undefined),
@@ -100,6 +101,7 @@ const tasks = vi.hoisted(() => ({
   summarize: vi.fn(),
   recap: vi.fn(),
   generateTitle: vi.fn(),
+  updateWorld: vi.fn(),
   transcriptionModel: vi.fn(),
   transcribeSegment: vi.fn(),
 }));
@@ -997,6 +999,43 @@ describe("runSessionWorker", () => {
     );
   });
 
+  it("notes it too when a lock is in the way, or the connection breaks", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      await startWorker();
+      db.putBackLapsedJob.mockRejectedValueOnce(gone());
+      db.recordStoppedWork.mockRejectedValueOnce(canceled()).mockRejectedValueOnce(canceled());
+      const job = { id: "dead-5", data: { campaignId: "campaign-1" } };
+      const done = handlers.get(JOB_QUEUES.linkCampaignRecapsDead)!([job]);
+      expect(await runToEnd(done)).toBeNull();
+      expect(db.recordStoppedWork).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts though a lock is in the way, and still stops when asked", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      await startWorker();
+      const controller = new AbortController();
+      db.reconcilePendingJobs
+        .mockReset()
+        .mockRejectedValueOnce(canceled())
+        .mockRejectedValueOnce(gone())
+        .mockImplementationOnce(async () => controller.abort());
+      expect(await runToEnd(runSessionWorker(controller.signal))).toBeNull();
+      expect(db.reconcilePendingJobs).toHaveBeenCalledTimes(3);
+
+      db.stopJobQueue.mockClear();
+      db.reconcilePendingJobs.mockReturnValue(new Promise(() => {}));
+      expect(await runToEnd(runSessionWorker(AbortSignal.timeout(50)))).toBeNull();
+      expect(db.stopJobQueue).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("takes it off the page once a job of that work gets somewhere", async () => {
     await startWorker();
     db.nextRecapLinkStep.mockResolvedValue({ kind: "finished" });
@@ -1086,6 +1125,10 @@ describe("runSessionWorker", () => {
   });
 });
 
+const canceled = () => {
+  const cause = Object.assign(new Error("canceling statement"), { code: "57014" });
+  return new Error("Failed query", { cause });
+};
 const gone = () => {
   const cause = Object.assign(new Error("write CONNECTION_CLOSED"), {
     code: "CONNECTION_CLOSED",
@@ -1165,6 +1208,25 @@ describe("a database that goes away", () => {
     expect(await runToEnd(transcribeOne("job-1", job))).toBeNull();
     expect(tasks.transcribeSegment).toHaveBeenCalledOnce();
     expect(db.completeSegmentTranscription).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies a world update once it is back, or once a lock is gone", async () => {
+    db.nextWorldStep.mockResolvedValue({
+      kind: "next",
+      sessionId: "session-1",
+      ledgerArtifact: artifactRef("session_ledger"),
+      recapSections: null,
+      speakers: [],
+    });
+    tasks.updateWorld.mockResolvedValue({ update: { pages: [] }, cast: [] });
+    db.recordWorldUpdate
+      .mockRejectedValueOnce(gone())
+      .mockRejectedValueOnce(canceled())
+      .mockResolvedValue("recorded");
+    expect(await runToEnd(updateCampaignWorldStep({ campaignId: "campaign-1" }))).toBeNull();
+    expect(tasks.updateWorld).toHaveBeenCalledOnce();
+    expect(db.recordWorldUpdate).toHaveBeenCalledTimes(3);
+    expect(db.recordWorldUpdateFailure).not.toHaveBeenCalled();
   });
 
   // Each handler passes the error on as it is, and runJob takes the job back.

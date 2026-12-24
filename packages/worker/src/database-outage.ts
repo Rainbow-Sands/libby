@@ -2,6 +2,7 @@ import {
   isDatabaseRefusing,
   isDatabaseUnreachable,
   isFromDatabase,
+  isQueryCanceled,
   pingDatabase,
   releaseActiveJobs,
   renewJobClaims,
@@ -25,8 +26,12 @@ import { formatDuration } from "./outage.ts";
 
 const WATCH_MS = 5_000;
 const RETRY_MS = 1_000;
-// How often in a row the same work may lose its connection while the database
-// answers otherwise. After that the work itself is what breaks it, such as a
+// pg-boss renews a claim every 30 of its 60 seconds, and waits up to 30 for a
+// connection that went silent. The watch has a connection of its own and gives
+// up on it sooner, so it renews them too.
+const RENEW_MS = 15_000;
+// How often in a row the same work may lose its connection, or be canceled at
+// its time limit, while the database answers otherwise. After that the work itself is what breaks it, such as a
 // statement too big for the server's memory, and it spends attempts like any
 // other failure. A database that refuses everyone doesn't count.
 const MAX_BREAKS = 5;
@@ -38,10 +43,16 @@ let awaySince: number | null = null;
 let lastAway = Number.NEGATIVE_INFINITY;
 let checking: Promise<boolean> | null = null;
 let activeJobs: Pick<ActiveJobs, "list"> | null = null;
+let renewedAt = 0;
 // Errors of work that broke its connection too often.
 const spent = new WeakSet<object>();
 // How often in a row each job was put back while the database answered.
 const breaks = new Map<string, number>();
+
+async function renewClaims(): Promise<void> {
+  await renewJobClaims(activeJobs?.list() ?? []);
+  renewedAt = Date.now();
+}
 
 // Whether the database answers now. When it is back, this worker's claims on
 // its jobs are renewed before anything else is told.
@@ -50,7 +61,7 @@ function checkDatabase(): Promise<boolean> {
     try {
       await pingDatabase();
       if (awaySince !== null) {
-        await renewJobClaims(activeJobs?.list() ?? []);
+        await renewClaims();
         console.log(
           `[worker] the database answers again after ${formatDuration(Date.now() - awaySince)}; ` +
             "the jobs that waited for it go on",
@@ -83,10 +94,18 @@ export async function databaseAnswers(): Promise<void> {
 // is called.
 export function watchDatabase(active: Pick<ActiveJobs, "list">): () => void {
   activeJobs = active;
+  renewedAt = Date.now();
   let timer: NodeJS.Timeout;
   let stopped = false;
   const look = async () => {
     const answers = await checkDatabase();
+    if (answers && Date.now() - renewedAt >= RENEW_MS) {
+      try {
+        await renewClaims();
+      } catch (error) {
+        console.error("[worker] could not renew the claims on the jobs under way:", error);
+      }
+    }
     if (stopped) return;
     timer = setTimeout(() => void look(), answers ? WATCH_MS : RETRY_MS);
     timer.unref();
@@ -109,8 +128,10 @@ export async function isDatabaseAway(error: unknown): Promise<boolean> {
 }
 
 // Does what needs the database, and nothing else, waiting for it as long as it
-// takes. `work` may have been done before its connection broke, so it must be
-// safe to repeat.
+// takes. A query canceled at its time limit (limitQueries) is tried again too:
+// most likely it waited for a lock, which a connection that died holds for a
+// minute at most. `work` may have been done all the same, so it must be safe to
+// repeat.
 export async function onceDatabaseAnswers<T>(work: () => Promise<T>): Promise<T> {
   let broken = 0;
   while (true) {
@@ -118,7 +139,8 @@ export async function onceDatabaseAnswers<T>(work: () => Promise<T>): Promise<T>
       return await work();
     } catch (error) {
       // Whatever server it names, `work` only asks the database.
-      if (!isDatabaseUnreachable(error) || spent.has(error as object)) throw error;
+      if (spent.has(error as object)) throw error;
+      if (!isDatabaseUnreachable(error) && !isQueryCanceled(error)) throw error;
       broken = (await checkDatabase()) && !isDatabaseRefusing(error) ? broken + 1 : 0;
       if (broken > MAX_BREAKS) {
         spent.add(error as object);

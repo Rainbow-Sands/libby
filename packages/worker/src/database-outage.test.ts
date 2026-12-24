@@ -19,6 +19,10 @@ const failedQuery = () => {
   const cause = Object.assign(new Error("write CONNECTION_CLOSED"), { code: "CONNECTION_CLOSED" });
   return new Error("Failed query: select 1", { cause });
 };
+const canceled = () => {
+  const cause = Object.assign(new Error("canceling statement"), { code: "57014" });
+  return new Error("Failed query: update", { cause });
+};
 
 const readOnly = () => {
   const cause = Object.assign(new Error("cannot execute UPDATE in a read-only transaction"), {
@@ -231,6 +235,29 @@ describe("work that a connection still refuses while the database answers", () =
   });
 });
 
+describe("work whose query is canceled at its time limit", () => {
+  it("is done again, as what held the lock lets go of it", async () => {
+    const store = vi
+      .fn(async () => "stored")
+      .mockRejectedValueOnce(canceled())
+      .mockRejectedValueOnce(canceled());
+    const saved = outage.onceDatabaseAnswers(store);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await saved).toBe("stored");
+    expect(store).toHaveBeenCalledTimes(3);
+  });
+
+  it("fails after six tries, and spends its attempt", async () => {
+    const store = vi.fn(() => Promise.reject(canceled()));
+    const running = outage.runJob(jobs, "queue", job, () => outage.onceDatabaseAnswers(store));
+    const failed = expect(running).rejects.toThrow("Failed query");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await failed;
+    expect(store).toHaveBeenCalledTimes(6);
+    expect(db.releaseActiveJobs).not.toHaveBeenCalled();
+  });
+});
+
 describe("jobs fetched together", () => {
   it("go back only once none of them is still running", async () => {
     const batch = new outage.JobBatch(2);
@@ -279,6 +306,25 @@ describe("a job that finished before the others it was fetched with", () => {
 });
 
 describe("the watch", () => {
+  it("renews the claims every 15 seconds, also when pg-boss can't", async () => {
+    const work = Promise.withResolvers<void>();
+    const running = outage.runJob(jobs, "queue", job, () => work.promise);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(db.renewJobClaims).not.toHaveBeenCalled();
+    db.renewJobClaims.mockRejectedValueOnce(canceled());
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(db.renewJobClaims).toHaveBeenCalledExactlyOnceWith([
+      { name: "queue", id: "job-1", retryCount: 11 },
+    ]);
+    // One that failed is tried again at the next look.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(db.renewJobClaims).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(db.renewJobClaims).toHaveBeenCalledTimes(6);
+    work.resolve();
+    await running;
+  });
+
   it("renews the claims of jobs that never noticed the outage", async () => {
     // Waiting for a model the whole time.
     const running = outage.runJob(
@@ -288,9 +334,11 @@ describe("the watch", () => {
       () => new Promise((resolve) => setTimeout(resolve, 2 * HOUR)),
     );
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(db.renewJobClaims).not.toHaveBeenCalled();
     away = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    db.renewJobClaims.mockClear();
     await vi.advanceTimersByTimeAsync(HOUR);
+    expect(db.renewJobClaims).not.toHaveBeenCalled();
     away = false;
     await vi.advanceTimersByTimeAsync(1_500);
     expect(db.renewJobClaims.mock.calls).toEqual([

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { PgBoss, fromDrizzle, type DrizzleTransactionLike, type Queue } from "pg-boss";
 import { AI_JOB_EXPIRY_SECONDS } from "./ai-timeouts.ts";
-import { CONNECTION_LIFE_SECONDS, getQueryLimits } from "./client.ts";
+import { CONNECTION_LIFE_SECONDS, connectionSettings, getQueryLimits } from "./client.ts";
 import { READ_ONLY_QUERY, readOnlyError } from "./connection-errors.ts";
 import { pgConnectionString } from "./connection.ts";
 
@@ -295,7 +295,6 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
     query_timeout: limits.querySeconds * 1000,
     connectionTimeoutMillis: limits.connectSeconds * 1000,
     idleTimeoutMillis: limits.idleSeconds * 1000,
-    idle_in_transaction_session_timeout: limits.idleTransactionSeconds * 1000,
   };
   const poolLife = {
     maxLifetimeSeconds: CONNECTION_LIFE_SECONDS,
@@ -306,6 +305,7 @@ export function startJobQueue(options: StartJobQueueOptions = {}): Promise<PgBos
   boss = new PgBoss({
     ...poolLimits,
     ...poolLife,
+    ...connectionSettings(),
     connectionString: pgConnectionString(connectionString),
     migrate: false,
     schedule: false,
