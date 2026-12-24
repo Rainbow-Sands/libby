@@ -65,6 +65,7 @@ import {
   clipFailuresSql,
   unpublishedTextSql,
   gapWithTextSql,
+  hasPublishedGapSql,
   publishedGapSql,
   type ClipFailures,
 } from "./transcription.ts";
@@ -258,73 +259,16 @@ function epochMs(column: unknown) {
 //   its tracks wait in moved after the mark (trackWaitMovedAtSql);
 // - partial: a gap came in, was saved, or was tried again in vain after the mark.
 //   All of them belong to the run that made the transcript.
-function problemsQuery(options: { openOnly: boolean }) {
+//
+// The details read every clip of each session listed. `brief` leaves them out, for
+// the badge, which needs only what is listed and handled.
+function problemsQuery(options: { openOnly: boolean; brief?: boolean }) {
   const s = sessions;
   const r = processingRuns;
   const seg = sessionSegments;
   const a = sessionArtifacts;
-  return sql`
-    with problems as materialized (
-      select 'failed' as kind, ${s.id} as session_id, latest.id as run_id,
-        coalesce(latest.finished_at, latest.updated_at) as at,
-        latest.failed_step as step
-      from ${s}
-      cross join lateral (
-        select ${r.id} as id, ${r.finishedAt} as finished_at, ${r.updatedAt} as updated_at,
-          ${r.failedStep} as failed_step
-        from ${r} where ${r.sessionId} = ${s.id}
-        order by ${r.createdAt} desc limit 1
-      ) latest
-      where ${s.status} = 'failed'
-      union all
-      select 'partial', ${s.id}, ${a.generatedByRunId},
-        coalesce((select ${r.finishedAt} from ${r} where ${r.id} = ${a.generatedByRunId}), ${a.createdAt}),
-        null
-      from ${s}
-      join ${a} on ${a.sessionId} = ${s.id} and ${a.kind} = 'transcript' and ${a.isCurrent}
-      where ${s.status} = 'done' and ${a.generatedByRunId} is not null
-        and exists (
-          select 1 from ${seg}
-          where ${seg.sessionId} = ${s.id}
-            and ${publishedGapSql()}
-        )
-      union all
-      select 'stuck', ${s.id}, ${r.id}, activity.at, ${r.status}
-      from ${s}
-      join ${r} on ${r.id} = ${s.activeRunId}
-      cross join lateral (
-        select ${runActivitySql()} as at
-      ) activity
-      -- The join already needs an active run; saying so lets Postgres start
-      -- from the few sessions that have one (sessions_active_run_idx) rather
-      -- than read every session.
-      where ${s.activeRunId} is not null
-        and ${quietActiveRunSql(sql`activity.at`)}
-        and not ${runJobAliveSql()}
-      union all
-      select 'stuck', ${s.id}, ${s.activeRunId}, ${recordingActivitySql()}, ${s.status}
-      from ${s}
-      where ${s.status} = 'recording' and ${s.activeRunId} is not null
-        and ${stalledRecordingSql()}
-      union all
-      select 'stuck', ${s.id}, ${s.activeRunId}, ${s.startedAt}, ${s.status}
-      from ${s}
-      where ${s.status} = 'closing' and ${s.activeRunId} is not null
-        and ${s.startedAt} < now() - make_interval(secs => ${STUCK_RECORDING_MS / 1000})
-      union all
-      select 'names', ${s.id}, latest.id, latest.at, latest.failed_step
-      from ${s}
-      cross join lateral (
-        select ${r.id} as id, coalesce(${r.finishedAt}, ${r.updatedAt}) as at,
-          ${r.failedStep} as failed_step
-        from ${r} where ${r.sessionId} = ${s.id}
-        order by ${r.createdAt} desc limit 1
-      ) latest
-      where ${s.source} = 'room' and ${s.status} = 'done' and ${s.activeRunId} is null
-        and (${namesBehindSql()} or ${notesLostSql()})
-        and not ${withoutLinesSql()}
-    )
-    select p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
+  const handledMs = sql`${epochMs(handledSessionProblems.handledAt)} as handled_ms`;
+  const details = sql`p.kind, p.run_id, ${r.kind} as run_kind, p.session_id,
       ${s.title} as session_title, ${s.status} as session_status,
       (select count(*)::int from ${s} earlier
         where earlier.campaign_id = ${s.campaignId}
@@ -371,13 +315,9 @@ function problemsQuery(options: { openOnly: boolean }) {
         select 1 from ${sessionSpeakers}
         where ${sessionSpeakers.sessionId} = ${s.id} and not ${sessionSpeakers.ignored}
       ) as world_open,
-      ${epochMs(handledSessionProblems.handledAt)} as handled_ms,
-      ${users.username} as handled_by
-    from problems p
-    join ${s} on ${s.id} = p.session_id
-    join ${campaigns} on ${campaigns.id} = ${s.campaignId}
-    join ${r} on ${r.id} = p.run_id
-    cross join lateral (
+      ${handledMs},
+      ${users.username} as handled_by`;
+  const detailJoins = sql`cross join lateral (
       select count(*)::int as total,
         (count(*) filter (where ${seg.audioStatus} = 'recording'
           and ${seg.transcriptionRunId} = p.run_id))::int as recording,
@@ -430,7 +370,70 @@ function problemsQuery(options: { openOnly: boolean }) {
     cross join lateral (
       select p.kind = 'names' and ${notesLostSql()} and not ${notesHoldLeftOutSql()} as notes_lost,
         p.kind = 'names' and ${s.recap} is null as no_recap
-    ) names
+    ) names`;
+  return sql`
+    with problems as materialized (
+      select 'failed' as kind, ${s.id} as session_id, latest.id as run_id,
+        coalesce(latest.finished_at, latest.updated_at) as at,
+        latest.failed_step as step
+      from ${s}
+      cross join lateral (
+        select ${r.id} as id, ${r.finishedAt} as finished_at, ${r.updatedAt} as updated_at,
+          ${r.failedStep} as failed_step
+        from ${r} where ${r.sessionId} = ${s.id}
+        order by ${r.createdAt} desc limit 1
+      ) latest
+      where ${s.status} = 'failed'
+      union all
+      select 'partial', ${s.id}, ${a.generatedByRunId},
+        coalesce((select ${r.finishedAt} from ${r} where ${r.id} = ${a.generatedByRunId}), ${a.createdAt}),
+        null
+      from ${s}
+      join ${a} on ${a.sessionId} = ${s.id} and ${a.kind} = 'transcript' and ${a.isCurrent}
+      where ${s.status} = 'done' and ${a.generatedByRunId} is not null
+        and ${hasPublishedGapSql()}
+      union all
+      select 'stuck', ${s.id}, ${r.id}, activity.at, ${r.status}
+      from ${s}
+      join ${r} on ${r.id} = ${s.activeRunId}
+      cross join lateral (
+        select ${runActivitySql()} as at
+      ) activity
+      -- The join already needs an active run; saying so lets Postgres start
+      -- from the few sessions that have one (sessions_active_run_idx) rather
+      -- than read every session.
+      where ${s.activeRunId} is not null
+        and ${quietActiveRunSql(sql`activity.at`)}
+        and not ${runJobAliveSql()}
+      union all
+      select 'stuck', ${s.id}, ${s.activeRunId}, ${recordingActivitySql()}, ${s.status}
+      from ${s}
+      where ${s.status} = 'recording' and ${s.activeRunId} is not null
+        and ${stalledRecordingSql()}
+      union all
+      select 'stuck', ${s.id}, ${s.activeRunId}, ${s.startedAt}, ${s.status}
+      from ${s}
+      where ${s.status} = 'closing' and ${s.activeRunId} is not null
+        and ${s.startedAt} < now() - make_interval(secs => ${STUCK_RECORDING_MS / 1000})
+      union all
+      select 'names', ${s.id}, latest.id, latest.at, latest.failed_step
+      from ${s}
+      cross join lateral (
+        select ${r.id} as id, coalesce(${r.finishedAt}, ${r.updatedAt}) as at,
+          ${r.failedStep} as failed_step
+        from ${r} where ${r.sessionId} = ${s.id}
+        order by ${r.createdAt} desc limit 1
+      ) latest
+      where ${s.source} = 'room' and ${s.status} = 'done' and ${s.activeRunId} is null
+        and (${namesBehindSql()} or ${notesLostSql()})
+        and not ${withoutLinesSql()}
+    )
+    select ${options.brief ? sql`p.kind, p.session_id, ${handledMs}` : details}
+    from problems p
+    join ${s} on ${s.id} = p.session_id
+    join ${campaigns} on ${campaigns.id} = ${s.campaignId}
+    join ${r} on ${r.id} = p.run_id
+    ${options.brief ? sql`` : detailJoins}
     left join ${handledSessionProblems}
       on ${handledSessionProblems.runId} = p.run_id and ${handledSessionProblems.kind} = p.kind
         and case p.kind
@@ -554,7 +557,7 @@ export function openSessionProblemsCountQuery(): SQL {
     sql`, `,
   );
   return sql`
-    with all_problems as (${problemsQuery({ openOnly: false })}),
+    with all_problems as (${problemsQuery({ openOnly: false, brief: true })}),
     stuck_world as (${stuckWorldUpdatesQuery()}),
     listed as (
       select session_id from all_problems where kind in ('failed', 'stuck')

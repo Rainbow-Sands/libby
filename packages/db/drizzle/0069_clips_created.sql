@@ -1,0 +1,1 @@
+CREATE INDEX "session_segments_created_idx" ON "session_segments" USING btree ("session_id","created_at");

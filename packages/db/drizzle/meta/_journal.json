@@ -484,6 +484,13 @@
       "when": 1798083911351,
       "tag": "0068_undeleted_clips",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1798088529831,
+      "tag": "0069_clips_created",
+      "breakpoints": true
     }
   ]
 }

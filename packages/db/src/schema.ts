@@ -654,6 +654,8 @@ export const sessionSegments = pgTable(
     index("session_segments_gaps_idx")
       .on(t.sessionId)
       .where(sql`${t.audioStatus} = 'failed' or ${t.transcriptionStatus} = 'failed'`),
+    // Clips that came in after the transcript was made (hasPublishedGapSql).
+    index("session_segments_created_idx").on(t.sessionId, t.createdAt),
     check("session_segments_audio_status_check", oneOf(t.audioStatus, AUDIO_STATUSES)),
     check(
       "session_segments_transcription_status_check",
