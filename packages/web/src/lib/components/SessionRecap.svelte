@@ -9,7 +9,7 @@
   import LinkedText from "./LinkedText.svelte";
   import WorldAvatar from "./WorldAvatar.svelte";
   import { linkMarkdown } from "$lib/linked-markdown";
-  import { speakerHue } from "$lib/speakers";
+  import { speakerColour, speakerSlots } from "$lib/speakers";
   import {
     avatarHref,
     moreOpenQuestsText,
@@ -23,7 +23,14 @@
     recap,
     world = null,
     links = [],
-  }: { recap: SessionRecap; world?: WorldLinks | null; links?: RecapLink[] } = $props();
+    roster = [],
+  }: {
+    recap: SessionRecap;
+    world?: WorldLinks | null;
+    links?: RecapLink[];
+    // The campaign's members in the order they joined, for speakers' colours.
+    roster?: string[];
+  } = $props();
 
   const sections = $derived(recap.sections);
 
@@ -62,6 +69,16 @@
   // before the list was capped).
   const moreOpen = $derived(sections.moreOpenThreads ?? 0);
   const totalWords = $derived(recap.stats.speakers.reduce((sum, s) => sum + s.words, 0));
+
+  const slots = $derived(
+    speakerSlots(
+      roster,
+      recap.stats.speakers.map((speaker) => speaker.userId),
+    ),
+  );
+  function colour(userId: string): string {
+    return speakerColour(slots.get(userId) ?? 0);
+  }
 
   const STATUS_LABELS = {
     new: "New",
@@ -207,13 +224,13 @@
         <div class="bar" role="img" aria-label="Share of words spoken by each person">
           {#each recap.stats.speakers as speaker (speaker.userId)}
             <i
-              style={`width: ${percent(speaker.words)}%; --speaker-hue: ${speakerHue(speaker.userId)}`}
+              style={`width: ${percent(speaker.words)}%; --speaker: ${colour(speaker.userId)}`}
             ></i>
           {/each}
         </div>
         <ul class="legend">
           {#each recap.stats.speakers as speaker (speaker.userId)}
-            <li style={`--speaker-hue: ${speakerHue(speaker.userId)}`}>
+            <li style={`--speaker: ${colour(speaker.userId)}`}>
               <span class="dot" aria-hidden="true"></span>
               <strong>{speaker.name}</strong>
               {#if speaker.characterName}<span class="muted">as {speaker.characterName}</span>{/if}
@@ -475,15 +492,16 @@
   }
   .bar {
     display: flex;
+    gap: 2px;
     height: 6px;
     overflow: hidden;
-    background: var(--edge);
+    background: var(--surface-sunken);
     border-radius: 3px;
   }
   .bar i {
     display: block;
     height: 100%;
-    background: hsl(var(--speaker-hue) 48% 42%);
+    background: var(--speaker);
   }
   .legend {
     grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
@@ -500,7 +518,7 @@
     flex: 0 0 auto;
     width: 0.55rem;
     height: 0.55rem;
-    background: hsl(var(--speaker-hue) 48% 42%);
+    background: var(--speaker);
     border-radius: 50%;
   }
   .share {

@@ -3,6 +3,7 @@
   import { audioKeptNote } from "$lib/audio-kept";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
+  import { speakerColour } from "$lib/speakers";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -37,10 +38,10 @@
     Math.max(1, ...data.speakers.flatMap((speaker) => speaker.turns.map(([, end]) => end))),
   );
 
-  // Speakers are numbered by talk time, so neighbouring numbers get hues far
-  // apart.
-  function hue(position: number): number {
-    return (position * 137 + 20) % 360;
+  // These are voices, not yet people, so colours go by number: the most heard
+  // eight each have their own.
+  function colour(position: number): string {
+    return speakerColour(position - 1);
   }
 
   function talkTime(seconds: number): string {
@@ -128,7 +129,7 @@
       {#each data.speakers as speaker (speaker.label)}
         {#each speaker.turns as [start, end], index (index)}
           <i
-            style={`left: ${(start / duration) * 100}%; width: max(2px, ${((end - start) / duration) * 100}%); --speaker-hue: ${hue(speaker.position)}`}
+            style={`left: ${(start / duration) * 100}%; width: max(2px, ${((end - start) / duration) * 100}%); --speaker: ${colour(speaker.position)}`}
           ></i>
         {/each}
       {/each}
@@ -142,7 +143,7 @@
       <div class="list">
         {#each data.speakers as speaker (speaker.label)}
           {@const choice = choices[speaker.label]}
-          <div class="who-row" style={`--speaker-hue: ${hue(speaker.position)}`}>
+          <div class="who-row" style={`--speaker: ${colour(speaker.position)}`}>
             <span class="dot" aria-hidden="true"></span>
             <span class="meta">
               <b>Speaker {speaker.position}</b>
@@ -239,7 +240,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    background: hsl(var(--speaker-hue) 48% 46%);
+    background: var(--speaker);
   }
   .list {
     border: 1px solid var(--edge);
@@ -263,7 +264,7 @@
     width: 0.8rem;
     height: 0.8rem;
     border-radius: 50%;
-    background: hsl(var(--speaker-hue) 48% 46%);
+    background: var(--speaker);
   }
   .meta {
     display: flex;

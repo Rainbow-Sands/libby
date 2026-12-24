@@ -185,6 +185,17 @@ export async function getCampaignRoleHolders(
   return { memberIds: members.map(({ id }) => id), adminIds: admins.map(({ id }) => id) };
 }
 
+// The user ids of a campaign's members in the order they joined, so someone
+// new comes last. Ids settle ties, so the order is always the same.
+export async function listCampaignRoster(campaignId: string): Promise<string[]> {
+  const members = await db
+    .select({ id: campaignMembers.userId })
+    .from(campaignMembers)
+    .where(eq(campaignMembers.campaignId, campaignId))
+    .orderBy(campaignMembers.joinedAt, campaignMembers.userId);
+  return members.map(({ id }) => id);
+}
+
 export interface CampaignMember {
   id: string;
   username: string;

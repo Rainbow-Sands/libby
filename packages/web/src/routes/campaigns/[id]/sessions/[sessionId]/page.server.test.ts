@@ -19,6 +19,7 @@ const db = vi.hoisted(() => ({
   getRoomProgress: vi.fn(),
   getSessionDetail: vi.fn(),
   getSessionRecapLinks: vi.fn(),
+  listCampaignRoster: vi.fn(),
   getSessionWorldChanges: vi.fn(),
   getWorldSummary: vi.fn(),
   countUnsplitTracks: vi.fn(),
@@ -139,6 +140,7 @@ beforeEach(() => {
   );
   db.countSessionWorldChanges.mockResolvedValue(0);
   db.getSessionRecapLinks.mockResolvedValue([]);
+  db.listCampaignRoster.mockResolvedValue([]);
   db.getSessionWorldChanges.mockResolvedValue([]);
   db.getWorldSummary.mockResolvedValue([]);
   db.countUnsplitTracks.mockResolvedValue(0);
