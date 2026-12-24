@@ -19,15 +19,21 @@ export function silenceDetectFilter(noiseDb = SILENCE_NOISE_DB): string {
 const BLOCK_SAMPLES = 1600;
 // A quieter block holds nothing.
 const FAINTEST_DB = -70;
-// A voice of this loudness loses no words at SILENCE_NOISE_DB.
-const LOUD_ENOUGH_DB = -35;
+// A voice is as loud as its loudest 3 seconds (or the louder half, if there is less than 6),
+// so other people heard faintly for hours don't make the track of someone loud who speaks
+// seldom a quiet one.
+const LOUDEST_BLOCKS = 30;
+// A voice this loud loses no words at SILENCE_NOISE_DB.
+const LOUD_ENOUGH_DB = -36;
 // A fainter one is most likely other people's, heard through a headphone.
-const TOO_FAINT_DB = -55;
-// A quiet track is cut this far below its voice's loudness.
-const BELOW_VOICE_DB = 20;
-// How much of a track's loudest sound has a pitch when it is a voice. Typing, breathing and
-// other sounds of a room mostly have less; music, a snore or a cry can have as much.
-const VOICED_SHARE = 0.7;
+const TOO_FAINT_DB = -52;
+// A quiet track is cut this far below that, about 20 dB below the voice's mean loudness.
+const BELOW_VOICE_DB = 25;
+// A track has a clear voice when this much of what is within VOICE_RANGE_DB of its loudest
+// has a pitch. Typing, breathing and other sounds of a room mostly have less, and so does
+// whispering; music, a snore or a cry can have as much.
+const VOICED_SHARE = 0.45;
+const VOICE_RANGE_DB = 15;
 // Less sound than this says nothing about a track.
 const MIN_SOUND_BLOCKS = 3;
 // Sound that stays this even for 3 seconds is hiss, a fan or a hum: speech doesn't.
@@ -92,13 +98,15 @@ function measureBlock(samples: Float32Array): TrackBlock {
 }
 
 // Whether the sound repeats itself 75 to 400 times a second. Sums of four samples (4 kHz)
-// are enough to tell.
+// are enough to tell. A rumble is like itself a moment later too, but only ever less so,
+// while a voice is again more like itself after each period.
 function hasPitch(samples: Float32Array): boolean {
   const low = Array.from(
     { length: samples.length / 4 },
     (_, i) => samples[4 * i]! + samples[4 * i + 1]! + samples[4 * i + 2]! + samples[4 * i + 3]!,
   );
-  for (let lag = 10; lag <= 53; lag++) {
+  let lowest = 1;
+  for (let lag = 1; lag <= 53; lag++) {
     let both = 0;
     let one = 0;
     let other = 0;
@@ -107,7 +115,9 @@ function hasPitch(samples: Float32Array): boolean {
       one += low[i]! ** 2;
       other += low[i - lag]! ** 2;
     }
-    if (both > 0.5 * Math.sqrt(one * other)) return true;
+    const likeness = both / Math.sqrt(one * other);
+    if (lag >= 10 && likeness > 0.5 && likeness > lowest + 0.1) return true;
+    lowest = Math.min(lowest, likeness);
   }
   return false;
 }
@@ -131,41 +141,31 @@ function samplesStart(bytes: Buffer): number | null {
 export function cutLevel(blocks: TrackBlock[]): number {
   const steady = steadyBlocks(blocks.map(({ rms }) => rms));
   const hiss = blocks.filter((_, block) => steady[block]);
-  const floor = Math.max(FAINTEST_DB, median(hiss.map(({ rms }) => rms)) + HISS_RANGE_DB);
+  const hissRms = hiss.map(({ rms }) => rms);
+  const hissPeaks = hiss.map(({ peak }) => peak);
+  const floor = Math.max(FAINTEST_DB, percentile(hissRms, 0.9) + HISS_RANGE_DB);
   const levels = withoutKnocks(blocks.map(({ rms }) => rms));
   const sounds = blocks
     .map(({ voiced }, block) => ({ rms: levels[block]!, voiced }))
-    .filter(({ rms }, block) => !steady[block] && rms > floor);
+    .filter(({ rms }, block) => !steady[block] && rms > floor)
+    .toSorted((a, b) => b.rms - a.rms);
   if (sounds.length < MIN_SOUND_BLOCKS) return SILENCE_NOISE_DB;
 
-  const voice = loudness(sounds.map(({ rms }) => rms));
-  if (voice >= LOUD_ENOUGH_DB || voice < TOO_FAINT_DB) return SILENCE_NOISE_DB;
-  const loudest = sounds.filter(({ rms }) => rms >= voice - 10);
-  const voiced = loudest.filter((sound) => sound.voiced).length;
-  if (voiced < loudest.length * VOICED_SHARE) return SILENCE_NOISE_DB;
+  const loudness = sounds[Math.min(LOUDEST_BLOCKS, Math.ceil(sounds.length / 2)) - 1]!.rms;
+  if (loudness >= LOUD_ENOUGH_DB || loudness < TOO_FAINT_DB) return SILENCE_NOISE_DB;
+  const voice = sounds.filter(({ rms }) => rms >= loudness - VOICE_RANGE_DB);
+  const voiced = voice.filter((sound) => sound.voiced).length;
+  if (voiced < voice.length * VOICED_SHARE) return SILENCE_NOISE_DB;
 
-  const level = Math.max(
-    voice - BELOW_VOICE_DB,
-    median(hiss.map(({ peak }) => peak)) + HISS_MARGIN_DB,
-  );
+  const level = Math.max(loudness - BELOW_VOICE_DB, percentile(hissPeaks, 0.9) + HISS_MARGIN_DB);
   return Math.round(Math.min(SILENCE_NOISE_DB, level) * 10) / 10;
 }
 
-const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-
-// The mean loudness of the louder blocks, as EBU R 128 gates it: someone who speaks
-// seldom isn't measured by the faint sounds between their lines.
-function loudness(levels: number[]): number {
-  const powers = levels.map((level) => 10 ** (level / 10));
-  const gate = mean(powers) / 10;
-  return 10 * Math.log10(mean(powers.filter((power) => power >= gate)));
-}
-
 // Each block's level, but no louder than the median of the five around it: a knock on the
-// microphone lasts a block or two, and would carry any mean.
+// microphone lasts a block or two, and would pass for a voice.
 function withoutKnocks(levels: number[]): number[] {
   return levels.map((level, block) =>
-    Math.min(level, median(levels.slice(Math.max(0, block - 2), block + 3))),
+    Math.min(level, percentile(levels.slice(Math.max(0, block - 2), block + 3), 0.5)),
   );
 }
 
@@ -185,9 +185,9 @@ function steadyBlocks(rms: number[]): boolean[] {
   return steady;
 }
 
-function median(values: number[]): number {
+function percentile(values: number[], share: number): number {
   if (values.length === 0) return -Infinity;
-  return values.toSorted((a, b) => a - b)[Math.floor((values.length - 1) / 2)]!;
+  return values.toSorted((a, b) => a - b)[Math.floor((values.length - 1) * share)]!;
 }
 
 export interface Span {

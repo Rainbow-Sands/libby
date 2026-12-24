@@ -123,7 +123,7 @@ describe("splitTrack", () => {
     await splitTrack(JOB);
     await splitTrack(JOB);
     const filters = audio.ffmpeg.mock.calls.map((call) => (call as unknown[][])[0]![3]);
-    expect(filters[0]).toMatch(/^silencedetect=noise=-6[45].*dB:/);
+    expect(filters[0]).toMatch(/^silencedetect=noise=-70.*dB:/);
     expect(filters[1]).toBe(filters[0]);
   });
 

@@ -35,7 +35,8 @@ conventions.
   -40 dB. Only a track that is quiet as a whole is cut lower, 20 dB below its voice,
   as if it were turned up (`measureBlocks`, `cutLevel`: one pass over the WAV; the same
   track always gets the same level). A voice loud enough for -40 dB, sound without a clear
-  voice and a very faint voice leave it at -40, and steady hiss always counts as silence.
+  voice (few pitched blocks), a very faint voice and loud hiss leave it at -40. Music, or other
+  people's voices behind a quiet player, do count as sound then.
   So whispering in a loud track may still be cut. A track that can't be
   measured is cut at -40 dB. The track stays in storage beside its clips, until its
   session is deleted or the bucket's rule takes it; nothing reads it again yet.

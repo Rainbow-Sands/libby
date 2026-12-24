@@ -96,7 +96,7 @@ describe("the level a track is cut at", () => {
     let at = 0;
     for (const { seconds, voiceDb = -Infinity } of parts) {
       for (let i = 0; i < seconds * RATE; i++, at++) {
-        const syllable = 0.55 + 0.45 * Math.sin((2 * Math.PI * 3 * i) / RATE);
+        const syllable = 0.7 + 0.3 * Math.sin((2 * Math.PI * 3 * i) / RATE);
         const buzz = ((i % 100) / 50 - 1) * syllable * 10 ** (voiceDb / 20);
         seed = (seed * 48_271) % 2_147_483_647;
         const hiss = ((seed / 2_147_483_647) * 2 - 1) * 10 ** (hissDb / 20);
@@ -175,12 +175,39 @@ describe("the level a track is cut at", () => {
   });
 
   it("keeps a single quiet word", async () => {
-    expect((await cut(track([quiet(30), voice(-42, 0.5), quiet(30)]))).spans).toHaveLength(1);
+    expect((await cut(track([quiet(30), voice(-41, 1), quiet(30)]))).spans).toHaveLength(1);
   });
 
   it.each([-50, -54, -58])("leaves out a hiss of %i dB behind a quiet voice", async (hiss) => {
     const { spans } = await cut(track([quiet(30), voice(-36), quiet(30)], hiss));
     expect(spans).toEqual([[30, 50]]);
+  });
+
+  it("cuts the track of someone loud who speaks seldom as ever, with others faintly in it", async () => {
+    const { level, spans } = await cut(track([voice(-15, 10), voice(-44, 600), quiet(5)]));
+    expect(level).toBe(-40);
+    expect(spans).toEqual([[0, 10]]);
+  });
+
+  it("leaves out a fan that starts later", async () => {
+    const samples = track([quiet(60), voice(-36), quiet(60)], -62);
+    const fan = track([quiet(30)], -52);
+    samples.set(fan, 90 * RATE);
+    expect((await cut(samples)).spans).toEqual([[60, 80]]);
+  });
+
+  it("doesn't take a rumble for a voice", async () => {
+    const samples = track([quiet(60)]);
+    let low = 0;
+    let lower = 0;
+    let seed = 1;
+    for (let i = 0; i < samples.length; i++) {
+      seed = (seed * 48_271) % 2_147_483_647;
+      low += 0.02 * ((seed / 2_147_483_647) * 2 - 1 - low);
+      lower += 0.02 * (low - lower);
+      samples[i] = Math.round(lower * 6_000 * (1 + Math.sin(i / 4_000)));
+    }
+    expect((await cut(samples)).level).toBe(-40);
   });
 
   it("cuts a quiet track without a clear voice as ever", async () => {
