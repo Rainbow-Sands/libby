@@ -1,6 +1,6 @@
-import { announceAudioLimit, limitIdleTransactions } from "@rainbot/db";
+import { announceAudioLimit, keepLogPrivate, limitIdleTransactions } from "@rainbot/db";
 import { warnAboutSharedBucket } from "@rainbot/storage";
-import type { Handle, ServerInit } from "@sveltejs/kit";
+import type { Handle, HandleServerError, ServerInit } from "@sveltejs/kit";
 import { allowPaddle } from "$lib/server/csp";
 import { BILLING_CONFIG } from "$lib/server/env";
 import { verifySession } from "$lib/server/session";
@@ -15,7 +15,16 @@ limitIdleTransactions();
 
 // Runs when the server starts, never while it is built.
 export const init: ServerInit = () => {
+  keepLogPrivate();
   void announceAudioLimit("web");
+};
+
+// What no page caught. SvelteKit's own handler puts the error's stack in the line's
+// text, and that begins with a failed query's parameters.
+export const handleError: HandleServerError = ({ error, event, status }) => {
+  const line = [status, event.request.method, event.url.pathname] as const;
+  if (status === 404) console.error("[%d] %s %s", ...line);
+  else console.error("[%d] %s %s:", ...line, error);
 };
 
 export const handle: Handle = async ({ event, resolve }) => {
