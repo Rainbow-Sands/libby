@@ -12,7 +12,7 @@ import {
   storeRunLedger,
   storeRunRecap,
 } from "./processing-runs.ts";
-import { getSessionDetail } from "./queries.ts";
+import { getFailedRegeneration, getSessionDetail } from "./queries.ts";
 import { processingRuns, sessionArtifacts, sessions, worldUpdates } from "./schema.ts";
 import {
   countOpenSessionProblems,
@@ -501,6 +501,35 @@ describe("leaving everyone out when that rewrite fails for good", () => {
     expect(await listSessionProblems()).toEqual([]);
   });
 
+  it("lists them too when the voice came back under another name", async () => {
+    const { sessionId, campaignId, runId } = await namedRoom();
+    await writeUp(runId);
+    await setRecap(sessionId, "recap");
+    await recordWorldUpdateFailure(campaignId, sessionId, "model gone", 1);
+    await failProcessingRun(await rename(sessionId, OUT), "storage is down");
+    const renamed = NAMES.with(1, { label: "speaker:2", kind: "guest", name: "May" });
+    await failProcessingRun(await rename(sessionId, renamed), "model broke");
+    // Its world update was skipped with the notes, so only this entry says
+    // what becomes of the session in the world.
+    expect(await listFailedWorldUpdates()).toEqual([]);
+    expect(await lostNotes()).toEqual(["open"]);
+    const later = await unstartedSession(campaignId, 0);
+    await record(campaignId, later.sessionId, update([]), noRecap);
+    expect(await lostNotes()).toEqual(["too late"]);
+  });
+
+  it("goes by the recap while that may hold what a voice left out said", async () => {
+    const { sessionId, runId } = await namedRoom();
+    await writeUp(runId);
+    await setRecap(sessionId, "recap");
+    await failProcessingRun(await rename(sessionId, OUT), "storage is down");
+    const withoutMae = NAMES.with(1, { label: "speaker:2", kind: "ignore" });
+    await failProcessingRun(await rename(sessionId, withoutMae), "model broke");
+    expect(await listSessionProblems()).toMatchObject([
+      { kind: "names", leftOut: 1, notesLost: false, worldOpen: true },
+    ]);
+  });
+
   it("lists a missing recap when a voice comes back after everyone was left out", async () => {
     const { sessionId, campaignId, runId } = await namedRoom();
     await writeUp(runId);
@@ -512,6 +541,11 @@ describe("leaving everyone out when that rewrite fails for good", () => {
     await failProcessingRun(back, "model broke");
     const missing = { kind: "names", noRecap: true, notesLost: false, leftOut: 0 };
     expect(await listSessionProblems()).toMatchObject([{ ...missing, worldOpen: true }]);
+    // The page's note speaks of no earlier transcript then.
+    expect((await getSessionDetail(sessionId))!).toMatchObject({
+      recap: null,
+      transcriptHasLines: false,
+    });
 
     const later = await reachesNext(campaignId, sessionId);
     await record(campaignId, later, update([]), noRecap);
@@ -523,6 +557,40 @@ describe("leaving everyone out when that rewrite fails for good", () => {
     await aggregate(again);
     expect(await writeUp(again)).toBe(true);
     expect(await listSessionProblems()).toEqual([]);
+  });
+
+  // The note on the page of a session without a recap speaks of no earlier
+  // transcript: the one it shows was made while everyone was left out.
+  it("shows no lines without a recap, whatever re-transcription fails after that", async () => {
+    const { sessionId, runId } = await namedRoom();
+    await writeUp(runId);
+    await setRecap(sessionId, "recap");
+    const silent = await leaveOut(sessionId);
+    const back = await rename(sessionId, NAMES);
+    // The transcript that has the voice's lines again isn't published.
+    await aggregate(back);
+    expect((await getTranscriptSegments(back)).length).toBeGreaterThan(0);
+    await failProcessingRun(back, "model broke");
+    const shown = async () => {
+      const [current] = (await artifactsOf(sessionId)).filter(
+        ({ kind, isCurrent }) => kind === "transcript" && isCurrent,
+      );
+      const { recap, transcriptHasLines } = (await getSessionDetail(sessionId))!;
+      return { by: current?.generatedByRunId, recap, transcriptHasLines };
+    };
+    const empty = { by: silent, recap: null, transcriptHasLines: false };
+    expect(await shown()).toEqual(empty);
+
+    const refs = CLIPS.map(({ label, ...ref }) => ({ ...ref, userId: label }));
+    // It fails before its transcript is put together, and after.
+    await failProcessingRun(await startTranscriptRegeneration(sessionId, refs), "whisper broke");
+    expect(await shown()).toEqual(empty);
+    const again = await startTranscriptRegeneration(sessionId, refs);
+    for (const { segmentId } of CLIPS) await transcribeClip(sessionId, segmentId);
+    await aggregate(again);
+    await failProcessingRun(again, "model broke");
+    expect(await getFailedRegeneration(sessionId)).toMatchObject({ kind: "retranscription" });
+    expect(await shown()).toEqual(empty);
   });
 
   it("offers no world update again while the notes are lost", async () => {

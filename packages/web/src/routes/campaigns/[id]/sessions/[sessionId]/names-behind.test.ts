@@ -69,6 +69,11 @@ it("shows once nothing is rewriting the recap", () => {
 it("doesn't join the note site admins get about the failed rewrite", () => {
   const html = body({}, { failedRegeneration: { kind: "retranscription" } });
   expect(html).toContain("Libby couldn't finish re-transcribing this session");
+  expect(html).toContain("here are the ones from before");
+  expect(html).toContain(">Not regenerated.</strong>");
+  const none = body({ recap: null }, { failedRegeneration: { kind: "inference" } });
+  expect(none).toContain(">No recap.</strong>");
+  expect(none).not.toContain("from before");
   expect(html).not.toContain(RECAP_NAMES_BEHIND_NOTE);
 });
 

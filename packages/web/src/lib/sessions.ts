@@ -613,13 +613,28 @@ export function sessionWaitNotice(reason: SessionWaitReason, status: SessionStat
 // Shown to admins on a finished session whose newest regeneration failed. The
 // session keeps what it had, so the note says what still stands and that the
 // admin can regenerate it from the session menu. With a voice left out since
-// (`leftOut`), the transcript isn't as before: its lines are hidden.
-export function failedRegenerationNote(kind: ProcessingRunKind, leftOut = false): string {
-  const what =
-    kind === "retranscription"
-      ? "Libby couldn't finish re-transcribing this session"
-      : "Libby couldn't finish rewriting this session's recap";
-  return `${what} and is looking into it. The ${leftOut ? "recap" : "recap, transcript"} and world changes here are the ones from before. You can regenerate it from the session menu.`;
+// (`leftOut`), the transcript isn't as before: its lines are hidden. Without a
+// recap there are no earlier results to speak of: a finished session has none
+// only when its transcript has no lines either.
+export function failedRegenerationNote(
+  kind: ProcessingRunKind,
+  { leftOut = false, hasRecap = true } = {},
+): { title: string; text: string } {
+  const retranscribed = kind === "retranscription";
+  const what = retranscribed
+    ? "Libby couldn't finish re-transcribing this session"
+    : `Libby couldn't finish ${hasRecap ? "rewriting" : "writing"} this session's recap`;
+  const trouble = `${what} and is looking into it.`;
+  if (!hasRecap) {
+    return {
+      title: retranscribed ? "Not regenerated." : "No recap.",
+      text: `${trouble} You can run it again from the session menu.`,
+    };
+  }
+  return {
+    title: "Not regenerated.",
+    text: `${trouble} The ${leftOut ? "recap" : "recap, transcript"} and world changes here are the ones from before. You can regenerate it from the session menu.`,
+  };
 }
 
 // What a finished session says when the names in Who's who changed since its
