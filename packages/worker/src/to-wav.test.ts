@@ -52,6 +52,8 @@ function isRunning(pid: number): boolean {
 // Stuck, and deaf to SIGTERM, as a real one can be. It ends with the process that
 // started it, also when that is killed, and takes no core meanwhile.
 const STUCK = "trap '' TERM; while kill -0 $PPID 2>/dev/null; do sleep 0.05; done";
+// The same, but it outlives that process, though not for long.
+const STUCK_ALONE = "trap '' TERM; i=0; while [ $i -lt 500 ]; do sleep 0.05; i=$((i+1)); done";
 
 // What ffmpeg says when it stops early but exits well, checked with errors
 // injected into the real ones: 5.1.9 of the worker's image, and 7.1.
@@ -74,7 +76,10 @@ const thenBroken = (step: Step): Step =>
   `rm "$DIR/original.flac"; mkdir "$DIR/original.flac"; ${step}`;
 
 // Replaces ffmpeg with one that takes these steps, one per run.
-function fakeFfmpeg(...steps: Step[]) {
+const fakeFfmpeg = (...steps: Step[]) => fakeFfmpegWith(GOOD, ...steps);
+// What it does with the sounds known to be good, which count as no run.
+const GOOD: Step = 'head -c 9600 /dev/zero > "$output"';
+function fakeFfmpegWith(good: Step, ...steps: Step[]) {
   const bin = path.join(dir, "bin");
   mkdirSync(bin);
   const cases = steps.map((step, index) => `${index + 1}) ${step};;`);
@@ -82,8 +87,9 @@ function fakeFfmpeg(...steps: Step[]) {
     path.join(bin, "ffmpeg"),
     `#!/bin/sh
 for output; do :; done
-echo run >> "$DIR/runs"
 echo $$ >> "$DIR/pids"
+case "$*" in */known-good/*) echo check >> "$DIR/checks"; ${good}; exit;; esac
+echo run >> "$DIR/runs"
 case $(wc -l < "$DIR/runs" | tr -d ' ') in
 ${cases.join("\n")}
 *) echo "one run too many" >&2; exit 99;;
@@ -120,6 +126,9 @@ describe("toWav", () => {
       expect.stringContaining("flac"),
     ]);
     const formats = before.at(-1)!.split(",");
+    for (const sound of ["mov", "mp4", "m4a", "matroska", "ogg", "mp3", "wav", "dss"]) {
+      expect(formats).toContain(sound);
+    }
     for (const list of ["hls", "dash", "concat", "imf", "sdp", "rtsp", "rtp", "image2", "vobsub"]) {
       expect(formats).not.toContain(list);
     }
@@ -143,10 +152,43 @@ describe("toWav", () => {
 
     it("stops a run that doesn't end, even one that ignores being asked to", async () => {
       fakeFfmpeg(STUCK);
-      const failure = await failureOf(toWav(input, wav, { limitMs: 300 }));
+      const failure = await failureOf(toWav(input, wav, { limitMs: 2000 }));
       expect(started().filter(isRunning)).toEqual([]);
       expect(failure).toMatchObject({ suspect: "too slow", mediaFailure: false });
       expect(runs()).toBe(1);
+    });
+
+    const FAILS_ON_ALL: [string, Step][] = [
+      ["crashes", CRASH],
+      ["never ends", STUCK],
+      ["is killed for want of memory", "kill -KILL $$"],
+      ["refuses", REFUSED],
+      ["gives nothing", ': > "$output"'],
+    ];
+    it.each(FAILS_ON_ALL)(
+      "blames the machine when ffmpeg %s with good files too",
+      async (_, good) => {
+        fakeFfmpegWith(good, CRASH, CRASH);
+        expect(await failureOf(toWav(input, wav, { limitMs: 2000 }))).toMatchObject({
+          suspect: null,
+          mediaFailure: false,
+        });
+        expect(started().filter(isRunning)).toEqual([]);
+        expect(existsSync(`${wav}.check.wav`)).toBe(false);
+      },
+    );
+
+    it("blames the machine when ffmpeg is too slow with everything", async () => {
+      fakeFfmpegWith(STUCK, STUCK);
+      expect(await failureOf(toWav(input, wav, { limitMs: 500 }))).toMatchObject({ suspect: null });
+    });
+
+    it("asks about good files both before and after the second crash", async () => {
+      // The machine fails only the second time it is asked.
+      const later = `if [ $(wc -l < "$DIR/checks") -gt 4 ]; then ${CRASH}; fi; ${GOOD}`;
+      fakeFfmpegWith(later, CRASH, CRASH);
+      expect(await failureOf(toWav(input, wav))).toMatchObject({ suspect: null });
+      expect(runs()).toBe(2);
     });
 
     it.each([
@@ -177,10 +219,11 @@ describe("toWav", () => {
     });
 
     it("ends with the worker", async () => {
-      fakeFfmpeg(STUCK.replace("kill -0 $PPID 2>/dev/null", "[ -d $DIR ]"));
+      fakeFfmpeg(STUCK_ALONE);
       const code = `
         const { toWav } = await import(${JSON.stringify(new URL("./clip-audio.ts", import.meta.url).href)});
         process.once("SIGTERM", () => process.exit(0));
+        setTimeout(() => process.exit(1), 30_000);
         await toWav(${JSON.stringify(input)}, ${JSON.stringify(wav)});`;
       const worker = spawn(process.execPath, ["--input-type=module", "-e", code]);
       try {
@@ -212,6 +255,46 @@ describe("toWav", () => {
     const failure = await failureOf(toWav(input, wav));
     expect(failure).toMatchObject({ code: "EISDIR" });
     expect(failure).not.toBeInstanceOf(UnrecoverableTaskError);
+  });
+
+  // Checked with files cut off in their first few hundred bytes, on both.
+  const UNREAD = {
+    "ffmpeg 5.1": "$DIR/original.flac: Input/output error",
+    "ffmpeg 7.1": `[in#0 @ 0x55] Error opening input: Input/output error
+Error opening input file $DIR/original.flac.
+Error opening input files: Input/output error`,
+  };
+  describe.each(Object.entries(UNREAD))("when nothing can be read, with %s", (_version, says) => {
+    const step = `echo "[flac @ 0x55] odd" >&2; echo "${says}" >&2; exit 1`;
+
+    it("refuses the file when the disk gives all of it", async () => {
+      fakeFfmpeg(step, step);
+      const failure = await failureOf(ffmpegStep("decode", () => toWav(input, wav)));
+      expect(failure).toBeInstanceOf(FfmpegError);
+      expect(failure).toMatchObject({ mediaFailure: true });
+    });
+
+    it("fails this attempt while the disk can't read it", async () => {
+      fakeFfmpeg(thenBroken(step));
+      expect(await failureOf(toWav(input, wav))).toMatchObject({ code: "EISDIR" });
+    });
+
+    it("fails this attempt when good files can't be read either", async () => {
+      fakeFfmpegWith(step, step, step);
+      expect(await failureOf(toWav(input, wav))).toMatchObject({ mediaFailure: false });
+    });
+
+    it.each([
+      `Error writing trailer of $DIR/audio.wav: ${IO}`,
+      `$DIR/audio.wav: ${IO}`,
+      `[out#0/wav @ 0x55] Error opening output $DIR/audio.wav: ${IO}`,
+      "Cannot allocate memory",
+    ])("fails this attempt when that isn't all it says: %s", async (more) => {
+      const both = `echo "${says}" >&2; echo "${more}" >&2; exit 1`;
+      fakeFfmpeg(both, both);
+      expect(await failureOf(toWav(input, wav))).toMatchObject({ mediaFailure: false });
+      expect(runs()).toBe(1);
+    });
   });
 
   describe.each(Object.entries(READING))("when reading stops early, with %s", (_version, says) => {

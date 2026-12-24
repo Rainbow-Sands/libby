@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -109,6 +109,7 @@ it("gives up only a file that crashes ffmpeg every time, and splits the others",
   await mkdir(bin);
   const real = `PATH='${process.env.PATH}'`;
   const script = `#!/bin/sh
+[ -e '${folder}/broken' ] && kill -SEGV $$
 for arg; do case $arg in */original.audio) grep -q ^CRASH "$arg" && kill -SEGV $$;; esac; done
 ${real} exec ffmpeg "$@"
 `;
@@ -125,6 +126,28 @@ ${real} exec ffmpeg "$@"
   await splitTrackOne("job-2", job("track-02"));
   expect(db.failTrackSplit.mock.calls.map(([failed]) => failed)).toEqual([job("track-04")]);
   expect(db.completeTrackSplit.mock.calls.map(([split]) => split)).toEqual([job("track-02")]);
+
+  // An ffmpeg that crashes on everything costs no track, whatever the file.
+  vi.clearAllMocks();
+  await writeFile(path.join(folder, "broken"), "");
+  for (const track of ["track-02", "track-04"]) {
+    const last = splitTrackOne("job-5", job(track), undefined, SPLIT_TRACK_RETRIES);
+    await expect(last).rejects.toThrow("nor does it convert a good file");
+  }
+  expect(db.failTrackSplit).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["flac", 60],
+  ["webm", 300],
+  ["matroska", 300],
+])("makes a %s cut off after %i bytes a gap at once", async (format, bytes) => {
+  const whole = path.join(folder, "whole");
+  const args = ["-v", "error", "-y", "-i", path.join(folder, "track-02.audio"), "-f", format];
+  await promisify(execFile)("ffmpeg", [...args, whole]);
+  await writeFile(path.join(folder, "track-05.audio"), (await readFile(whole)).subarray(0, bytes));
+  await splitTrackOne("job-6", job("track-05"));
+  expect(db.failTrackSplit).toHaveBeenCalledExactlyOnceWith(job("track-05"), expect.any(String));
 });
 
 it("makes a file only ffmpeg can tell is no recording a gap, and splits the others", async () => {

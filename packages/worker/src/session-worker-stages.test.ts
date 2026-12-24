@@ -929,6 +929,26 @@ describe("runSessionWorker", () => {
     expect(notifyWorker).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(`^${queue}:`));
   });
 
+  it("hands a track's job its signal and how often it was tried", async () => {
+    await startWorker();
+    const broken = new FfmpegStepError(
+      "decode",
+      new FfmpegError("ffmpeg failed (crashed)", false, null, "crashed"),
+    );
+    tracks.splitTrack.mockReset().mockRejectedValue(broken);
+    db.failTrackSplit.mockReset();
+    const data = { sessionId: "manual-1", runId: "run-1", segmentId: "track-02" };
+    const { signal } = new AbortController();
+    const run = (retryCount: number) =>
+      handlers.get(JOB_QUEUES.splitTrack)!([{ id: "job-1", data, signal, retryCount }]);
+    await expect(run(2)).rejects.toBe(broken);
+    expect(db.failTrackSplit).not.toHaveBeenCalled();
+    await run(3);
+    expect(db.failTrackSplit).toHaveBeenCalledOnce();
+    expect(tracks.splitTrack).toHaveBeenCalledWith(data, signal);
+    tracks.splitTrack.mockReset();
+  });
+
   it("drops a clip whose transcription ran out of retries", async () => {
     await startWorker();
     db.failSegmentTranscription.mockResolvedValue(undefined);
