@@ -1293,6 +1293,9 @@ describe("a voice connection nobody was recorded on yet", () => {
     voiceReplaced(null);
     becomeReady(connection);
     await vi.waitFor(() => expect(onJoined).toHaveBeenCalledOnce());
+    // Until a while after a new gateway session, a drop is about that one.
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => now() + 3 * 60_000);
     disconnect(connection);
     await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(VOICE_LOST_WARNING));
     becomeReady(connection);

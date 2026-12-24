@@ -218,9 +218,11 @@ const NEWER_RECORDING_REPLY =
 const UNSAVED_BESIDE_NEWER_REPLY =
   "Libby couldn't save the earlier recording yet, but she'll keep trying. A new recording has started since. If you meant the new one, use `/stop` again.";
 
-// While Libby isn't in voice yet for a new one, another /stop would end that.
-const UNSAVED_BESIDE_JOINING_REPLY =
-  "Libby stopped recording but couldn't save the session yet. She'll keep trying.";
+// The same while Libby isn't in voice yet for the new one, which a /stop ends too.
+const NEWER_STARTING_REPLY =
+  "There's no earlier recording left to stop, but a new one is starting. If you meant the new one, use `/stop` again.";
+const UNSAVED_BESIDE_STARTING_REPLY =
+  "Libby couldn't save the earlier recording yet, but she'll keep trying. A new recording is starting. If you meant the new one, use `/stop` again.";
 
 // The session that a /start began, other than this one.
 function newerSession(guildId: string, sessionId?: string): RecordingSession | null {
@@ -228,8 +230,11 @@ function newerSession(guildId: string, sessionId?: string): RecordingSession | n
   return live && live.sessionId !== sessionId && wasStartedHere(live.sessionId) ? live : null;
 }
 
-const unlessNewer = (guildId: string, reply: string) =>
-  newerSession(guildId)?.inVoice ? NEWER_RECORDING_REPLY : reply;
+function unlessNewer(guildId: string, reply: string): string {
+  const newer = newerSession(guildId);
+  if (!newer) return reply;
+  return newer.inVoice ? NEWER_RECORDING_REPLY : NEWER_STARTING_REPLY;
+}
 
 export const checkingReply = (guildId: string) => unlessNewer(guildId, CHECKING_REPLY);
 
@@ -238,7 +243,7 @@ export const checkingReply = (guildId: string) => unlessNewer(guildId, CHECKING_
 export function unfinishedShutdownReply(guildId: string, endedId?: string): string {
   const newer = newerSession(guildId, endedId);
   if (!newer) return UNFINISHED_SHUTDOWN_REPLY;
-  return newer.inVoice ? UNSAVED_BESIDE_NEWER_REPLY : UNSAVED_BESIDE_JOINING_REPLY;
+  return newer.inVoice ? UNSAVED_BESIDE_NEWER_REPLY : UNSAVED_BESIDE_STARTING_REPLY;
 }
 
 export const stop = {
