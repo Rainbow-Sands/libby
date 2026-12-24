@@ -115,6 +115,7 @@ beforeEach(() => {
     seconds: 0,
     unknownLength: 0,
     goneTracks: [],
+    breakingTracks: 0,
   });
   db.getLatestRunError.mockResolvedValue(
     "Processing exhausted its retry limit: No model is set for Recaps and world.",
@@ -362,6 +363,35 @@ describe("the session page", () => {
       });
     },
   );
+
+  it("offers another run, and claims no lost audio, when the conversion broke on every track", async () => {
+    db.getLatestRunError.mockResolvedValue("No clip could be transcribed");
+    db.countFailedTranscriptions.mockResolvedValue(0);
+    db.countUnsplitTracks.mockResolvedValue(1);
+    db.getClipFailures.mockResolvedValue({
+      retryableClips: 0,
+      lostClips: 0,
+      goneTracks: [],
+      breakingTracks: [{ username: "Pip", place: 1, of: 1 }],
+    });
+    const reason =
+      "Libby couldn't transcribe any of this session's audio. She couldn't prepare 1 of the uploaded recordings for transcribing.";
+    expect((await loaded(ADMIN)).failure).toMatchObject({ reason, recoverable: true });
+    // Whose recording it is, is for the admin.
+    expect((await loaded(PLAYER)).failure).toMatchObject({ reason, fix: null });
+  });
+
+  it("tells of recordings the conversion broke on in a finished session", async () => {
+    db.getSessionDetail.mockResolvedValue({
+      ...(await db.getSessionDetail(SESSION)),
+      status: "done",
+    });
+    const gaps = { clips: 0, seconds: 0, unknownLength: 0, goneTracks: [], breakingTracks: 1 };
+    db.getTranscriptGapSummary.mockResolvedValue(gaps);
+    expect(await loaded(PLAYER)).toMatchObject({ transcriptGaps: gaps });
+    db.getTranscriptGapSummary.mockResolvedValue({ ...gaps, breakingTracks: 0 });
+    expect(await loaded(PLAYER)).toMatchObject({ transcriptGaps: null });
+  });
 
   it("lets an admin run it again when no clip was transcribed but some have audio", async () => {
     db.getLatestRunError.mockResolvedValue("No clip could be transcribed");

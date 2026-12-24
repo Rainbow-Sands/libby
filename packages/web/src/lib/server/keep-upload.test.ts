@@ -39,6 +39,17 @@ const upload: StoredUpload = {
   recordingObjectKey: "sessions/room-1/a1/recording.m4a",
   expectedSpeakers: null,
 };
+const { recordingObjectKey: _key, expectedSpeakers: _speakers, ...sent } = upload;
+const tracks = (attempt: string): StoredUpload => ({
+  ...sent,
+  kind: "tracks",
+  tracks: ["track-01", "track-02"].map((segmentId) => ({
+    segmentId,
+    audioObjectKey: `sessions/room-1/${attempt}/${segmentId}.flac`,
+    userId: "pip",
+    username: "Pip",
+  })),
+});
 const down = () => Promise.reject(new Error("database down"));
 
 beforeEach(() => {
@@ -49,8 +60,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-async function keep() {
-  const kept = keepUpload(upload);
+async function keep(one = upload) {
+  const kept = keepUpload(one);
   await vi.advanceTimersByTimeAsync(30_000);
   return kept;
 }
@@ -115,6 +126,26 @@ describe("keepUpload", () => {
       // Nor does its note become newer than the upload.
       expect(storage.noteStoredUpload).not.toHaveBeenCalled();
       expect(storage.deleted).toEqual(["sessions/room-1/a1/recording.m4a"]);
+    });
+
+    // Were the web app to stop in between, one of them has to be left.
+    it("deletes its own audio only once that one is settled", async () => {
+      storage.settleStoredUpload.mockImplementation(async () => {
+        expect(storage.deleted).toEqual([]);
+        return "created";
+      });
+      expect(await keep()).toBe("saved");
+      expect(storage.deleted).toEqual(["sessions/room-1/a1/recording.m4a"]);
+    });
+
+    it("relies on itself when one of that one's tracks is gone", async () => {
+      storage.readStoredUpload.mockResolvedValue(tracks("a0"));
+      storage.isGone.mockImplementation(async (key) => key.endsWith("a0/track-02.flac"));
+      expect(await keep(tracks("a1"))).toBe("saved");
+      expect(storage.noteStoredUpload).toHaveBeenCalledWith(tracks("a1"));
+      expect(storage.settleStoredUpload).toHaveBeenCalledWith(tracks("a1"));
+      expect(storage.settleStoredUpload).not.toHaveBeenCalledWith(tracks("a0"));
+      expect(storage.deleted).toEqual([]);
     });
 
     it.each([

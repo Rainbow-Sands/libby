@@ -1,3 +1,4 @@
+import type { GoneTrack } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
 import {
   CLIP_TRANSCRIPTION_FIX,
@@ -414,6 +415,46 @@ describe("describeSessionFailure", () => {
     expect(failure.reason).toMatch(/^None of this session's audio was saved/);
     expect(failure.recoverable).toBe(false);
     expect(failure.summary).toBe("Libby has no audio saved from this session");
+  });
+
+  const NO_CLIP = "No clip could be transcribed";
+  const pip = { username: "Pip", place: 1, of: 1 };
+
+  // Another track that ffmpeg refused changes nothing about the rest.
+  it.each([0, 1])("never says there is no audio when the conversion broke on it", (lostClips) => {
+    const failure = describeSessionFailure(NO_CLIP, {
+      retryableClips: 0,
+      lostClips,
+      breakingTracks: [pip, { username: null, place: 1, of: 1 }],
+    });
+    expect(failure).toEqual({
+      reason:
+        "Libby couldn't transcribe any of this session's audio. She couldn't prepare 2 of the uploaded recordings for transcribing.",
+      summary: "Libby couldn't transcribe any of the audio",
+      next: FAILURE_NEXT,
+      fix: {
+        text: "Libby tried several times to convert these recordings (Pip's and from a player without a name), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more.",
+        href: null,
+        label: null,
+        also: "If it keeps failing, first make sure you have all of this session's recordings. Save these again as MP3 or WAV, delete this session from its page, then upload all the recordings again.",
+      },
+      recoverable: true,
+    });
+  });
+
+  it("says first what else failed beside the recordings the conversion broke on", () => {
+    const failed = (error: string, retryableClips: number, goneTracks: GoneTrack[] = []) =>
+      describeSessionFailure(error, { retryableClips, goneTracks, breakingTracks: [pip] });
+    const cut = failed("Libby couldn't cut a player's recording into lines", 0);
+    expect(cut.reason).toMatch(/^Libby couldn't cut one player's .* She couldn't prepare 1 of/);
+    expect(cut.fix.also).toMatch(/^Libby tried several times .*\n\nIf it keeps failing/);
+    const clips = failed(NO_CLIP, 2);
+    expect(clips.fix.text).toMatch(/^Check that the transcription provider/);
+    expect(clips.fix.also).toMatch(/^Libby tried several times/);
+    const gone = failed(NO_CLIP, 0, [{ username: "Morgan", player: "track-02", hasMore: false }]);
+    expect(gone.reason).toMatch(/no longer has Morgan's recording\. She couldn't prepare 1 of/);
+    expect(gone.fix.text).toMatch(/^The storage answered/);
+    for (const { recoverable } of [cut, clips, gone]) expect(recoverable).toBe(true);
   });
 
   it("explains work that waited out a long outage and gave up", () => {

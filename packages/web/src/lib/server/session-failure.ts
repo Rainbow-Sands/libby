@@ -16,12 +16,13 @@
 import {
   audioLimit,
   type AudioKept,
+  type BreakingTrack,
   type ClipFailures,
   type KeptResults,
   type MissedAudio,
 } from "@rainbot/db";
 import { keepsFor, keptUntil } from "$lib/audio-kept";
-import { goneTracksNote, nothingLeftReason } from "$lib/transcript-gaps";
+import { breakingTracksNote, goneTracksNote, NAMES, nothingLeftReason } from "$lib/transcript-gaps";
 
 export interface SessionFailureReason {
   // What went wrong, in plain words.
@@ -46,7 +47,7 @@ export interface FailureFix {
   text: string;
   href: string | null;
   label: string | null;
-  // A second thing to check, in a paragraph of its own.
+  // More to check, in paragraphs of its own, with an empty line between them.
   also?: string;
 }
 
@@ -140,6 +141,50 @@ const SESSION_EXPIRED =
 // unless the audio comes back.
 export function isSessionExpired(error: string | null): boolean {
   return error !== null && SESSION_EXPIRED.test(error);
+}
+
+// For tracks the conversion crashes on, or never finishes: whose they are, since
+// the admin has to find the files.
+export function breakingTracksFix(
+  tracks: BreakingTrack[],
+  { hasTranscript, hasRecap }: KeptResults,
+): FailureFix {
+  const one = tracks.length === 1;
+  const keeps = hasTranscript || hasRecap;
+  return {
+    ...noLink(
+      [
+        `Libby tried several times to convert ${one ? "this recording" : "these recordings"} (${whichTracks(tracks)}), but the conversion never finished. The error is in the worker log. Use Run again to have her try once more.`,
+        keeps && "If that fails too, what she has already written stays.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    ),
+    also: `If it keeps failing, first make sure you have all of this session's recordings. Save ${one ? "this one" : "these"} again as MP3 or WAV, delete this session from its page, then upload all the recordings again.`,
+  };
+}
+
+// The order is said once, after those that need it.
+function whichTracks(tracks: BreakingTrack[]): string {
+  const numbered = tracks.filter(({ of }) => of > 1);
+  const only = tracks.filter(({ of }) => of === 1);
+  const names = NAMES.format([...only, ...numbered].map(whichTrack));
+  return numbered.length > 0 ? `${names}, in the order they were uploaded` : names;
+}
+
+function whichTrack({ username, place, of }: BreakingTrack): string {
+  if (username === null) {
+    return of === 1
+      ? "from a player without a name"
+      : `number ${place} of ${of} recordings from a player without a name`;
+  }
+  return of === 1 ? `${username}'s` : `number ${place} of ${username}'s ${of} recordings`;
+}
+
+// Both fixes, each in paragraphs of its own.
+export function bothFixes(first: FailureFix | null, second: FailureFix): FailureFix {
+  if (!first) return second;
+  return { ...first, also: [first.also, second.text, second.also].filter(Boolean).join("\n\n") };
 }
 
 interface KnownFailure {
@@ -431,6 +476,14 @@ export function audioStillGoneRefusal(what: MissedAudio["what"]): string {
 // the admin failures page lists them all.
 export const FAILURE_NEXT = "Libby is aware of this and looking into it.";
 
+const NOTHING_TRANSCRIBED = {
+  reason: "Libby couldn't transcribe any of this session's audio.",
+  summary: "Libby couldn't transcribe any of the audio",
+  next: FAILURE_NEXT,
+  fix: noLink(""),
+  recoverable: true,
+} satisfies SessionFailureReason;
+
 const UNKNOWN_FAILURE: SessionFailureReason = {
   reason: "Something went wrong while Libby was working on this session.",
   next: FAILURE_NEXT,
@@ -479,6 +532,18 @@ export function describeSessionFailure(
   error: string | null,
   context: SessionFailureContext = {},
 ): SessionFailureReason {
+  const { breakingTracks = [], goneTracks = [], hasTranscript = false, hasRecap = false } = context;
+  // Once a session's audio has expired, that of those recordings has too.
+  if (breakingTracks.length === 0 || isSessionExpired(error)) return describeOthers(error, context);
+  const alone = failureNeedsClips(error) && context.retryableClips === 0 && goneTracks.length === 0;
+  const failure = alone ? NOTHING_TRANSCRIBED : describeOthers(error, context);
+  return describeBreaking(failure, breakingTracks, { hasTranscript, hasRecap }, alone);
+}
+
+function describeOthers(
+  error: string | null,
+  context: SessionFailureContext,
+): SessionFailureReason {
   const { goneTracks = [], hasTranscript = false, hasRecap = false, audioKept = null } = context;
   if (failureNeedsClips(error) && context.retryableClips === 0 && goneTracks.length > 0) {
     return tracksGone(goneTracks, audioKept);
@@ -490,6 +555,24 @@ export function describeSessionFailure(
     ...failure,
     reason: `${failure.reason} ${gone}`,
     fix: alsoFindTracks(failure.fix, goneTracks, audioKept),
+  };
+}
+
+// Recordings the conversion breaks on come on top of whatever else is wrong. When
+// they are all that is wrong, there is nothing else to fix.
+function describeBreaking(
+  failure: SessionFailureReason,
+  tracks: BreakingTrack[],
+  kept: KeptResults,
+  alone: boolean,
+): SessionFailureReason {
+  const note = breakingTracksNote(tracks.length, kept) ?? "";
+  // Not her name twice in a row.
+  const said = failure.reason.startsWith("Libby ") ? note.replace(/^Libby/, "She") : note;
+  return {
+    ...failure,
+    reason: `${failure.reason} ${said}`,
+    fix: bothFixes(alone ? null : failure.fix, breakingTracksFix(tracks, kept)),
   };
 }
 

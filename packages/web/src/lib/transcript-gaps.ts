@@ -26,7 +26,11 @@ export function missingAudioNote(
   unusedClips: number | null,
   kept: KeptResults,
 ): string | null {
-  const notes = [clipsNote(gaps, unusedClips, kept), goneTracksNote(gaps?.goneTracks ?? [], kept)];
+  const notes = [
+    clipsNote(gaps, unusedClips, kept),
+    breakingTracksNote(gaps?.breakingTracks ?? 0, kept),
+    goneTracksNote(gaps?.goneTracks ?? [], kept),
+  ];
   return notes.filter(Boolean).join(" ") || null;
 }
 
@@ -57,6 +61,15 @@ function clipsNote(
   return kept.hasRecap ? `${missing}.` : `${missing}. There is no transcript or recap.`;
 }
 
+// The recordings on which the conversion crashes or never ends, or null when there
+// are none.
+export function breakingTracksNote(count: number, kept: KeptResults): string | null {
+  if (count === 0) return null;
+  const missing = `Libby couldn't prepare ${count} of the uploaded recordings for transcribing`;
+  if (!kept.hasTranscript) return `${missing}.`;
+  return `${missing}, so what was said in ${count === 1 ? "it" : "them"} is missing from ${whatIsKept(kept)}.`;
+}
+
 // Tells site admins that some clips have older text than the rest: the last
 // transcription failed for them, most often because their audio is gone, or it
 // heard no speech in any clip, most often because the service doesn't work.
@@ -77,7 +90,7 @@ function failedNote(clips: number): string {
   return `Libby couldn't transcribe ${what} again, so ${keep} the text from an earlier transcription. The saved audio may be gone; the worker log has ${errors}.`;
 }
 
-const NAMES = new Intl.ListFormat("en-GB", { type: "conjunction" });
+export const NAMES = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
 const whatIsKept = ({ hasRecap }: KeptResults) =>
   hasRecap ? "the transcript and recap" : "the transcript";

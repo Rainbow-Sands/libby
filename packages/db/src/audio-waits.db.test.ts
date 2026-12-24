@@ -44,7 +44,7 @@ import {
   type RecordingFixture,
 } from "./testing/fixtures.ts";
 import { uploadRoom } from "./testing/room-fixtures.ts";
-import { TRACK_RECORDING_GONE } from "./unsplit-tracks.ts";
+import { TRACK_BREAKS_FFMPEG, TRACK_RECORDING_GONE } from "./unsplit-tracks.ts";
 import {
   describeMissingClipAudio,
   failSegmentTranscription,
@@ -532,13 +532,16 @@ describe("the audio a run would need", () => {
   });
 
   // An expired track shouldn't read as one that is missing too early.
-  it("has the date of a player's track that is gone too", async () => {
+  it.each([
+    ["is gone", TRACK_RECORDING_GONE],
+    ["breaks ffmpeg", TRACK_BREAKS_FFMPEG],
+  ])("has the date of a player's track that %s too", async (_what, error) => {
     const { sessionId, runId } = await waiting(3);
     await db.update(sessions).set({ source: "tracks" }).where(eq(sessions.id, sessionId));
     await ageClips(sessionId, 33, "clip-2");
     await db
       .update(sessionSegments)
-      .set({ audioStatus: "failed", error: TRACK_RECORDING_GONE })
+      .set({ audioStatus: "failed", error })
       .where(eq(sessionSegments.segmentId, "clip-2"));
     expect((await getAudioKept(sessionId))!.passed).toBe(true);
     await failProcessingRun(runId, "The model said no");

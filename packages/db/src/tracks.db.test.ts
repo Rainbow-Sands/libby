@@ -527,6 +527,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     expect(after.session).toMatchObject(before);
     expect(after).toMatchObject({ artifacts, text });
     expect(await jobs(JOB_QUEUES.advanceProcessingRun)).toHaveLength(1);
+    expect((await listSessionProblems()).map(({ kind }) => kind)).toEqual(["partial"]);
 
     // A newer ffmpeg gets through it.
     const third = await startFailedTranscriptionRetry(sessionId);
@@ -534,6 +535,34 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     await transcribeClip(sessionId, "track-02-00001");
     expect((await run(third)).status).toBe("aggregating");
     expect(await getTranscriptSegments(third)).toHaveLength(2);
+  });
+
+  it("names whose recording ffmpeg breaks on, and which of theirs", async () => {
+    const { sessionId, runId, job } = await upload(["lyra", "pip", "lyra", "lyra"]);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
+    await transcribeClip(sessionId, "track-01-00001");
+    await failTrackSplit(job("track-02"), TRACK_BREAKS_FFMPEG);
+    await failTrackSplit(job("track-03"), TRACK_BREAKS_FFMPEG);
+    await failTrackSplit(job("track-04"), "Libby couldn't read this recording");
+    const breakingTracks = [
+      { username: "PIP", place: 1, of: 1 },
+      { username: "LYRA", place: 2, of: 3 },
+    ];
+    expect(await getClipFailures(sessionId)).toMatchObject({ lostClips: 1, breakingTracks });
+    // The page everyone reads gets only how many there are.
+    expect(await getTranscriptGapSummary(sessionId)).toMatchObject({
+      // The one she couldn't read.
+      clips: 1,
+      goneTracks: [],
+      breakingTracks: 2,
+    });
+    await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+    await finishRun(sessionId, runId);
+    expect((await listSessionProblems())[0]).toMatchObject({
+      kind: "partial",
+      gaps: { lost: 1, breaking: 2, failed: 0 },
+      clipFailures: { breakingTracks },
+    });
   });
 
   it("finishes a session that never finished without a track that breaks ffmpeg again", async () => {
@@ -578,6 +607,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       notFoundClips: 0,
       expiredClips: 0,
       goneTracks: [{ username: "PIP", player: "track-02", hasMore: false }],
+      breakingTracks: [],
     };
     expect(await getClipFailures(sessionId)).toEqual(failures);
     expect(await getTranscriptGapSummary(sessionId)).toMatchObject({
@@ -702,6 +732,7 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
       notFoundClips: 0,
       expiredClips: 0,
       goneTracks: [],
+      breakingTracks: [],
     });
   });
 

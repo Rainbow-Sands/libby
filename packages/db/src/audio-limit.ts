@@ -2,7 +2,11 @@ import { inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "./client.ts";
 import { serviceSettings, sessionSegments } from "./schema.ts";
 import type { LibbyService, SessionStatus } from "./domain.ts";
-import { TRACK_RECORDING_GONE, TRACK_SPLIT_EXHAUSTED } from "./unsplit-tracks.ts";
+import {
+  TRACK_BREAKS_FFMPEG,
+  TRACK_RECORDING_GONE,
+  TRACK_SPLIT_EXHAUSTED,
+} from "./unsplit-tracks.ts";
 
 // AUDIO_KEEP_DAYS: how many days a rule on the audio bucket keeps a file. Libby
 // deletes nothing by it. It is what the pages and messages say, and what tells
@@ -138,10 +142,12 @@ export function needsAudioSql(): SQL<boolean> {
 }
 
 // The same for a run that an admin starts, which also cuts the players' tracks
-// again that weren't cut or that storage didn't have (unsplitTrackSql).
+// again that weren't cut, that storage didn't have or that break ffmpeg
+// (unsplitTrackSql).
 export function retryNeedsAudioSql(): SQL<boolean> {
   return sql<boolean>`(${needsAudioSql()} or ("session_segments"."audio_status" = 'failed'
-    and coalesce("session_segments"."error" in (${TRACK_SPLIT_EXHAUSTED}, ${TRACK_RECORDING_GONE}), false)))`;
+    and coalesce("session_segments"."error" in (${TRACK_SPLIT_EXHAUSTED}, ${TRACK_RECORDING_GONE},
+      ${TRACK_BREAKS_FFMPEG}), false)))`;
 }
 
 // --- What each service was started with ---

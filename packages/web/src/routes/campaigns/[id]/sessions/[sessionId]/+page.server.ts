@@ -350,7 +350,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
           : null,
     failedRegeneration: failedRegeneration ? { kind: failedRegeneration.kind } : null,
     transcriptGaps:
-      transcriptGaps && (transcriptGaps.clips > 0 || transcriptGaps.goneTracks.length > 0)
+      transcriptGaps &&
+      transcriptGaps.clips + transcriptGaps.breakingTracks + transcriptGaps.goneTracks.length > 0
         ? transcriptGaps
         : null,
     unusedClips,

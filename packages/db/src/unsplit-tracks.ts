@@ -20,9 +20,9 @@ export const TRACK_RECORDING_GONE =
 export const TRACK_BREAKS_FFMPEG =
   "Libby couldn't prepare this recording for transcribing in several tries, so it is missing from the transcript.";
 
-export function breakingTrackSql(): SQL {
+export function breakingTrackSql(): SQL<boolean> {
   const seg = sessionSegments;
-  return sql`(${seg.audioStatus} = 'failed'
+  return sql<boolean>`(${seg.audioStatus} = 'failed'
     and ${seg.error} is not distinct from ${TRACK_BREAKS_FFMPEG})`;
 }
 
