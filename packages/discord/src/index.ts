@@ -5,7 +5,12 @@ import { finishStoppedNotices } from "./stop-report.ts";
 import { startUnsavedClipRetries } from "./unsaved-clips.ts";
 import { startReminderScheduler } from "./reminders.ts";
 import { warnAboutSharedBucket } from "@rainbot/storage";
-import { isDatabaseUnreachable, limitQueries, startJobQueue } from "@rainbot/db";
+import {
+  announceAudioLimit,
+  isDatabaseUnreachable,
+  limitQueries,
+  startJobQueue,
+} from "@rainbot/db";
 import { getActiveSessions, getEndings } from "./recording.ts";
 import { createProcessShutdown } from "./session-shutdown.ts";
 import type { Client } from "discord.js";
@@ -13,6 +18,7 @@ import type { Client } from "discord.js";
 // A query that never answers would hold up a clip or a session for good.
 limitQueries();
 warnAboutSharedBucket();
+void announceAudioLimit("discord");
 
 // Command handlers can't reach here (runCommand catches them). Anything else
 // may have left session state half-finished, so log it and exit: the

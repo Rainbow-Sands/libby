@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   subscriptionRenewsAt: null as Date | null,
   accessEnded: null as DmAccount["accessEnded"],
   price: null as object | null,
+  hasShelf: false,
 }));
 
 vi.mock("$app/forms", () => ({ enhance: () => {} }));
@@ -32,6 +33,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
   getCampaignsForUser: vi.fn(async () => []),
   getCampaignSessionStats: vi.fn(async () => new Map()),
   createCampaign: vi.fn(async () => ({ id: "new-id" })),
+  hasRecapsAndWorld: vi.fn(async () => state.hasShelf),
   getDmAccount: vi.fn(async () => ({
     hasDmAccess: state.hasDmAccess,
     subscriptionStatus: state.subscriptionStatus,
@@ -48,7 +50,11 @@ const newCampaign = await import("./campaigns/new/+page.server.ts");
 const { default: NewCampaignPage } = await import("./campaigns/new/+page.svelte");
 const runAGame = await import("./run-a-game/+page.server.ts");
 const { default: RunAGamePage } = await import("./run-a-game/+page.svelte");
-const { createCampaign: createCampaignQuery, getDmAccount } = await import("@rainbot/db");
+const {
+  audioLimit,
+  createCampaign: createCampaignQuery,
+  getDmAccount,
+} = await import("@rainbot/db");
 const readAccount = vi.mocked(getDmAccount).getMockImplementation()!;
 
 // Nobody is sent to whoever runs Libby, in either mode.
@@ -66,6 +72,7 @@ beforeEach(() => {
   state.subscriptionRenewsAt = null;
   state.accessEnded = null;
   state.price = PRICE;
+  vi.unstubAllEnvs();
 });
 
 function read(body: string): {
@@ -84,13 +91,18 @@ function read(body: string): {
   };
 }
 
+// What every page gets from the layout.
+function layout() {
+  return { user: { id: PLAYER, username: PLAYER }, audioKeepDays: audioLimit().days };
+}
+
 async function runAGamePage(path = "/run-a-game") {
   const data = await runAGame.load(
     routeEvent(runAGame.load, { user: PLAYER, url: `http://localhost${path}` }) as never,
   );
   const { body } = render(RunAGamePage, {
     props: {
-      data: { ...(data as object), user: { id: PLAYER, username: PLAYER } } as never,
+      data: { ...(data as object), ...layout() } as never,
       form: null,
     },
   });
@@ -100,14 +112,16 @@ async function runAGamePage(path = "/run-a-game") {
 async function homePage() {
   const data = await home.load(routeEvent(home.load, { user: PLAYER }) as never);
   const { body } = render(HomePage, {
-    props: { data: { ...(data as object), user: { id: PLAYER, username: PLAYER } } as never },
+    props: { data: { ...(data as object), ...layout() } as never },
   });
   return read(body);
 }
 
 async function newCampaignPage() {
   const data = await newCampaign.load(routeEvent(newCampaign.load, { user: PLAYER }) as never);
-  const { body } = render(NewCampaignPage, { props: { data: data as never, form: null } });
+  const { body } = render(NewCampaignPage, {
+    props: { data: { ...(data as object), ...layout() } as never, form: null },
+  });
   return read(body);
 }
 
@@ -235,6 +249,40 @@ describe("with billing on", () => {
         "Set up your campaign now and Libby will record every session and keep it safe. The recaps wait until you renew your subscription.",
       );
       expect(links).toContain("/run-a-game");
+    });
+  });
+
+  describe("with a limit on audio", () => {
+    beforeEach(() => {
+      vi.stubEnv("AUDIO_KEEP_DAYS", "30");
+      state.subscriptionStatus = "canceled";
+      state.trial = { limit: 3, used: 10, remaining: 0 };
+    });
+
+    it("promises the audio for that long, and no longer", async () => {
+      expect((await homePage()).text).toContain(
+        "Set up a campaign and Libby will record your sessions and keep the audio for 30 days. Renew in that time and she'll write the recaps too.",
+      );
+      expect((await newCampaignPage()).text).toContain(
+        "Set up your campaign now and Libby will record every session and keep the audio for 30 days. Renew in that time and she'll write the recaps too.",
+      );
+      const offer = await runAGamePage();
+      expect(offer.text).toContain(
+        "Libby records every session either way and keeps the audio for 30 days.",
+      );
+      const all = `${(await homePage()).text}${(await newCampaignPage()).text}${offer.text}`;
+      expect(all).not.toMatch(/keeps? (it|them) safe|everything she recorded/);
+    });
+
+    it("speaks of recaps and a world only to someone who has them", async () => {
+      expect((await runAGamePage()).text).toContain(
+        "Libby picks up right where you left off. She'll write up the waiting sessions she still has the audio of.",
+      );
+      state.hasShelf = true;
+      expect((await runAGamePage()).text).toContain(
+        "Libby picks up right where you left off. Your recaps and world are still on the shelf, and she'll write up the waiting sessions she still has the audio of.",
+      );
+      state.hasShelf = false;
     });
   });
 

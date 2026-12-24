@@ -2,6 +2,7 @@
   import { enhance } from "$app/forms";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { keepsFor } from "$lib/audio-kept";
   import { openCheckout } from "$lib/billing-checkout";
   import { discordLoginHref } from "$lib/login";
   import { TAX_NOTE, firstSessions, formatPrice, plural, startAgain, whyWaiting } from "$lib/billing";
@@ -10,6 +11,19 @@
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
   const price = $derived(formatPrice(data.price));
+  const keeps = $derived(
+    data.audioKeepDays === null
+      ? "keeps it safe"
+      : `keeps the audio for ${keepsFor(data.audioKeepDays)}`,
+  );
+  // With a limit on audio, not everything she recorded has to be there still.
+  const picksUp = $derived(
+    data.audioKeepDays === null
+      ? "and Libby picks up right where you left off; everything she recorded is still on the shelf."
+      : `and Libby picks up right where you left off. ${
+          data.hasShelf ? "Your recaps and world are still on the shelf, and she'll" : "She'll"
+        } write up the waiting sessions she still has the audio of.`,
+  );
   let opening = $state(false);
   let failed = $state(false);
 
@@ -73,14 +87,12 @@
         <p>
           Your Libby {data.refusal.reason === "credit_ended"
             ? "credit has run out"
-            : "subscription has ended"}. {startAgain(data.refusal)} and Libby picks up right where you
-          left off; everything she recorded is still on the shelf.
+            : "subscription has ended"}. {startAgain(data.refusal)} {picksUp}
         </p>
       {:else if data.refusal && data.refusal.reason !== "not_subscribed"}
         <p>
           {#if whyWaiting(data.refusal, data.trialLimit)}{whyWaiting(data.refusal, data.trialLimit)}.{/if}
-          {startAgain(data.refusal)} and Libby picks up right where you left off; everything she recorded
-          is still on the shelf.
+          {startAgain(data.refusal)} {picksUp}
         </p>
       {:else if data.trialLimit > 0}
         {#if data.trialRemaining === data.trialLimit}
@@ -92,17 +104,16 @@
           </p>
         {:else}
           <p>
-            You've used your {plural(data.trialLimit, "free session")}. Subscribe and Libby picks up
-            right where you left off; everything she recorded is still on the shelf.
+            You've used your {plural(data.trialLimit, "free session")}. Subscribe {picksUp}
           </p>
         {/if}
       {/if}
       <p class="muted small">
         {#if data.trialRemaining > 0}
-          After your free sessions, Libby still records every session and keeps it safe. New recaps,
+          After your free sessions, Libby still records every session and {keeps}. New recaps,
           world pages and answers need a subscription.
         {:else}
-          Libby records every session either way and keeps it safe. The recaps, world and answers need
+          Libby records every session either way and {keeps}. The recaps, world and answers need
           a subscription.
         {/if}
       </p>

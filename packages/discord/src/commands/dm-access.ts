@@ -1,6 +1,8 @@
 import {
+  audioLimit,
   getCampaignDmState,
   getStoppedSessionWait,
+  keepDaysText,
   type CampaignCreation,
   type CampaignDmState,
   type CampaignRefusal,
@@ -91,7 +93,15 @@ export function runYourOwnReply({
           trial_used: `You've used your ${sessions(trial.limit)}, so`,
           not_subscribed: "You don't have a Libby subscription yet, so",
         }[refusal.reason];
-      return `${create} Libby will record every session and keep it safe. ${why ? `${why} the` : "The"} recaps will wait. ${startAgain(refusal)} and she'll write them up.`;
+      const { days } = audioLimit();
+      const [keeps, written] =
+        days === null
+          ? ["keep it safe", "write them up"]
+          : [
+              `keep the audio for ${keepDaysText(days)}`,
+              "write up the ones she still has the audio of",
+            ];
+      return `${create} Libby will record every session and ${keeps}. ${why ? `${why} the` : "The"} recaps will wait. ${startAgain(refusal)} and she'll ${written}.`;
     }
     if (hasDmAccess) return create;
     if (trial.used > 0) {

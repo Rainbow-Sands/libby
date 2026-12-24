@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, getTableColumns, inArray, isNotNull, ne, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { audioKeptFromSql, audioLimit, hasExpired } from "./audio-limit.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import type { HoldReason, SessionSource } from "./domain.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
@@ -24,7 +25,11 @@ import { failRun } from "./run-failure.ts";
 import { laterRunNotification } from "./run-notification.ts";
 import { markProcessingRunWaiting } from "./run-waiting.ts";
 import { laterRunSession } from "./run-session-status.ts";
-import { advanceTranscriptionBarrier, takeOverClips } from "./transcription.ts";
+import {
+  advanceTranscriptionBarrier,
+  sessionAudioExpired,
+  takeOverClips,
+} from "./transcription.ts";
 import { lockWorld, putAwayNotesWithoutLines, rejoinWorld } from "./world-requeue.ts";
 
 export interface CreateRoomRecordingInput {
@@ -69,6 +74,20 @@ export async function createRoomRecordingSession(input: CreateRoomRecordingInput
 export const ROOM_RECORDING_UNREADABLE =
   "Libby couldn't read the recording uploaded for this session.";
 export const ROOM_RECORDING_GONE = "Libby no longer has the recording uploaded for this session.";
+
+// What it stores when storage doesn't have the recording: that, or that it was
+// older than AUDIO_KEEP_DAYS.
+export async function describeMissingRecording(sessionId: string, bucket: string): Promise<string> {
+  const { days } = audioLimit();
+  if (days === null) return ROOM_RECORDING_GONE;
+  const [session] = await db
+    .select({ from: audioKeptFromSql() })
+    .from(sessions)
+    .where(eq(sessions.id, sessionId));
+  return session?.from && hasExpired(session.from, days)
+    ? sessionAudioExpired(bucket, days)
+    : ROOM_RECORDING_GONE;
+}
 
 // Looks for the voices again in a room recording whose detection failed, in a
 // new run with its own tries and the usual billing check before each. Null when

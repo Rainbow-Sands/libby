@@ -35,6 +35,8 @@ function problem({ clipFailures, ...overrides }: Overrides): SessionProblem {
     unsplitTracks: 0,
     failedClips: 0,
     notFoundClips: 0,
+    expiredClips: 0,
+    audioKept: null,
     audioBucket: null,
     transcribedClips: 3,
     gaps: { lost: 0, failed: 0, seconds: 0 },

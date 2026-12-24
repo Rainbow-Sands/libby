@@ -1,7 +1,19 @@
 <script lang="ts">
+  import { keepsFor } from "$lib/audio-kept";
   import { plural, untilYou, whyWaiting, type CampaignStanding } from "$lib/billing";
 
-  let { standing, campaignId }: { standing: CampaignStanding; campaignId: string } = $props();
+  let {
+    standing,
+    campaignId,
+    keepDays = null,
+  }: { standing: CampaignStanding; campaignId: string; keepDays?: number | null } = $props();
+  // What becomes of the audio meanwhile, and what is written up once it can be.
+  const audio = $derived(keepDays === null ? "keeps the audio safe" : `keeps the audio for ${keepsFor(keepDays)}`);
+  const writesUp = $derived(
+    keepDays === null
+      ? "every session that's waiting, oldest first"
+      : "the waiting sessions she still has the audio of, oldest first",
+  );
   const dmName = $derived(standing.dmName ?? "the DM");
   const why = $derived(
     standing.dmPausedFor && whyWaiting(standing.dmPausedFor, standing.trialLimit),
@@ -14,16 +26,16 @@
     {#if standing.dmPausedFor}
       <p>
         {#if why}{why}.{/if} Libby still records your sessions, takes
-        uploads and keeps the audio safe. New recaps, world pages and answers wait until you {untilYou(
+        uploads and {audio}. New recaps, world pages and answers wait until you {untilYou(
           standing.dmPausedFor,
-        )}. Then she writes up every session that's waiting, oldest first.
+        )}. Then she writes up {writesUp}.
       </p>
     {:else}
       <p>
-        Libby still records your sessions, takes uploads and keeps the audio safe. New recaps, world pages
+        Libby still records your sessions, takes uploads and {audio}. New recaps, world pages
         and answers wait until {dmName}
         {standing.pausedFor.action === "renew" ? "renews their subscription" : "subscribes"}. Then she
-        writes up every session that's waiting, oldest first.
+        writes up {writesUp}.
       </p>
     {/if}
     <div class="actions">

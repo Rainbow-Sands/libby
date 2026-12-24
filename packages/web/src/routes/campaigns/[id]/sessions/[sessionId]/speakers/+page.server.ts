@@ -30,7 +30,7 @@ async function requireMember(campaignId: string, sessionId: string, userId: stri
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
   if (!locals.user) throw redirect(303, loginHref(url));
-  await requireMember(params.id, params.sessionId, locals.user.id);
+  const session = await requireMember(params.id, params.sessionId, locals.user.id);
   const [speakers, campaign, voices, waits] = await Promise.all([
     getSessionSpeakers(params.sessionId),
     getCampaignDetail(params.id),
@@ -55,6 +55,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     status: speakers.status,
     confirmed: speakers.confirmedAt !== null,
     waits,
+    audioKept: session.audioKept,
     speakers: speakers.speakers.map(({ embedding, ...speaker }) => {
       // Remembered voices only prefill a speaker nobody has named yet.
       const match = matchVoice(embedding, voices);

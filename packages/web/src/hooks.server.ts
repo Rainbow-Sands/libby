@@ -1,6 +1,6 @@
+import { announceAudioLimit, limitIdleTransactions } from "@rainbot/db";
 import { warnAboutSharedBucket } from "@rainbot/storage";
-import type { Handle } from "@sveltejs/kit";
-import { limitIdleTransactions } from "@rainbot/db";
+import type { Handle, ServerInit } from "@sveltejs/kit";
 import { allowPaddle } from "$lib/server/csp";
 import { BILLING_CONFIG } from "$lib/server/env";
 import { verifySession } from "$lib/server/session";
@@ -12,6 +12,11 @@ warnAboutSharedBucket();
 // Before the first query. A transaction whose connection died would keep its
 // locks for hours, and the bot and the worker waiting for them.
 limitIdleTransactions();
+
+// Runs when the server starts, never while it is built.
+export const init: ServerInit = () => {
+  void announceAudioLimit("web");
+};
 
 export const handle: Handle = async ({ event, resolve }) => {
   const token = event.cookies.get("session");

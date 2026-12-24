@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
-  import type { RecordingDoubt, SessionWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
+  import type { AudioKept, RecordingDoubt, SessionWaitReason, RoomProgress, SessionRecap, SessionStatus } from "@rainbot/db";
   import { findHint, transcriptNote, type SessionStep } from "$lib/sessions";
   import { speakerHue } from "$lib/speakers";
   import { formatDate } from "$lib/dates";
@@ -68,6 +68,7 @@
       waitingFor: SessionWaitReason | null,
       stalled: boolean,
       recordingDoubt: RecordingDoubt | null,
+      audioKept: AudioKept | null,
     ) => void;
     // A single-microphone upload's steps (see getRoomProgress).
     onprogress?: (progress: RoomProgress) => void;
@@ -745,12 +746,14 @@
         waitingFor?: SessionWaitReason | null;
         stalled?: boolean;
         recordingDoubt?: RecordingDoubt | null;
+        audioKept?: AudioKept | null;
       };
       onstatus(
         update.status,
         update.waitingFor ?? null,
         update.stalled ?? false,
         update.recordingDoubt ?? null,
+        update.audioKept ?? null,
       );
     });
     source.addEventListener("progress", (event) => {

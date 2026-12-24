@@ -6,6 +6,7 @@ import {
   createRecordingSession,
   finishClosingSession,
   getAudioSegmentRefs,
+  getMissedAudio,
   getRecordingStoppedAt,
   LOST_CLIP_MESSAGE,
   listOrphanedAudioObject,
@@ -24,6 +25,7 @@ import {
   startTranscriptRebuild,
   startTranscriptRegeneration,
   type CreateRecordingSessionInput,
+  type MissedAudio,
   type RetryWorldUpdateResult,
   type SessionArtifactRef,
   type SegmentReadyResult,
@@ -302,6 +304,17 @@ async function missingAudio(sessionId: string, objectKeys: string[]): Promise<st
     console.warn(`Could not check whether session ${sessionId} still has its audio:`, error);
     return [];
   }
+}
+
+// Whether running a session again would find nothing: storage had none of the
+// audio it needs, and still has none ("session": all there was of it, "clips":
+// all that a finished one misses). Null when a run may help.
+export async function findMissedAudio(sessionId: string): Promise<MissedAudio["what"] | null> {
+  const missed = await getMissedAudio(sessionId);
+  if (!missed) return null;
+  const { what, audioObjectKeys } = missed;
+  const missing = await missingAudio(sessionId, audioObjectKeys);
+  return missing.length === audioObjectKeys.length ? what : null;
 }
 
 // Whether a transcript's stored file is known to be damaged or gone. It may be

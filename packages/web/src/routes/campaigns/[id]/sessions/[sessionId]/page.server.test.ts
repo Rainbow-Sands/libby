@@ -22,11 +22,14 @@ const db = vi.hoisted(() => ({
   getWorldSummary: vi.fn(),
   countUnsplitTracks: vi.fn(),
   isAdmin: vi.fn(),
+  audioLimit: vi.fn(() => ({ days: null, problem: null })),
+  getAudioKept: vi.fn(async () => null),
 }));
 const worker = vi.hoisted(() => ({
   requestFailedTranscriptionRetry: vi.fn(),
   requestInferenceRegeneration: vi.fn(),
   requestTranscriptRegeneration: vi.fn(),
+  findMissedAudio: vi.fn(async (): Promise<string | null> => null),
 }));
 
 vi.mock("$lib/server/billing", () => ({ billing: { sponsorshipsEnabled: true } }));

@@ -124,6 +124,10 @@ export type TranscriptionStatus = ValueOf<typeof TRANSCRIPTION_STATUSES>;
 export const WORLD_UPDATE_STATUSES = ["pending", "done", "skipped", "failed"] as const;
 export type WorldUpdateStatus = ValueOf<typeof WORLD_UPDATE_STATUSES>;
 
+// The services that read AUDIO_KEEP_DAYS.
+export const LIBBY_SERVICES = ["web", "worker", "discord"] as const;
+export type LibbyService = (typeof LIBBY_SERVICES)[number];
+
 // Why work is paused rather than retried. The settings reasons wait until an
 // admin fixes the AI settings: no model is set for its job, the transcription
 // (or speaker detection) model cannot do that job (or does not exist), or its

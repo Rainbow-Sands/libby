@@ -1,4 +1,5 @@
 import type {
+  AudioKept,
   KeptResults,
   ProcessingRunKind,
   SessionStatus,
@@ -6,6 +7,7 @@ import type {
   SessionWaitReason,
   WorldUpdateAfterRegeneration,
 } from "@rainbot/db";
+import { audioKeptNote, audioKeptSummary, keepsFor } from "./audio-kept.ts";
 import { formatDate } from "./dates.ts";
 
 // What is safe of sessions the world couldn't take, as the end of a sentence
@@ -169,8 +171,10 @@ export function sessionState(input: {
   // Every voice is left out (SessionDetail.everyoneLeftOut), for transcriptNote.
   everyoneLeftOut?: boolean;
   recordingDoubt?: RecordingDoubt | null;
+  // How long its audio is kept, while Libby still needs it (SessionDetail.audioKept).
+  audioKept?: AudioKept | null;
 }): SessionState {
-  const { status, waitingFor } = input;
+  const { status, waitingFor, audioKept = null } = input;
   if (status === "failed") {
     // Nothing waits on a failed session; Libby stopped.
     return state("failed", status, null);
@@ -200,7 +204,7 @@ export function sessionState(input: {
     return {
       phase: billing ? "waiting" : "on_hold",
       label: billing ? "Waiting" : "On hold",
-      note: sessionWaitNotice(waitingFor, step),
+      note: sessionWaitNotice(waitingFor, step, audioKept),
       holdNotice: null,
       worldStallNotice: null,
     };
@@ -215,7 +219,7 @@ export function sessionState(input: {
     const kept = input.kept ?? { hasRecap: false, hasTranscript: false };
     return { ...state("done", status, null), worldStallNotice: worldStalledNote(kept) };
   }
-  const hold = waitingFor ? sessionWaitNotice(waitingFor, status) : null;
+  const hold = waitingFor ? sessionWaitNotice(waitingFor, status, audioKept) : null;
   if (status === "recording" && input.recordingDoubt === "silent") {
     return { ...state("maybe_recording", status, hold), label: SILENT_LABEL, note: SILENT_NOTE };
   }
@@ -549,7 +553,46 @@ export function sessionTitle(session: SessionName, timeZone?: string): string {
 // busy period (busyAnswered). Only after AI_OUTAGE_MAX_HOLD_HOURS (7 days by
 // default, counted from when the provider went down or became busy) does held
 // work fail instead.
-export function sessionWaitNotice(reason: SessionWaitReason, status: SessionStatus): string {
+//
+// `audioKept` is set while there is a limit on audio and Libby still needs this
+// session's: the wait may outlast it, so each says until when it is all there.
+export function sessionWaitNotice(
+  reason: SessionWaitReason,
+  status: SessionStatus,
+  audioKept: AudioKept | null = null,
+): string {
+  if (audioKept && isBillingWait(reason)) {
+    const limited = limitedBillingNotice(reason, status, audioKept);
+    if (limited) return limited;
+  }
+  const kept = audioKept && audioKeptNote(audioKept);
+  const notice = waitNotice(reason, status);
+  return kept ? `${notice} ${kept}` : notice;
+}
+
+// Null where the usual words are true with a limit too.
+function limitedBillingNotice(
+  reason: "billing" | "billing_queued",
+  status: SessionStatus,
+  audioKept: AudioKept,
+): string | null {
+  if (status === "recording") {
+    return reason === "billing"
+      ? `Libby is recording as usual and will keep the audio for ${keepsFor(audioKept.days)}. If a subscription is active for this campaign by then, she'll write the transcript and recap.`
+      : null;
+  }
+  const kept = audioKeptNote(audioKept);
+  if (!kept) return null;
+  if (reason === "billing_queued") {
+    return `Libby is catching up on this campaign, oldest session first, and this one is in line. ${kept}`;
+  }
+  const after = audioKept.passed
+    ? ""
+    : " After that some may be gone, and she can't write up what's missing.";
+  return `Libby will write the recap once a subscription is active for this campaign. ${kept}${after}`;
+}
+
+function waitNotice(reason: SessionWaitReason, status: SessionStatus): string {
   const resume = "Libby will pick it back up as soon as";
   switch (reason) {
     // Billing: the page puts the link to subscribe, renew or sponsor after
@@ -769,7 +812,22 @@ export function failedWorldNote(
 // sessions, where it stands in for the status word. Covers every hold, for
 // the AI settings, an AI service outage, a busy provider or the storage; none
 // is a failure.
-export function sessionWaitSummary(reason: SessionWaitReason, status: SessionStatus): string {
+export function sessionWaitSummary(
+  reason: SessionWaitReason,
+  status: SessionStatus,
+  audioKept: AudioKept | null = null,
+): string {
+  if (audioKept && isBillingWait(reason)) {
+    if (reason === "billing" && status === "recording") {
+      return `The recap needs an active subscription within ${keepsFor(audioKept.days)}`;
+    }
+    const kept = audioKeptSummary(audioKept);
+    if (kept) return `${waitSummary(reason, status)}. ${kept}`;
+  }
+  return waitSummary(reason, status);
+}
+
+function waitSummary(reason: SessionWaitReason, status: SessionStatus): string {
   switch (reason) {
     case "billing":
       if (status === "recording") return "The recap will wait for an active subscription";

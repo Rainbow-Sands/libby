@@ -20,7 +20,7 @@ import {
   recordWorldUpdateFailure,
   startInferenceRegeneration,
   claimSegmentForTranscription,
-  clipAudioNotFound,
+  describeMissingClipAudio,
   parkCampaignWork,
   parkRun,
   parkSegment,
@@ -101,6 +101,7 @@ import {
   sweepOrphanedObjects,
   sweepStoredUploads,
 } from "@rainbot/storage";
+import { AUDIO_SWEEP_MS, sweepAudioWaits } from "./audio-sweep.ts";
 import { billingStartupLine, inferenceAllowed } from "./billing.ts";
 import { FfmpegError } from "./clip-audio.ts";
 import { detectSpeakers } from "./detect-speakers.ts";
@@ -227,10 +228,9 @@ async function materializeAudio(
     ).catch(async (error: unknown) => {
       if (!(await storage.isMissing(error))) throw error;
       // Trying again finds nothing either, and no provider is to blame.
-      const message = clipAudioNotFound(storage.bucket);
-      console.warn(
-        `[worker] session ${segment.sessionId} segment ${segment.segmentId}: ${message}`,
-      );
+      const { sessionId, segmentId } = segment;
+      const message = await describeMissingClipAudio(sessionId, segmentId, storage.bucket);
+      console.warn(`[worker] session ${sessionId} segment ${segmentId}: ${message}`);
       throw new ClipAudioNotFoundError(message);
     });
   } catch (error) {
@@ -1634,10 +1634,14 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   void sweepBillingWaits();
   const billingSweep = setInterval(() => void sweepBillingWaits(), BILLING_SWEEP_MS);
   billingSweep.unref();
+  void sweepAudioWaits();
+  const audioSweep = setInterval(() => void sweepAudioWaits(), AUDIO_SWEEP_MS);
+  audioSweep.unref();
   await abortPromise(signal);
   clearInterval(orphanSweep);
   clearInterval(uploadSweep);
   clearInterval(billingSweep);
+  clearInterval(audioSweep);
   endStorageWatch();
   await drainAndStop({
     queues: Object.values(JOB_QUEUES),

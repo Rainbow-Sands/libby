@@ -138,7 +138,7 @@ with a private reply ("Libby only lets the DM of <campaign> add players.").
 `/link-campaign` stays the DM's own: it links only campaigns the caller runs. With none
 to link, its reply and picker hint say how the caller can run a game, from
 `getCampaignCreation` in `@rainbot/db` (the web app's rule; wording in
-`commands/dm-access.ts`), so nobody is sent to a page that refuses them. Keep a new
+`commands/dm-access.ts`, which promises audio only for `AUDIO_KEEP_DAYS`), so nobody is sent to a page that refuses them. Keep a new
 command in `commands/registration.test.ts`.
 
 ## Session reminders

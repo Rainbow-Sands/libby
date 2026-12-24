@@ -1,5 +1,11 @@
 import { error, fail, redirect } from "@sveltejs/kit";
-import { campaignRefusal, dmTrialSessions, getDmAccount } from "@rainbot/db";
+import {
+  audioLimit,
+  campaignRefusal,
+  dmTrialSessions,
+  getDmAccount,
+  hasRecapsAndWorld,
+} from "@rainbot/db";
 import { billing } from "$lib/server/billing";
 import { startSubscriptionCheckout } from "$lib/server/billing/service";
 import { loginHref } from "$lib/login";
@@ -17,8 +23,17 @@ export const load: PageServerLoad = async ({ locals }) => {
     }) ?? null,
   ]);
   const refusal = account && campaignRefusal(account);
+  // Only the words for a limit on audio say what is on the shelf.
+  const hasShelf =
+    locals.user !== null && refusal !== null && audioLimit().days !== null
+      ? await hasRecapsAndWorld(locals.user.id).catch((cause: unknown) => {
+          console.error(`Could not read what ${locals.user?.id} has on the shelf:`, cause);
+          return false;
+        })
+      : false;
   return {
     refusal,
+    hasShelf,
     price: prices?.subscription ?? null,
     trialLimit: account?.trial.limit ?? dmTrialSessions(),
     trialRemaining: account?.trial.remaining ?? dmTrialSessions(),

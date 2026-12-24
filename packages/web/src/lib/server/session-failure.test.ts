@@ -25,7 +25,7 @@ const nothingLeft = (players: (string | null)[]) =>
     goneTracks: players.map((username, i) => ({ username, player: `${i}`, hasMore: false })),
   });
 const notFoundFix = (bucket: string) =>
-  `The storage answered, but the audio isn't in ${bucket}. Check that S3_BUCKET_AUDIO names the right bucket. If it does, a rule there may have deleted the audio because of its age, and then it can't be brought back. If the name was wrong, correct it and run this again.`;
+  `The storage answered, but the audio isn't in ${bucket}. Check that S3_BUCKET_AUDIO names the right bucket. If a rule there deletes old files, set AUDIO_KEEP_DAYS to its number of days. Then run it again.`;
 
 describe("describeSessionFailure", () => {
   it("tells admins to pick a model in AI providers when one is missing", () => {

@@ -68,6 +68,7 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
         stalled: false,
         worldStalled: false,
         recordingDoubt: null,
+        audioKept: null,
       });
 
       // Lines not seen before, folded into the whole-session list.
@@ -123,6 +124,8 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
             const worldStalled = progress?.worldStalled ?? false;
             // Why it may not be recording although its status says so.
             const recordingDoubt = progress?.recordingDoubt ?? null;
+            // How long the audio she still needs is kept.
+            const audioKept = progress?.audioKept ?? null;
             if (cancelled || request.signal.aborted) return;
             pending = take(transcriptLines(segments.segments, []));
             advance(segments.latestTranscribedAt);
@@ -134,6 +137,7 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
               stalled,
               worldStalled,
               recordingDoubt,
+              audioKept,
             });
             // A room recording also reports its steps, a little less often.
             if (room && (tick++ % 3 === 0 || current !== lastProgress)) {
@@ -155,6 +159,7 @@ export const GET: RequestHandler = async ({ params, locals, request, url }) => {
                   stalled,
                   worldStalled,
                   recordingDoubt,
+                  audioKept,
                 }),
               );
             }

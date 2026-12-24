@@ -6,10 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // the picker: what the web app would let them do. Who may create a campaign is
 // @rainbot/db's rule, tested in billing.db.test.ts.
 
+const audioLimitModule = await vi.hoisted(async () => {
+  const { parseAudioKeepDays, keepDaysText } = await import("../../../db/src/audio-limit.ts");
+  return { audioLimit: () => parseAudioKeepDays(process.env.AUDIO_KEEP_DAYS), keepDaysText };
+});
 const db = vi.hoisted(() => ({
   getCampaignCreation: vi.fn(),
   getUnlinkedCampaignsForDm: vi.fn(),
   linkCampaignToGuild: vi.fn(),
+  ...audioLimitModule,
 }));
 const env = vi.hoisted(() => ({
   WEB_URL: "https://libby.example/",
@@ -84,6 +89,19 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe("/link-campaign with a limit on audio", () => {
+  it.each([
+    ["30", "30 days"],
+    ["1", "1 day"],
+  ])("promises the audio for no longer than AUDIO_KEEP_DAYS=%s", async (days, kept) => {
+    vi.stubEnv("AUDIO_KEEP_DAYS", days);
+    db.getCampaignCreation.mockResolvedValue(creation(true, false, 3, 3));
+    expect((await reply()).content).toContain(
+      `${CREATE} Libby will record every session and keep the audio for ${kept}. You've used your 3 free sessions, so the recaps will wait. Subscribe at <https://libby.example/run-a-game> and she'll write up the ones she still has the audio of.`,
+    );
+  });
 });
 
 describe("/link-campaign with nothing to link", () => {

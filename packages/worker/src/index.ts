@@ -3,6 +3,7 @@ export {
   beginSessionShutdown,
   completeAudioSegment,
   discardAudioSegment,
+  findMissedAudio,
   finishSessionShutdown,
   registerAudioSegment,
   registerLateAudioSegments,

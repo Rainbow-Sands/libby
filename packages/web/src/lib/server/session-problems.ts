@@ -1,13 +1,16 @@
-import type {
-  AiSettingsWait,
-  FailedWorldUpdate,
-  HandledWorldUpdate,
-  SessionProblem,
-  StorageOutage,
-  StoppedCampaignWork,
-  StuckWorldUpdate,
-  UnusedClipsProblem,
+import {
+  ROOM_RECORDING_GONE,
+  audioLimit,
+  type AiSettingsWait,
+  type FailedWorldUpdate,
+  type HandledWorldUpdate,
+  type SessionProblem,
+  type StorageOutage,
+  type StoppedCampaignWork,
+  type StuckWorldUpdate,
+  type UnusedClipsProblem,
 } from "@rainbot/db";
+import { keptUntil } from "$lib/audio-kept";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
 import { goneTracksNote } from "$lib/transcript-gaps";
 import {
@@ -19,9 +22,11 @@ import {
 } from "$lib/sessions";
 import {
   alsoFindTracks,
+  audioExpiredFix,
   audioNotFoundFix,
   clipFailureFix,
   describeSessionFailure,
+  isSessionExpired,
   type FailureFix,
   type SessionFailureReason,
 } from "./session-failure";
@@ -101,6 +106,9 @@ export interface ProblemView {
   fix: FailureFix | null;
   // Where an "unused" entry's clips are, on the bot's computer.
   folder?: string;
+  // How long the audio a retry needs is there, or that it is gone, while there
+  // is a limit on audio.
+  audio?: string | null;
   // A hold's "Fix in AI providers" link: the hold clears itself once the
   // setting is fixed, so it has no other action.
   fixHref: string | null;
@@ -164,6 +172,27 @@ function namesReason(leftOut: number): string {
   return `${who} left out in Who's who after Libby wrote this recap, so it may still contain ${said}. She couldn't finish rewriting it.`;
 }
 
+// Why Libby has no text of the failed clips, when one reason holds for all.
+function clipsMissedFor({ failedClips, notFoundClips, expiredClips }: SessionProblem): string {
+  if (expiredClips > 0 && expiredClips === failedClips) return "whose audio Libby no longer has";
+  if (notFoundClips > 0 && notFoundClips === failedClips) return "whose audio Libby couldn't find";
+  return "Libby couldn't transcribe";
+}
+
+// Nothing while storage has said that some of it isn't there: then a date would
+// promise too much, and the reason and the fix say what is wrong.
+function audioLine(problem: SessionProblem, failure: SessionFailureReason | null): string | null {
+  const { audioKept, failedClips, expiredClips, notFoundClips } = problem;
+  if (problem.kind !== "failed" && problem.kind !== "partial") return null;
+  if (isSessionExpired(problem.error) || (expiredClips > 0 && expiredClips === failedClips)) {
+    return "Audio gone";
+  }
+  if (!audioKept?.until || notFoundClips > 0 || failure?.recoverable === false) return null;
+  if (problem.error === ROOM_RECORDING_GONE) return null;
+  const until = keptUntil(audioKept.until, "short");
+  return audioKept.passed ? `Audio may be gone since ${until}` : `All audio kept until ${until}`;
+}
+
 function problemReason(
   problem: SessionProblem,
   failure: SessionFailureReason | null,
@@ -180,10 +209,7 @@ function problemReason(
       const missing = seconds > 0 ? `, about ${formatDuration(seconds)}` : "";
       const parts = [
         lost > 0 && `${plural(lost, "clip", "clips")} never saved`,
-        failed > 0 &&
-          (problem.notFoundClips > 0 && problem.notFoundClips === problem.failedClips
-            ? `${plural(failed, "clip", "clips")} whose audio Libby couldn't find`
-            : `${plural(failed, "clip", "clips")} Libby couldn't transcribe`),
+        failed > 0 && `${plural(failed, "clip", "clips")} ${clipsMissedFor(problem)}`,
       ].filter(Boolean);
       return `Libby finished this session with ${plural(clips, "gap", "gaps")} in the transcript${missing}: ${parts.join(" and ")}.${gone ? ` ${gone}` : ""}`;
     }
@@ -341,11 +367,17 @@ function problemRetry(
 function problemFix(problem: SessionProblem, failure: SessionFailureReason | null) {
   if (failure) return failure.fix;
   if (problem.kind !== "partial") return null;
+  const { failedClips, notFoundClips, expiredClips, audioBucket, audioKept } = problem;
   const { goneTracks } = problem.clipFailures;
-  if (problem.failedClips === 0) return goneTracks.length > 0 ? audioNotFoundFix(null) : null;
-  return problem.notFoundClips === problem.failedClips
-    ? audioNotFoundFix(problem.audioBucket)
-    : alsoFindTracks(clipFailureFix(problem.clipFailures), goneTracks);
+  if (failedClips === 0) return goneTracks.length > 0 ? audioNotFoundFix(null, audioKept) : null;
+  if (notFoundClips < failedClips) {
+    const fix = clipFailureFix({ ...problem.clipFailures, audioKept });
+    return alsoFindTracks(fix, goneTracks, audioKept);
+  }
+  const { days } = audioLimit();
+  return expiredClips === failedClips && days !== null
+    ? audioExpiredFix(days)
+    : audioNotFoundFix(audioBucket, audioKept);
 }
 
 // The newest run of a session listed for its names can be a later
@@ -373,6 +405,7 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
           ...problem.clipFailures,
           hasTranscript: problem.hasTranscript,
           hasRecap: problem.hasRecap,
+          audioKept: problem.audioKept,
         })
       : null;
   return {
@@ -397,6 +430,7 @@ export function toProblemView(problem: SessionProblem, now: Date): ProblemView {
     retry: problemRetry(problem, failure, title),
     worldRetry: false,
     fix: problemFix(problem, failure),
+    audio: audioLine(problem, failure),
     fixHref: null,
     handledAt: problem.handledAt,
     handledBy: problem.handledBy,

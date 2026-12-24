@@ -1,10 +1,12 @@
 <script lang="ts">
   import { enhance } from "$app/forms";
+  import { audioKeptNote } from "$lib/audio-kept";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
+  const keptNote = $derived(data.audioKept && audioKeptNote(data.audioKept));
 
   type Speaker = PageData["speakers"][number];
 
@@ -118,7 +120,7 @@
             : "If you change a name, Libby will use it when she writes the recap, once a subscription is active for this campaign."
           : "Changing a name writes the transcript and recap again."
         : data.waits
-          ? "Confirm the names now, and Libby will write the recap once a subscription is active for this campaign."
+          ? `Confirm the names now, and Libby will write the recap once a subscription is active for this campaign.${keptNote ? ` ${keptNote}` : ""}`
           : "The recap is written once you confirm."}
     </p>
 

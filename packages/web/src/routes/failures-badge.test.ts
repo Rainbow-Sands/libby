@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ countOpenSessionProblems: vi.fn(), isAdmin: vi.fn() }));
+const db = vi.hoisted(() => ({
+  countOpenSessionProblems: vi.fn(),
+  isAdmin: vi.fn(),
+  audioLimit: vi.fn((): { days: number | null; problem: unknown } => ({
+    days: null,
+    problem: null,
+  })),
+  audioLimitWarning: () => ({ title: "Audio limit", text: "Wrong." }),
+  getDifferingAudioLimits: vi.fn(async (): Promise<unknown> => null),
+}));
 const storage = vi.hoisted(() => ({ sharedBucketName: vi.fn((): string | null => null) }));
 vi.mock("@rainbot/db", () => db);
 vi.mock("@rainbot/storage", () => storage);
@@ -25,6 +34,16 @@ describe("the badge on the Admin link", () => {
     expect(await badge()).toBe(2);
     storage.sharedBucketName.mockReturnValue("libby-files");
     expect(await badge()).toBe(3);
+  });
+
+  it("counts what is wrong with AUDIO_KEEP_DAYS", async () => {
+    db.audioLimit.mockReturnValue({ days: null, problem: { kind: "invalid", value: "x" } });
+    expect(await badge()).toBe(3);
+    db.getDifferingAudioLimits.mockResolvedValue([
+      { service: "web", days: null },
+      { service: "worker", days: 30 },
+    ]);
+    expect(await badge()).toBe(4);
   });
 
   it("tells nobody but site admins", async () => {

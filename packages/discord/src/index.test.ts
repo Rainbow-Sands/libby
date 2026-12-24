@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   limitQueries: vi.fn(),
+  announceAudioLimit: vi.fn(),
   startJobQueue: vi.fn(),
   isDatabaseUnreachable: vi.fn(),
 }));

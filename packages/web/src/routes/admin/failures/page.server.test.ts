@@ -3,6 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   SESSION_PROBLEM_KINDS: ["failed", "partial", "stuck", "names"],
   isAdmin: vi.fn(),
+  audioLimit: vi.fn((): { days: number | null; problem: unknown } => ({
+    days: null,
+    problem: null,
+  })),
+  audioLimitWarning: vi.fn(),
+  getDifferingAudioLimits: vi.fn(async (): Promise<unknown> => null),
   getSessionDetail: vi.fn(),
   // As in @rainbot/db's domain.ts.
   aiHeldJob: (reason: string) => reason.split("_")[0],

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
-  import { plural, untilYou } from "$lib/billing";
+  import { keepsFor } from "$lib/audio-kept";
+  import { plural, startAgain, untilYou } from "$lib/billing";
   import type { ActionData, PageData } from "./$types";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -21,8 +22,14 @@
     </p>
   {:else if data.waits}
     <p class="trial">
-      Set up your campaign now and Libby will record every session and keep it safe. The recaps wait
-      until you <a href="/run-a-game">{untilYou(data.waits)}</a>.
+      {#if data.audioKeepDays === null}
+        Set up your campaign now and Libby will record every session and keep it safe. The recaps wait
+        until you <a href="/run-a-game">{untilYou(data.waits)}</a>.
+      {:else}
+        Set up your campaign now and Libby will record every session and keep the audio for
+        {keepsFor(data.audioKeepDays)}. <a href="/run-a-game">{startAgain(data.waits)}</a> in that time and
+        she'll write the recaps too.
+      {/if}
     </p>
   {/if}
 

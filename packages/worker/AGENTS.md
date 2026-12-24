@@ -687,3 +687,10 @@ takes a campaign's next session once the one before it is done. The worker
 needs `PADDLE_PRICE_ID` and `DM_TRIAL_SESSIONS`: without the first it
 processes everything. It logs which it is, and the trial limit, when it starts
 (`billingStartupLine`).
+
+With `AUDIO_KEEP_DAYS` set, `sweepAudioWaits` (`audio-sweep.ts`) runs once an hour. It
+posts one reminder per channel a week before the audio of sessions waiting for billing
+may go (`audio-reminder.ts`, which looks for an earlier one first), and ends a waiting
+session once storage says that all of its audio is gone. It asks about each at most
+once a day, and storage that can't answer ends nothing. Such a session posts no
+failure notice in Discord.

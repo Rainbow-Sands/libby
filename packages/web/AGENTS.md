@@ -181,7 +181,13 @@ for workspace-wide conventions.
   `describeSessionFailure`, linked to AI providers where that is the place)
   and one "Run again" for after the fix; lost audio gets "Finish without
   lost clips" instead. Audio that isn't in the bucket is said as such, naming
-  the bucket (`audioNotFoundFix`), and keeps "Run again". Those post to the session page's own actions, which
+  the bucket (`audioNotFoundFix`), and keeps "Run again". With `AUDIO_KEEP_DAYS`
+  set, audio past its date is said to have expired instead (`audioExpiredFix`),
+  and Run again asks storage first (`findMissedAudio`): 409 while it still has
+  none. Wrong or differing values of the setting are warnings at the top
+  (`audio-warnings.ts`), counted by the badge and never handled. Every promise about
+  keeping audio goes by the layout's `audioKeepDays` and `$lib/audio-kept.ts`; without
+  a limit the words are as they were. Those post to the session page's own actions, which
   check `users.is_admin`; stuck ones post to the page's `restartStuck`
   ("Restart this step") or `stopRecording` ("Stop and process what was
   saved"), which call `restartStuckRun`/`stopLostRecording` and refuse a run

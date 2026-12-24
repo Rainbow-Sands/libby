@@ -52,6 +52,7 @@ function shown(
         storage: toStorageOutageView(outages, [], waits, NOW, [], "7 days"),
         uploads,
         uploadsError,
+        audioWarnings: [],
         recordingStallMinutes: 30,
       } as never,
     },

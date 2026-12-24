@@ -687,6 +687,7 @@ describe("closing a session", () => {
       unknownLength: 0,
       goneTracks: [],
       notFound: 0,
+      expired: 0,
     });
   });
 

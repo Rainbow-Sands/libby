@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { audioKeptFromSql, sessionAudioKept, type AudioKept } from "./audio-limit.ts";
 import { runBillingWaitSql, worldBillingWaitSql } from "./billing-wait-sql.ts";
 import { db } from "./client.ts";
 import { listAiSlowHolds } from "./ai-slow.ts";
@@ -299,6 +300,8 @@ export interface CampaignSessionSummary {
   // outage, read the same way as the session page's (sessionWaitingFor), and
   // null once the session has stalled.
   waitingFor: SessionWaitReason | null;
+  // How long the audio Libby still needs is kept (sessionAudioKept).
+  audioKept: AudioKept | null;
   // Libby stopped partway through it, by the failures page's rule for a stuck
   // run (withStalls). False again once the run moves.
   stalled: boolean;
@@ -342,6 +345,7 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
         startedAt: sessions.startedAt,
         endedAt: sessions.endedAt,
         waitingFor: sessionWaitingFor(),
+        audioFrom: audioKeptFromSql(),
         ...stallColumns(),
         ...worldStallColumns(),
         recordingDoubt: recordingDoubtSql(),
@@ -360,7 +364,10 @@ export async function getCampaignDetail(campaignId: string): Promise<CampaignDet
     description: campaign.description,
     linked: campaign.guildId !== null,
     members,
-    sessions: sessionRows,
+    sessions: sessionRows.map(({ audioFrom, ...session }) => ({
+      ...session,
+      audioKept: sessionAudioKept(session.status, audioFrom),
+    })),
   };
 }
 
@@ -381,6 +388,8 @@ export interface SessionDetail {
   // regeneration runs, this is that run's wait. Null once the session has
   // stalled: it is stuck, not on hold.
   waitingFor: SessionWaitReason | null;
+  // How long the audio Libby still needs is kept (sessionAudioKept).
+  audioKept: AudioKept | null;
   // Libby stopped partway through it, or through its regeneration, by the
   // failures page's rule for a stuck run (withStalls).
   stalled: boolean;
@@ -570,6 +579,7 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
         recap: sessions.recap,
         recapSections: sessions.recapSections,
         waitingFor: sessionWaitingFor(),
+        audioFrom: audioKeptFromSql(),
         recapNamesBehind: recapNamesBehindSql(),
         recapLeftOut: recapLeftOutSql(),
         recordLeftOut: ledgerLeftOutSql(),
@@ -600,9 +610,10 @@ export async function getSessionDetail(sessionId: string): Promise<SessionDetail
 
   const { transcriptArtifact, detailedRecordArtifact, ledgerArtifact } = artifactRefs(artifacts);
 
-  const { regenerationKind, regenerationStep, regenerationStartedAt, ...row } = session;
+  const { regenerationKind, regenerationStep, regenerationStartedAt, audioFrom, ...row } = session;
   return {
     ...row,
+    audioKept: sessionAudioKept(row.status, audioFrom),
     regeneration: toRegeneration({ regenerationKind, regenerationStep, regenerationStartedAt }),
     transcriptArtifact,
     detailedRecordArtifact,
@@ -737,6 +748,8 @@ export async function listEarlierSessionTitles(
 export interface SessionProgress {
   status: SessionStatus;
   waitingFor: SessionWaitReason | null;
+  // How long the audio Libby still needs is kept (sessionAudioKept).
+  audioKept: AudioKept | null;
   stalled: boolean;
   worldStalled: boolean;
   recordingDoubt: RecordingDoubt | null;
@@ -750,6 +763,7 @@ export async function getSessionProgress(sessionId: string): Promise<SessionProg
     .select({
       status: sessions.status,
       waitingFor: sessionWaitingFor(),
+      audioFrom: audioKeptFromSql(),
       ...stallColumns(),
       ...worldStallColumns(),
       recordingDoubt: recordingDoubtSql(),
@@ -765,6 +779,7 @@ export async function getSessionProgress(sessionId: string): Promise<SessionProg
     ? {
         status: session.status,
         waitingFor: session.waitingFor ?? null,
+        audioKept: sessionAudioKept(session.status, session.audioFrom),
         stalled: session.stalled,
         worldStalled: session.worldStalled,
         recordingDoubt: session.recordingDoubt,

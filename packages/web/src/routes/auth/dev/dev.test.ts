@@ -15,6 +15,7 @@ vi.mock("$lib/server/env", () => ({
 }));
 
 vi.mock("@rainbot/db", () => ({
+  audioLimit: () => ({ days: null, problem: null }),
   listUsersForAdmin: vi.fn(async () => [
     {
       id: "100000000000000001",

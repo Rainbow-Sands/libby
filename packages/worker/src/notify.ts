@@ -17,6 +17,10 @@ interface SessionNotification {
 
 const DISCORD_API = "https://discord.com/api/v10";
 
+export function sessionPage(campaignId: string, sessionId: string): string {
+  return sessionUrl(WEB_URL, campaignId, sessionId);
+}
+
 // Looks through the channel's latest messages for a link this bot already
 // posted, so a retry after a send whose reply was lost does not post twice.
 // Discord's nonce only catches a repeat within a few minutes, and retries back
@@ -36,11 +40,17 @@ export async function sessionLinkPosted(
         ? [sessionMessage(outcome, url)]
         : [sessionMessage("ready", url), sessionMessage("recovered", url, input.title)],
   );
+  const messages = await recentMessages(input.channelId);
+  return messages.some((content) => contents.has(content));
+}
+
+// What bots wrote in the channel lately. Empty when this one may not look.
+export async function recentMessages(channelId: string): Promise<string[]> {
   const response = await fetch(
-    `${DISCORD_API}/channels/${encodeURIComponent(input.channelId)}/messages?limit=100`,
+    `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages?limit=100`,
     { headers: { Authorization: `Bot ${DISCORD_TOKEN}` } },
   );
-  if (response.status === 403 || response.status === 404) return false;
+  if (response.status === 403 || response.status === 404) return [];
   if (!response.ok) {
     const detail = await response.text();
     const message = `Discord refused to list the channel's messages (${response.status}): ${detail}`;
@@ -54,9 +64,7 @@ export async function sessionLinkPosted(
     author?: { bot?: boolean };
     content?: string;
   }[];
-  return messages.some(
-    (message) => message.author?.bot === true && contents.has(message.content ?? ""),
-  );
+  return messages.flatMap(({ author, content }) => (author?.bot === true ? [content ?? ""] : []));
 }
 
 // Posts a link to the session page: the recap when it is ready, or the page
@@ -66,8 +74,22 @@ export async function postSessionLink(
   outcome: SessionOutcome = "ready",
 ): Promise<void> {
   const url = sessionUrl(WEB_URL, input.campaignId, input.sessionId);
+  await postMessage(
+    input.channelId,
+    sessionMessage(outcome, url, input.title),
+    sessionMessageNonce(outcome, input.sessionId),
+  );
+}
+
+// Posts a message that pings nobody. Discord drops a repeat with the same nonce
+// for a few minutes.
+export async function postMessage(
+  channelId: string,
+  content: string,
+  nonce: string,
+): Promise<void> {
   const response = await fetch(
-    `${DISCORD_API}/channels/${encodeURIComponent(input.channelId)}/messages`,
+    `${DISCORD_API}/channels/${encodeURIComponent(channelId)}/messages`,
     {
       method: "POST",
       headers: {
@@ -75,9 +97,9 @@ export async function postSessionLink(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        content: sessionMessage(outcome, url, input.title),
+        content,
         allowed_mentions: { parse: [] },
-        nonce: sessionMessageNonce(outcome, input.sessionId),
+        nonce,
         enforce_nonce: true,
       }),
     },

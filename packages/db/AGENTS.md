@@ -412,6 +412,19 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   the stuck rules); `nextRecapLinkStep` passes over recaps it may not link and
   names one to wait at once only those are left. The world is still written
   strictly in order, so a session it needs first does hold up later ones.
+- `audio-limit.ts` / `audio-waits.ts` — `AUDIO_KEEP_DAYS`, how long a rule on the
+  audio bucket keeps files. Libby deletes nothing by it, and no value stops a
+  service: one that can't be read counts as no limit (`parseAudioKeepDays`).
+  `audioKept` gives one date for every reader, the last day on which all the audio is
+  certainly there; `needsAudioSql` says which clips still need theirs. Each service
+  saves its value at start (`announceAudioLimit`, `service_settings`), so the failures
+  page can say when they differ. That audio is gone is never final and never stored as
+  a block: `describeMissingClipAudio` says "expired" only when storage answered that it
+  isn't there and it is older than the limit, and a run asks again
+  (`getMissedAudio`). `listExpiredWaits`/`endExpiredWait` end a session waiting for
+  billing only when no clip has text and none is still on the bot's disk; it fails
+  without using a trial session. `listAudioReminders` lists sessions waiting for
+  billing within `AUDIO_REMINDER_DAYS` of their date, each told once.
 - `billing-wait-sql.ts` — the SQL for the same rules, shared with the
   failures page and the session pages. A parked run is not stuck or stalled,
   however old, unless billing is active, its turn has come and nothing in its

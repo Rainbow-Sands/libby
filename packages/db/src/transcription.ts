@@ -15,6 +15,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import { audioLimit, clipStoredSql, hasExpired, keepDaysText } from "./audio-limit.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue } from "./jobs.ts";
 import { STORAGE_GAVE_UP_PREFIX, type HoldReason } from "./domain.ts";
@@ -28,7 +29,7 @@ import {
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { laterRunNotification } from "./run-notification.ts";
 import { laterRunSession } from "./run-session-status.ts";
-import { failRun } from "./run-failure.ts";
+import { SESSION_AUDIO_EXPIRED, failRun } from "./run-failure.ts";
 import {
   processingRuns,
   sessionArtifacts,
@@ -330,9 +331,50 @@ export function clipAudioNotFound(bucket: string): string {
   return `${CLIP_AUDIO_NOT_FOUND}: it isn't in the bucket "${bucket}"`;
 }
 
-// Whether the clip in scope has that error, and the bucket it names.
+// The same once the clip is older than AUDIO_KEEP_DAYS: a rule on the bucket
+// deleted it, as expected. It isn't final either, since the bucket may keep
+// deleted files for a while, or be the wrong one.
+const CLIP_AUDIO_EXPIRED = "Libby no longer has this clip's audio";
+const expired = (what: string, bucket: string, days: number) =>
+  `${what}: it was older than ${keepDaysText(days)} and isn't in the bucket "${bucket}"`;
+
+export function clipAudioExpired(bucket: string, days: number): string {
+  return expired(CLIP_AUDIO_EXPIRED, bucket, days);
+}
+
+// The error of a run all of whose audio has expired. The web app's
+// session-failure.ts reads it.
+export function sessionAudioExpired(bucket: string, days: number): string {
+  return expired(SESSION_AUDIO_EXPIRED, bucket, days);
+}
+
+// Which of the two a clip gets when storage says it doesn't have its audio.
+export async function describeMissingClipAudio(
+  sessionId: string,
+  segmentId: string,
+  bucket: string,
+): Promise<string> {
+  const { days } = audioLimit();
+  if (days === null) return clipAudioNotFound(bucket);
+  const [clip] = await db
+    .select({ storedAt: clipStoredSql() })
+    .from(sessionSegments)
+    .innerJoin(sessions, eq(sessions.id, sessionSegments.sessionId))
+    .where(and(eq(sessionSegments.sessionId, sessionId), eq(sessionSegments.segmentId, segmentId)));
+  return clip && hasExpired(clip.storedAt, days)
+    ? clipAudioExpired(bucket, days)
+    : clipAudioNotFound(bucket);
+}
+
+// Whether the clip in scope has either error, whether it is the second, and the
+// bucket it names.
 export function clipAudioNotFoundSql(): SQL<boolean> {
-  return sql<boolean>`coalesce(starts_with(${sessionSegments.error}, ${CLIP_AUDIO_NOT_FOUND}), false)`;
+  return sql<boolean>`(coalesce(starts_with(${sessionSegments.error}, ${CLIP_AUDIO_NOT_FOUND}), false)
+    or ${clipAudioExpiredSql()})`;
+}
+
+export function clipAudioExpiredSql(): SQL<boolean> {
+  return sql<boolean>`coalesce(starts_with(${sessionSegments.error}, ${CLIP_AUDIO_EXPIRED}), false)`;
 }
 
 export function audioBucketSql(): SQL<string | null> {
@@ -343,11 +385,16 @@ export function audioBucketSql(): SQL<string | null> {
 // one it couldn't transcribe, or anything else. The web app's
 // session-failure.ts knows both.
 function noClipMessage(errors: (string | null)[]): string {
-  const [first] = errors.map((error) => error?.replace(NO_LINE_TO_KEEP, ""));
-  if (!first || !errors.every((error) => error?.startsWith(CLIP_AUDIO_NOT_FOUND))) {
+  const own = errors.map((error) => error?.replace(NO_LINE_TO_KEEP, ""));
+  const unexplained = own.find((error) => error?.startsWith(CLIP_AUDIO_NOT_FOUND));
+  const rest = own.filter((error) => !error?.startsWith(CLIP_AUDIO_NOT_FOUND));
+  if (own.length === 0 || !rest.every((error) => error?.startsWith(CLIP_AUDIO_EXPIRED))) {
     return NO_CLIP_MESSAGE;
   }
-  return first.replace(CLIP_AUDIO_NOT_FOUND, "Libby couldn't find this session's audio");
+  // One clip that shouldn't be missing yet is worth an admin's look.
+  return unexplained
+    ? unexplained.replace(CLIP_AUDIO_NOT_FOUND, "Libby couldn't find this session's audio")
+    : own[0]!.replace(CLIP_AUDIO_EXPIRED, SESSION_AUDIO_EXPIRED);
 }
 
 // Ends the error of a clip without text in a run that puts together a transcript
@@ -896,6 +943,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
       player: sql<string>`case when ${goneTrackSql()} then ${playerTrackSql()} end`,
       hasMore: sql<boolean>`(${goneTrackSql()} and ${playerHasMoreSql()})`,
       notFound: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioNotFoundSql()}`,
+      expired: sql<boolean>`${sessionSegments.audioStatus} = 'ready' and ${clipAudioExpiredSql()}`,
     })
     .from(sessionSegments)
     .leftJoin(
@@ -912,6 +960,7 @@ export async function getTranscriptGapSummary(sessionId: string): Promise<Sessio
   return {
     ...summarizeTranscriptGaps(clips),
     notFound: clips.filter(({ notFound }) => notFound).length,
+    expired: clips.filter((clip) => clip.expired).length,
     goneTracks: rows
       .filter(({ gone }) => gone)
       .map(({ username, player, hasMore }) => ({ username, player, hasMore })),
@@ -930,7 +979,8 @@ function playerHasMoreSql(): SQL<boolean> {
       and "other"."audio_status" is distinct from 'discarded'
       and ("other"."transcript" is not null
         or not (coalesce("other"."error" = ${TRACK_RECORDING_GONE}, false)
-          or coalesce(starts_with("other"."error", ${CLIP_AUDIO_NOT_FOUND}), false))))`;
+          or coalesce(starts_with("other"."error", ${CLIP_AUDIO_NOT_FOUND}), false)
+          or coalesce(starts_with("other"."error", ${CLIP_AUDIO_EXPIRED}), false))))`;
 }
 
 export interface ClipFailures {

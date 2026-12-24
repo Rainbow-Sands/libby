@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PageData } from "./$types";
   import { page } from "$app/state";
+  import { keepsFor } from "$lib/audio-kept";
   import { discordLoginHref } from "$lib/login";
   import { ACCESS_ENDED, firstSessions, plural, startAgain } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
@@ -50,8 +51,14 @@
           {:else if data.refusal?.reason === "trial_used" && data.trial}
             You've used your {plural(data.trial.limit, "free session")}.
           {/if}
-          Set up a campaign and Libby will record your sessions and keep them safe.
-          {data.refusal ? startAgain(data.refusal) : "Subscribe"} and she'll write the recaps too.
+          {#if data.audioKeepDays === null}
+            Set up a campaign and Libby will record your sessions and keep them safe.
+            {data.refusal ? startAgain(data.refusal) : "Subscribe"} and she'll write the recaps too.
+          {:else}
+            Set up a campaign and Libby will record your sessions and keep the audio for
+            {keepsFor(data.audioKeepDays)}. {data.refusal ? startAgain(data.refusal) : "Subscribe"} in that
+            time and she'll write the recaps too.
+          {/if}
         </p>
         {#if data.refusal?.action === "renew"}
           <p class="choices">

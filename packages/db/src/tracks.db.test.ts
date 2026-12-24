@@ -31,6 +31,7 @@ import { STORAGE_GAVE_UP_PREFIX } from "./domain.ts";
 import {
   canFinishWithGaps,
   claimSegmentForTranscription,
+  clipAudioExpired,
   clipAudioNotFound,
   completeSegmentTranscription,
   failSegmentTranscription,
@@ -485,15 +486,15 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
     ]);
     await failTrackSplit(job("track-02"), TRACK_RECORDING_GONE);
     const hasMore = async () => (await getClipFailures(sessionId)).goneTracks[0]!.hasMore;
-    const miss = async (id: string) => {
+    const miss = async (id: string, error: string) => {
       const jobId = (await segment(sessionId, id))!.transcriptionJobId!;
       await claimSegmentForTranscription(jobId, runId, sessionId, id);
-      await failSegmentTranscription(jobId, runId, sessionId, id, clipAudioNotFound("audio"));
+      await failSegmentTranscription(jobId, runId, sessionId, id, error);
     };
     // The audio of the second clip may still be there.
-    await miss("track-01-00001");
+    await miss("track-01-00001", clipAudioNotFound("audio"));
     expect(await hasMore()).toBe(true);
-    await miss("track-01-00002");
+    await miss("track-01-00002", clipAudioExpired("audio", 30));
     expect(await hasMore()).toBe(false);
     // Text it has already stays, whatever became of the audio.
     await db

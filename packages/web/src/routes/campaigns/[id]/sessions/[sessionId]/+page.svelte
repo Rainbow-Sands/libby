@@ -64,6 +64,10 @@
   let recordingDoubt = $derived(
     streamedDoubt === undefined ? data.session.recordingDoubt : streamedDoubt,
   );
+  // How long the audio Libby still needs is kept, while there is a limit.
+  type AudioKept = PageData["session"]["audioKept"];
+  let streamedAudioKept = $state<{ value: AudioKept } | null>(null);
+  let audioKept = $derived(streamedAudioKept ? streamedAudioKept.value : data.session.audioKept);
   // Libby stopped partway through its world update, by the same rule.
   let streamedWorldStalled = $state<boolean | null>(null);
   let worldStalled = $derived(streamedWorldStalled ?? data.session.worldStalled);
@@ -117,6 +121,7 @@
       kept: data.kept,
       laterInWorld: data.session.laterInWorld,
       recordingDoubt,
+      audioKept,
     }),
   );
   // Voices left out since the recap and the notes were written. With nothing
@@ -687,11 +692,12 @@
       {stalled}
       {recordingDoubt}
       bind:voices
-      onstatus={(status, waiting, nowStalled, nowDoubt) => {
+      onstatus={(status, waiting, nowStalled, nowDoubt, nowKept) => {
         streamedStatus = status;
         streamedWaitingFor = { value: waiting };
         streamedStalled = nowStalled;
         streamedDoubt = nowDoubt;
+        streamedAudioKept = { value: nowKept };
       }}
       onprogress={(progress) => (streamedProgress = progress)}
       oncomplete={onTranscriptComplete}
@@ -851,11 +857,12 @@
         failureShown={Boolean(data.failure)}
         everyoneLeftOut={data.session.everyoneLeftOut}
         {stalled}
-        onstatus={(status, waiting, nowStalled, nowDoubt) => {
+        onstatus={(status, waiting, nowStalled, nowDoubt, nowKept) => {
           streamedStatus = status;
           streamedWaitingFor = { value: waiting };
           streamedStalled = nowStalled;
           streamedDoubt = nowDoubt;
+        streamedAudioKept = { value: nowKept };
         }}
         oncomplete={onTranscriptComplete}
       />

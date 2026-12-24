@@ -2,6 +2,7 @@
   import { plural } from "$lib/billing";
   import { deserialize } from "$app/forms";
   import type { ActionResult } from "@sveltejs/kit";
+  import { keepsFor } from "$lib/audio-kept";
   import Breadcrumbs from "$lib/components/Breadcrumbs.svelte";
   import UploadProgress from "$lib/components/UploadProgress.svelte";
   import { initialPlayedAt } from "$lib/played-at";
@@ -380,8 +381,13 @@
   {:else}
   {#if data.waits}
     <p class="trial" role="note">
-      Upload as usual and Libby will keep the recording safe. She'll write it up once a subscription is
-      active for this campaign.
+      {#if data.audioKeepDays === null}
+        Upload as usual and Libby will keep the recording safe. She'll write it up once a subscription
+        is active for this campaign.
+      {:else}
+        Upload as usual and Libby will keep the audio for {keepsFor(data.audioKeepDays)}. If a
+        subscription is active for this campaign by then, she'll write it up.
+      {/if}
     </p>
   {/if}
   {#if data.trialRemaining !== null}

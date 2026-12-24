@@ -1,10 +1,20 @@
 <script lang="ts">
+  import { keepsFor } from "$lib/audio-kept";
   import { SUBSCRIPTION_LABELS, TAX_NOTE, formatDay, formatPrice, plural, whyWaiting } from "$lib/billing";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
   const account = $derived(data.account);
+  // How long audio is kept ("30 days"), or null without a limit.
+  const kept = $derived(data.audioKeepDays === null ? null : keepsFor(data.audioKeepDays));
+  // Ends "Libby still records new sessions".
+  function recapsWait(again: boolean): string {
+    const subscribe = again ? "ubscribe again" : "ubscribe";
+    return kept === null
+      ? `. Their recaps wait until you s${subscribe}.`
+      : ` and keeps the audio for ${kept}. S${subscribe} within ${kept} of a session and she'll write its recap too.`;
+  }
   const now = Date.now();
   const creditLive = $derived(
     !!account.dmCreditUntil && new Date(account.dmCreditUntil).getTime() > now,
@@ -46,8 +56,9 @@
       Libby couldn't take your last payment. She'll keep trying for up to a week; update your card so
       your recaps keep coming.
     {:else if subscribed && account.subscriptionCancelsAtPeriodEnd}
-      You're subscribed until {renews}. It won't renew. Libby will still record after that, but new
-      recaps will wait until you subscribe again.
+      You're subscribed until {renews}. It won't renew. Libby will still record after that{kept === null
+        ? ", but new recaps will wait until you subscribe again."
+        : ` and keep the audio for ${kept}. Subscribe again within ${kept} of a session and she'll write its recap too.`}
     {:else if subscribed && creditLive}
       You're subscribed. Credit covers you until {formatDay(account.dmCreditUntil)}, and your next
       charge is on {renews}{price ? `: ${price}, ${TAX_NOTE}` : ""}.
@@ -57,12 +68,10 @@
       Credit covers you until {formatDay(account.dmCreditUntil)}.
     {:else if data.refusal?.reason === "subscription_ended"}
       Your subscription ended{renews ? ` on ${renews}` : ""}. Your campaigns are all still on the
-      shelf, and Libby still records new sessions. Their recaps wait until you subscribe again.
+      shelf, and Libby still records new sessions{recapsWait(true)}
     {:else if data.refusal?.reason === "credit_ended"}
       Your credit ran out on {formatDay(account.dmCreditUntil)}. Your campaigns are all still on the
-      shelf, and Libby still records new sessions. Their recaps wait until you subscribe{data.refusal.action === "renew"
-        ? " again"
-        : ""}.
+      shelf, and Libby still records new sessions{recapsWait(data.refusal.action === "renew")}
     {:else if account.subscriptionStatus === "canceled"}
       Your subscription ended{renews ? ` on ${renews}` : ""}. You still have {plural(
         account.trial.remaining,
@@ -75,8 +84,12 @@
       {#if data.refusal && whyWaiting(data.refusal, account.trial.limit)}
         {whyWaiting(data.refusal, account.trial.limit)}.
       {/if}
-      Libby still records new
-      sessions; subscribe and she'll write up any that are waiting.
+      {#if kept === null}
+        Libby still records new sessions; subscribe and she'll write up any that are waiting.
+      {:else}
+        Libby still records new sessions and keeps the audio for {kept}; subscribe and
+        she'll write up the waiting ones she still has the audio of.
+      {/if}
     {:else}
       You're a player here. To run a game of your own, see <a href="/run-a-game">Run a game</a>.
     {/if}
