@@ -3733,6 +3733,14 @@ describe("a session before Libby is in voice", () => {
     expect(getUnfinishedShutdown(GUILD)).toBeNull();
   });
 
+  it("notes who is there for the next process only once she is in voice", async () => {
+    const { session, supervisor } = attach();
+    await runUntilSettled(session.control.refresh());
+    expect(readStrangerNote(sessionDir).guests).toEqual([]);
+    supervisor.onJoined!();
+    expect(readStrangerNote(sessionDir).guests).toEqual(["alice"]);
+  });
+
   // Only a grace period of 0 gets here: with any other the session has ended before.
   it("ends as empty when no time is given, though someone was told that she keeps trying", async () => {
     const { session, supervisor, watch } = attach();

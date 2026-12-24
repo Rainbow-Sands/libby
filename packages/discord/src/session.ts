@@ -1530,8 +1530,10 @@ export function attachRecordingSession(
   const unseen = trackUnseenClips(company.knows);
   const strangerClips = trackStrangerClips(sessionDir, {
     knows: company.knows,
-    // Nobody can tell guests from members before those are known.
+    // Nobody can tell guests from members before those are known. A session that
+    // was never in voice isn't resumed, and its folder goes at once.
     guests: () => {
+      if (!session.inVoice) return [];
       meetMembers();
       return metRecord ? [...company.people()].filter((id) => !membersOnce.has(id)) : [];
     },
@@ -1676,6 +1678,7 @@ export function attachRecordingSession(
           forgetStartUnderway(sessionDir);
           session.inVoice = true;
           session.startedAt = unsavedStart ?? new Date();
+          strangerClips.update();
           markJoined(null);
         },
     onLost: (reason) => {
