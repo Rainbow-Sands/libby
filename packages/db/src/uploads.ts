@@ -16,6 +16,9 @@ const common = {
   // Who uploaded it.
   userId: z.string().min(1),
   startedAt: date,
+  // When its audio was stored; its files may be up to a day older. Notes from before
+  // this was kept have none.
+  storedAt: date.optional(),
 };
 export const storedUploadSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -65,7 +68,7 @@ export type UploadSessionResult =
 export async function createUploadedSession(upload: StoredUpload): Promise<UploadSessionResult> {
   const before = await whatStands(upload);
   if (before) return before;
-  const { sessionId: id, campaignId, startedAt } = upload;
+  const { sessionId: id, campaignId, startedAt, storedAt } = upload;
   try {
     if (upload.kind === "room") {
       const { recordingObjectKey, expectedSpeakers } = upload;
@@ -73,11 +76,18 @@ export async function createUploadedSession(upload: StoredUpload): Promise<Uploa
         id,
         campaignId,
         startedAt,
+        storedAt,
         recordingObjectKey,
         expectedSpeakers,
       });
     } else {
-      await createTrackUploadSession({ id, campaignId, startedAt, tracks: upload.tracks });
+      await createTrackUploadSession({
+        id,
+        campaignId,
+        startedAt,
+        storedAt,
+        tracks: upload.tracks,
+      });
     }
     return "created";
   } catch (error) {

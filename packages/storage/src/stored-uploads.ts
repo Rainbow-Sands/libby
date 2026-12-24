@@ -22,8 +22,11 @@ export function uploadObjectKey(sessionId: string, attempt: string, file: string
   return `sessions/${[sessionId, attempt, file].map(encodeURIComponent).join("/")}`;
 }
 
+// Says when, since the session may be made much later and its audio is kept only
+// for so long. Storage's own date is new again once the bucket was copied.
 export async function noteStoredUpload(upload: StoredUpload): Promise<void> {
-  const body = new TextEncoder().encode(JSON.stringify(upload));
+  const note: StoredUpload = { storedAt: new Date(), ...upload };
+  const body = new TextEncoder().encode(JSON.stringify(note));
   await getAudioStorage().uploadBytes(noteKey(upload.sessionId), body, "application/json");
 }
 
@@ -118,7 +121,7 @@ export async function sweepStoredUploads(): Promise<void> {
   for (const { sessionId, since } of await listStoredUploads()) {
     try {
       const upload = await readStoredUpload(sessionId);
-      const result = await settleStoredUpload(upload);
+      const result = await settleStoredUpload({ ...upload, storedAt: upload.storedAt ?? since });
       const { campaignId, userId } = upload;
       if (result === "created") {
         console.log(`[uploads] made session ${sessionId}, uploaded at ${since.toISOString()}`);

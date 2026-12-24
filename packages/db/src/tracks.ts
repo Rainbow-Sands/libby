@@ -38,6 +38,9 @@ export interface CreateTrackUploadInput {
   campaignId: string;
   // When the recordings start; every clip is dated from it.
   startedAt: Date;
+  // When the tracks were stored, if that isn't now: the days they are kept count
+  // from there (audioKeptFromSql).
+  storedAt?: Date;
   tracks: UploadedTrack[];
 }
 
@@ -75,6 +78,7 @@ export async function createTrackUploadSession(input: CreateTrackUploadInput): P
         username: track.username,
         audioStatus: "recording" as const,
         transcriptionRunId: runId,
+        createdAt: input.storedAt,
       })),
     );
     await enqueueJobs(

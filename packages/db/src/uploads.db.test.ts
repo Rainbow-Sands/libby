@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { audioKeptFromSql } from "./audio-limit.ts";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
 import { campaignMembers, campaigns, sessions, users } from "./schema.ts";
@@ -70,6 +71,27 @@ describe.each([
     const [session] = await db.select().from(sessions);
     expect(session).toMatchObject({ campaignId, startedAt: note.startedAt });
     expect(await jobs(queue)).toHaveLength(work);
+  });
+
+  // The date the pages show, and when missing audio counts as expired, less the day
+  // that an upload may take.
+  it("counts the days its audio is kept from when it was stored", async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const storedAt = new Date(Date.now() - 10 * DAY_MS);
+    const { sessionId } = upload();
+    const keptFrom = async () => {
+      const [session] = await db
+        .select({ from: audioKeptFromSql() })
+        .from(sessions)
+        .where(eq(sessions.id, sessionId));
+      return session!.from!.getTime();
+    };
+    const note = JSON.parse(JSON.stringify({ ...upload(), storedAt }));
+    await createUploadedSession(storedUploadSchema.parse(note));
+    expect(await keptFrom()).toBe(storedAt.getTime() - DAY_MS);
+    await db.delete(sessions);
+    await createUploadedSession(upload());
+    expect(Math.abs((await keptFrom()) - (Date.now() - DAY_MS))).toBeLessThan(60_000);
   });
 
   it("is made once when the web app and the worker do it at the same moment", async () => {

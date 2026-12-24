@@ -86,11 +86,34 @@ describe("sweepStoredUploads", () => {
       expect(await isUploadNoted("room-1")).toBe(true);
       db.createUploadedSession.mockResolvedValue(result);
       await sweepStoredUploads();
-      expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith(stored);
+      expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith({
+        ...stored,
+        storedAt: expect.any(Date),
+      });
       expect(await isUploadNoted("room-1")).toBe(false);
       expect([...bucket.objects.keys()]).toEqual([stored.recordingObjectKey]);
     },
   );
+
+  it("passes on when the audio was stored, by an older note's own date", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-13T01:00:00.000Z"), toFake: ["Date"] });
+    try {
+      const { sessionId } = await store();
+      const old = upload("room-0");
+      bucket.objects.set("uploads/room-0.json", JSON.stringify(old));
+      vi.setSystemTime(new Date("2026-12-20T01:00:00.000Z"));
+      await sweepStoredUploads();
+      const passed = db.createUploadedSession.mock.calls.map(([made]) => made as StoredUpload);
+      expect(new Map(passed.map((made) => [made.sessionId, made.storedAt]))).toEqual(
+        new Map([
+          [sessionId, new Date("2026-12-13T01:00:00.000Z")],
+          ["room-0", new Date(0)],
+        ]),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it.each(["duplicate", "deleted"] satisfies UploadSessionResult[])(
     "deletes the audio of a note that gets no session (%s), and says so",

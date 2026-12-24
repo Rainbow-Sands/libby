@@ -36,6 +36,9 @@ export interface CreateRoomRecordingInput {
   id: string;
   campaignId: string;
   startedAt: Date;
+  // When the recording was stored, if that isn't now: the days it is kept count
+  // from there (audioKeptFromSql).
+  storedAt?: Date;
   recordingObjectKey: string;
   expectedSpeakers: number | null;
 }
@@ -63,6 +66,7 @@ export async function createRoomRecordingSession(input: CreateRoomRecordingInput
       sessionId: input.id,
       kind: "recording",
       status: "detecting",
+      createdAt: input.storedAt,
     });
     await enqueueJob(tx, JOB_QUEUES.detectSpeakers, { sessionId: input.id, runId }, runId);
   });
