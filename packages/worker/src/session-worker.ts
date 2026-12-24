@@ -1514,11 +1514,12 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     giveUp: () => Promise<unknown>,
   ) =>
     runJob(active, name, job, async () => {
-      if (await putBackLapsedJob(name, job.id)) {
+      if (await onceDatabaseAnswers(() => putBackLapsedJob(name, job.id))) {
         console.log(`[worker] ${name}: job ${job.id} lapsed on its last attempt; not given up`);
         return;
       }
-      await giveUp();
+      // Nobody would hear of the work if this failed as often as it may.
+      await onceDatabaseAnswers(giveUp);
     });
   await boss.work<TranscribeSegmentJob>(JOB_QUEUES.transcribeSegmentDead, async ([job]) => {
     if (!job) return;
@@ -1577,7 +1578,9 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     for (const gate of storageGates) void gate.set(!cutOff);
   });
   const stopWatching = watchDatabase(active);
-  await reconcilePendingJobs();
+  // The jobs taken up above would end with the worker, so this waits out a lock.
+  // A stop doesn't wait for it: those jobs must go back in time.
+  await Promise.race([onceDatabaseAnswers(reconcilePendingJobs), abortPromise(signal)]);
   console.log("[worker] pg-boss workers started");
   void sweepOrphans();
   const orphanSweep = setInterval(() => void sweepOrphans(), ORPHAN_SWEEP_MS);

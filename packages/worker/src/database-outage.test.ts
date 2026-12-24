@@ -306,6 +306,25 @@ describe("a job that finished before the others it was fetched with", () => {
 });
 
 describe("the watch", () => {
+  it("renews the claims every 15 seconds, also when pg-boss can't", async () => {
+    const work = Promise.withResolvers<void>();
+    const running = outage.runJob(jobs, "queue", job, () => work.promise);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(db.renewJobClaims).not.toHaveBeenCalled();
+    db.renewJobClaims.mockRejectedValueOnce(canceled());
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(db.renewJobClaims).toHaveBeenCalledExactlyOnceWith([
+      { name: "queue", id: "job-1", retryCount: 11 },
+    ]);
+    // One that failed is tried again at the next look.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(db.renewJobClaims).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(db.renewJobClaims).toHaveBeenCalledTimes(6);
+    work.resolve();
+    await running;
+  });
+
   it("renews the claims of jobs that never noticed the outage", async () => {
     // Waiting for a model the whole time.
     const running = outage.runJob(
@@ -315,9 +334,11 @@ describe("the watch", () => {
       () => new Promise((resolve) => setTimeout(resolve, 2 * HOUR)),
     );
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(db.renewJobClaims).not.toHaveBeenCalled();
     away = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    db.renewJobClaims.mockClear();
     await vi.advanceTimersByTimeAsync(HOUR);
+    expect(db.renewJobClaims).not.toHaveBeenCalled();
     away = false;
     await vi.advanceTimersByTimeAsync(1_500);
     expect(db.renewJobClaims.mock.calls).toEqual([

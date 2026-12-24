@@ -540,7 +540,10 @@ long it takes.
   back only once the rest of its batch is through (`JobBatch`).
 - `watchDatabase` asks every 5 seconds. When the database is back it renews this
   worker's claims (`renewJobClaims`) before pg-boss's supervisor finds their
-  heartbeats lapsed.
+  heartbeats lapsed. It also renews them every 15 seconds, over a connection of
+  its own, since pg-boss's can be silent on their own.
+- **What the worker asks at startup, once it takes jobs, waits too**
+  (`reconcilePendingJobs`): an error there ends the worker and every job it has.
 - Every queue that works has a dead-letter queue, and every dead-letter step
   first asks `putBackLapsedJob`. A last attempt that lapsed (the worker died, or
   the supervisor was faster) says nothing about the work: the job gets another
