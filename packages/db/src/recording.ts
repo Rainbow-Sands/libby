@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { utcClockTimestamp } from "./clock.ts";
 import { db, TimeLimitedDb } from "./client.ts";
 import {
@@ -534,7 +534,8 @@ export async function markSegmentReady(
 }
 
 // Clips the recorder still hasn't saved this long after their session closed,
-// which hold up its transcript.
+// which hold up its transcript. One whose upload failed holds up the end of a
+// session whose other audio expired (endExpiredWait), until it is known to be lost.
 export async function getOverdueClips(afterMs: number): Promise<
   {
     sessionId: string;
@@ -561,7 +562,14 @@ export async function getOverdueClips(afterMs: number): Promise<
       and(
         // An uploaded track waits to be split, not to be saved.
         eq(sessions.source, "discord"),
-        eq(sessionSegments.audioStatus, "recording"),
+        or(
+          eq(sessionSegments.audioStatus, "recording"),
+          and(
+            eq(sessionSegments.audioStatus, "failed"),
+            sql`${sessionSegments.error} is distinct from ${LOST_CLIP_MESSAGE}`,
+            notInArray(sessions.status, ["done", "failed"]),
+          ),
+        ),
         notInArray(sessions.status, [...RECOVERABLE_SESSION_STATUSES]),
         sql`${sessions.endedAt} < now() - make_interval(secs => ${afterMs / 1000})`,
       ),
@@ -882,6 +890,8 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
     runId: string | null;
     // The disk its session was recorded on (nameRecordingsDisk in the bot).
     recordingsDisk: string | null;
+    // Why it failed: LOST_CLIP_MESSAGE once nothing is left to save.
+    error: string | null;
   })[]
 > {
   const rows = await db
@@ -895,6 +905,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
       audioStatus: sessionSegments.audioStatus,
       runId: sessionSegments.transcriptionRunId,
       recordingsDisk: sessions.recordingsDisk,
+      error: sessionSegments.error,
     })
     .from(sessionSegments)
     .innerJoin(sessions, eq(sessions.id, sessionSegments.sessionId))
@@ -914,6 +925,7 @@ export async function getAudioSegmentsForRecovery(sessionId: string): Promise<
     audioStatus: row.audioStatus,
     runId: row.runId,
     recordingsDisk: row.recordingsDisk,
+    error: row.error,
   }));
 }
 

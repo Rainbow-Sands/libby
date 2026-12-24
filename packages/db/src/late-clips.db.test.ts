@@ -34,7 +34,7 @@ import {
   getProcessingRun,
   markNotificationComplete,
 } from "./processing-runs.ts";
-import { settleFailureNotice } from "./run-failure.ts";
+import { SESSION_AUDIO_EXPIRED, settleFailureNotice } from "./run-failure.ts";
 import {
   failRunWithoutSpeech,
   noteUnsavedAudioTold,
@@ -163,6 +163,20 @@ describe("startLateClipTranscription", () => {
     await markSegmentReady(recording.sessionId, recording.runId, "late");
 
     expect(await startLateClipTranscription(recording.sessionId)).toBeNull();
+  });
+
+  it.each([
+    [["The model said no", `${SESSION_AUDIO_EXPIRED}: gone`], true],
+    [[`${SESSION_AUDIO_EXPIRED}: gone`, "The model said no"], false],
+  ])("goes by why the newest run failed: %j", async (errors, starts) => {
+    const recording = await failedForStorage("late", "lost");
+    const { sessionId, runId } = recording;
+    await db.execute(sql`update processing_runs set error = ${errors[0]!} where id = ${runId}`);
+    await db.execute(sql`insert into processing_runs (id, session_id, kind, status, error, created_at)
+      values (gen_random_uuid(), ${sessionId}, 'retranscription', 'failed', ${errors[1]!}, now() + interval '1 minute')`);
+    await markSegmentReady(sessionId, runId, "late");
+    expect(await listed()).toEqual(starts ? [sessionId] : []);
+    expect((await startLateClipTranscription(sessionId)) !== null).toBe(starts);
   });
 
   it("leaves a session to the admin when it failed later than its clips", async () => {
@@ -447,6 +461,9 @@ describe("getOverdueClips", () => {
     await endedAgo(recording.sessionId, 23);
     expect(await overdue()).toEqual([]);
     await endedAgo(recording.sessionId, 25);
+    // The one whose upload failed too, until it is known to be lost.
+    expect((await overdue()).toSorted()).toEqual(["failed", "waiting"]);
+    await markSegmentAudioFailed(recording.sessionId, recording.runId, "failed", LOST_CLIP_MESSAGE);
     expect(await getOverdueClips(DAY)).toEqual([
       {
         sessionId: recording.sessionId,

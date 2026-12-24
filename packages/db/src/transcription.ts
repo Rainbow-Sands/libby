@@ -214,10 +214,14 @@ function runHeardWords(sessionId: string): SQL<boolean> {
 }
 
 // The error of a finished clip that another run takes over. That run clears the
-// job ids runHeardWords reads, so what it says is kept in the error.
+// job ids runHeardWords reads, so what it says is kept in the error. A clip whose
+// text older code cleared has no time either: it is undecided too, so that it
+// keeps its published line (undecidedWithoutText).
 function errorTakenOver(sessionId: string): SQL {
-  return sql`case when ${sessionSegments.error} = ${HEARD_NOTHING_MESSAGE} and ${runHeardWords(sessionId)}
-    then ${HEARD_NOTHING_BEFORE_MESSAGE} else ${sessionSegments.error} end`;
+  const { error, transcript, transcribedAt } = sessionSegments;
+  return sql`case when ${error} = ${HEARD_NOTHING_MESSAGE} and ${runHeardWords(sessionId)}
+      or ${error} is null and ${transcript} is null and ${transcribedAt} is null
+    then ${HEARD_NOTHING_BEFORE_MESSAGE} else ${error} end`;
 }
 
 // transcribed_at for a clip that is transcribed again: the mark
@@ -928,11 +932,13 @@ export function publishedGapSql(): SQL<boolean> {
 }
 
 // Whether the clip in scope has text newer than the published transcript in scope
-// as session_artifacts: a run got it, but failed before it was published.
+// as session_artifacts: a run got it, but failed before it was published. Text that
+// a clip only kept isn't new, though its time is: its last transcription gave none,
+// which its error says (hasNewText).
 export function unpublishedTextSql(): SQL<boolean> {
   const seg = sessionSegments;
   return sql<boolean>`coalesce(${seg.audioStatus} = 'ready' and ${seg.transcript} is not null
-    and ${seg.transcribedAt} > ${sessionArtifacts.createdAt}, false)`;
+    and ${seg.error} is null and ${seg.transcribedAt} > ${sessionArtifacts.createdAt}, false)`;
 }
 
 // Whether any clip has: then another run is worth it, whatever audio is gone.

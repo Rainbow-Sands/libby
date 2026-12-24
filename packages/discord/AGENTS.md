@@ -625,7 +625,8 @@ does (`recordings-disk.json` in the root, made by the first `/start` there);
 a session keeps it in `sessions.recordings_disk`. An id that
 isn't a UUID counts as none, and the next `/start` makes a new one. After a day, clips whose
 session's folder is gone while that disk is there become gaps
-(`settleLostClips`). With another disk there, or none, they wait, as they do for
+(`settleLostClips`). So do clips whose upload failed before, which nothing waits for
+once they are known to be lost (`LOST_CLIP_MESSAGE`; `endExpiredWait` does until then). With another disk there, or none, they wait, as they do for
 a session that doesn't say which disk it was on. An admin can end the wait with
 "Restart this step" on the failures page.
 
