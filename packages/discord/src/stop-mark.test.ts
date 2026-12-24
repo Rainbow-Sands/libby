@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -126,6 +127,20 @@ describe("a note whose place is gone, or damaged", () => {
     expect(noteAsker(dir("s1"), "alice")).toBe(false);
     expect(existsSync(other())).toBe(false);
   });
+});
+
+it("waits for the other folder when the session's own takes no notes, and only then", () => {
+  for (const place of [dir("s1"), other()]) mkdirSync(place, { recursive: true });
+  chmodSync(other(), 0o000);
+  try {
+    expect(recordingHadEnded(dir("s1"), "run-1")).toBeNull();
+    chmodSync(dir("s1"), 0o500);
+    expect(() => recordingHadEnded(dir("s1"), "run-1")).toThrow("EACCES");
+    chmodSync(dir("s1"), 0o700);
+    expect(readdirSync(dir("s1"))).toEqual([]);
+  } finally {
+    chmodSync(other(), 0o700);
+  }
 });
 
 it("goes by the good one of two marks", () => {

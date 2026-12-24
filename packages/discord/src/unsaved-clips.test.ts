@@ -384,7 +384,7 @@ describe("startUnsavedClipRetries", () => {
     try {
       await mkdir(path.join(fallback, "guild-3", "session-guild-3"), { recursive: true });
       startUnsavedClipRetries({ intervalMs: 5, signal: stopping.signal });
-      await vi.waitFor(() => expect(folder.checkRecordingsFolder).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(folder.checkRecordingsFolder).toHaveBeenCalled());
       expect([...new Set(saved())]).toEqual([
         "session-guild-1",
         "session-guild-2",

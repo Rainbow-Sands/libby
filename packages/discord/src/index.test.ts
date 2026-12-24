@@ -76,6 +76,7 @@ it("limits the bot's queries before anything can query", async () => {
 });
 
 it("looks at the recordings folders before anything reads them", async () => {
+  db.startJobQueue.mockResolvedValue(undefined);
   const disks = Promise.withResolvers<void>();
   folders.watchDisks.mockReturnValue(disks.promise);
   await Promise.all([
