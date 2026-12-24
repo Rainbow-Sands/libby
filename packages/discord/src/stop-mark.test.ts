@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { closedSessions, noteStartedHere } from "./recording.ts";
 import { noteRemovedClips } from "./removed-clips.ts";
 import {
   forgetStopAskers,
+  keepStopAskers,
   markEarlierSessionsStopped,
   markStopped,
   noteAsker,
@@ -219,10 +220,21 @@ describe("a stop before recovery got to the server's sessions", () => {
   });
 
   it("says whether a request is on the disk", () => {
+    expect(noteStopAsked("guild-9", "alice")).toBe(false);
+    expect(noteStopAsked("guild-1", "alice")).toBe(true);
+    expect(noteStopAsked("guild-1", "alice", "another")).toBe(false);
     expect(noteAsker(dir("s1"), "alice")).toBe(true);
     mkdirSync(path.join(dir("s1"), "stop-asked.json.tmp"));
     expect(noteAsker(dir("s1"), "alice")).toBe(true);
     expect(noteAsker(dir("s1"), "bob")).toBe(false);
+  });
+
+  it("forgets those who may not, and keeps whoever still waits for an answer", () => {
+    for (const userId of ["alice", "bob"]) noteAsker(dir("s1"), userId);
+    keepStopAskers(dir("s1"), ["bob"]);
+    expect(readStopAskers(dir("s1"))).toEqual(["bob"]);
+    keepStopAskers(dir("s1"), []);
+    expect(readdirSync(dir("s1"))).toEqual([]);
   });
 
   it("keeps who asked before when the disk is full", () => {

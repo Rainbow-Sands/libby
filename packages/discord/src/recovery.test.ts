@@ -93,6 +93,7 @@ const {
   getUnfinishedShutdowns,
   noteStartedHere,
   removeUnfinishedShutdown,
+  getActiveSession,
   setActiveSession,
 } = await import("./recording.ts");
 const { trackUpload } = await import("./clip-files.ts");
@@ -205,6 +206,7 @@ function recordHere(sessionId: string) {
     startedAt: new Date(),
     control: { record: () => null, check: vi.fn(), ask: () => true, stop: () => {} },
     lastedMs: () => 0,
+    stopTold: () => false,
     end: async () => "recap",
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
@@ -721,6 +723,7 @@ describe("recoverSessions", () => {
       await recover();
       expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
       expect(posted()).toEqual([]);
+      expect(db.getCampaignRoleHolders).not.toHaveBeenCalled();
     });
 
     it("leaves telling everyone to a /stop that waits for it", async () => {
@@ -1159,6 +1162,7 @@ describe("recoverSessions", () => {
         startedAt: new Date(),
         control: { record: () => null, check: vi.fn(), ask: () => true, stop: () => {} },
         lastedMs: () => 0,
+        stopTold: () => false,
         end,
         leftVoice: Promise.resolve(),
         closed: Promise.resolve("recap" as const),
@@ -1286,6 +1290,39 @@ describe("a guild whose sessions can't be listed at startup", () => {
     await recoverWhile(() => requestStop("guild-1", userId, sessionId));
 
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("isn't kept out of voice by someone who asks again and again, and may not", async () => {
+    const roles = { memberIds: ["dm-1"], adminIds: [] };
+    let reads = 0;
+    db.getCampaignRoleHolders.mockImplementation(async () => {
+      // Faster than the database answers.
+      if (++reads < 20) requestStop("guild-1", "player-1");
+      return roles;
+    });
+    await recoverWhile(() => requestStop("guild-1", "player-1"));
+
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    // Once for whoever asked, and once for the session to go by.
+    expect(reads).toBe(2);
+  });
+
+  it("has the session ask again about someone who asked after the last read began", async () => {
+    const asked: string[] = [];
+    session.attachRecordingSession.mockImplementationOnce(() => {
+      recordHere("s1");
+      getActiveSession("guild-1")!.control.ask = (userId) => asked.push(userId) > 0;
+    });
+    db.getCampaignRoleHolders.mockImplementation(async () => {
+      requestStop("guild-1", "new-player");
+      return { memberIds: ["dm-1"], adminIds: [] };
+    });
+    try {
+      await recoverWhile(() => void requestStop("guild-1", "player-1"));
+    } finally {
+      setActiveSession("guild-1", null);
+    }
+    expect([...new Set(asked)]).toEqual(["new-player"]);
   });
 
   it("hears a /stop that comes in while it looks up the session's people", async () => {

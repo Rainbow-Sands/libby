@@ -117,7 +117,7 @@ describe("stopping while the database can't answer", () => {
   };
   const recordings: ReturnType<typeof rememberRecordingControl>[] = [];
   // What a live recording does about someone it couldn't check.
-  const asked = { note: vi.fn(() => true), forget: vi.fn(), stop: vi.fn() };
+  const asked = { note: vi.fn(() => true), keep: vi.fn(), stop: vi.fn() };
   // A recording that began while the database answered.
   async function recording() {
     const remembered = rememberRecordingControl(
@@ -233,13 +233,13 @@ describe("stopping while the database can't answer", () => {
       expect(asked.note).toHaveBeenCalledWith("new-player");
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect(asked.stop).not.toHaveBeenCalled();
-      expect(asked.forget).not.toHaveBeenCalled();
+      expect(asked.keep).not.toHaveBeenCalled();
 
       members = [DM, "new-player"];
       comeBack();
       await vi.advanceTimersByTimeAsync(CONTROL_FIRST_READ_MS + CONTROL_READ_LIMIT_MS);
       expect(asked.stop).toHaveBeenCalledOnce();
-      expect(asked.forget).not.toHaveBeenCalled();
+      expect(asked.keep).not.toHaveBeenCalled();
     });
 
     it("is forgotten if they may not, also when they get a role later", async () => {
@@ -248,11 +248,11 @@ describe("stopping while the database can't answer", () => {
       await ask(OUTSIDER, session);
       comeBack();
       await vi.advanceTimersByTimeAsync(CONTROL_FIRST_READ_MS);
-      expect(asked.forget).toHaveBeenCalledOnce();
+      expect(asked.keep).toHaveBeenCalledExactlyOnceWith([]);
       members = [DM, OUTSIDER];
       await vi.advanceTimersByTimeAsync(3 * CONTROL_REFRESH_MS);
       expect(asked.stop).not.toHaveBeenCalled();
-      expect(asked.forget).toHaveBeenCalledOnce();
+      expect(asked.keep).toHaveBeenCalledExactlyOnceWith([]);
     });
 
     it("counts though someone else who asked may not", async () => {
@@ -262,6 +262,22 @@ describe("stopping while the database can't answer", () => {
       await ask("new-player", session);
       members = [DM, "new-player"];
       comeBack();
+      await vi.advanceTimersByTimeAsync(CONTROL_FIRST_READ_MS);
+      expect(asked.stop).toHaveBeenCalledOnce();
+    });
+
+    it("isn't refused by a read that began before they asked, unlike whoever asked earlier", async () => {
+      const session = await recording();
+      const before = Promise.withResolvers<{ memberIds: string[]; adminIds: string[] }>();
+      session.control.ask(OUTSIDER);
+      db.getCampaignRoleHolders.mockImplementationOnce(() => before.promise);
+      await vi.advanceTimersByTimeAsync(CONTROL_FIRST_READ_MS);
+      session.control.ask("new-player");
+      members = [DM, "new-player"];
+      before.resolve({ memberIds: [DM], adminIds: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked.keep).toHaveBeenCalledExactlyOnceWith(["new-player"]);
+      expect(asked.stop).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(CONTROL_FIRST_READ_MS);
       expect(asked.stop).toHaveBeenCalledOnce();
     });
@@ -336,7 +352,7 @@ describe("stopping while the database can't answer", () => {
       await ask(OUTSIDER, session);
       await vi.advanceTimersByTimeAsync(5 * 60_000);
       expect(asked.stop).not.toHaveBeenCalled();
-      expect(asked.forget).toHaveBeenCalledOnce();
+      expect(asked.keep).toHaveBeenCalledExactlyOnceWith([]);
     });
 
     it("keeps the roles it reads, and lets them stop at once from then on", async () => {
@@ -374,7 +390,7 @@ describe("stopping while the database can't answer", () => {
       read();
       await vi.advanceTimersByTimeAsync(CONTROL_WAIT_MS);
       expect(await answer).toMatchObject({ allowed: false });
-      expect(asked.forget).not.toHaveBeenCalled();
+      expect(asked.keep).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(ms);
       expect(asked.stop).toHaveBeenCalledOnce();
     });

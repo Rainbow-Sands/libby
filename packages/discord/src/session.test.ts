@@ -69,6 +69,7 @@ const voice = vi.hoisted(() => ({
     onUnconfirmed: () => void;
     onResumed: (announced: boolean) => void;
     onAway: () => void;
+    restart?: { onAnnounced: () => void };
     awaySince: ReturnType<typeof vi.fn>;
     stop: ReturnType<typeof vi.fn>;
     mayRecord: ReturnType<typeof vi.fn>;
@@ -2509,6 +2510,26 @@ describe("a stop holds while the database is down", () => {
     expect(sent).toEqual([`${stopped} The recap will be posted here when it's ready.`]);
   });
 
+  it("doesn't tell everyone about an earlier request once another recording runs", async () => {
+    db.getCampaignMeta.mockResolvedValueOnce({
+      name: "The Sunken Library",
+      dmId: "mia",
+      recordingControl: "dm",
+    } as never);
+    db.getCampaignRoleHolders.mockResolvedValue({ memberIds: [], adminIds: [] });
+    const { session, channel } = attach();
+    expect(session.stopTold()).toBe(false);
+    channel.send.mockRejectedValueOnce(new Error("Service Unavailable"));
+    session.control.ask("mia");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    expect(session.stopTold()).toBe(true);
+    expect(channel.send).toHaveBeenCalledOnce();
+    attach();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(channel.send).toHaveBeenCalledOnce();
+  });
+
   it("says when it last recorded, but never before a clip began", async () => {
     const { supervisor, session } = attach();
     const awaySince = new Date(stoppedAt.getTime() + 60_000);
@@ -2552,6 +2573,23 @@ describe("a stop holds while the database is down", () => {
     );
     // People are told how long she recorded.
     expect(first.lastedMs()).toBe(59 * MINUTE + 1);
+  });
+
+  it("never ends before a clip that began before the clock was set back", async () => {
+    const { session, receiver, supervisor } = attach();
+    const lastClip = Date.now();
+    receiver.speak("alice", packet("words"));
+    await settle();
+    supervisor.awaySince.mockReturnValue(new Date(lastClip - MINUTE));
+    vi.setSystemTime(lastClip - MINUTE);
+    receiver.speak("bob", packet("words"));
+    await settle();
+    await runUntilSettled(session.end());
+    expect(worker.finishSessionShutdown).toHaveBeenLastCalledWith(
+      SESSION,
+      RUN,
+      new Date(lastClip + 1),
+    );
   });
 
   it("goes by when a clip from before the restart ended, once it can be read", async () => {
@@ -2740,6 +2778,15 @@ describe("the message after a restart", () => {
     expect(sent).toEqual([]);
     await restart();
     expect(sent).toEqual([back]);
+  });
+
+  it("isn't remembered once the session is ending, which clears its directory", async () => {
+    voice.real = false;
+    const { supervisor, session } = attach(true);
+    const ending = session.end();
+    supervisor.restart!.onAnnounced();
+    expect(openRestartNote(sessionDir).exists()).toBe(false);
+    await runUntilSettled(ending);
   });
 
   it("is not repeated by two deploys in a row", async () => {
@@ -3025,6 +3072,16 @@ describe("the recording heartbeat", () => {
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
     expect(getActiveSession(GUILD)).not.toBeNull();
+  });
+
+  it("tries as often for news late in an outage", async () => {
+    db.recordRecordingHeartbeat.mockRejectedValue(new Error("database down"));
+    const { supervisor } = attach();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    db.recordRecordingHeartbeat.mockClear();
+    supervisor.onResumed(true);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(2);
   });
 
   it("gives up a beat that never settles, so the next ones are still sent", async () => {

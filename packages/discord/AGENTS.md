@@ -460,7 +460,14 @@ that.
 
 `/start`, `/stop` and the Stop button don't wait for the next try: they start it
 at once (`tryRecoveryNow`), wait up to 30 seconds for it, and answer by how it
-went. Such a try is an extra one and never brings giving up any nearer.
+went. Such a try is an extra one and never brings giving up any nearer. After 3
+seconds they say that Libby is checking (`sayWhileWaiting`), and the result
+replaces that. When recovery resumed the recording because the person may not
+stop it, the refusal first says that it is still open.
+
+A try reads once who may stop the recording, for everyone who asked. Someone who
+asked after that read began, and whom it doesn't allow, may have been given a role
+since: the resumed session asks again for them (`askedLate`).
 
 Until a guild is recovered, `pending-recovery.ts` remembers, in memory, who
 asked Libby to stop (`/stop` or the Stop button) and whether someone removed her

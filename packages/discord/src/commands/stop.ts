@@ -1,6 +1,11 @@
 import { InteractionContextType, SlashCommandBuilder, type CommandInteraction } from "discord.js";
 import { getActiveSession, getUnfinishedShutdown, type ShutdownResult } from "../recording.ts";
-import { requestStop, tryRecoveryNow, type TriedRecovery } from "../pending-recovery.ts";
+import {
+  requestStop,
+  sayWhileWaiting,
+  tryRecoveryNow,
+  type TriedRecovery,
+} from "../pending-recovery.ts";
 import {
   announce,
   answerIfPossible,
@@ -35,9 +40,10 @@ async function closedMessage(outcome: StopOutcome, sessionId: string): Promise<s
 async function tellRecovered(
   interaction: CommandInteraction,
   tried: TriedRecovery | null,
+  noted: boolean,
 ): Promise<void> {
   const [first, ...others] = tried?.closed ?? [];
-  if (tried && !tried.settled) await interaction.editReply(UNKNOWN_RECORDING_REPLY);
+  if (tried && !tried.settled) await interaction.editReply(unknownRecordingReply(noted));
   else if (!first) await interaction.editReply(NOTHING_RECORDING_REPLY);
   // Several at once: no one of them stands for the others.
   else
@@ -58,10 +64,21 @@ async function tryReply(action: string, reply: () => Promise<unknown>): Promise<
 }
 
 const NOTHING_RECORDING_REPLY = "No recording is currently in progress.";
+// Said when the database takes long, until it is known.
+export const CHECKING_REPLY =
+  "Libby isn't recording right now. She's checking whether an earlier recording is still open, and will say here what she finds.";
 // Recovery hasn't got to the server's earlier recordings yet, and could still
-// resume one.
-export const UNKNOWN_RECORDING_REPLY =
-  "Libby isn't recording right now. She can't check yet whether an earlier recording is still open, but will keep trying. If she starts recording again, use `/stop` again.";
+// resume one, but not for someone who may stop it. Promises to remember the
+// request only when a restart wouldn't forget it.
+export function unknownRecordingReply(noted: boolean): string {
+  const unknown =
+    "Libby isn't recording right now. She can't check yet whether an earlier recording is still open, but will keep trying.";
+  return noted
+    ? `${unknown} She'll remember that you asked. If there is one and you're allowed to stop it, she'll end it as soon as she can check.`
+    : `${unknown} If she starts recording again, use \`/stop\` again.`;
+}
+// Before why, for someone who may not stop the recording that recovery resumed.
+export const STILL_OPEN_NOTE = "Libby found the earlier recording still open and hasn't ended it.";
 
 export const stop = {
   data: new SlashCommandBuilder()
@@ -88,7 +105,7 @@ export const stop = {
       return;
     }
     // Nor after another restart.
-    if (!session) noteStopAsked(interaction.guildId, interaction.user.id);
+    const noted = !session && noteStopAsked(interaction.guildId, interaction.user.id);
 
     // Finalizing clips can take longer than Discord's 3-second window to reply.
     // The deferred reply is private, so whatever is refused or fails stays
@@ -96,15 +113,17 @@ export const stop = {
     // can't be answered any more still stops: the notice then says that the
     // recording ended.
     const answerable = await deferPrivately(interaction);
+    const sayChecking = () =>
+      answerIfPossible(answerable, () => interaction.editReply(CHECKING_REPLY));
 
     // With a shutdown to retry as well, that is what the answer is about.
     if (trying && !unfinished) {
-      const tried = await trying;
+      const tried = await sayWhileWaiting(trying, sayChecking);
       // Resumed all the same: the person asking may not stop it, which they
       // are told below.
       session = getActiveSession(interaction.guildId);
       if (!session && !getUnfinishedShutdown(interaction.guildId)) {
-        await tryReply("say how recovery went", () => tellRecovered(interaction, tried));
+        await tryReply("say how recovery went", () => tellRecovered(interaction, tried, noted));
         return;
       }
     }
@@ -127,7 +146,8 @@ export const stop = {
       }
       let result: ShutdownResult;
       try {
-        result = await retrying;
+        // Otherwise it was said that she is still saving.
+        result = await (retry.unsure ? sayWhileWaiting(retrying, sayChecking) : retrying);
       } catch (error) {
         console.error(`[stop] could not finish shutdown in ${interaction.guildId}:`, error);
         await tryReply("say it could not save", () =>
@@ -141,7 +161,7 @@ export const stop = {
         } else {
           await interaction.editReply(
             recovering || result.outcome === "unlisted"
-              ? UNKNOWN_RECORDING_REPLY
+              ? unknownRecordingReply(noted)
               : NOTHING_RECORDING_REPLY,
           );
         }
@@ -151,7 +171,8 @@ export const stop = {
 
     const control = await checkStopControl(interaction.user.id, session);
     if (!control.allowed) {
-      await answerIfPossible(answerable, () => interaction.editReply(control.reply));
+      const reply = recovering ? `${STILL_OPEN_NOTE} ${control.reply}` : control.reply;
+      await answerIfPossible(answerable, () => interaction.editReply(reply));
       return;
     }
     const duration = formatDuration(session.lastedMs());
@@ -174,7 +195,8 @@ export const stop = {
     // that recording stopped, and the rest when it is known.
     let messageId: string | null = null;
     await tryReply("announce the stop", async () => {
-      messageId = await announce(interaction, say(SAVING_NOTE));
+      if (session.stopTold()) await interaction.editReply(say(SAVING_NOTE));
+      else messageId = await announce(interaction, say(SAVING_NOTE));
     });
     // Returns whether the public message now says it.
     const edit = async (content: string): Promise<boolean> => {

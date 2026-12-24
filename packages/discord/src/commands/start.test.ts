@@ -299,6 +299,7 @@ describe("/start", () => {
         closed: Promise.resolve("recap"),
         settled: Promise.resolve(null),
         lastedMs: () => 0,
+        stopTold: () => false,
       } as never),
     );
     // While /start waits for billing.

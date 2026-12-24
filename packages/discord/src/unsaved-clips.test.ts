@@ -62,6 +62,7 @@ function recordHere(sessionId: string) {
     startedAt: new Date(),
     control: { record: () => null, check: vi.fn(), ask: () => true, stop: () => {} },
     lastedMs: () => 0,
+    stopTold: () => false,
     end: async () => "recap",
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),

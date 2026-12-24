@@ -26,6 +26,7 @@ vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example" }));
 
 const { checkRecordingControl } = await import("./recording-control.ts");
 const { stopButton, ALREADY_STOPPED_REPLY } = await import("./stop-button.ts");
+const { CHECKING_REPLY, unknownRecordingReply } = await import("./stop.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying, stopWasAsked } =
   await import("../pending-recovery.ts");
 const { recordingNotice, stopButtonId } = await import("../recording-notice.ts");
@@ -122,6 +123,7 @@ function activeSession(end = vi.fn(async () => {})) {
     },
     startedAt: new Date("2026-12-18T20:00:00Z"),
     lastedMs: () => (3 * 60 + 2) * 60_000,
+    stopTold: () => false,
     end,
     leftVoice: Promise.resolve(),
   };
@@ -304,6 +306,30 @@ describe("Stop recording button", () => {
     expect(interaction.reply).not.toHaveBeenCalled();
   });
 
+  it("says after a few seconds that she is checking, and then what she found", async () => {
+    vi.useFakeTimers();
+    recording.getActiveSession.mockReturnValue(null);
+    stopMark.noteStopAsked.mockReturnValueOnce(true);
+    beginRecovery(recoveringBot());
+    const attempt = Promise.withResolvers<boolean>();
+    void keepTrying("guild-1", [600_000], () => attempt.promise);
+    firstTryDone("guild-1");
+    const interaction = click("player-1");
+    try {
+      const handled = stopButton(interaction as unknown as Interaction);
+      await vi.advanceTimersByTimeAsync(3_000);
+      attempt.resolve(false);
+      await handled;
+    } finally {
+      endRecovery("guild-1");
+      vi.useFakeTimers({ toFake: ["Date"] });
+    }
+    expect(interaction.editReply.mock.calls).toEqual([
+      [CHECKING_REPLY],
+      [unknownRecordingReply(true)],
+    ]);
+  });
+
   it("follows the usual rule when recovery resumes the recording", async () => {
     recording.getActiveSession.mockReturnValue(null);
     control = "dm";
@@ -323,7 +349,7 @@ describe("Stop recording button", () => {
     }
     expect(interaction.deferReply).toHaveBeenCalledOnce();
     expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
-      "Libby only lets the DM of **The Sunken Library** stop recording.",
+      "Libby found the earlier recording still open and hasn't ended it. Libby only lets the DM of **The Sunken Library** stop recording.",
     );
     expect(end).not.toHaveBeenCalled();
   });

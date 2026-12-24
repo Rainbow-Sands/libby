@@ -26,7 +26,7 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 }));
 
 const { checkRecordingControl } = await import("./recording-control.ts");
-const { stop } = await import("./stop.ts");
+const { CHECKING_REPLY, stop, unknownRecordingReply } = await import("./stop.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying, noteClosed, stopWasAsked } =
   await import("../pending-recovery.ts");
 
@@ -68,6 +68,7 @@ function activeSession(
     segmentCount: 412,
     startedAt: new Date("2026-12-18T20:00:00Z"),
     lastedMs: () => (3 * 60 + 2) * 60_000,
+    stopTold: () => false,
     end,
     leftVoice,
     closed,
@@ -135,6 +136,22 @@ describe("/stop", () => {
       content: "This command can only be used in a server.",
       flags: MessageFlags.Ephemeral,
     });
+  });
+
+  it("tells only the person asking when everyone is told already", async () => {
+    activeSession(vi.fn(async () => "recap" as const));
+    const session = recording.getActiveSession();
+    recording.getActiveSession.mockReturnValue({ ...session, stopTold: () => true });
+    const interaction = fakeInteraction();
+    await stop.handler(interaction as unknown as StopInteraction);
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    expect(interaction.deleteReply).not.toHaveBeenCalled();
+    expect(interaction.editReply.mock.calls).toEqual([
+      [SAVING],
+      [
+        "Recording stopped. The session lasted 3h 02m. The recap will be posted here when it's ready.",
+      ],
+    ]);
   });
 
   it("says at once that recording stopped, and edits in the rest once it is known", async () => {
@@ -364,6 +381,7 @@ describe("/stop", () => {
       control: CONTROL,
       startedAt: new Date("2026-12-18T20:00:00Z"),
       lastedMs: () => (3 * 60 + 2) * 60_000,
+      stopTold: () => false,
       end,
     });
     const interaction = fakeInteraction();
@@ -388,6 +406,7 @@ describe("/stop", () => {
       control: CONTROL,
       startedAt: new Date("2026-12-18T20:00:00Z"),
       lastedMs: () => (3 * 60 + 2) * 60_000,
+      stopTold: () => false,
       end,
     });
     const interaction = fakeInteraction();
@@ -542,7 +561,7 @@ describe("/stop", () => {
       });
       const interaction = await stopDuring(() => activeSession(end));
       expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
-        "Libby only lets the DM of **The Sunken Library** stop recording.",
+        "Libby found the earlier recording still open and hasn't ended it. Libby only lets the DM of **The Sunken Library** stop recording.",
       );
       expect(end).not.toHaveBeenCalled();
     });
@@ -596,6 +615,52 @@ describe("/stop", () => {
     }
   });
 
+  it("says after a few seconds that she is checking, and then what she found", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    stopMark.noteStopAsked.mockReturnValueOnce(true);
+    beginRecovery(recoveringBot());
+    const attempt = Promise.withResolvers<boolean>();
+    void keepTrying("guild-1", [600_000], () => attempt.promise);
+    firstTryDone("guild-1");
+    const interaction = fakeInteraction();
+    try {
+      const handled = stop.handler(interaction as unknown as StopInteraction);
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(interaction.editReply).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(interaction.editReply).toHaveBeenLastCalledWith(
+        "Libby isn't recording right now. She's checking whether an earlier recording is still open, and will say here what she finds.",
+      );
+      attempt.resolve(false);
+      await handled;
+    } finally {
+      endRecovery("guild-1");
+    }
+    expect(interaction.editReply.mock.calls.slice(1)).toEqual([
+      [
+        "Libby isn't recording right now. She can't check yet whether an earlier recording is still open, but will keep trying. She'll remember that you asked. If there is one and you're allowed to stop it, she'll end it as soon as she can check.",
+      ],
+    ]);
+  });
+
+  it("says the same while it looks for sessions it couldn't list", async () => {
+    recording.getActiveSession.mockReturnValue(null);
+    stopMark.noteStopAsked.mockReturnValueOnce(true);
+    const looked = Promise.withResolvers<{ outcome: "unlisted" }>();
+    recording.getUnfinishedShutdown.mockReturnValue(
+      Object.assign(() => looked.promise, { unsure: true }),
+    );
+    const interaction = fakeInteraction();
+    const handled = stop.handler(interaction as unknown as StopInteraction);
+    await vi.advanceTimersByTimeAsync(3_000);
+    looked.resolve({ outcome: "unlisted" });
+    await handled;
+    expect(interaction.editReply.mock.calls).toEqual([
+      [CHECKING_REPLY],
+      [unknownRecordingReply(true)],
+    ]);
+  });
+
   it("is remembered while recovery may still resume a recording", async () => {
     recording.getActiveSession.mockReturnValue(null);
     beginRecovery(recoveringBot());
@@ -613,7 +678,7 @@ describe("/stop", () => {
       );
       const mayStop = vi.fn(async () => true);
       await expect(stopWasAsked("guild-1", "s1", mayStop)).resolves.toBe(true);
-      expect(mayStop).toHaveBeenCalledWith("player-1");
+      expect(mayStop).toHaveBeenCalledWith("player-1", expect.any(Number));
       // For another process too, and before Discord takes its time to answer.
       expect(stopMark.noteStopAsked).toHaveBeenCalledExactlyOnceWith("guild-1", "player-1");
       expect(stopMark.noteStopAsked.mock.invocationCallOrder[0]!).toBeLessThan(
