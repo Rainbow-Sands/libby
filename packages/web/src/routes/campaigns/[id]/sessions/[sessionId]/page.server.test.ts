@@ -313,6 +313,7 @@ describe("the session page", () => {
       canRegenerate: boolean;
       canRegenerateTranscript: boolean;
       failedTranscriptions: number;
+      unsplitTracksConfirm: string;
       failure: {
         reason: string;
         next: string;
@@ -438,6 +439,34 @@ describe("the session page", () => {
       failedTranscriptions: 2,
     });
   });
+
+  it.each([
+    ["some clip has words", { clipsWithWords: 1 }, true],
+    ["a failed clip may work now", { retryableClips: 2, notFoundClips: 1 }, true],
+    ["there are only silent clips", {}, false],
+    ["the failed clips' audio is gone too", { retryableClips: 2, notFoundClips: 2 }, false],
+  ])(
+    "promises a recap without the track that is gone only when %s",
+    async (_when, clips, writes) => {
+      db.countUnsplitTracks.mockResolvedValue(1);
+      // True of silent clips too.
+      db.canContinueFromClips.mockResolvedValue(true);
+      db.getClipFailures.mockResolvedValue({
+        retryableClips: 0,
+        notFoundClips: 0,
+        clipsWithWords: 0,
+        lostClips: 0,
+        goneTracks: [{ username: "Pip", player: "track-02", hasMore: false }],
+        ...clips,
+      });
+      const { unsplitTracksConfirm } = await loaded(ADMIN);
+      expect(unsplitTracksConfirm).toContain(
+        writes
+          ? "Pip's recording again, transcribes what's missing, and writes the recap"
+          : "Pip's recording again. If it's back, she transcribes it",
+      );
+    },
+  );
 
   it("has no failure for a finished session", async () => {
     const failed = await db.getSessionDetail(SESSION);

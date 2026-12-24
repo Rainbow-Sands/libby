@@ -605,6 +605,8 @@ async function gotNothingNew(
   if (own.length === 0 || clips.some(hasNewText)) return false;
   const heardNothing = own.some((clip) => clip.error === HEARD_NOTHING_MESSAGE && !clip.hasText);
   if (own.some((clip) => clip.hasText)) return true;
+  // Words that an earlier run got and then failed to publish are worth writing.
+  if (await hasUnpublishedText(sessionId, tx)) return false;
   if (!heardNothing && own.every((clip) => clip.error !== null)) return true;
   if (clips.some((clip) => clip.hasText)) return false;
   const [session] = await tx
@@ -1047,6 +1049,9 @@ export interface ClipFailures {
   // these were older than AUDIO_KEEP_DAYS.
   notFoundClips: number;
   expiredClips: number;
+  // Clips Libby has words of. She transcribed a silent one too, but it gives a
+  // recap nothing.
+  clipsWithWords: number;
   goneTracks: GoneTrack[];
   breakingTracks: BreakingTrack[];
 }
@@ -1087,6 +1092,8 @@ export function clipFailuresSql(): SQL<ClipFailures> {
       and not ${goneTrackSql()} and not ${unsplitTrackSql()}),
     'notFoundClips', count(*) filter (where ${retryable} and ${clipAudioNotFoundSql()}),
     'expiredClips', count(*) filter (where ${retryable} and ${clipAudioExpiredSql()}),
+    'clipsWithWords', count(*) filter (where ${seg.audioStatus} = 'ready'
+      and ${seg.transcriptionStatus} = 'completed' and ${seg.transcript} is not null),
     'goneTracks', coalesce(jsonb_agg(
       jsonb_build_object('username', ${seg.username}, 'player', ${playerTrackSql()},
         'hasMore', ${playerHasMoreSql()}) order by ${seg.segmentId})

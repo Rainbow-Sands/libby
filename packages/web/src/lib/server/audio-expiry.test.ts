@@ -56,6 +56,7 @@ function problem(
       lostClips: 0,
       notFoundClips: 0,
       expiredClips: 0,
+      clipsWithWords: 0,
       goneTracks: [],
       breakingTracks: [],
       ...clipFailures,

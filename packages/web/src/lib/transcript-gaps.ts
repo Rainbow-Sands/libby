@@ -1,4 +1,5 @@
 import type {
+  ClipFailures,
   GoneTrack,
   KeptResults,
   KeptTexts,
@@ -168,4 +169,50 @@ export function nothingLeftReason(tracks: GoneTrack[]): string {
     `Libby couldn't transcribe any of this session's audio, and she no longer has ${first}.`,
     ...rest.map((what) => `Libby no longer has ${what}.`),
   ].join(" ");
+}
+
+// What a run does when none of the recordings Libby no longer has is back: it
+// writes the recap anyway, it leaves everything as it is, or neither for certain.
+export type IfStillGone = "writes" | "nothing" | null;
+
+// It writes for words that no transcript has yet, and tries every failed clip
+// again: that may give new words, unless its audio wasn't there the last time.
+// Words that are published already are written up again only along with such a
+// clip, or in a session that never finished. A finished one keeps its results
+// when there is nothing to do.
+export function ifStillGone(
+  finished: boolean,
+  clips: Pick<ClipFailures, "retryableClips" | "notFoundClips" | "clipsWithWords">,
+  unpublishedText: boolean,
+): IfStillGone {
+  const { retryableClips, notFoundClips, clipsWithWords } = clips;
+  if (unpublishedText || notFoundClips < retryableClips) return "writes";
+  if (clipsWithWords > 0 && (!finished || retryableClips > 0)) return "writes";
+  return finished && retryableClips === 0 ? "nothing" : null;
+}
+
+// What "Run again" does for a per-player session with tracks that were never cut
+// into clips, after its question. `unsplit` counts them, those gone from storage
+// (`goneTracks`) included.
+export function unsplitTracksConfirm(
+  unsplit: number,
+  goneTracks: GoneTrack[],
+  outcome: IfStillGone,
+): string {
+  const writes = "transcribes what's missing, and writes the recap and title.";
+  const stays = "What she has already transcribed stays.";
+  if (goneTracks.length === 0) {
+    return `Libby cuts up the recordings she didn't get to, ${writes} ${stays}`;
+  }
+  if (goneTracks.length < unsplit) {
+    return `Libby cuts up the recordings she didn't get to and looks again for the ones she no longer has, ${writes} ${stays}`;
+  }
+  const what = NAMES.format(goneRecordings(goneTracks).map((gone) => gone.what));
+  if (outcome === "writes") return `Libby looks for ${what} again, ${writes} ${stays}`;
+  const [back, them, still] =
+    goneTracks.length === 1
+      ? ["it's back", "it", "it isn't"]
+      : ["any of them are back", "them", "none are"];
+  const otherwise = outcome === "nothing" ? ` If ${still}, nothing changes.` : "";
+  return `Libby looks for ${what} again. If ${back}, she transcribes ${them} and writes the recap and title again.${otherwise} ${stays}`;
 }

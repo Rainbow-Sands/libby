@@ -937,8 +937,3 @@ export function roomStepRow(
     bar: step === "transcribing" ? counts.transcribed / Math.max(1, counts.turns) : null,
   };
 }
-
-// What "Run again" does for a per-player session with tracks that were never
-// cut into clips, after its question.
-export const UNSPLIT_TRACKS_CONFIRM =
-  "Libby cuts up the recordings she didn't get to, transcribes what's missing, and writes the recap and title. What she has already transcribed stays.";

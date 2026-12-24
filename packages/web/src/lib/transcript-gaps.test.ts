@@ -2,8 +2,10 @@ import { describe, expect, test, it } from "vitest";
 import {
   describeGaps,
   goneTracksNote,
+  ifStillGone,
   keptTextNotes,
   missingAudioNote,
+  unsplitTracksConfirm,
 } from "./transcript-gaps.ts";
 
 const gone = (...names: (string | null)[]) =>
@@ -181,3 +183,55 @@ describe("the note on what is missing", () => {
     );
   });
 });
+
+describe("the question before tracks are cut again", () => {
+  const stays = "What she has already transcribed stays.";
+
+  test("says what a run does for recordings she didn't get to, and for ones she no longer has", () => {
+    expect(unsplitTracksConfirm(2, [], "nothing")).toBe(
+      `Libby cuts up the recordings she didn't get to, transcribes what's missing, and writes the recap and title. ${stays}`,
+    );
+    expect(unsplitTracksConfirm(2, gone("Morgan"), "nothing")).toBe(
+      `Libby cuts up the recordings she didn't get to and looks again for the ones she no longer has, transcribes what's missing, and writes the recap and title. ${stays}`,
+    );
+    expect(unsplitTracksConfirm(1, gone("Morgan"), null)).toBe(
+      `Libby looks for Morgan's recording again. If it's back, she transcribes it and writes the recap and title again. ${stays}`,
+    );
+  });
+
+  test("doesn't make the recap depend on the recording when it is written either way", () => {
+    expect(unsplitTracksConfirm(1, gone("Morgan"), "writes")).toBe(
+      `Libby looks for Morgan's recording again, transcribes what's missing, and writes the recap and title. ${stays}`,
+    );
+  });
+
+  test("speaks of several recordings she no longer has", () => {
+    expect(unsplitTracksConfirm(2, gone("Morgan", "Pip"), "nothing")).toBe(
+      `Libby looks for the recordings of Morgan and Pip again. If any of them are back, she transcribes them and writes the recap and title again. If none are, nothing changes. ${stays}`,
+    );
+    expect(unsplitTracksConfirm(2, [...gone("Pip"), ...partly("Morgan")], null)).toContain(
+      "looks for Pip's recording and one of Morgan's recordings again.",
+    );
+  });
+});
+
+it.each([
+  // finished, failed clips, those not found, clips with words, unpublished
+  [true, 0, 0, 3, false, "nothing"],
+  [true, 0, 0, 3, true, "writes"],
+  [true, 2, 1, 0, false, "writes"],
+  // Its words are written up again, though nothing is new.
+  [true, 2, 2, 3, false, "writes"],
+  // One of the clips may be back, though the track isn't.
+  [true, 2, 2, 0, false, null],
+  [false, 0, 0, 1, false, "writes"],
+  [false, 2, 1, 0, false, "writes"],
+  [false, 0, 0, 0, false, null],
+  [false, 2, 2, 0, false, null],
+] as const)(
+  "tells what a run does when the tracks are still gone (%s, %i, %i, %i, %s)",
+  (finished, retryableClips, notFoundClips, clipsWithWords, unpublished, does) => {
+    const clips = { retryableClips, notFoundClips, clipsWithWords };
+    expect(ifStillGone(finished, clips, unpublished)).toBe(does);
+  },
+);
