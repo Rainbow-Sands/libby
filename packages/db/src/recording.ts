@@ -288,8 +288,8 @@ export interface LateAudioSegmentRef extends AudioSegmentRef {
 }
 
 export interface LateRegistration {
-  // Clips nobody may keep: the session was deleted, or stopped before they
-  // began.
+  // Clips nobody may keep: the session was deleted, or an admin stopped it
+  // before they began.
   refused: string[];
   // Clips the database has no place for: the session never had their run.
   unusable: string[];
@@ -298,8 +298,13 @@ export interface LateRegistration {
 // Registers clips the recorder still holds that never got a row, when the
 // session stops or the bot restarts. Safe to repeat. Unlike
 // registerRecordingSegment it accepts clips of a session that is closing or
-// closed, as long as they began before it was stopped; markSegmentReady then
-// saves them by its late-clip rules. Throws when the session is missing but
+// closed; markSegmentReady then saves them by its late-clip rules.
+//
+// Refused clips are deleted, so a time refuses one only after an admin stopped a
+// session the bot lost: the bot may have recorded on, and nothing but the clocks
+// says which clips came later. A bot process takes no clip once it has ended a
+// recording, so with one process one that seems to begin after that end
+// (ended_at) only shows that a clock was set. Throws when the session is missing but
 // not known to be deleted, since this may be the wrong database.
 export async function registerLateSegments(
   sessionId: string,
@@ -338,8 +343,7 @@ export async function registerLateSegments(
       const [session] = await tx
         .select({
           activeRunId: sessions.activeRunId,
-          endedAt: sessions.endedAt,
-          recordingStoppedAt: sessions.recordingStoppedAt,
+          stoppedAt: sessions.recordingStoppedAt,
         })
         .from(sessions)
         .where(eq(sessions.id, sessionId));
@@ -351,10 +355,7 @@ export async function registerLateSegments(
       const awaited =
         session.activeRunId === runId &&
         (run.status === "recording" || run.status === "transcribing");
-      // The bot closes a session only after its last clip. An admin stops one the
-      // bot lost, whose endedAt is then the end of its last registered clip.
-      const stoppedAt = session.recordingStoppedAt ?? session.endedAt;
-      const stopped = session.recordingStoppedAt;
+      const { stoppedAt } = session;
       const refused = stoppedAt ? refs.filter((ref) => new Date(ref.timestamp) >= stoppedAt) : [];
       const accepted = refs.filter((ref) => !refused.includes(ref));
       if (accepted.length) {
@@ -370,15 +371,16 @@ export async function registerLateSegments(
               // Nothing said after an admin's stop is kept (the clip is cut
               // there before it is saved).
               endedAt:
-                ref.endedAt && stopped && new Date(ref.endedAt) > stopped
-                  ? stopped.toISOString()
+                ref.endedAt && stoppedAt && new Date(ref.endedAt) > stoppedAt
+                  ? stoppedAt.toISOString()
                   : (ref.endedAt ?? null),
               userId: ref.userId,
               username: ref.username ?? null,
               transcriptionRunId: runId,
               // When it was recorded, so that an old clip doesn't count as
-              // progress of a run that is stuck (runActivitySql).
-              updatedAt: new Date(ref.timestamp),
+              // progress of a run that is stuck (runActivitySql). Never later
+              // than now, which would hide that it is.
+              updatedAt: new Date(Math.min(Date.parse(ref.timestamp), Date.now())),
               ...(awaited
                 ? { audioStatus: "recording" as const }
                 : {

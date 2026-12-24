@@ -315,7 +315,7 @@ describe("a disk with the recordings that goes away", () => {
       campaignName: "The Sunken Library",
     });
     await end();
-    // A clip that began after the session's end would be refused, and deleted.
+    // The session doesn't end before one of its clips began.
     expect(database.endedAt!.getTime()).toBeGreaterThan(Date.parse(timestamp));
 
     await rm(await mount(), { recursive: true, force: true });

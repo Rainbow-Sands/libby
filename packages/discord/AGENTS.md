@@ -124,9 +124,8 @@ the button if it was still live. While Libby is out of voice for more than a few
 seconds, or recovery waits before it rejoins, its title says so (`showRecording`), and the button still ends the session.
 How long a session lasted (`ActiveSession.lastedMs`) ends at the last moment Libby
 recorded, so an outage at its end doesn't count. So does its end in Postgres, but
-that is never before the start of a clip that may exist, as a later one is refused and
-deleted: after a restart it is no earlier than when this process took over, as a clip
-nobody knows of may be on a missing disk (`endsAt` in `session.ts`). `stopped.json` has
+that is never before the start of a clip that may exist: after a restart it is no
+earlier than when this process took over, as a clip nobody knows of may be on a missing disk (`endsAt` in `session.ts`). `stopped.json` has
 both times when they differ, so recovery tells people how long she recorded.
 
 Every command sets `setContexts(InteractionContextType.Guild)` and none sets
@@ -542,8 +541,9 @@ directory while any `recording` or `failed` clip, or one with a sidecar and no
 segment, remains. `saveUnsavedClips` first registers clips that still have a
 sidecar (`registerLateSegments`, one statement for all of them, or one each
 when Postgres rejects one's details), then saves them like the rest. One
-refused because its session was deleted, or stopped before the clip began, is
-deleted. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
+refused because its session was deleted, or because an admin stopped the session
+before the clip began, is deleted. One that seems to begin after the bot itself ended the
+recording is saved: one process takes no clip after that, so its clock was set. When they can't be registered, or the disk can't list the clips, it rejects, and shutdown and recovery
 leave the session open and try again: closing it would make the transcript
 without them. A clip nothing identifies
 (no segment and no readable sidecar), or that Postgres rejects, moves to

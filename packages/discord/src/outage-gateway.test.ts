@@ -290,6 +290,24 @@ describe("a recording that ended while the database was down, and a restart befo
     expect(database.queued).toEqual([ALICE]);
   });
 
+  // Clips are kept whatever their time says, so none may begin after a stop.
+  it("keeps what was said before /stop, and nothing from after it, though the clock was set back", async () => {
+    database.down = true;
+    await say(ALICE);
+    const { receiver } = connection()!;
+    await runStop();
+    const clips = await readdir(path.join(sessionDir, "clips"));
+    expect(clips.filter((file) => file.endsWith(".ogg"))).toHaveLength(1);
+
+    vi.setSystemTime(Date.now() - 60 * 60_000);
+    receiver.speaking.emit("start", CAROL);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await readdir(path.join(sessionDir, "clips"))).toEqual(clips);
+    await restartInOutage();
+    await staysClosed();
+    expect(database.queued).toEqual([ALICE]);
+  });
+
   it.each([
     ["/stop", () => runStop()],
     [
@@ -497,6 +515,9 @@ describe("a /stop that is still being checked when the process ends", () => {
     expect(isRecording()).toBe(false);
     expect(gateway.joins).not.toContain(VOICE);
     expect(database.status).toBe("transcribing");
+    await wait();
+    expect(gateway.joins).not.toContain(VOICE);
+    expect(database.queued).toEqual([ALICE]);
   });
 
   it("doesn't keep her out of voice when they may not stop it", async () => {
