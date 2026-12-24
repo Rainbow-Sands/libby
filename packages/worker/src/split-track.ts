@@ -34,6 +34,55 @@ const WAV_BYTES_PER_SECOND = 16_000 * 2;
 const WAV_HEADER_BYTES = 44;
 // The shortest sound kept as speech.
 export const TRACK_MIN_SPEECH_SECONDS = 0.15;
+// A lower level than the usual one is given up when it gives more than this many times as
+// much to transcribe, and more than this many seconds: then it is mostly music or other
+// sounds behind the voice.
+const MAX_TIMES_USUAL = 7;
+const ALWAYS_ALLOWED_SECONDS = 600;
+
+type Clips = ReturnType<typeof planClips>;
+
+// Where a track is cut: at `lowest`, unless that is too much beside what the usual level
+// gives; `tooMuch` then has the seconds of both. When the usual level gives nothing, the
+// player would be missing altogether, so there is no limit. The same track always gives
+// the same clips.
+export async function findTrackClips(
+  wav: string,
+  duration: number,
+  lowest: number,
+  signal?: AbortSignal,
+): Promise<{ level: number; clips: Clips; tooMuch?: { usual: number; lower: number } }> {
+  const cutAt = async (level: number) => {
+    const log = await ffmpegStep("silencedetect", () =>
+      ffmpeg(["-i", wav, "-af", silenceDetectFilter(level), "-f", "null", "-"], {
+        loglevel: "info",
+        signal,
+      }),
+    );
+    const turns = speechSpans(parseSilences(log, duration), duration);
+    // The same clip rules as a room recording, a speaker's lines a moment
+    // apart sharing a clip of at most 30 seconds, but only near-instant
+    // sounds are dropped: a track is silent between its player's lines, so
+    // a short span is a word like a dice roll's "10.", not detection noise.
+    const clips = planClips(
+      turns.map((span) => ({ ...span, speaker: "" })),
+      { minLength: TRACK_MIN_SPEECH_SECONDS },
+    );
+    return { level, clips };
+  };
+  const usual = await cutAt(SILENCE_NOISE_DB);
+  if (lowest >= SILENCE_NOISE_DB) return usual;
+  const lower = await cutAt(lowest);
+  const seconds = { usual: transcribed(usual.clips), lower: transcribed(lower.clips) };
+  return usual.clips.length > 0 &&
+    seconds.lower > ALWAYS_ALLOWED_SECONDS &&
+    seconds.lower > MAX_TIMES_USUAL * seconds.usual
+    ? { ...usual, tooMuch: seconds }
+    : lower;
+}
+
+const transcribed = (clips: Clips) =>
+  Math.round(clips.map(paddedSpan).reduce((seconds, { start, end }) => seconds + end - start, 0));
 
 // Cuts one uploaded per-player track into speech clips and hands them to the
 // usual transcription jobs, each dated by where it starts in the track, so
@@ -70,7 +119,7 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
     // can't be measured is cut at the usual level. When the job is being stopped, the
     // next ffmpeg says so.
     const measure = async () => cutLevel(await measureBlocks(wav, signal));
-    const level = await measure()
+    const lowest = await measure()
       .catch(measure)
       .catch((error: unknown) => {
         if (!signal?.aborted) {
@@ -78,27 +127,21 @@ export async function splitTrack(job: SplitTrackJob, signal?: AbortSignal): Prom
         }
         return SILENCE_NOISE_DB;
       });
-    const log = await ffmpegStep("silencedetect", () =>
-      ffmpeg(["-i", wav, "-af", silenceDetectFilter(level), "-f", "null", "-"], {
-        loglevel: "info",
-        signal,
-      }),
-    );
-    const turns = speechSpans(parseSilences(log, duration), duration).map((span) => ({
-      ...span,
-      speaker: target.userId,
-    }));
-    // The same clip rules as a room recording, a speaker's lines a moment
-    // apart sharing a clip of at most 30 seconds, but only near-instant
-    // sounds are dropped: a track is silent between its player's lines, so
-    // a short span is a word like a dice roll's "10.", not detection noise.
-    const clips = planClips(turns, { minLength: TRACK_MIN_SPEECH_SECONDS }).map((clip, index) => ({
+    const found = await findTrackClips(wav, duration, lowest, signal);
+    if (found.tooMuch) {
+      console.log(
+        `[tracks] session ${target.sessionId} track ${target.segmentId}: ${lowest} dB gives ` +
+          `${found.tooMuch.lower}s to transcribe and ${SILENCE_NOISE_DB} dB ` +
+          `${found.tooMuch.usual}s, so it is cut at ${SILENCE_NOISE_DB} dB`,
+      );
+    }
+    const clips = found.clips.map((clip, index) => ({
       ...clip,
       segmentId: `${target.segmentId}-${String(index + 1).padStart(5, "0")}`,
     }));
     console.log(
       `[tracks] session ${target.sessionId} track ${target.segmentId}: ` +
-        `${clips.length} clips from ${Math.round(duration)}s, cut at ${level} dB`,
+        `${clips.length} clips from ${Math.round(duration)}s, cut at ${found.level} dB`,
     );
 
     const startMs = new Date(target.recordedAt).getTime();

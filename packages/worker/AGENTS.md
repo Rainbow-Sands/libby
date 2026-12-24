@@ -37,7 +37,9 @@ conventions.
   track always gets the same level). A voice loud enough for -40 dB, sound without a clear
   voice (few pitched blocks), a very faint voice and loud hiss leave it at -40. Music, or other
   people's voices behind a quiet player, do count as sound then.
-  So whispering in a loud track may still be cut. A track that can't be
+  So whispering in a loud track may still be cut. A lower level that gives over 7 times the
+  seconds of -40 dB, and over 10 minutes, is given up for -40 (`findTrackClips`), unless
+  -40 finds nothing. A track that can't be
   measured is cut at -40 dB. The track stays in storage beside its clips, until its
   session is deleted or the bucket's rule takes it; nothing reads it again yet.
   Two at a time. A track ffmpeg read to
