@@ -122,13 +122,16 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     stuckWorldUpdates,
     maxHold,
   );
-  const uploads = stuckUploads ?? [];
+  const { uploads } = stuckUploads;
+  // Storage that is away has its own section, which says it all.
+  const uploadsError = storage ? null : stuckUploads.error;
   const services =
     outages.outages.length +
     outages.busy.length +
     outages.slow.length +
     (storage ? 1 : 0) +
-    uploads.length;
+    uploads.length +
+    (uploadsError ? 1 : 0);
   // Audio and artifacts in one bucket: a warning until the setting is changed,
   // so it is never handled either. The badge counts it too.
   const sharedBucket = sharedBucketName();
@@ -147,6 +150,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     storage: view === "handled" ? null : storage,
     sharedBucket: view === "handled" ? null : sharedBucket,
     uploads: view === "handled" ? [] : uploads,
+    uploadsError: view === "handled" ? null : uploadsError,
     recordingStallMinutes: recordingStallMs() / 60_000,
   };
 };

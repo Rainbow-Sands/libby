@@ -212,7 +212,8 @@ const fileKept = () => document.querySelector(".drop b")?.textContent;
 it("says that the session follows when it can't be added yet", async () => {
   choose("table.ogg", "OggS\0sound");
   answer(await sending(), 202, { pending: true });
-  await vi.waitFor(() => expect(alertText()).toContain(PENDING));
+  await vi.waitFor(() => expect(alertText()).toBe(`${PENDING} Back to The Drowned Index`));
+  expect(document.querySelector('[role="alert"] a')!.getAttribute("href")).toBe("/campaigns/c1");
   expect(document.querySelector("form")).toBeNull();
 });
 

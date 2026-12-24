@@ -181,18 +181,21 @@ describe("listStuckUploads", () => {
       if (sessionId === "room-broken") throw new SyntaxError("no JSON");
       return upload;
     });
-    expect(await listStuckUploads(now)).toEqual([
-      { ...broken, campaign: null },
-      { ...old, campaign: { id: "c1", name: "The Drowned Index" } },
-    ]);
+    expect(await listStuckUploads(now)).toEqual({
+      error: null,
+      uploads: [
+        { ...broken, campaign: null },
+        { ...old, campaign: { id: "c1", name: "The Drowned Index" } },
+      ],
+    });
   });
 
-  it("doesn't hold up the page while storage is away", async () => {
-    storage.listStoredUploads.mockRejectedValue(new Error("refused"));
-    expect(await listStuckUploads(now)).toBeNull();
+  it("says so when storage refuses or doesn't answer, without holding up the page", async () => {
+    storage.listStoredUploads.mockRejectedValue(new Error("AccessDenied"));
+    expect(await listStuckUploads(now)).toEqual({ uploads: [], error: "Error: AccessDenied" });
     storage.listStoredUploads.mockReturnValue(new Promise(() => undefined));
     const answer = listStuckUploads(now);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(await answer).toBeNull();
+    expect(await answer).toEqual({ uploads: [], error: "Error: no answer within 5 seconds" });
   });
 });

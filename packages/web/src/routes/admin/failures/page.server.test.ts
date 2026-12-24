@@ -75,7 +75,7 @@ beforeEach(() => {
   // Site admin is the only thing that counts; campaign roles never do.
   db.isAdmin.mockImplementation(async (userId: string) => userId === ADMIN);
   db.getSessionDetail.mockResolvedValue({ recap: "They walked.", transcriptHasLines: true });
-  uploads.listStuckUploads.mockResolvedValue([]);
+  uploads.listStuckUploads.mockResolvedValue({ uploads: [], error: null });
   db.listSessionProblems.mockResolvedValue([]);
   db.listAiSettingsWaits.mockResolvedValue([]);
   db.listAiOutages.mockResolvedValue([]);
@@ -1211,13 +1211,31 @@ describe("clips Libby couldn't use", () => {
 
 it("lists and counts uploads that still have no session, which nobody can mark handled", async () => {
   const waiting = [{ sessionId: "room-abc", since: new Date("2026-12-23T10:00:00Z") }];
-  uploads.listStuckUploads.mockResolvedValue(waiting);
+  uploads.listStuckUploads.mockResolvedValue({ uploads: waiting, error: null });
   expect(await load(event(ADMIN))).toMatchObject({
     uploads: waiting,
     counts: { open: 1, handled: 0, all: 1 },
   });
   expect(await load(event(ADMIN, {}, "?show=handled"))).toMatchObject({ uploads: [] });
-  // Storage doesn't answer.
-  uploads.listStuckUploads.mockResolvedValue(null);
-  expect(await load(event(ADMIN))).toMatchObject({ uploads: [], counts: { open: 0 } });
+});
+
+it("says when storage won't list the uploads, unless it is known to be away", async () => {
+  uploads.listStuckUploads.mockResolvedValue({ uploads: [], error: "AccessDenied" });
+  expect(await load(event(ADMIN))).toMatchObject({
+    uploadsError: "AccessDenied",
+    counts: { open: 1, all: 1 },
+  });
+  expect(await load(event(ADMIN, {}, "?show=handled"))).toMatchObject({ uploadsError: null });
+  const since = new Date();
+  db.listStorageOutages.mockResolvedValue([
+    {
+      bucket: "audio",
+      operation: "read",
+      error: "x",
+      startedAt: since,
+      checkedAt: since,
+      endedAt: null,
+    },
+  ]);
+  expect(await load(event(ADMIN))).toMatchObject({ uploadsError: null, counts: { open: 1 } });
 });

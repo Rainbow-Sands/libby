@@ -39,6 +39,7 @@ function shown(
   waits: (typeof wait)[],
   outages: (typeof outage)[],
   uploads: StuckUpload[] = [],
+  uploadsError: string | null = null,
 ): string {
   const { body } = render(Page, {
     props: {
@@ -50,6 +51,7 @@ function shown(
         outages: NO_OUTAGES,
         storage: toStorageOutageView(outages, [], waits, NOW, [], "7 days"),
         uploads,
+        uploadsError,
         recordingStallMinutes: 30,
       } as never,
     },
@@ -119,4 +121,10 @@ it("lists stored uploads that still have no session", () => {
   );
   expect(text).not.toContain("Nothing needs a look.");
   expect(shown([], [])).not.toContain("Uploads without a session");
+});
+
+it("says that nobody knows of waiting uploads when storage won't list them", () => {
+  const text = shown([], [], [], "AccessDenied");
+  expect(text).toMatch(/Uploads without a session Libby can't list the audio bucket.*AccessDenied/);
+  expect(text).not.toContain("Nothing needs a look.");
 });

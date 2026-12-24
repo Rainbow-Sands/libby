@@ -153,6 +153,22 @@
     </section>
   {/if}
 
+  {#if data.uploadsError}
+    <section class="outages" aria-labelledby="unlisted-heading">
+      <h2 id="unlisted-heading">Uploads without a session</h2>
+      <div class="problem kind-outage">
+        <p class="reason first">
+          Libby can't list the audio bucket, so she can't tell whether any uploads are still waiting
+          for their session. Check that the web app and the worker are allowed to list it.
+        </p>
+        <details class="raw">
+          <summary>Raw error</summary>
+          <code>{data.uploadsError}</code>
+        </details>
+      </div>
+    </section>
+  {/if}
+
   {#if data.uploads.length > 0}
     <section class="outages" aria-labelledby="uploads-heading">
       <h2 id="uploads-heading">Uploads without a session</h2>
@@ -347,7 +363,7 @@
     </section>
   {/if}
 
-  {#if data.problems.length === 0 && (data.sharedBucket || data.storage || data.uploads.length > 0 || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
+  {#if data.problems.length === 0 && (data.sharedBucket || data.storage || data.uploads.length > 0 || data.uploadsError || data.outages.outages.length > 0 || data.outages.busy.length > 0 || data.outages.slow.length > 0)}
     <!-- The warning, the storage, the uploads, or the outage, busy or slow service above, is everything that needs a look. -->
   {:else if data.problems.length === 0}
     <p class="empty">

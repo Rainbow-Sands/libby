@@ -343,6 +343,7 @@
           {#each pending.unused as reason, index (index)}<li>{reason}</li>{/each}
         </ul>
       {/if}
+      <p><a href={`/campaigns/${data.campaign.id}`}>Back to {data.campaign.name}</a></p>
     </div>
   {:else}
   {#if data.waits}

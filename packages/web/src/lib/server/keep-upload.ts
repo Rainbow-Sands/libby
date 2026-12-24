@@ -154,18 +154,25 @@ export interface StuckUpload extends WaitingUpload {
   campaign: { id: string; name: string } | null;
 }
 
+export interface StuckUploads {
+  uploads: StuckUpload[];
+  // Why storage didn't list them: then nobody knows whether any are waiting.
+  error: string | null;
+}
+
 // Stored uploads that still have no session after an hour, for the failures
-// page. Null when storage doesn't say in time: the page shows that it is away.
-export async function listStuckUploads(now: Date): Promise<StuckUpload[] | null> {
+// page. Never throws, and never holds the page up for long.
+export async function listStuckUploads(now: Date): Promise<StuckUploads> {
   let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(resolve, LIST_PATIENCE_MS, null);
+  const late = new Promise<never>((_resolve, reject) => {
+    const error = new Error(`no answer within ${LIST_PATIENCE_MS / 1000} seconds`);
+    timer = setTimeout(reject, LIST_PATIENCE_MS, error);
   });
   try {
-    return await Promise.race([findStuckUploads(now), late]);
+    return { uploads: await Promise.race([findStuckUploads(now), late]), error: null };
   } catch (error) {
     console.error("[ingest] could not look for uploads without a session:", error);
-    return null;
+    return { uploads: [], error: String(error) };
   } finally {
     clearTimeout(timer);
   }
