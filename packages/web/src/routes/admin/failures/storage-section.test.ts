@@ -126,7 +126,10 @@ it("lists stored uploads that still have no session", () => {
 it.each([
   ["refused", "Libby can't list the audio bucket, .* are allowed to list it\\."],
   ["slow", "Storage took too long to list .* Reload this page to check again\\. .* overloaded\\."],
-  ["other", "Libby couldn't list the audio bucket, .* can reach the storage"],
+  [
+    "other",
+    "Libby couldn't list the audio bucket, so she can't tell whether any uploads are still waiting for their session\\. Check that the web app can reach the storage and that S3_BUCKET_AUDIO names the right bucket\\.",
+  ],
 ] as const)("says that nobody knows of waiting uploads: %s", (kind, words) => {
   const text = shown([], [], [], { kind, said: "what storage said" });
   expect(text).toMatch(new RegExp(`Uploads without a session ${words}.*what storage said`));

@@ -68,7 +68,6 @@ export const POST: RequestHandler = async ({ request, params, locals, url }) => 
       recordingObjectKey: objectKey,
       expectedSpeakers,
     });
-    if (kept === "no-campaign") throw error(404, "Campaign not found.");
     if (kept === "failed") throw error(503, UPLOAD_NOT_SAVED);
     if (kept === "unknown") throw error(503, UPLOAD_UNCERTAIN);
     if (kept === "pending") return json({ pending: true }, { status: 202 });

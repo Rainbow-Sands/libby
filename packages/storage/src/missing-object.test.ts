@@ -14,9 +14,10 @@ afterEach(async () => {
   await rm(file, { force: true });
 });
 
-function storageAt(at: Server): ObjectStorage {
+async function storageAt(listening: Server): Promise<ObjectStorage> {
+  await new Promise<void>((resolve) => listening.listen(0, "127.0.0.1", resolve));
   return new ObjectStorage({
-    endpoint: `http://127.0.0.1:${(at.address() as AddressInfo).port}`,
+    endpoint: `http://127.0.0.1:${(listening.address() as AddressInfo).port}`,
     region: "us-east-1",
     bucket: "audio",
     credentials: { accessKeyId: "test", secretAccessKey: "test" },
@@ -36,8 +37,7 @@ async function isMissing(status: number, code: string, bucketStatus: number): Pr
     response.setHeader("content-type", "application/xml");
     response.end(`<Error><Code>${code}</Code><Message>${code}</Message></Error>`);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const storage = storageAt(server);
+  const storage = await storageAt(server);
   const error = await storage.downloadFile("recordings/table.m4a", file).then(
     () => null,
     (failure: unknown) => failure,
@@ -51,8 +51,7 @@ it("asks about the bucket that the download was from", async () => {
     response.statusCode = request.url!.startsWith("/old") ? 404 : 200;
     response.end();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const storage = storageAt(server);
+  const storage = await storageAt(server);
   const error = Object.assign(new Error("gone"), { name: "NoSuchKey" });
   expect(await storage.isMissing(error, "old")).toBe(false);
   expect(await storage.isMissing(error)).toBe(true);
@@ -63,10 +62,8 @@ it("gives up on contents that never come", async () => {
     response.writeHead(200, { "content-length": "10" });
     response.write("half");
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  await expect(
-    storageAt(server).downloadText("t.json", "old", AbortSignal.timeout(200)),
-  ).rejects.toThrow();
+  const storage = await storageAt(server);
+  await expect(storage.downloadText("t.json", "old", AbortSignal.timeout(200))).rejects.toThrow();
 });
 
 it("tells that storage doesn't have an object", async () => {
@@ -82,4 +79,52 @@ it.each([
   [404, "NoSuchKey", 403],
 ])("says nothing of the object on %i %s with a bucket that answers %i", async (...answer) => {
   expect(await isMissing(...answer)).toBe(false);
+});
+
+// Storage that answers a HEAD of the object and of its bucket like this.
+async function isGone(status: number, bucketStatus: number): Promise<boolean> {
+  server = createServer((request, response) => {
+    response.statusCode = request.url!.includes("table.m4a") ? status : bucketStatus;
+    response.end();
+  });
+  return (await storageAt(server)).isGone("recordings/table.m4a");
+}
+
+it("tells for sure whether an object is gone, or not at all", async () => {
+  expect(await isGone(404, 200)).toBe(true);
+});
+
+it("tells that an object is there", async () => {
+  expect(await isGone(200, 200)).toBe(false);
+});
+
+it.each([
+  [403, 200],
+  [400, 200],
+  [404, 404],
+  [404, 403],
+])("can't tell on %i with a bucket that answers %i", async (...answer) => {
+  await expect(isGone(...answer)).rejects.toThrow();
+});
+
+it("lists every object under a prefix, however many pages there are", async () => {
+  const asked: (string | null)[] = [];
+  server = createServer((request, response) => {
+    const token = new URL(request.url!, "http://s3.test").searchParams.get("continuation-token");
+    asked.push(token);
+    const page = Number(token ?? 1);
+    const more = page < 3;
+    response.setHeader("content-type", "application/xml");
+    response.end(
+      `<ListBucketResult><IsTruncated>${more}</IsTruncated>` +
+        (more ? `<NextContinuationToken>${page + 1}</NextContinuationToken>` : "") +
+        `<Contents><Key>uploads/${page}.json</Key>` +
+        "<LastModified>2026-12-23T18:00:00.000Z</LastModified></Contents></ListBucketResult>",
+    );
+  });
+  const objects = await (await storageAt(server)).listObjects("uploads/");
+  expect(objects.map(({ objectKey }) => objectKey)).toEqual(
+    [1, 2, 3].map((n) => `uploads/${n}.json`),
+  );
+  expect(asked).toEqual([null, "2", "3"]);
 });

@@ -173,7 +173,6 @@ async function receiveTracks(
     tracks,
   });
   const leftOut = unused.map((why) => why(false));
-  if (kept === "no-campaign") throw error(404, "Campaign not found.");
   if (kept === "pending") return { pending: { unused: leftOut } };
   if (kept !== "saved") {
     const message = kept === "failed" ? UPLOAD_NOT_SAVED : UPLOAD_UNCERTAIN;

@@ -25,6 +25,7 @@ const storage = {
     return text;
   }),
   isMissing: async (error: unknown) => error === missing,
+  isGone: vi.fn(async (key: string) => !bucket.objects.has(key)),
   deleteObjects: vi.fn(async (keys: readonly string[]) => {
     if (bucket.refuses) return [...keys];
     for (const key of keys) bucket.objects.delete(key);
@@ -60,6 +61,13 @@ async function store(sessionId?: string) {
   return stored;
 }
 
+const track = (n: number) => ({
+  segmentId: `track-0${n}`,
+  audioObjectKey: `sessions/room-1/a1/track-0${n}.ogg`,
+  userId: "lyra",
+  username: "Lyra",
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   for (const level of ["error", "warn", "log"] as const) {
@@ -78,14 +86,13 @@ describe("sweepStoredUploads", () => {
       expect(await isUploadNoted("room-1")).toBe(true);
       db.createUploadedSession.mockResolvedValue(result);
       await sweepStoredUploads();
-      // The person may have left since, so that is asked again.
       expect(db.createUploadedSession).toHaveBeenCalledExactlyOnceWith(stored);
       expect(await isUploadNoted("room-1")).toBe(false);
       expect([...bucket.objects.keys()]).toEqual([stored.recordingObjectKey]);
     },
   );
 
-  it.each(["duplicate", "deleted", "no-campaign"] satisfies UploadSessionResult[])(
+  it.each(["duplicate", "deleted"] satisfies UploadSessionResult[])(
     "deletes the audio of a note that gets no session (%s), and says so",
     async (result) => {
       await store();
@@ -95,6 +102,68 @@ describe("sweepStoredUploads", () => {
       expect(console.warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(result));
     },
   );
+
+  it("keeps the note and the audio while the campaign is missing", async () => {
+    await store();
+    db.createUploadedSession.mockResolvedValue("no-campaign");
+    await sweepStoredUploads();
+    // Nor when storage can't say whether it has the audio.
+    storage.isGone.mockRejectedValueOnce(new Error("no answer"));
+    await sweepStoredUploads();
+    expect(bucket.objects.size).toBe(2);
+    expect(storage.deleteObjects).not.toHaveBeenCalled();
+    expect(db.listOrphanedAudioObjects).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledTimes(2);
+    // The session is made once the campaign is back.
+    db.createUploadedSession.mockResolvedValue("created");
+    await sweepStoredUploads();
+    expect([...bucket.objects.keys()]).toEqual(["sessions/room-1/a1/recording.m4a"]);
+  });
+
+  it("forgets the note of a missing campaign once storage has none of its audio", async () => {
+    const { campaignId, userId, startedAt } = upload();
+    await noteStoredUpload({
+      version: 1,
+      kind: "tracks",
+      sessionId: "room-1",
+      campaignId,
+      userId,
+      startedAt,
+      tracks: [track(1), track(2)],
+    });
+    db.createUploadedSession.mockResolvedValue("no-campaign");
+    bucket.objects.set(track(2).audioObjectKey, "audio");
+    await sweepStoredUploads();
+    expect(await isUploadNoted("room-1")).toBe(true);
+    bucket.objects.delete(track(2).audioObjectKey);
+    await sweepStoredUploads();
+    expect(await isUploadNoted("room-1")).toBe(false);
+    expect(console.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("storage has none of its audio any more"),
+    );
+  });
+
+  it("says when storage refuses to delete a note", async () => {
+    await store();
+    bucket.refuses = true;
+    await sweepStoredUploads();
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(
+      "[uploads] storage refused to delete the note of room-1",
+    );
+  });
+
+  it("goes on past objects that are no notes, oldest upload first", async () => {
+    storage.listObjects.mockResolvedValueOnce(
+      ["%zz.json", "room-new.json", "", "readme.txt", "room-old.json"].map((name, index) => ({
+        objectKey: `uploads/${name}`,
+        modifiedAt: new Date(10 - index),
+      })),
+    );
+    expect((await listStoredUploads()).map(({ sessionId }) => sessionId)).toEqual([
+      "room-old",
+      "room-new",
+    ]);
+  });
 
   it("lists audio that storage won't delete, for a later sweep", async () => {
     const stored = await store();

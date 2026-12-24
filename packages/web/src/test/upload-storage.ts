@@ -12,6 +12,7 @@ export const uploadStorage = {
   // Uploads with a note about them.
   noted: new Set<string>(),
   noteStoredUpload: vi.fn(),
+  isUploadNoted: vi.fn<(sessionId: string) => Promise<boolean>>(),
   listStoredUploads: vi.fn<() => Promise<WaitingUpload[]>>(),
   readStoredUpload: vi.fn<(sessionId: string) => Promise<StoredUpload>>(),
   settleStoredUpload:
@@ -37,6 +38,9 @@ export function resetUploadStorage(): void {
   storage.noteStoredUpload
     .mockReset()
     .mockImplementation(async ({ sessionId }: StoredUpload) => void storage.noted.add(sessionId));
+  storage.isUploadNoted
+    .mockReset()
+    .mockImplementation(async (sessionId) => storage.noted.has(sessionId));
   storage.settleStoredUpload.mockReset().mockImplementation(async ({ sessionId }) => {
     storage.noted.delete(sessionId);
     return "created";
@@ -52,5 +56,5 @@ export const uploadStorageModule = {
   settleStoredUpload: uploadStorage.settleStoredUpload,
   listStoredUploads: uploadStorage.listStoredUploads,
   readStoredUpload: uploadStorage.readStoredUpload,
-  isUploadNoted: async (sessionId: string) => uploadStorage.noted.has(sessionId),
+  isUploadNoted: uploadStorage.isUploadNoted,
 };

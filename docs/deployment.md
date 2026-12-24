@@ -83,13 +83,14 @@ service's log until it's fixed. To move to two buckets:
    are under `campaigns/<id>/sessions/`, so one that matches `sessions/`
    anywhere would delete them.
 2. Make a second bucket for the audio, with the same access for Libby.
-3. When nobody is recording, copy everything under `sessions/` into it, keeping
-   the keys.
+3. When nobody is recording or uploading, copy everything under `sessions/` and
+   `uploads/` into it, keeping the keys. `uploads/` has notes about uploads that
+   have no session yet: without its note, an upload never gets one.
 4. Set `S3_BUCKET_AUDIO` to the new bucket and restart Libby's services. The
    warning goes away then, but steps 5 and 6 are still needed.
-5. Copy `sessions/` once more, for anything saved in between.
+5. Copy `sessions/` and `uploads/` once more, for anything saved in between.
 6. Check that the copy to the new bucket finished without errors, then delete
-   `sessions/` from the old one, and nothing else there. Libby no longer uses
+   `sessions/` and `uploads/` from the old one, and nothing else there. Libby no longer uses
    that copy, so she won't delete its audio when a session is deleted.
 
 Move the audio, not the rest: Libby looks for voice samples only in the bucket

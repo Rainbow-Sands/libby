@@ -1741,6 +1741,38 @@ describe("work waiting for billing", () => {
 });
 
 describe("sweepUploads", () => {
+  it("runs every minute until the worker stops", async () => {
+    db.startJobQueue.mockResolvedValue({
+      work: vi.fn(async () => "id"),
+      notifyWorker: vi.fn(),
+      offWork: vi.fn(async () => {}),
+    });
+    db.reconcilePendingJobs.mockResolvedValue(undefined);
+    db.stopJobQueue.mockResolvedValue(undefined);
+    storage.sweepStoredUploads.mockClear();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const controller = new AbortController();
+    try {
+      const worker = runSessionWorker(controller.signal);
+      const swept = async (times: number) => {
+        for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+        expect(storage.sweepStoredUploads).toHaveBeenCalledTimes(times);
+      };
+      await swept(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await swept(2);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await swept(3);
+      controller.abort();
+      await worker;
+      await vi.advanceTimersByTimeAsync(120_000);
+      await swept(3);
+    } finally {
+      controller.abort();
+      vi.useRealTimers();
+    }
+  });
+
   it("runs one sweep at a time, and goes on after one that failed", async () => {
     let finish!: () => void;
     const sweep = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));

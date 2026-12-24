@@ -6,37 +6,57 @@ export interface UploadTicket {
   id: string;
   // It was sent before, and what became of it isn't known here.
   sentBefore: boolean;
+  // It was sent before with other details.
+  changed: boolean;
   // Whether a reload of the page keeps it.
-  lasts: boolean;
+  lasts: () => boolean;
+  // To call before each try.
+  sending: () => void;
+  forget: () => void;
 }
 
 // For a browser that keeps nothing.
 const inThisPage = new Map<string, string>();
 
-function key(campaignId: string, files: readonly File[], speakers: readonly string[]): string {
+// By the files alone. The same ones sent with another speaker or date are still
+// the same upload, whose first try may have arrived.
+function key(campaignId: string, files: readonly File[]): string {
   const content = files.map(({ name, size, lastModified }) => [name, size, lastModified]);
-  return `libby-upload:${campaignId}:${JSON.stringify([content, speakers])}`;
+  return `libby-upload:${campaignId}:${JSON.stringify(content)}`;
 }
 
+function parse(text: string | null | undefined): { id: string; details: string } | null {
+  if (!text) return null;
+  const [id, details] = JSON.parse(text);
+  return { id, details };
+}
+
+// `details` is what else the session is made with: the date and the speakers.
 export function uploadTicket(
   campaignId: string,
   files: readonly File[],
-  speakers: readonly string[] = [],
-): UploadTicket & { forget: () => void } {
-  const name = key(campaignId, files, speakers);
-  const known = stored(() => localStorage.getItem(name)) ?? inThisPage.get(name) ?? null;
+  details: readonly string[],
+): UploadTicket {
+  const name = key(campaignId, files);
+  const known =
+    stored(() => parse(localStorage.getItem(name))) ?? parse(inThisPage.get(name)) ?? null;
+  const given = JSON.stringify(details);
   // Not crypto.randomUUID, which a page served without https doesn't have.
   const id =
-    known ??
+    known?.id ??
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
       byte.toString(16).padStart(2, "0"),
     ).join("");
-  inThisPage.set(name, id);
-  stored(() => localStorage.setItem(name, id));
   return {
     id,
     sentBefore: known !== null,
-    lasts: stored(() => localStorage.getItem(name)) === id,
+    changed: known !== null && known.details !== given,
+    lasts: () => stored(() => localStorage.getItem(name)) !== null,
+    sending: () => {
+      const sent = JSON.stringify([id, given]);
+      inThisPage.set(name, sent);
+      stored(() => localStorage.setItem(name, sent));
+    },
     forget: () => {
       inThisPage.delete(name);
       stored(() => localStorage.removeItem(name));

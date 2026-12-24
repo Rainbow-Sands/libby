@@ -29,6 +29,10 @@ export const UPLOAD_TOO_LARGE =
 // The audio is stored, and the worker makes the session.
 export const UPLOAD_PENDING =
   "Libby saved the upload, but can't add the session yet. It will appear in the campaign once she can, so you don't need to upload it again.";
+// Follows when it was an earlier try that arrived, sent with another date or
+// other speakers than the form has now.
+export const EARLIER_DETAILS_KEPT =
+  "Your earlier try had already arrived, so Libby used the details you gave then, not the ones you gave this time.";
 export const UPLOAD_NOT_SAVED =
   "Libby couldn't save the upload and is looking into it. Nothing was added to the campaign, so please try again in a moment.";
 export const UPLOAD_INTERRUPTED =

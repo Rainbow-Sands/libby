@@ -118,10 +118,10 @@
       <ol class="steps">
         <li>Remove any such rule now, or limit it to <code class="url">sessions/</code>, where the audio is.</li>
         <li>Make a second bucket for the audio.</li>
-        <li>When nobody is recording, copy everything under <code class="url">sessions/</code> into it.</li>
+        <li>When nobody is recording or uploading, copy everything under <code class="url">sessions/</code> and <code class="url">uploads/</code> into it.</li>
         <li>Set <code class="url">S3_BUCKET_AUDIO</code> to the new bucket and restart Libby's services. This warning goes away then, but steps 5 and 6 are still needed.</li>
-        <li>Copy <code class="url">sessions/</code> once more, for anything saved in between.</li>
-        <li>Check that the copy to the new bucket finished without errors, then delete <code class="url">sessions/</code> from the old one, and nothing else there. Libby no longer uses that copy, so she won't delete its audio when a session is deleted.</li>
+        <li>Copy <code class="url">sessions/</code> and <code class="url">uploads/</code> once more, for anything saved in between.</li>
+        <li>Check that the copy to the new bucket finished without errors, then delete <code class="url">sessions/</code> and <code class="url">uploads/</code> from the old one, and nothing else there. Libby no longer uses that copy, so she won't delete its audio when a session is deleted.</li>
       </ol>
     </section>
   {/if}
@@ -167,8 +167,8 @@
             waiting for their session. Check that the web app and the worker are allowed to list it.
           {:else}
             Libby couldn't list the audio bucket, so she can't tell whether any uploads are still
-            waiting for their session. Check that the web app can reach the storage and that the
-            bucket's name is right.
+            waiting for their session. Check that the web app can reach the storage and that
+            <code class="url">S3_BUCKET_AUDIO</code> names the right bucket.
           {/if}
         </p>
         <details class="raw">

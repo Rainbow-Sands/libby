@@ -9,6 +9,7 @@
   import {
     CHOOSE_ANOTHER_SPEAKER,
     describeGoneSpeaker,
+    EARLIER_DETAILS_KEPT,
     UPLOAD_INTERRUPTED,
     UPLOAD_NOT_SAVED,
     UPLOAD_PENDING,
@@ -18,11 +19,10 @@
     uploadOutcome,
     type SavedUpload,
   } from "$lib/upload-result";
-  import { uploadFate, uploadTicket, type UploadFate } from "$lib/upload-ticket";
+  import { uploadFate, uploadTicket, type UploadFate, type UploadTicket } from "$lib/upload-ticket";
   import type { ActionData, PageData } from "./$types";
 
   type Mode = "room" | "tracks";
-  type Ticket = ReturnType<typeof uploadTicket>;
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
   // Who can be chosen as a speaker, asked again before each upload.
@@ -63,6 +63,9 @@
   // Set once the upload is safe and its session still to come.
   // svelte-ignore state_referenced_locally
   let pending = $state<{ unused: string[] } | null>(form?.pending ?? null);
+  // Set when an earlier try had arrived, with other details than the form has now:
+  // the page of its session, or null while that is still to come.
+  let earlier = $state<{ url: string | null } | null>(null);
 
   // Reads who is in the campaign now. A row whose speaker left asks for another
   // one, rather than quietly showing the first in the list. Says why this
@@ -158,30 +161,42 @@
 
   // The name to send an upload under, or null when it is not to be sent: it was
   // sent before and is safe, or Libby can't take it now, which this then shows.
+  // While nobody knows whether an earlier try arrived, one with other details isn't
+  // sent: which of the two became the session couldn't be told any more.
   let earlierTryUnknown = false;
   async function ticketToSend(
     kind: Mode,
     ...upload: Parameters<typeof uploadTicket>
-  ): Promise<Ticket | null> {
+  ): Promise<UploadTicket | null> {
     const ticket = uploadTicket(...upload);
     earlierTryUnknown = false;
-    if (!ticket.sentBefore) return serverAway ? refuse(UPLOAD_NOT_SAVED, ticket) : ticket;
+    if (!ticket.sentBefore) {
+      if (serverAway) return refuse(UPLOAD_NOT_SAVED, ticket);
+      ticket.sending();
+      return ticket;
+    }
     const fate = await uploadFate(data.campaign.id, kind, ticket.id, 0);
     earlierTryUnknown = fate.state === "unknown";
     if (fate.state === "saved" || fate.state === "pending") {
+      if (ticket.changed) earlier = { url: fate.state === "saved" ? fate.url : null };
       show(fate, ticket);
       return null;
     }
     if (serverAway) return refuse(UPLOAD_NOT_SAVED, ticket);
-    if (fate.state !== "deleted") return ticket;
-    // It is meant to be there again.
-    ticket.forget();
-    return uploadTicket(...upload);
+    if (earlierTryUnknown && ticket.changed) {
+      show(fate, ticket);
+      return null;
+    }
+    // One whose session was deleted is meant to be there again.
+    if (fate.state === "deleted") ticket.forget();
+    const next = fate.state === "deleted" ? uploadTicket(...upload) : ticket;
+    next.sending();
+    return next;
   }
 
   // No answer of Libby's came. `answered` when something else did, such as a
   // proxy's page or an error she didn't expect.
-  async function findOut(kind: Mode, ticket: Ticket, answered: boolean) {
+  async function findOut(kind: Mode, ticket: UploadTicket, answered: boolean) {
     progress = 1;
     const fate = await uploadFate(data.campaign.id, kind, ticket.id);
     show(fate, ticket);
@@ -190,10 +205,12 @@
     }
   }
 
-  function show(fate: UploadFate, ticket: Ticket) {
+  function show(fate: UploadFate, ticket: UploadTicket) {
     if (fate.state === "saved") {
       ticket.forget();
-      window.location.assign(fate.url);
+      // The page says first what is different about it.
+      if (earlier) progress = null;
+      else window.location.assign(fate.url);
       return;
     }
     progress = null;
@@ -216,7 +233,10 @@
     const query = new URLSearchParams({ name: file.name, playedAt: started.toISOString() });
     if (speakers) query.set("speakers", speakers);
     if (!(await usable([file]))) return;
-    const ticket = await ticketToSend("room", data.campaign.id, [file]);
+    const ticket = await ticketToSend("room", data.campaign.id, [file], [
+      started.toISOString(),
+      speakers,
+    ]);
     if (!ticket) return;
     query.set("upload", ticket.id);
 
@@ -235,15 +255,15 @@
   }
 
   // That this try added nothing says nothing of an earlier one.
-  function refuse(message: string, ticket: Ticket): null {
+  function refuse(message: string, ticket: UploadTicket): null {
     progress = null;
     uploadError =
       message === UPLOAD_NOT_SAVED && earlierTryUnknown ? uncertain(ticket) : message;
     return null;
   }
 
-  function uncertain(ticket: Ticket): string {
-    return ticket.lasts ? UPLOAD_UNCERTAIN : UPLOAD_UNCERTAIN_HERE;
+  function uncertain(ticket: UploadTicket): string {
+    return ticket.lasts() ? UPLOAD_UNCERTAIN : UPLOAD_UNCERTAIN_HERE;
   }
 
   function parse(text: string): { url?: string; pending?: true; message?: string } | null {
@@ -265,7 +285,10 @@
     const files = body.getAll("audio").filter((entry) => entry instanceof File);
     const chosen = body.getAll("userId").map(String);
     if (!(await usable(files, chosen))) return;
-    const ticket = await ticketToSend("tracks", data.campaign.id, files, chosen);
+    const ticket = await ticketToSend("tracks", data.campaign.id, files, [
+      playedAtIso,
+      ...chosen,
+    ]);
     if (!ticket) return;
 
     const request = await send(
@@ -335,9 +358,15 @@
       </ul>
       <p><a href={saved.url}>Open the session</a></p>
     </div>
+  {:else if earlier?.url}
+    <div role="alert">
+      <p>{EARLIER_DETAILS_KEPT}</p>
+      <p><a href={earlier.url}>Open the session</a></p>
+    </div>
   {:else if pending}
     <div role="alert">
       <p>{UPLOAD_PENDING}</p>
+      {#if earlier}<p>{EARLIER_DETAILS_KEPT}</p>{/if}
       {#if pending.unused.length > 0}
         <ul>
           {#each pending.unused as reason, index (index)}<li>{reason}</li>{/each}

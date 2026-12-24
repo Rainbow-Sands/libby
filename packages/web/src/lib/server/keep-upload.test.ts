@@ -6,6 +6,7 @@ import { resetUploadStorage, uploadStorage as storage } from "../../test/upload-
 
 const db = vi.hoisted(() => ({
   getUploadedSessionState: vi.fn(async (_id: string): Promise<string | null> => null),
+  listMadeSessions: vi.fn(async (_ids: string[]) => new Set<string>()),
   getUploadCampaignNames: vi.fn(async (_ids: string[]) => new Map([["c1", "The Drowned Index"]])),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({
@@ -83,6 +84,14 @@ describe("keepUpload", () => {
     storage.settleStoredUpload.mockImplementation(settle);
     expect(await keep()).toBe("pending");
     expect(storage.noted.has("room-1")).toBe(true);
+    expect(storage.deleted).toEqual([]);
+  });
+
+  it("deletes nothing when the campaign is missing from the database", async () => {
+    storage.settleStoredUpload.mockResolvedValue("no-campaign");
+    expect(await keep()).toBe("pending");
+    storage.noteStoredUpload.mockRejectedValue(new Error("storage down"));
+    expect(await keep()).toBe("failed");
     expect(storage.deleted).toEqual([]);
   });
 
@@ -168,6 +177,25 @@ describe("uploadState", () => {
     storage.noted.add("room-1");
     expect(await uploadState("room-1")).toBe("pending");
   });
+
+  it("never takes a note it can't read for none", async () => {
+    storage.isUploadNoted.mockImplementation(down);
+    await expect(uploadState("room-1")).rejects.toThrow();
+    db.getUploadedSessionState.mockResolvedValue("saved");
+    expect(await uploadState("room-1")).toBe("saved");
+  });
+
+  it("knows an upload whose session the worker makes meanwhile", async () => {
+    let made = false;
+    db.getUploadedSessionState.mockImplementation(async () => (made ? "saved" : null));
+    storage.isUploadNoted.mockImplementation(async () => {
+      await Promise.resolve();
+      // The note went, because the session is there.
+      made = true;
+      return false;
+    });
+    expect(await uploadState("room-1")).toBe("saved");
+  });
 });
 
 const failure = (name: string, status?: number) =>
@@ -191,6 +219,17 @@ describe("listStuckUploads", () => {
         { ...old, campaign: { id: "c1", name: "The Drowned Index" } },
       ],
     });
+  });
+
+  it("leaves out an upload whose session is there though its note is left", async () => {
+    const since = new Date("2026-12-23T16:00:00Z");
+    const made = { sessionId: "room-made", since };
+    const waiting = { sessionId: "room-waiting", since };
+    storage.listStoredUploads.mockResolvedValue([made, waiting]);
+    storage.readStoredUpload.mockResolvedValue(upload);
+    db.listMadeSessions.mockResolvedValueOnce(new Set(["room-made"]));
+    const { uploads } = await listStuckUploads(now);
+    expect(uploads.map(({ sessionId }) => sessionId)).toEqual(["room-waiting"]);
   });
 
   it.each([

@@ -55,6 +55,7 @@ export type UploadSessionResult =
   | "duplicate"
   // It was made and then deleted.
   | "deleted"
+  // Its campaign isn't in this database, which doesn't say that it is gone.
   | "no-campaign";
 
 // Makes the session of a stored upload, once: safe to repeat, and for the web
@@ -135,6 +136,23 @@ export async function getUploadedSessionState(
   `);
   if (row?.exists) return "saved";
   return row?.deleted ? "deleted" : null;
+}
+
+// Those of these sessions that were made, also if they were deleted since.
+export async function listMadeSessions(sessionIds: readonly string[]): Promise<Set<string>> {
+  if (sessionIds.length === 0) return new Set();
+  const ids = [...sessionIds];
+  const rows = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(inArray(sessions.id, ids))
+    .union(
+      db
+        .select({ id: deletedSessions.id })
+        .from(deletedSessions)
+        .where(inArray(deletedSessions.id, ids)),
+    );
+  return new Set(rows.map(({ id }) => id));
 }
 
 // The names of the campaigns that uploads wait to join, by id.

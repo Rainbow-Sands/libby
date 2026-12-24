@@ -40,19 +40,29 @@ export async function isUploadNoted(sessionId: string): Promise<boolean> {
 
 // Makes the session of a stored upload, or finds out why there is none to make,
 // and clears up: the note, and the files when nothing will ever use them. Throws
-// while the session can't be made yet, and then leaves both.
+// while the session can't be made yet, and then leaves both. It leaves both for
+// "no-campaign" too: Libby never deletes a campaign, so the database is more
+// likely the wrong one, or an old backup.
 export async function settleStoredUpload(upload: StoredUpload): Promise<UploadSessionResult> {
   const result = await createUploadedSession(upload);
-  if (result !== "created" && result !== "exists") {
+  if (result === "no-campaign") return result;
+  if (result === "duplicate" || result === "deleted") {
     await discardAudio(storedUploadKeys(upload));
   }
-  await getAudioStorage()
-    .deleteObjects([noteKey(upload.sessionId)])
-    // The worker finds it, and then only that all is done.
-    .catch((error: unknown) =>
-      console.error(`[uploads] could not delete the note of ${upload.sessionId}:`, error),
-    );
+  await deleteNote(upload.sessionId);
   return result;
+}
+
+// Never rejects: the worker finds a note that is left, and then only that all is
+// done.
+async function deleteNote(sessionId: string): Promise<void> {
+  try {
+    const refused = await getAudioStorage().deleteObjects([noteKey(sessionId)]);
+    if (refused.length === 0) return;
+    console.error(`[uploads] storage refused to delete the note of ${sessionId}`);
+  } catch (error) {
+    console.error(`[uploads] could not delete the note of ${sessionId}:`, error);
+  }
 }
 
 // Deletes audio no session uses, now or, when storage refuses, in a later sweep
@@ -75,15 +85,25 @@ export interface WaitingUpload {
   since: Date;
 }
 
-// Uploads that wait for their session, oldest first.
+// Uploads that wait for their session, oldest first. Passes over objects that
+// are no notes of Libby's.
 export async function listStoredUploads(): Promise<WaitingUpload[]> {
   const notes = await getAudioStorage().listObjects(PREFIX);
   return notes
-    .map(({ objectKey, modifiedAt }) => ({
-      sessionId: decodeURIComponent(objectKey.slice(PREFIX.length).replace(/\.json$/, "")),
-      since: modifiedAt,
-    }))
+    .flatMap(({ objectKey, modifiedAt }) => {
+      const sessionId = notedSession(objectKey);
+      return sessionId ? [{ sessionId, since: modifiedAt }] : [];
+    })
     .toSorted((a, b) => a.since.getTime() - b.since.getTime());
+}
+
+function notedSession(objectKey: string): string | null {
+  if (!objectKey.endsWith(".json")) return null;
+  try {
+    return decodeURIComponent(objectKey.slice(PREFIX.length, -".json".length));
+  } catch {
+    return null;
+  }
 }
 
 // Throws when the note is gone or can't be read.
@@ -102,6 +122,8 @@ export async function sweepStoredUploads(): Promise<void> {
       const { campaignId, userId } = upload;
       if (result === "created") {
         console.log(`[uploads] made session ${sessionId}, uploaded at ${since.toISOString()}`);
+      } else if (result === "no-campaign") {
+        await keepWithoutCampaign(upload, since);
       } else if (result !== "exists") {
         console.warn(
           `[uploads] deleted the audio of upload ${sessionId} by ${userId} to campaign ${campaignId}: ${result}`,
@@ -116,4 +138,22 @@ export async function sweepStoredUploads(): Promise<void> {
       );
     }
   }
+}
+
+// The upload waits for its campaign to be back in the database, for as long as
+// storage has any of its audio.
+async function keepWithoutCampaign(upload: StoredUpload, since: Date): Promise<void> {
+  const { sessionId, campaignId, userId } = upload;
+  const what = `upload ${sessionId} by ${userId}, waiting since ${since.toISOString()}`;
+  for (const key of storedUploadKeys(upload)) {
+    if (await getAudioStorage().isGone(key)) continue;
+    console.error(
+      `[uploads] ${what}, still has no session: campaign ${campaignId} isn't in the database. Its audio is kept`,
+    );
+    return;
+  }
+  console.warn(
+    `[uploads] forgot ${what}: campaign ${campaignId} isn't in the database, and storage has none of its audio any more`,
+  );
+  await deleteNote(sessionId);
 }

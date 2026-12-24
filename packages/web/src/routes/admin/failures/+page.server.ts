@@ -30,7 +30,7 @@ import {
   type KeptResults,
   type SessionProblemKind,
 } from "@rainbot/db";
-import { sharedBucketName } from "@rainbot/storage";
+import { audioBucketName, sharedBucketName } from "@rainbot/storage";
 import { requestWorldUpdateRetry } from "@rainbot/worker";
 import { requireAdmin, requireAdminPage } from "$lib/server/admin";
 import { describeAiBusy, describeAiOutages, describeAiSlow } from "$lib/server/ai-outages";
@@ -123,8 +123,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     maxHold,
   );
   const { uploads } = stuckUploads;
-  // Storage that is away has its own section, which says it all.
-  const uploadsError = storage ? null : stuckUploads.error;
+  // The section about storage says it already, but only of this bucket and of
+  // reading.
+  const audioUnreadable = storageOutages.some(
+    ({ bucket, operation }) => operation === "read" && bucket === audioBucketName(),
+  );
+  const uploadsError = audioUnreadable ? null : stuckUploads.error;
   const services =
     outages.outages.length +
     outages.busy.length +

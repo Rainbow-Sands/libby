@@ -134,6 +134,12 @@ describe("ingest action (a file per player)", () => {
     expect(storage.uploadStream).not.toHaveBeenCalled();
   });
 
+  it("stores another try under other keys", async () => {
+    await upload(DM, TRACKS);
+    await upload(DM, TRACKS);
+    expect(storage.received.size).toBe(4);
+  });
+
   it("starts the session when it was played, not when it was uploaded", async () => {
     await upload(DM, TRACKS);
 

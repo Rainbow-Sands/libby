@@ -231,6 +231,11 @@ it.each([
     INTERRUPTED,
     (request: FakeRequest) => request.dispatchEvent(new Event("error")),
   ],
+  [
+    "Libby failed in a way she didn't expect",
+    NOT_SAVED,
+    (request: FakeRequest) => answer(request, 500, { message: "Internal Error" }),
+  ],
   ["a proxy answered", NOT_SAVED, (request: FakeRequest) => answer(request, 502, "<html>")],
 ])("asks what became of the upload when %s, and keeps the file", async (_how, message, end) => {
   choose("table.ogg", "OggS\0sound");
@@ -261,6 +266,69 @@ it("sends an upload again under the same name, so that it becomes one session", 
   const again = await sending(2);
   expect(uploadName(again)).toMatch(/^[0-9a-f]{32}$/);
   expect(uploadName(again)).toBe(uploadName(first));
+});
+
+const EARLIER =
+  "Your earlier try had already arrived, so Libby used the details you gave then, not the ones you gave this time.";
+const setSpeaker = (id: string) => {
+  const select = document.querySelector("select")!;
+  select.value = id;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  flushSync();
+};
+
+it("keeps the name of an upload sent again with another speaker", async () => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  const first = await sending();
+  first.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  setSpeaker("u2");
+  const again = await sending(2);
+  expect((again.body as FormData).get("userId")).toBe("u2");
+  expect(uploadName(again)).toBe(uploadName(first));
+});
+
+it.each([
+  [{ state: "saved", url: "/campaigns/c1/sessions/s1" }, `${EARLIER} Open the session`],
+  [{ state: "pending" }, `${PENDING} ${EARLIER} Back to The Drowned Index`],
+])("says that an earlier try arrived with other details (%j)", async (state, text) => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  (await sending()).dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  setSpeaker("u2");
+  fate = async () => Response.json(state);
+  submit();
+  await vi.waitFor(() => expect(alertText()).toBe(text));
+  expect(FakeRequest.sent).toHaveLength(1);
+  // It is settled, so the same files are a new upload from now on.
+  expect(localStorage).toHaveLength(0);
+});
+
+it("sends other details only once it is known what became of the first try", async () => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  (await sending()).dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  setSpeaker("u2");
+  fate = async () => Response.json({ message: "Unknown" }, { status: 503 });
+  submit();
+  await vi.waitFor(() => expect(alertText()).toContain("Libby can't tell you yet"));
+  expect(FakeRequest.sent).toHaveLength(1);
+  fate = async () => Response.json({ state: "none" });
+  await sending(2);
+});
+
+it("forgets the name once the session is there", async () => {
+  const went = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
+  choose("table.ogg", "OggS\0sound");
+  const request = await sending();
+  expect(localStorage).toHaveLength(1);
+  answer(request, 200, { sessionId: "s1", url: "/campaigns/c1/sessions/s1" });
+  await vi.waitFor(() => expect(went).toHaveBeenCalledWith("/campaigns/c1/sessions/s1"));
+  expect(localStorage).toHaveLength(0);
+  went.mockRestore();
 });
 
 it("sends an upload whose session was deleted as a new one", async () => {

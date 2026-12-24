@@ -4,6 +4,7 @@
 import {
   getUploadCampaignNames,
   getUploadedSessionState,
+  listMadeSessions,
   storedUploadKeys,
   type StoredUpload,
 } from "@rainbot/db";
@@ -67,8 +68,7 @@ export type KeptUpload =
   // Nothing was saved.
   | "failed"
   // The database gave no answer, and no note could be left.
-  | "unknown"
-  | "no-campaign";
+  | "unknown";
 
 // Tries at the session before the answer is that it follows.
 const TRY_AGAIN_MS = [500, 2_000];
@@ -94,7 +94,12 @@ export async function keepUpload(upload: StoredUpload): Promise<KeptUpload> {
       console.error(`[ingest] the database is slow to make session ${sessionId}`);
       return noted ? "pending" : "unknown";
     }
-    if (result === "no-campaign") return "no-campaign";
+    // It was there when the upload began, so the worker goes on asking. Nothing is
+    // deleted for it (settleStoredUpload).
+    if (result === "no-campaign") {
+      console.error(`[ingest] the campaign of upload ${sessionId} isn't in the database`);
+      return noted ? "pending" : "failed";
+    }
     return result === "deleted" ? "failed" : "saved";
   } catch (error) {
     console.error(`[ingest] could not make session ${sessionId}:`, error);
@@ -131,10 +136,9 @@ export type UploadState = "saved" | "deleted" | "pending" | "arriving" | "none";
 export async function uploadState(sessionId: string): Promise<UploadState> {
   // Read first: once it is no longer arriving, the rest is settled.
   const stillArriving = arriving.has(sessionId);
-  const [session, note] = await Promise.allSettled([
-    getUploadedSessionState(sessionId),
-    isUploadNoted(sessionId),
-  ]);
+  // The note before the session: it goes once the session is there.
+  const [note] = await Promise.allSettled([isUploadNoted(sessionId)]);
+  const [session] = await Promise.allSettled([getUploadedSessionState(sessionId)]);
   if (session.status === "fulfilled" && session.value) return session.value;
   if (stillArriving) return "arriving";
   if (note.status === "fulfilled" && note.value) return "pending";
@@ -150,7 +154,7 @@ const LIST_PATIENCE_MS = 5_000;
 const NAMED = 50;
 
 export interface StuckUpload extends WaitingUpload {
-  // Null when its note can't be read, or the campaign is gone.
+  // Null when its note can't be read, or the campaign is missing.
   campaign: { id: string; name: string } | null;
 }
 
@@ -189,9 +193,17 @@ function listFailure(error: unknown): "refused" | "slow" | "other" {
 }
 
 async function findStuckUploads(now: Date): Promise<StuckUpload[]> {
-  const stuck = (await listStoredUploads()).filter(
+  const old = (await listStoredUploads()).filter(
     ({ since }) => now.getTime() - since.getTime() > STUCK_MS,
   );
+  // A note storage won't delete outlives the wait.
+  const made = await listMadeSessions(old.map(({ sessionId }) => sessionId)).catch(
+    (error: unknown) => {
+      console.error("[ingest] could not look for the sessions of waiting uploads:", error);
+      return new Set<string>();
+    },
+  );
+  const stuck = old.filter(({ sessionId }) => !made.has(sessionId));
   const campaignIds = await Promise.all(
     stuck.slice(0, NAMED).map(({ sessionId }) =>
       readStoredUpload(sessionId).then(

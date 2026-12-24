@@ -42,20 +42,37 @@ const PLAYED_AT = "2026-11-28T23:30:00.000Z";
 function upload(
   user: string | null,
   query: Record<string, string> = { name: "table.m4a", playedAt: PLAYED_AT, speakers: "4" },
-  body = new Uint8Array([1, 2, 3, 4]),
+  body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> = new Uint8Array([1, 2, 3, 4]),
 ) {
   const url = `http://localhost/campaigns/${CAMPAIGN}/ingest/recording?${new URLSearchParams(query)}`;
   const request = new Request(url, {
     method: "POST",
     headers: { "content-type": "audio/mp4" },
     body,
-  });
+    duplex: "half",
+  } as RequestInit);
   return outcome(async () => {
     const response = (await route.POST(
       routeEvent(route.POST, { user, url, request, params: { id: CAMPAIGN } }) as never,
     )) as Response;
     return { status: response.status, body: await response.json() };
   });
+}
+
+// A recording in pieces, as a browser sends one, and how many were read.
+function inPieces(count = 20) {
+  let read = 0;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (read === count) return controller.close();
+        read++;
+        controller.enqueue(new Uint8Array(64 * 1024).fill(1));
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, read: () => read };
 }
 
 beforeEach(() => {
@@ -99,8 +116,18 @@ describe("POST ingest/recording", () => {
 
   it("says that nothing was saved when the database is away from the start", async () => {
     vi.mocked(db.getCampaignAccess).mockRejectedValueOnce(new Error("database down"));
-    expect(await upload(PLAYER)).toMatchObject(notSaved);
+    // A browser reads the answer only once it has sent everything.
+    const body = inPieces();
+    expect(await upload(PLAYER, undefined, body.stream)).toMatchObject(notSaved);
+    expect(body.read()).toBe(20);
     expect(storage.uploadStream).not.toHaveBeenCalled();
+  });
+
+  it("reads past the rest of a recording that storage doesn't take", async () => {
+    storage.uploadStream.mockRejectedValueOnce(new Error("storage down"));
+    const body = inPieces();
+    expect(await upload(PLAYER, undefined, body.stream)).toMatchObject(notSaved);
+    await vi.waitFor(() => expect(body.read()).toBe(20));
   });
 
   it.each([OUTSIDER, REMOVED, ADMIN])("refuses %s, who is not in the campaign", async (user) => {

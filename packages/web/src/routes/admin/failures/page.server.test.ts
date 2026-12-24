@@ -34,7 +34,10 @@ const db = vi.hoisted(() => ({
   stopLostRecording: vi.fn(),
   recordingStallMs: vi.fn(() => 30 * 60_000),
 }));
-const storage = vi.hoisted(() => ({ sharedBucketName: vi.fn((): string | null => null) }));
+const storage = vi.hoisted(() => ({
+  sharedBucketName: vi.fn((): string | null => null),
+  audioBucketName: () => "audio",
+}));
 const worker = vi.hoisted(() => ({ requestWorldUpdateRetry: vi.fn() }));
 
 vi.mock("@rainbot/db", () => db);
@@ -1228,15 +1231,18 @@ it("says when storage won't list the uploads, unless it is known to be away", as
   });
   expect(await load(event(ADMIN, {}, "?show=handled"))).toMatchObject({ uploadsError: null });
   const since = new Date();
-  db.listStorageOutages.mockResolvedValue([
-    {
-      bucket: "audio",
-      operation: "read",
-      error: "x",
-      startedAt: since,
-      checkedAt: since,
-      endedAt: null,
-    },
-  ]);
-  expect(await load(event(ADMIN))).toMatchObject({ uploadsError: null, counts: { open: 1 } });
+  const outage = { error: "x", startedAt: since, checkedAt: since, endedAt: null };
+  // Only an outage of reading that very bucket says the same.
+  for (const [bucket, operation, shown] of [
+    ["audio", "read", null],
+    ["audio", "write", error],
+    ["artifacts", "read", error],
+    ["artifacts", "write", error],
+  ] as const) {
+    db.listStorageOutages.mockResolvedValue([{ ...outage, bucket, operation }]);
+    expect(await load(event(ADMIN))).toMatchObject({
+      uploadsError: shown,
+      counts: { open: shown ? 2 : 1 },
+    });
+  }
 });

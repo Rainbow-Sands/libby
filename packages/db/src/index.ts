@@ -705,6 +705,7 @@ export {
 export {
   createUploadedSession,
   getUploadCampaignNames,
+  listMadeSessions,
   getUploadedSessionState,
   storedUploadKeys,
   storedUploadSchema,

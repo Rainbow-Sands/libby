@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "./client.ts";
 import { JOB_QUEUES } from "./jobs.ts";
-import { campaignMembers, sessions, users } from "./schema.ts";
+import { campaignMembers, campaigns, sessions, users } from "./schema.ts";
 import { deleteSession } from "./session-deletion.ts";
 import { createCampaign, jobs } from "./testing/fixtures.ts";
 import { completeTrackSplit } from "./tracks.ts";
@@ -11,6 +11,7 @@ import {
   createUploadedSession,
   getUploadCampaignNames,
   getUploadedSessionState,
+  listMadeSessions,
   storedUploadSchema,
   type StoredUpload,
 } from "./uploads.ts";
@@ -98,6 +99,7 @@ describe.each([
     await deleteSession(campaignId, sessionId, "lyra", []);
     expect(await getUploadedSessionState(sessionId)).toBe("deleted");
     expect(await createUploadedSession(upload())).toBe("deleted");
+    expect(await listMadeSessions([sessionId, "room-other"])).toEqual(new Set([sessionId]));
     expect(await count()).toBe(0);
   });
 
@@ -108,9 +110,13 @@ describe.each([
     expect(await jobs(queue)).toHaveLength(work);
   });
 
-  it("isn't made in a campaign that is gone", async () => {
-    const gone = { ...upload(), campaignId: randomUUID() };
-    expect(await createUploadedSession(gone)).toBe("no-campaign");
+  it("isn't made in an empty database, and is once its campaign is back", async () => {
+    await db.delete(campaignMembers);
+    const [campaign] = await db.delete(campaigns).returning();
+    expect(await createUploadedSession(upload())).toBe("no-campaign");
+    expect(await count()).toBe(0);
+    await db.insert(campaigns).values(campaign!);
+    expect(await createUploadedSession(upload())).toBe("created");
   });
 });
 
@@ -120,6 +126,13 @@ it("knows its own tracks once they are cut into clips", async () => {
   const [split] = await jobs(JOB_QUEUES.splitTrack);
   await completeTrackSplit(split!.data as never, []);
   expect(await createUploadedSession(upload)).toBe("exists");
+});
+
+it("tells which uploads have their session", async () => {
+  await createUploadedSession(room());
+  const { sessionId } = room();
+  expect(await listMadeSessions([sessionId, tracks().sessionId])).toEqual(new Set([sessionId]));
+  expect(await listMadeSessions([])).toEqual(new Set());
 });
 
 it("names the campaigns that uploads wait to join", async () => {
