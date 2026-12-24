@@ -1820,9 +1820,9 @@ describe("a database that is away for long after a restart", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  const goAway = () => {
-    db.getRecoverableSessionsForGuild.mockRejectedValue(dropped());
-    db.getSessionPeople.mockRejectedValue(dropped());
+  const goAway = (error = dropped()) => {
+    db.getRecoverableSessionsForGuild.mockRejectedValue(error);
+    db.getSessionPeople.mockRejectedValue(error);
   };
   const comeBack = () => {
     db.getRecoverableSessionsForGuild.mockResolvedValue([session1]);
@@ -1836,8 +1836,8 @@ describe("a database that is away for long after a restart", () => {
     ["five hours, gone after the sessions were listed", 300, true],
   ] as const;
 
-  async function away(client: Client, minutes: number, listed = false) {
-    goAway();
+  async function away(client: Client, minutes: number, listed = false, error = dropped()) {
+    goAway(error);
     if (listed) db.getRecoverableSessionsForGuild.mockResolvedValueOnce([session1]);
     const { retries } = await recoverSessions(client);
     await vi.advanceTimersByTimeAsync(minutes * MINUTE);
@@ -1856,6 +1856,24 @@ describe("a database that is away for long after a restart", () => {
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
     // Told how long nothing was recorded.
     expect(session.attachRecordingSession.mock.calls[0]![8]).toMatchObject({ awaySince: beatAt });
+    expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+  });
+
+  // After a failover, say, or a password changed in one place only.
+  it.each([
+    ["is read only", "25006"],
+    ["refuses the password", "28P01"],
+    ["is missing", "3D000"],
+  ])("resumes too after an hour in which it %s", async (_how, code) => {
+    const refused = new Error("Failed query", {
+      cause: Object.assign(new Error("refused"), { code }),
+    });
+    const { retries } = await away(bot(), 60, false, refused);
+    comeBack();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await retries;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
     expect(worker.beginSessionShutdown).not.toHaveBeenCalled();
     expect(db.failProcessingRun).not.toHaveBeenCalled();
   });

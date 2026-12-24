@@ -10,7 +10,16 @@ export type DatabaseTransaction = Parameters<Parameters<DB["transaction"]>[0]>[0
 // While Postgres refuses connections, every query is rejected at once until the
 // next attempt: `backoff` makes that a second at most, not 20, so queries work
 // again soon after it is back.
-const OPTIONS = { infer: true, backoff: (n: number) => Math.min(3 ** n / 100, 1) };
+//
+// A connection is replaced after a minute, once it isn't in use: after a
+// failover it may lead to a server that stays read only, where nothing could be
+// saved while new connections work.
+export const CONNECTION_LIFE_SECONDS = 60;
+const OPTIONS = {
+  infer: true,
+  backoff: (n: number) => Math.min(3 ** n / 100, 1),
+  max_lifetime: CONNECTION_LIFE_SECONDS,
+};
 
 let instance: DB | null = null;
 let client: postgres.Sql | null = null;

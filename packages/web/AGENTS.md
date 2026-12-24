@@ -224,6 +224,12 @@ for workspace-wide conventions.
   session, `markWorldHeadHandled`), so a dormant campaign can come off the
   badge without the rewrite; it comes back once the chain stops at another
   session.
+  A campaign's recap links or recap rewrites whose job used up its attempts
+  (`listStoppedWork`) are "Recap links stopped" and "Recap rewrite stopped",
+  one entry per campaign, named by the oldest session not reached. Their
+  button (`restartStoppedWork`) is the fix, so there is no "Mark handled"; an
+  entry goes by itself when nothing is left to link or rewrite. A stopped
+  rewrite replaces the campaign's `needs-recap` entry.
   World updates that gave up (`listFailedWorldUpdates`) are their own kind,
   "World update failed", listed even beside a failure of the same session's
   run. "Run again" shows only when `retry` is `available` and posts

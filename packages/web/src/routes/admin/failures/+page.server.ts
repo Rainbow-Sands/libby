@@ -10,6 +10,7 @@ import {
   listHandledWorldUpdates,
   listSessionProblems,
   listStorageOutages,
+  listStoppedWork,
   listStuckWorldUpdates,
   listUnusedClips,
   markSessionProblemHandled,
@@ -22,6 +23,7 @@ import {
   reopenWorldHead,
   reopenWorldUpdate,
   reopenUnusedClips,
+  restartStoppedWork,
   restartStuckRun,
   restartStuckWorldUpdate,
   stopLostRecording,
@@ -61,6 +63,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     stuckWorldUpdates,
     unusedClips,
     storageOutages,
+    stoppedWork,
   ] = await Promise.all([
     listSessionProblems(),
     listAiSettingsWaits(),
@@ -72,6 +75,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     listStuckWorldUpdates(),
     listUnusedClips(),
     listStorageOutages(),
+    listStoppedWork(),
   ]);
   const maxHold = maxHoldText();
   const problems = toFailureViews(
@@ -85,6 +89,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     },
     maxHold,
     unusedClips,
+    stoppedWork,
   );
   // Outages, busy providers and slow ones are listed apart from the
   // problems, each provider and job counted once, the way the header's badge counts them
@@ -137,6 +142,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   };
 };
 
+const CAMPAIGN_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const SESSION_ID = /^[\w-]{1,30}$/;
 
 type ProblemKey =
@@ -172,6 +178,8 @@ function stuckKey(formData: FormData): { runId: string; lastProgress: number } |
   return { runId, lastProgress };
 }
 
+const REWRITING_MESSAGE =
+  "Libby is rewriting the recaps of that campaign's sessions from before session notes, oldest first, adding each to the world in turn.";
 const MOVED_MESSAGE =
   "That session has moved on since this page loaded, so Libby left it alone. Reload to see where it is now.";
 
@@ -217,8 +225,7 @@ export const actions: Actions = {
       case "backfill-started":
         return {
           restarted: `world-stuck:${sessionId}`,
-          message:
-            "Libby is rewriting the recaps of that campaign's sessions from before session notes, oldest first, adding each to the world in turn.",
+          message: REWRITING_MESSAGE,
         };
       case "moved":
         return fail(409, { message: MOVED_MESSAGE });
@@ -242,6 +249,21 @@ export const actions: Actions = {
             "This session isn't finished: Libby is regenerating it, or it failed. A regeneration that finishes starts the world update again by itself.",
         });
     }
+  },
+  restartStoppedWork: async ({ request, locals }) => {
+    await requireAdmin(locals.user);
+    const formData = await request.formData();
+    const campaignId = String(formData.get("campaignId") ?? "");
+    const work = formData.get("work");
+    if (!CAMPAIGN_ID.test(campaignId) || (work !== "links" && work !== "backfill")) {
+      return fail(400, { message: "That problem couldn't be found." });
+    }
+    if (!(await restartStoppedWork(campaignId, work))) return fail(409, { message: MOVED_MESSAGE });
+    return {
+      restarted: `${work}-stopped:${campaignId}`,
+      message:
+        work === "links" ? "Libby is linking that campaign's recaps again." : REWRITING_MESSAGE,
+    };
   },
   stopRecording: async ({ request, locals }) => {
     await requireAdmin(locals.user);

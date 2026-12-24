@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 import { firstTimeSql, mayRunAiSql } from "./billing-wait-sql.ts";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { notesHoldLeftOutSql } from "./speaker-naming.ts";
@@ -26,6 +26,21 @@ import {
 // session is final.
 
 const currentHash = sql<string>`md5(${sessions.recapSections}::text)`;
+
+// Whether the recap of the session in the outer query still has to be linked:
+// a query of sessions joined to world_updates and left joined to
+// world_recap_link_runs.
+export function needsRecapLinksSql(): SQL {
+  return and(
+    isNotNull(sessions.recapSections),
+    inArray(worldUpdates.status, ["done", "skipped", "failed"]),
+    or(
+      sql`${worldRecapLinkRuns.sessionId} is null`,
+      sql`${worldRecapLinkRuns.recapHash} <> ${currentHash}`,
+      eq(worldRecapLinkRuns.status, "rebased"),
+    ),
+  )!;
+}
 
 export type RecapLinkStep =
   | {
@@ -58,18 +73,7 @@ export async function nextRecapLinkStep(campaignId: string): Promise<RecapLinkSt
     .from(sessions)
     .innerJoin(worldUpdates, eq(worldUpdates.sessionId, sessions.id))
     .leftJoin(worldRecapLinkRuns, eq(worldRecapLinkRuns.sessionId, sessions.id))
-    .where(
-      and(
-        eq(sessions.campaignId, campaignId),
-        isNotNull(sessions.recapSections),
-        inArray(worldUpdates.status, ["done", "skipped", "failed"]),
-        or(
-          sql`${worldRecapLinkRuns.sessionId} is null`,
-          sql`${worldRecapLinkRuns.recapHash} <> ${currentHash}`,
-          eq(worldRecapLinkRuns.status, "rebased"),
-        ),
-      ),
-    )
+    .where(and(eq(sessions.campaignId, campaignId), needsRecapLinksSql()))
     .orderBy(
       sql`case when ${allowed} then 0 when ${firstTimeSql("sessions", "links")} then 1 else 2 end`,
       asc(sessions.startedAt),

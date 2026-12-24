@@ -4,6 +4,7 @@ import { aiBusyHoldingSql } from "./ai-busy.ts";
 import { holdsUpWorldSql, worldParkedSql } from "./billing-wait-sql.ts";
 import { slowProvidersSql } from "./ai-slow.ts";
 import { liveWorldJobSql } from "./jobs.ts";
+import { stoppedWorkQuery } from "./stopped-work.ts";
 import { AI_BUSY_WAIT_REASONS, AI_OUTAGE_WAIT_REASONS, STORAGE_WAIT_REASON } from "./domain.ts";
 import type {
   HoldReason,
@@ -25,6 +26,7 @@ import {
   sessionSegments,
   sessionSpeakers,
   sessions,
+  stoppedCampaignWork,
   storageOutages,
   unusedClips,
   users,
@@ -376,6 +378,8 @@ export async function listSessionProblems(): Promise<SessionProblem[]> {
 //   may not want); the others are fixed by restarting them.
 // - Sessions with clips the bot couldn't use (listUnusedClips) that no admin
 //   has marked handled, once per session, apart from any problem above.
+// - Recap links and recap rewrites of a campaign whose job gave up
+//   (listStoppedWork), once each.
 // Holds, outages and busy providers clear themselves, so they are never
 // marked handled.
 export async function countOpenSessionProblems(): Promise<number> {
@@ -431,6 +435,7 @@ export function openSessionProblemsCountQuery(): SQL {
             and ${worldUpdateRetry} <> 'notes-withheld')
       + (select count(*) from ${unusedClips} where ${unusedClips.clips} > 0 and ${unusedClips.handledAt} is null)
       + (select count(*) from storage_away)
+      + (select count(*) from (${stoppedWorkQuery()}) stopped_work)
     )::int as count
   `;
 }
@@ -658,6 +663,11 @@ function stuckWorldUpdatesQuery() {
         and ${handledWorldHeads.campaignId} = candidates.campaign_id
         and ${handledWorldHeads.sessionId} = candidates.session_id
     where not ${liveWorldJobSql(sql`candidates.campaign_id`)}
+      -- Listed as the rewriting of old recaps that gave up (listStoppedWork).
+      and not (candidates.stage = 'needs-recap' and exists (
+        select 1 from ${stoppedCampaignWork} rewrite
+        where rewrite.campaign_id = candidates.campaign_id and rewrite.work = 'backfill'
+      ))
   `;
 }
 

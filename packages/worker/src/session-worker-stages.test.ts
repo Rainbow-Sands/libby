@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProcessingRunData } from "@rainbot/db";
 import {
   AiConfigurationError,
@@ -23,8 +23,11 @@ const JOB_QUEUES = vi.hoisted(() => ({
   advanceProcessingRun: "advance-processing-run",
   advanceProcessingRunDead: "advance-processing-run-dead",
   backfillCampaignRecaps: "backfill-campaign-recaps",
+  backfillCampaignRecapsDead: "backfill-campaign-recaps-dead",
   updateCampaignWorld: "update-campaign-world",
+  updateCampaignWorldDead: "update-campaign-world-dead",
   linkCampaignRecaps: "link-campaign-recaps",
+  linkCampaignRecapsDead: "link-campaign-recaps-dead",
   detectSpeakers: "detect-speakers",
   detectSpeakersDead: "detect-speakers-dead",
   splitTrack: "split-track",
@@ -32,6 +35,11 @@ const JOB_QUEUES = vi.hoisted(() => ({
 }));
 
 const db = vi.hoisted(() => ({
+  putBackLapsedJob: vi.fn(async () => false),
+  recordWorldUpdateFailure: vi.fn(),
+  recordStoppedWork: vi.fn(async () => undefined),
+  clearStoppedWork: vi.fn(async () => undefined),
+  endStorageHold: vi.fn(async () => undefined),
   claimInference: vi.fn(),
   parkRun: vi.fn(),
   parkSegment: vi.fn(),
@@ -966,6 +974,75 @@ describe("runSessionWorker", () => {
     );
   });
 
+  it.each([
+    [JOB_QUEUES.linkCampaignRecapsDead, "links"],
+    [JOB_QUEUES.backfillCampaignRecapsDead, "backfill"],
+  ])("notes for the failures page what a job in %s leaves undone", async (queue, work) => {
+    await startWorker();
+    const job = { id: "dead-4", data: { campaignId: "campaign-1" } };
+    await handlers.get(queue)!([{ ...job, sourceOutput: { message: "no such column" } }]);
+    expect(db.recordStoppedWork).toHaveBeenLastCalledWith("campaign-1", work, "no such column");
+    const lapsed = { value: { message: "job heartbeat timeout" } };
+    await handlers.get(queue)!([{ ...job, sourceOutput: lapsed }]);
+    expect(db.recordStoppedWork).toHaveBeenLastCalledWith(
+      "campaign-1",
+      work,
+      "job heartbeat timeout",
+    );
+    await handlers.get(queue)!([{ ...job, sourceOutput: null }]);
+    expect(db.recordStoppedWork).toHaveBeenLastCalledWith(
+      "campaign-1",
+      work,
+      "The job gave up without saying why",
+    );
+  });
+
+  it("takes it off the page once a job of that work gets somewhere", async () => {
+    await startWorker();
+    db.nextRecapLinkStep.mockResolvedValue({ kind: "finished" });
+    const job = { id: "job-1", data: { campaignId: "campaign-1" } };
+    await handlers.get(JOB_QUEUES.linkCampaignRecaps)!([job]);
+    expect(db.clearStoppedWork.mock.calls).toEqual([["campaign-1", "links"]]);
+
+    db.nextRecapLinkStep.mockRejectedValue(new Error("no such column"));
+    await expect(handlers.get(JOB_QUEUES.linkCampaignRecaps)!([job])).rejects.toThrow("column");
+    expect(db.clearStoppedWork).toHaveBeenCalledOnce();
+  });
+
+  it("does so for a recap rewrite too", async () => {
+    await startWorker();
+    db.nextBackfillStep.mockResolvedValue({ kind: "finished" });
+    const job = { id: "job-1", data: { campaignId: "campaign-1" } };
+    await handlers.get(JOB_QUEUES.backfillCampaignRecaps)!([job]);
+    expect(db.clearStoppedWork.mock.calls).toEqual([["campaign-1", "backfill"]]);
+
+    db.nextBackfillStep.mockRejectedValue(new Error("no such column"));
+    await expect(handlers.get(JOB_QUEUES.backfillCampaignRecaps)!([job])).rejects.toThrow("column");
+    expect(db.clearStoppedWork).toHaveBeenCalledOnce();
+  });
+
+  it("gives nothing up whose last attempt only lapsed", async () => {
+    await startWorker();
+    db.putBackLapsedJob.mockResolvedValue(true);
+    const data = { runId: "run-1", sessionId: "session-1", segmentId: "s-1", campaignId: "c" };
+    const dead = Object.values(JOB_QUEUES).filter((queue) => queue.endsWith("-dead"));
+    expect(dead).toHaveLength(7);
+    for (const queue of dead) {
+      await handlers.get(queue)!([{ id: `in-${queue}`, data }]);
+      expect(db.putBackLapsedJob).toHaveBeenLastCalledWith(queue, `in-${queue}`);
+    }
+    db.putBackLapsedJob.mockResolvedValue(false);
+    for (const giveUp of [
+      db.failSegmentTranscription,
+      db.exhaustProcessingRun,
+      db.failSpeakerDetection,
+      db.exhaustTrackSplit,
+      db.recordStoppedWork,
+    ]) {
+      expect(giveUp).not.toHaveBeenCalled();
+    }
+  });
+
   it("ignores an empty batch on the dead-letter queues", async () => {
     await startWorker();
 
@@ -1006,6 +1083,160 @@ describe("runSessionWorker", () => {
     ]);
 
     expect(state.run.status).toBe("done");
+  });
+});
+
+const gone = () => {
+  const cause = Object.assign(new Error("write CONNECTION_CLOSED"), {
+    code: "CONNECTION_CLOSED",
+  });
+  return new Error("Failed query", { cause });
+};
+// Runs work to its end on fake timers, and returns what it threw. Files are
+// really read and written meanwhile, so it leaves them time.
+async function runToEnd(work: Promise<unknown>): Promise<unknown> {
+  const run = { ended: false };
+  const outcome = work
+    .then(
+      () => null,
+      (error: unknown) => error,
+    )
+    .finally(() => (run.ended = true));
+  while (!run.ended) {
+    await vi.advanceTimersByTimeAsync(500);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return outcome;
+}
+
+// The database is there again by the time each of these tries again; how long
+// it may be away is in database-outage.test.ts.
+describe("a database that goes away", () => {
+  const artifacts = {
+    generatedTranscriptArtifact: artifactRef("transcript"),
+    generatedLedgerArtifact: artifactRef("session_ledger"),
+  };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("asks no model twice for what it couldn't store", async () => {
+    state.run = baseRun({ status: "summarizing", ...artifacts });
+    db.storeRunLedger.mockRejectedValueOnce(gone());
+    db.storeRunRecap.mockRejectedValueOnce(gone());
+    db.storeRunTitle.mockRejectedValueOnce(gone());
+    db.enqueueWorldUpdate.mockRejectedValueOnce(gone());
+
+    expect(await runToEnd(processRun("job-1", { runId: "run-1" }))).toBeNull();
+
+    expect(state.run.status).toBe("done");
+    for (const task of [tasks.summarize, tasks.recap, tasks.generateTitle]) {
+      expect(task).toHaveBeenCalledOnce();
+    }
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on with the world when the run had ended before the connection broke", async () => {
+    state.run = baseRun({ status: "titling", recap: "# Recap" });
+    db.completeProcessingRun.mockImplementationOnce(async () => {
+      advance("titling", { status: "done" });
+      throw gone();
+    });
+    expect(await runToEnd(processRun("job-1", { runId: "run-1" }))).toBeNull();
+    expect(db.enqueueWorldUpdate).toHaveBeenCalledExactlyOnceWith({ campaignId: "campaign-1" });
+  });
+
+  it("stores a clip's transcript once it is back", async () => {
+    db.claimSegmentForTranscription.mockResolvedValue({
+      jobId: "job-1",
+      runId: "run-1",
+      sessionId: "session-1",
+      segmentId: "segment-1",
+      campaignId: "campaign-1",
+      audioObjectKey: "audio/segment-1.ogg",
+    });
+    tasks.transcriptionModel.mockResolvedValue({});
+    tasks.transcribeSegment.mockResolvedValue(null);
+    db.completeSegmentTranscription.mockRejectedValueOnce(gone());
+    const job = { jobId: "job-1", runId: "run-1", sessionId: "session-1", segmentId: "segment-1" };
+    expect(await runToEnd(transcribeOne("job-1", job))).toBeNull();
+    expect(tasks.transcribeSegment).toHaveBeenCalledOnce();
+    expect(db.completeSegmentTranscription).toHaveBeenCalledTimes(2);
+  });
+
+  // Each handler passes the error on as it is, and runJob takes the job back.
+  it("counts nothing against the work, and fails and holds nothing", async () => {
+    state.run = baseRun({ status: "summarizing", waitingFor: "recaps_busy", ...artifacts });
+    storage.loadTranscriptArtifact.mockRejectedValue(gone());
+    expect(await runToEnd(processRun("job-1", { runId: "run-1" }))).toMatchObject({
+      message: "Failed query",
+    });
+
+    db.nextWorldStep.mockResolvedValue({
+      kind: "next",
+      sessionId: "session-1",
+      ledgerArtifact: artifactRef("session_ledger"),
+      recapSections: null,
+      speakers: [],
+    });
+    storage.loadSessionLedgerArtifact.mockRejectedValue(gone());
+    expect(await runToEnd(updateCampaignWorldStep({ campaignId: "c" }))).toMatchObject({
+      message: "Failed query",
+    });
+
+    const job = { sessionId: "session-1", runId: "run-1" };
+    speakers.detectSpeakers.mockRejectedValue(gone());
+    expect(await runToEnd(detectSpeakersOne("job-1", job))).toMatchObject({
+      message: "Failed query",
+    });
+
+    db.claimSegmentForTranscription.mockResolvedValue({ ...job, jobId: "job-1", runWaiting: true });
+    tasks.transcriptionModel.mockRejectedValue(gone());
+    const clip = { ...job, jobId: "job-1", segmentId: "segment-1" };
+    expect(await runToEnd(transcribeOne("job-1", clip))).toMatchObject({ message: "Failed query" });
+
+    tracks.splitTrack.mockRejectedValue(gone());
+    expect(await runToEnd(splitTrackOne("job-1", clip))).toMatchObject({
+      message: "Failed query",
+    });
+
+    for (const effect of [
+      db.recordProcessingRunError,
+      db.failProcessingRun,
+      db.endStorageHold,
+      db.waitProcessingRun,
+      db.recordWorldUpdateFailure,
+      db.enqueueWorldUpdate,
+      db.interruptProcessingRunWait,
+      db.failSpeakerDetection,
+    ]) {
+      expect(effect).not.toHaveBeenCalled();
+    }
+  });
+
+  it("gives a clip whose job it cut off back to the queue, not to a retry", async () => {
+    let handler!: (jobs: unknown[]) => Promise<unknown>;
+    db.startJobQueue.mockResolvedValue({
+      work: async (queue: string, _options: unknown, handle: typeof handler) => {
+        if (queue === JOB_QUEUES.transcribeSegment) handler = handle;
+      },
+      offWork: async () => undefined,
+    });
+    const controller = new AbortController();
+    controller.abort();
+    await runToEnd(runSessionWorker(controller.signal));
+
+    db.claimSegmentForTranscription.mockRejectedValue(gone());
+    db.releaseActiveJobs.mockResolvedValue(1);
+    const data = { jobId: "job-1", runId: "run-1", sessionId: "s", segmentId: "c" };
+    await runToEnd(handler([{ id: "job-1", retryCount: 11, retryLimit: 11, data }]));
+    expect(db.releaseActiveJobs).toHaveBeenCalledExactlyOnceWith([
+      { name: "transcribe-segment", id: "job-1", retryCount: 11 },
+    ]);
+    expect(console.warn).not.toHaveBeenCalled();
   });
 });
 

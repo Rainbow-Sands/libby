@@ -25,7 +25,11 @@ import {
   releaseBillingWaits,
   completeProcessingRun,
   completeSegmentTranscription,
+  clearStoppedWork,
   exhaustProcessingRun,
+  putBackLapsedJob,
+  recordStoppedWork,
+  type StoppableCampaignWork,
   exhaustTrackSplit,
   TRACK_RECORDING_GONE,
   TRACK_SPLIT_EXHAUSTED,
@@ -114,6 +118,13 @@ import {
   slowHoldsInARow,
   TRANSCRIPTION_SLOW_HOLD_LIMIT,
 } from "./outage.ts";
+import {
+  isDatabaseAway,
+  JobBatch,
+  onceDatabaseAnswers,
+  runJob,
+  watchDatabase,
+} from "./database-outage.ts";
 import {
   storageGaveUpMessage,
   storageHeldTooLong,
@@ -319,7 +330,7 @@ export async function transcribeOne(
     await transcribeClip(jobId, payload, signal, retryCount);
   } catch (error) {
     const stoppedByShutdown = signal?.aborted && attempt.shutdown?.aborted;
-    if (!stoppedByShutdown && !attempt.released?.()) {
+    if (!stoppedByShutdown && !attempt.released?.() && !(await isDatabaseAway(error))) {
       logTranscriptionRetry(payload, retryCount, attempt.retryLimit, asError(error));
     }
     throw error;
@@ -354,16 +365,20 @@ async function transcribeClip(
     const materialized = await materializeAudio(segment);
     cleanup = materialized.cleanup;
     const transcript = await transcribeSegment(materialized.audioPath, segment, target, signal);
-    await completeSegmentTranscription(
-      jobId,
-      segment.runId,
-      segment.sessionId,
-      segment.segmentId,
-      transcript,
+    await onceDatabaseAnswers(() =>
+      completeSegmentTranscription(
+        jobId,
+        segment.runId,
+        segment.sessionId,
+        segment.segmentId,
+        transcript,
+      ),
     );
     if (retryCount > 0) logTranscriptionRecovered(segment, retryCount);
     if (segment.runWaiting) await clearProcessingRunWait(segment.runId);
   } catch (error) {
+    // The job goes back uncounted (runJob).
+    if (await isDatabaseAway(error)) throw error;
     const { failure, slowHolds } = slowHold(
       asError(error),
       slowHoldsInARow(payload.slowHolds, retryCount, TRANSCRIPTION_SLOW_HOLD_LIMIT),
@@ -514,8 +529,20 @@ async function aggregateRun(run: ProcessingRunData): Promise<void> {
     "application/json",
   );
   if (!(await storeAggregatedTranscript(run.id, artifact, run.naming))) return;
-  if (transcript.segments.length === 0 && (await completeProcessingRun(run.id))) {
-    await enqueueWorldUpdate({ campaignId: run.campaignId });
+  if (transcript.segments.length === 0) await completeRun(run);
+}
+
+// Ends a run, and its campaign's world goes on from it.
+async function completeRun(run: ProcessingRunData): Promise<void> {
+  let tries = 0;
+  const completed = await onceDatabaseAnswers(() => {
+    tries++;
+    return completeProcessingRun(run.id);
+  });
+  // Tried again, it can't tell whether the first try ended the run. A world
+  // job too many finds nothing to do.
+  if (completed || tries > 1) {
+    await onceDatabaseAnswers(() => enqueueWorldUpdate({ campaignId: run.campaignId }));
   }
 }
 
@@ -556,9 +583,7 @@ async function processCurrentStage(
       // Nothing to recap, so no model is asked: the run ends as aggregateRun
       // ends one.
       if (transcript.segments.length === 0) {
-        if (await completeProcessingRun(run.id)) {
-          await enqueueWorldUpdate({ campaignId: run.campaignId });
-        }
+        await completeRun(run);
         return;
       }
       const transcriptSha256 = transcriptArtifact(run).sha256;
@@ -576,11 +601,12 @@ async function processCurrentStage(
           JSON.stringify(ledger),
           "application/json",
         );
-        await storeRunLedger(run.id, artifact);
+        await onceDatabaseAnswers(() => storeRunLedger(run.id, artifact));
       } catch (error) {
-        await keepAnswer(run.id, { step: "summarizing", transcriptSha256, ledger }).catch(
-          (keepError: unknown) =>
-            console.error(`[worker] could not keep the ledger of run ${run.id}:`, keepError),
+        await onceDatabaseAnswers(() =>
+          keepAnswer(run.id, { step: "summarizing", transcriptSha256, ledger }),
+        ).catch((keepError: unknown) =>
+          console.error(`[worker] could not keep the ledger of run ${run.id}:`, keepError),
         );
         throw error;
       }
@@ -589,21 +615,15 @@ async function processCurrentStage(
     case "recapping": {
       const [transcript, ledger] = await Promise.all([readTranscript(run), readLedger(run)]);
       const result = await recap(transcript, ledger, run.campaignId, run.sessionId);
-      await storeRunRecap(run.id, result.markdown, result.recap);
+      await onceDatabaseAnswers(() => storeRunRecap(run.id, result.markdown, result.recap));
       return;
     }
-    case "titling":
+    case "titling": {
       if (!run.recap) throw new UnrecoverableTaskError(`Run ${run.id} has no recap`);
-      if (
-        (await storeRunTitle(
-          run.id,
-          await generateTitle(run.campaignId, run.sessionId, run.recap),
-        )) &&
-        (await completeProcessingRun(run.id))
-      ) {
-        await enqueueWorldUpdate({ campaignId: run.campaignId });
-      }
+      const title = await generateTitle(run.campaignId, run.sessionId, run.recap);
+      if (await onceDatabaseAnswers(() => storeRunTitle(run.id, title))) await completeRun(run);
       return;
+    }
     case "done":
       if (run.notificationStatus !== "pending" || !run.notificationChannelId) return;
       // Only the run's recap link job posts, with retries of its own; any
@@ -639,7 +659,7 @@ async function notifyChannel(run: ProcessingRunData, result: "ready" | "failed")
     // A retry may follow a send that reached Discord before its reply was
     // lost, or before the status below was saved.
     if (outcome !== "failed" && (await sessionLinkPosted(notification, outcome))) {
-      await markNotificationComplete(run.id);
+      await onceDatabaseAnswers(() => markNotificationComplete(run.id));
       return;
     }
     await postSessionLink(notification, outcome);
@@ -649,21 +669,22 @@ async function notifyChannel(run: ProcessingRunData, result: "ready" | "failed")
     if (outcome === "failed") {
       // Keep the error that failed the run; that is what the session page shows.
       console.error(`[worker] could not post the failure notice for run ${run.id}:`, message);
-      await markNotificationFailed(run.id, null);
+      await onceDatabaseAnswers(() => markNotificationFailed(run.id, null));
       return;
     }
     if (failure instanceof UnrecoverableTaskError) {
       // Discord refused the message itself (no access, no channel): sending
       // it again cannot help.
-      await markNotificationFailed(run.id, message);
+      await onceDatabaseAnswers(() => markNotificationFailed(run.id, message));
       return;
     }
+    if (await isDatabaseAway(error)) throw error;
     // An outage or rate limit: pg-boss retries the job, and the dead-letter
     // handler marks the notification failed once the retries run out.
     console.error(`[worker] could not post the recap link for run ${run.id}:`, message);
     throw failure;
   }
-  await markNotificationComplete(run.id);
+  await onceDatabaseAnswers(() => markNotificationComplete(run.id));
 }
 
 function logPublishedRecap(runId: string, outcome: FailedRunOutcome): void {
@@ -726,6 +747,8 @@ export async function processRun(
       if (run.status === "done") return;
     }
   } catch (error) {
+    // The job goes back uncounted (runJob).
+    if (await isDatabaseAway(error)) throw error;
     const { failure, slowHolds } = slowHold(asError(error), slowHoldsSoFar);
     if (failure instanceof UnrecoverableTaskError || failure instanceof ArtifactIntegrityError) {
       logPublishedRecap(
@@ -901,14 +924,16 @@ export async function updateCampaignWorldStep(
           step.recapSections,
           step.speakers,
         );
-        const outcome = await recordWorldUpdate(
-          payload.campaignId,
-          step.sessionId,
-          update,
-          step.recapSections ?? { epicMoments: [], openThreads: [], newFaces: [] },
-          cast,
-          step.worldVersion,
-          step.ledgerArtifact.id,
+        const outcome = await onceDatabaseAnswers(() =>
+          recordWorldUpdate(
+            payload.campaignId,
+            step.sessionId,
+            update,
+            step.recapSections ?? { epicMoments: [], openThreads: [], newFaces: [] },
+            cast,
+            step.worldVersion,
+            step.ledgerArtifact.id,
+          ),
         );
         if (outcome === "stale") {
           // A session was deleted and its update taken back out of the world
@@ -928,6 +953,8 @@ export async function updateCampaignWorldStep(
                 "it was already settled or an earlier session goes first",
         );
       } catch (error) {
+        // The job goes back uncounted (runJob).
+        if (await isDatabaseAway(error)) throw error;
         const { failure, slowHolds } = slowHold(
           asError(error),
           slowHoldsInARow(job.slowHolds, retryCount),
@@ -1035,21 +1062,25 @@ export async function linkCampaignRecapsStep(
       step.sessionId,
       step.recapSections,
     );
-    const outcome = await recordRecapLinks(
-      payload.campaignId,
-      step.sessionId,
-      step.recapHash,
-      step.recapSections,
-      links.flatMap((link) => {
-        const pageId = pageIds.get(link.slug);
-        return pageId ? [{ ...link, pageId }] : [];
-      }),
+    const outcome = await onceDatabaseAnswers(() =>
+      recordRecapLinks(
+        payload.campaignId,
+        step.sessionId,
+        step.recapHash,
+        step.recapSections,
+        links.flatMap((link) => {
+          const pageId = pageIds.get(link.slug);
+          return pageId ? [{ ...link, pageId }] : [];
+        }),
+      ),
     );
     console.log(
       `[links] campaign ${payload.campaignId}: ${outcome} ${step.sessionId} (${links.length} links)`,
     );
     linkWaitsLogged.delete(payload.campaignId);
   } catch (error) {
+    // The job goes back uncounted (runJob).
+    if (await isDatabaseAway(error)) throw error;
     const { failure, slowHolds } = slowHold(
       asError(error),
       slowHoldsInARow(payload.slowHolds, retryCount),
@@ -1122,6 +1153,8 @@ export async function detectSpeakersOne(
   try {
     await detectSpeakers(job, signal);
   } catch (error) {
+    // The job goes back uncounted (runJob).
+    if (await isDatabaseAway(error)) throw error;
     // A recording slower than the timeout is sent again only twice in a row:
     // each try can take hours.
     const { failure, slowHolds } = slowHold(
@@ -1214,6 +1247,8 @@ export async function splitTrackOne(
   try {
     await splitTrack(job, signal);
   } catch (error) {
+    // The job goes back uncounted (runJob).
+    if (await isDatabaseAway(error)) throw error;
     const failure = asError(error);
     if (failure instanceof StorageUnavailableError) {
       const hold = await getStorageHold(job.runId);
@@ -1267,6 +1302,22 @@ export async function exhaustTrackSplitJob(job: SplitTrackJob): Promise<void> {
         `after every retry; run ${job.runId} failed`,
     );
   }
+}
+
+// A campaign's recap links or recap backfill used up its attempts: no job is
+// left to go on with it, so the admin failures page lists it.
+export async function stopCampaignWork(
+  work: StoppableCampaignWork,
+  job: { data: { campaignId: string }; sourceOutput?: unknown },
+): Promise<void> {
+  // pg-boss puts its own words, such as a lapsed heartbeat's, under `value`.
+  const output = (job.sourceOutput ?? {}) as { message?: unknown; value?: { message?: unknown } };
+  const message = output.message ?? output.value?.message;
+  // A query's error holds all of what it was given.
+  const error =
+    typeof message === "string" ? message.slice(0, 2000) : "The job gave up without saying why";
+  await recordStoppedWork(job.data.campaignId, work, error);
+  console.error(`[${work}] campaign ${job.data.campaignId}: gave up after every retry: ${error}`);
 }
 
 // How long a shutdown lets running handlers finish before it releases them.
@@ -1338,15 +1389,22 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
           1,
           transcriptionWork,
           async (jobs) => {
+            const batch = new JobBatch(jobs.length);
             return Promise.all(
               jobs.map(async (job) => {
+                const transcribe = () =>
+                  transcribeOne(job.id, job.data, job.signal, job.retryCount, {
+                    retryLimit: job.retryLimit,
+                    shutdown: signal,
+                    released: () => active.released(JOB_QUEUES.transcribeSegment, job.id),
+                  });
                 try {
-                  await active.run(JOB_QUEUES.transcribeSegment, job, () =>
-                    transcribeOne(job.id, job.data, job.signal, job.retryCount, {
-                      retryLimit: job.retryLimit,
-                      shutdown: signal,
-                      released: () => active.released(JOB_QUEUES.transcribeSegment, job.id),
-                    }),
+                  await runJob(
+                    active,
+                    JOB_QUEUES.transcribeSegment,
+                    job,
+                    () => batch.run(transcribe),
+                    batch.over,
                   );
                   return { id: job.id, status: "completed" as const };
                 } catch (error) {
@@ -1371,7 +1429,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
           {},
           async ([job]) => {
             if (job)
-              await active.run(JOB_QUEUES.advanceProcessingRun, job, () =>
+              await runJob(active, JOB_QUEUES.advanceProcessingRun, job, () =>
                 processRun(job.id, job.data, job.retryCount),
               );
           },
@@ -1384,7 +1442,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
       () =>
         workQueue<DetectSpeakersJob>(boss, JOB_QUEUES.detectSpeakers, 1, {}, async ([job]) => {
           if (!job) return;
-          await active.run(JOB_QUEUES.detectSpeakers, job, () =>
+          await runJob(active, JOB_QUEUES.detectSpeakers, job, () =>
             detectSpeakersOne(job.id, job.data, job.signal, job.retryCount),
           );
         }),
@@ -1400,7 +1458,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
           {},
           async ([job]) => {
             if (!job) return;
-            await active.run(JOB_QUEUES.splitTrack, job, () =>
+            await runJob(active, JOB_QUEUES.splitTrack, job, () =>
               splitTrackOne(job.id, job.data, job.signal),
             );
           },
@@ -1411,7 +1469,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
       async () => {
         await boss.work<UpdateCampaignWorldJob>(JOB_QUEUES.updateCampaignWorld, async ([job]) => {
           if (job)
-            await active.run(JOB_QUEUES.updateCampaignWorld, job, () =>
+            await runJob(active, JOB_QUEUES.updateCampaignWorld, job, () =>
               updateCampaignWorldStep(job.data, job.retryCount),
             );
         });
@@ -1424,19 +1482,36 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   for (const [, start] of storageQueues) await start();
   await boss.work<BackfillCampaignRecapsJob>(JOB_QUEUES.backfillCampaignRecaps, async ([job]) => {
     if (job)
-      await active.run(JOB_QUEUES.backfillCampaignRecaps, job, () =>
-        backfillCampaignStep(job.data),
+      await runJob(active, JOB_QUEUES.backfillCampaignRecaps, job, () =>
+        backfillCampaignStep(job.data).then(() =>
+          clearStoppedWork(job.data.campaignId, "backfill"),
+        ),
       );
   });
   await boss.work<LinkCampaignRecapsJob>(JOB_QUEUES.linkCampaignRecaps, async ([job]) => {
     if (job)
-      await active.run(JOB_QUEUES.linkCampaignRecaps, job, () =>
-        linkCampaignRecapsStep(job.data, job.retryCount),
+      await runJob(active, JOB_QUEUES.linkCampaignRecaps, job, () =>
+        linkCampaignRecapsStep(job.data, job.retryCount).then(() =>
+          clearStoppedWork(job.data.campaignId, "links"),
+        ),
       );
   });
+  // Gives work up once its attempts are spent, unless the last one only lapsed.
+  const runDeadJob = (
+    name: string,
+    job: { id: string; retryCount: number },
+    giveUp: () => Promise<unknown>,
+  ) =>
+    runJob(active, name, job, async () => {
+      if (await putBackLapsedJob(name, job.id)) {
+        console.log(`[worker] ${name}: job ${job.id} lapsed on its last attempt; not given up`);
+        return;
+      }
+      await giveUp();
+    });
   await boss.work<TranscribeSegmentJob>(JOB_QUEUES.transcribeSegmentDead, async ([job]) => {
     if (!job) return;
-    await active.run(JOB_QUEUES.transcribeSegmentDead, job, () =>
+    await runDeadJob(JOB_QUEUES.transcribeSegmentDead, job, () =>
       failSegmentTranscription(
         job.data.jobId,
         job.data.runId,
@@ -1448,21 +1523,41 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
   });
   await boss.work<DetectSpeakersJob>(JOB_QUEUES.detectSpeakersDead, async ([job]) => {
     if (!job) return;
-    await active.run(JOB_QUEUES.detectSpeakersDead, job, () =>
+    await runDeadJob(JOB_QUEUES.detectSpeakersDead, job, () =>
       failSpeakerDetection(job.data.sessionId, job.data.runId, SPEAKER_DETECTION_EXHAUSTED),
     );
   });
   await boss.work<SplitTrackJob>(JOB_QUEUES.splitTrackDead, async ([job]) => {
     if (!job) return;
-    await active.run(JOB_QUEUES.splitTrackDead, job, () => exhaustTrackSplitJob(job.data));
+    await runDeadJob(JOB_QUEUES.splitTrackDead, job, () => exhaustTrackSplitJob(job.data));
   });
   await boss.work<AdvanceProcessingRunJob>(JOB_QUEUES.advanceProcessingRunDead, async ([job]) => {
     if (!job) return;
-    await active.run(JOB_QUEUES.advanceProcessingRunDead, job, async () =>
+    await runDeadJob(JOB_QUEUES.advanceProcessingRunDead, job, async () =>
       logPublishedRecap(
         job.data.runId,
         await exhaustProcessingRun(job.data, "Processing exhausted its retry limit"),
       ),
+    );
+  });
+  const linksDead = JOB_QUEUES.linkCampaignRecapsDead;
+  await boss.work<LinkCampaignRecapsJob>(linksDead, { includeMetadata: true }, async ([job]) => {
+    if (job) await runDeadJob(linksDead, job, () => stopCampaignWork("links", job));
+  });
+  const backfillDead = JOB_QUEUES.backfillCampaignRecapsDead;
+  await boss.work<BackfillCampaignRecapsJob>(
+    backfillDead,
+    { includeMetadata: true },
+    async ([job]) => {
+      if (job) await runDeadJob(backfillDead, job, () => stopCampaignWork("backfill", job));
+    },
+  );
+  const worldDead = JOB_QUEUES.updateCampaignWorldDead;
+  await boss.work<UpdateCampaignWorldJob>(worldDead, async ([job]) => {
+    if (!job) return;
+    await runDeadJob(worldDead, job, async () =>
+      // The failures page lists it by the session it stopped at.
+      console.error(`[world] campaign ${job.data.campaignId}: its world job gave up`),
     );
   });
 
@@ -1470,6 +1565,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
     for (const gate of storageGates) void gate.set(!cutOff);
   });
+  const stopWatching = watchDatabase(active);
   await reconcilePendingJobs();
   console.log("[worker] pg-boss workers started");
   void sweepOrphans();
@@ -1491,5 +1587,6 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     drainMs: SHUTDOWN_DRAIN_MS,
     settleMs: SHUTDOWN_SETTLE_MS,
   });
+  stopWatching();
   console.log("[worker] pg-boss workers stopped");
 }

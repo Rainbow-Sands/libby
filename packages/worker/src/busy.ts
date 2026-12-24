@@ -9,6 +9,7 @@ import {
   type ResolvedAiModel,
 } from "@rainbot/db";
 import { providerBaseUrl } from "./ai/models.ts";
+import { onceDatabaseAnswers } from "./database-outage.ts";
 import { AiServiceUnavailableError } from "./errors.ts";
 import { formatDuration } from "./outage.ts";
 
@@ -382,10 +383,13 @@ export async function busyAnswered(
   job: AiHeldJob,
   sentAt: Date,
 ): Promise<void> {
-  const ended = await updateAiBusy(target.provider.id, job, (current) => {
-    const answered = busyAfterAnswer(current, sentAt.getTime());
-    return { next: answered.next, result: answered.ended };
-  });
+  // Like aiServiceAnswered, it must not lose the answer.
+  const ended = await onceDatabaseAnswers(() =>
+    updateAiBusy(target.provider.id, job, (current) => {
+      const answered = busyAfterAnswer(current, sentAt.getTime());
+      return { next: answered.next, result: answered.ended };
+    }),
+  );
   if (ended?.heldSince) {
     const { provider, baseUrl } = busyTarget(target);
     console.log(

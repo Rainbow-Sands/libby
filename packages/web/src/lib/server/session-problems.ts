@@ -5,6 +5,7 @@ import type {
   HandledWorldUpdate,
   SessionProblem,
   StorageOutage,
+  StoppedCampaignWork,
   StuckWorldUpdate,
   UnusedClipsProblem,
 } from "@rainbot/db";
@@ -44,6 +45,7 @@ export interface ProblemRetry {
     | "regenerateTranscript"
     | "restartStuck"
     | "restartStuckWorld"
+    | "restartStoppedWork"
     | "stopRecording";
   formAction: string;
   // Hidden fields the action needs.
@@ -63,7 +65,18 @@ export interface ProblemView {
   // (listStuckWorldUpdates). Restarting it is the fix, so it is never marked
   // handled.
   // "unused": the Discord bot keeps clips it couldn't use (listUnusedClips).
-  kind: SessionProblem["kind"] | "on-hold" | "storage-hold" | "world" | "world-stuck" | "unused";
+  // "links-stopped", "backfill-stopped": the campaign's recap links or recap
+  // rewrites gave up (listStoppedWork), at this session. Starting them again
+  // is the fix, so they are never marked handled.
+  kind:
+    | SessionProblem["kind"]
+    | "on-hold"
+    | "storage-hold"
+    | "world"
+    | "world-stuck"
+    | "unused"
+    | "links-stopped"
+    | "backfill-stopped";
   // A "names" problem's own label, when it is more than old names.
   label?: string;
   runId: string;
@@ -599,6 +612,62 @@ export function toUnusedClipsView(unused: UnusedClipsProblem): ProblemView {
   };
 }
 
+const rewriteConfirm = (campaign: string) =>
+  `Have Libby rewrite ${campaign}'s older recaps, oldest first, so those sessions can join the world? Every session from before session notes gets a new recap in place of its old one.`;
+
+// Work for a whole campaign whose job used up its attempts, listed by the
+// oldest session it hadn't got to.
+export function toStoppedWorkView(stopped: StoppedCampaignWork): ProblemView {
+  const { campaignId, campaignName, work } = stopped;
+  const text =
+    work === "links"
+      ? {
+          step: "Linking the recap",
+          reason: `Libby kept failing to link ${campaignName}'s recaps to its world pages, so she stopped. The recaps themselves are safe.`,
+          label: "Restart this step",
+          confirm: `Have Libby link ${campaignName}'s recaps to its world pages again?`,
+        }
+      : {
+          step: "Rewriting old recaps",
+          reason: `Libby kept failing to rewrite ${campaignName}'s older recaps, so she stopped. The sessions she hadn't reached still have their old recaps${
+            stopped.worldWaits ? ", and can't join the world until those are rewritten" : ""
+          }.`,
+          label: "Rewrite old recaps",
+          confirm: rewriteConfirm(campaignName),
+        };
+  return {
+    key: `${work}-stopped:${campaignId}`,
+    kind: `${work}-stopped`,
+    runId: "",
+    campaignId,
+    campaignName,
+    sessionId: stopped.sessionId,
+    session: {
+      title: stopped.sessionTitle,
+      number: stopped.sessionNumber,
+      startedAt: stopped.sessionStartedAt,
+    },
+    sessionHref: `/campaigns/${campaignId}/sessions/${stopped.sessionId}`,
+    sessionStartedAt: stopped.sessionStartedAt,
+    at: stopped.at,
+    step: text.step,
+    reason: text.reason,
+    error: stopped.error,
+    retry: {
+      action: "restartStoppedWork",
+      formAction: "?/restartStoppedWork",
+      fields: { campaignId, work },
+      label: text.label,
+      confirm: text.confirm,
+    },
+    worldRetry: false,
+    fix: null,
+    fixHref: null,
+    handledAt: null,
+    handledBy: null,
+  };
+}
+
 const STUCK_WORLD_TEXT: Record<
   StuckWorldUpdate["stage"],
   {
@@ -625,8 +694,7 @@ const STUCK_WORLD_TEXT: Record<
     reason: (since) =>
       `This session is from before session notes, so Libby has to rewrite its recap before adding it to the world. Nothing has been rewriting it for ${since}.`,
     label: "Rewrite old recaps",
-    confirm: (_title, campaign) =>
-      `Have Libby rewrite ${campaign}'s older recaps, oldest first, so those sessions can join the world? Every session from before session notes gets a new recap in place of its old one.`,
+    confirm: (_title, campaign) => rewriteConfirm(campaign),
   },
 };
 
@@ -679,6 +747,7 @@ export function toFailureViews(
   },
   maxHold: string,
   unused: UnusedClipsProblem[] = [],
+  stoppedWork: StoppedCampaignWork[] = [],
 ): ProblemView[] {
   const handled = new Map(worldUpdates.handled.map((entry) => [entry.sessionId, entry]));
   const stuck = worldUpdates.stuck ?? [];
@@ -690,6 +759,7 @@ export function toFailureViews(
     ),
     ...stuck.map((update) => toStuckWorldUpdateView(update, now)),
     ...unused.map(toUnusedClipsView),
+    ...stoppedWork.map(toStoppedWorkView),
     ...heldSessions(waits, "settings", listed).map((wait) => toHoldView(wait, now)),
     ...heldSessions(waits, "storage-object", listed).map((wait) =>
       toStorageHoldView(wait, now, maxHold),

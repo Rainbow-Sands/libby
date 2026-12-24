@@ -34,6 +34,7 @@ import {
   forEachLimit,
   toWav,
 } from "./clip-audio.ts";
+import { onceDatabaseAnswers } from "./database-outage.ts";
 import { diarizationModel, requestDiarization } from "./diarization.ts";
 import { RoomRecordingError } from "./errors.ts";
 import {
@@ -224,12 +225,16 @@ export async function detectSpeakers(job: DetectSpeakersJob, signal?: AbortSigna
     });
 
     detected.sort((a, b) => a.segmentId.localeCompare(b.segmentId));
-    await completeSpeakerDetection(target.sessionId, target.runId, speakers, detected);
+    await onceDatabaseAnswers(() =>
+      completeSpeakerDetection(target.sessionId, target.runId, speakers, detected),
+    );
   } catch (error) {
     // The server may have taken hours over it.
     if (answer) {
-      await keepAnswer(target.runId, answer).catch((keepError: unknown) =>
-        console.error(`[speakers] could not keep the turns of ${target.sessionId}:`, keepError),
+      const answered = answer;
+      await onceDatabaseAnswers(() => keepAnswer(target.runId, answered)).catch(
+        (keepError: unknown) =>
+          console.error(`[speakers] could not keep the turns of ${target.sessionId}:`, keepError),
       );
     }
     throw error;
