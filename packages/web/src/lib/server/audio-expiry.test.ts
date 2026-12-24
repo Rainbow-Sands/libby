@@ -224,7 +224,10 @@ describe("what to check in a failed session in which no clip got words", () => {
     ]);
     vi.stubEnv("AUDIO_KEEP_DAYS", "");
     const unlimited = advice({ retryable: 3, unsaved: 1 }, { notFoundClips: 3, expiredClips: 1 });
-    expect(unlimited).toHaveLength(2);
+    expect(unlimited).toEqual([
+      expect.stringMatching(/the audio of 3 clips isn't in the audio bucket/),
+      expect.stringMatching(/^1 clip isn't saved yet/),
+    ]);
     expect(unlimited.join()).not.toMatch(/\d+ days/);
   });
 
@@ -235,6 +238,10 @@ describe("what to check in a failed session in which no clip got words", () => {
       expect.stringMatching(/^The storage answered/),
       LATE,
     ]);
+    // The storage failed on every clip that anything tried, so the service had no part.
+    expect(
+      advice({ retryable: 3, late: 1 }, { storageClips: 2, storageHeldFor: "7 days" }),
+    ).toEqual([expect.stringMatching(/^The object storage kept failing on 2 clips/), LATE]);
     // Lost clips and recordings she couldn't read are never saved.
     expect(advice({ retryable: 1, unsaved: 2, gone: 1, unread: 1 })).toEqual([
       expect.stringMatching(PROVIDER),
@@ -244,6 +251,15 @@ describe("what to check in a failed session in which no clip got words", () => {
   it("names a clip that came in after none had been in the bucket", () => {
     expect(advice({ retryable: 3, late: 1 }, { notFoundClips: 2 }, NOT_FOUND)).toEqual([
       expect.stringMatching(/the audio of 2 clips isn't in the bucket "audio"/),
+      LATE,
+    ]);
+    // One of them had expired.
+    const failures = { notFoundClips: 2, expiredClips: 1 };
+    expect(advice({ retryable: 3, late: 1 }, failures, NOT_FOUND)).toEqual([
+      expect.stringMatching(
+        /the audio of 1 clip isn't in the bucket "audio", and it shouldn't have expired yet/,
+      ),
+      expect.stringMatching(/^The audio of 1 clip was older than 30 days/),
       LATE,
     ]);
   });

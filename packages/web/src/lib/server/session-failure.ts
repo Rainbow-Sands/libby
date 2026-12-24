@@ -157,24 +157,36 @@ export function audioExpiredFix(days: number, clips: number | null = null): Fail
 // after the session had failed, or aren't saved yet. Each has a paragraph of its own,
 // after what to check for the clips that something did try.
 function noWordsFix(context: SessionFailureContext): FailureFix {
-  const { clips, notFoundClips = 0, audioKept } = context;
+  const { clips, notFoundClips = 0 } = context;
   if (!clips) return clipFailureFix(context);
   const unsaved = clips.unsaved - clips.gone - clips.unread;
   if (notFoundClips + clips.late + unsaved === 0) return clipFailureFix(context);
   const tried = clips.retryable - notFoundClips - clips.late;
-  // Without a limit, no text names one.
-  const { days } = audioLimit();
-  const expired = days === null ? 0 : (context.expiredClips ?? 0);
-  const missing = notFoundClips - expired;
   const fixes = [
     (tried > 0 || clips.silent > 0) && clipFailureFix({ ...context, retryableClips: tried }),
-    missing > 0 && audioNotFoundFix(null, audioKept, expired, missing),
-    expired > 0 && days !== null && audioExpiredFix(days, expired),
+    ...missingClipsFixes(null, context),
     clips.late > 0 && lateClipsFix(clips.late),
     unsaved > 0 && notSavedYetFix(unsaved),
   ].filter((fix) => fix !== false);
   const [first, ...rest] = fixes;
   return rest.reduce(bothFixes, first!);
+}
+
+// For clips that weren't in the bucket, apart from those that had expired.
+function missingClipsFixes(
+  bucket: string | null,
+  { notFoundClips = 0, expiredClips = 0, audioKept }: SessionFailureContext,
+): FailureFix[] {
+  const { days } = audioLimit();
+  // Without a limit, no text names one.
+  if (days === null || expiredClips === 0) {
+    return notFoundClips > 0 ? [audioNotFoundFix(bucket, audioKept, 0, notFoundClips)] : [];
+  }
+  const missing = notFoundClips - expiredClips;
+  return [
+    ...(missing > 0 ? [audioNotFoundFix(bucket, audioKept, expiredClips, missing)] : []),
+    audioExpiredFix(days, expiredClips),
+  ];
 }
 
 function lateClipsFix(count: number): FailureFix {
@@ -321,13 +333,12 @@ const KNOWN_FAILURES: KnownFailure[] = [
     pattern: /couldn't find this session's audio: it isn't in the bucket "(.*)"$/,
     reason: () => "Libby couldn't find this session's audio.",
     summary: () => "Libby couldn't find this session's audio",
-    fix: ([, bucket], { audioKept, expiredClips, notFoundClips, clips }) =>
-      clips && clips.late > 0
-        ? bothFixes(
-            audioNotFoundFix(bucket!, audioKept, expiredClips, notFoundClips),
-            lateClipsFix(clips.late),
-          )
-        : audioNotFoundFix(bucket!, audioKept, expiredClips),
+    fix: ([, bucket], context) => {
+      const { audioKept, expiredClips, clips } = context;
+      if (!clips?.late) return audioNotFoundFix(bucket!, audioKept, expiredClips);
+      const missing = missingClipsFixes(bucket!, context);
+      return missing.reduceRight((rest, fix) => bothFixes(fix, rest), lateClipsFix(clips.late));
+    },
   },
   // worker/src/storage-outage.ts storageGaveUpMessage: work held for the object
   // storage for as long as a hold may last fails with this. It carries the
