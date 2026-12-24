@@ -394,8 +394,8 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   way can't bring a removed bot back to recording. A recording that takes over while
   Discord still owes an answer to the last one's request to join hears that answer and her own
   leave as if they were its own (`ownLeaves`). It then records nobody and doesn't ask to
-  join until Discord puts her in a channel again; if it doesn't within 5s, not
-  counting a gateway outage, or the new recording has asked twice already, it was a removal.
+  join until Discord puts her in a channel again; if it doesn't within 5s, all
+  of them after a gateway outage, or the new recording has asked twice already, it was a removal.
   Discord most likely answers in that order but doesn't promise it; in another one the recording ends.
   Until she is in voice she asks a second time only once the old answers are in or 5s have
   passed. Once her own leave was heard, `join()`, after which people are told that she
@@ -466,7 +466,7 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   Libby could check who they were isn't one of them: `stranger-clips.json`
   (`stranger-clips.ts`) names those clips until the check has passed, and while the
   disk can't read it nobody counts for having a clip: with only such people there recovery
-  waits. The message after a restart names the campaign, and is
+  waits, as for a clip that doesn't say whose it is. The message after a restart names the campaign, and is
   posted once in a crash loop: a file beside the clips (`restart-note.ts`)
   remembers it until the bot has stayed up for 5 minutes, or has said that nothing
   is being recorded. It is still repeated

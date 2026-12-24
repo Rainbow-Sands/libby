@@ -194,8 +194,7 @@ function markEnded(session: RecoverableSession, state: RecoveryState): void {
   markStopped(session.sessionDir, null, { unexplained });
 }
 
-// A note on disk that says whether the recording had ended, or whom she doesn't
-// know, can't be read now.
+// A note on disk that says whether the recording had ended can't be read now.
 class UnreadableNoteError extends Error {}
 
 // Reads a note of a stop. Throws when the disk fails to say, which may pass:
@@ -353,6 +352,9 @@ async function closeRecoveredSession(
 // yet whose it is, so they may be the session's.
 class UnsurePeopleError extends Error {}
 
+// The same because the note of strangers' clips can't be read, which may pass.
+class UnreadableStrangersError extends UnsurePeopleError {}
+
 // Whether a /start takes over from the session isn't known yet.
 class TakeoverError extends Error {}
 
@@ -362,6 +364,7 @@ function mayPass(error: unknown): boolean {
   return (
     isDatabaseUnreachable(error) ||
     error instanceof UnreadableNoteError ||
+    error instanceof UnreadableStrangersError ||
     error instanceof TakeoverError
   );
 }
@@ -547,7 +550,7 @@ async function recoverSession(
       }
       // The session's people may be on their way, so this has no end but the six hours.
       if (noteError) {
-        throw new UnreadableNoteError("can't read whose clips are a stranger's", {
+        throw new UnreadableStrangersError("can't read whose clips are a stranger's", {
           cause: noteError,
         });
       }

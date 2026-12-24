@@ -66,6 +66,7 @@ const ownLeaves = new Map<string, number>();
 // How long Discord may take to say so, and then to answer the request to join
 // that followed.
 const OWN_LEAVE_MS = 5_000;
+const LOOK_AT_GATEWAY_MS = 1_000;
 
 /** For tests, which reuse a server within that time. */
 export const forgetOwnLeaves = () => ownLeaves.clear();
@@ -158,16 +159,17 @@ export function joinRecordingVoiceChannel(
     presence.removed = true;
     presence.onRemoved?.();
   };
-  const waitForAnswer = () => {
+  const waitForAnswer = (leftMs = OWN_LEAVE_MS) => {
     unsureTimer = setTimeout(() => {
-      // Without the gateway no answer can come.
-      if (!presence.gatewayUp()) {
-        waitForAnswer();
-        return;
+      // Without the gateway no answer can come, and it gets the whole time once
+      // that is back, which may have been at any time since the last look.
+      if (!presence.gatewayUp()) waitForAnswer(OWN_LEAVE_MS + LOOK_AT_GATEWAY_MS);
+      else if (leftMs > LOOK_AT_GATEWAY_MS) waitForAnswer(leftMs - LOOK_AT_GATEWAY_MS);
+      else {
+        presence.guessed = true;
+        remove();
       }
-      presence.guessed = true;
-      remove();
-    }, OWN_LEAVE_MS);
+    }, LOOK_AT_GATEWAY_MS);
   };
   const onVoiceState = (state: { channel_id: string | null; session_id: string }) => {
     if (state.channel_id) {

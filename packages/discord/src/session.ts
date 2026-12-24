@@ -1160,7 +1160,10 @@ export function attachRecordingSession(
   let voiceChangedAt: Moment | null = null;
   connection.on("stateChange", (before, after) => {
     const now: unknown = Reflect.get(after, "networking");
-    if (now && now !== Reflect.get(before, "networking")) voiceChangedAt = momentAgo();
+    if (!now || now === Reflect.get(before, "networking")) return;
+    // One that follows a move belongs to that move, not to the next.
+    voiceChangedAt = moved ? null : momentAgo();
+    moved = null;
   });
   const hearsOldChannel = (): boolean => {
     if (!moved) return false;

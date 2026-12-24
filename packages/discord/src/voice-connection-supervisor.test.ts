@@ -1055,9 +1055,33 @@ describe("superviseVoiceConnection", () => {
         vi.advanceTimersByTime(20_000);
         expect(onLost).not.toHaveBeenCalled();
         up = true;
-        vi.advanceTimersByTime(5_000);
+        vi.advanceTimersByTime(6_000);
         expect(onLost).toHaveBeenCalledExactlyOnceWith(REMOVED_REASON);
       });
+
+      it("takes it for a removal after five seconds with the gateway up", () => {
+        const { onLost } = unsure();
+        vi.advanceTimersByTime(4_999);
+        expect(onLost).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(onLost).toHaveBeenCalledExactlyOnceWith(REMOVED_REASON);
+      });
+
+      it.each([300, 999, 4_700])(
+        "gives Discord all of the time after a gateway that was down for %i ms",
+        (downMs) => {
+          let up = false;
+          const { onLost, voiceState, mayRecord } = unsure({ gatewayUp: () => up });
+          vi.advanceTimersByTime(1_000 + downMs);
+          up = true;
+          vi.advanceTimersByTime(5_000);
+          expect(onLost).not.toHaveBeenCalled();
+          voiceState("channel-1");
+          expect(mayRecord()).toBe(true);
+          vi.advanceTimersByTime(20_000);
+          expect(onLost).not.toHaveBeenCalled();
+        },
+      );
 
       it("goes on when a new gateway session has it in the channel", () => {
         let up = false;

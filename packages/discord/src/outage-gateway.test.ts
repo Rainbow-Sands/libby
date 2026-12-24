@@ -107,6 +107,8 @@ const { busyClips } = await import("./clip-files.ts");
 const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { recoverSessions } = await import("./recovery.ts");
+const { listEarlierPeople } = await import("./session-people.ts");
+const { unsureMessage } = await import("./recovery-notice.ts");
 const { forgetOwnLeaves, restartedMessage } = await import("./voice-connection.ts");
 const { StartAttempt, StartEndedError } = await import("./start-attempt.ts");
 const { retryUnsavedClips } = await import("./unsaved-clips.ts");
@@ -812,6 +814,9 @@ describe("the gateway and the database gone together, voice back first", () => {
       await say(MALLORY);
     }
     async function restartWith(...there: string[]) {
+      return restartTrying([1_000, 1_000, 1_000], there);
+    }
+    async function restartTrying(retryDelaysMs: number[], there: string[]) {
       await finish(getActiveSession(GUILD)!.suspend(), 1_000);
       restartProcess();
       client.removeAllListeners();
@@ -823,9 +828,7 @@ describe("the gateway and the database gone together, voice back first", () => {
       client = await gateway.connect();
       gateway.joins.length = 0;
       await until(() => there.every(isInVoice));
-      return finish(
-        recoverSessions(client, { recordingsDir: root, retryDelaysMs: [1_000, 1_000, 1_000] }),
-      );
+      return finish(recoverSessions(client, { recordingsDir: root, retryDelaysMs }));
     }
 
     it.each([
@@ -881,6 +884,12 @@ describe("the gateway and the database gone together, voice back first", () => {
       const note = await readFile(file);
       await rm(file);
       await mkdir(file);
+      // Nobody counts for having a clip, and somebody may be missing.
+      expect(await listEarlierPeople(SESSION, sessionDir)).toMatchObject({
+        people: new Set([ALICE]),
+        complete: false,
+        noteError: expect.any(Error),
+      });
       const { retries } = await restartWith(MALLORY);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(gateway.joins).not.toContain(VOICE);
@@ -903,6 +912,24 @@ describe("the gateway and the database gone together, voice back first", () => {
       setVoice(VoiceConnectionStatus.Ready);
       await say(ALICE);
       await stored(3);
+      await rm(file, { recursive: true });
+    });
+
+    it("tells them so, and records at once when one of the session's people comes", async () => {
+      await hearMallory();
+      await stored(2);
+      const file = path.join(sessionDir, NOTE);
+      await rm(file);
+      await mkdir(file);
+      gateway.posts.length = 0;
+      await restartTrying([61_000, 3_600_000], [MALLORY]);
+      expect(gateway.posts).toEqual([]);
+      await vi.advanceTimersByTimeAsync(61_000);
+      await until(() => gateway.posts.includes(unsureMessage("The Sunken Library")));
+      expect(gateway.joins).not.toContain(VOICE);
+      gateway.move(ALICE, VOICE);
+      await until(() => gateway.joins.includes(VOICE));
+      expect(database.status).toBe("recording");
       await rm(file, { recursive: true });
     });
 
@@ -1284,6 +1311,68 @@ describe("Libby changing voice channels", () => {
     await stored(1);
     expect(heard()).toEqual([ALICE]);
     gateway.down = false;
+  });
+
+  const staysUnheard = async (id = ALICE) => {
+    await loseGateway();
+    await say(id);
+    expect(heard()).toEqual([]);
+    gateway.down = false;
+  };
+
+  it("takes a change for another one's when it came more than a second before the move", async () => {
+    followTimers(10_000);
+    await goTo(CAROL, OTHER_VOICE);
+    changeVoice();
+    followTimers(12_000);
+    await goTo(BOT, OTHER_VOICE);
+    await staysUnheard();
+  });
+
+  it("goes by a change for one move only", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(realNow());
+    await goTo(CAROL, OTHER_VOICE);
+    changeVoice();
+    await goTo(BOT, OTHER_VOICE);
+    await goTo(BOT, VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    await staysUnheard();
+  });
+
+  it("doesn't take the change of one move for that of the next", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(realNow());
+    await goTo(CAROL, OTHER_VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    changeVoice();
+    await goTo(BOT, VOICE);
+    await staysUnheard(CAROL);
+  });
+
+  // The second one is for the second move, though Discord hasn't said so yet.
+  it("takes another change after that of the first move for the next one's", async () => {
+    vi.spyOn(performance, "now").mockReturnValue(realNow());
+    await goTo(CAROL, OTHER_VOICE);
+    await goTo(BOT, OTHER_VOICE);
+    changeVoice();
+    changeVoice();
+    await goTo(BOT, VOICE);
+    await loseGateway();
+    // Followed her unseen.
+    await say(CAROL);
+    await stored(1);
+    expect(heard()).toEqual([CAROL]);
+    gateway.down = false;
+  });
+
+  it("doesn't take a connection that mends itself for a change", async () => {
+    followTimers(10_000);
+    await goTo(CAROL, OTHER_VOICE);
+    changeVoice();
+    followTimers(12_000);
+    setVoice(VoiceConnectionStatus.Signalling);
+    setVoice(VoiceConnectionStatus.Ready);
+    await goTo(BOT, OTHER_VOICE);
+    await staysUnheard();
   });
 
   it("leaves nobody out for good when her voice connection never changes, nor the gateway comes back", async () => {
@@ -2000,7 +2089,7 @@ describe("a voice channel that the session's people have left", () => {
           await answer(VOICE);
           expect(live().campaignId).toBe(OTHER_CAMPAIGN);
           connection()!.rejoin();
-          await until(() => gateway.joins.length === 4);
+          await until(() => gateway.joins.length >= 4);
           setVoice(VoiceConnectionStatus.Ready);
           await finish(started);
           expect(one.followUp).toHaveBeenCalledOnce();
