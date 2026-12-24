@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
@@ -52,6 +52,15 @@ export function convertLimitMs(bytes: number): number {
   return Math.min(LIMIT_MS, Math.round(30 * 60_000 + (bytes / 1e6) * 30_000));
 }
 
+// An ffmpeg that is stuck puts off a SIGTERM for good, so only SIGKILL surely ends
+// one. Node sends SIGTERM for an aborted `signal`, whatever `killSignal` says, so
+// `ffmpeg` ends its own. Those still running go when the worker exits; when the
+// worker is killed, its container ends with it.
+const running = new Set<ChildProcess>();
+process.on("exit", () => {
+  for (const child of running) child.kill("SIGKILL");
+});
+
 // Runs ffmpeg and returns what it wrote to stderr, without its progress
 // lines (-nostats): nothing at the default level, or its log at `loglevel`,
 // which filters such as silencedetect write to. Rejects also when ffmpeg says
@@ -61,20 +70,22 @@ export async function ffmpeg(
   args: string[],
   { loglevel = "error", signal, limitMs = LIMIT_MS }: FfmpegOptions = {},
 ): Promise<string> {
+  const stoppedWithJob = () => new FfmpegError("ffmpeg was stopped with its job", false);
+  if (signal?.aborted) throw stoppedWithJob();
+  const started = run(
+    "ffmpeg",
+    ["-hide_banner", "-nostats", "-loglevel", loglevel, "-y", ...args],
+    { maxBuffer: 256 * 1024 * 1024, timeout: limitMs, killSignal: "SIGKILL" },
+  );
+  const { child } = started;
+  const stop = () => child.kill("SIGKILL");
+  running.add(child);
+  signal?.addEventListener("abort", stop, { once: true });
   let stderr: string;
   try {
-    ({ stderr } = await run(
-      "ffmpeg",
-      ["-hide_banner", "-nostats", "-loglevel", loglevel, "-y", ...args],
-      {
-        maxBuffer: 256 * 1024 * 1024,
-        signal,
-        timeout: limitMs,
-        // It can put off a SIGTERM for as long as it waits for input.
-        killSignal: "SIGKILL",
-      },
-    ));
+    ({ stderr } = await started);
   } catch (error) {
+    if (signal?.aborted) throw stoppedWithJob();
     const said = (error as { stderr?: string }).stderr?.trim();
     const suspect = isFileSuspect(error);
     const how = suspect ? ` (${suspect})` : "";
@@ -84,6 +95,9 @@ export async function ffmpeg(
       null,
       suspect,
     );
+  } finally {
+    running.delete(child);
+    signal?.removeEventListener("abort", stop);
   }
   const inputs = args.filter((_, index) => args[index - 1] === "-i");
   const stopped = stoppedEarly(stderr, inputs);
@@ -171,7 +185,7 @@ export function isFileSuspect(error: unknown): "crashed" | "too slow" | null {
     killed?: unknown;
     stderr?: unknown;
   };
-  // A string `code`: stopped by the job's signal, or too much output.
+  // A string `code`: never started, or too much output.
   if (typeof code === "string") return null;
   if (typeof stderr === "string" && MACHINE_FAILURE.test(stderr)) return null;
   if (killed) return "too slow";

@@ -1,5 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -30,8 +31,27 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
+  for (const pid of started().filter(isRunning)) process.kill(pid, "SIGKILL");
   rmSync(dir, { recursive: true, force: true });
 });
+
+// The stand-ins for ffmpeg that this test started (fakeFfmpeg). One that is over
+// and only waits to be collected isn't running.
+function started(): number[] {
+  const file = path.join(dir, "pids");
+  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(Number) : [];
+}
+function isRunning(pid: number): boolean {
+  try {
+    const [, state] = /\) (\S)/.exec(readFileSync(`/proc/${pid}/stat`, "utf8"))!;
+    return state !== "Z" && readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(dir);
+  } catch {
+    return false;
+  }
+}
+// Stuck, and deaf to SIGTERM, as a real one can be. It ends with the process that
+// started it, also when that is killed, and takes no core meanwhile.
+const STUCK = "trap '' TERM; while kill -0 $PPID 2>/dev/null; do sleep 0.05; done";
 
 // What ffmpeg says when it stops early but exits well, checked with errors
 // injected into the real ones: 5.1.9 of the worker's image, and 7.1.
@@ -63,6 +83,7 @@ function fakeFfmpeg(...steps: Step[]) {
     `#!/bin/sh
 for output; do :; done
 echo run >> "$DIR/runs"
+echo $$ >> "$DIR/pids"
 case $(wc -l < "$DIR/runs" | tr -d ' ') in
 ${cases.join("\n")}
 *) echo "one run too many" >&2; exit 99;;
@@ -121,8 +142,9 @@ describe("toWav", () => {
     });
 
     it("stops a run that doesn't end, even one that ignores being asked to", async () => {
-      fakeFfmpeg("trap '' TERM; while :; do :; done");
+      fakeFfmpeg(STUCK);
       const failure = await failureOf(toWav(input, wav, { limitMs: 300 }));
+      expect(started().filter(isRunning)).toEqual([]);
       expect(failure).toMatchObject({ suspect: "too slow", mediaFailure: false });
       expect(runs()).toBe(1);
     });
@@ -142,13 +164,33 @@ describe("toWav", () => {
     });
 
     it("ends with the job, which says nothing of the file", async () => {
-      fakeFfmpeg("trap '' TERM; while :; do :; done");
+      fakeFfmpeg(STUCK);
       const stop = new AbortController();
       const failure = failureOf(toWav(input, wav, { signal: stop.signal }));
-      await vi.waitFor(() => expect(runs()).toBe(1));
+      await vi.waitFor(() => expect(started().filter(isRunning)).toHaveLength(1));
       stop.abort();
       expect(await failure).toMatchObject({ suspect: null, mediaFailure: false });
+      expect(started().filter(isRunning)).toEqual([]);
+      // Nor does it start one for a job that was stopped before.
+      await failureOf(toWav(input, wav, { signal: stop.signal }));
+      expect(runs()).toBe(1);
     });
+
+    it("ends with the worker", async () => {
+      fakeFfmpeg(STUCK.replace("kill -0 $PPID 2>/dev/null", "[ -d $DIR ]"));
+      const code = `
+        const { toWav } = await import(${JSON.stringify(new URL("./clip-audio.ts", import.meta.url).href)});
+        process.once("SIGTERM", () => process.exit(0));
+        await toWav(${JSON.stringify(input)}, ${JSON.stringify(wav)});`;
+      const worker = spawn(process.execPath, ["--input-type=module", "-e", code]);
+      try {
+        await vi.waitFor(() => expect(started().filter(isRunning)).toHaveLength(1), 10_000);
+        worker.kill("SIGTERM");
+        await vi.waitFor(() => expect(started().filter(isRunning)).toEqual([]), 5_000);
+      } finally {
+        worker.kill("SIGKILL");
+      }
+    }, 20_000);
 
     it("gives a real recording of any size hours", () => {
       expect(convertLimitMs(1e6)).toBe(30.5 * 60_000);
