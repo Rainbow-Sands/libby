@@ -23,6 +23,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, open: vi.fn(actual.open) };
 });
 
+// Until everything the last flush left to do is done.
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
 const STOPPED_AT = new Date("2026-12-18T23:02:30.123Z");
 let root: string;
 const dir = (session: string) => path.join(root, "guild-1", session);
@@ -135,6 +138,40 @@ describe("the mark of an ended recording", () => {
     await vi.waitFor(() =>
       expect(synced).toEqual([path.join(dir("s1"), "stopped.json"), dir("s1")]),
     );
+  });
+
+  it("is flushed again on a later try, also when the disk refused the first flush", async () => {
+    const rejected = vi.fn();
+    process.on("unhandledRejection", rejected);
+    const opened: string[] = [];
+    let fails = true;
+    vi.mocked(fsPromises.open).mockImplementation(async (file) => {
+      const ours = String(file).startsWith(root);
+      if (ours) opened.push(path.basename(String(file)));
+      const sync = async () => {
+        if (ours && fails) throw new Error("EIO");
+      };
+      return { sync, close: async () => {} } as never;
+    });
+    try {
+      markStopped(dir("s1"), STOPPED_AT);
+      await settled();
+      expect(opened).toEqual(["stopped.json"]);
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining("could not flush"),
+        expect.any(Error),
+      );
+      fails = false;
+      for (const times of [1, 2]) {
+        markStopped(dir("s1"), STOPPED_AT);
+        await settled();
+        expect(opened.slice(1)).toHaveLength(2 * times);
+      }
+      expect(opened.slice(-2)).toEqual(["stopped.json", "s1"]);
+      expect(rejected).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", rejected);
+    }
   });
 
   it("isn't the only note that ends a recording: so does the one of strangers' clips", () => {

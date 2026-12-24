@@ -163,6 +163,38 @@ describe("/stop", () => {
     ]);
   });
 
+  it("tells everyone only once when several ask at the same time", async () => {
+    const end = Promise.withResolvers<StopOutcome>();
+    activeSession(() => end.promise);
+    const interactions = [fakeInteraction(), fakeInteraction(), fakeInteraction()];
+    const handled = interactions.map((one) => stop.handler(one as unknown as StopInteraction));
+    const [first, ...others] = interactions;
+    await vi.waitFor(() => {
+      expect(first!.deleteReply).toHaveBeenCalledOnce();
+      for (const other of others) expect(other.editReply).toHaveBeenCalledWith(SAVING);
+    });
+    end.resolve("recap");
+    await Promise.all(handled);
+    const done =
+      "Recording stopped. The session lasted 3h 02m. The recap will be posted here when it's ready.";
+    expect(first!.followUp).toHaveBeenCalledExactlyOnceWith({ content: SAVING });
+    expect(first!.editReply).toHaveBeenLastCalledWith({ message: "public-1", content: done });
+    for (const other of others) {
+      expect(other.followUp).not.toHaveBeenCalled();
+      expect(other.deleteReply).not.toHaveBeenCalled();
+      expect(other.editReply.mock.calls).toEqual([[SAVING], [done]]);
+    }
+  });
+
+  it("lets the next /stop tell everyone when Discord refuses the first one's message", async () => {
+    activeSession(async () => "recap");
+    const [first, second] = [fakeInteraction(), fakeInteraction()];
+    first.followUp.mockRejectedValue(new Error("Unknown Webhook"));
+    await stop.handler(first as unknown as StopInteraction);
+    await stop.handler(second as unknown as StopInteraction);
+    expect(second.followUp).toHaveBeenCalledExactlyOnceWith({ content: SAVING });
+  });
+
   it("says at once that recording stopped, and edits in the rest once it is known", async () => {
     let finish!: (outcome: StopOutcome) => void;
     let leave!: () => void;

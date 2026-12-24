@@ -53,7 +53,8 @@ Validation, permission and failure replies are ephemeral (`privately()` in
 channel. Only state changes the table should see are public: recording
 started/stopped, player added, recapper skipped. A deferred reply can't change
 visibility, so `/start` and `/stop` defer ephemerally and post success with
-`announce()` (a public follow-up that replaces the private reply).
+`announce()` (a public follow-up that replaces the private reply). Of several /stops
+for one recording, only the first does that (`announceOnce`).
 
 Campaign selection uses the shared `commands/autocomplete.ts` helper; DM-only
 management commands use `commands/guard.ts` (`requireDmOfCampaign`), which

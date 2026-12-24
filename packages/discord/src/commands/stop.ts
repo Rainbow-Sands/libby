@@ -61,20 +61,21 @@ async function tellRecovered(
 const announced = new WeakSet<object>();
 
 // Tells everyone what became of a recording. Whoever else asked meanwhile is
-// told privately.
+// told privately. Returns the id of the public message, if this posted one.
 async function announceOnce(
   result: object,
   interaction: CommandInteraction,
   message: string,
-): Promise<void> {
+): Promise<string | null> {
   if (announced.has(result)) {
     await interaction.editReply(message);
-    return;
+    return null;
   }
   announced.add(result);
   let posted: string | null = null;
   try {
     posted = await announce(interaction, message);
+    return posted;
   } finally {
     // The next may still get through.
     if (posted === null) announced.delete(result);
@@ -226,7 +227,7 @@ export const stop = {
     let messageId: string | null = null;
     await tryReply("announce the stop", async () => {
       if (session.stopTold()) await interaction.editReply(say(SAVING_NOTE));
-      else messageId = await announce(interaction, say(SAVING_NOTE));
+      else messageId = await announceOnce(session, interaction, say(SAVING_NOTE));
     });
     // Returns whether the public message now says it.
     const edit = async (content: string): Promise<boolean> => {
