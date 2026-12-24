@@ -1,4 +1,10 @@
-import { InteractionContextType, SlashCommandBuilder, type CommandInteraction } from "discord.js";
+import {
+  DiscordAPIError,
+  InteractionContextType,
+  RESTJSONErrorCodes,
+  SlashCommandBuilder,
+  type CommandInteraction,
+} from "discord.js";
 import {
   getActiveSession,
   getUnfinishedShutdown,
@@ -163,6 +169,10 @@ function stoppedText(stopped: string, campaignId: string, sessionId: string) {
   };
 }
 
+function isGone(error: unknown): boolean {
+  return error instanceof DiscordAPIError && error.code === RESTJSONErrorCodes.UnknownMessage;
+}
+
 // A reply that can't be sent or edited (Discord is down, or the interaction's
 // 15 minutes are over) must never get in the way of stopping.
 async function tryReply(action: string, reply: () => Promise<unknown>): Promise<void> {
@@ -311,7 +321,8 @@ export const stop = {
       // Someone's /stop a moment ago, which everyone is being told about.
       const announcement = retry.sessionId && announced.get(retry.sessionId);
       const told = announcement ? await answerWhereItIs(interaction, announcement) : false;
-      if (!told && !retry.unsure) {
+      // Whoever was told something true already keeps that.
+      if (!announcement && !retry.unsure) {
         await tryReply("say it is still saving", () =>
           interaction.editReply(unlessNewer(guildId, STILL_SAVING_REPLY)),
         );
@@ -323,7 +334,7 @@ export const stop = {
       } catch (error) {
         console.error(`[stop] could not finish shutdown in ${guildId}:`, error);
         await tryReply("say it could not save", () =>
-          told
+          announcement
             ? interaction.followUp(privately(unfinishedShutdownReply(guildId)))
             : interaction.editReply(unfinishedShutdownReply(guildId)),
         );
@@ -402,9 +413,9 @@ export const stop = {
         }
       } catch (error) {
         console.error("[stop] could not edit the message:", error);
+        // It is gone, so a /stop that tries again tells everyone anew.
+        if (isGone(error)) announced.delete(session.sessionId);
       }
-      // It may be gone. A /stop that tries again tells everyone anew.
-      announced.delete(session.sessionId);
       return false;
     };
 

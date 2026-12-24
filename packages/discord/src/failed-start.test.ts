@@ -387,9 +387,13 @@ describe("a /start whose answer from the database is lost", () => {
     goDownWhileSaving();
     await giveUpStart();
     database.down = false;
-    vi.setSystemTime(Date.now() + LATE_COMMIT_MS);
+    vi.setSystemTime(Date.now() + LATE_COMMIT_MS + 60_000);
     await pass();
+    const { id, runId } = worker.startRecordingSession.mock.calls[0][0];
+    // As the pass over unsaved clips does.
+    await forgetUnsavedStart(path.join(root, GUILD, id));
     expect(getUnfinishedShutdowns()).toHaveLength(1);
+    expect(startFailed(path.join(root, GUILD, id), runId)).toBe(true);
   });
 
   it("is forgotten when it never turns up, but not while the database is down", async () => {
