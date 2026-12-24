@@ -73,12 +73,23 @@ export function readOnlyError(): Error {
 // Whether the database answered that it takes nobody's work now. Unlike a lost
 // connection, that is never the work's own doing.
 export function isDatabaseRefusing(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return (
-    REFUSING_CODES.has((error as { code?: string }).code ?? "") ||
-    (error instanceof AggregateError && error.errors.some(isDatabaseRefusing)) ||
-    isDatabaseRefusing(error.cause)
-  );
+  return anyOf(error, (one) => REFUSING_CODES.has((one as { code?: string }).code ?? ""));
+}
+
+// Whether that is so of an error, one of its causes, or one that it stands for. Also
+// ends for an error that is its own cause.
+function anyOf(error: unknown, is: (one: Error) => boolean): boolean {
+  const seen = new Set<Error>();
+  const left = [error];
+  while (left.length) {
+    const one = left.pop();
+    if (!(one instanceof Error) || seen.has(one)) continue;
+    if (is(one)) return true;
+    seen.add(one);
+    left.push(one.cause);
+    if (one instanceof AggregateError && Array.isArray(one.errors)) left.push(...one.errors);
+  }
+  return false;
 }
 
 // Classes of Postgres's errors that are about the database itself, whatever was
@@ -119,20 +130,19 @@ export function isQueryCanceled(error: unknown): boolean {
 // does: one whose address couldn't be looked up when a transaction began looks
 // like that of any other server (isDatabaseUnreachable is true of those too).
 export function isFromDatabase(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const { code, port } = error as { code?: unknown; port?: unknown };
-  return (
-    // A connection refused or cut off by the network names where it went.
-    (port !== undefined && Number(port) === databasePort()) ||
-    UNREACHABLE_MESSAGES.has(error.message) ||
-    (error instanceof AggregateError && error.errors.some(isFromDatabase)) ||
-    error instanceof DrizzleQueryError ||
-    error instanceof postgres.PostgresError ||
-    // Postgres's own, as pg reports them.
-    isDatabaseRefusing(error) ||
-    (typeof code === "string" && /^(CONNECTION_|CONNECT_TIMEOUT$|QUERY_TIMEOUT$)/.test(code)) ||
-    isFromDatabase(error.cause)
-  );
+  return anyOf(error, (one) => {
+    const { code, port } = one as { code?: unknown; port?: unknown };
+    return (
+      // A connection refused or cut off by the network names where it went.
+      (port !== undefined && Number(port) === databasePort()) ||
+      UNREACHABLE_MESSAGES.has(one.message) ||
+      one instanceof DrizzleQueryError ||
+      one instanceof postgres.PostgresError ||
+      // Postgres's own, as pg reports them.
+      (typeof code === "string" &&
+        (REFUSING_CODES.has(code) || /^(CONNECTION_|CONNECT_TIMEOUT$|QUERY_TIMEOUT$)/.test(code)))
+    );
+  });
 }
 
 function databasePort(): number {

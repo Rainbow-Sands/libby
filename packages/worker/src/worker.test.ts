@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const calls = vi.hoisted(() => [] as string[]);
 const worker = vi.hoisted(() => ({ done: Promise.resolve() }));
 vi.mock("@rainbot/db", () => ({
+  keepLogPrivate: () => void calls.push("keepLogPrivate"),
   limitQueries: () => void calls.push("limitQueries"),
   announceAudioLimit: async () => void calls.push("announceAudioLimit"),
 }));
@@ -26,9 +27,14 @@ afterEach(() => {
   for (const signal of ["SIGTERM", "SIGINT"]) process.removeAllListeners(signal);
 });
 
-it("limits its queries before the first one", async () => {
+it("keeps its log private and limits its queries before the first one", async () => {
   await import("./worker.ts");
-  expect(calls).toEqual(["limitQueries", "announceAudioLimit", "runSessionWorker"]);
+  expect(calls).toEqual([
+    "keepLogPrivate",
+    "limitQueries",
+    "announceAudioLimit",
+    "runSessionWorker",
+  ]);
   await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
 });
 

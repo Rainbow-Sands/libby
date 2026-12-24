@@ -785,7 +785,10 @@ export function attachRecordingSession(
       await closeOrGiveUp();
       return { outcome: "nothing-open" };
     } catch (error) {
-      console.error(`[session] could not close ${sessionId} yet, trying later:`, error);
+      console.error(
+        `[session] could not close ${sessionId} yet, trying later:`,
+        errorForLog(error),
+      );
       return { outcome: "unlisted" };
     }
   };

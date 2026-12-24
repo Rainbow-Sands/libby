@@ -47,6 +47,7 @@ import {
   failTrackSplit,
   requeueTrackOverTime,
   getSpeakerDetectionTarget,
+  storedErrorMessage,
   waitSpeakerDetection,
   failSegmentTranscription,
   getProcessingRun,
@@ -322,7 +323,7 @@ function logTranscriptionRetry(
         : "; no retries left, so it becomes a gap";
   }
   // One line, however many lines the server's error body had.
-  const flat = failure.message.replace(/\s+/g, " ").trim();
+  const flat = storedErrorMessage(failure).replace(/\s+/g, " ").trim();
   const message =
     flat.length > RETRY_LOG_MESSAGE_CHARS ? `${flat.slice(0, RETRY_LOG_MESSAGE_CHARS)}…` : flat;
   const of = retryLimit === undefined ? "" : ` of ${retryLimit + 1}`;
@@ -1055,7 +1056,7 @@ export async function updateCampaignWorldStep(
         }
         console.error(
           `[world] session ${step.sessionId} failed (${counted.status}, attempt ${counted.attempts}):`,
-          failure,
+          errorForLog(failure),
         );
         await enqueueWorldUpdate(
           counted.status === "pending" ? { ...payload, slowHolds } : payload,

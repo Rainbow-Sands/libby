@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
+  keepLogPrivate: vi.fn(),
   limitQueries: vi.fn(),
   announceAudioLimit: vi.fn(),
   startJobQueue: vi.fn(),
@@ -53,7 +54,9 @@ it("limits the bot's queries before anything can query", async () => {
   await import("./index.ts");
   await settle();
   expect(db.limitQueries).toHaveBeenCalledOnce();
+  expect(db.keepLogPrivate).toHaveBeenCalledOnce();
   const [limited] = db.limitQueries.mock.invocationCallOrder;
+  expect(db.keepLogPrivate.mock.invocationCallOrder[0]).toBeLessThan(limited!);
   for (const other of [
     db.startJobQueue,
     discord.keepRegisteringCommands,

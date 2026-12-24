@@ -19,11 +19,15 @@ import {
   clearRecapLinkRuns,
   enqueueRecapLinks,
   getWorldSummary,
+  keepLogPrivate,
   listCampaigns,
   moveAliasesToReferences,
   stopJobQueue,
+  storedErrorMessage,
 } from "@rainbot/db";
 import { findAliasReferences } from "../tasks.ts";
+
+keepLogPrivate();
 
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((arg) => arg.startsWith("--")));
@@ -72,7 +76,7 @@ try {
     );
   }
 } catch (err) {
-  console.error(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`Failed: ${storedErrorMessage(err)}`);
   process.exitCode = 1;
 } finally {
   await stopJobQueue();

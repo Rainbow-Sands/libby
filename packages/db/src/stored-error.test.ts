@@ -5,6 +5,7 @@ import {
   describeDatabaseError,
   describeKeptError,
   errorForLog,
+  errorFromFields,
   storedErrorMessage,
   withoutParams,
 } from "./stored-error.ts";
@@ -84,5 +85,77 @@ it("takes the parameters out of an error stored earlier, also a cut one", () => 
   expect(withoutParams("Failed query: select $1\nparams: a secret\nparams: b")).toBe(
     "Failed query: select $1",
   );
+  const stack = "Error: Failed query: select $1\nparams: a secret\n    at one (file.ts:1:1)";
+  expect(withoutParams(`Processing exhausted its retry limit: ${stack}`)).toBe(
+    "Processing exhausted its retry limit: Error: Failed query: select $1",
+  );
+  expect(withoutParams(null)).toBeNull();
   expect(withoutParams("The model said\nparams: 7")).toBe("The model said\nparams: 7");
+});
+
+it("logs what a wrapper adds, a code, and each of several errors", () => {
+  const cause = Object.assign(new Error("disk full"), { code: "53100", severity: "ERROR" });
+  const query = new DrizzleQueryError("select $1", ["a secret"], cause);
+  const logged = errorForLog(new Error("could not close it", { cause: query }));
+  expect(logged).toContain("\nError: could not close it\n    at ");
+  // One that repeats the query's own message has the parameters.
+  expect(errorForLog(new Error(`again: ${query.message}`, { cause: query }))).not.toContain(
+    "a secret",
+  );
+  expect(errorForLog(new Error(`again: ${query.message}`))).not.toContain("a secret");
+  expect(errorForLog(Object.assign(new Error("refused"), { status: 403 }))).toMatch(
+    /^Error: refused \{ status: 403 \}\n +at /,
+  );
+  const both = errorForLog(new AggregateError([new Error("one"), query], "neither worked"));
+  expect(both).toContain("of: Error: one");
+  expect(both).toContain("Database error: disk full (53100)");
+  expect(both).not.toContain("a secret");
+});
+
+it("logs which request to Discord or to the storage failed, without a token", () => {
+  const discord = Object.assign(new Error("Missing Access"), {
+    code: 50001,
+    status: 403,
+    method: "POST",
+    url: "https://discord.com/api/v10/channels/123456789012345678/messages?limit=1",
+    requestBody: { json: { content: "a secret" } },
+  });
+  expect(errorForLog(discord)).toMatch(
+    /^Error: Missing Access \{ code: 50001, status: 403, method: POST, path: \/api\/v10\/channels\/123456789012345678\/messages \}\n/,
+  );
+  const token = "aW50ZXJhY3Rpb246MTIzNDU2Nzg5MDEyMzQ1Njc4";
+  const url = `https://discord.com/api/v10/webhooks/123456789012345678/${token}/messages/@original`;
+  expect(errorForLog(Object.assign(new Error("Unknown"), { url }))).toContain(
+    "{ path: /api/v10/webhooks/123456789012345678/…/messages/@original }",
+  );
+  for (const other of [
+    "https://ai.example/v1/secret/chat?key=hidden",
+    "https://discord.com.example/api/v10/secret",
+    "https://ai.example/https://discord.com/api/secret",
+  ]) {
+    const logged = errorForLog(Object.assign(new Error("no"), { url: other }));
+    expect(logged).toMatch(/^Error: no\n/);
+    expect(logged).not.toMatch(/secret|hidden|example/);
+  }
+  const storage = Object.assign(new Error("Access Denied"), { $metadata: { httpStatusCode: 403 } });
+  expect(errorForLog(storage)).toMatch(/^Error: Access Denied \{ http: 403 \}\n/);
+});
+
+it("makes an error of what pg-boss hands over, without its other fields", () => {
+  const real = new Error("real");
+  expect(errorFromFields(real)).toBe(real);
+  const given = {
+    message: "unsupported Unicode escape sequence",
+    stack: "error: unsupported Unicode escape sequence\n    at one (file.ts:1:1)",
+    code: "22P05",
+    severity: "ERROR",
+    detail: "a secret",
+    where: "JSON data, line 1: a secret",
+    queue: "transcribe",
+  };
+  const logged = errorForLog(errorFromFields(given));
+  expect(logged).toContain("Database error: unsupported Unicode escape sequence (22P05)");
+  expect(logged).toContain("at one (file.ts:1:1)");
+  expect(logged).not.toContain("a secret");
+  expect(errorForLog(errorFromFields(undefined))).toContain("pg-boss gave no reason");
 });

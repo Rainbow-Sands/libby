@@ -84,6 +84,7 @@ import {
   type WorldUpdateReport,
 } from "./world.ts";
 import type { HoldReason, SessionStatus, SessionWaitReason, WorldUpdateStatus } from "./domain.ts";
+import { withoutParams } from "./stored-error.ts";
 
 type Queryable = typeof db | DatabaseTransaction;
 
@@ -567,7 +568,7 @@ export interface FailedWorldUpdate {
 // nothing. It is listed again once the voice is back, and a rewritten recap
 // puts it back in the chain.
 export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
-  return db
+  const rows = await db
     .select({
       sessionId: sessions.id,
       sessionTitle: sessions.title,
@@ -585,6 +586,7 @@ export async function listFailedWorldUpdates(): Promise<FailedWorldUpdate[]> {
     .innerJoin(campaigns, eq(campaigns.id, worldUpdates.campaignId))
     .where(and(eq(worldUpdates.status, "failed"), ne(worldUpdateRetry, "notes-withheld")))
     .orderBy(asc(worldUpdates.updatedAt));
+  return rows.map((row) => ({ ...row, error: withoutParams(row.error) }));
 }
 
 // Where a campaign's world chain stands, for the world index while it has no

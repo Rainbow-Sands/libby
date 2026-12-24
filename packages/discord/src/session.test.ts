@@ -2670,7 +2670,7 @@ describe("a session that can't be closed for an error of its own", () => {
 
   it("is marked failed with what the database said", async () => {
     await failToEnd(
-      new Error("Failed query: … params: a secret", {
+      new Error("Failed query: …\nparams: a secret", {
         cause: Object.assign(new Error("no such run"), { code: "23503", severity: "ERROR" }),
       }),
     );

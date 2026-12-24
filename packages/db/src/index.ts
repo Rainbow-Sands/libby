@@ -819,6 +819,7 @@ export {
   errorForLog,
   storedErrorMessage,
 } from "./stored-error.ts";
+export { keepLogPrivate } from "./private-log.ts";
 export { settleFailureNotice, settleNoSpeechNotice } from "./run-failure.ts";
 export { type KeptResults } from "./silent-transcript.ts";
 export { pingDatabase, putBackLapsedJob, renewJobClaims } from "./database-outage.ts";
