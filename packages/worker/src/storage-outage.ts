@@ -56,6 +56,8 @@ interface Away {
 // What this worker can't reach now, by operation and bucket. Its own check takes
 // it out again.
 const away = new Map<string, Away>();
+// Whom watchStorage tells.
+let tellCutOff: ((cutOff: boolean) => void) | null = null;
 
 export function isCutOff(): boolean {
   return [...away.values()].some(({ onlyHere }) => onlyHere);
@@ -127,6 +129,8 @@ async function noteAway(
       `[worker] this worker can't ${operation} the storage (bucket "${bucket}"), though another ` +
         `can; leaving the work to the others until it can: ${error}`,
     );
+    // At once: until the next check it would take more jobs, only to hold them.
+    tellCutOff?.(true);
   }
 }
 
@@ -205,19 +209,19 @@ export async function checkStorageOutages(): Promise<void> {
 }
 
 // Checks the storage at once and then every STORAGE_CHECK_MS, and tells after
-// each check whether this worker is cut off from it while another isn't. Returns
-// what ends the watch.
+// each check, and as soon as a job finds it so, whether this worker is cut off
+// from it while another isn't. Returns what ends the watch.
 export function watchStorage(onChecked: (cutOff: boolean) => void): () => void {
-  let ended = false;
+  tellCutOff = onChecked;
   const check = async () => {
     await checkStorageOutages();
-    if (!ended) onChecked(isCutOff());
+    tellCutOff?.(isCutOff());
   };
   void check();
   const timer = setInterval(() => void check(), STORAGE_CHECK_MS);
   timer.unref();
   return () => {
-    ended = true;
+    tellCutOff = null;
     clearInterval(timer);
   };
 }

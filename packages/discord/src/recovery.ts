@@ -59,6 +59,7 @@ import {
   forgetStopAskers,
   markStopped,
   readStopAskers,
+  readStopTime,
   recordingHadEnded,
   removeStopNotes,
 } from "./stop-mark.ts";
@@ -272,7 +273,8 @@ async function closeRecoveredSession(
 ): Promise<StopOutcome> {
   const { id: sessionId, runId, status, sessionDir } = session;
   const ended = ifReadable(state, () => recordingHadEnded(sessionDir, runId));
-  const stoppedAt = ended?.stoppedAt ?? undefined;
+  // On its own: also when /start failed, or the note of that can't be read.
+  const stoppedAt = readStopTime(sessionDir) ?? undefined;
   // First, so another restart while the clips upload doesn't resume it.
   if (status === "recording") await beginSessionShutdown(sessionId, runId);
   if (await finishRemovingClips(sessionId, sessionDir)) doubtful.add(sessionId);
@@ -295,9 +297,10 @@ async function closeRecoveredSession(
   }
   if (neverStarted) forgetFailedStart(sessionDir);
   // Nothing has recorded since the crash. When it stopped is known only if
-  // someone stopped it before.
+  // someone stopped it before. One that never began has no length to tell.
   const lastedUntil = ended?.recordedUntil ?? stoppedAt;
-  const durationMs = lastedUntil && lastedUntil.getTime() - session.startedAt.getTime();
+  const durationMs =
+    lastedUntil && !neverStarted ? lastedUntil.getTime() - session.startedAt.getTime() : undefined;
   const left = uploadsLeft(sessionId);
   const heard = { restarted: true, doubtful: doubtful.delete(sessionId) };
   const outcome = await readStopOutcome(sessionId, sessionDir, heard);

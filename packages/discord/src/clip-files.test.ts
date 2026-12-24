@@ -1102,6 +1102,22 @@ describe("clips noted as being removed", () => {
     expect(existsSync(sessionDir)).toBe(false);
   });
 
+  it("take what was set aside of them along, and nothing of others", async () => {
+    const unusable = path.join(sessionDir, "unusable");
+    await mkdir(unusable, { recursive: true });
+    for (const file of ["stranger-7.ogg", "stranger.ogg", "stranger.json", "player-7.ogg"]) {
+      await writeFile(path.join(unusable, file), "audio");
+    }
+    Object.assign(failing, { path: path.join(unusable, "stranger-7.ogg"), code: "EBUSY" });
+    await finishRemovingClips("session-1", sessionDir);
+    expect(readRemovedClips(sessionDir)).toEqual(["stranger"]);
+
+    Object.assign(failing, { path: "", code: "" });
+    await finishRemovingClips("session-1", sessionDir);
+    expect(await readdir(unusable)).toEqual(["player-7.ogg"]);
+    expect(readRemovedClips(sessionDir)).toBeNull();
+  });
+
   it("stay noted while the disk won't delete one", async () => {
     const { clip } = await writeUnregisteredClip("stranger");
     Object.assign(failing, { path: clip, code: "EBUSY" });

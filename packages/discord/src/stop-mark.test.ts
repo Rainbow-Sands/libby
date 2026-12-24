@@ -13,6 +13,7 @@ import {
   noteAsker,
   noteStopAsked,
   readStopAskers,
+  readStopTime,
   recordingHadEnded,
   removeStopNotes,
 } from "./stop-mark.ts";
@@ -172,6 +173,19 @@ describe("the mark of an ended recording", () => {
         unexplained: false,
         startFailed: false,
       });
+    });
+
+    it("leaves the time of the stop to be read by itself", () => {
+      markStopped(dir("s1"), STOPPED_AT);
+      failedStart('{"runId":"run-1"}');
+      expect(recordingHadEnded(dir("s1"), "run-1")).toEqual(failed);
+      expect(readStopTime(dir("s1"))).toEqual(STOPPED_AT);
+    });
+
+    it("knows no time when nobody stopped it, or the disk fails to say", () => {
+      expect(readStopTime(dir("s1"))).toBeNull();
+      mkdirSync(path.join(dir("s1"), "stopped.json"), { recursive: true });
+      expect(readStopTime(dir("s1"))).toBeNull();
     });
 
     it("gives no answer when the disk fails to say", () => {

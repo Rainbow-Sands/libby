@@ -134,7 +134,7 @@ import {
   watchStorage,
 } from "./storage-outage.ts";
 import { postSessionLink, sessionLinkPosted } from "./notify.ts";
-import { QueueGate } from "./queue-gate.ts";
+import { type QueueGate, startGatedLoops } from "./queue-gate.ts";
 import {
   generateTitle,
   linkRecap,
@@ -1379,9 +1379,10 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     // For each job's own retry limit, in its retry log line.
     includeMetadata: true,
   } as const;
-  const storageQueues: [name: string, start: () => Promise<void>][] = [
+  const storageQueues: [name: string, loops: number, startLoop: () => Promise<string[]>][] = [
     [
       JOB_QUEUES.transcribeSegment,
+      1,
       () =>
         workQueue<TranscribeSegmentJob, typeof transcriptionWork>(
           boss,
@@ -1421,11 +1422,12 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     ],
     [
       JOB_QUEUES.advanceProcessingRun,
+      PROCESSING_CONCURRENCY,
       () =>
         workQueue<AdvanceProcessingRunJob>(
           boss,
           JOB_QUEUES.advanceProcessingRun,
-          PROCESSING_CONCURRENCY,
+          1,
           {},
           async ([job]) => {
             if (job)
@@ -1439,6 +1441,7 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     // server, so one at a time.
     [
       JOB_QUEUES.detectSpeakers,
+      1,
       () =>
         workQueue<DetectSpeakersJob>(boss, JOB_QUEUES.detectSpeakers, 1, {}, async ([job]) => {
           if (!job) return;
@@ -1450,36 +1453,31 @@ export async function runSessionWorker(signal: AbortSignal): Promise<void> {
     // ffmpeg reads a whole track at a time.
     [
       JOB_QUEUES.splitTrack,
+      TRACK_SPLIT_CONCURRENCY,
       () =>
-        workQueue<SplitTrackJob>(
-          boss,
-          JOB_QUEUES.splitTrack,
-          TRACK_SPLIT_CONCURRENCY,
-          {},
-          async ([job]) => {
-            if (!job) return;
-            await runJob(active, JOB_QUEUES.splitTrack, job, () =>
-              splitTrackOne(job.id, job.data, job.signal),
-            );
-          },
-        ),
+        workQueue<SplitTrackJob>(boss, JOB_QUEUES.splitTrack, 1, {}, async ([job]) => {
+          if (!job) return;
+          await runJob(active, JOB_QUEUES.splitTrack, job, () =>
+            splitTrackOne(job.id, job.data, job.signal),
+          );
+        }),
     ],
     [
       JOB_QUEUES.updateCampaignWorld,
-      async () => {
+      1,
+      async () => [
         await boss.work<UpdateCampaignWorldJob>(JOB_QUEUES.updateCampaignWorld, async ([job]) => {
           if (job)
             await runJob(active, JOB_QUEUES.updateCampaignWorld, job, () =>
               updateCampaignWorldStep(job.data, job.retryCount),
             );
-        });
-      },
+        }),
+      ],
     ],
   ];
-  const storageGates = storageQueues.map(
-    ([name, start]) => new QueueGate(start, () => boss.offWork(name, { wait: true })),
-  );
-  for (const [, start] of storageQueues) await start();
+  const storageGates: QueueGate[] = [];
+  for (const [name, loops, startLoop] of storageQueues)
+    storageGates.push(...(await startGatedLoops(boss, name, loops, startLoop, signal)));
   await boss.work<BackfillCampaignRecapsJob>(JOB_QUEUES.backfillCampaignRecaps, async ([job]) => {
     if (job)
       await runJob(active, JOB_QUEUES.backfillCampaignRecaps, job, () =>

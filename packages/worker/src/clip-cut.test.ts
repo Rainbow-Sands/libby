@@ -284,6 +284,12 @@ describe.skipIf(!hasFfmpeg && !process.env.CI)("truncateClip", () => {
     writeFileSync(leftOutDir, "");
     await expect(truncateClip(file, 6, leftOutDir)).rejects.toThrow("EEXIST");
     expect(readFileSync(file).equals(before)).toBe(true);
+
+    // The directory is there, but the file can't be written.
+    rmSync(leftOutDir);
+    mkdirSync(path.join(leftOutDir, "clip-7.ogg"), { recursive: true });
+    await expect(truncateClip(file, 6, leftOutDir)).rejects.toThrow("EISDIR");
+    expect(readFileSync(file).equals(before)).toBe(true);
   });
 
   it("leaves the clip as it was when the disk can't read all of it", async () => {

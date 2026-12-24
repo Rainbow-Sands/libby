@@ -473,7 +473,9 @@ an attempt, as before.
   (`"others-reach-it"`). The worker that can't then stops taking jobs from the
   queues that need the storage (`watchStorage`), so they go to the other. It
   starts again when it gets an answer, or when nobody has had one for a minute,
-  so that the work is held for all to see rather than left in the queue.
+  so that the work is held for all to see rather than left in the queue. Each
+  loop of a queue starts again by itself once the job it had is done
+  (`startGatedLoops`).
 - Held jobs look again after 8 to 20 seconds at first and 2 to 5 minutes later
   on (`storageHoldSeconds`), each at its own random moment, so they don't all
   come back at once. No attempt is spent.
