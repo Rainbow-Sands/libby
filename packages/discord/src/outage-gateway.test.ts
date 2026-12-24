@@ -109,6 +109,7 @@ const { busyClips } = await import("./clip-files.ts");
 const { readStopAskers, readStopMark } = await import("./stop-mark.ts");
 const { readRemovedClips } = await import("./removed-clips.ts");
 const { readStrangerNote } = await import("./stranger-clips.ts");
+const { noteDirs } = await import("./recordings-dir.ts");
 const { recoverSessions } = await import("./recovery.ts");
 const { listEarlierPeople, listStrangersClips } = await import("./session-people.ts");
 const { unsureMessage } = await import("./recovery-notice.ts");
@@ -452,10 +453,12 @@ describe("a recording that ended while the database was down, and a restart befo
   });
 
   it.each([
-    ["nobody had spoken", false],
-    ["the list of removed clips could not be written", true],
-  ])("doesn't go back to the strangers it ended among, when %s", async (_case, spoke) => {
-    if (spoke) await mkdir(path.join(sessionDir, "removed-clips.json.tmp"), { recursive: true });
+    ["nobody had spoken", false, () => []],
+    ["the list of removed clips could not be written", true, () => noteDirs(sessionDir)],
+    ["only the other recordings folder took that list", true, () => [sessionDir]],
+  ])("doesn't go back to the strangers it ended among, when %s", async (_case, spoke, refusing) => {
+    const inTheWay = refusing().map((dir) => path.join(dir, "removed-clips.json.tmp"));
+    for (const directory of inTheWay) await mkdir(directory, { recursive: true });
     database.down = true;
     gateway.drop(false);
     gateway.voice.clear();
@@ -464,10 +467,11 @@ describe("a recording that ended while the database was down, and a restart befo
     setVoice(VoiceConnectionStatus.Ready);
     if (spoke) await say(MALLORY);
     await until(() => getUnfinishedShutdowns().length > 0);
-    expect(readRemovedClips(sessionDir)).toBeNull();
+    if (inTheWay.length === 1) expect(readRemovedClips(sessionDir)).toHaveLength(1);
+    else expect(readRemovedClips(sessionDir)).toBeNull();
     await until(() => isInVoice(MALLORY));
 
-    if (spoke) await rm(path.join(sessionDir, "removed-clips.json.tmp"), { recursive: true });
+    for (const directory of inTheWay) await rm(directory, { recursive: true });
     await restartInOutage();
     await staysClosed();
     expect(database.queued).toEqual([]);
