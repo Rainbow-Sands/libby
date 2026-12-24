@@ -26,7 +26,7 @@ import {
   createTrackUploadSession,
   exhaustTrackSplit,
   failTrackSplit,
-  noteTrackOverTime,
+  requeueTrackOverTime,
   waitTrackSplit,
   getTrackSplitTarget,
   listUnsplitTracks,
@@ -93,6 +93,9 @@ async function finishRun(sessionId: string, runId: string) {
     .set({ status: "done", activeRunId: null })
     .where(eq(sessions.id, sessionId));
 }
+
+// One that pg-boss doesn't know, for when only the track's row matters.
+const attempt = () => ({ id: randomUUID(), retryCount: 0 });
 
 async function splitJobs() {
   return (await jobs(JOB_QUEUES.splitTrack))
@@ -308,6 +311,124 @@ async function hear(sessionId: string, runId: string, segmentId: string) {
     whisper: null,
   });
 }
+
+const jobsOf = (track: SplitTrackJob) =>
+  db.execute<{ id: string; state: string }>(
+    sql`select id, state from pgboss.job where name = ${JOB_QUEUES.splitTrack}
+      and data->>'runId' = ${track.runId} and data->>'segmentId' = ${track.segmentId}
+      order by created_on`,
+  );
+
+describe("a track that ran into the time limit (Postgres)", () => {
+  // Takes Pip's job, the first of a session's two, as a worker does.
+  async function running() {
+    const mine = await upload(["lyra", "pip"]);
+    const pip = mine.job("track-02");
+    await db.execute(
+      sql`update pgboss.job set start_after = now() + interval '1 hour'
+        where name = ${JOB_QUEUES.splitTrack} and data->>'segmentId' <> 'track-02'`,
+    );
+    const boss = await startJobQueue();
+    const [taken] = await boss.fetch(JOB_QUEUES.splitTrack, { includeMetadata: true });
+    expect(taken!.data).toEqual(pip);
+    await db.execute(sql`update pgboss.job set start_after = now() where state = 'created'`);
+    return { ...mine, pip, boss, taken: taken! };
+  }
+
+  it("goes behind the tracks waiting now, once", async () => {
+    const { pip, boss, taken, job } = await running();
+    const other = await upload(["quill"]);
+    expect(await requeueTrackOverTime(pip, taken)).toBe(true);
+    const later = await upload(["wren"]);
+    const order = [];
+    for (;;) {
+      const [next] = await boss.fetch(JOB_QUEUES.splitTrack, { includeMetadata: true });
+      if (!next) break;
+      order.push(next);
+    }
+    expect(order.map(({ data }) => data)).toEqual([
+      job("track-01"),
+      other.job("track-01"),
+      pip,
+      later.job("track-01"),
+    ]);
+    // The second run into the limit queues nothing, nor does a late one, and
+    // neither ends the job.
+    expect(await requeueTrackOverTime(pip, order[2]!)).toBe(false);
+    await failTrackSplit(pip, TRACK_BREAKS_FFMPEG);
+    expect(await requeueTrackOverTime(pip, order[2]!)).toBe(false);
+    expect((await jobsOf(pip)).map(({ state }) => state)).toEqual(["completed", "active"]);
+  });
+
+  it("has one job when its worker dies right after queueing the new one", async () => {
+    const { pip, boss, taken } = await running();
+    await requeueTrackOverTime(pip, taken);
+    // The old job never comes back, however it is ended or given up on.
+    await db.execute(
+      sql`update pgboss.job set heartbeat_on = now() - interval '1 hour',
+        started_on = now() - interval '9 hours' where id = ${taken.id}::uuid`,
+    );
+    await boss.supervise(JOB_QUEUES.splitTrack);
+    await boss.fail(JOB_QUEUES.splitTrack, taken, { message: "late" });
+    const [old, next, ...more] = await jobsOf(pip);
+    expect(old).toEqual({ id: taken.id, state: "completed" });
+    expect(next).toMatchObject({ state: "created" });
+    expect(more).toEqual([]);
+  });
+
+  it("keeps its job when the new one can't be queued", async () => {
+    const { sessionId, pip, taken } = await running();
+    await db.execute(sql`create function pg_temp.die() returns trigger language plpgsql
+      as $$ begin raise exception 'worker gone'; end $$`);
+    await db.execute(sql`create trigger die before insert on pgboss.job
+      for each row execute function pg_temp.die()`);
+    try {
+      await expect(requeueTrackOverTime(pip, taken)).rejects.toMatchObject({
+        cause: { message: "worker gone" },
+      });
+    } finally {
+      await db.execute(sql`drop trigger die on pgboss.job`);
+    }
+    expect(await jobsOf(pip)).toEqual([{ id: taken.id, state: "active" }]);
+    expect((await segment(sessionId, "track-02"))!.error).toBeNull();
+  });
+
+  it("gets no second job from a worker that had lost it", async () => {
+    const { pip, boss, taken } = await running();
+    await boss.fail(JOB_QUEUES.splitTrack, taken, { message: "no heartbeat" });
+    expect(await requeueTrackOverTime(pip, taken)).toBe(true);
+    expect(await jobsOf(pip)).toEqual([{ id: taken.id, state: "retry" }]);
+    // Nor once another worker has it.
+    await db.execute(sql`update pgboss.job set start_after = now()`);
+    await db.execute(sql`update session_segments set error = null`);
+    await db.execute(sql`delete from pgboss.job where state = 'created'`);
+    await boss.fetch(JOB_QUEUES.splitTrack);
+    expect(await requeueTrackOverTime(pip, taken)).toBe(true);
+    expect(await jobsOf(pip)).toEqual([{ id: taken.id, state: "active" }]);
+  });
+
+  it("holds its session until the new job is done", async () => {
+    const { sessionId, runId, pip, taken, job } = await running();
+    await requeueTrackOverTime(pip, taken);
+    await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
+    await transcribeClip(sessionId, "track-01-00001");
+    // Hours behind other tracks, and over a restart of the worker.
+    await db.execute(sql`update processing_runs set updated_at = now() - interval '9 hours'`);
+    await db.execute(sql`update session_segments set updated_at = now() - interval '9 hours'`);
+    await reconcilePendingJobs();
+    expect(await jobsOf(pip)).toHaveLength(2);
+    expect((await run(runId)).status).toBe("transcribing");
+    // Listed for its long wait, but starting it again is refused.
+    const [problem] = await listSessionProblems();
+    expect(await restartStuckRun(runId, problem!.at.getTime())).toEqual({ kind: "live-job" });
+    expect(await getTrackSplitTarget(pip)).not.toBeNull();
+
+    await completeTrackSplit(pip, [clip("track-02-00001", 4, 5)]);
+    await transcribeClip(sessionId, "track-02-00001");
+    expect((await run(runId)).status).toBe("aggregating");
+    expect(await getTranscriptSegments(runId)).toHaveLength(2);
+  });
+});
 
 describe("running a session again whose tracks were never cut (Postgres)", () => {
   // Lyra's track is cut, with one line transcribed and one that failed; Pip's
@@ -573,15 +694,15 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
   it("counts runs into the time limit anew for each run and track", async () => {
     const { sessionId, runId, job } = await upload(["lyra", "pip"]);
     const pip = job("track-02");
-    expect(await noteTrackOverTime(pip)).toBe(false);
-    expect(await noteTrackOverTime(job("track-01"))).toBe(false);
+    expect(await requeueTrackOverTime(pip, attempt())).toBe(true);
+    expect(await requeueTrackOverTime(job("track-01"), attempt())).toBe(true);
     // Held for the storage in between: a new job of the same run.
     await waitTrackSplit(pip, randomUUID(), "S3 is away", 60);
     expect(await getTrackSplitTarget(pip)).not.toBeNull();
-    expect(await noteTrackOverTime(pip)).toBe(true);
+    expect(await requeueTrackOverTime(pip, attempt())).toBe(false);
     await failTrackSplit(pip, TRACK_BREAKS_FFMPEG);
     // A late job leaves the reason alone, which Run again goes by.
-    await noteTrackOverTime(pip);
+    await requeueTrackOverTime(pip, attempt());
     expect((await segment(sessionId, "track-02"))!.error).toBe(TRACK_BREAKS_FFMPEG);
     // The other one got through after all.
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
@@ -592,9 +713,9 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
 
     const again = { ...pip, runId: await startFailedTranscriptionRetry(sessionId) };
     // A late job of the run before changes nothing.
-    await noteTrackOverTime(pip);
-    expect(await noteTrackOverTime(again)).toBe(false);
-    expect(await noteTrackOverTime(again)).toBe(true);
+    await requeueTrackOverTime(pip, attempt());
+    expect(await requeueTrackOverTime(again, attempt())).toBe(true);
+    expect(await requeueTrackOverTime(again, attempt())).toBe(false);
   });
 
   it("finishes a session that never finished without a track that breaks ffmpeg again", async () => {

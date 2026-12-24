@@ -389,6 +389,27 @@ export async function enqueueJob(
   }
 }
 
+// Ends a running job in the caller's transaction, for one that another job takes
+// over: neither is lost or runs twice, wherever the worker dies. False when the
+// attempt isn't this worker's any more, so the queue has the job already.
+export async function endJobAttempt(
+  tx: DrizzleTransactionLike,
+  name: string,
+  attempt: { id: string; retryCount: number },
+): Promise<boolean> {
+  const instance = await startJobQueue();
+  const db = fromDrizzle(tx, sql);
+  const held = await db.executeSql(
+    `SELECT 1 FROM ${PG_BOSS_SCHEMA}.job
+     WHERE name = $1 AND id = $2::uuid AND retry_count = $3 AND state = 'active'
+     FOR UPDATE`,
+    [name, attempt.id, attempt.retryCount],
+  );
+  if (held.rows.length === 0) return false;
+  await instance.complete(name, attempt, null, { db });
+  return true;
+}
+
 // A job is still alive while it waits to start or retry, or while it runs and
 // its worker keeps beating. An active job whose heartbeat has lapsed belongs to
 // a worker that died: pg-boss fails it once a supervising worker runs.

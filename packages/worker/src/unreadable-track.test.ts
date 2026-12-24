@@ -19,7 +19,7 @@ const db = vi.hoisted(() => ({
     username: "Lyra",
   })),
   completeTrackSplit: vi.fn(async (_job: SplitTrackJob, _clips: TrackClip[]) => true),
-  noteTrackOverTime: vi.fn(async () => false),
+  requeueTrackOverTime: vi.fn(async () => false),
   failTrackSplit: vi.fn(async (_job: SplitTrackJob, _message: string) => undefined),
 }));
 vi.mock("@rainbot/db", async (importOriginal) => ({

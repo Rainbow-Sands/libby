@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 import { and, count, eq, sql } from "drizzle-orm";
 import { db, type DatabaseTransaction } from "./client.ts";
 import { STORAGE_WAIT_REASON } from "./domain.ts";
-import { JOB_QUEUES, enqueueJob, enqueueJobs, startJobQueue, type SplitTrackJob } from "./jobs.ts";
+import {
+  JOB_QUEUES,
+  endJobAttempt,
+  enqueueJob,
+  enqueueJobs,
+  startJobQueue,
+  type SplitTrackJob,
+} from "./jobs.ts";
 import { waitingTrackSplitJobId } from "./processing-state.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
@@ -247,24 +254,44 @@ export async function waitTrackSplit(
   });
 }
 
-// Notes that ffmpeg ran into its time limit on a track, and says whether it had
-// before in the same run. The job's own count of attempts can't tell, since a
-// crash or a worker that went away spends them too.
-export async function noteTrackOverTime(job: SplitTrackJob): Promise<boolean> {
-  const first = await db
-    .update(sessionSegments)
-    .set({ error: TRACK_OVER_TIME, updatedAt: new Date() })
-    .where(
-      and(
-        eq(sessionSegments.sessionId, job.sessionId),
-        eq(sessionSegments.segmentId, job.segmentId),
-        eq(sessionSegments.transcriptionRunId, job.runId),
-        eq(sessionSegments.audioStatus, "recording"),
-        sql`${sessionSegments.error} is distinct from ${TRACK_OVER_TIME}`,
-      ),
-    )
-    .returning({ segmentId: sessionSegments.segmentId });
-  return first.length === 0;
+// Notes that ffmpeg ran into its time limit on a track, and queues the track
+// again behind those waiting now: a job that retries keeps its place, and other
+// people's tracks would wait hours for the second run too. False when it had run
+// into the limit before in the same run, or no longer waits. The job's own count
+// of attempts can't tell, since a crash or a worker that went away spends them too.
+// The attempt ends along with it, so the track always has exactly one job.
+export async function requeueTrackOverTime(
+  job: SplitTrackJob,
+  attempt: { id: string; retryCount: number },
+): Promise<boolean> {
+  await startJobQueue();
+  return db.transaction(async (tx) => {
+    await lockRun(tx, job.runId);
+    const { sessionId, runId, segmentId } = job;
+    const first = await tx
+      .update(sessionSegments)
+      .set({ error: TRACK_OVER_TIME, updatedAt: new Date() })
+      .where(
+        and(
+          eq(sessionSegments.sessionId, sessionId),
+          eq(sessionSegments.segmentId, segmentId),
+          eq(sessionSegments.transcriptionRunId, runId),
+          eq(sessionSegments.audioStatus, "recording"),
+          sql`${sessionSegments.error} is distinct from ${TRACK_OVER_TIME}`,
+        ),
+      )
+      .returning({ segmentId: sessionSegments.segmentId });
+    if (first.length === 0) return false;
+    if (await endJobAttempt(tx, JOB_QUEUES.splitTrack, attempt)) {
+      await enqueueJob(
+        tx,
+        JOB_QUEUES.splitTrack,
+        { sessionId, runId, segmentId },
+        waitingTrackSplitJobId(attempt.id),
+      );
+    }
+    return true;
+  });
 }
 
 // A track Libby couldn't split is a gap, like a clip whose audio was lost; the
