@@ -294,6 +294,9 @@ describe("a disk with the recordings that goes away", () => {
     await sleep(5);
     setActiveSession("guild-1", null);
     busyClips.clear();
+    // Else its next try to register the clip would save it, maybe halfway
+    // through the pass below.
+    vi.clearAllTimers();
     await unmount();
     if (left.folder) await mkdir(path.join(sessionDir, "clips"), { recursive: true });
     if (left.id === null) database.recordingsDisk = null;

@@ -12,11 +12,13 @@ export const OLD_PLACE_LIMIT_MS = 60_000;
 // minute in all: a gateway that keeps starting sessions must not hide a removal
 // for ever.
 export class OldVoicePlace {
+  // Not by the clock: set back, it would hide a removal for longer.
   #newSessionAt: number | null = null;
 
-  // A new gateway session began, with the bot's place from an earlier one.
-  outlivedSession(at = Date.now()): void {
-    this.#newSessionAt ??= at;
+  // A new gateway session began this long ago, with the bot's place from an
+  // earlier one.
+  outlivedSession(agoMs = 0): void {
+    this.#newSessionAt ??= performance.now() - agoMs;
   }
 
   // The bot has joined anew since. A voice state with the same session id, from
@@ -26,6 +28,8 @@ export class OldVoicePlace {
   }
 
   mayBeDropped(): boolean {
-    return this.#newSessionAt !== null && Date.now() - this.#newSessionAt < OLD_PLACE_LIMIT_MS;
+    return (
+      this.#newSessionAt !== null && performance.now() - this.#newSessionAt < OLD_PLACE_LIMIT_MS
+    );
   }
 }

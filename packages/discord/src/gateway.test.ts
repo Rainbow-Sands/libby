@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { getVoiceConnection, VoiceConnectionStatus } from "@discordjs/voice";
 import type { SegmentRef } from "@rainbot/worker";
-import type { Client, VoiceBasedChannel } from "discord.js";
+import { Events, type Client, type VoiceBasedChannel } from "discord.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ALICE,
@@ -153,6 +153,15 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+// Moves the clock and the time gone by as a test asks, on top of what passes.
+function skewTime() {
+  const skew = { clock: 0, passed: 0 };
+  const [date, monotonic] = [Date.now, performance.now.bind(performance)];
+  vi.spyOn(Date, "now").mockImplementation(() => date() + skew.passed + skew.clock);
+  vi.spyOn(performance, "now").mockImplementation(() => monotonic() + skew.passed);
+  return skew;
+}
+
 // The gateway drops and comes back with a new session, `meanwhile` unseen.
 async function newSession(meanwhile: () => void) {
   gateway.drop(false);
@@ -245,6 +254,36 @@ describe("a gateway drop that starts a new session", () => {
       gateway.voice.set(MALLORY, { channelId: VOICE, sessionId: "m" });
     });
     await ended();
+  });
+
+  describe("with only someone else there after voice dropped, and the clock set", () => {
+    const strangerOnly = () => {
+      gateway.voice.delete(ALICE);
+      gateway.voice.set(MALLORY, { channelId: VOICE, sessionId: "m" });
+    };
+
+    it("back between the loss of the gateway and the return of voice, ends the session", async () => {
+      const skew = skewTime();
+      const lost = new Promise((resolve) => client.once(Events.ShardReconnecting, resolve));
+      gateway.down = true;
+      gateway.drop(false);
+      await lost;
+      skew.clock = -5 * 60_000;
+      voiceDown();
+      voiceUp();
+      strangerOnly();
+      gateway.down = false;
+      await ended();
+    });
+
+    it("forward after voice came back, before the gateway's loss is noticed, ends the session", async () => {
+      const skew = skewTime();
+      voiceDown();
+      voiceUp();
+      skew.clock = 5 * 60_000;
+      await newSession(strangerOnly);
+      await ended();
+    });
   });
 
   describe("with a stranger there, and Libby still listed in voice", () => {
@@ -435,16 +474,14 @@ describe("a gateway drop that starts a new session", () => {
   it("gives the old session one minute in all, however many new ones begin", async () => {
     const old = gateway.sessionId;
     gateway.answerJoins = false;
-    const now = Date.now;
-    let ahead = 0;
-    vi.spyOn(Date, "now").mockImplementation(() => now() + ahead);
+    const skew = skewTime();
     await newSession(() => {});
     await until(() => expect(gateway.joins).toEqual([VOICE]));
-    ahead = 40_000;
+    skew.passed = 40_000;
     gateway.drop(false);
     await until(() => expect(gateway.identified).toBe(3));
     await until(() => expect(gateway.joins).toEqual([VOICE, VOICE]));
-    ahead = 60_000;
+    skew.passed = 60_000;
     gateway.move(BOT, null, old);
     await ended();
   });
@@ -464,8 +501,7 @@ describe("a gateway drop that starts a new session", () => {
     gateway.answerJoins = false;
     await newSession(() => {});
     await until(() => expect(gateway.joins).toEqual([VOICE]));
-    const now = Date.now;
-    vi.spyOn(Date, "now").mockImplementation(() => now() + 60_000);
+    skewTime().passed = 60_000;
     gateway.move(BOT, null, old);
     await ended();
     // Left, and not back.

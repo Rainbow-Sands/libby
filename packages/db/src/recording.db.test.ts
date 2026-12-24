@@ -768,8 +768,7 @@ describe("recovery after a crash", () => {
 
   it("knows a session's people: everyone heard, and the campaign's members", async () => {
     const recording = await startRecording();
-    const later = new Date(Date.parse(clipRef("late", 7).timestamp) + 1);
-    expect(await getSessionPeople(recording.sessionId, later)).toEqual({
+    expect(await getSessionPeople(recording.sessionId)).toEqual({
       userIds: [],
       lastClipAt: null,
       recordingsDisk: null,
@@ -791,13 +790,17 @@ describe("recovery after a crash", () => {
     await registerRecordingSegment(sessionId, runId, clipRef("early", 2));
     await registerRecordingSegment(sessionId, runId, clipRef("again", 3));
 
-    const people = await getSessionPeople(sessionId, later);
+    const people = await getSessionPeople(sessionId);
     expect(people.userIds.toSorted()).toEqual(["guest", "quiet-player", "user-1"]);
     expect(people.lastClipAt).toEqual(new Date(clipRef("late", 7).timestamp));
     expect(people.recordingsDisk).toBe(disk);
 
-    // Someone first heard from then on isn't one of them yet.
-    const earlier = await getSessionPeople(sessionId, new Date(clipRef("late", 7).timestamp));
+    // Someone heard only in the bot's own clips isn't one of them yet, also when
+    // the clip began while the database was asked.
+    const own = new Set<string>();
+    const asked = getSessionPeople(sessionId, own);
+    own.add("late");
+    const earlier = await asked;
     expect(earlier.userIds.toSorted()).toEqual(["quiet-player", "user-1"]);
   });
 

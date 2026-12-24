@@ -62,7 +62,7 @@ export function beginRecovery(
   for (const guild of guilds) {
     const shownIn = voiceChannelOf(client, guild);
     const place = pending.get(guild.id)?.place ?? new OldVoicePlace();
-    if (shownIn) place.outlivedSession(since);
+    if (shownIn) place.outlivedSession(Math.max(0, Date.now() - since));
     const known = pending.get(guild.id);
     if (known) {
       known.shownIn = shownIn;
@@ -176,7 +176,7 @@ export async function keepTrying(
   try {
     let counted = 0;
     for (let tried = 0; counted < delaysMs.length; tried++) {
-      const due = Date.now() + delaysMs[Math.min(tried, delaysMs.length - 1)]!;
+      const due = performance.now() + delaysMs[Math.min(tried, delaysMs.length - 1)]!;
       let result: boolean | "not-counted" = false;
       for (let early = true; early; ) {
         early = await wokenBefore(task, due);
@@ -197,7 +197,7 @@ export async function keepTrying(
 
 async function wokenBefore(task: PendingTask, due: number): Promise<boolean> {
   const woken = await new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => resolve(false), Math.max(0, due - Date.now()));
+    const timer = setTimeout(() => resolve(false), Math.max(0, due - performance.now()));
     task.wake = () => {
       clearTimeout(timer);
       resolve(true);

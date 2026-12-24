@@ -279,10 +279,10 @@ function startActivation(
 
   // A stream times the silence that ends a clip only from its first packet, so
   // until then the clip does, from the last packet of the stream before.
-  let lastPacketAt = Date.now();
+  let lastPacketAt = performance.now();
   let noPacketTimer: ReturnType<typeof setTimeout> | undefined;
   const onPacket = () => {
-    lastPacketAt = Date.now();
+    lastPacketAt = performance.now();
     clearTimeout(noPacketTimer);
   };
   let audioStream!: AudioReceiveStream;
@@ -296,7 +296,7 @@ function startActivation(
         onOutcome("unreadable");
         void finish();
       },
-      Math.max(0, lastPacketAt + CLIP_END_SILENCE_MS - Date.now()),
+      Math.max(0, lastPacketAt + CLIP_END_SILENCE_MS - performance.now()),
     );
     stream.on("error", onError);
     stream.on("end", onEnd);
@@ -903,7 +903,7 @@ export function attachRecordingSession(
     // A clip Postgres didn't register waits on disk with its sidecar.
     // saveUnsavedClips tries again when the session ends, and drops it only if
     // the session was deleted, or stopped before the clip began.
-    const startedAtMs = Date.now();
+    const startedAtMs = performance.now();
     const activation = startActivation(
       sessionDir,
       ref,
@@ -952,7 +952,7 @@ export function attachRecordingSession(
       (outcome) => {
         if (outcome === "encoded") return restarts.succeeded(userId);
         heardAll = false;
-        if (outcome === "encoder failed") restarts.failed(userId, Date.now() - startedAtMs);
+        if (outcome === "encoder failed") restarts.failed(userId, performance.now() - startedAtMs);
       },
     );
     listening.set(userId, activation);
@@ -1048,7 +1048,7 @@ export function attachRecordingSession(
   const askWhoWasThere = async () => {
     let away = false;
     try {
-      const earlier = await listEarlierPeople(sessionId, sessionDir, attachedAt);
+      const earlier = await listEarlierPeople(sessionId, sessionDir, startedHere);
       company.meet(earlier.people);
       lastClipAt = Math.max(lastClipAt, earlier.lastClipAt);
       everyoneKnown = earlier.complete;

@@ -10,7 +10,8 @@ export const HEALTHY_CLIP_MS = 3_000;
 interface Speaker {
   // Encoder failures in a row.
   failures: number;
-  // No clip starts before this time.
+  // No clip starts before this time, from performance.now(): with the clock set
+  // back, they would go unrecorded until it caught up.
   retryAt: number;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -30,7 +31,7 @@ export class ClipRestarts {
     const speaker = this.speakers.get(userId);
     const failures = clipMs >= HEALTHY_CLIP_MS ? 1 : (speaker?.failures ?? 0) + 1;
     const delay = RESTART_DELAYS_MS[Math.min(failures, RESTART_DELAYS_MS.length) - 1]!;
-    this.speakers.set(userId, { ...speaker, failures, retryAt: Date.now() + delay });
+    this.speakers.set(userId, { ...speaker, failures, retryAt: performance.now() + delay });
   }
 
   succeeded(userId: string): void {
@@ -44,7 +45,7 @@ export class ClipRestarts {
   mustWait(userId: string): boolean {
     const speaker = this.speakers.get(userId);
     if (!speaker) return false;
-    const wait = speaker.retryAt - Date.now();
+    const wait = speaker.retryAt - performance.now();
     if (wait <= 0) return false;
     if (!this.stopped) {
       clearTimeout(speaker.timer);

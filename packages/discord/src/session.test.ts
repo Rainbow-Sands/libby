@@ -33,7 +33,7 @@ const db = vi.hoisted(() => ({
   getCampaignMeta: vi.fn(async () => null),
   getCampaignRoleHolders: vi.fn(async () => ({ memberIds: [], adminIds: [] })),
   getProcessingRun: vi.fn(),
-  getSessionPeople: vi.fn(async (_id: string, _before: Date) => ({
+  getSessionPeople: vi.fn(async (_id: string, _own?: ReadonlySet<string>) => ({
     userIds: ["alice"],
     lastClipAt: null,
   })),
@@ -1100,6 +1100,24 @@ describe("a speaker whose packets can't all be read", () => {
     expect(vi.mocked(console.error).mock.calls.length).toBeLessThanOrEqual(3);
   });
 
+  it.each([
+    ["back", -3_600_000],
+    ["forward", 3_600_000],
+  ])("keeps its clip open for 2 s, no more, with the clock set %s", async (_way, ms) => {
+    const { receiver } = attach();
+    receiver.speak("alice", packet("words"));
+    await settle();
+    vi.setSystemTime(Date.now() + ms);
+    receiver.fail("alice");
+    await settle();
+    receiver.pause("alice");
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(worker.completeAudioSegment).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    await settle();
+    expect(worker.completeAudioSegment).toHaveBeenCalledOnce();
+  });
+
   it("is not recorded again once the session ends", async () => {
     const { receiver, session } = attach();
     receiver.speak("alice", packet("words"));
@@ -2012,23 +2030,42 @@ describe("clips of strangers, recorded while nobody saw them come", () => {
       clipFiles.listSidecarSpeakers
         .mockResolvedValueOnce({ ...answer, complete: false })
         .mockResolvedValue({ ...answer, complete: true });
-      const attachedAt = new Date();
       const { watch, supervisor } = await gap(["mallory"], {
         people: ["alice"],
         peopleComplete: false,
       });
+      const own = refs()[0]!.segmentId;
       // Asked again while she records, but not about her own clips.
       await vi.advanceTimersByTimeAsync(60_000);
       expect(clipFiles.listSidecarSpeakers).toHaveBeenCalledTimes(2);
-      expect(clipFiles.listSidecarSpeakers).toHaveBeenLastCalledWith(sessionDir, attachedAt);
-      expect(db.getSessionPeople).toHaveBeenLastCalledWith(SESSION, attachedAt);
+      expect(clipFiles.listSidecarSpeakers).toHaveBeenLastCalledWith(sessionDir, new Set([own]));
+      expect(db.getSessionPeople).toHaveBeenLastCalledWith(SESSION, new Set([own]));
       supervisor.mayRecord.mockReturnValue(false);
       watch.options.onEmpty();
       await settle();
-      expect(new Set(removedClips())).toEqual(new Set([refs()[0]!.segmentId]));
+      expect(new Set(removedClips())).toEqual(new Set([own]));
 
       await vi.advanceTimersByTimeAsync(120_000);
       expect(clipFiles.listSidecarSpeakers).toHaveBeenCalledTimes(2);
+    });
+
+    it("go though they began while it was asked who spoke before a restart", async () => {
+      const answer = { userIds: new Set<string>(), lastClipAt: null };
+      clipFiles.listSidecarSpeakers
+        .mockResolvedValueOnce({ ...answer, complete: false })
+        .mockResolvedValue({ ...answer, complete: true });
+      const { receiver } = await gap(["mallory"], { people: ["alice"], peopleComplete: false });
+      const asked = deferred<{ userIds: string[]; lastClipAt: null }>();
+      db.getSessionPeople.mockReturnValueOnce(asked.promise as never);
+      await vi.advanceTimersByTimeAsync(60_000);
+      receiver.speak("trent", packet("who?"));
+      await settle();
+      const [, own] = db.getSessionPeople.mock.lastCall!;
+      // The database's answer is compared with these when it is there.
+      expect(own).toEqual(new Set(refs().map(({ segmentId }) => segmentId)));
+      expect(refs()).toHaveLength(2);
+      asked.resolve({ userIds: [], lastClipAt: null });
+      await settle();
     });
 
     it("stay if someone from the session came back in time", async () => {
@@ -2978,6 +3015,17 @@ describe("the recording heartbeat", () => {
     connection.state = { status: VoiceConnectionStatus.Signalling };
     await vi.advanceTimersByTimeAsync(30 * MINUTE);
     expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(91);
+  });
+
+  it("beats for no less than that hour with the clock set forward", async () => {
+    const { connection } = attach();
+    await settle();
+    connection.state = { status: VoiceConnectionStatus.Signalling };
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    db.recordRecordingHeartbeat.mockClear();
+    vi.setSystemTime(Date.now() + 24 * 60 * MINUTE);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    expect(db.recordRecordingHeartbeat).toHaveBeenCalledTimes(30);
   });
 
   it("says at once when nothing is recorded, and when it is again, also during a beat", async () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNotNull, lt, ne, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, notInArray, sql } from "drizzle-orm";
 import { utcClockTimestamp } from "./clock.ts";
 import { db, TimeLimitedDb } from "./client.ts";
 import {
@@ -805,23 +805,22 @@ export interface SessionPeople {
 
 // Who belongs to a recording, for a bot that lost its memory in a restart:
 // everyone it heard, and the campaign's DM and players, who may have been there
-// without a word. Only clips that began before then count.
-export async function getSessionPeople(sessionId: string, before: Date): Promise<SessionPeople> {
-  const [speakers, members, [session]] = await Promise.all([
+// without a word. The bot's own clips since then (`own`) don't count, nor do those
+// it begins while this waits for the database: `own` is read once it has answered.
+export async function getSessionPeople(
+  sessionId: string,
+  own: ReadonlySet<string> = new Set(),
+): Promise<SessionPeople> {
+  const [clips, members, [session]] = await Promise.all([
     db
       .select({
+        segmentId: sessionSegments.segmentId,
         userId: sessionSegments.userId,
         // ISO strings in UTC, so the greatest is the latest.
-        lastClipAt: sql<string>`max(greatest(${sessionSegments.recordedAt}, ${sessionSegments.endedAt}))`,
+        lastAt: sql<string>`greatest(${sessionSegments.recordedAt}, ${sessionSegments.endedAt})`,
       })
       .from(sessionSegments)
-      .where(
-        and(
-          eq(sessionSegments.sessionId, sessionId),
-          lt(sessionSegments.recordedAt, before.toISOString()),
-        ),
-      )
-      .groupBy(sessionSegments.userId),
+      .where(eq(sessionSegments.sessionId, sessionId)),
     db
       .select({ userId: campaignMembers.userId })
       .from(campaignMembers)
@@ -832,10 +831,11 @@ export async function getSessionPeople(sessionId: string, before: Date): Promise
       .from(sessions)
       .where(eq(sessions.id, sessionId)),
   ]);
-  const last = speakers.map((speaker) => Date.parse(speaker.lastClipAt));
+  const earlier = clips.filter(({ segmentId }) => !own.has(segmentId));
+  const lastClipAt = earlier.reduce((last, clip) => Math.max(last, Date.parse(clip.lastAt)), 0);
   return {
-    userIds: [...new Set([...speakers, ...members].map(({ userId }) => userId))],
-    lastClipAt: last.length > 0 ? new Date(Math.max(...last)) : null,
+    userIds: [...new Set([...earlier, ...members].map(({ userId }) => userId))],
+    lastClipAt: lastClipAt ? new Date(lastClipAt) : null,
     recordingsDisk: session?.recordingsDisk ?? null,
   };
 }

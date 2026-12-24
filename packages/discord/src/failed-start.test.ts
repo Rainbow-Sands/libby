@@ -243,11 +243,21 @@ describe("a /start whose answer from the database is lost", () => {
     expect(getUnfinishedShutdowns()).toEqual([]);
   });
 
-  it("is forgotten when it never turns up, but not while the database is down", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+  it("isn't forgotten early with the clock set forward", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
     goDownWhileSaving();
     await expect(runStart()).rejects.toThrow("connection closed");
+    database.down = false;
     vi.setSystemTime(Date.now() + LATE_COMMIT_MS);
+    await pass();
+    expect(getUnfinishedShutdowns()).toHaveLength(1);
+  });
+
+  it("is forgotten when it never turns up, but not while the database is down", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
+    goDownWhileSaving();
+    await expect(runStart()).rejects.toThrow("connection closed");
+    vi.advanceTimersByTime(LATE_COMMIT_MS);
     await pass();
     expect(getUnfinishedShutdowns()).toHaveLength(1);
     database.down = false;

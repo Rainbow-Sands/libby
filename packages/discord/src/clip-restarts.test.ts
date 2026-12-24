@@ -23,6 +23,18 @@ describe("ClipRestarts", () => {
     }
   });
 
+  it("makes nobody wait longer with the clock set back", () => {
+    const resume = vi.fn();
+    const restarts = new ClipRestarts(resume);
+    restarts.failed("alice", 100);
+    restarts.failed("alice", 100);
+    vi.setSystemTime(Date.now() - 3_600_000);
+    expect(restarts.mustWait("alice")).toBe(true);
+    vi.advanceTimersByTime(RESTART_DELAYS_MS.at(-1)!);
+    expect(resume).toHaveBeenCalledExactlyOnceWith("alice");
+    expect(restarts.mustWait("alice")).toBe(false);
+  });
+
   it("starts over after a clip that worked, or one that recorded a while first", () => {
     const restarts = new ClipRestarts(vi.fn());
     restarts.failed("alice", 100);
