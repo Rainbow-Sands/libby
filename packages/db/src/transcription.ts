@@ -605,6 +605,8 @@ async function gotNothingNew(
   if (own.length === 0 || clips.some(hasNewText)) return false;
   const heardNothing = own.some((clip) => clip.error === HEARD_NOTHING_MESSAGE && !clip.hasText);
   if (own.some((clip) => clip.hasText)) return true;
+  // Words that an earlier run got and then failed to publish are worth writing.
+  if (await hasUnpublishedText(sessionId, tx)) return false;
   if (!heardNothing && own.every((clip) => clip.error !== null)) return true;
   if (clips.some((clip) => clip.hasText)) return false;
   const [session] = await tx

@@ -98,7 +98,8 @@ Drizzle ORM schema, Postgres client, and all shared queries. See the root
   words, the admin note leaves its kept text out (`runHeardWords`); a run that
   takes the clip over then writes `HEARD_NOTHING_BEFORE_MESSAGE`.
   When they gave a finished session nothing new (`gotNothingNew`), the run fails
-  and its results stay; a session that never finished goes on with the text it
+  and its results stay, unless a clip it didn't transcribe has text that was never
+  published (`hasUnpublishedText`); a session that never finished goes on with the text it
   has. So a session of nothing but invented text can't be cleared by
   transcribing it again. **Never
   set `transcript` to null to start work on a clip**: its audio may be gone.

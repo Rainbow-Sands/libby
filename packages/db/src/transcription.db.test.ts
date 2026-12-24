@@ -735,6 +735,34 @@ describe("the text a clip has while it is transcribed again", () => {
     expect((await getTranscriptSegments(rebuilt)).map(({ text }) => text)).toEqual(OLD);
   });
 
+  it("still gets published though another clip is still gone", async () => {
+    const recording = await startRecording();
+    const { sessionId, runId } = recording;
+    for (const [minute, id] of CLIPS.entries()) await recordClip(recording, id, minute);
+    await closeSession(recording);
+    await failClip(sessionId, "clip-1", "NoSuchKey");
+    await failClip(sessionId, "clip-2", "NoSuchKey");
+    await complete(sessionId, "clip-3", OLD[2]!);
+    await storeAggregatedTranscript(runId, artifactWrite("transcript"));
+    await finish(sessionId, runId);
+    const back = await startFailedTranscriptionRetry(sessionId);
+    await complete(sessionId, "clip-1", OLD[0]!);
+    await failClip(sessionId, "clip-2", "NoSuchKey");
+    await failProcessingRun(back, "The model said no");
+    const broken = await again(sessionId);
+    await failClip(sessionId, "clip-1", "HTTP 500");
+    await failClip(sessionId, "clip-2", "NoSuchKey");
+    await failClip(sessionId, "clip-3", "HTTP 500");
+    expect((await run(broken)).status).toBe("failed");
+
+    expect(await hasUnpublishedText(sessionId)).toBe(true);
+    const retry = await startFailedTranscriptionRetry(sessionId);
+    await failClip(sessionId, "clip-2", "NoSuchKey");
+    expect((await run(retry)).status).toBe("aggregating");
+    const said = (await getTranscriptSegments(retry)).map(({ text }) => text);
+    expect(said).toEqual([OLD[0], OLD[2]]);
+  });
+
   // Rows like these are left from before clips kept their text.
   it("isn't lost from the transcript when only the published one still has it", async () => {
     const { sessionId } = await published();

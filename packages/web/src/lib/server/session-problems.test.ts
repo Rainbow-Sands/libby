@@ -431,7 +431,9 @@ describe("failed sessions", () => {
           ...partial,
           unsplitTracks: 1,
           ...overrides,
-          clipFailures: { goneTracks: [{ username: "Morgan", hasMore: false }] },
+          clipFailures: {
+            goneTracks: [{ username: "Morgan", player: "track-01", hasMore: false }],
+          },
         }),
         now,
       ).retry?.confirm;
