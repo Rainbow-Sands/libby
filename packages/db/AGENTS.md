@@ -752,6 +752,9 @@ and run lock order", pins each pairing that once did):
   the active run waits for billing: then it first takes the run, the session
   and its clips `NOWAIT` (`lockWaitingSession`), so it never waits for a
   transaction that waits for it, and refuses as busy instead.
+  `removeEmptyRecording` (a session in which nobody was recorded, taken away by
+  the bot) takes the session and its run `NOWAIT` in the same way, and is
+  refused when anyone holds them. It leaves no `deleted_sessions` row.
 - **A clip and its run:** the run first (`lockRun`), also when the run is only
   touched after the clip: `completeSegmentTranscription`,
   `failSegmentTranscription`, `waitSegmentTranscription` and

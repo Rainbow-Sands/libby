@@ -12,7 +12,7 @@ const database = vi.hoisted(() => ({
   loseAnswer: false,
   rows: new Map<string, { sessionId: string; guildId: string; status: string }>(),
   settled: [] as string[],
-  settling: Promise.resolve(),
+  removing: Promise.resolve(),
 }));
 const RecordingAlreadyOpenError = vi.hoisted(() => class extends Error {});
 const RecordingIdUsedError = vi.hoisted(() => class extends Error {});
@@ -44,9 +44,13 @@ vi.mock("@rainbot/db", () => ({
     database.rows.get(runId)!.status = "failed";
   },
   settleNoSpeechNotice: async (sessionId: string) => {
-    await database.settling;
     reach();
     database.settled.push(sessionId);
+  },
+  removeEmptyRecording: async (_: string, runId: string) => {
+    await database.removing;
+    reach();
+    return database.rows.delete(runId);
   },
   getRecoverableSessionsForGuild: async (guildId: string) => {
     reach();
@@ -196,6 +200,9 @@ const live = (sessionId: string, end = vi.fn(async () => "recap" as const)) => {
     settled: Promise.resolve(null),
     lastedMs: () => 0,
     stopTold: () => false,
+    inVoice: true,
+    joined: Promise.resolve(null),
+    post: async () => {},
     suspend: async () => {},
     postTo: () => {},
   });
@@ -220,6 +227,7 @@ beforeEach(async () => {
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   database.down = false;
   database.loseAnswer = false;
+  database.removing = Promise.resolve();
   database.rows.clear();
   database.settled.length = 0;
   root = await mkdtemp(path.join(tmpdir(), "failed-start-test-"));
@@ -260,7 +268,8 @@ describe("a /start whose answer from the database is lost", () => {
       noted.push(isNoted(args[4] as string, args[5] as string));
     });
     await runStart();
-    expect(noted).toEqual([true, false]);
+    // The session removes the note once she is in voice (session.test.ts).
+    expect(noted).toEqual([true, true]);
   });
 
   it("never records when the insert is answered after the 2 minutes", async () => {
@@ -281,7 +290,7 @@ describe("a /start whose answer from the database is lost", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
     await pass();
-    expect(statuses()).toEqual(["transcribing"]);
+    expect(statuses()).toEqual([]);
   });
 
   it("lets the next /start record meanwhile, and then says that one has", async () => {
@@ -307,7 +316,7 @@ describe("a /start whose answer from the database is lost", () => {
     expect(statuses()).toEqual(["recording"]);
   });
 
-  it("goes on when another /start took over its session, which then records", async () => {
+  it("records under new ids when another /start took over its session, but not beside it", async () => {
     vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
     session.attachRecordingSession.mockImplementation((...args: unknown[]) => {
       live(args[4] as string);
@@ -320,15 +329,36 @@ describe("a /start whose answer from the database is lost", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(statuses()).toEqual(["closing", "recording"]);
     database.loseAnswer = false;
-    // The first one is back before the second.
-    await vi.advanceTimersByTimeAsync(500);
-    expect(session.attachRecordingSession).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(5_000);
-    await second;
-    expect(JSON.stringify((await first).editReply.mock.calls)).toContain(ALREADY);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const answers = (await Promise.all([first, second])).map(({ editReply }) =>
+      JSON.stringify(editReply.mock.calls).includes(ALREADY),
+    );
+    // Whichever is back first records.
+    expect(answers.toSorted()).toEqual([false, true]);
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
     await pass();
-    expect(statuses()).toEqual(["transcribing", "recording"]);
+    expect(statuses().filter((status) => status === "recording")).toHaveLength(1);
+    expect(statuses().filter((status) => !/recording|transcribing/.test(status))).toEqual([]);
+    expect(getUnfinishedShutdowns()).toEqual([]);
+  });
+
+  it("records when the one that took over its session ended without recording", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    database.loseAnswer = true;
+    const running = runStart();
+    await vi.advanceTimersByTimeAsync(0);
+    // As the other one leaves it.
+    const [taken] = database.rows.values();
+    taken.status = "closing";
+    database.loseAnswer = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    await running;
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    expect(session.attachRecordingSession.mock.calls[0]![4]).not.toBe(taken.sessionId);
+    await pass();
+    // The old one is empty, so nothing is left of it.
+    expect(statuses()).toEqual(["recording"]);
+    expect(getUnfinishedShutdowns()).toEqual([]);
   });
 
   it("leaves nothing recording when the /start is stopped meanwhile", async () => {
@@ -340,9 +370,7 @@ describe("a /start whose answer from the database is lost", () => {
     await running;
     await pass();
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
-    expect(statuses()).toEqual(["transcribing"]);
-    // The channel isn't told that nobody spoke.
-    expect(database.settled).toHaveLength(1);
+    expect(statuses()).toEqual([]);
     expect(getUnfinishedShutdowns()).toEqual([]);
   });
 
@@ -368,7 +396,7 @@ describe("a /start whose answer from the database is lost", () => {
     await runStart();
     expect(session.attachRecordingSession).toHaveBeenCalledOnce();
     await pass();
-    expect(statuses()).toEqual(["transcribing", "recording"]);
+    expect(statuses()).toEqual(["recording"]);
     expect(existsSync(dir)).toBe(false);
   });
 
@@ -382,7 +410,7 @@ describe("a /start whose answer from the database is lost", () => {
 
     database.rows.set(runId, { sessionId: id, guildId: GUILD, status: "recording" });
     await pass();
-    expect(statuses()).toEqual(["transcribing"]);
+    expect(statuses()).toEqual([]);
     expect(getUnfinishedShutdowns()).toEqual([]);
   });
 
@@ -424,7 +452,7 @@ describe("a /start that can't join voice", () => {
     await expect(runStart()).rejects.toThrow("could not join");
     expect(connection.destroy).toHaveBeenCalledOnce();
     await pass();
-    expect(statuses()).toEqual(["transcribing"]);
+    expect(statuses()).toEqual([]);
   });
 
   it("ends a session that got as far as recording, even when that fails", async () => {
@@ -444,7 +472,7 @@ describe("a /start that can't join voice", () => {
       throw new Error("could not start the heartbeat");
     });
     await expect(runStart()).rejects.toThrow("could not start the heartbeat");
-    await vi.waitFor(() => expect(statuses()).toEqual(["transcribing"]));
+    await vi.waitFor(() => expect(statuses()).toEqual([]));
     await vi.waitFor(() => expect(getUnfinishedShutdowns()).toEqual([]));
   });
 });
@@ -452,7 +480,7 @@ describe("a /start that can't join voice", () => {
 describe("a /start that fails after Libby began to record", () => {
   it("stops recording before it waits for the database", async () => {
     let answer!: () => void;
-    database.settling = new Promise((resolve) => (answer = resolve));
+    database.removing = new Promise((resolve) => (answer = resolve));
     session.attachRecordingSession.mockImplementationOnce((...args: unknown[]) => {
       live(args[4] as string).mockImplementation(async () => {
         setActiveSession(GUILD, null);
@@ -463,7 +491,7 @@ describe("a /start that fails after Libby began to record", () => {
     await expect(runStart()).rejects.toThrow("could not start the heartbeat");
     expect(getActiveSession(GUILD)).toBeNull();
     answer();
-    await vi.waitFor(() => expect(database.settled).toHaveLength(1));
+    await vi.waitFor(() => expect(statuses()).toEqual([]));
     await vi.waitFor(() => expect(getUnfinishedShutdowns()).toEqual([]));
   });
 });
@@ -523,7 +551,8 @@ describe("closing a failed start", () => {
   it("marks it failed when it can't be closed though the database answers", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     database.rows.set("run-1", { sessionId: "1", guildId: GUILD, status: "recording" });
-    worker.finishSessionShutdown.mockRejectedValue(new Error("bad row"));
+    database.removing = Promise.reject(new Error("bad row"));
+    database.removing.catch(() => undefined);
     closeFailedStart(failed("1", "run-1"));
     await pass();
     vi.setSystemTime(Date.now() + 60_000);
@@ -545,6 +574,9 @@ describe("closing a failed start", () => {
     await pass();
     expect(existsSync(clip)).toBe(true);
     expect(startFailed(failure.sessionDir, "run-1")).toBe(false);
+    // Its session is processed like any other, only without "nobody spoke".
+    expect(statuses()).toEqual(["transcribing"]);
+    expect(database.settled).toEqual(["1"]);
   });
 
   it("comes after a recording that still has to be saved, for /stop", async () => {

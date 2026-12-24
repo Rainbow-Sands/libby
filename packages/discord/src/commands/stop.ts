@@ -218,21 +218,32 @@ const NEWER_RECORDING_REPLY =
 const UNSAVED_BESIDE_NEWER_REPLY =
   "Libby couldn't save the earlier recording yet, but she'll keep trying. A new recording has started since. If you meant the new one, use `/stop` again.";
 
-// Whether Libby records a session that a /start began, other than this one.
-function recordsNewer(guildId: string, sessionId?: string): boolean {
+// The same while Libby isn't in voice yet for the new one, which a /stop ends too.
+const NEWER_STARTING_REPLY =
+  "There's no earlier recording left to stop, but a new one is starting. If you meant the new one, use `/stop` again.";
+const UNSAVED_BESIDE_STARTING_REPLY =
+  "Libby couldn't save the earlier recording yet, but she'll keep trying. A new recording is starting. If you meant the new one, use `/stop` again.";
+
+// The session that a /start began, other than this one.
+function newerSession(guildId: string, sessionId?: string): RecordingSession | null {
   const live = getActiveSession(guildId);
-  return live !== null && live.sessionId !== sessionId && wasStartedHere(live.sessionId);
+  return live && live.sessionId !== sessionId && wasStartedHere(live.sessionId) ? live : null;
 }
 
-const unlessNewer = (guildId: string, reply: string) =>
-  recordsNewer(guildId) ? NEWER_RECORDING_REPLY : reply;
+function unlessNewer(guildId: string, reply: string): string {
+  const newer = newerSession(guildId);
+  if (!newer) return reply;
+  return newer.inVoice ? NEWER_RECORDING_REPLY : NEWER_STARTING_REPLY;
+}
 
 export const checkingReply = (guildId: string) => unlessNewer(guildId, CHECKING_REPLY);
 
 // For a recording that has ended but couldn't be saved. `endedId` is its session
 // when that was still recording.
 export function unfinishedShutdownReply(guildId: string, endedId?: string): string {
-  return recordsNewer(guildId, endedId) ? UNSAVED_BESIDE_NEWER_REPLY : UNFINISHED_SHUTDOWN_REPLY;
+  const newer = newerSession(guildId, endedId);
+  if (!newer) return UNFINISHED_SHUTDOWN_REPLY;
+  return newer.inVoice ? UNSAVED_BESIDE_NEWER_REPLY : UNSAVED_BESIDE_STARTING_REPLY;
 }
 
 export const stop = {
@@ -364,6 +375,16 @@ export const stop = {
     if (!control.allowed) {
       const reply = resumed ? `${STILL_OPEN_NOTE} ${control.reply}` : control.reply;
       await answerIfPossible(answerable, () => interaction.editReply(reply));
+      return;
+    }
+    if (!session.inVoice) {
+      // Whoever ran /start is told too, by /start itself.
+      session
+        .end()
+        .catch((error: unknown) =>
+          console.error(`[stop] could not close a session that never began:`, error),
+        );
+      await answerIfPossible(answerable, () => interaction.editReply(ENDED_START_REPLY));
       return;
     }
     const duration = formatDuration(session.lastedMs());

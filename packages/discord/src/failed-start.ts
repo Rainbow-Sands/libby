@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmdirSync,
@@ -10,7 +11,12 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { getVoiceConnection } from "@discordjs/voice";
-import { failProcessingRun, getProcessingRun, settleNoSpeechNotice } from "@rainbot/db";
+import {
+  failProcessingRun,
+  getProcessingRun,
+  removeEmptyRecording,
+  settleNoSpeechNotice,
+} from "@rainbot/db";
 import { beginSessionShutdown, finishSessionShutdown } from "@rainbot/worker";
 import {
   addUnfinishedShutdown,
@@ -41,11 +47,21 @@ export interface FailedStart {
 // to record yet, or people were told that /start didn't work. Synchronous, so it
 // is there before they are. It names the run, so it can only ever stand for this
 // one start.
-export function noteFailedStart({ sessionId, runId, sessionDir }: FailedStart): void {
+//
+// "underway" while Libby still tries: after a restart people have to be told that
+// she no longer does.
+export function noteFailedStart(
+  { sessionId, runId, sessionDir }: FailedStart,
+  state: "failed" | "underway" = "failed",
+): void {
   const file = noteFile(sessionDir);
   try {
     mkdirSync(sessionDir, { recursive: true });
-    writeFileSync(`${file}.tmp`, JSON.stringify({ runId }), { flush: true });
+    writeFileSync(
+      `${file}.tmp`,
+      JSON.stringify({ runId, ...(state === "underway" && { underway: true }) }),
+      { flush: true },
+    );
     renameSync(`${file}.tmp`, file);
   } catch (error) {
     // The session is still closed while this process runs.
@@ -56,13 +72,18 @@ export function noteFailedStart({ sessionId, runId, sessionDir }: FailedStart): 
 // Whether /start reported a problem for this session. Throws when the disk
 // fails to say.
 export function startFailed(sessionDir: string, runId: string): boolean {
-  const noted = readNote(sessionDir);
+  const noted = readNote(sessionDir)?.runId;
   // A damaged note still says that this session's /start failed.
   return noted === runId || noted === "damaged";
 }
 
+// Whether a restart cut that /start short, so that nobody knows yet.
+export function startWasUnderway(sessionDir: string): boolean {
+  return readNote(sessionDir)?.underway ?? false;
+}
+
 // The run whose start failed, null without a note.
-function readNote(sessionDir: string): string | "damaged" | null {
+function readNote(sessionDir: string): { runId: string | "damaged"; underway: boolean } | null {
   let json: string;
   try {
     json = readFileSync(noteFile(sessionDir), "utf8");
@@ -71,9 +92,10 @@ function readNote(sessionDir: string): string | "damaged" | null {
     throw error;
   }
   try {
-    return (JSON.parse(json) as { runId?: string }).runId ?? "damaged";
+    const { runId, underway } = JSON.parse(json) as { runId?: string; underway?: boolean };
+    return { runId: runId ?? "damaged", underway: underway === true };
   } catch {
-    return "damaged";
+    return { runId: "damaged", underway: false };
   }
 }
 
@@ -85,12 +107,22 @@ const waitedFor = new Set<string>();
 // database and the bot restarted before closeFailedStart was sure of that.
 export async function forgetUnsavedStart(sessionDir: string): Promise<void> {
   if (waitedFor.has(sessionDir)) return;
-  const runId = readNote(sessionDir);
-  if (runId === null || runId === "damaged") return;
+  const runId = readNote(sessionDir)?.runId;
+  if (runId === undefined || runId === "damaged") return;
   // This process wrote it, and takes it away itself once it is done with that.
   if (wasStartedHere(path.basename(sessionDir))) return;
   if (Date.now() - statSync(noteFile(sessionDir)).mtimeMs < LATE_COMMIT_MS) return;
   if (!(await getProcessingRun(runId))) forgetFailedStart(sessionDir);
+}
+
+// Once Libby records. The directory stays: her clips go there.
+export function forgetStartUnderway(sessionDir: string): void {
+  try {
+    rmSync(noteFile(sessionDir), { force: true });
+  } catch (error) {
+    // A restart would end this recording instead of resuming it.
+    console.error(`[start] could not delete the note in ${sessionDir}:`, error);
+  }
 }
 
 // Only once the session is closed. Takes the directory along when nothing else
@@ -110,6 +142,31 @@ export function forgetFailedStart(sessionDir: string): void {
     } catch {
       // Not there, or it holds something.
     }
+  }
+}
+
+// Whether the session's directory holds no clip. Also false when the disk can't
+// say.
+export function hasNoClips(sessionDir: string): boolean {
+  try {
+    return readdirSync(path.join(sessionDir, "clips")).length === 0;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
+// The last step of closing a session in which nobody was recorded. It is taken
+// away, so that no empty one is left on the web pages. One that holds something
+// after all is processed like any other. Then the notes can go, this one last
+// (forgetFailedStart).
+export async function closeNeverStarted(
+  { sessionId, runId, sessionDir }: FailedStart,
+  stoppedAt: Date | null = null,
+): Promise<void> {
+  if (!hasNoClips(sessionDir) || !(await removeEmptyRecording(sessionId, runId))) {
+    // "Didn't hear anyone speak" would only confuse.
+    await settleNoSpeechNotice(sessionId);
+    await finishSessionShutdown(sessionId, runId, stoppedAt ?? undefined);
   }
 }
 
@@ -147,9 +204,7 @@ export function closeFailedStart(start: FailedStart): void {
       }
       if (await getProcessingRun(runId)) {
         await beginSessionShutdown(sessionId, runId);
-        // Nobody was recorded, so "didn't hear anyone speak" would only confuse.
-        await settleNoSpeechNotice(sessionId);
-        await finishSessionShutdown(sessionId, runId);
+        await closeNeverStarted(start);
         console.log(`[start] closed session ${sessionId}, which never started`);
       } else if (performance.now() - failedAt < LATE_COMMIT_MS) {
         return { outcome: "nothing-open" };
@@ -186,5 +241,11 @@ export function closeFailedStart(start: FailedStart): void {
 // The database may be back by now. A failed start is in no one's way while it
 // waits (open-recording.ts), so a new /start doesn't wait for it.
 export function retryFailedStarts(guildId: string): void {
-  for (const finish of getUnfinishedShutdowns(guildId)) if (finish.failedStart) void finish();
+  for (const finish of getUnfinishedShutdowns(guildId)) {
+    if (!finish.failedStart) continue;
+    // An unhandled rejection would end the bot, and with it every recording.
+    finish().catch((error: unknown) =>
+      console.error(`[start] could not close a failed start in ${guildId}:`, error),
+    );
+  }
 }

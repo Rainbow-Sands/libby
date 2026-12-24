@@ -85,6 +85,9 @@ function recordHere(sessionId: string) {
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
+    inVoice: true,
+    joined: Promise.resolve(null),
+    post: async () => {},
     suspend: async () => {},
     postTo: () => {},
   });

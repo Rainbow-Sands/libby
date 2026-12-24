@@ -45,7 +45,8 @@ never speaks in voice, so it doesn't ask for Speak.
 
 Recording also ends when the voice channel has been empty for
 `EMPTY_CHANNEL_GRACE_SECONDS` (default 900, 15 minutes), or when someone
-disconnects the bot from it. The time it was empty at the end doesn't count as
+disconnects the bot from it. If everyone leaves before the bot got into the voice
+channel, `/start` ends at once. The time it was empty at the end doesn't count as
 part of the session. `/stop` and the Stop recording button end it at once, also
 while the channel is empty. Until then the bot waits for the session's own people: members
 of the campaign, and anyone who was in the channel while it recorded. It doesn't record

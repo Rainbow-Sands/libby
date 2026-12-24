@@ -18,6 +18,7 @@ import {
   isRecordedElsewhere,
   RecordingAlreadyOpenError,
   RecordingIdUsedError,
+  removeEmptyRecording,
   saveRecordingChannel,
   markSegmentAudioFailed,
   markSegmentDiscarded,
@@ -58,7 +59,7 @@ import {
   listOrphanedObjects,
 } from "./orphaned-objects.ts";
 import { deleteSession } from "./session-deletion.ts";
-import { campaignMembers, users } from "./schema.ts";
+import { campaignMembers, sessionSegments, users } from "./schema.ts";
 
 async function orphans() {
   return (await listOrphanedObjects()).map(({ kind, bucket, objectKey }) => ({
@@ -844,6 +845,16 @@ describe("closing a session", () => {
   });
 });
 
+const clipTimes = () =>
+  db
+    .select({
+      id: sessionSegments.segmentId,
+      at: sessionSegments.recordedAt,
+      end: sessionSegments.endedAt,
+    })
+    .from(sessionSegments)
+    .orderBy(sessionSegments.segmentId);
+
 describe("recovery after a crash", () => {
   it("finds a guild's closed sessions, with the disk they were recorded on", async () => {
     const guildId = "guild-1";
@@ -927,6 +938,17 @@ describe("recovery after a crash", () => {
       }),
     ]);
     expect(await getRecoverableSessionsForGuild("guild-2")).toEqual([]);
+
+    // Saved late, it moves no clip that is stored already.
+    const startedAt = new Date("2026-06-01T19:00:00Z");
+    const unmoved = await clipTimes();
+    expect(unmoved).not.toEqual([]);
+    await recordRecordingHeartbeat(recording.sessionId, recording.runId, { startedAt });
+    await recordRecordingHeartbeat(recording.sessionId, recording.runId);
+    expect(await getRecoverableSessionsForGuild("guild-1")).toEqual([
+      expect.objectContaining({ startedAt, voiceLostAt }),
+    ]);
+    expect(await clipTimes()).toEqual(unmoved);
 
     const clips = await getAudioSegmentsForRecovery(recording.sessionId);
     expect(clips.map((clip) => [clip.segmentId, clip.audioStatus]).toSorted()).toEqual([
@@ -1158,4 +1180,45 @@ describe("whether another process records a session", () => {
     await beginClosingSession(sessionId, runId);
     expect(await isRecordedElsewhere(sessionId, 600)).toBe(false);
   });
+});
+
+describe("taking away a session in which nobody was recorded", () => {
+  it("leaves nothing of it, also not as a deleted session", async () => {
+    const { sessionId, runId } = await startRecording();
+    await beginClosingSession(sessionId, runId);
+    expect(await removeEmptyRecording(sessionId, runId)).toBe(true);
+    expect(await session(sessionId)).toBeUndefined();
+    expect(await run(runId)).toBeUndefined();
+    // The bot deletes the clips of those.
+    expect(await getDeletedSessionIds([sessionId])).toEqual([]);
+    expect(await removeEmptyRecording(sessionId, runId)).toBe(false);
+  });
+
+  it("keeps one that holds a clip, whatever became of it, or that has moved on", async () => {
+    const held = await startRecording();
+    await registerRecordingSegment(held.sessionId, held.runId, clipRef("clip-1"));
+    await markSegmentDiscarded(held.sessionId, held.runId, "clip-1");
+    expect(await removeEmptyRecording(held.sessionId, held.runId)).toBe(false);
+    expect(await session(held.sessionId)).toBeDefined();
+
+    const other = await startRecording();
+    expect(await removeEmptyRecording(other.sessionId, held.runId)).toBe(false);
+    await beginClosingSession(other.sessionId, other.runId);
+    await finishClosingSession(other.sessionId, other.runId);
+    expect(await removeEmptyRecording(other.sessionId, other.runId)).toBe(false);
+    expect(await session(other.sessionId)).toBeDefined();
+  });
+
+  it.each(["sessions", "processing_runs"])(
+    "doesn't wait for someone who holds its row in %s",
+    async (table) => {
+      const { sessionId, runId } = await startRecording();
+      const id = table === "sessions" ? sessionId : runId;
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`select 1 from ${sql.identifier(table)} where id = ${id} for update`);
+        expect(await removeEmptyRecording(sessionId, runId)).toBe(false);
+      });
+      expect(await removeEmptyRecording(sessionId, runId)).toBe(true);
+    },
+  );
 });

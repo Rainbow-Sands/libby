@@ -288,6 +288,7 @@ export {
   saveRecordingChannel,
   recordRecordingHeartbeat,
   markSegmentDiscarded,
+  removeEmptyRecording,
   removeRecordedSegments,
   markSegmentAudioFailed,
   markSegmentReady,

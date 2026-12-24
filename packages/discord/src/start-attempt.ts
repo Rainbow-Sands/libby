@@ -9,8 +9,19 @@ import {
 } from "discord.js";
 
 // Why a /start ended before Libby recorded anyone. "away": the database didn't
-// answer in time. "gone": she is no longer in the server.
-export type StartEnd = "stopped" | "empty" | "removed" | "away" | "gone";
+// answer in time. "gone": she is no longer in the server. The last three only
+// once the session is open, while she is on her way into voice: "unjoinable"
+// when she gave up, "denied" when she isn't allowed in any more, "closed" when
+// the session was closed elsewhere.
+export type StartEnd =
+  | "stopped"
+  | "empty"
+  | "removed"
+  | "away"
+  | "gone"
+  | "unjoinable"
+  | "denied"
+  | "closed";
 
 export class StartEndedError extends Error {
   readonly reason: StartEnd;
@@ -25,6 +36,10 @@ export class StartEndedError extends Error {
 // Another /start or recovery came first. On another try it is known whether that
 // one records.
 export class OvertakenError extends Error {}
+
+// Another /start took over the session of an earlier try of this one, so its ids
+// are used up.
+export class SessionTakenError extends OvertakenError {}
 
 // How long a /start may take in all, from the command on.
 export const START_WAIT_MS = 2 * 60_000;

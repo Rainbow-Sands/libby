@@ -229,5 +229,10 @@ export const fakeDb = {
       memberIds: id === OTHER_CAMPAIGN ? database.otherMembers : database.members,
       adminIds: database.admins,
     }),
-  recordRecordingHeartbeat: (id: string) => answer(statusOf(id) === "recording"),
+  recordRecordingHeartbeat: async (id: string, _run: string, beat?: { startedAt?: Date }) => {
+    const recording = await answer(statusOf(id) === "recording");
+    const { session } = database;
+    if (recording && session?.id === id && beat?.startedAt) session.startedAt = beat.startedAt;
+    return recording;
+  },
 };

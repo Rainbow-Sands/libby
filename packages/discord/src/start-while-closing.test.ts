@@ -31,6 +31,8 @@ const world = vi.hoisted(() => ({
   encoders: [] as FakeClipEncoder[],
   connections: [] as FakeVoiceConnection[],
   notices: [] as string[],
+  // Whether Libby gets into voice at once, or never.
+  joinsAtOnce: true,
 }));
 
 vi.mock("@rainbot/db", async () => {
@@ -81,6 +83,10 @@ vi.mock("@rainbot/db", async () => {
     recordRecordingHeartbeat: async (id: string) => (
       await reach(),
       world.sessions.get(id)?.status === "recording"
+    ),
+    removeEmptyRecording: async (id: string) => (
+      await reach(),
+      clipsOf(id).length === 0 && world.sessions.delete(id)
     ),
     failProcessingRun: async (runId: string) => {
       byRun(runId)!.status = "failed";
@@ -195,13 +201,20 @@ vi.mock("./voice-connection.ts", async (importOriginal) => ({
     world.connections.push(connection);
     return connection;
   },
-  superviseVoiceConnection: () => ({
-    mayRecord: () => true,
-    awaitPeople: () => true,
-    mustCheck: () => false,
-    awaySince: () => null,
-    stop: () => {},
-  }),
+  superviseVoiceConnection: (
+    _connection: unknown,
+    _label: string,
+    on: { onJoined: () => void },
+  ) => {
+    if (world.joinsAtOnce) queueMicrotask(() => on.onJoined());
+    return {
+      mayRecord: () => true,
+      awaitPeople: () => true,
+      mustCheck: () => false,
+      awaySince: () => null,
+      stop: () => {},
+    };
+  },
 }));
 
 const { start } = await import("./commands/start.ts");
@@ -275,6 +288,7 @@ beforeEach(async () => {
   world.down = false;
   world.answerMs = 0;
   world.queueBroken = false;
+  world.joinsAtOnce = true;
   discord = createDiscord();
   world.storage = Promise.resolve();
   for (const list of [world.sessions, world.clips]) list.clear();
@@ -525,9 +539,9 @@ describe("/start while the previous recording is still being closed", () => {
     }
 
     it.each([
-      ["before it is known who may stop it", "early", 1],
-      ["while its session is being opened", "opening", 2],
-    ] as const)("never records after it: %s", async (_what, when, sessions) => {
+      ["before it is known who may stop it", "early"],
+      ["while its session is being opened", "opening"],
+    ] as const)("never records after it: %s", async (_what, when) => {
       const { started, stopped, answered, finish } = await startThenStop(when);
       await answered();
       expect(getActiveSession("guild-1")).toBeNull();
@@ -540,7 +554,8 @@ describe("/start while the previous recording is still being closed", () => {
         "Libby wasn't recording yet, and now she won't start. Nothing was recorded.",
       );
       await finish();
-      expect(world.sessions.size).toBe(sessions);
+      // Nothing is left of the one that never recorded.
+      expect(statuses()).toEqual(["transcribing"]);
       expect(statuses()).not.toContain("recording");
     });
 
@@ -699,5 +714,66 @@ describe("/start while the previous recording is still being closed", () => {
     expect(getActiveSession("guild-1")).toBeNull();
     await runUntilSettled(Promise.all(getUnfinishedShutdowns().map((finish) => finish())));
     expect(statuses()).not.toContain("recording");
+  });
+});
+
+describe("/start while Libby can't get into voice yet", () => {
+  it("records nobody, and leaves no session behind, when she never does", async () => {
+    world.joinsAtOnce = false;
+    const starting = runStart();
+    await settle();
+    const { closed, inVoice } = live();
+    expect(inVoice).toBe(false);
+    expect(statuses()).toEqual(["recording"]);
+    discord.everyoneLeaves();
+    const answer = await runUntilSettled(starting);
+    expect(answer.editReply).toHaveBeenCalledExactlyOnceWith(
+      "Everyone left the voice channel, so Libby didn't start recording. Nothing was recorded.",
+    );
+    expect(answer.followUp).not.toHaveBeenCalled();
+    // The answer doesn't wait for the session to be taken away.
+    await runUntilSettled(closed);
+    expect(getActiveSession("guild-1")).toBeNull();
+    expect(world.sessions.size).toBe(0);
+    expect(await readdir(path.join(root, "guild-1"))).toEqual([]);
+  });
+
+  it("tells another /start given at the same moment that she is still trying", async () => {
+    world.joinsAtOnce = false;
+    const first = runStart();
+    const second = await runUntilSettled(runStart());
+    expect(second.editReply).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        content: expect.stringContaining("Libby is still trying to get into the voice channel"),
+      }),
+    );
+    const { closed } = live();
+    discord.everyoneLeaves();
+    await runUntilSettled(first);
+    await runUntilSettled(closed);
+  });
+
+  it("lets /stop end it, and a new /start record", async () => {
+    world.joinsAtOnce = false;
+    const starting = runStart();
+    await settle();
+    const { closed } = live();
+    const stopping = command();
+    await stop.handler(stopping as never);
+    const answer = await runUntilSettled(starting);
+    expect(answer.editReply).toHaveBeenCalledExactlyOnceWith(
+      "Someone used `/stop`, so Libby didn't start recording. Nothing was recorded.",
+    );
+    expect(voice().destroyCount).toBe(1);
+    await runUntilSettled(closed);
+
+    world.joinsAtOnce = true;
+    await runUntilSettled(runStart());
+    expect(live().inVoice).toBe(true);
+    voice().receiver.speak("alice", audio);
+    await settle();
+    await runUntilSettled(live().end());
+    expect(statuses()).toEqual(["transcribing"]);
+    expect(saved()).toEqual([[expect.any(String), "alice", "ready"]]);
   });
 });

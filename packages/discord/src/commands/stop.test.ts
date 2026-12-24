@@ -29,7 +29,8 @@ vi.mock("@rainbot/db", async (importOriginal) => ({
 }));
 
 const { checkRecordingControl } = await import("./recording-control.ts");
-const { announced, CHECKING_REPLY, stop, unknownRecordingReply } = await import("./stop.ts");
+const { announced, CHECKING_REPLY, ENDED_START_REPLY, stop, unknownRecordingReply } =
+  await import("./stop.ts");
 const {
   beginRecovery,
   endRecovery,
@@ -102,6 +103,7 @@ function activeSession(
     leftVoice,
     closed,
     settled,
+    inVoice: true,
   });
 }
 
@@ -161,6 +163,20 @@ describe("/stop", () => {
       content: "No recording is currently in progress.",
       flags: MessageFlags.Ephemeral,
     });
+    expect(interaction.followUp).not.toHaveBeenCalled();
+  });
+
+  it("ends a /start that isn't in voice yet, without saying that a recording stopped", async () => {
+    const end = vi.fn(async () => "unknown" as const);
+    activeSession(end);
+    recording.getActiveSession.mockReturnValue({
+      ...recording.getActiveSession(),
+      inVoice: false,
+    });
+    const interaction = fakeInteraction();
+    await stop.handler(interaction as unknown as StopInteraction);
+    expect(end).toHaveBeenCalledOnce();
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ENDED_START_REPLY);
     expect(interaction.followUp).not.toHaveBeenCalled();
   });
 
@@ -829,6 +845,31 @@ describe("/stop", () => {
       // Not that nothing is recorded.
       expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(
         "There's no earlier recording left to stop, but a new one has started since. If you meant the new one, use `/stop` again.",
+      );
+    });
+
+    it("says that a new recording is only starting while Libby isn't in voice for it", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const joining = () => {
+        activeSession(vi.fn(async () => "recap" as const));
+        const session = recording.getActiveSession();
+        recording.getActiveSession.mockReturnValue({ ...session, inVoice: false });
+        recording.wasStartedHere.mockReturnValue(true);
+      };
+      const first = await stopDuring(joining);
+      expect(first.editReply).toHaveBeenLastCalledWith(
+        "There's no earlier recording left to stop, but a new one is starting. If you meant the new one, use `/stop` again.",
+      );
+      recording.wasStartedHere.mockReturnValue(false);
+
+      const retry = vi.fn(async () => {
+        joining();
+        throw new Error("no answer");
+      });
+      const second = await stopDuring(() => recording.getUnfinishedShutdown.mockReturnValue(retry));
+      recording.wasStartedHere.mockReturnValue(false);
+      expect(second.editReply).toHaveBeenLastCalledWith(
+        "Libby couldn't save the earlier recording yet, but she'll keep trying. A new recording is starting. If you meant the new one, use `/stop` again.",
       );
     });
 

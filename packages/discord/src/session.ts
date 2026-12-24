@@ -20,13 +20,20 @@ import { randomUUID } from "node:crypto";
 import {
   addUnfinishedShutdown,
   type CarriedOn,
-  getActiveSession,
   setActiveSession,
   removeUnfinishedShutdown,
   type FinishShutdown,
+  type RecordingSession,
   trackEnding,
 } from "./recording.ts";
 import { createSessionEnder, SessionShutdownIncompleteError } from "./session-end.ts";
+import {
+  closeNeverStarted,
+  forgetFailedStart,
+  forgetStartUnderway,
+  noteFailedStart,
+} from "./failed-start.ts";
+import type { StartEnd } from "./start-attempt.ts";
 import { createShutdownFailures } from "./shutdown-failures.ts";
 import { closeRecordingNotice, showRecording } from "./recording-notice.ts";
 import {
@@ -54,6 +61,7 @@ import {
   DENIED_REASON,
   joinRecordingVoiceChannel,
   NEW_GATEWAY_SESSION_LEAD_MS,
+  NO_ANSWER_REASON,
   REMOVED_REASON,
   NOT_RESUMED_REASON,
   STRANGERS_REASON,
@@ -425,6 +433,8 @@ export function attachRecordingSession(
   startedAt = new Date(),
   // Who may stop this recording, as read before it began.
   control: RecordingControlRecord | null = null,
+  // Who ran /start, to be told what no channel takes.
+  startedBy: string | null = null,
 ): void {
   makeClipFolder(sessionDir, resumed !== null);
 
@@ -438,6 +448,12 @@ export function attachRecordingSession(
     sessionId,
     () => gatewaySessionId(client.guilds.cache.get(guildId)),
   );
+
+  // Why it ended before Libby was in voice, if it does.
+  let whyNeverJoined: StartEnd = "stopped";
+  let markJoined!: (never: StartEnd | null) => void;
+  const joined = new Promise<StartEnd | null>((resolve) => (markJoined = resolve));
+  if (resumed) markJoined(null);
 
   // Before a restart, clips may have been lost that nobody knows of.
   let heardAll = !resumed;
@@ -531,13 +547,19 @@ export function attachRecordingSession(
   };
   // Fixed once it is stopping.
   let stopped: ReturnType<typeof wentOnUntil> | null = null;
-  const lastedMs = () => Math.max(0, (stopped ?? wentOnUntil()).until - startedAt.getTime());
+  const lastedMs = () =>
+    Math.max(0, (stopped ?? wentOnUntil()).until - session.startedAt.getTime());
 
   let stopTold = false;
   // For an ending that everyone is told of in a message of its own.
   const endAndTell = (madeWay: string | null = null) => {
     // Leaves voice, and is noted on disk, before anyone is told.
     const ending = endSession();
+    if (!session.inVoice) {
+      // Nothing was recorded, which /start says.
+      ending.catch((err: unknown) => console.error("[session] could not end:", err));
+      return;
+    }
     stopTold = true;
     const { tell } = postStopped(client, guildId, sessionId, findNotificationChannel, {
       durationMs: lastedMs(),
@@ -596,10 +618,13 @@ export function attachRecordingSession(
     noticeUpdates = updated.catch(() => undefined);
     return updated;
   };
-  const reportStop = (outcome: StopOutcome) =>
+  const reportStop = (outcome: StopOutcome) => {
+    // Without a recording there was no notice.
+    if (!session.inVoice) return;
     void updateNotice(() =>
       reportOutcome(client, { runId, sessionId }, outcome, { durationMs: lastedMs() }),
     );
+  };
   let closedInDatabase = false;
   const ender = createSessionEnder({
     stopListening,
@@ -616,9 +641,11 @@ export function attachRecordingSession(
       // this shutdown.
       addUnfinishedShutdown(guildId, finishEnding);
       // Recording has stopped, whatever happens to the rest of the shutdown.
-      void updateNotice(() =>
-        closeRecordingNotice(client, runId, SAVING_NOTE, { durationMs: lastedMs() }),
-      );
+      if (session.inVoice) {
+        void updateNotice(() =>
+          closeRecordingNotice(client, runId, SAVING_NOTE, { durationMs: lastedMs() }),
+        );
+      }
       markLeftVoice();
     },
     waitForUploads: async (saved) => {
@@ -637,9 +664,12 @@ export function attachRecordingSession(
       if (removed.size + begunTooLate.size > 0 && (await removeUnwanted())) {
         forgetRemovedClips(sessionDir);
       }
-      await finishSessionShutdown(sessionId, runId, (stopped ??= wentOnUntil()).endsAt);
+      const { endsAt } = (stopped ??= wentOnUntil());
+      if (session.inVoice) await finishSessionShutdown(sessionId, runId, endsAt);
+      else await closeNeverStarted({ guildId, sessionId, runId, sessionDir }, endsAt);
       closedInDatabase = true;
       removeStopNotes(sessionDir);
+      if (!session.inVoice) forgetFailedStart(sessionDir);
     },
     removeSavedClips: () => removeSavedClips(sessionId, sessionDir),
   });
@@ -674,6 +704,14 @@ export function attachRecordingSession(
     stopped ??= wentOnUntil();
     if (!closedInDatabase) {
       markStopped(sessionDir, stopped.endsAt, { recordedUntil: new Date(stopped.until) });
+      if (!session.inVoice) {
+        // Whoever ran /start hears of it now, so a restart needn't say it.
+        noteFailedStart({ guildId, sessionId, runId, sessionDir });
+        finishEnding.sessionId = undefined;
+        finishEnding.unsure = true;
+        finishEnding.failedStart = true;
+        markJoined(whyNeverJoined);
+      }
     }
     if (suspending) {
       // The process is shutting down and already saving the clips. Mark the
@@ -697,7 +735,9 @@ export function attachRecordingSession(
       console.log(`[session] ended — ${guildId}:${sessionId}`);
       // Listed before reading, so an upload that ends meanwhile is read again.
       const left = uploadsLeft(sessionId);
-      const outcome = await readStopOutcome(sessionId, sessionDir, whatWasHeard());
+      const outcome = session.inVoice
+        ? await readStopOutcome(sessionId, sessionDir, whatWasHeard())
+        : "unknown";
       reportStop(outcome);
       markClosed(outcome);
       const later = outcomeAfterUploads(left, sessionId, sessionDir, whatWasHeard());
@@ -711,9 +751,9 @@ export function attachRecordingSession(
   };
   // One of its own errors must not keep it open, and /start refused, for ever.
   const giveUp = createShutdownFailures();
-  const finishEnding: FinishShutdown = async () => {
+  const closeOrGiveUp = async (): Promise<StopOutcome> => {
     try {
-      return { outcome: await endSession(), sessionId };
+      return await endSession();
     } catch (error) {
       if (!giveUp(error)) throw error;
       const cause = error instanceof SessionShutdownIncompleteError ? error.cause : error;
@@ -729,7 +769,19 @@ export function attachRecordingSession(
       reportStop("failed");
       markClosed("failed");
       markSettled(Promise.resolve(null));
-      return { outcome: "failed", sessionId };
+      return "failed";
+    }
+  };
+  const finishEnding: FinishShutdown = async () => {
+    if (session.inVoice) return { outcome: await closeOrGiveUp(), sessionId };
+    // Nothing was recorded, so there is nothing that anyone should hear couldn't
+    // be saved. The same as closeFailedStart, which never rejects either.
+    try {
+      await closeOrGiveUp();
+      return { outcome: "nothing-open" };
+    } catch (error) {
+      console.error(`[session] could not close ${sessionId} yet, trying later:`, error);
+      return { outcome: "unlisted" };
     }
   };
 
@@ -994,6 +1046,11 @@ export function attachRecordingSession(
     counts: (waiting) =>
       waiting ? whoIsThere() === "known" && company.who() === "known" : !company.onlyOutsiders(),
     onGraceStart: (graceMs) => {
+      if (!session.inVoice) {
+        // Whoever comes later didn't ask for a recording.
+        endEmpty();
+        return;
+      }
       beginWait();
       saidHeard = false;
       // Everyone may have left hours before the restart.
@@ -1044,24 +1101,34 @@ export function attachRecordingSession(
       );
     },
     onEmpty: () => {
+      if (!session.inVoice) {
+        endEmpty();
+        return;
+      }
       // They may be the session's people, and that is still being looked up.
       if (EMPTY_CHANNEL_GRACE_MS > 0 && whoIsThere() === "unsure") {
         channelWatch.checkNow();
         return;
       }
-      console.log("[session] voice channel empty, auto-ending");
       // Only if it still had to be checked who was there. Otherwise Libby went on
       // recording whoever came, and their clips are the session's.
       if (voice.mustCheck()) startRemoving();
       if (toldToWait) endAndTell();
-      else endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
+      else endEmpty();
     },
   });
+  const endEmpty = () => {
+    console.log("[session] voice channel empty, auto-ending");
+    whyNeverJoined = "empty";
+    endSession().catch((err: unknown) => console.error("[session] auto-end error:", err));
+  };
 
   let notificationChannel: Promise<string | null> | null = null;
-  setActiveSession(guildId, {
+  const session: RecordingSession = {
     sessionId,
     campaignId,
+    inVoice: resumed !== null,
+    joined,
     segmentCount: 0,
     startedAt,
     voiceChannelId: () => channelWatch.channelId,
@@ -1076,8 +1143,10 @@ export function attachRecordingSession(
     closed,
     settled,
     suspend: suspendSession,
+    post: (message) => postToSessionChannel(message),
     postTo: (postChannelId) => (notificationChannel = Promise.resolve(postChannelId)),
-  });
+  };
+  setActiveSession(guildId, session);
 
   // Bots (music bots and the like) are not players. A member missing from
   // the cache is recorded, since we can't tell.
@@ -1233,8 +1302,7 @@ export function attachRecordingSession(
     // Resolve a readable label for the transcript. Use the account username so it
     // matches the username stored for campaign members; fall back to the id.
     const username = voiceChannel.guild.members.cache.get(userId)?.user.username ?? userId;
-    const session = getActiveSession(guildId);
-    if (session) session.segmentCount = segmentCounter;
+    session.segmentCount = segmentCounter;
 
     const ref: SegmentRef = {
       segmentId,
@@ -1384,12 +1452,32 @@ export function attachRecordingSession(
   findNotificationChannel().catch((err: unknown) =>
     console.error("[session] could not look up the notification channel yet:", err),
   );
-  const postToSessionChannel = async (message: string) =>
-    postToChannel(client, await findNotificationChannel(), message);
+  // Resolves to a function that deletes the message again.
+  const postToSessionChannel = async (message: string) => {
+    const notificationChannelId = await findNotificationChannel();
+    if (!notificationChannelId) return;
+    for (const id of new Set([notificationChannelId, channelId])) {
+      try {
+        const takeBack = await postToChannel(client, id, message);
+        if (takeBack) return takeBack;
+      } catch (error) {
+        if (!isRefusedByDiscord(error)) throw error;
+        console.error(`[session] channel ${id} refuses messages:`, error);
+      }
+    }
+    // Somebody has to hear that nothing is being recorded.
+    if (!startedBy) return;
+    const posted = await client.users.send(startedBy, {
+      content: message,
+      allowedMentions: { parse: [] },
+    });
+    return () => posted.delete();
+  };
 
   // The session was closed elsewhere (stopped from the admin failures page).
   const endClosedSession = () => {
     if (!stopping) closedElsewhere = true;
+    whyNeverJoined = "closed";
     endSession().catch((err: unknown) => console.error("[session] closed-session end error:", err));
   };
 
@@ -1487,6 +1575,10 @@ export function attachRecordingSession(
   };
   if (!everyoneKnown) askAgain();
 
+  // When recording began, until a heartbeat has saved it: the row has the time of
+  // /start, and a restart would count the wait for voice.
+  let unsavedStart: Date | null = null;
+
   // Started last: a connection that is already gone ends the session at once.
   const voice = superviseVoiceConnection(connection, `${guildId}:${sessionId}`, {
     notify: postToSessionChannel,
@@ -1539,23 +1631,40 @@ export function attachRecordingSession(
       unsureLooks = 0;
       saidUnsure = false;
       company.admit();
-      endWait();
+      // Before she is in voice she never waits: an empty channel ends the session.
+      if (session.inVoice) endWait();
       unseen.confirmed();
       strangerClips.update();
+      if (!session.inVoice) unsavedStart = new Date();
       heartbeat.beatNow();
-      showWhetherRecording(true);
+      if (session.inVoice) showWhetherRecording(true);
       // The receiver doesn't announce anyone again who was already talking.
       resumeSpeakers();
     },
     onAway: () => {
       heartbeat.beatNow();
-      showWhetherRecording(false);
+      if (session.inVoice) showWhetherRecording(false);
     },
+    onJoined: resumed
+      ? undefined
+      : () => {
+          // From here on a restart resumes it.
+          forgetStartUnderway(sessionDir);
+          session.inVoice = true;
+          session.startedAt = unsavedStart ?? new Date();
+          markJoined(null);
+        },
     onLost: (reason) => {
-      if (reason === STRANGERS_REASON) startRemoving();
-      // A /start that still waits hasn't noticed this recording yet, and would
-      // begin another one.
+      // A /start that still waits hasn't noticed this session yet, and would
+      // begin to record.
       if (reason === REMOVED_REASON) endStarts(guildId, "removed");
+      if (reason === NO_ANSWER_REASON) endStarts(guildId, "unjoinable");
+      if (!session.inVoice) {
+        whyNeverJoined = whyLost(reason);
+        endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));
+        return;
+      }
+      if (reason === STRANGERS_REASON) startRemoving();
       // Noted on disk before anyone is told.
       endSession().catch((err: unknown) => console.error("[session] voice-lost end error:", err));
       void postUntilSent(
@@ -1579,13 +1688,27 @@ export function attachRecordingSession(
   const heartbeat = startRecordingHeartbeat({
     label: `${guildId}:${sessionId}`,
     inVoice: () => connection.state.status === VoiceConnectionStatus.Ready,
-    beat: () =>
-      recordRecordingHeartbeat(sessionId, runId, {
+    beat: async () => {
+      const joinedAt = unsavedStart;
+      const recording = await recordRecordingHeartbeat(sessionId, runId, {
         channelId: channelWatch.channelId,
         voiceLostAt: voice.awaySince(),
-      }),
+        ...(joinedAt && { startedAt: joinedAt }),
+      });
+      if (unsavedStart === joinedAt) unsavedStart = null;
+      return recording;
+    },
     onSessionGone: endClosedSession,
   });
+  const whyLost = (reason: string): StartEnd => {
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) return "gone";
+    if (reason === DENIED_REASON) return "denied";
+    // Someone may have deleted the channel instead.
+    return reason === REMOVED_REASON && guild.channels.cache.has(channelWatch.channelId)
+      ? "removed"
+      : "unjoinable";
+  };
 
   // After the channel watch, which follows the bot if it was moved meanwhile.
   const stopWatchingGateway = watchGatewaySessions(client, guildId, {

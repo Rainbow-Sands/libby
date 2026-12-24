@@ -18,7 +18,7 @@ import {
   setTakenOver,
   wasRecordedHere,
 } from "./recording.ts";
-import { OvertakenError } from "./start-attempt.ts";
+import { OvertakenError, SessionTakenError } from "./start-attempt.ts";
 import { SAVING_NOTE } from "./stop-outcome.ts";
 
 type NewRecording = CreateRecordingSessionInput & { guildId: string; runId: string };
@@ -140,7 +140,7 @@ async function open(
       if (await isRecordingOpen(input.id, input.runId)) break;
       // Meanwhile another /start took over the session of that try.
       if (error instanceof RecordingIdUsedError) {
-        throw new OvertakenError("another /start took over", { cause: error });
+        throw new SessionTakenError("another /start took over", { cause: error });
       }
       if (!(error instanceof RecordingAlreadyOpenError)) throw error;
       checkTurn(turn);

@@ -310,15 +310,32 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   ones only being closed, and recovery resumes before it closes.
 - While the database is away (`isDatabaseUnreachable`), `/start` tries again until 2
   minutes after the command, with the same session and run ids
-  (`start-attempt.ts`); a query that never answers counts against the same 2
+  (`start-attempt.ts`), or new ones once another `/start` took over that session; a query that never answers counts against the same 2
   minutes. It says privately that nothing is recorded yet, and again when it gives
-  up. It writes `failed-start.json` before the insert and removes it in the tick
-  that starts recording, so a restart in between never resumes the session. Until Libby
+  up. It writes `failed-start.json` before the insert, and the session removes it once
+  Libby is in voice, so a restart in between never resumes the session. Until Libby
   records, a `/stop` by someone who may stop it, a removal (also from the
   recording of another `/start`), or a moment with nobody in the voice channel ends the
   attempt. As long as the database never said who may, a
   `/stop` by anyone does while it is away. `StartAttempt.check()` is the
   gate: it is asked in the same tick as `attachRecordingSession`.
+- Before it opens a session, `/start` checks that Libby may see and join the voice
+  channel and that there is room (`whyNotJoinable`). It never refuses what might
+  work: it skips the check when her permissions aren't known or the gateway is
+  down.
+- Nobody is told that Libby records before she is in voice. The session is active
+  from `attachRecordingSession` on, with `inVoice` false until the supervisor's
+  `onJoined`, which also sets `startedAt` (the next heartbeat saves it). `/start` waits for `joined`
+  (`untilInVoice`): after 10 seconds it tells the person that she is still trying,
+  after 2 minutes the channel. Until then an empty voice channel ends the
+  session at once, without the grace period, `/stop` and a removal end it as always, and `joined` says why.
+  Such a session is taken away (`closeNeverStarted`, `removeEmptyRecording`), so
+  there is no empty one on the web app and no "nobody spoke". `failed-start.json`
+  says `"underway": true` meanwhile: after a restart, recovery doesn't join, and
+  tells the channel that nothing was recorded.
+- No failed Discord reply keeps `/start` from recording. What a session has to say
+  goes to the channel `/start` was run in, then to the voice channel's chat when
+  that one refuses it, then in a DM to whoever ran `/start`.
 - When `/start` fails after it began to open the session, `closeFailedStart`
   closes that session by the ids `/start` made itself, since the insert may
   have been saved though its answer was lost. It registers with
@@ -379,7 +396,12 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   leave as if they were its own (`ownLeaves`). It then records nobody and doesn't ask to
   join until Discord puts her in a channel again; if it doesn't within 5s, not
   counting a gateway outage, or the new recording has asked twice already, it was a removal.
-  Discord most likely answers in that order but doesn't promise it; in another one the recording ends. A removal
+  Discord most likely answers in that order but doesn't promise it; in another one the recording ends.
+  Until she is in voice she asks a second time only once the old answers are in or 5s have
+  passed. Once her own leave was heard, `join()`, after which people are told that she
+  records, waits until Discord has put her back. When
+  5s pass before she was ever in voice, she only says that she couldn't get in
+  (`NO_ANSWER_REASON`), as nobody may have disconnected her. A removal
   during a gateway outage is heard only if the gateway resumes its session.
   Even a drop of seconds can start a new session instead, which lists who is in
   voice but not what was missed (`watchGatewaySessions`). If the server isn't
@@ -472,8 +494,9 @@ one that isn't a session's start (made up or changed) into a plain UTC date.
   that person is there or heard. While voice doesn't connect, she goes on trying their channel
   (`wantedNow`). For another campaign (`makeWay`) the waiting session ends as with
   `/stop`, within the turn of `openRecording`, and the new one doesn't wait for it to be saved.
-  That is only done once the database said who may start the new one, so an outage leaves the
-  waiting session alone. Going on with the waiting one doesn't need the database when its
+  That is only done once the database said who may start the new one and `whyNotJoinable`
+  finds nothing, so an outage or a channel she can't join leaves the waiting session alone.
+  Going on with it (`carryOn`) comes before that check and has its own answers. Going on with the waiting one doesn't need the database when its
   suggestion was picked (`findWaiting`). A `/start` that still waits for the
   database looks at what Libby records on every try.
   When she changes channels, Discord usually says so before her voice connection changes, which

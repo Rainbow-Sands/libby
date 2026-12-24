@@ -1,5 +1,11 @@
 import { EventEmitter } from "node:events";
-import { MessageFlags, type Client } from "discord.js";
+import {
+  MessageFlags,
+  PermissionFlagsBits,
+  PermissionsBitField,
+  Status,
+  type Client,
+} from "discord.js";
 import type { StartEnd } from "../start-attempt.ts";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -43,7 +49,17 @@ const report = vi.hoisted(() => ({ reportOutcome: vi.fn(async () => {}) }));
 vi.mock("../stop-report.ts", () => report);
 vi.mock("../env.ts", () => ({ WEB_URL: "https://libby.example/" }));
 
-const { ENDED_REPLIES, start, WAITING_REPLY } = await import("./start.ts");
+const {
+  ENDED_REPLIES,
+  FULL_REPLY,
+  JOINING_REPLY,
+  NOT_ALLOWED_REPLY,
+  SLOW_JOIN_MS,
+  SLOW_JOIN_PUBLIC_MS,
+  start,
+  stillJoiningMessage,
+  WAITING_REPLY,
+} = await import("./start.ts");
 const { endStarts, SLOW_ANSWER_MS, START_WAIT_MS, startsUnderWay } =
   await import("../start-attempt.ts");
 const { beginRecovery, endRecovery, firstTryDone, keepTrying } =
@@ -302,7 +318,12 @@ describe("/start", () => {
   it("tells the channel itself when only the answer can't be sent", async () => {
     vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
     session.attachRecordingSession.mockImplementation((...args: unknown[]) =>
-      setActiveSession("guild-1", { sessionId: args[4], lastedMs: () => 0 } as never),
+      setActiveSession("guild-1", {
+        sessionId: args[4],
+        inVoice: true,
+        joined: Promise.resolve(null),
+        lastedMs: () => 0,
+      } as never),
     );
     const interaction = fakeInteraction();
     interaction.editReply.mockRejectedValue(new Error("Discord is down"));
@@ -339,6 +360,8 @@ describe("/start", () => {
         settled: Promise.resolve(null),
         lastedMs: () => 0,
         stopTold: () => false,
+        inVoice: true,
+        joined: Promise.resolve(null),
       } as never),
     );
     // While /start waits for billing.
@@ -729,6 +752,8 @@ describe("/start while the database is away", () => {
     const second = await wait();
     const running = {
       sessionId: "1",
+      inVoice: true,
+      joined: Promise.resolve(null),
       lastedMs: () => 0,
       isWaiting: () => false,
       control: { record: () => null },
@@ -838,6 +863,7 @@ describe("/start while another campaign is being recorded", () => {
     setActiveSession("guild-1", {
       sessionId: "s1",
       campaignId: "campaign-1",
+      inVoice: true,
       voiceChannelId: () => "voice-9",
       isWaiting: () => false,
       control: { record },
@@ -911,6 +937,7 @@ describe("/start while Libby waits for a session's people", () => {
   const waiting = {
     sessionId: "s1",
     campaignId: "campaign-1",
+    inVoice: true,
     voiceChannelId: () => "voice-1",
     isWaiting: vi.fn(() => true),
     carryOn: vi.fn(async () => ({ outcome: "unseen" })),
@@ -986,6 +1013,37 @@ describe("/start while Libby waits for a session's people", () => {
     expect(lastReply(interaction)).toBe(ALREADY);
   });
 
+  // Nobody gains anything if she then can't record the new one either.
+  it.each([
+    ["she may not join their channel", { permissionsFor: () => new PermissionsBitField([]) }],
+    [
+      "their channel is full",
+      { full: true, permissionsFor: () => new PermissionsBitField(["ViewChannel", "Connect"]) },
+    ],
+  ])("doesn't end the waiting session for another campaign when %s", async (_why, state) => {
+    db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-2", name: "Storm" }]);
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => "campaign-2";
+    Object.assign(interaction.client, { user: { id: "libby" } });
+    Object.assign(interaction.guild, { available: true, shard: { status: Status.Ready } });
+    Object.assign(interaction.guild.channels.cache.get("voice-1")!, state);
+    await run(interaction);
+    expect(waiting.makeWay).not.toHaveBeenCalled();
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toBe("full" in state ? FULL_REPLY : NOT_ALLOWED_REPLY);
+
+    // For the campaign she waits for, that session says it, with where she is.
+    db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-1", name: "Tale" }]);
+    for (const asked of ["campaign-1", null]) {
+      waiting.carryOn.mockClear();
+      waiting.carryOn.mockResolvedValueOnce({ outcome: "refused" });
+      interaction.options.getString = () => asked as never;
+      await run(interaction);
+      expect(waiting.carryOn).toHaveBeenCalledOnce();
+      expect(lastReply(interaction)).toContain("she's still waiting for");
+    }
+  });
+
   it("doesn't end the waiting session when the new one was stopped just before", async () => {
     db.getCampaignsForGuild.mockResolvedValue([{ id: "campaign-2", name: "Storm" }]);
     const ended = vi.fn();
@@ -1003,5 +1061,259 @@ describe("/start while Libby waits for a session's people", () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(ended).not.toHaveBeenCalled();
     expect(lastReply(interaction)).toBe(ENDED_REPLIES.stopped);
+  });
+});
+
+describe("/start in a voice channel Libby may not be able to join", () => {
+  const { Connect, MoveMembers, ViewChannel } = PermissionFlagsBits;
+
+  // Runs /start with these permissions, null when Libby's own member isn't cached.
+  async function startWith(
+    allowed: bigint[] | null,
+    { full = false, inside = false, gateway = Status.Ready } = {},
+  ) {
+    const interaction = fakeInteraction();
+    Object.assign(interaction.client, { user: { id: "libby" } });
+    Object.assign(interaction.guild, { available: true, shard: { status: gateway } });
+    const channel = interaction.guild.channels.cache.get("voice-1") as Record<string, unknown>;
+    channel.permissionsFor = () => allowed && new PermissionsBitField(allowed);
+    channel.full = full;
+    if (inside) members(interaction).set("libby", { user: { bot: true } });
+    await start.handler(interaction as unknown as StartInteraction);
+    const [reply] = interaction.editReply.mock.calls[0]!;
+    const { content = null } = reply as { content?: string };
+    return { content, started: worker.startRecordingSession.mock.calls.length === 1 };
+  }
+
+  it.each([
+    ["she may not connect", [ViewChannel], {}, NOT_ALLOWED_REPLY],
+    ["she may not see it", [Connect], {}, NOT_ALLOWED_REPLY],
+    ["it is full", [ViewChannel, Connect], { full: true }, FULL_REPLY],
+  ])(
+    "says privately what to do, and opens no session, when %s",
+    async (_why, allowed, o, reply) => {
+      expect(await startWith(allowed, o)).toEqual({ content: reply, started: false });
+    },
+  );
+
+  // It must never refuse what would have worked.
+  it.each([
+    ["she may join", [ViewChannel, Connect], {}],
+    ["it is full, but she may move members", [ViewChannel, Connect, MoveMembers], { full: true }],
+    ["it is full, but she is in it", [ViewChannel, Connect], { full: true, inside: true }],
+    ["she can't tell", null, { full: true }],
+    ["what she knows may be old", [], { full: true, gateway: Status.Reconnecting }],
+  ])("starts when %s", async (_why, allowed, options) => {
+    expect((await startWith(allowed, options)).started).toBe(true);
+  });
+});
+
+const privateReply = (content: string) => ({ content, flags: MessageFlags.Ephemeral });
+const refuse = async () => Promise.reject(new Error("Unknown interaction"));
+
+describe("/start before Libby is in voice", () => {
+  let settleJoined: (never: StartEnd | null) => void;
+  const live = {
+    sessionId: "",
+    inVoice: false,
+    startedAt: new Date(),
+    joined: null as unknown as Promise<StartEnd | null>,
+    isWaiting: () => false,
+    control: { record: () => null },
+    post: vi.fn(async (_: string): Promise<(() => Promise<unknown>) | undefined> => undefined),
+    recordedMs: () => 0,
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    live.inVoice = false;
+    live.joined = new Promise((resolve) => (settleJoined = resolve));
+    live.post.mockReset().mockResolvedValue(undefined);
+    session.attachRecordingSession.mockImplementation((...args: unknown[]) => {
+      live.sessionId = args[4] as string;
+      setActiveSession("guild-1", live as never);
+    });
+  });
+  afterEach(() => {
+    setActiveSession("guild-1", null);
+    vi.useRealTimers();
+  });
+
+  async function run(interaction = fakeInteraction()) {
+    const running = start.handler(interaction as unknown as StartInteraction);
+    await vi.advanceTimersByTimeAsync(0);
+    return { interaction, running };
+  }
+  function joins() {
+    live.inVoice = true;
+    live.startedAt = new Date();
+    settleJoined(null);
+  }
+  const aNotice = expect.objectContaining({ embeds: expect.any(Array) });
+
+  it("says that she records only once she is there, with the time from then on", async () => {
+    const { interaction, running } = await run();
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_MS - 1);
+    expect(interaction.editReply).not.toHaveBeenCalled();
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    joins();
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(aNotice);
+    const time = Math.floor(live.startedAt.getTime() / 1000);
+    expect(JSON.stringify(interaction.followUp.mock.calls)).toContain(`<t:${time}:t>`);
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    expect(live.post).not.toHaveBeenCalled();
+  });
+
+  it("tells the person after a while, then the table, then that she records", async () => {
+    const { interaction, running } = await run();
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_MS);
+    expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(JOINING_REPLY);
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS - SLOW_JOIN_MS);
+    expect(live.post).toHaveBeenCalledExactlyOnceWith(stillJoiningMessage("The Sunken Library"));
+    expect(stillJoiningMessage("The *Sunken* Library")).toContain("**The \\*Sunken\\* Library**");
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    expect(live.post).toHaveBeenCalledOnce();
+    joins();
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(aNotice);
+  });
+
+  it.each<StartEnd>(["empty", "stopped", "removed", "gone", "unjoinable", "denied", "closed"])(
+    "says that nothing was recorded, and posts no notice, when it ends as %s",
+    async (reason) => {
+      const { interaction, running } = await run();
+      settleJoined(reason);
+      await running;
+      expect(interaction.editReply).toHaveBeenCalledExactlyOnceWith(ENDED_REPLIES[reason]);
+      expect(interaction.followUp).not.toHaveBeenCalled();
+      expect(live.post).not.toHaveBeenCalled();
+    },
+  );
+
+  it("says it in a new message to whoever was told that she keeps trying", async () => {
+    const { interaction, running } = await run();
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_MS);
+    settleJoined("empty");
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(privateReply(ENDED_REPLIES.empty));
+    expect(interaction.deleteReply).toHaveBeenCalledOnce();
+    expect(live.post).not.toHaveBeenCalled();
+  });
+
+  it("tells the table too once it was told that she keeps trying", async () => {
+    const { running } = await run();
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    settleJoined("denied");
+    await running;
+    expect(live.post).toHaveBeenLastCalledWith(ENDED_REPLIES.denied);
+  });
+
+  it.each<[string, StartEnd | null]>([
+    ["she records", null],
+    ["it is over", "denied"],
+  ])("takes back that she keeps trying when Discord posts it once %s", async (_what, never) => {
+    const { running } = await run();
+    const slow = Promise.withResolvers<() => Promise<unknown>>();
+    live.post.mockReturnValueOnce(slow.promise);
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    if (never) settleJoined(never);
+    else joins();
+    await running;
+    const takeBack = vi.fn(async (): Promise<unknown> => undefined);
+    takeBack.mockRejectedValueOnce(new Error("Service Unavailable"));
+    slow.resolve(takeBack);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(takeBack).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves that message when it came in time, and doesn't try it again once she records", async () => {
+    const takeBack = vi.fn(async () => undefined);
+    const first = await run();
+    live.post.mockResolvedValueOnce(takeBack);
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    joins();
+    await first.running;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(takeBack).not.toHaveBeenCalled();
+
+    setActiveSession("guild-1", null);
+    live.inVoice = false;
+    live.joined = new Promise((resolve) => (settleJoined = resolve));
+    live.post.mockReset().mockRejectedValue(new Error("Service Unavailable"));
+    const second = await run();
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_PUBLIC_MS);
+    expect(live.post).toHaveBeenCalledOnce();
+    joins();
+    await second.running;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(live.post).toHaveBeenCalledOnce();
+  });
+
+  it("says that she records only after Discord took that she is still trying", async () => {
+    const { interaction, running } = await run();
+    const slow = Promise.withResolvers<void>();
+    interaction.editReply.mockReturnValueOnce(slow.promise);
+    await vi.advanceTimersByTimeAsync(SLOW_JOIN_MS);
+    joins();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(interaction.followUp).not.toHaveBeenCalled();
+    slow.resolve();
+    await running;
+    expect(interaction.followUp).toHaveBeenCalledExactlyOnceWith(aNotice);
+  });
+
+  it("starts though Discord takes no answer, and posts why when it didn't work", async () => {
+    const interaction = fakeInteraction();
+    interaction.deferReply.mockImplementation(refuse);
+    interaction.editReply.mockImplementation(refuse);
+    interaction.followUp.mockImplementation(refuse);
+    const { running } = await run(interaction);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+    settleJoined("denied");
+    await running;
+    expect(live.post).toHaveBeenCalledExactlyOnceWith(ENDED_REPLIES.denied);
+  });
+
+  it.each([
+    ["the same campaign", "campaign-1"],
+    ["another campaign", "campaign-2"],
+    ["a campaign that isn't there", "Strom"],
+  ])("never says that she records to a /start that comes in between, for %s", async (_, asked) => {
+    const interaction = fakeInteraction();
+    interaction.options.getString = () => asked;
+    db.getCampaignsForGuild.mockImplementation(async () => {
+      setActiveSession("guild-1", {
+        ...live,
+        campaignId: "campaign-1",
+        voiceChannelId: () => "voice-1",
+        control: {
+          record: () => ({ campaignName: "Tale", control: "members", memberIds: new Set() }),
+        },
+      } as never);
+      return [
+        { id: "campaign-1", name: "Tale" },
+        { id: "campaign-2", name: "Storm" },
+      ];
+    });
+    await (
+      await run(interaction)
+    ).running;
+    expect(worker.startRecordingSession).not.toHaveBeenCalled();
+    expect(lastReply(interaction)).toContain("Libby is still trying to get into the voice channel");
+  });
+
+  it("tells another /start that she is still trying", async () => {
+    const { running } = await run();
+    const second = await run();
+    await second.running;
+    expect(second.interaction.editReply).toHaveBeenCalledExactlyOnceWith({
+      content:
+        "Someone already used `/start`. Libby is still trying to get into the voice channel, so she isn't recording yet. She'll post a message once she is.",
+      allowedMentions: { parse: [] },
+    });
+    joins();
+    await running;
   });
 });

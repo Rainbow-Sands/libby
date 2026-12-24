@@ -23,6 +23,7 @@ const db = vi.hoisted(() => ({
   getStoppedSessionWait: vi.fn(),
   settleNoSpeechNotice: vi.fn(),
   getProcessingRun: vi.fn(),
+  removeEmptyRecording: vi.fn(),
 }));
 const worker = vi.hoisted(() => ({
   startRecordingSession: vi.fn(),
@@ -73,7 +74,7 @@ const stopMarks = vi.hoisted(() => new Map<string, StopMark>());
 const stopAskers = vi.hoisted(() => new Map<string, string[]>());
 vi.mock("./stop-mark.ts", async () => {
   const { readRemovedClips } = await import("./removed-clips.ts");
-  const { startFailed } = await import("./failed-start.ts");
+  const { startFailed, startWasUnderway } = await import("./failed-start.ts");
   return {
     markStopped: (dir: string, stoppedAt: Date | null, { unexplained = false } = {}) => {
       if (!stopMarks.has(dir)) stopMarks.set(dir, { stoppedAt, unexplained });
@@ -81,7 +82,10 @@ vi.mock("./stop-mark.ts", async () => {
     recordingHadEnded: vi.fn((dir: string, runId: string) => {
       const failed = startFailed(dir, runId);
       if (!failed && !stopMarks.has(dir) && !readRemovedClips(dir)) return null;
-      const mark = (!failed && stopMarks.get(dir)) || { stoppedAt: null, unexplained: false };
+      const mark = (!failed && stopMarks.get(dir)) || {
+        stoppedAt: null,
+        unexplained: failed && startWasUnderway(dir),
+      };
       return { ...mark, startFailed: failed };
     }),
     markEarlierSessionsStopped: vi.fn(),
@@ -242,6 +246,9 @@ function recordHere(sessionId: string) {
     leftVoice: Promise.resolve(),
     closed: Promise.resolve("recap" as const),
     settled: Promise.resolve(null),
+    inVoice: true,
+    joined: Promise.resolve(null),
+    post: async () => {},
     suspend: async () => {},
     postTo: () => {},
   });
@@ -271,6 +278,7 @@ beforeEach(() => {
   worker.beginSessionShutdown.mockResolvedValue(undefined);
   worker.finishSessionShutdown.mockResolvedValue(undefined);
   db.failProcessingRun.mockResolvedValue(undefined);
+  db.removeEmptyRecording.mockResolvedValue(true);
   db.getClosedSessionDirs.mockResolvedValue([]);
   db.getProcessingRun.mockResolvedValue({ notificationChannelId: "text-1" });
   db.getCampaignMeta.mockResolvedValue({
@@ -1329,6 +1337,9 @@ describe("recoverSessions", () => {
         leftVoice: Promise.resolve(),
         closed: Promise.resolve("recap" as const),
         settled: Promise.resolve(null),
+        inVoice: true,
+        joined: Promise.resolve(null),
+        post: async () => {},
         suspend: async () => {},
         postTo: () => {},
       });
@@ -2681,23 +2692,25 @@ describe("a session whose /start reported a problem before the restart", () => {
   it("is ended, not resumed, and without a word in the channel", async () => {
     await note("run-s1");
     // The note must outlast a try that fails.
-    worker.finishSessionShutdown.mockRejectedValueOnce(new Error("database down"));
+    db.removeEmptyRecording.mockRejectedValueOnce(new Error("database down"));
     await recover();
     expect(session.attachRecordingSession).not.toHaveBeenCalled();
-    expect(worker.finishSessionShutdown).toHaveBeenCalledTimes(2);
-    expect(db.settleNoSpeechNotice).toHaveBeenCalledWith("s1");
+    expect(db.removeEmptyRecording).toHaveBeenCalledTimes(2);
+    expect(worker.finishSessionShutdown).not.toHaveBeenCalled();
     expect(posted()).toEqual([]);
     expect(existsSync(sessionDir)).toBe(false);
   });
 
-  it("ends when it was stopped, not when it was recovered", async () => {
+  it("ends when it was stopped, not when it was recovered, if it holds a clip", async () => {
     await note("run-s1");
+    await mkdir(path.join(sessionDir, "clips"));
+    await writeFile(path.join(sessionDir, "clips", "clip.ogg"), "audio");
     const stoppedAt = new Date("2026-01-01T03:02:00.000Z");
     stopMarks.set(sessionDir, { stoppedAt, unexplained: false });
     await recover();
     expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", stoppedAt);
     expect(posted()).toEqual([]);
-    // Nothing was recorded until then, so no length is told.
+    // When it began is not known, so no length is told.
     expect(notice.closeRecordingNotice).toHaveBeenCalled();
     for (const [, , , told] of notice.closeRecordingNotice.mock.calls) {
       expect(told?.durationMs).toBeUndefined();
@@ -2710,8 +2723,32 @@ describe("a session whose /start reported a problem before the restart", () => {
     const bot = fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
     await recoverSessions(bot, { retryDelaysMs: [] });
     await getUnfinishedShutdown("guild-1")!();
-    expect(worker.finishSessionShutdown).toHaveBeenCalledExactlyOnceWith("s1", "run-s1", undefined);
+    expect(db.removeEmptyRecording).toHaveBeenCalledExactlyOnceWith("s1", "run-s1");
     expect(posted()).toEqual([]);
+  });
+
+  it("tells people when the restart itself cut that /start short", async () => {
+    await writeFile(
+      path.join(sessionDir, "failed-start.json"),
+      JSON.stringify({ runId: "run-s1", underway: true }),
+    );
+    db.getCampaignMeta.mockResolvedValue({ name: "The *Sunken* Library" });
+    await recover();
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(db.removeEmptyRecording).toHaveBeenCalledExactlyOnceWith("s1", "run-s1");
+    expect(posted()).toEqual([
+      "⚠️ Libby restarted before she began recording **The \\*Sunken\\* Library**. Nothing was recorded. Use `/start` to record.",
+    ]);
+  });
+
+  it("is processed when it holds a clip after all", async () => {
+    await note("run-s1");
+    await mkdir(path.join(sessionDir, "clips"));
+    await writeFile(path.join(sessionDir, "clips", "clip.ogg"), "audio");
+    await recover();
+    expect(db.removeEmptyRecording).not.toHaveBeenCalled();
+    expect(clipFiles.saveUnsavedClips).toHaveBeenCalledWith("s1", "run-s1", sessionDir);
+    expect(worker.finishSessionShutdown).toHaveBeenCalledOnce();
   });
 
   it("is resumed when the note is about another start", async () => {
