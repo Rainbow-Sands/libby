@@ -790,9 +790,9 @@ describe("/start while another campaign is being recorded", () => {
   let control: "members" | "dm";
   let sees: boolean | null;
 
-  async function tryStart(campaignId = STORM) {
+  async function tryStart(campaignId: string | null = STORM) {
     const interaction = fakeInteraction();
-    interaction.options.getString = () => campaignId;
+    interaction.options.getString = () => campaignId as never;
     interaction.guild.channels.cache.set("voice-9", {
       id: "voice-9",
       name: "Cellar",
@@ -854,6 +854,16 @@ describe("/start while another campaign is being recorded", () => {
     expect(await tryStart()).toBe(ask("the DM"));
   });
 
+  // Which campaign was meant makes no difference then.
+  it.each([null, "Strom", "campaign-9"])(
+    "says only that there is one for campaign %s",
+    async (asked) => {
+      expect(await tryStart(asked)).toBe(
+        "A recording has already started in this server. To record something else, use `/stop` first.",
+      );
+    },
+  );
+
   it.each([false, null])(
     "doesn't name it to someone who may not see the channel: %s",
     async (seen) => {
@@ -869,7 +879,6 @@ describe("/start while another campaign is being recorded", () => {
     expect(await tryStart()).toBe(
       "Libby only lets the DM and players of **Storm** start recording.",
     );
-    expect(await tryStart("campaign-9")).toBe("That campaign does not exist in this server.");
   });
 
   it.each(["the same campaign", "a database that is down"])(

@@ -277,7 +277,7 @@ async function runStop(userId = ALICE, stepMs?: number) {
   await finish(handled, stepMs);
 }
 
-function startCommand(userId: string, campaignId: string, channelId = TEXT) {
+function startCommand(userId: string, campaignId: string | null, channelId = TEXT) {
   return {
     guildId: GUILD,
     channelId,
@@ -1549,6 +1549,23 @@ describe("a voice channel that the session's people have left", () => {
         expect(said()[2]).toEqual([VOICE, CARRIES_ON + AND_EVERYONE]);
         await say(MALLORY);
         await stored(2);
+        expect(live().sessionId).toBe(SESSION);
+      });
+
+      it("goes on for a typed name, and asks which one is meant for none", async () => {
+        await come(CAROL);
+        await posted(2);
+        const none = startCommand(CAROL, null);
+        await finish(run(none));
+        expect(reply(none)).toEqual({
+          content: expect.stringContaining("This server has more than one campaign."),
+          allowedMentions: { parse: [] },
+        });
+        expect(database.status).toBe("recording");
+        database.admins = [CAROL];
+        const typed = startCommand(CAROL, "the sunken  library");
+        await finish(run(typed));
+        expect(publicly(typed)).toEqual([CARRIES_ON + AND_EVERYONE]);
         expect(live().sessionId).toBe(SESSION);
       });
 
