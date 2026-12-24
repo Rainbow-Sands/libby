@@ -13,13 +13,16 @@ import type { RequestHandler } from "./$types";
 // held in memory; the details come in the query string.
 export const POST: RequestHandler = async ({ request, params, locals, url }) => {
   if (!locals.user) throw error(401, "Please log in to upload a session.");
-  const access = await getCampaignAccess(params.id, locals.user.id).catch(
-    async (cause: unknown) => {
-      console.error(`[ingest] could not check who uploads to campaign ${params.id}:`, cause);
-      await readPast(request.body);
-      throw error(503, UPLOAD_NOT_SAVED);
-    },
-  );
+  const { id: campaignId } = params;
+  const { id: userId } = locals.user;
+  const [access, sessionId] = await Promise.all([
+    getCampaignAccess(campaignId, userId),
+    sessionIdToFill("room", campaignId, userId, url.searchParams.get("upload")),
+  ]).catch(async (cause: unknown) => {
+    console.error(`[ingest] could not check who uploads to campaign ${campaignId}:`, cause);
+    await readPast(request.body);
+    throw error(503, UPLOAD_NOT_SAVED);
+  });
   if (!access.isMember) throw error(403, "You are not a member of this campaign.");
 
   const name = url.searchParams.get("name") || "That file";
@@ -35,15 +38,7 @@ export const POST: RequestHandler = async ({ request, params, locals, url }) => 
   }
   if (!request.body) throw error(400, "The recording is empty.");
 
-  const { id: campaignId } = params;
-  const { id: userId } = locals.user;
   const { body } = request;
-  const sessionId = await sessionIdToFill(
-    "room",
-    campaignId,
-    userId,
-    url.searchParams.get("upload"),
-  );
   return whileArriving(sessionId, async () => {
     const attempt = randomUUID().slice(0, 8);
     const objectKey = uploadObjectKey(sessionId, attempt, `recording${storedExtension(name)}`);

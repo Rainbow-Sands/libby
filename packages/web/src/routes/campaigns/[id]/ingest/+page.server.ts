@@ -42,6 +42,10 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
   return {
     campaign,
+    // As on the session's page.
+    canDelete:
+      access.isAdmin ||
+      campaign.members.some(({ id, role }) => role === "dm" && id === locals.user!.id),
     // The upload is kept, and written up once billing is active.
     waits: dmState !== null && !dmState.canRun,
     trialRemaining: dmState?.onTrial ? dmState.trial.remaining : null,
@@ -53,21 +57,24 @@ export const actions: Actions = {
     const { params, locals, url } = event;
     if (!locals.user) throw error(401, "Please log in to ingest audio.");
 
+    const { id: userId } = locals.user;
+    const uploadId = url.searchParams.get("upload");
     let campaign: CampaignDetail | null;
+    let sessionId: string;
     try {
-      campaign = await getCampaignDetail(params.id);
+      [campaign, sessionId] = await Promise.all([
+        getCampaignDetail(params.id),
+        sessionIdToFill("tracks", params.id, userId, uploadId),
+      ]);
     } catch (cause) {
       console.error(`[ingest] could not check who uploads to campaign ${params.id}:`, cause);
       await readPast(event.request.body);
       return fail(503, { message: UPLOAD_NOT_SAVED, playedAt: undefined });
     }
     if (!campaign) throw error(404, "Campaign not found.");
-    const member = campaign.members.some((m) => m.id === locals.user!.id);
+    const member = campaign.members.some((m) => m.id === userId);
     if (!member) throw error(403, "You are not a member of this campaign.");
 
-    const { id: userId } = locals.user;
-    const uploadId = url.searchParams.get("upload");
-    const sessionId = await sessionIdToFill("tracks", params.id, userId, uploadId);
     return whileArriving(sessionId, () => receiveTracks(event, campaign, userId, sessionId));
   },
 };

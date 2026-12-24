@@ -27,6 +27,7 @@ class FakeRequest extends EventTarget {
 }
 
 let page: object | undefined;
+let open: (canDelete?: boolean) => void;
 const MAE = { id: "u1", username: "Mae", characterName: null };
 const TOBIN = { id: "u2", username: "Tobin", characterName: null };
 // What the server says became of an upload, and which it was asked about.
@@ -56,12 +57,20 @@ beforeEach(() => {
     waits: false,
     trialRemaining: null,
   };
-  page = mount(IngestPage, {
-    target: document.body,
-    props: { data: data as never, form: null },
-  });
-  flushSync();
+  open = (canDelete = true) => {
+    page = mount(IngestPage, {
+      target: document.body,
+      props: { data: { ...data, canDelete } as never, form: null },
+    });
+    flushSync();
+  };
+  open();
 });
+// What a reload does, but for the names this page keeps in memory.
+async function reopen(canDelete?: boolean) {
+  await unmount(page!);
+  open(canDelete);
+}
 
 afterEach(async () => {
   if (page) await unmount(page);
@@ -289,10 +298,15 @@ it("keeps the name of an upload sent again with another speaker", async () => {
   expect(uploadName(again)).toBe(uploadName(first));
 });
 
+const WRONG = "If those details were wrong, delete the session and upload it again.";
+const SAVED = { state: "saved", url: "/campaigns/c1/sessions/s1" };
 it.each([
-  [{ state: "saved", url: "/campaigns/c1/sessions/s1" }, `${EARLIER} Open the session`],
-  [{ state: "pending" }, `${PENDING} ${EARLIER} Back to The Drowned Index`],
-])("says that an earlier try arrived with other details (%j)", async (state, text) => {
+  [SAVED, true, `${EARLIER} ${WRONG} Open the session`],
+  // Players can't delete a session.
+  [SAVED, false, `${EARLIER} Open the session`],
+  [{ state: "pending" }, true, `${PENDING} ${EARLIER} Back to The Drowned Index`],
+])("says that an earlier try arrived with other details (%j, %s)", async (state, may, text) => {
+  await reopen(may);
   openTracks();
   choose("1.ogg", "OggS\0sound");
   (await sending()).dispatchEvent(new Event("error"));
@@ -304,6 +318,27 @@ it.each([
   expect(FakeRequest.sent).toHaveLength(1);
   // It is settled, so the same files are a new upload from now on.
   expect(localStorage).toHaveLength(0);
+  fate = async () => Response.json({ state: "none" });
+  await reopen();
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  setSpeaker("u2");
+  const again = await sending(2);
+  expect(uploadName(again)).not.toBe(uploadName(FakeRequest.sent[0]!));
+});
+
+it("sends other details as a new upload where the name of a deleted one is remembered", async () => {
+  openTracks();
+  choose("1.ogg", "OggS\0sound");
+  const first = await sending();
+  first.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(alertText()).toBe(INTERRUPTED));
+  fate = async () => Response.json({ state: "deleted" });
+  setSpeaker("u2");
+  const again = await sending(2);
+  expect(uploadName(again)).not.toBe(uploadName(first));
+  // The new name is the one remembered now.
+  expect(Object.values({ ...localStorage }).join()).toContain(uploadName(again)!);
 });
 
 it("sends other details only once it is known what became of the first try", async () => {

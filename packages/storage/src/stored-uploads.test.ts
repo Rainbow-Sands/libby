@@ -103,6 +103,22 @@ describe("sweepStoredUploads", () => {
     },
   );
 
+  // Copying the bucket again brings back notes that were settled since.
+  it("only clears up a note that comes back", async () => {
+    const other = await store("room-2");
+    const made = await store("room-1");
+    await sweepStoredUploads();
+    await noteStoredUpload(made);
+    db.createUploadedSession.mockResolvedValue("exists");
+    await sweepStoredUploads();
+    const audio = [other.recordingObjectKey, made.recordingObjectKey];
+    expect([...bucket.objects.keys()]).toEqual(audio);
+    await noteStoredUpload(made);
+    db.createUploadedSession.mockResolvedValue("deleted");
+    await sweepStoredUploads();
+    expect([...bucket.objects.keys()]).toEqual([other.recordingObjectKey]);
+  });
+
   it("keeps the note and the audio while the campaign is missing", async () => {
     await store();
     db.createUploadedSession.mockResolvedValue("no-campaign");

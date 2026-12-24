@@ -187,6 +187,8 @@ describe("POST ingest/recording", () => {
 
     storage.noteStoredUpload.mockRejectedValue(new Error("storage down"));
     expect(await later()).toMatchObject(notSaved);
+    // Away from here on, and not yet when the upload began.
+    vi.mocked(db.getUploadedSessionState).mockResolvedValueOnce(null);
     vi.mocked(db.getUploadedSessionState).mockImplementation(async () => {
       throw new Error("database down");
     });

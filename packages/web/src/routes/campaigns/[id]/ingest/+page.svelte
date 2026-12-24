@@ -10,6 +10,7 @@
     CHOOSE_ANOTHER_SPEAKER,
     describeGoneSpeaker,
     EARLIER_DETAILS_KEPT,
+    EARLIER_DETAILS_WRONG,
     UPLOAD_INTERRUPTED,
     UPLOAD_NOT_SAVED,
     UPLOAD_PENDING,
@@ -361,6 +362,7 @@
   {:else if earlier?.url}
     <div role="alert">
       <p>{EARLIER_DETAILS_KEPT}</p>
+      {#if data.canDelete}<p>{EARLIER_DETAILS_WRONG}</p>{/if}
       <p><a href={earlier.url}>Open the session</a></p>
     </div>
   {:else if pending}

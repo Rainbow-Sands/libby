@@ -38,12 +38,13 @@ export function uploadedSessionId(
 }
 
 // The same, except that an upload whose session was deleted starts anew: a
-// deleted session never comes back.
+// deleted session never comes back. Throws while the database can't tell: under
+// the old name the new upload would be taken for the deleted one.
 export async function sessionIdToFill(
   ...[kind, campaignId, userId, uploadId]: Parameters<typeof uploadedSessionId>
 ): Promise<string> {
   const sessionId = uploadedSessionId(kind, campaignId, userId, uploadId);
-  const state = await getUploadedSessionState(sessionId).catch(() => null);
+  const state = await getUploadedSessionState(sessionId);
   return state === "deleted" ? uploadedSessionId(kind, campaignId, userId, null) : sessionId;
 }
 

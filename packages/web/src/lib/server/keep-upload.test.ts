@@ -151,7 +151,7 @@ describe("the session of an upload", () => {
     db.getUploadedSessionState.mockResolvedValue("deleted");
     expect(await sessionIdToFill("room", "c1", "lyra", NAME)).not.toBe(id);
     db.getUploadedSessionState.mockImplementation(down);
-    expect(await sessionIdToFill("room", "c1", "lyra", NAME)).toBe(id);
+    await expect(sessionIdToFill("room", "c1", "lyra", NAME)).rejects.toThrow("database down");
   });
 });
 

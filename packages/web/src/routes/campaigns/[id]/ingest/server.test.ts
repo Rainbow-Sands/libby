@@ -140,6 +140,23 @@ describe("ingest action (a file per player)", () => {
     expect(storage.received.size).toBe(4);
   });
 
+  it("refuses an upload while it can't tell whether that name's session was deleted", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+    db.getUploadedSessionState.mockRejectedValueOnce(new Error("database down"));
+    expect(await upload(DM, TRACKS)).toMatchObject({ kind: "fail", status: 503 });
+    expect(storage.uploadStream).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [DM, true],
+    [PLAYER, false],
+  ])("tells the page whether %s may delete a session: %s", async (user, canDelete) => {
+    const result = await outcome(() =>
+      route.load(routeEvent(route.load as never, { user, params: { id: CAMPAIGN } }) as never),
+    );
+    expect(result).toMatchObject({ kind: "ok", value: { canDelete } });
+  });
+
   it("starts the session when it was played, not when it was uploaded", async () => {
     await upload(DM, TRACKS);
 
