@@ -37,7 +37,9 @@ Shared S3-compatible object storage and durable artifact loading. See the root
   **A campaign that isn't in the database is no reason to**: that may be the wrong
   database, or an old backup. Such a note stays until storage says for sure that
   all of its audio is gone (`isGone`). Each try at an upload stores under
-  keys of its own, so a late failure never touches what another try saved.
+  keys of its own, so a late failure never touches what another try saved. An
+  upload has one note: a later try leaves an earlier one that still waits as it is,
+  and deletes its own files (`keepUpload` in the web app).
 - `ObjectStorage.findMissing` says which of a session's audio keys aren't in the
   bucket, by listing the session's prefix (`audioObjectPrefix`). It throws when
   storage can't say, also when the bucket itself doesn't exist: that is never an

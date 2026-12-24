@@ -1,6 +1,7 @@
 import type { StoredUpload } from "@rainbot/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  access,
   CAMPAIGN,
   DM,
   OUTSIDER,
@@ -134,6 +135,23 @@ describe("ingest action (a file per player)", () => {
     expect(storage.uploadStream).not.toHaveBeenCalled();
   });
 
+  it("reads all of an upload before it refuses it, so that the browser gets the answer", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => undefined);
+    db.getUploadedSessionState.mockRejectedValueOnce(new Error("database down"));
+    let left = 50;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (left-- > 0) controller.enqueue(new Uint8Array(1000));
+        else controller.close();
+      },
+    });
+    const headers = { "content-type": "multipart/form-data; boundary=x" };
+    const init = { method: "POST", headers, body, duplex: "half" };
+    const result = await submit(DM, new Request("http://localhost/", init as RequestInit));
+    expect(result).toMatchObject({ kind: "fail", status: 503 });
+    expect(left).toBe(-1);
+  });
+
   it("stores another try under other keys", async () => {
     await upload(DM, TRACKS);
     await upload(DM, TRACKS);
@@ -150,7 +168,11 @@ describe("ingest action (a file per player)", () => {
   it.each([
     [DM, true],
     [PLAYER, false],
+    // A player who is a site admin.
+    [REMOVED, true],
   ])("tells the page whether %s may delete a session: %s", async (user, canDelete) => {
+    access.members.get(CAMPAIGN)!.set(REMOVED, "player");
+    access.admins.add(REMOVED);
     const result = await outcome(() =>
       route.load(routeEvent(route.load as never, { user, params: { id: CAMPAIGN } }) as never),
     );

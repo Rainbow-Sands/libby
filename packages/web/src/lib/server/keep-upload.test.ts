@@ -24,6 +24,7 @@ const {
   sessionIdToFill,
   uploadedSessionId,
   uploadState,
+  whatBecameOf,
   whileArriving,
 } = await import("./keep-upload.ts");
 
@@ -95,6 +96,40 @@ describe("keepUpload", () => {
     expect(storage.deleted).toEqual([]);
   });
 
+  describe("while an earlier try waits for its session", () => {
+    const earlier = { ...upload, recordingObjectKey: "sessions/room-1/a0/recording.m4a" };
+    beforeEach(() => {
+      storage.noted.add("room-1");
+      storage.readStoredUpload.mockResolvedValue(earlier);
+    });
+
+    it.each([
+      ["saved", async () => "created" as const],
+      ["pending", down],
+      ["failed", async () => "deleted" as const],
+    ])("relies on that one, and keeps no audio of its own (%s)", async (kept, settle) => {
+      storage.settleStoredUpload.mockImplementation(settle);
+      expect(await keep()).toBe(kept);
+      expect(storage.settleStoredUpload).toHaveBeenCalledWith(earlier);
+      expect(storage.settleStoredUpload).not.toHaveBeenCalledWith(upload);
+      // Nor does its note become newer than the upload.
+      expect(storage.noteStoredUpload).not.toHaveBeenCalled();
+      expect(storage.deleted).toEqual(["sessions/room-1/a1/recording.m4a"]);
+    });
+
+    it.each([
+      ["its audio is gone", () => storage.isGone.mockResolvedValue(true)],
+      ["storage can't say so", () => storage.isGone.mockRejectedValue(new Error("no"))],
+      ["its note can't be read", () => storage.readStoredUpload.mockRejectedValue(new Error("no"))],
+    ])("relies on itself when %s", async (_what, fail) => {
+      fail();
+      storage.settleStoredUpload.mockImplementation(down);
+      expect(await keep()).toBe("pending");
+      expect(storage.noteStoredUpload).toHaveBeenCalledWith(upload);
+      expect(storage.deleted).toEqual([]);
+    });
+  });
+
   describe("without a note", () => {
     beforeEach(() => void storage.noteStoredUpload.mockRejectedValue(new Error("storage down")));
 
@@ -148,10 +183,35 @@ describe("the session of an upload", () => {
   it("is a new one when the first was deleted", async () => {
     const id = uploadedSessionId("room", "c1", "lyra", NAME);
     expect(await sessionIdToFill("room", "c1", "lyra", NAME)).toBe(id);
-    db.getUploadedSessionState.mockResolvedValue("deleted");
-    expect(await sessionIdToFill("room", "c1", "lyra", NAME)).not.toBe(id);
+    const deleted = new Set([id]);
+    db.getUploadedSessionState.mockImplementation(async (which) =>
+      deleted.has(which) ? "deleted" : null,
+    );
+    const second = await sessionIdToFill("room", "c1", "lyra", NAME);
+    expect(second).not.toBe(id);
+    // The same one for another try.
+    expect(await sessionIdToFill("room", "c1", "lyra", NAME)).toBe(second);
+    deleted.add(second);
+    expect([id, second]).not.toContain(await sessionIdToFill("room", "c1", "lyra", NAME));
     db.getUploadedSessionState.mockImplementation(down);
     await expect(sessionIdToFill("room", "c1", "lyra", NAME)).rejects.toThrow("database down");
+  });
+});
+
+describe("whatBecameOf", () => {
+  it("tells of what was sent under a name after its session was deleted", async () => {
+    const named = ["room", "c1", "lyra", NAME] as const;
+    const states = new Map<string, string>();
+    db.getUploadedSessionState.mockImplementation(async (id) => states.get(id) ?? null);
+    const first = await sessionIdToFill(...named);
+    expect(await whatBecameOf(...named)).toEqual({ state: "none", sessionId: first });
+    states.set(first, "deleted");
+    const second = await sessionIdToFill(...named);
+    expect(await whatBecameOf(...named)).toEqual({ state: "deleted", sessionId: second });
+    storage.noted.add(second);
+    expect(await whatBecameOf(...named)).toEqual({ state: "pending", sessionId: second });
+    states.set(second, "saved");
+    expect(await whatBecameOf(...named)).toEqual({ state: "saved", sessionId: second });
   });
 });
 

@@ -12,6 +12,8 @@ export const uploadStorage = {
   // Uploads with a note about them.
   noted: new Set<string>(),
   noteStoredUpload: vi.fn(),
+  // Of the audio of an earlier try.
+  isGone: vi.fn<(objectKey: string) => Promise<boolean>>(),
   isUploadNoted: vi.fn<(sessionId: string) => Promise<boolean>>(),
   listStoredUploads: vi.fn<() => Promise<WaitingUpload[]>>(),
   readStoredUpload: vi.fn<(sessionId: string) => Promise<StoredUpload>>(),
@@ -41,6 +43,7 @@ export function resetUploadStorage(): void {
   storage.isUploadNoted
     .mockReset()
     .mockImplementation(async (sessionId) => storage.noted.has(sessionId));
+  storage.isGone.mockReset().mockResolvedValue(false);
   storage.settleStoredUpload.mockReset().mockImplementation(async ({ sessionId }) => {
     storage.noted.delete(sessionId);
     return "created";
