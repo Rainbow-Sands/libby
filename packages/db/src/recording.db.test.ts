@@ -488,18 +488,24 @@ describe("a clip recorded while the database was down", () => {
     });
   });
 
-  it("is refused when it began after the session ended", async () => {
+  // A clock was set: the bot takes no clip once it has ended a recording.
+  it("is kept though it seems to have begun after the bot ended the session", async () => {
     const recording = await startRecording();
     await recordClip(recording, "slow");
     await closeSession(recording.sessionId, recording.runId);
 
-    const refs = [late("in-time", before()), late("too-late", after())];
-    expect(await registerLateSegments(recording.sessionId, recording.runId, refs)).toEqual({
-      refused: ["too-late"],
-      unusable: [],
-    });
-    expect(await segment(recording.sessionId, "in-time")).toBeDefined();
-    expect(await segment(recording.sessionId, "too-late")).toBeUndefined();
+    const refs = [late("in-time", before()), late("clock-set-back", after())];
+    expect(await registerLateSegments(recording.sessionId, recording.runId, refs)).toEqual(
+      ACCEPTED,
+    );
+    // Else a run that is stuck would seem to go on until then.
+    const { updatedAt } = (await segment(recording.sessionId, "clock-set-back"))!;
+    expect(updatedAt.getTime()).toBeLessThanOrEqual(Date.now());
+    for (const { segmentId } of refs) {
+      expect(await markSegmentReady(recording.sessionId, recording.runId, segmentId)).toBe(
+        "queued",
+      );
+    }
   });
 
   it("is refused once its session was deleted, but not when the session is merely unknown", async () => {

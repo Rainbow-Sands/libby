@@ -461,8 +461,7 @@ export function attachRecordingSession(
   let lastClipAt = resumed?.awaySince.getTime() ?? 0;
   // Until when the session went on, for people: the last time it recorded, if
   // that isn't now. `endsAt` is its end in Postgres and in the note on disk
-  // (stop-mark.ts). No clip may have begun after that, as a late one would be
-  // refused and deleted. After a restart there may be one from before that
+  // (stop-mark.ts). No clip may have begun after that. After a restart there may be one from before that
   // nobody here knows of, for example on a disk that is missing now. It may have
   // begun at any time until this process took over.
   const wentOnUntil = () => {
@@ -902,7 +901,7 @@ export function attachRecordingSession(
     });
     // A clip Postgres didn't register waits on disk with its sidecar.
     // saveUnsavedClips tries again when the session ends, and drops it only if
-    // the session was deleted, or stopped before the clip began.
+    // the session was deleted, or an admin stopped it before the clip began.
     const startedAtMs = performance.now();
     const activation = startActivation(
       sessionDir,

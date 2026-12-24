@@ -75,10 +75,8 @@ export const fakeWorker = {
   },
   registerLateAudioSegments: async (_session: string, _run: string, refs: SegmentRef[]) => {
     await reach();
-    const late = ({ timestamp }: SegmentRef) =>
-      database.endedAt !== null && new Date(timestamp) >= database.endedAt;
-    refs.filter((ref) => !late(ref)).forEach(register);
-    return { refused: refs.filter(late).map(({ segmentId }) => segmentId), unusable: [] };
+    refs.forEach(register);
+    return { refused: [], unusable: [] };
   },
   completeAudioSegment: async (_session: string, _run: string, file: string, ref: SegmentRef) => {
     await reach();

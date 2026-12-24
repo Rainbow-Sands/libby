@@ -184,8 +184,8 @@ async function setAside(sessionDir: string, segmentId: string, reason: string): 
 }
 
 // Registers the clips that have a sidecar, so they can be saved like any
-// other. A clip refused for good (its session was deleted, or stopped before
-// the clip began) is deleted, as is one with no usable audio. One the disk
+// other. A clip refused for good (its session was deleted, or an admin stopped it
+// before the clip began) is deleted, as is one with no usable audio. One the disk
 // can't read now is left for the next time. Rejects when a clip couldn't be
 // registered but may be later, or the disk can't list them: the session must
 // not close without them. Two callers may do this at once: registering a clip
@@ -259,7 +259,7 @@ async function registerBatch(
   if (kept) console.log(`[session] registered ${kept} late clip(s) of ${sessionId}`);
   if (refused.size) {
     console.warn(
-      `[session] deleted ${refused.size} clip(s) of ${sessionId}: it was deleted, or stopped before they began`,
+      `[session] deleted ${refused.size} clip(s) of ${sessionId}: it was deleted, or an admin stopped it before they began`,
     );
   }
 }
