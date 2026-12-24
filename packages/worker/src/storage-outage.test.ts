@@ -49,7 +49,7 @@ const db = vi.hoisted(() => ({
   waitTrackSplit: vi.fn(async () => "began"),
   exhaustTrackSplit: vi.fn(async () => true),
   failTrackSplit: vi.fn(),
-  noteTrackOverTime: vi.fn(),
+  requeueTrackOverTime: vi.fn(),
   recordStorageAnswer: vi.fn(async (bucket: string, operation: string) => {
     const key = `${bucket} ${operation}`;
     const known = state.outages.get(key);

@@ -26,7 +26,7 @@ import {
   createTrackUploadSession,
   exhaustTrackSplit,
   failTrackSplit,
-  noteTrackOverTime,
+  requeueTrackOverTime,
   waitTrackSplit,
   getTrackSplitTarget,
   listUnsplitTracks,
@@ -573,15 +573,15 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
   it("counts runs into the time limit anew for each run and track", async () => {
     const { sessionId, runId, job } = await upload(["lyra", "pip"]);
     const pip = job("track-02");
-    expect(await noteTrackOverTime(pip)).toBe(false);
-    expect(await noteTrackOverTime(job("track-01"))).toBe(false);
+    expect(await requeueTrackOverTime(pip, randomUUID())).toBe(true);
+    expect(await requeueTrackOverTime(job("track-01"), randomUUID())).toBe(true);
     // Held for the storage in between: a new job of the same run.
     await waitTrackSplit(pip, randomUUID(), "S3 is away", 60);
     expect(await getTrackSplitTarget(pip)).not.toBeNull();
-    expect(await noteTrackOverTime(pip)).toBe(true);
+    expect(await requeueTrackOverTime(pip, randomUUID())).toBe(false);
     await failTrackSplit(pip, TRACK_BREAKS_FFMPEG);
     // A late job leaves the reason alone, which Run again goes by.
-    await noteTrackOverTime(pip);
+    await requeueTrackOverTime(pip, randomUUID());
     expect((await segment(sessionId, "track-02"))!.error).toBe(TRACK_BREAKS_FFMPEG);
     // The other one got through after all.
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 3)]);
@@ -592,9 +592,31 @@ describe("running a session again whose tracks were never cut (Postgres)", () =>
 
     const again = { ...pip, runId: await startFailedTranscriptionRetry(sessionId) };
     // A late job of the run before changes nothing.
-    await noteTrackOverTime(pip);
-    expect(await noteTrackOverTime(again)).toBe(false);
-    expect(await noteTrackOverTime(again)).toBe(true);
+    await requeueTrackOverTime(pip, randomUUID());
+    expect(await requeueTrackOverTime(again, randomUUID())).toBe(true);
+    expect(await requeueTrackOverTime(again, randomUUID())).toBe(false);
+  });
+
+  it("queues a track that ran into the time limit behind the tracks waiting now", async () => {
+    const first = await upload(["lyra", "pip"]);
+    const other = await upload(["quill"]);
+    const pip = first.job("track-02");
+    const [taken] = (await jobs(JOB_QUEUES.splitTrack)).filter(
+      ({ data }) => data.runId === first.runId && data.segmentId === "track-02",
+    );
+    expect(await requeueTrackOverTime(pip, taken!.id)).toBe(true);
+    const later = await upload(["wren"]);
+    const queued = await jobs(JOB_QUEUES.splitTrack);
+    expect(queued.slice(2).map(({ data }) => data)).toEqual([
+      other.job("track-01"),
+      pip,
+      later.job("track-01"),
+    ]);
+    // The second run into the limit queues nothing, nor does a late one.
+    expect(await requeueTrackOverTime(pip, queued[3]!.id)).toBe(false);
+    await failTrackSplit(pip, TRACK_BREAKS_FFMPEG);
+    expect(await requeueTrackOverTime(pip, queued[3]!.id)).toBe(false);
+    expect(await jobs(JOB_QUEUES.splitTrack)).toHaveLength(5);
   });
 
   it("finishes a session that never finished without a track that breaks ffmpeg again", async () => {

@@ -42,7 +42,7 @@ import {
   recordProcessingRunError,
   failSpeakerDetection,
   failTrackSplit,
-  noteTrackOverTime,
+  requeueTrackOverTime,
   getSpeakerDetectionTarget,
   waitSpeakerDetection,
   failSegmentTranscription,
@@ -1303,12 +1303,15 @@ export async function splitTrackOne(
     // last attempt ends so too, minutes after the others and with the whole file
     // in reach, it is the file, and it doesn't cost the other tracks. "Run again"
     // still tries it, since a newer ffmpeg may get through it. Anything the machine did, such as running out of memory or disk, never counts.
-    // The second run into the time limit is enough: each takes up to hours, in
-    // which other people's tracks wait.
+    // The second run into the time limit is enough, and it waits its turn behind
+    // the tracks in the queue: each takes up to hours, in which other people's
+    // tracks wait.
     const suspect = signal?.aborted ? null : fileSuspect(failure);
-    const overTimeAgain = suspect === "too slow" && (await noteTrackOverTime(job));
-    if (overTimeAgain || (suspect && retryCount >= SPLIT_TRACK_RETRIES)) {
-      const how = overTimeAgain ? "ran into the time limit twice" : "breaks ffmpeg every time";
+    const lastAttempt = retryCount >= SPLIT_TRACK_RETRIES;
+    const requeued =
+      suspect === "too slow" && !lastAttempt && (await requeueTrackOverTime(job, jobId));
+    if (!requeued && (suspect === "too slow" || (suspect && lastAttempt))) {
+      const how = lastAttempt ? "breaks ffmpeg every time" : "ran into the time limit twice";
       console.error(`[tracks] session ${job.sessionId} track ${job.segmentId} ${how}:`, failure);
       await failTrackSplit(job, TRACK_BREAKS_FFMPEG);
       return;
@@ -1323,6 +1326,7 @@ export async function splitTrackOne(
         console.error(`[tracks] could not end the wait of run ${job.runId}:`, waitError),
       );
     }
+    if (requeued) return;
     throw failure;
   }
 }
