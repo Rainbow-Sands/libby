@@ -28,6 +28,7 @@ import {
   alsoFindTracks,
   audioExpiredFix,
   audioNotFoundFix,
+  missingClipsFixes,
   clipFailureFix,
   UNSAVED_CLIPS_FIX,
   waitingClipsFix,
@@ -496,9 +497,9 @@ function missingAudioFix(problem: SessionProblem): FailureFix | null {
     return alsoFindTracks(fix, goneTracks, audioKept);
   }
   const { days } = audioLimit();
-  return expiredClips === tried && days !== null
-    ? audioExpiredFix(days)
-    : audioNotFoundFix(audioBucket, audioKept, expiredClips);
+  if (expiredClips === 0 || days === null) return audioNotFoundFix(audioBucket, audioKept);
+  if (expiredClips === tried) return audioExpiredFix(days);
+  return missingClipsFixes(audioBucket, { ...problem.clipFailures, audioKept }).reduce(bothFixes);
 }
 
 function clipCounts(problem: SessionProblem): FailedSessionClips {
