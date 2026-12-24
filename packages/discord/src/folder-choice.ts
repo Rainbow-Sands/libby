@@ -173,8 +173,21 @@ let nearlyFull: string | null = null;
 // The place for a new recording: the first that takes a file in good time and isn't nearly full,
 // RECORDINGS_DIR before the fallback. Else the first that has room and is only slow to flush. Else
 // RECORDINGS_DIR as long as it takes anything, else null. `within` is the folder there that has
-// to be writable. Never rejects.
-export async function findRecordingsDir(within = ""): Promise<string | null> {
+// to be writable. Whoever asks for the same one meanwhile gets the same answer, so that of two
+// /starts in a server the first goes first: two timers that end together do so in any order.
+// Never rejects.
+export function findRecordingsDir(within = ""): Promise<string | null> {
+  let choice = choices.get(within);
+  if (!choice) {
+    choice = choose(within).finally(() => choices.delete(within));
+    choices.set(within, choice);
+  }
+  return choice;
+}
+
+const choices = new Map<string, Promise<string | null>>();
+
+async function choose(within: string): Promise<string | null> {
   await checkFallback();
   const [usual, fallback] = recordingsDirs();
   const first = await test(usual!, within);

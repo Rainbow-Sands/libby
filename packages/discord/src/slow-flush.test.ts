@@ -77,6 +77,26 @@ describe("the place for a new recording when files take long to flush", () => {
     expect(fs.open).toHaveBeenCalledTimes(2);
   }, 60_000);
 
+  it("goes to the first of two /starts in a server", async () => {
+    flushesTake(30, usual, fallback);
+    const order: string[] = [];
+    const start = async (guild: string, which: string) => {
+      expect(await pickRecordingsDir(guild)).toBe(usual);
+      order.push(`${guild} ${which}`);
+    };
+    // Many servers, each at its own moment, as the second would win only now and then.
+    const guilds = Array.from({ length: 60 }, (_, n) => `guild-${n}`);
+    const starts = guilds.map(async (guild, n) => {
+      await sleep(n * 17);
+      const first = start(guild, "first");
+      await sleep(5 + n * 7);
+      await Promise.all([first, start(guild, "second")]);
+    });
+    await Promise.all(starts);
+    const winners = guilds.map((guild) => order.find((who) => who.startsWith(`${guild} `)));
+    expect(winners).toEqual(guilds.map((guild) => `${guild} first`));
+  }, 60_000);
+
   it("is a quick fallback beside a slow RECORDINGS_DIR", async () => {
     flushesTake(60, usual);
     expect(await pickRecordingsDir("guild-1")).toBe(fallback);
