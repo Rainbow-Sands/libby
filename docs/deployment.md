@@ -116,8 +116,8 @@ What a rule loses for good:
 
 Without a rule, leave `AUDIO_KEEP_DAYS` unset. With a rule and no setting, Libby
 promises to keep audio that will be deleted. Libby herself removes a session's
-audio only when the session is deleted (and an uploaded per-player file once it is
-cut into clips, which hold all of its speech).
+audio only when the session is deleted. An uploaded per-player file is kept beside
+the clips cut from it, so such a session takes the room of both.
 
 The worker and the web app must be allowed to list the audio bucket. The worker
 looks there for uploads the web app stored while the database was away, and makes

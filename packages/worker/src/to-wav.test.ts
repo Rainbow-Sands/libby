@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convertLimitMs, cutClip, ffmpeg, FfmpegError, ffmpegStep, toWav } from "./clip-audio.ts";
 import { FfmpegStepError, UnrecoverableTaskError } from "./errors.ts";
 
-// An upload is deleted once its clips are cut, so a disk error must never pass
+// Nothing cuts an upload again once it has its clips, so a disk error must never pass
 // for a shorter or an unreadable recording, and damage in the file itself must
 // not pass for a disk error.
 

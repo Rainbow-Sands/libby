@@ -32,7 +32,7 @@ import {
 //
 // A track waiting to be split is a segment whose audio is still "recording",
 // which holds the transcription barrier; once split it is "discarded" and its
-// clips take its place.
+// clips take its place. Its file stays in storage until the session is deleted.
 
 export interface UploadedTrack {
   segmentId: string;

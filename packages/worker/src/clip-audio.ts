@@ -260,7 +260,7 @@ export async function ffmpegStep<T>(
 }
 
 // Turns an upload into a 16 kHz mono 16-bit WAV, which every model and cut
-// below reads. An upload is deleted once its clips are cut from this, so it
+// below reads. Nothing cuts an upload again once it has its clips, so it
 // resolves only when ffmpeg got to read all of it: a disk that fails halfway
 // makes ffmpeg stop early, and one that fails at the start makes the file look
 // like no audio at all. Either is settled by reading the whole file here,

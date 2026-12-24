@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SplitTrackJob, TrackClip, TrackSplitTarget } from "@rainbot/db";
 
 // Splitting a per-player track: the clips are dated from where their speech
@@ -37,9 +37,16 @@ vi.mock("@rainbot/storage", async () => ({
 // Three minutes of 16 kHz WAV, with speech at 31-32 s and 55.6-58.5 s.
 const audio = vi.hoisted(() => ({
   silenceLog: "",
+  measurable: true,
+  sound: Buffer.alloc(2),
   toWav: vi.fn(async (_input: string, wav: string) => {
     const { writeFile: write } = await import("node:fs/promises");
-    await write(wav, Buffer.alloc(44 + 180 * 32_000));
+    const header = Buffer.alloc(44);
+    if (audio.measurable) {
+      header.writeUInt32LE(16, 16);
+      header.write("data", 36, "latin1");
+    }
+    await write(wav, Buffer.concat([header, Buffer.alloc(180 * 32_000, audio.sound)]));
   }),
   ffmpeg: vi.fn(async () => audio.silenceLog),
   cutClip: vi.fn(async (_wav: string, _clip: unknown, file: string) => {
@@ -54,7 +61,14 @@ vi.mock("./clip-audio.ts", async (importOriginal) => ({
   cutClip: audio.cutClip,
 }));
 
-const { splitTrack } = await import("./split-track.ts");
+const measuring = vi.hoisted(() => ({ measureBlocks: vi.fn() }));
+vi.mock("./silence.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./silence.ts")>();
+  measuring.measureBlocks.mockImplementation(actual.measureBlocks);
+  return { ...actual, measureBlocks: measuring.measureBlocks };
+});
+
+const { findTrackClips, splitTrack } = await import("./split-track.ts");
 const { FfmpegStepError, TrackGoneError, UnrecoverableTaskError } = await import("./errors.ts");
 const { FfmpegError } = await import("./clip-audio.ts");
 
@@ -62,6 +76,8 @@ const JOB: SplitTrackJob = { sessionId: "manual-1", runId: "run-1", segmentId: "
 
 beforeEach(() => {
   vi.clearAllMocks();
+  audio.measurable = true;
+  audio.sound = Buffer.alloc(2);
   db.target = {
     ...JOB,
     audioObjectKey: "audio/manual-1/track-02.flac",
@@ -78,6 +94,15 @@ beforeEach(() => {
     "silence_end: 180 | silence_duration: 121.5",
   ].join("\n");
 });
+
+// What silencedetect logs for one line, and for lines of 20 seconds each, padding included.
+const between = (start: number, end: number) =>
+  `silence_start: 0\nsilence_end: ${start}\nsilence_start: ${end}`;
+const lines = (count: number) =>
+  Array.from(
+    { length: count },
+    (_, i) => `silence_start: ${i ? i * 25 - 5 : 0}\nsilence_end: ${i * 25 + 0.5}`,
+  ).join("\n") + `\nsilence_start: ${count * 25 - 5}`;
 
 describe("splitTrack", () => {
   it("cuts a clip per line, dated by where its audio starts in the track", async () => {
@@ -101,8 +126,100 @@ describe("splitTrack", () => {
       },
     ]);
     expect(storage.uploadFile).toHaveBeenCalledTimes(2);
-    // Its clips hold all of its speech, so the whole track is removed.
-    expect(storage.deleteObjects).toHaveBeenCalledWith(["audio/manual-1/track-02.flac"]);
+    // The track stays in storage beside its clips.
+    expect(storage.deleteObjects).not.toHaveBeenCalled();
+  });
+
+  describe("of a quiet track", () => {
+    // What silencedetect finds at the usual level, and at the lower one.
+    const heard = (usual: string, lower: string) =>
+      audio.ffmpeg.mockImplementation((async (args: string[]) =>
+        args[3]!.includes("=-40dB") ? usual : lower) as never);
+    const seconds = () =>
+      db.completeTrackSplit.mock.calls.map(([, clips]) =>
+        clips.reduce(
+          (sum, c) => sum + (Date.parse(c.endedAt!) - Date.parse(c.timestamp)) / 1000,
+          0,
+        ),
+      );
+
+    beforeEach(() => {
+      // A buzz at 160 Hz of about -45 dB, with gaps that keep it from being hiss.
+      audio.sound = Buffer.alloc(16_000);
+      for (let at = 0; at < 9_600; at += 2) {
+        audio.sound.writeInt16LE(at % 200 < 100 ? 180 : -180, at);
+      }
+    });
+    afterEach(() => audio.ffmpeg.mockImplementation(async () => audio.silenceLog));
+
+    it("cuts at a lower level, with the same clips at every try", async () => {
+      heard(between(10, 12), between(10, 22));
+      await splitTrack(JOB);
+      await splitTrack(JOB);
+      const filters = audio.ffmpeg.mock.calls.map((call) => (call as unknown[][])[0]![3]);
+      expect(filters[0]).toBe("silencedetect=noise=-40dB:d=0.5");
+      expect(filters[1]).toMatch(/^silencedetect=noise=-70.*dB:/);
+      expect(filters.slice(2)).toEqual(filters.slice(0, 2));
+      expect(seconds()[0]).toBeCloseTo(12.5, 0);
+      expect(db.completeTrackSplit.mock.calls[1]![1]).toEqual(
+        db.completeTrackSplit.mock.calls[0]![1],
+      );
+    });
+
+    it("measures it once more when the first read fails", async () => {
+      heard(between(10, 12), between(10, 22));
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      measuring.measureBlocks.mockRejectedValueOnce(new Error("EIO: i/o error, read"));
+      await splitTrack(JOB);
+      expect(measuring.measureBlocks).toHaveBeenCalledTimes(2);
+      expect(seconds()[0]).toBeCloseTo(12.5, 0);
+      expect(log).not.toHaveBeenCalled();
+      log.mockRestore();
+    });
+
+    it.each([
+      // Over 10 minutes: up to 7 times as much, and no more.
+      { usual: 5, lower: 35, cutAt: -60 },
+      { usual: 5, lower: 36, cutAt: -40 },
+      // Over 7 times as much: up to 10 minutes, and no more.
+      { usual: 1, lower: 30, cutAt: -60 },
+      { usual: 1, lower: 31, cutAt: -40 },
+      // Nothing at -40 dB.
+      { usual: 0, lower: 100, cutAt: -60 },
+    ])("cuts $lower lines at $cutAt dB where -40 dB finds $usual", async (row) => {
+      heard(row.usual ? lines(row.usual) : "silence_start: 0", lines(row.lower));
+      const { level, clips, tooMuch } = await findTrackClips("a.wav", 3_000, -60);
+      expect(level).toBe(row.cutAt);
+      expect(clips).toHaveLength(row.cutAt === -40 ? row.usual : row.lower);
+      expect(tooMuch).toEqual(
+        row.cutAt === -40 ? { usual: row.usual * 20, lower: row.lower * 20 } : undefined,
+      );
+    });
+
+    it("logs the seconds of both cuts when it goes back to -40 dB, and no names", async () => {
+      heard(lines(1), lines(31));
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      await splitTrack(JOB);
+      const text = log.mock.calls.flat().join("\n");
+      log.mockRestore();
+      expect(text).toMatch(
+        /session manual-1 track track-02: -70\S* dB gives \d+s to transcribe and -40 dB 20s/,
+      );
+      expect(text).not.toMatch(/lyra|flac/i);
+      expect(db.completeTrackSplit.mock.calls[0]![1]).toHaveLength(1);
+    });
+  });
+
+  it("cuts a track it can't measure at -40 dB", async () => {
+    audio.measurable = false;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await splitTrack(JOB);
+    expect((audio.ffmpeg.mock.calls[0] as unknown[][])[0]![3]).toBe(
+      "silencedetect=noise=-40dB:d=0.5",
+    );
+    expect(db.completeTrackSplit.mock.calls[0]![1]).toHaveLength(2);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
   });
 
   it("hands the job's signal to every ffmpeg", async () => {
