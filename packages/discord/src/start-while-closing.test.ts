@@ -52,6 +52,7 @@ vi.mock("@rainbot/db", async () => {
     reach,
     isDataError: () => false,
     isDatabaseUnreachable: (error: { code?: string }) => error.code === "ECONNREFUSED",
+    isDatabaseTrouble: (error: { code?: string }) => error.code === "ECONNREFUSED",
     getCampaignsForGuild: async () => (
       await reach(),
       [{ id: "campaign-1", name: "The Sunken Library" }]

@@ -38,6 +38,7 @@ const db = vi.hoisted(() => ({
     campaign.dmId === user.id,
   failProcessingRun: vi.fn(),
   isDatabaseUnreachable: (error: Error) => String(error.cause ?? error).includes("down"),
+  isDatabaseTrouble: (error: Error) => String(error.cause ?? error).includes("down"),
   getCampaignMeta: vi.fn(async () => null),
   getCampaignRoleHolders: vi.fn(async () => ({ memberIds: [], adminIds: [] })),
   getProcessingRun: vi.fn(),

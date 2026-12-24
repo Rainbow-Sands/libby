@@ -597,8 +597,9 @@ minutes, then its run is marked failed (`failProcessingRun`) so the next startup
 crash-loop on it; the other sessions and guilds recover meanwhile. A guild
 whose sessions can't be listed is listed again on the same schedule and then
 recovered as usual. A try that fails because the database is unreachable
-(`isDatabaseUnreachable`) doesn't count towards the 13 minutes: recovery goes on
-until the database is back, and the six hours then decide whether the session is
+(`isDatabaseUnreachable`), or there but in trouble whatever is asked of it, such as a missing table or
+a full disk (`isDatabaseTrouble`), doesn't count towards the 13 minutes: recovery goes on
+every 30 seconds until the database works again (with such trouble for six hours, as it may never end), and the six hours then decide whether the session is
 resumed. The bot starts without a database too, so that a `/stop` meanwhile is
 remembered. When a session can't be marked failed either, or its guild can't be listed
 for another reason, it (or the guild's sessions from before the startup, never
@@ -606,8 +607,8 @@ one `/start` began in this process: `noteStartedHere`) is
 registered with `addUnfinishedShutdown` and closed, not rejoined, once the
 database is back. Such a session, and one whose own shutdown keeps
 failing, is marked failed only after three passes failed on the session itself
-(`shutdown-failures.ts`): an unreachable database (`isDatabaseUnreachable`)
-never counts. The registered function says what it did, and `/stop` words its reply by
+(`shutdown-failures.ts`): an unreachable database never counts, and one in trouble
+only after six hours of that. The registered function says what it did, and `/stop` words its reply by
 that.
 
 `/start`, `/stop` and the Stop button don't wait for the next try: they start it

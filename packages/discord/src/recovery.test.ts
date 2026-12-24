@@ -43,6 +43,7 @@ const clipFiles = vi.hoisted(() => ({
 vi.mock("@rainbot/db", async (importOriginal) => {
   const {
     canManageCampaign,
+    isDatabaseTrouble,
     isDatabaseUnreachable,
     RecordingAlreadyOpenError,
     RecordingIdUsedError,
@@ -50,6 +51,7 @@ vi.mock("@rainbot/db", async (importOriginal) => {
   return {
     ...db,
     canManageCampaign,
+    isDatabaseTrouble,
     isDatabaseUnreachable,
     RecordingAlreadyOpenError,
     RecordingIdUsedError,
@@ -1408,6 +1410,73 @@ describe("recoverSessions", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+const failing = (code = "42P01") =>
+  new Error("Failed query", { cause: Object.assign(new Error("no such table"), { code }) });
+
+// The database answers, but e.g. a migration hasn't run or its disk is full.
+describe("a database that fails for another reason than being away", () => {
+  const MINUTE = 60_000;
+  const bot = () => fakeBot(["guild-1"], [voiceChannel("channel-s1")]);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    [
+      "its people can't be read",
+      () => {
+        db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+        return db.getSessionPeople;
+      },
+    ],
+    ["the sessions can't be listed", () => db.getRecoverableSessionsForGuild],
+  ])("resumes the session once it works again, long after: %s", async (_what, prepare) => {
+    const query = prepare();
+    query.mockRejectedValue(failing());
+    await recoverSessions(bot());
+    await vi.advanceTimersByTimeAsync(3 * 60 * MINUTE);
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    // Twice a minute at most.
+    expect(query.mock.calls.length).toBeLessThanOrEqual(3 * 60 * 2 + 2);
+
+    query.mockResolvedValue(
+      (query === db.getSessionPeople
+        ? { userIds: ["user-1"], lastClipAt: new Date(), recordingsDisk: null }
+        : [{ ...recoverable("s1", "recording"), lastHeartbeatAt: new Date() }]) as never,
+    );
+    db.getRecoverableSessionsForGuild.mockResolvedValue([
+      { ...recoverable("s1", "recording"), lastHeartbeatAt: new Date() } as never,
+    ]);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(session.attachRecordingSession).toHaveBeenCalledOnce();
+  });
+
+  it("gives up on it in the end, after more than six hours", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    db.getSessionPeople.mockRejectedValue(failing());
+    const { retries } = await recoverSessions(bot());
+    await vi.advanceTimersByTimeAsync(6 * 60 * MINUTE);
+    expect(db.failProcessingRun).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    await retries;
+    expect(db.failProcessingRun).toHaveBeenCalledOnce();
+    expect(session.attachRecordingSession).not.toHaveBeenCalled();
+  });
+
+  it("still gives up after 13 minutes on what is wrong with the session's rows", async () => {
+    db.getRecoverableSessionsForGuild.mockResolvedValue([recoverable("s1", "recording")]);
+    db.getSessionPeople.mockRejectedValue(failing("23503"));
+    const { retries } = await recoverSessions(bot());
+    await vi.advanceTimersByTimeAsync(14 * MINUTE);
+    await retries;
+    expect(db.failProcessingRun).toHaveBeenCalledOnce();
   });
 });
 

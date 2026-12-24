@@ -805,6 +805,7 @@ export {
 } from "./speaker-turns.ts";
 export {
   isDatabaseRefusing,
+  isDatabaseTrouble,
   isDatabaseUnreachable,
   isFromDatabase,
   isQueryCanceled,

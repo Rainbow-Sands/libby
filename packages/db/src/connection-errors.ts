@@ -81,6 +81,23 @@ export function isDatabaseRefusing(error: unknown): boolean {
   );
 }
 
+// Classes of Postgres's errors that are about the database itself, whatever was
+// asked of it: a table, column or right that is missing, a full disk, no memory, a lock
+// that others hold, a damaged file. What a row holds or breaks (22 and 23) isn't.
+const DATABASE_CLASSES = /^(0A|25|28|3D|3F|40|42|53|55|57|58|F0|XX)[0-9A-Z]{3}$/;
+
+// Whether an error says that something is wrong with the database, there or not,
+// rather than with the rows that were asked about.
+export function isDatabaseTrouble(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { code } = error as { code?: unknown };
+  return (
+    isDatabaseUnreachable(error) ||
+    (typeof code === "string" && DATABASE_CLASSES.test(code)) ||
+    isDatabaseTrouble(error.cause)
+  );
+}
+
 // Whether Postgres canceled a query, usually one that waited for a lock longer
 // than limitQueries allows. Its transaction was rolled back, unless what was
 // canceled was the answer to its commit.
