@@ -4,6 +4,7 @@ import { db } from "./client.ts";
 import type { StoppableCampaignWork } from "./domain.ts";
 import { enqueueCampaignBackfill, enqueueRecapLinks, startJobQueue } from "./jobs.ts";
 import { needsRecapLinksSql } from "./recap-link-store.ts";
+import { withoutParams } from "./stored-error.ts";
 import {
   campaigns,
   handledWorldHeads,
@@ -150,7 +151,7 @@ export async function listStoppedWork(): Promise<StoppedCampaignWork[]> {
     campaignId: row.campaign_id,
     campaignName: row.campaign_name,
     work: row.work,
-    error: row.error,
+    error: withoutParams(row.error),
     at: new Date(row.at_ms),
     sessionId: row.session_id,
     sessionTitle: row.session_title,

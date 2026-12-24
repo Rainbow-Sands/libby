@@ -2,7 +2,13 @@ import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, expect, it } from "vitest";
 import { db } from "./client.ts";
-import { describeDatabaseError, storedErrorMessage } from "./stored-error.ts";
+import { JOB_QUEUES, startJobQueue } from "./jobs.ts";
+import {
+  describeDatabaseError,
+  describeKeptError,
+  errorForLog,
+  storedErrorMessage,
+} from "./stored-error.ts";
 
 const SECRET = "what Alice said";
 const client = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
@@ -56,4 +62,25 @@ it("leaves out the row that a constraint refused", async () => {
     );
     expect(describeDatabaseError(error)).not.toContain(SECRET);
   }
+});
+
+it("says the same of an error that pg-boss kept with a job, and nothing private in the log", async () => {
+  const error = await failure(db.execute(sql`select ${SECRET}::text from no_such_table`));
+  const said =
+    'Database error: relation "no_such_table" does not exist (42P01)\nFailed query: select $1::text from no_such_table';
+  const boss = await startJobQueue();
+  const queue = JOB_QUEUES.linkCampaignRecaps;
+  await boss.send(queue, { campaignId: "campaign-1" });
+  const [job] = await boss.fetch(queue);
+  await boss.fail(queue, job!.id, error as object);
+  const [kept] = await db.execute<{ output: unknown }>(
+    sql`select output from pgboss.job where id = ${job!.id}`,
+  );
+  expect(JSON.stringify(kept!.output)).toContain(SECRET);
+  expect(describeKeptError(kept!.output)).toBe(said);
+
+  const logged = errorForLog(new Error("could not close it", { cause: error }));
+  expect(logged.startsWith(`${said}\n`)).toBe(true);
+  expect(logged).toContain("stored-error.db.test.ts:");
+  expect(logged).not.toContain(SECRET);
 });

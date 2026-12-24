@@ -47,6 +47,15 @@ const rewritten = (sessionId: string) =>
   );
 
 describe("recap links that gave up", () => {
+  it("are listed without the query's parameters, which entries once had", async () => {
+    const campaignId = await campaign();
+    await unlinkedSession(campaignId, 1);
+    await recordStoppedWork(campaignId, "links", "Failed query: insert $1\nparams: a secret");
+    expect(await listStoppedWork()).toEqual([
+      expect.objectContaining({ error: "Failed query: insert $1" }),
+    ]);
+  });
+
   it("are listed at the session they stopped at, counted once, and start again", async () => {
     const campaignId = await campaign();
     await unlinkedSession(campaignId, 1);

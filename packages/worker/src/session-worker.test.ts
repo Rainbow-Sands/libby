@@ -398,8 +398,14 @@ describe("processRun", () => {
 
   it("fails the run at once on an unrecoverable error", async () => {
     tasks.summarize.mockRejectedValue(new UnrecoverableTaskError("truncated"));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await expect(processRun("job-1", { runId: "run-1" })).resolves.toBeUndefined();
+
+    expect(errors).toHaveBeenCalledWith(
+      expect.stringMatching(/^\[worker\] session .* run run-1 failed at a step:$/),
+      expect.stringContaining("truncated"),
+    );
 
     expect(db.failProcessingRun).toHaveBeenCalledWith(
       "run-1",

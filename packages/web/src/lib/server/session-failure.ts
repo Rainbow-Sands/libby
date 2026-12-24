@@ -881,13 +881,23 @@ function describeBreaking(
   };
 }
 
+// What Libby's own text says before the database's words, once or more: the bot when it
+// gives up on a session, exhaustProcessingRun when the worker does.
+const BEFORE_DATABASE_ERROR =
+  /^(?:(?:Processing exhausted its retry limit|Session could not be recovered after a restart|Session could not be closed|Session never started, and could not be closed): )*/;
+
+// What the database said is for the admin to read: "connection refused" there has
+// nothing to do with an AI server. An AI service that uses the same words keeps them.
+function withoutDatabaseWords(stored: string): string {
+  const [before] = BEFORE_DATABASE_ERROR.exec(stored)!;
+  return stored.startsWith(DATABASE_ERROR, before.length) ? before : stored;
+}
+
 function describeError(
   stored: string | null,
   context: SessionFailureContext,
 ): SessionFailureReason {
-  // What the database said is for the admin to read: "connection refused" there has
-  // nothing to do with an AI server.
-  const error = stored?.split(DATABASE_ERROR)[0] ?? null;
+  const error = stored && withoutDatabaseWords(stored);
   const { clips } = context;
   const canRun = !clips || !nothingSaved(clips);
   const unknown = { ...UNKNOWN_FAILURE, recoverable: canRun };

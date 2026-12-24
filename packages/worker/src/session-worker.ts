@@ -6,10 +6,12 @@ import {
   SPLIT_TRACK_RETRIES,
   claimAggregationIfReady,
   describeDatabaseError,
+  describeKeptError,
   enqueueCampaignBackfill,
   enqueueRecapLinkNotice,
   enqueueRecapLinks,
   enqueueWorldUpdate,
+  errorForLog,
   markWorldUpdateSkipped,
   nextBackfillStep,
   nextRecapLinkStep,
@@ -771,7 +773,13 @@ export async function processRun(
     // The job goes back uncounted (runJob).
     if (await isDatabaseAway(error)) throw error;
     const { failure, slowHolds } = slowHold(asError(error), slowHoldsSoFar);
+    const logFailedStep = () =>
+      console.error(
+        `[worker] session ${sessionId ?? "?"} run ${payload.runId} failed at a step:`,
+        errorForLog(failure),
+      );
     if (failure instanceof UnrecoverableTaskError || failure instanceof ArtifactIntegrityError) {
+      logFailedStep();
       logPublishedRecap(
         payload.runId,
         await failProcessingRun(payload.runId, errorMessage(failure)),
@@ -831,6 +839,7 @@ export async function processRun(
       );
       return;
     }
+    logFailedStep();
     await recordProcessingRunError(payload.runId, errorMessage(failure)).catch((recordError) =>
       console.error(`[worker] could not record error for run ${payload.runId}:`, recordError),
     );
@@ -1359,11 +1368,10 @@ export async function stopCampaignWork(
   job: { data: { campaignId: string }; sourceOutput?: unknown },
 ): Promise<void> {
   // pg-boss puts its own words, such as a lapsed heartbeat's, under `value`.
-  const output = (job.sourceOutput ?? {}) as { message?: unknown; value?: { message?: unknown } };
-  const message = output.message ?? output.value?.message;
-  // A query's error holds all of what it was given.
-  const error =
-    typeof message === "string" ? message.slice(0, 2000) : "The job gave up without saying why";
+  const output = job.sourceOutput as { value?: unknown } | null | undefined;
+  const said = describeKeptError(output) ?? describeKeptError(output?.value);
+  // A query can be long.
+  const error = said?.slice(0, 2000) ?? "The job gave up without saying why";
   await recordStoppedWork(job.data.campaignId, work, error);
   console.error(`[${work}] campaign ${job.data.campaignId}: gave up after every retry: ${error}`);
 }

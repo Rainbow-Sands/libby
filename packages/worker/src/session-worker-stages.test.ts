@@ -574,6 +574,10 @@ describe("processRun stage loop", () => {
         expect.stringContaining("502"),
       );
       expect(db.failProcessingRun).not.toHaveBeenCalled();
+      expect(errors).toHaveBeenCalledExactlyOnceWith(
+        "[worker] session session-1 run run-1 failed at a step:",
+        expect.stringMatching(/^Error: 502 Bad Gateway\n +at /),
+      );
     });
 
     it("still throws the outage when recording its error fails too", async () => {
@@ -1050,6 +1054,18 @@ describe("runSessionWorker", () => {
       work,
       "job heartbeat timeout",
     );
+    const refused = {
+      message: "Failed query: insert … values ($1)\nparams: a secret",
+      query: "insert … values ($1)",
+      params: ["a secret"],
+      cause: { message: "permission denied", code: "42501", severity: "ERROR" },
+    };
+    errors.mockClear();
+    await handlers.get(queue)!([{ ...job, sourceOutput: refused }]);
+    const said = "Database error: permission denied (42501)\nFailed query: insert … values ($1)";
+    expect(db.recordStoppedWork).toHaveBeenLastCalledWith("campaign-1", work, said);
+    expect(errors.mock.calls).toEqual([[expect.stringContaining(said)]]);
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("a secret");
     await handlers.get(queue)!([{ ...job, sourceOutput: null }]);
     expect(db.recordStoppedWork).toHaveBeenLastCalledWith(
       "campaign-1",
