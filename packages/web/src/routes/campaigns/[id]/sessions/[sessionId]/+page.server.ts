@@ -42,7 +42,7 @@ import {
   requestWorldUpdateRetry,
 } from "@rainbot/worker";
 import { loadDetailedRecordArtifact, loadSessionLedgerArtifact } from "@rainbot/storage";
-import { ifStillGone, unsplitTracksConfirm } from "$lib/transcript-gaps";
+import { ifNoneWorks, unsplitTracksConfirm } from "$lib/transcript-gaps";
 import { requireCampaignManager } from "$lib/server/campaign-access";
 import {
   describeSessionFailure,
@@ -342,8 +342,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
     // words are still to be written up.
     unsplitTracksConfirm: unsplitTracksConfirm(
       unsplitTracks,
-      clipFailures?.goneTracks ?? [],
-      clipFailures ? ifStillGone(false, clipFailures, false) : null,
+      clipFailures ?? { goneTracks: [], breakingTracks: [] },
+      clipFailures ? ifNoneWorks(false, clipFailures, false) : null,
+      kept.hasRecap,
     ),
     canRetryWorldUpdate: worldUpdateRetry === "available",
     failedWorldNote: worldTooLate

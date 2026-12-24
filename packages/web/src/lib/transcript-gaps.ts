@@ -1,4 +1,5 @@
 import type {
+  BreakingTrack,
   ClipFailures,
   GoneTrack,
   KeptResults,
@@ -171,20 +172,48 @@ export function nothingLeftReason(tracks: GoneTrack[]): string {
   ].join(" ");
 }
 
-// What a run does when none of the recordings Libby no longer has is back: it
-// writes the recap anyway, it leaves everything as it is, or neither for certain.
-export type IfStillGone = "writes" | "nothing" | null;
+const NUMBERS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+// Whose recordings a run tries again. `partly`: the player has others.
+function recordingsOf(tracks: { username: string | null; partly: boolean }[]): string {
+  const players = new Map<string, { count: number; partly: boolean }>();
+  for (const { username, partly } of tracks) {
+    if (username === null) continue;
+    players.set(username, { count: (players.get(username)?.count ?? 0) + 1, partly });
+  }
+  const only = [...players].filter(([, { count, partly }]) => count === 1 && !partly);
+  const nameless = tracks.filter(({ username }) => username === null);
+  return NAMES.format([
+    ...(only.length === 1 ? [`${only[0]![0]}'s recording`] : []),
+    ...(only.length > 1 ? [`the recordings of ${NAMES.format(only.map(([name]) => name))}`] : []),
+    ...[...players]
+      .filter(([, { count, partly }]) => count > 1 || partly)
+      .map(([name, { count }]) => {
+        const number = count === 1 ? "one" : (NUMBERS[count - 2] ?? count);
+        return `${number} of ${name}'s recordings`;
+      }),
+    ...(nameless.length > 1 ? ["some of the players' recordings"] : []),
+    ...(nameless.length === 1
+      ? [nameless[0]!.partly ? "one of a player's recordings" : "one player's recording"]
+      : []),
+  ]);
+}
+
+// What a run does when it gets none of the recordings that Libby no longer has or
+// couldn't convert: it writes the recap anyway, it leaves everything as it is, or
+// neither for certain.
+export type IfNoneWorks = "writes" | "nothing" | null;
 
 // It writes for words that no transcript has yet, and tries every failed clip
 // again: that may give new words, unless its audio wasn't there the last time.
 // Words that are published already are written up again only along with such a
 // clip, or in a session that never finished. A finished one keeps its results
 // when there is nothing to do.
-export function ifStillGone(
+export function ifNoneWorks(
   finished: boolean,
   clips: Pick<ClipFailures, "retryableClips" | "notFoundClips" | "clipsWithWords">,
   unpublishedText: boolean,
-): IfStillGone {
+): IfNoneWorks {
   const { retryableClips, notFoundClips, clipsWithWords } = clips;
   if (unpublishedText || notFoundClips < retryableClips) return "writes";
   if (clipsWithWords > 0 && (!finished || retryableClips > 0)) return "writes";
@@ -193,26 +222,55 @@ export function ifStillGone(
 
 // What "Run again" does for a per-player session with tracks that were never cut
 // into clips, after its question. `unsplit` counts them, those gone from storage
-// (`goneTracks`) included.
+// and those that break the conversion included.
 export function unsplitTracksConfirm(
   unsplit: number,
-  goneTracks: GoneTrack[],
-  outcome: IfStillGone,
+  tracks: Pick<ClipFailures, "goneTracks" | "breakingTracks">,
+  outcome: IfNoneWorks,
+  hasRecap: boolean,
+): string {
+  return `${runForTracks(unsplit, tracks, outcome, hasRecap)} What she has already transcribed stays.`;
+}
+
+function runForTracks(
+  unsplit: number,
+  { goneTracks: gone, breakingTracks: breaking }: Parameters<typeof unsplitTracksConfirm>[1],
+  outcome: IfNoneWorks,
+  hasRecap: boolean,
 ): string {
   const writes = "transcribes what's missing, and writes the recap and title.";
-  const stays = "What she has already transcribed stays.";
-  if (goneTracks.length === 0) {
-    return `Libby cuts up the recordings she didn't get to, ${writes} ${stays}`;
+  if (gone.length + breaking.length < unsplit) {
+    if (breaking.length > 0) {
+      return "Libby goes through the recordings that are still missing, transcribes what she can, and writes the recap and title.";
+    }
+    const looks = gone.length > 0 ? " and looks again for the ones she no longer has" : "";
+    return `Libby cuts up the recordings she didn't get to${looks}, ${writes}`;
   }
-  if (goneTracks.length < unsplit) {
-    return `Libby cuts up the recordings she didn't get to and looks again for the ones she no longer has, ${writes} ${stays}`;
+  const { does, works, them, not } = tryAgain(gone, breaking);
+  if (outcome === "writes") return `Libby ${does} again, ${writes}`;
+  const again = hasRecap ? " again" : "";
+  const otherwise = outcome === "nothing" ? ` If ${not}, nothing changes.` : "";
+  return `Libby ${does} again. If ${works}, she transcribes ${them} and writes the recap and title${again}.${otherwise}`;
+}
+
+function tryAgain(gone: GoneTrack[], breaking: BreakingTrack[]) {
+  if (breaking.length === 0) {
+    const does = `looks for ${NAMES.format(goneRecordings(gone).map(({ what }) => what))}`;
+    return gone.length === 1
+      ? { does, works: "it's back", them: "it", not: "it isn't" }
+      : { does, works: "any of them are back", them: "them", not: "none are" };
   }
-  const what = NAMES.format(goneRecordings(goneTracks).map((gone) => gone.what));
-  if (outcome === "writes") return `Libby looks for ${what} again, ${writes} ${stays}`;
-  const [back, them, still] =
-    goneTracks.length === 1
-      ? ["it's back", "it", "it isn't"]
-      : ["any of them are back", "them", "none are"];
-  const otherwise = outcome === "nothing" ? ` If ${still}, nothing changes.` : "";
-  return `Libby looks for ${what} again. If ${back}, she transcribes ${them} and writes the recap and title again.${otherwise} ${stays}`;
+  const what = recordingsOf([
+    ...gone.map(({ username, hasMore }) => ({ username, partly: hasMore })),
+    ...breaking.map(({ username, of }) => ({ username, partly: of > 1 })),
+  ]);
+  // The page says what is wrong with each.
+  if (gone.length > 0) {
+    const works = "any of them work this time";
+    return { does: `tries ${what}`, works, them: "those", not: "none do" };
+  }
+  const does = `tries to convert ${what}`;
+  return breaking.length === 1
+    ? { does, works: "it works", them: "it", not: "it doesn't" }
+    : { does, works: "it works for any of them", them: "those", not: "it works for none" };
 }

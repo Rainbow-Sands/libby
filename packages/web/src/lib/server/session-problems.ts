@@ -12,7 +12,7 @@ import {
 } from "@rainbot/db";
 import { keptUntil } from "$lib/audio-kept";
 import type { AiBusyView, AiOutageView, AiSlowView } from "./ai-outages";
-import { goneTracksNote, ifStillGone, unsplitTracksConfirm } from "$lib/transcript-gaps";
+import { goneTracksNote, ifNoneWorks, unsplitTracksConfirm } from "$lib/transcript-gaps";
 import {
   sessionTitle,
   sessionWaitNotice,
@@ -323,11 +323,11 @@ function problemRetry(
   // failed clips again.
   if (problem.unsplitTracks > 0) {
     const { clipFailures, unpublishedText } = problem;
-    const otherwise = ifStillGone(problem.sessionStatus === "done", clipFailures, unpublishedText);
+    const otherwise = ifNoneWorks(problem.sessionStatus === "done", clipFailures, unpublishedText);
     return {
       ...sessionAction("retryFailedTranscriptions"),
       label: "Run again",
-      confirm: `Run ${session} again? ${unsplitTracksConfirm(problem.unsplitTracks, clipFailures.goneTracks, otherwise)}`,
+      confirm: `Run ${session} again? ${unsplitTracksConfirm(problem.unsplitTracks, clipFailures, otherwise, problem.hasRecap)}`,
     };
   }
   if (problem.failedClips > 0) {
