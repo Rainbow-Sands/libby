@@ -399,7 +399,8 @@ provider's
 - Any other 4xx is about the clip and fails it at once.
 - An answer without speech (no text, or every segment marked as no speech)
   completes the clip as silent, but doesn't replace text it had unless another
-  clip of the run got words (`settleSilentClips` in `@rainbot/db`). Text without
+  clip of the run got words (`settleSilentClips` in `@rainbot/db`), nor a line
+  that only the published transcript still has. Text without
   segments counts as speech: there is nothing to judge it by.
 
 ### Provider outages

@@ -108,7 +108,12 @@ export async function segment(sessionId: string, segmentId: string) {
 }
 
 // Claims and completes a clip's queued transcription as the worker would.
-export async function transcribeClip(sessionId: string, segmentId: string): Promise<void> {
+// `text` null: Whisper heard nothing in it.
+export async function transcribeClip(
+  sessionId: string,
+  segmentId: string,
+  text?: null,
+): Promise<void> {
   const row = await segment(sessionId, segmentId);
   if (!row?.transcriptionJobId || !row.transcriptionRunId) throw new Error("clip is not queued");
   const claimed = await claimSegmentForTranscription(
@@ -123,7 +128,7 @@ export async function transcribeClip(sessionId: string, segmentId: string): Prom
     row.transcriptionRunId,
     sessionId,
     segmentId,
-    transcriptOf(claimed),
+    text === null ? null : transcriptOf(claimed),
   );
 }
 

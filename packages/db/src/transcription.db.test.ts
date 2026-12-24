@@ -844,6 +844,25 @@ describe("the text a clip has while it is transcribed again", () => {
     expect(await texts(sessionId)).toEqual([OLD[0], "new", undefined]);
   });
 
+  it("isn't reported as unheard once a later try got words, nor by a run after that", async () => {
+    const { sessionId } = await published();
+    const stopped = await again(sessionId);
+    await complete(sessionId, "clip-1", null);
+    await failProcessingRun(stopped, "stopped");
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 1 });
+
+    const next = await startFailedTranscriptionRetry(sessionId);
+    await complete(sessionId, "clip-2", "new");
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 0 });
+    await complete(sessionId, "clip-3", "new");
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 0 });
+    await failProcessingRun(next, "stopped");
+
+    await db.transaction((tx) => takeOverClips(tx, sessionId, stopped));
+    expect(await texts(sessionId)).toEqual([OLD[0], "new", "new"]);
+    expect(await countKeptTexts(sessionId)).toEqual({ failed: 0, silent: 0 });
+  });
+
   it("stays, and the run goes on, when a retry hears nothing after a stopped run had words", async () => {
     const { sessionId } = await published();
     const stopped = await again(sessionId);
