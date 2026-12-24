@@ -13,7 +13,7 @@ import {
 import { waitingTrackSplitJobId } from "./processing-state.ts";
 import { processingRuns, sessionSegments, sessions } from "./schema.ts";
 import { failRun } from "./run-failure.ts";
-import { withoutLinesSql } from "./silent-transcript.ts";
+import { transcriptSilentSql } from "./silent-transcript.ts";
 import { endStorageHold, markProcessingRunWaiting, type WaitResult } from "./run-waiting.ts";
 import { advanceTranscriptionBarrier, lockRun } from "./transcription.ts";
 import {
@@ -426,6 +426,9 @@ export interface SilentRecordings {
   // and all of their clips were transcribed, without a line. Never while one failed or
   // still waits, since that is another reason for a file to be missing.
   nobody: boolean;
+  // Whether it counts as one of the DM's free trial sessions now (trialSessionsUsedSql):
+  // Libby asked a model something for it, and it hasn't failed.
+  tookTrialSlot: boolean;
 }
 
 // Null for a session that isn't a per-player upload; no players when Libby heard
@@ -444,30 +447,42 @@ export async function listSilentRecordings(
 
 async function readSilentRecordings(where: SQL): Promise<Map<string, SilentRecordings>> {
   const track = sessionSegments;
+  // Subqueries that give one value are looked up for each row by the primary key. As an
+  // EXISTS or a join, Postgres may read the clips of every campaign instead.
+  //
   // Only a track that was searched is "discarded": one that waits is "recording", and one
   // that is gone, unreadable or was never cut is "failed". What became of its clips since
-  // doesn't matter, for their rows stay.
-  // A track's clips have its id and a number of their own.
-  const isTrack = sql`${track.segmentId} ~ '^track-[0-9]+$'`;
-  const silent = sql`${isTrack} and ${track.audioStatus} = 'discarded' and not exists (
-    select 1 from ${track} "clip"
+  // doesn't matter, for their rows stay. The first one is always 00001.
+  const silent = sql`${track.audioStatus} = 'discarded' and (
+    select "clip"."segment_id" from ${track} "clip"
     where "clip"."session_id" = ${track.sessionId}
-      and starts_with("clip"."segment_id", ${track.segmentId} || '-'))`;
-  const read = sql`case when ${isTrack} then ${track.audioStatus} = 'discarded'
-    else ${track.audioStatus} = 'ready' and coalesce(${track.transcriptionStatus} = 'completed', false)
-    end`;
+      and "clip"."segment_id" = ${track.segmentId} || '-00001') is null`;
+  const allWithoutWords = sql`(select bool_and(case when "part"."segment_id" ~ '^track-[0-9]+$'
+      then "part"."audio_status" = 'discarded'
+      else "part"."audio_status" = 'ready'
+        and "part"."transcription_status" is not distinct from 'completed'
+        and "part"."transcript" is null end)
+    from ${track} "part" where "part"."session_id" = ${sessions.id})`;
   const rows = await db
     .select({
       sessionId: sessions.id,
       username: track.username,
       silent: sql<number>`(count(*) filter (where ${silent}))::int`,
-      of: sql<number>`(count(*) filter (where ${isTrack}))::int`,
-      allRead: sql<boolean>`bool_and(${read})`,
-      withoutLines: sql<boolean>`(${sessions.status} = 'done' and ${withoutLinesSql()})`,
+      of: sql<number>`count(*)::int`,
+      nobody: sql<boolean>`case when ${sessions.status} = 'done' and ${transcriptSilentSql()}
+        then ${allWithoutWords} else false end`,
+      tookTrialSlot: sql<boolean>`(${sessions.billingBasis} is not null
+        and ${sessions.status} <> 'failed')`,
     })
     .from(track)
     .innerJoin(sessions, eq(sessions.id, track.sessionId))
-    .where(and(where, eq(sessions.source, "tracks")))
+    .where(
+      and(
+        sql`${track.sessionId} = any(array(select ${sessions.id} from ${sessions}
+          where ${where} and ${sessions.source} = 'tracks'))`,
+        sql`${track.segmentId} ~ '^track-[0-9]+$'`,
+      ),
+    )
     .groupBy(
       sessions.id,
       track.username,
@@ -475,11 +490,10 @@ async function readSilentRecordings(where: SQL): Promise<Map<string, SilentRecor
     )
     .orderBy(sql`min(${track.segmentId})`);
   const found = new Map<string, SilentRecordings>();
-  for (const { sessionId, allRead, withoutLines, ...player } of rows) {
-    const session = found.get(sessionId) ?? { total: 0, players: [], nobody: withoutLines };
+  for (const { sessionId, nobody, tookTrialSlot, ...player } of rows) {
+    const session = found.get(sessionId) ?? { total: 0, players: [], nobody, tookTrialSlot };
     session.total += player.of;
     if (player.silent > 0) session.players.push(player);
-    session.nobody &&= allRead;
     found.set(sessionId, session);
   }
   return found;

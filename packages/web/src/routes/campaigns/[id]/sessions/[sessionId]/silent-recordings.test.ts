@@ -59,11 +59,12 @@ const silent = (username: string) => ({
   total: 2,
   players: [{ username, silent: 1, of: 1 }],
   nobody: false,
+  tookTrialSlot: true,
 });
 
 it("shows it on a finished session, with what to do for those who can", () => {
   const note =
-    "Libby couldn't hear anyone in Morgan's recording, so nothing from it is in the transcript or recap.";
+    "Libby couldn't hear anyone in <bdi>Morgan</bdi>'s recording, so nothing from it is in the transcript or recap.";
   const html = body("done", { silentRecordings: silent("Morgan"), silentAdvice: "Play the file." });
   expect(html).toContain(note);
   expect(html).toContain("too quiet for her. Play the file.");
@@ -79,8 +80,14 @@ it("shows it while Libby is still working", () => {
 
 it("shows any name as it is", () => {
   const long = "x".repeat(500);
-  expect(body("done", { silentRecordings: silent(long) })).toContain(`${long}'s recording`);
+  expect(body("done", { silentRecordings: silent(long) })).toContain(
+    `<bdi>${long}</bdi>'s recording`,
+  );
   const odd = body("done", { silentRecordings: silent("<b>Ünï & 🎲</b>") });
-  expect(odd).toContain("&lt;b>Ünï &amp; 🎲&lt;/b>'s recording");
+  expect(odd).toContain("<bdi>&lt;b>Ünï &amp; 🎲&lt;/b></bdi>'s recording");
   expect(odd).not.toContain("<b>Ünï");
+  // One turned from right to left, that also tries to end its isolate.
+  const turned = body("done", { silentRecordings: silent("\u202eMor\u2069gan") });
+  expect(turned).toContain("<bdi>\u202eMorgan</bdi>'s recording");
+  expect(turned).not.toMatch(/[\u2066-\u2069]/);
 });

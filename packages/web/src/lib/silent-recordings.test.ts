@@ -1,10 +1,17 @@
 import type { SilentRecordings } from "@rainbot/db";
 import { describe, expect, it } from "vitest";
-import {
-  silentRecordingsAdvice,
-  silentRecordingsNote,
-  silentRecordingsSummary,
-} from "./silent-recordings.ts";
+import * as texts from "./silent-recordings.ts";
+
+// As a reader sees them: without the marks around names (isolateName).
+const plain = (text: string) => text.replace(/[\u2068\u2069]/g, "");
+const silentRecordingsSummary = (silent: SilentRecordings) =>
+  plain(texts.silentRecordingsSummary(silent));
+const silentRecordingsNote = (...args: Parameters<typeof texts.silentRecordingsNote>) => {
+  const note = texts.silentRecordingsNote(...args);
+  return note && plain(note);
+};
+const silentRecordingsAdvice = (...args: Parameters<typeof texts.silentRecordingsAdvice>) =>
+  plain(texts.silentRecordingsAdvice(...args));
 
 // [name, silent files, the player's files], with `others` files of players Libby heard.
 function files(others: number, ...players: [string | null, number, number][]): SilentRecordings {
@@ -12,6 +19,7 @@ function files(others: number, ...players: [string | null, number, number][]): S
     total: others + players.reduce((sum, [, , of]) => sum + of, 0),
     players: players.map(([username, silent, of]) => ({ username, silent, of })),
     nobody: false,
+    tookTrialSlot: true,
   };
 }
 
@@ -158,16 +166,18 @@ describe("files in which Libby couldn't hear anyone", () => {
     );
   });
 
-  it("says that uploading again uses a free trial session, on the trial", () => {
-    expect(silentRecordingsAdvice(files(1, ["Morgan", 1, 1]), { onTrial: true })).toMatch(
-      / Libby will transcribe everything again, which uses another free trial session\.$/,
-    );
-    expect(silentRecordingsAdvice(files(0, ["Morgan", 1, 1]), { onTrial: true })).toMatch(
-      / Libby will transcribe it again, which uses a free trial session\.$/,
-    );
-    // This session took none when no clip of it was ever transcribed.
-    expect(silentRecordingsAdvice(files(0, ["Morgan", 2, 2]), { onTrial: true })).toMatch(
-      / Libby will transcribe everything again, which uses a free trial session\.$/,
-    );
+  it("says that uploading again uses a free trial session, another only if this one has one", () => {
+    for (const [silent, what] of [
+      [files(1, ["Morgan", 1, 1]), "everything"],
+      [files(0, ["Morgan", 2, 2]), "everything"],
+      [files(0, ["Morgan", 1, 1]), "it"],
+    ] as const) {
+      for (const tookTrialSlot of [true, false]) {
+        const advised = silentRecordingsAdvice({ ...silent, tookTrialSlot }, { onTrial: true });
+        expect(advised.split(". ").at(-1)).toBe(
+          `Libby will transcribe ${what} again, which uses ${tookTrialSlot ? "another" : "a"} free trial session.`,
+        );
+      }
+    }
   });
 });

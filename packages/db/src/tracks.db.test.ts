@@ -70,8 +70,8 @@ afterEach(() => vi.unstubAllEnvs());
 
 const STARTED = new Date("2026-11-28T23:30:00.000Z");
 
-async function upload(players = ["lyra", "pip"]) {
-  const campaignId = await createCampaign();
+async function upload(players = ["lyra", "pip"], campaign?: string) {
+  const campaignId = campaign ?? (await createCampaign());
   const sessionId = `manual-${randomUUID().slice(0, 8)}`;
   const runId = await createTrackUploadSession({
     id: sessionId,
@@ -130,7 +130,7 @@ const one = (username: string | null, silent = 1, of = 1) => ({ username, silent
 describe("files in which Libby couldn't hear anyone (Postgres)", () => {
   it("names a file only once it was searched and gave nothing", async () => {
     const { sessionId, job } = await upload(["lyra", "pip", "quill", "rook", "sage", "tess"]);
-    const none = { total: 6, players: [], nobody: false };
+    const none = { total: 6, players: [], nobody: false, tookTrialSlot: false };
     // All of them wait.
     expect(await getSilentRecordings(sessionId)).toEqual(none);
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
@@ -143,6 +143,7 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
       total: 6,
       players: [one("SAGE")],
       nobody: false,
+      tookTrialSlot: false,
     });
     // Another one failed for good, which says nothing of what is in it.
     await exhaustTrackSplit(job("track-06"));
@@ -150,12 +151,13 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
       total: 6,
       players: [one("SAGE")],
       nobody: false,
+      tookTrialSlot: false,
     });
 
     const { campaignId } = await session(sessionId);
     const other = await upload();
     expect([...(await listSilentRecordings(campaignId))]).toEqual([
-      [sessionId, { total: 6, players: [one("SAGE")], nobody: false }],
+      [sessionId, { total: 6, players: [one("SAGE")], nobody: false, tookTrialSlot: false }],
     ]);
     expect((await listSilentRecordings((await session(other.sessionId)).campaignId)).size).toBe(0);
   });
@@ -169,14 +171,19 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
       transcript = null, error = ${clipAudioNotFound("gone")},
       transcription_status = 'failed' where session_id = ${sessionId}
       and segment_id like 'track-%-%'`);
-    expect(await getSilentRecordings(sessionId)).toEqual({ total: 2, players: [], nobody: false });
+    expect(await getSilentRecordings(sessionId)).toEqual({
+      total: 2,
+      players: [],
+      nobody: false,
+      tookTrialSlot: false,
+    });
   });
 
   it("says the same after Run again, and long after its files are gone", async () => {
     const { sessionId, runId, job } = await upload(["lyra", "pip"]);
     await completeTrackSplit(job("track-01"), [clip("track-01-00001", 1, 2)]);
     await completeTrackSplit(job("track-02"), []);
-    const pip = { total: 2, players: [one("PIP")], nobody: false };
+    const pip = { total: 2, players: [one("PIP")], nobody: false, tookTrialSlot: false };
     await transcribeClip(sessionId, "track-01-00001");
     await finishRun(sessionId, runId);
     expect(await getSilentRecordings(sessionId)).toEqual(pip);
@@ -204,6 +211,7 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
       total: 4,
       players: [one("LYRA", 1, 2), one("PIP", 1, 2)],
       nobody: false,
+      tookTrialSlot: false,
     });
   });
 
@@ -258,7 +266,32 @@ describe("files in which Libby couldn't hear anyone (Postgres)", () => {
     expect(await getSilentRecordings(sessionId)).toMatchObject({
       players: [one("PIP")],
       nobody: false,
+      tookTrialSlot: false,
     });
+  });
+
+  it("goes by the session's own clips, though every session has a track-01", async () => {
+    const campaignId = await createCampaign();
+    const silent = await upload(["lyra"], campaignId);
+    const heard = await upload(["lyra"], campaignId);
+    await completeTrackSplit(silent.job("track-01"), []);
+    await completeTrackSplit(heard.job("track-01"), [clip("track-01-00001", 1, 2)]);
+    expect((await getSilentRecordings(silent.sessionId))!.players).toEqual([one("LYRA")]);
+    expect((await getSilentRecordings(heard.sessionId))!.players).toEqual([]);
+    expect([...(await listSilentRecordings(campaignId)).keys()]).toEqual([silent.sessionId]);
+  });
+
+  it("knows whether the session has one of the DM's free trial sessions", async () => {
+    const { sessionId, job } = await upload(["lyra"]);
+    await completeTrackSplit(job("track-01"), []);
+    const took = async (to: Partial<typeof sessions.$inferInsert>) => {
+      await db.update(sessions).set(to).where(eq(sessions.id, sessionId));
+      return (await getSilentRecordings(sessionId))!.tookTrialSlot;
+    };
+    expect(await took({ status: "done" })).toBe(false);
+    expect(await took({ billingBasis: "trial" })).toBe(true);
+    // A failed one gives it back, whatever it was before it failed.
+    expect(await took({ status: "failed" })).toBe(false);
   });
 
   it("has nothing to say of a recording by the bot", async () => {

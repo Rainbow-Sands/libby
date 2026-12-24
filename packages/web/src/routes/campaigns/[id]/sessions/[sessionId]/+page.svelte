@@ -28,6 +28,7 @@
   import WorldChanges from "$lib/components/WorldChanges.svelte";
   import WorldKeepsVoice from "$lib/components/WorldKeepsVoice.svelte";
   import SessionTranscript from "$lib/components/SessionTranscript.svelte";
+  import WithNames from "$lib/components/WithNames.svelte";
   import { silentRecordingsNote } from "$lib/silent-recordings";
   import { keptTextNotes, missingAudioNote } from "$lib/transcript-gaps";
   import LocalTime from "$lib/components/LocalTime.svelte";
@@ -150,7 +151,7 @@
   let silentNote = $derived(
     silentRecordings?.players.length
       ? silentRecordingsNote(silentRecordings, {
-          // As loaded with what is kept: the streamed status is ahead of it.
+          // As loaded with what is kept: the streamed status is ahead of it when she finishes.
           status: data.session.status,
           kept: data.kept,
         })
@@ -381,8 +382,8 @@
 {#snippet silentFiles()}
   {#if silentNote}
     <p class="partial" role="note">
-      {silentNote}
-      {#if data.silentAdvice}{data.silentAdvice}{/if}
+      <WithNames text={silentNote} />
+      {#if data.silentAdvice}<WithNames text={data.silentAdvice} />{/if}
     </p>
   {/if}
 {/snippet}

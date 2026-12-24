@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PageData } from "./$types";
   import TaperedRule from "$lib/components/TaperedRule.svelte";
+  import WithNames from "$lib/components/WithNames.svelte";
   import WorldAvatar from "$lib/components/WorldAvatar.svelte";
   import WorldEmptyNote from "$lib/components/WorldEmptyNote.svelte";
   import CampaignStanding from "$lib/components/CampaignStanding.svelte";
@@ -160,7 +161,7 @@
                     <span class="on-hold" class:waiting={isBillingWait(session.waitingFor)}>{sessionWaitSummary(session.waitingFor, session.status, session.audioKept)}</span>
                   {/if}
                   {#if state.phase !== "failed" && data.silentRecordings[session.id]}
-                    <span class="silent-files">{data.silentRecordings[session.id]}</span>
+                    <span class="silent-files"><WithNames text={data.silentRecordings[session.id]!} /></span>
                   {/if}
                 </span>
                 <span class="session-meta">

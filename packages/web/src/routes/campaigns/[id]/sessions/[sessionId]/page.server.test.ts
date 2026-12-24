@@ -694,7 +694,12 @@ describe("clips Libby couldn't use", () => {
 });
 
 describe("files in which Libby couldn't hear anyone", () => {
-  const silent = { total: 2, players: [{ username: "Morgan", silent: 1, of: 1 }], nobody: false };
+  const silent = {
+    total: 2,
+    players: [{ username: "Morgan", silent: 1, of: 1 }],
+    nobody: false,
+    tookTrialSlot: true,
+  };
   const loaded = async (userId: string) =>
     (await load(event(userId))) as { silentRecordings: unknown; silentAdvice: string | null };
 
@@ -716,8 +721,19 @@ describe("files in which Libby couldn't hear anyone", () => {
     for (const user of [DM, PLAYER, ADMIN]) {
       expect((await loaded(user)).silentRecordings).toEqual(silent);
     }
-    db.getSilentRecordings.mockResolvedValue({ total: 2, players: [], nobody: false });
+    db.getSilentRecordings.mockResolvedValue({
+      total: 2,
+      players: [],
+      nobody: false,
+      tookTrialSlot: true,
+    });
     expect(await loaded(DM)).toMatchObject({ silentRecordings: null, silentAdvice: null });
+  });
+
+  it("isn't in the public page's data", async () => {
+    const shared = await load(event(null));
+    expect(shared).toMatchObject({ silentRecordings: null, silentAdvice: null });
+    expect(JSON.stringify(shared)).not.toContain("Morgan");
   });
 
   it("says how to upload them again only to those who can upload and delete", async () => {

@@ -168,6 +168,7 @@ const silent = (n: number) => ({
   total: 3,
   players: [{ username: "Pip", silent: n, of: 3 }],
   nobody: false,
+  tookTrialSlot: true,
 });
 
 describe("GET transcript/events: access", () => {
@@ -471,7 +472,7 @@ describe("GET transcript/events: events", () => {
   });
 
   it("reports a file found without speech just before the session finished", async () => {
-    live.silent = { total: 3, players: [], nobody: false };
+    live.silent = { total: 3, players: [], nobody: false, tookTrialSlot: true };
     const { next } = await stream(PLAYER);
     const seen: string[] = [];
     for (let i = 0; i < 8; i++) {
@@ -486,6 +487,14 @@ describe("GET transcript/events: events", () => {
     }
     live.silent = null;
     expect(seen).toContain(JSON.stringify(silent(1)));
+  });
+
+  it("asks for them once when the session isn't a per-player upload", async () => {
+    const { getSilentRecordings } = await import("@rainbot/db");
+    vi.mocked(getSilentRecordings).mockClear();
+    const { next } = await stream(PLAYER);
+    for (let i = 0; i < 20; i++) await next();
+    expect(getSilentRecordings).toHaveBeenCalledOnce();
   });
 
   it("ends at the first poll when the session is gone", async () => {

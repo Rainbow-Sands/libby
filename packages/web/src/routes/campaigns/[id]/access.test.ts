@@ -351,10 +351,11 @@ describe("campaign home", () => {
         total: 2,
         players: [{ username: "Morgan", silent: 1, of: 1 }],
         nobody: false,
+        tookTrialSlot: true,
       };
       vi.spyOn(db, "listSilentRecordings").mockResolvedValueOnce(new Map([["s1", silent]]));
       expect(await homeFor(user)).toMatchObject({
-        silentRecordings: { s1: "Libby couldn't hear anyone in Morgan's recording." },
+        silentRecordings: { s1: "Libby couldn't hear anyone in \u2068Morgan\u2069's recording." },
       });
     },
   );

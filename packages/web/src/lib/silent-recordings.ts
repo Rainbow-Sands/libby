@@ -1,9 +1,11 @@
 import type { KeptResults, SessionStatus, SilentRecordings } from "@rainbot/db";
+import { isolateName } from "$lib/isolate-name";
 import { NAMES, NUMBERS } from "$lib/transcript-gaps";
 
 // The files of a per-player upload in which Libby couldn't hear anyone, and which
 // therefore gave the transcript nothing: whose they are, and what to do about it. The
-// file may really be without speech, so nothing here says that words were lost.
+// file may really be without speech, so nothing here says that words were lost. Show these
+// texts with WithNames.svelte, since a name may be written from right to left.
 
 const fileCount = ({ players }: SilentRecordings) =>
   players.reduce((sum, { silent }) => sum + silent, 0);
@@ -14,7 +16,9 @@ const isAll = (silent: SilentRecordings) => silent.nobody || fileCount(silent) =
 // "Morgan's", "Pip's", "another player's": without a name the player can't be told from the
 // others. Players without a name whose files are all silent are counted.
 function possessives(players: SilentRecordings["players"], others: boolean): string[] {
-  const named = players.flatMap(({ username }) => (username === null ? [] : [`${username}'s`]));
+  const named = players.flatMap(({ username }) =>
+    username === null ? [] : [`${isolateName(username)}'s`],
+  );
   const nameless = players.length - named.length;
   if (nameless === 0) return named;
   const other = others || named.length > 0;
@@ -83,13 +87,13 @@ export function silentRecordingsNote(
 
 // What to do about it, only for someone who may upload to the campaign and can delete the
 // session now: the app can't replace a file, and a second session would tell the evening
-// twice. `onTrial`: the new upload takes one of the DM's free trial sessions, as this one did
-// unless all of its files are silent: then no model was asked for anything.
+// twice. `onTrial`: the new upload takes one of the DM's free trial sessions, another
+// only if this session has one now.
 export function silentRecordingsAdvice(
   silent: SilentRecordings,
   { onTrial }: { onTrial: boolean },
 ): string {
-  const slot = fileCount(silent) === silent.total ? "a" : "another";
+  const slot = silent.tookTrialSlot ? "another" : "a";
   const use = onTrial ? `, which uses ${slot} free trial session.` : ".";
   if (silent.total === 1) {
     return `Play the file to check. If someone does speak in it, make it louder, then delete this session and upload the file again. Libby will transcribe it again${use}`;
